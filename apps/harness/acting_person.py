@@ -19,14 +19,19 @@ route it uses:
 * a runner's own credential.
 
 Anything it cannot place is not a person (`refusal` names why).
+
+`person_or_act_as` is the same question for a route that also lets a person's act be done
+by an agent acting AS them under an act-as-you permission they approved with their passkey
+(`act_as`): live, `write`, and naming no other turn. A route adopts it by choice; `refusal`
+alone still refuses every act-as token.
 """
 from __future__ import annotations
 
 from apps.agents.models import Agent
 from apps.tokens import kinds
 
-from . import turn_asker
-from .models import TurnAgentToken
+from . import act_as, turn_asker
+from .models import ActAsGrant, TurnAgentToken
 
 TURN_HEADER = "HTTP_X_CANOPY_TURN_ID"
 
@@ -60,3 +65,56 @@ def refusal(request) -> str | None:
 
 def is_person(request) -> bool:
     return refusal(request) is None
+
+
+#: Why `person_or_act_as` refuses an act-as-you token, beyond `refusal`'s reasons.
+ACT_AS_DEAD, ACT_AS_READ_ONLY, ACT_AS_MISMATCH = "act_as_dead", "act_as_read_only", "act_as_mismatch"
+
+
+def act_as_grant(request):
+    """The act-as-you permission `request` signed in with (`apps/harness/act_as.py`), or
+    None. Only a request the middleware authenticated with an act-as token carries one."""
+    grant = getattr(request, "act_as_grant", None)
+    cred = getattr(request, "auth_credential", None) or {}
+    if grant is None or kinds.kind_of(cred) is not kinds.KINDS[kinds.ACT_AS]:
+        return None
+    return grant
+
+
+def person_or_act_as(request):
+    """The person behind `request` for an act only a person may do: `(user, None)` for a
+    person acting as themselves (`refusal` is None), `(person, grant)` for an agent acting
+    AS that person under an act-as-you permission they approved with their passkey, or
+    the reason it is neither (a str).
+
+    The permission counts only when it is live (approved, inside its 30 minutes, its turn
+    or conversation still held — `act_as.dead_reason`, re-read here) and grants `write`.
+    Its token already signs in as the person and reaches only the routes `act_as` allows,
+    so whatever the route asks of `request.user` (agent-admin, say) is asked of the person.
+    Every other principal `refusal` refuses stays refused: an agent's login, a turn's login
+    or token, a request naming a turn (`X-Canopy-Turn-Id`, unless it names the permission's
+    own turn), `X-Canopy-On-Behalf-Of`, a runner, anonymous."""
+    grant = act_as_grant(request)
+    if grant is None:
+        why = refusal(request)
+        return why if why is not None else (request.user, None)
+    if getattr(request, "runner_token", None) is not None:
+        return "runner"
+    user = getattr(request, "user", None)
+    cred = getattr(request, "auth_credential", None) or {}
+    if (user is None or user.pk != grant.person_id
+            or str(cred.get("act_as_grant") or "") != str(grant.pk)):
+        return ACT_AS_MISMATCH
+    named = (getattr(request, "META", None) or {}).get(TURN_HEADER, "").strip()
+    if named and named != str(grant.turn_id):
+        return "turn"
+    if turn_asker.of(user) is not None:
+        return "on_behalf"
+    fresh = ActAsGrant.objects.select_related("person", "agent", "turn").filter(pk=grant.pk).first()
+    if fresh is None or act_as.dead_reason(fresh) is not None:
+        return ACT_AS_DEAD
+    if fresh.scope != ActAsGrant.WRITE:
+        return ACT_AS_READ_ONLY
+    if Agent.objects.filter(user_id=user.pk).exists():
+        return "agent_login"
+    return user, fresh
