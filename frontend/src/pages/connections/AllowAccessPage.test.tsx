@@ -3,13 +3,17 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { listMyConnections } = vi.hoisted(() => ({ listMyConnections: vi.fn() }))
+const { listMyConnections, getInstalledApp } = vi.hoisted(() => ({ listMyConnections: vi.fn(), getInstalledApp: vi.fn() }))
 vi.mock('@/api/connections', async (orig) => ({
   ...(await orig<typeof import('@/api/connections')>()),
   listMyConnections,
 }))
+vi.mock('@/api/workspaceApps', async (orig) => ({
+  ...(await orig<typeof import('@/api/workspaceApps')>()),
+  getInstalledApp,
+}))
 
-import { AllowAccessPage, DEFAULT_GRANT_MINUTES, GRANT_CHOICES, LONGEST_GRANT_MINUTES } from './AllowAccessPage'
+import { AllowAccessPage, appOf, appUses, DEFAULT_GRANT_MINUTES, GRANT_CHOICES, LONGEST_GRANT_MINUTES } from './AllowAccessPage'
 
 const at = (url: string) => render(
   <MemoryRouter initialEntries={[url]}>
@@ -33,7 +37,32 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('AllowAccessPage', () => {
+  it('speaks for the app that asked: its name leads, with what it does with Salesforce', async () => {
+    getInstalledApp.mockResolvedValue({ name: 'Sales', connections: [{ provider: 'salesforce',
+      reads: [{ method: 'GET', path: 'query' }],
+      writes: [{ method: 'POST', path: 'sobjects/Lead' }, { method: 'POST', path: 'sobjects/Task' }, { method: 'POST', path: 'sobjects/EmailMessageRelation' }] }] })
+    at('/w/w/connections/salesforce/allow?return_to=%2Fw%2Fw%2Fapps%2Fsales%2Ftoday')
+    expect(await screen.findByRole('heading', { name: 'Sales wants to use your Salesforce' })).toBeTruthy()
+    expect(getInstalledApp).toHaveBeenCalledWith('w', 'sales')
+    expect(screen.getByTestId('app-uses').textContent).toContain('See the Salesforce records you can see')
+    expect(screen.getByTestId('app-uses').textContent).toContain('Create and update leads and tasks when you click to')
+    expect(screen.getByTestId('allow-access').textContent).toContain('Other apps you open in this workspace can use it too')
+  })
+
+  it('without an app to name, speaks for canopy', async () => {
+    at('/w/w/connections/salesforce/allow?return_to=%2Fsettings')
+    expect(await screen.findByRole('heading', { name: 'Use your Salesforce here' })).toBeTruthy()
+    expect(getInstalledApp).not.toHaveBeenCalled()
+  })
+
+  it('reads the app from return_to', () => {
+    expect(appOf('/w/dimagi/apps/sales/meetings?x=1')).toEqual({ workspace: 'dimagi', key: 'sales' })
+    expect(appOf('/settings')).toBeNull()
+    expect(appUses([{ provider: 'google', reads: [{ path: 'gmail/messages' }] }], 'salesforce', 'Salesforce')).toEqual([])
+  })
+
   it('offers 1 day, 7 days and 30 days, a week chosen, and posts the start', async () => {
+    getInstalledApp.mockRejectedValue(new Error('no such app'))
     at('/w/w/connections/salesforce/allow?return_to=%2Fw%2Fw%2Fapps%2Fsales%2Fmotions')
     expect(await screen.findByRole('heading', { name: 'Use your Salesforce here' })).toBeTruthy()
     expect(GRANT_CHOICES.map((c) => c.label)).toEqual(['1 day', '7 days', '30 days'])

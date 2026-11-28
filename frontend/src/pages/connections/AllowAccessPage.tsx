@@ -2,6 +2,7 @@ import { useEffect, useState, type JSX } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { getCsrfToken } from '@/api/base'
 import { connectionStartAction, listMyConnections } from '@/api/connections'
+import { getInstalledApp } from '@/api/workspaceApps'
 import { safeReturnTo } from './ShareConnectionPage'
 
 /**
@@ -25,6 +26,38 @@ export function endsAt(minutes: number, now: Date = new Date()): string {
   })
 }
 
+/** The workspace app a `return_to` comes back to (`/w/<workspace>/apps/<key>[/<page>]`), or null. */
+export function appOf(returnTo: string): { workspace: string; key: string } | null {
+  const m = /^\/w\/([^/?#]+)\/apps\/([^/?#]+)/.exec(returnTo)
+  return m ? { workspace: decodeURIComponent(m[1]), key: decodeURIComponent(m[2]) } : null
+}
+
+const plural = (s: string) => (/y$/i.test(s) ? s.slice(0, -1) + 'ies' : s + 's')
+function words(list: string[]): string {
+  return list.length <= 1 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`
+}
+
+/**
+ * What an app says it does with `provider`, in plain words, from its manifest's connection lines
+ * (`{provider, reads: [{method, path}], writes: [...]}`): e.g. "See the Salesforce records you can see" and
+ * "Create and update leads, contacts and tasks when you click to". Only what the app declared: canopy
+ * refuses anything else (apps/connections/calls.py).
+ */
+export function appUses(connections: readonly Record<string, unknown>[], provider: string, title: string): string[] {
+  const line = connections.find((c) => c.provider === provider)
+  if (!line) return []
+  type Call = { method?: string; path?: string }
+  const reads = (line.reads as Call[] | undefined) ?? []
+  const writes = (line.writes as Call[] | undefined) ?? []
+  const out: string[] = []
+  if (reads.length) out.push(`See the ${title} records you can see`)
+  const objects = [...new Set(writes.map((w) => /^sobjects\/([A-Za-z]+)/.exec(w.path ?? '')?.[1]).filter((o): o is string => !!o && !/Relation$/.test(o)))]
+  const names = objects.map((o) => plural(o.replace(/Message$/, ' message').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()))
+  if (names.length) out.push(`Create and update ${words(names)} when you click to`)
+  else if (writes.length) out.push(`Make changes in ${title} when you click to`)
+  return out
+}
+
 function titleOf(provider: string): string {
   return provider ? provider[0].toUpperCase() + provider.slice(1) : 'the account'
 }
@@ -44,6 +77,11 @@ export function AllowAccessPage(): JSX.Element {
   const returnTo = safeReturnTo(params.get('return_to'))
   const [title, setTitle] = useState(titleOf(provider))
   const [minutes, setMinutes] = useState<number>(DEFAULT_GRANT_MINUTES)
+  // The app that asked (the one `return_to` goes back to): it is what the person is allowing, so it leads.
+  const asker = appOf(returnTo)
+  const askerWorkspace = asker?.workspace ?? ''
+  const askerKey = asker?.key ?? ''
+  const [app, setApp] = useState<{ name: string; uses: string[] } | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -56,15 +94,36 @@ export function AllowAccessPage(): JSX.Element {
     return () => { cancelled = true }
   }, [provider])
 
+  useEffect(() => {
+    if (!askerKey) return
+    let cancelled = false
+    getInstalledApp(askerWorkspace, askerKey)
+      .then((a) => { if (!cancelled) setApp({ name: a.name, uses: appUses(a.connections ?? [], provider, title) }) })
+      .catch(() => { /* not an app this person can see: the page speaks for canopy, as before */ })
+    return () => { cancelled = true }
+  }, [askerWorkspace, askerKey, provider, title])
+
   return (
     // pb-28: room under the page for the site-wide floating "Canopy AI" button, so it never covers the form
     <div className="mx-auto max-w-md space-y-5 pb-28" data-testid="allow-access">
-      <div className="space-y-1.5">
-        <h1 className="text-xl font-semibold text-foreground">Use your {title} here</h1>
-        <p className="text-sm text-foreground-secondary">
-          Sign in to {title} once, and the pages and apps in this workspace read it as you.
-        </p>
-      </div>
+      {app ? (
+        <div className="space-y-3">
+          <h1 className="text-xl font-semibold text-foreground">{app.name} wants to use your {title}</h1>
+          <p className="text-sm text-foreground-secondary">Sign in to {title} once, and {app.name} works as you. It can:</p>
+          {app.uses.length > 0 && (
+            <ul className="space-y-1.5 text-sm text-foreground" data-testid="app-uses">
+              {app.uses.map((u) => <li key={u} className="flex gap-2"><span aria-hidden className="text-primary">•</span>{u}</li>)}
+            </ul>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          <h1 className="text-xl font-semibold text-foreground">Use your {title} here</h1>
+          <p className="text-sm text-foreground-secondary">
+            Sign in to {title} once, and the pages and apps in this workspace read it as you.
+          </p>
+        </div>
+      )}
       <form method="post" action={connectionStartAction(provider, workspace)} className="space-y-5">
         <input type="hidden" name="csrfmiddlewaretoken" value={getCsrfToken()} />
         <input type="hidden" name="temporary" value="1" />
@@ -85,7 +144,9 @@ export function AllowAccessPage(): JSX.Element {
               </label>
             ))}
           </div>
-          <p className="text-[13px] text-muted-foreground">Until {endsAt(minutes)}. You can end it sooner in Settings → Connections.</p>
+          <p className="text-[13px] text-muted-foreground">
+            Until {endsAt(minutes)}.{app ? ` Other apps you open in this workspace can use it too until then.` : ''} You can end it sooner in Settings → Connections.
+          </p>
         </fieldset>
         <div className="space-y-3">
           <button type="submit"
