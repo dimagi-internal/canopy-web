@@ -15,14 +15,14 @@ const s = (id: string, fields: Partial<ChatSession> = {}): ChatSession =>
 // WHICH sessions are on the feed is the server's call (apps/canopy_sessions/feed.py,
 // pinned in tests/test_supervisor_feed.py); this only sorts and counts its verdict.
 describe('feedSessions', () => {
-  it('is a queue of the waiting ones: oldest first, new arrivals last', () => {
+  it('lists the waiting ones newest first', () => {
     const { feed } = feedSessions([
       s('old', { last_activity_at: '2026-10-01T00:00:00Z' }),
       s('new', { last_activity_at: '2026-10-03T00:00:00Z' }),
       s('dialog', { last_activity_at: '2026-10-04T00:00:00Z' }),
       s('busy', { feed_status: '' }),
     ])
-    expect(feed.map((x) => x.id)).toEqual(['old', 'new', 'dialog'])
+    expect(feed.map((x) => x.id)).toEqual(['dialog', 'new', 'old'])
   })
 
   it('holds back parked sessions and counts them', () => {

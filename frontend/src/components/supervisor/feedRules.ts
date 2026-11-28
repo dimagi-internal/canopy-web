@@ -1,12 +1,10 @@
 import type { ChatSession } from '@/api/chat'
 
 /**
- * The supervisor feed: sessions waiting on the person, OLDEST first — a queue.
- * Newest-first meant the top kept refilling and the bottom of the feed was
- * never reached, so the least recently touched session waited longest. Now the
- * one that has waited longest is at the top and new arrivals join the bottom.
- * Blocked-on-a-dialog gets no jump: a session that becomes blocked would leap
- * to the top and break the queue; the card's "needs an answer" badge marks it.
+ * The supervisor feed: sessions waiting on the person, NEWEST first — the
+ * session that just finished its turn is the one the person usually came to
+ * answer, so it is at the top. Blocked-on-a-dialog gets no separate jump; the
+ * card's "needs an answer" badge marks it.
  *
  * WHICH sessions is not decided here. The server stamps each row with its
  * `feed_status` for the caller (`apps/canopy_sessions/feed.py`), and the same
@@ -35,7 +33,7 @@ export function feedSessions(
     (s) => s.feed_status === 'waiting' || (showAuto && s.feed_status === 'auto'),
   )
   const feed = [...shown].sort(
-    (a, b) => Date.parse(a.last_activity_at) - Date.parse(b.last_activity_at),
+    (a, b) => Date.parse(b.last_activity_at) - Date.parse(a.last_activity_at),
   )
   return {
     feed,
