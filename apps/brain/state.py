@@ -151,10 +151,11 @@ def link_groups(user, slugs, admin: set[str]) -> list[dict]:
 def learners(user=None, pin: str = "", targets: list[dict] = ()) -> list[dict]:
     """Every learner, whether it can be aimed and run at all (`runnable`), how many of `targets` (the page's) are its,
     and whether `user` may configure it at `pin` (`api_manage.learner_refusal`)."""
-    caps = list(BrainCapability.objects.select_related("operator", "registered_by").order_by("slug"))
+    caps = list(BrainCapability.objects.select_related("registered_by").prefetch_related("operators")
+                .order_by("slug"))
     shown = registry.shown_to(user, caps) if user is not None else set()
     return [{"slug": c.slug, "name": c.name, "purpose_class": c.purpose_class, "enabled": c.enabled, "scope": c.scope,
-             "operator": c.operator.slug if c.operator_id and c.pk in shown else "",
+             "operators": registry.operators_shown(user, c) if c.pk in shown else [],
              "entry": c.entry if c.pk in shown else "",
              "accountable": _name(registry.accountable(c)) if c.pk in shown else "",
              "runnable": c.purpose_class in (PROJECT, SYSTEM) and c.slug != readers.PROJECT_READERS,

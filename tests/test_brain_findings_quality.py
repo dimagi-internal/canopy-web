@@ -44,9 +44,10 @@ def w():
     out["op"] = Agent.objects.create(slug="ada", name="Ada", owner=owner, workspace=ws, user=user("ada_login"))
     member(out["op"].user, ws)
     sys = out["sys"]
-    sys.purposes, sys.output_kinds, sys.operator, sys.entry, sys.registered_by, sys.subject_type = (
-        ["improve"], ["finding"], out["op"], "/canopy:brain-learn", owner, "system")
+    sys.purposes, sys.output_kinds, sys.entry, sys.registered_by, sys.subject_type = (
+        ["improve"], ["finding"], "/canopy:brain-learn", owner, "system")
     sys.save()
+    sys.operators.set([out["op"]])
     for u in (out["alice"], out["bob"]):
         LearningConsent.objects.create(user=u, classes=["system", "project"])
     out["target"] = aim(sys, ws, by=owner)

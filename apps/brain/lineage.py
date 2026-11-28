@@ -81,7 +81,7 @@ def run_of_turn(turn) -> BrainRun | None:
     """The open run whose own conversation `turn` is in, or None."""
     if turn is None or not turn.chat_session_id:
         return None
-    return (BrainRun.objects.select_related("capability", "capability__operator")
+    return (BrainRun.objects.select_related("capability", "session")
             .filter(session_id=turn.chat_session_id, state=BrainRun.OPEN).first())
 
 
@@ -137,7 +137,7 @@ def _people(source: BrainSource) -> list[int]:
 
 def record(run: BrainRun, kind: str, ref: str, *, workspace: str | None = None) -> BrainRunArtifact | None:
     """One artifact of `run`, with lineage to every source the run has read so far. Idempotent."""
-    ws = workspace or run.scope or (run.capability.operator.workspace_id if run.capability.operator_id else None)
+    ws = workspace or run.scope or (run.session.workspace_id if run.session_id else None)
     if not ws:
         return None
     owner = _owner(run)
@@ -156,7 +156,7 @@ def _owner(run: BrainRun):
 
 
 def _record_rows(run_id: int, rows) -> None:
-    run = BrainRun.objects.select_related("capability", "capability__operator").filter(pk=run_id).first()
+    run = BrainRun.objects.select_related("capability", "session").filter(pk=run_id).first()
     if run is None:
         return
     for label, pk, ws in rows:

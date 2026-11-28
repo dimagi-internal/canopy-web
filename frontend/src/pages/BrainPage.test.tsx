@@ -28,7 +28,7 @@ vi.mock('@/api/brain', () => ({
 const { BrainPage } = await import('./BrainPage')
 
 const learner = (slug: string, purpose_class: string, more: Record<string, unknown> = {}) => ({
-  slug, name: slug, purpose_class, enabled: true, scope: 'full', operator: 'ada', entry: '',
+  slug, name: slug, purpose_class, enabled: true, scope: 'full', operators: ['ada'], entry: '',
   accountable: 'JJ', runnable: purpose_class === 'system' || purpose_class === 'project', targets: 0,
   configurable: false, ...more,
 })
@@ -53,7 +53,7 @@ const STATE = (owner: boolean) => ({
   sources: [{ workspace: 'dimagi', scope: 'yours', open: 4, withdrawn: 1, sealed: { sensitive: 2 } }],
   links: [{ project: 'supply', name: 'Supply', workspace: 'dimagi', tier: 'core', count: 2 }],
   learners: [learner('system-learning', 'system', { configurable: owner }), learner('project-learning', 'project'),
-    learner('coaching', 'individual'), learner('project-readers', 'project', { runnable: false, operator: '' })],
+    learner('coaching', 'individual'), learner('project-readers', 'project', { runnable: false, operators: [] })],
   targets: [
     { id: 7, learner: 'system-learning', workspace: 'dimagi', project: '', label: 'dimagi', schedule_id: 70,
       agent: 'ada', cron: '0 6 * * *', timezone: 'UTC', enabled: true, created_by: 'jj@dimagi.com', created_at: '',
@@ -395,7 +395,7 @@ describe('BrainPage', () => {
     fireEvent.change(within(form).getByLabelText('Project'), { target: { value: 'supply' } })
     fireEvent.click(within(form).getByRole('button', { name: 'Add target' }))
     await waitFor(() => expect(addTarget).toHaveBeenCalledWith('dimagi', {
-      learner: 'system-learning', workspace: 'dimagi', project: 'supply', cron: '0 6 * * *', timezone: 'UTC',
+      learner: 'system-learning', workspace: 'dimagi', project: 'supply', cron: '0 6 * * *', timezone: 'UTC', operator: '',
     }))
     fireEvent.click(within(aimed).getAllByRole('button', { name: 'Remove' })[1])
     await waitFor(() => expect(removeTarget).toHaveBeenCalledWith('dimagi', 8))
@@ -456,9 +456,11 @@ describe('BrainPage', () => {
     fireEvent.click(configure[0])
     const form = within(learners).getByRole('form', { name: 'Configure system-learning' })
     fireEvent.change(within(form).getByLabelText('Entry command'), { target: { value: '/canopy:brain-learn' } })
+    fireEvent.change(within(form).getByLabelText('Operator agents'), { target: { value: 'ada, trellis' } })
     fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    // Only what changed: enabled stays as it was, so it is not sent (another organisation's operators would refuse it).
     await waitFor(() => expect(configureLearner).toHaveBeenCalledWith('dimagi', 'system-learning', {
-      operator: 'ada', entry: '/canopy:brain-learn', enabled: true,
+      operators: ['ada', 'trellis'], entry: '/canopy:brain-learn',
     }))
   })
 })

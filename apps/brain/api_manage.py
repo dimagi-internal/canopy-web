@@ -8,17 +8,19 @@ a runner or a guest. A project target is also its project's admins' (`may_manage
 agent reaches canopy through MCP) and each is a setting (`@gate(..., setting=True)`): every change is a
 `SettingChange`, from one plumbing, naming the agent, its turn and the person it acted for (`actor.note`).
 
-A learner (`BrainCapability`) is canopy-wide. Configuring one here is bounded by where its operator agent lives: the
-learner's operator, if it has one, must be an agent of this workspace or one below it, and so must the one it is
-given (`refusal`). A canopy admin registers learners and changes what people agreed to (its class, purposes,
-audience) through `/api/brain/capabilities/`; this route changes only whether it runs and how (`enabled`,
-`operator`, `entry`, and `scope`, which may only narrow), and only a project or system learner: a per-person learner
-(coaching, memory) and the built-in project readers are canopy-wide, never a workspace's.
+A learner (`BrainCapability`) is canopy-wide and has a set of operators, each operating where it lives and below
+(`registry.placed`). Configuring one here is bounded by where those agents live: a workspace's managers set which
+agents of their workspace and below operate it (`operators`; those elsewhere are kept and never shown), and change
+what is the learner's everywhere (`enabled`, `entry`, and `scope`, which may only narrow) only when every operator it
+has lives here or below (`whole_learner_refusal`), so one organisation never switches another's learning. A canopy
+admin registers learners and changes what people agreed to (its class, purposes, audience) through
+`/api/brain/capabilities/`. Only a project or system learner: a per-person learner (coaching, memory) and the
+built-in project readers are canopy-wide, never a workspace's.
 
 Where a learner runs is its targets (`targets.py`): a workspace's owners and admins (or an ancestor's) aim a learner
 at their workspace, one below it or a workspace project there, and take a target away, never above their own
-workspace; each target's schedule is a normal canopy schedule on the operator, and Run now on the page is that
-schedule's own Run now."""
+workspace; each target is run by one of the learner's operators placed there or above (named, else the nearest),
+its schedule is a normal canopy schedule on that operator, and Run now on the page is that schedule's own Run now."""
 from __future__ import annotations
 
 import uuid
@@ -59,6 +61,7 @@ from .schemas import (
     BrainRunState,
     BrainTargetBudgetIn,
     BrainTargetIn,
+    BrainTargetOperatorIn,
     BrainTargetOut,
     BrainWhyOut,
     CapabilityOut,
@@ -117,8 +120,24 @@ def learner_refusal(user, ws: str, cap: BrainCapability) -> str:
         return f"{cap.slug} learns about one person wherever they work: a canopy admin configures it"
     if not _can(user, ws):
         return f"only {ws}'s owners and admins (or an ancestor's) configure its learners"
-    if cap.operator_id is not None and cap.operator.workspace_id not in _subtree(ws):
-        return f"{cap.slug}'s operator lives outside {ws}; it is configured where its operator is"
+    return ""
+
+
+def _canopy_admin(who) -> bool:
+    if isinstance(who, actor_mod.Actor):
+        return not who.is_agent and bool(getattr(who.person, "is_superuser", False))
+    return bool(getattr(who, "is_superuser", False))
+
+
+def whole_learner_refusal(who, ws: str, cap: BrainCapability) -> str:
+    """Why `who` may not change what is `cap`'s everywhere (whether it is on, its entry, its scope) from `ws`, or "":
+    every operator it has must live in `ws` or below, else it runs for another workspace too and only a canopy admin
+    changes it. Never names an operator of another organisation."""
+    if _canopy_admin(who):
+        return ""
+    if any(a.workspace_id not in _subtree(ws) for a in cap.operators.all()):
+        return (f"{cap.slug} also has operators outside {ws}: whether it is on, its entry and its scope are changed "
+                "by a canopy admin, or from a workspace all its operators are in")
     return ""
 
 
@@ -188,32 +207,39 @@ def set_learning_reads(request: HttpRequest, payload: LearningReadsIn) -> dict:
               summary="Enable or configure a learner from a workspace (its owners and admins)")
 @gate("brain.manage", setting=True)  # an owner or admin here or above, or a canopy admin; a person or an admin agent
 def configure_learner(request: HttpRequest, slug: str, payload: LearnerConfigIn) -> dict:
-    """Enable or disable a learner, name its operator agent and the plugin command a run starts with, or narrow how
-    much of a session it reads, from the workspace the request is pinned to. Only a learner whose operator (if it has
-    one) is an agent of this workspace or below, and only to such an agent, which must also live where every target
-    of it is or above (its targets' schedules move to it). Enabling one that nobody active answers for makes you its
-    accountable admin: its targets' schedules act for you (an agent's turn: the person it answers to). What it may learn
-    and who sees it (its class, purposes, audience) are a canopy admin's, at its registration."""
+    """From the workspace the request is pinned to: set which agents of it and below may operate a learner
+    (`operators`; operators elsewhere are kept, and one still running a target stays until the target is handed on),
+    and enable or disable it, set the plugin command a run starts with, or narrow how much of a session it reads, when
+    every operator it has lives here or below. Enabling one that nobody active answers for makes you its accountable
+    admin: its targets' schedules act for you (an agent's turn: the person it answers to). What it may learn and who
+    sees it (its class, purposes, audience) are a canopy admin's, at its registration."""
     actor = actor_mod.of(request)
     ws = _pinned(request)
-    cap = BrainCapability.objects.filter(slug=slug).select_related("operator").first()
+    cap = BrainCapability.objects.filter(slug=slug).prefetch_related("operators").first()
     if cap is None:
         raise ProblemError(404, "No such learner", type_=TYPE_NOT_FOUND)
     why = learner_refusal(actor, ws, cap)
     if why:
         raise ProblemError(403, why, type_=TYPE_FORBIDDEN)
     changes = payload.model_dump(exclude_unset=True)
-    if "operator" in changes:
-        name = (changes["operator"] or "").strip()
-        agent = Agent.objects.filter(slug=name).first() if name else None
-        if name and (agent is None or agent.workspace_id not in _subtree(ws)):
+    whole = {k for k in ("enabled", "entry", "scope") if changes.get(k) is not None}
+    why = whole_learner_refusal(actor, ws, cap) if whole else ""
+    if why:
+        raise ProblemError(403, why, type_=TYPE_FORBIDDEN)
+    if "operators" in changes:
+        here = _subtree(ws)
+        names = sorted({n.strip() for n in changes.pop("operators") or [] if n.strip()})
+        agents = {a.slug: a for a in Agent.objects.filter(slug__in=names, workspace_id__in=here)}
+        missing = [n for n in names if n not in agents]
+        if missing:
             raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION,
-                               detail=f"no agent {name!r} in {ws} or a workspace below it")
-        changes["operator"] = agent
-        why = targets.operator_refusal(cap, agent)
+                               detail=f"no agent {', '.join(missing)} in {ws} or a workspace below it")
+        kept = [a for a in cap.operators.all() if a.workspace_id not in here]    # another workspace's: untouched
+        changes["operators"] = kept + [agents[n] for n in names]
+        why = targets.operator_refusal(cap, changes["operators"])
         if why:
             raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=why)
-    changes = {k: v for k, v in changes.items() if v is not None or k == "operator"}
+    changes = {k: v for k, v in changes.items() if v is not None}
     actor_mod.note(request, actor)
     try:
         # A learner nobody answers for becomes the PERSON's: an agent never answers for a learner.
@@ -221,7 +247,7 @@ def configure_learner(request: HttpRequest, slug: str, payload: LearnerConfigIn)
     except registry.RefusedError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     targets.follow(cap)
-    return _cap_out(cap)
+    return _cap_out(cap, actor.person)
 
 
 # ---- what a removal could not undo ---------------------------------------------------------------------------
@@ -310,17 +336,18 @@ def _target_or_404(ws: str, target_id: int) -> BrainTarget:
 def add_learning_target(request: HttpRequest, payload: BrainTargetIn) -> dict:
     """Aim a learner at the workspace the request is pinned to or one below it (`workspace`, default the pinned one), or
     at a workspace project there (`project`, a handle). Its runs then read only there, on a schedule of their own: a
-    normal canopy schedule on the learner's operator (`cron`, `timezone`; daily at 06:00 UTC by default), listed beside
-    the agent's other schedules, firing as its accountable admin's standing request. A system learner takes a workspace
-    or a project, a project learner a project. Refused when its operator lives outside that workspace and the ones
-    above it, it has no operator or nobody answers for it, or it is aimed there already."""
+    normal canopy schedule on the operator that runs it (`operator`: one of the learner's operators living in that
+    workspace or above; empty for the nearest one), with `cron` and `timezone` (daily at 06:00 UTC by default), listed
+    beside the agent's other schedules, firing as its accountable admin's standing request. A system learner takes a
+    workspace or a project, a project learner a project. Refused when no operator of it lives in that workspace or above
+    (or several are as near and none is named), nobody answers for it, or it is aimed there already."""
     actor = actor_mod.of(request)
     # Unpinned, the body's `workspace` is where it acts: it is also the MCP tool's routing argument, so the tool
     # reaches this route unpinned. The same rule then holds, with that workspace as the pin.
     if not getattr(request, "workspace_slug", None) and payload.workspace.strip():
         request.workspace_slug = payload.workspace.strip().lower()
     ws = _pinned(request)
-    cap = BrainCapability.objects.filter(slug=payload.learner).select_related("operator").first()
+    cap = BrainCapability.objects.filter(slug=payload.learner).prefetch_related("operators").first()
     if cap is None:
         raise ProblemError(404, "No such learner", type_=TYPE_NOT_FOUND)
     where = (payload.workspace or ws).strip().lower()
@@ -341,12 +368,9 @@ def add_learning_target(request: HttpRequest, payload: BrainTargetIn) -> dict:
                                 detail=f"no workspace project {payload.project!r} in {where}"))
         if not may_manage_target(actor, where, project):
             raise refused
-    why = targets.run_place_refusal(cap, where)
-    if why:
-        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=why)
     try:
         actor_mod.note(request, actor)
-        t = targets.add(cap, workspace=workspace, project=project, by=actor.user,
+        t = targets.add(cap, workspace=workspace, project=project, by=actor.user, operator=payload.operator,
                         cron=payload.cron or targets.DEFAULT_CRON, tz=payload.timezone or targets.DEFAULT_TZ)
     except targets.TargetRefusedError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
@@ -369,6 +393,30 @@ def remove_learning_target(request: HttpRequest, target_id: int):
         summary=f"{actor.label} took {t.capability.slug}'s target {targets.label(t)} away")
     targets.remove(t)
     return Status(204, None)
+
+
+@router.put("/brain/targets/{target_id}/operator", response={200: BrainTargetOut, **refusals(403, 404, 422)},
+            summary="Hand a learner's target to another of its operators (its owners and admins)")
+@gate("brain.manage", setting=True)  # a manager of its workspace or above, or the project's (actor.of)
+def set_target_operator(request: HttpRequest, target_id: int, payload: BrainTargetOperatorIn) -> dict:
+    """Which of the learner's operators runs this target: one living in the target's workspace or above. Its schedule
+    moves to that agent; a run still open finishes on the one it started with."""
+    actor = actor_mod.of(request)
+    t = _target_or_404(_pinned(request), target_id)
+    if not may_manage_target(actor, t.workspace_id, t.project):
+        raise ProblemError(403, f"Only the owners and admins of {t.workspace_id} (or an ancestor's) change its targets",
+                           type_=TYPE_FORBIDDEN)
+    before = t.schedule.agent.slug
+    try:
+        t = targets.set_operator(t, payload.operator)
+    except targets.TargetRefusedError as e:
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
+    actor_mod.note(request, actor)
+    audit.note_change(scope=f"brain-target:{t.pk}/operator", before={"operator": before},
+                      after={"operator": t.schedule.agent.slug}, workspace=t.workspace,
+                      summary=f"{actor.label} handed {t.capability.slug}'s target {targets.label(t)} from {before} to "
+                              f"{t.schedule.agent.slug}")
+    return target_out(t, can_manage=True)
 
 
 @router.post("/brain/targets/{target_id}/runs", response={200: BrainRunState, **refusals(403, 404, 422)},

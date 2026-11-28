@@ -160,9 +160,11 @@ class BrainCapability(models.Model):
     output_kinds = models.JSONField(default=list, blank=True)
     #: Who sees its outputs; derived from the class, may only narrow it.
     audience = models.JSONField(default=list, blank=True)
-    operator = models.ForeignKey("agents.Agent", null=True, blank=True, on_delete=models.SET_NULL,
-                                 related_name="+")
-    #: What a run of it starts with: one plugin command, `/<plugin>:<skill> [args]`, run by `operator`.
+    #: The agents that may operate it: run its targets and fix what it found. Each operates only where it lives and
+    #: below (`registry.placed`), so one learner has operators in several organisations and none reads another's.
+    #: Which one runs a target is that target's own (its schedule's agent, `BrainTarget.operator`).
+    operators = models.ManyToManyField("agents.Agent", blank=True, related_name="+")
+    #: What a run of it starts with: one plugin command, `/<plugin>:<skill> [args]`, run by an operator.
     entry = models.CharField(max_length=300, blank=True, default="")
     #: The canopy admin who registered it: whom its runs answer to (`runs.start`).
     registered_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
@@ -409,6 +411,7 @@ class BrainTarget(models.Model):
     #: A workspace project; null for a workspace target.
     project = models.ForeignKey("agents.AgentProject", null=True, blank=True, on_delete=models.CASCADE,
                                 related_name="+")
+    #: Its schedule, on the agent that operates this target: one of its learner's operators, placed here or above.
     schedule = models.OneToOneField("harness.AgentSchedule", on_delete=models.CASCADE, related_name="brain_target")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                    related_name="+")
@@ -430,6 +433,11 @@ class BrainTarget(models.Model):
     #: How long a dismissed finding's repeats fold into it and stay dismissed (`budget.dismiss_cooldown_days`; null:
     #: the default).
     dismiss_cooldown_days = models.PositiveIntegerField(null=True, blank=True)
+
+    @property
+    def operator(self):
+        """The agent that operates this target: its schedule's agent."""
+        return self.schedule.agent
 
     class Meta:
         constraints = [

@@ -20788,14 +20788,16 @@ export interface paths {
         };
         /**
          * What asking for a finding's fix would do
-         * @description Before the button is pressed: which agent is asked (the learner's operator), the words on the button, exactly
+         * @description Before the button is pressed: which agent is asked (the operator whose run found it, or the learner's operator
+         *     placed nearest the finding's workspace), the words on the button, exactly
          *     what happens, and the brief it sends word for word. Changes nothing.
          */
         readonly get: operations["get_output_fix_plan"];
         readonly put?: never;
         /**
-         * Ask the learner's operator agent to fix a finding
-         * @description Starts your conversation with the learner's operator agent (or continues the one you have about this finding)
+         * Ask a learner's operator agent to fix a finding
+         * @description Starts your conversation with its fixer, an operator of its learner in the finding's own organisation (or
+         *     continues the one you have about this finding)
          *     with the brief `GET …/fix` shows; the agent fixes it, opens a pull request and sets the finding done once it ships.
          *     The finding becomes `accepted` (Fixing). Only a person asks: an agent would be starting itself.
          */
@@ -20980,12 +20982,12 @@ export interface paths {
         readonly head?: never;
         /**
          * Enable or configure a learner from a workspace (its owners and admins)
-         * @description Enable or disable a learner, name its operator agent and the plugin command a run starts with, or narrow how
-         *     much of a session it reads, from the workspace the request is pinned to. Only a learner whose operator (if it has
-         *     one) is an agent of this workspace or below, and only to such an agent, which must also live where every target
-         *     of it is or above (its targets' schedules move to it). Enabling one that nobody active answers for makes you its
-         *     accountable admin: its targets' schedules act for you (an agent's turn: the person it answers to). What it may learn
-         *     and who sees it (its class, purposes, audience) are a canopy admin's, at its registration.
+         * @description From the workspace the request is pinned to: set which agents of it and below may operate a learner
+         *     (`operators`; operators elsewhere are kept, and one still running a target stays until the target is handed on),
+         *     and enable or disable it, set the plugin command a run starts with, or narrow how much of a session it reads, when
+         *     every operator it has lives here or below. Enabling one that nobody active answers for makes you its accountable
+         *     admin: its targets' schedules act for you (an agent's turn: the person it answers to). What it may learn and who
+         *     sees it (its class, purposes, audience) are a canopy admin's, at its registration.
          */
         readonly patch: operations["configure_learner"];
         readonly trace?: never;
@@ -21024,10 +21026,11 @@ export interface paths {
          * Aim a learner at a workspace or a project (its owners and admins)
          * @description Aim a learner at the workspace the request is pinned to or one below it (`workspace`, default the pinned one), or
          *     at a workspace project there (`project`, a handle). Its runs then read only there, on a schedule of their own: a
-         *     normal canopy schedule on the learner's operator (`cron`, `timezone`; daily at 06:00 UTC by default), listed beside
-         *     the agent's other schedules, firing as its accountable admin's standing request. A system learner takes a workspace
-         *     or a project, a project learner a project. Refused when its operator lives outside that workspace and the ones
-         *     above it, it has no operator or nobody answers for it, or it is aimed there already.
+         *     normal canopy schedule on the operator that runs it (`operator`: one of the learner's operators living in that
+         *     workspace or above; empty for the nearest one), with `cron` and `timezone` (daily at 06:00 UTC by default), listed
+         *     beside the agent's other schedules, firing as its accountable admin's standing request. A system learner takes a
+         *     workspace or a project, a project learner a project. Refused when no operator of it lives in that workspace or above
+         *     (or several are as near and none is named), nobody answers for it, or it is aimed there already.
          */
         readonly post: operations["add_learning_target"];
         readonly delete?: never;
@@ -21051,6 +21054,27 @@ export interface paths {
          * @description The learner stops running there; its schedule goes too. A run still open for it finishes; what was found stays.
          */
         readonly delete: operations["remove_learning_target"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/targets/{target_id}/operator": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Hand a learner's target to another of its operators (its owners and admins)
+         * @description Which of the learner's operators runs this target: one living in the target's workspace or above. Its schedule
+         *     moves to that agent; a run still open finishes on the one it started with.
+         */
+        readonly put: operations["set_target_operator"];
+        readonly post?: never;
+        readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -54830,11 +54854,10 @@ export interface components {
             /** Audience */
             readonly audience: readonly string[];
             /**
-             * Operator
-             * @description The agent that runs it, by slug.
-             * @default
+             * Operators
+             * @description The agents that may run it, by slug: only those of your own organisations (each runs it only where it lives and below).
              */
-            readonly operator: string;
+            readonly operators?: readonly string[];
             /**
              * Entry
              * @description The plugin command a run starts with.
@@ -54875,11 +54898,10 @@ export interface components {
              */
             readonly audience?: readonly string[] | null;
             /**
-             * Operator
-             * @description An agent's slug, or empty.
-             * @default
+             * Operators
+             * @description The agents that may run it, by slug.
              */
-            readonly operator: string;
+            readonly operators?: readonly string[];
             /**
              * Entry
              * @description One plugin command, `/<plugin>:<skill> [args]`.
@@ -54915,8 +54937,11 @@ export interface components {
              * @description May only narrow what the class allows.
              */
             readonly audience?: readonly string[] | null;
-            /** Operator */
-            readonly operator?: string | null;
+            /**
+             * Operators
+             * @description Every agent that may run it, by slug (replaces the set).
+             */
+            readonly operators?: readonly string[] | null;
             /** Entry */
             readonly entry?: string | null;
             /** Enabled */
@@ -55476,8 +55501,11 @@ export interface components {
             readonly enabled: boolean;
             /** Scope */
             readonly scope: string;
-            /** Operator */
-            readonly operator: string;
+            /**
+             * Operators
+             * @description The agents that may run it that you may see: those of your own organisations.
+             */
+            readonly operators?: readonly string[];
             /**
              * Entry
              * @description The plugin command a run starts with.
@@ -55502,7 +55530,7 @@ export interface components {
             readonly targets: number;
             /**
              * Configurable
-             * @description Whether you may enable or configure it here: you manage this workspace's learning and its operator, if any, lives in this workspace or below.
+             * @description Whether you may configure it here: you manage this workspace's learning. Its operators here and below are yours to set; whether it is on, its entry and its scope also need every operator it has to live here or below.
              * @default false
              */
             readonly configurable: boolean;
@@ -56187,10 +56215,10 @@ export interface components {
             /** Enabled */
             readonly enabled?: boolean | null;
             /**
-             * Operator
-             * @description An agent's slug in this workspace or below, or empty for none.
+             * Operators
+             * @description The agents of this workspace or below that may run it, by slug; operators elsewhere are kept. Empty: none here.
              */
-            readonly operator?: string | null;
+            readonly operators?: readonly string[] | null;
             /**
              * Entry
              * @description One plugin command, `/<plugin>:<skill> [args]`.
@@ -56230,6 +56258,20 @@ export interface components {
              * @default
              */
             readonly timezone: string;
+            /**
+             * Operator
+             * @description Which of the learner's operators runs it, by slug: one living in that workspace or above. Empty: the nearest such operator (named when several are as near).
+             * @default
+             */
+            readonly operator: string;
+        };
+        /** BrainTargetOperatorIn */
+        readonly BrainTargetOperatorIn: {
+            /**
+             * Operator
+             * @description One of the learner's operators living in the target's workspace or above, by slug.
+             */
+            readonly operator: string;
         };
         /** BrainTargetBudgetIn */
         readonly BrainTargetBudgetIn: {
@@ -84974,6 +85016,59 @@ export interface operations {
             };
             /** @description Not Found */
             readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly set_target_operator: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly target_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainTargetOperatorIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainTargetOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

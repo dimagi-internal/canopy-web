@@ -54,7 +54,7 @@ def w(settings):
         LearningConsent.objects.create(user=u, classes=["system", "project"])
     registry.ensure_learners()                       # what migration 0007 seeds; this database has no migrations
     system = BrainCapability.objects.get(slug="system-learning")
-    registry.update(system, by=root, operator=operator, entry="/canopy:brain-learn", enabled=True)
+    registry.update(system, by=root, operators=[operator], entry="/canopy:brain-learn", enabled=True)
     out.update(root=root, operator=operator, system=BrainCapability.objects.get(slug="system-learning"))
     out["target"] = aim(out["system"], out["ws"])
     return out
@@ -86,12 +86,14 @@ def test_run_now_starts_one_system_run_for_its_target_and_refuses_a_second(w):
 @pytest.mark.parametrize(("change", "words"), [
     ({"gate": False}, "learning reads are off"),
     ({"enabled": False}, "disabled"),
-    ({"operator": None}, "no operator"),
+    ({"operators": None}, "not an operator of system-learning"),
     ({"entry": ""}, "no entry"),
 ])
 def test_run_now_says_why_it_cannot_start(w, settings, change, words):
     if change.pop("gate", True) is False:
         reads(w["ws"], False)
+    if change.pop("operators", True) is None:
+        w["system"].operators.clear()
     BrainCapability.objects.filter(slug="system-learning").update(**change)
     r = _run(w)
     assert r.status_code == 422 and words in r.json()["detail"]
@@ -127,7 +129,7 @@ def test_the_run_answers_to_the_learner_s_admin_and_a_person_learner_takes_no_ta
 
 def test_a_project_learner_takes_a_project_target(w):
     proj = BrainCapability.objects.get(slug="project-learning")
-    registry.update(proj, by=w["root"], operator=w["operator"], entry="/canopy:brain-learn", enabled=True)
+    registry.update(proj, by=w["root"], operators=[w["operator"]], entry="/canopy:brain-learn", enabled=True)
     project = AgentProject.objects.create(agent=w["operator"], ext_id="P1", name="Supply", handle="supply",
                                           workspace=w["ws"], status=AgentProject.ACTIVE)
     add = lambda **b: _client(w["root"]).post("/api/w/acme/brain/targets", {"learner": "project-learning", **b},  # noqa: E731

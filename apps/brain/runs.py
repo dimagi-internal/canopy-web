@@ -68,8 +68,21 @@ def subject_of(cap: BrainCapability, subject=None, scope: str = "") -> tuple[str
     return _subject(cap, subject, scope)
 
 
+def operator_for(cap: BrainCapability, scope: str = "", operator=None, target=None):
+    """The agent a run of `cap` for `scope` is a turn of: the one given, else its target's, else the operator placed
+    nearest `scope` (`registry.nearest`); with no scope, its only operator. None: no operator may run it."""
+    if operator is not None:
+        return operator
+    if target is not None:
+        return target.operator
+    if scope:
+        return registry.nearest(cap, scope)
+    ops = registry.operators_of(cap)
+    return ops[0] if len(ops) == 1 else None
+
+
 def refusal(cap: BrainCapability, subject=None, *, scope: str = "", need_entry: bool = True,
-            accountable=None) -> str:
+            accountable=None, operator=None) -> str:
     """Why a run of `cap` for `subject` in `scope` cannot start now, in words its starter can act on, or "". `start`
     asks the same; "Run now" also needs the plugin command the run starts with (`entry`) and names who answers for the
     run (`accountable`, else the feature's own admin)."""
@@ -78,8 +91,11 @@ def refusal(cap: BrainCapability, subject=None, *, scope: str = "", need_entry: 
         return why
     if not cap.enabled:
         return f"{cap.slug} is disabled"
-    if cap.operator_id is None:
-        return f"{cap.slug} has no operator agent"
+    agent = operator_for(cap, scope, operator)
+    if agent is None:
+        return f"{cap.slug} has no operator agent" + (f" placed at {scope} or above it" if scope else "")
+    if scope and (why := registry.placement_refusal(cap, agent, scope)):
+        return why
     if need_entry and not cap.entry:
         return f"{cap.slug} has no entry (the plugin command a run starts with)"
     if accountable is None and registry.accountable(cap) is None:
@@ -106,14 +122,19 @@ def prompt(cap: BrainCapability, run: BrainRun, *, accountable=None) -> str:
 
 @transaction.atomic
 def start(cap: BrainCapability, *, subject=None, purpose: str = "", scope: str = "",
-          accountable=None, target=None, slot=None) -> BrainRun:
+          accountable=None, target=None, slot=None, operator=None) -> BrainRun:
     """Start one run of `cap` about `subject`, reading only `scope`'s subtree when given, answering to
-    `accountable` (the person who started it) or else the feature's own admin (`registry.accountable`)."""
+    `accountable` (the person who started it) or else the feature's own admin (`registry.accountable`), as a turn of
+    `operator` (else its target's, else the operator placed nearest `scope`: `operator_for`), which must be one of
+    its operators living at `scope` or above."""
     why = learning_reads.run_refusal(cap, subject, scope)
     if why:
         raise StartRefusedError(why)
-    if not cap.enabled or cap.operator_id is None:
+    agent = operator_for(cap, scope, operator, target)
+    if not cap.enabled or agent is None:
         raise StartRefusedError(f"{cap.slug} is not enabled or has no operator agent")
+    if scope and (why := registry.placement_refusal(cap, agent, scope)):
+        raise StartRefusedError(why)
     purpose = purpose or (cap.purposes or [""])[0]
     if purpose not in (cap.purposes or []):
         raise StartRefusedError(f"{cap.slug} does not declare the purpose {purpose!r}")
@@ -128,7 +149,7 @@ def start(cap: BrainCapability, *, subject=None, purpose: str = "", scope: str =
     except IntegrityError as e:
         raise StartRefusedError(f"a run of {cap.slug} for this subject is already open") from e
     session = session_services.create_session(
-        workspace=cap.operator.workspace, agent=cap.operator, title=f"{cap.name}: learning run {run.pk}",
+        workspace=agent.workspace, agent=agent, title=f"{cap.name}: learning run {run.pk}",
         metadata={BRAIN_RUN_METADATA_KEY: str(run.pk), **({"brain_target": target.pk} if target is not None else {})})
     run.session = session
 

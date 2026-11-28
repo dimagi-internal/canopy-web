@@ -22,6 +22,7 @@ from apps.brain.models import (
 )
 from apps.canopy_sessions.models import Message, Session, SessionParticipant
 from apps.events.models import SettingChange
+from apps.harness.models import AgentSchedule
 from apps.mcp import api_tools
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
@@ -78,7 +79,7 @@ def w():
                            author={"user_id": people["alice"].pk})
     source = sources.for_session(s)
     system = BrainCapability.objects.get(slug="system-learning")
-    registry.update(system, by=root, operator=ada, entry="/canopy:brain-learn", enabled=True)
+    registry.update(system, by=root, operators=[ada], entry="/canopy:brain-learn", enabled=True)
     aim(BrainCapability.objects.get(slug="system-learning"), connect, by=root)
     finding = BrainOutput.objects.create(capability=system, kind="finding", workspace=connect, subject_type="system",
                                          subject="connect", title="connect finding")
@@ -160,17 +161,17 @@ def test_anyone_else_may_not_run_a_learner(w, who):
 
 @pytest.mark.parametrize("who", ALLOWED)
 def test_a_manager_enables_and_configures_a_learner_operated_here(w, who):
-    r = _configure(w[who], "connect", "project-learning", operator="cee", entry="/canopy:brain-learn", enabled=True)
+    r = _configure(w[who], "connect", "project-learning", operators=["cee"], entry="/canopy:brain-learn", enabled=True)
     assert r.status_code == 200, r.content
     cap = BrainCapability.objects.get(slug="project-learning")
-    assert cap.enabled and cap.operator == w["cee"] and cap.entry == "/canopy:brain-learn"
+    assert cap.enabled and list(cap.operators.all()) == [w["cee"]] and cap.entry == "/canopy:brain-learn"
     assert registry.accountable(cap) == w[who]                          # nobody answered for it: now they do
     assert _configure(w[who], "connect", "project-learning", enabled=False).json()["enabled"] is False
 
 
 @pytest.mark.parametrize("who", REFUSED)
 def test_anyone_else_may_not_configure_a_learner(w, who):
-    r = _configure(w[who], "connect", "project-learning", operator="cee", enabled=True)
+    r = _configure(w[who], "connect", "project-learning", operators=["cee"], enabled=True)
     assert r.status_code in (403, 404)
     assert not BrainCapability.objects.get(slug="project-learning").enabled
 
@@ -181,30 +182,44 @@ def test_a_sub_workspace_admin_manages_nothing_above_it(w):
     a = w["connect_admin"]
     assert _put_reads(a, "dimagi", True).status_code in (403, 404)
     assert _run(a, ws="dimagi").status_code in (403, 404)
-    assert _configure(a, "dimagi", "project-learning", operator="ada").status_code in (403, 404)
-    # The learner operated at dimagi is configured at dimagi, not from connect.
-    assert _configure(a, "connect", "system-learning", enabled=False).status_code == 403
+    assert _configure(a, "dimagi", "project-learning", operators=["ada"]).status_code in (403, 404)
+    # The learner operated at dimagi is switched at dimagi, not from connect.
+    r = _configure(a, "connect", "system-learning", enabled=False)
+    assert r.status_code == 403 and "operators outside connect" in r.json()["title"]
     assert BrainCapability.objects.get(slug="system-learning").enabled
     assert "dimagi" not in {s["workspace"] for s in _client(a).get("/api/w/connect/brain/state").json()["sources"]}
 
 
 def test_a_learner_is_given_only_an_operator_of_this_subtree(w):
-    r = _configure(w["connect_admin"], "connect", "project-learning", operator="lab")    # a sibling's agent
+    r = _configure(w["connect_admin"], "connect", "project-learning", operators=["lab"])    # a sibling's agent
     assert r.status_code == 422 and "no agent" in r.json()["detail"]
-    r = _configure(w["connect_admin"], "connect", "project-learning", operator="ada")    # the parent's agent
+    r = _configure(w["connect_admin"], "connect", "project-learning", operators=["ada"])    # the parent's agent
     assert r.status_code == 422
-    assert BrainCapability.objects.get(slug="project-learning").operator is None
+    assert not BrainCapability.objects.get(slug="project-learning").operators.exists()
+
+
+def test_a_sub_workspace_adds_its_own_operator_and_leaves_the_parent_s_alone(w):
+    """connect's admin makes cee an operator of system-learning beside dimagi's ada: they set only connect's
+    operators, see only their organisation's, and cannot switch the learner off for dimagi."""
+    r = _configure(w["connect_admin"], "connect", "system-learning", operators=["cee"])
+    assert r.status_code == 200, r.content
+    assert set(w["system"].operators.values_list("slug", flat=True)) == {"ada", "cee"}
+    assert _configure(w["connect_admin"], "connect", "system-learning", operators=[]).status_code == 200
+    assert list(w["system"].operators.values_list("slug", flat=True)) == ["ada"]          # dimagi's stays
+    assert _configure(w["connect_admin"], "connect", "system-learning", entry="/x:y").status_code == 403
 
 
 def test_run_now_refuses_an_operator_that_lives_below_or_beside(w):
     reads(w["dimagi"])
-    BrainCapability.objects.filter(slug="system-learning").update(operator=w["lab_agent"])
+    t = BrainTarget.objects.get(workspace_id="connect", capability__slug="system-learning")
+    w["system"].operators.add(w["lab_agent"], w["cee"])
+    AgentSchedule.objects.filter(pk=t.schedule_id).update(agent=w["lab_agent"])
     r = _run(w["connect_owner"])
-    assert r.status_code == 422 and "operator lives outside" in r.json()["detail"]
-    BrainCapability.objects.filter(slug="system-learning").update(operator=w["cee"])
-    top = aim(BrainCapability.objects.get(slug="system-learning"), w["dimagi"], by=w["root"])
+    assert r.status_code == 422 and "lives outside" in r.json()["detail"]
+    top = aim(BrainCapability.objects.get(slug="system-learning"), w["dimagi"], by=w["root"], operator="ada")
+    AgentSchedule.objects.filter(pk=top.schedule_id).update(agent=w["cee"])
     r = _run(w["dimagi_owner"], ws="dimagi", target=top)                 # a child's agent reading its parent
-    assert r.status_code == 422 and "operator lives outside" in r.json()["detail"]
+    assert r.status_code == 422 and "lives outside" in r.json()["detail"]
 
 
 def test_the_management_routes_refuse_an_agents_stored_token(w):

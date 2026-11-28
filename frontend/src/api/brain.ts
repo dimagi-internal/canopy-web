@@ -55,7 +55,8 @@ export async function setLearningReads(ws: string, on: boolean | null): Promise<
   return unwrap(res, 'Could not change learning reads') as LearningReads
 }
 
-/** Enable or configure a learner whose operator lives at `ws` or below (its owners and admins). */
+/** Set which agents of `ws` and below operate a learner, or (when all its operators live there) enable it or change its
+ *  entry (its owners and admins). Send only what changes. */
 export async function configureLearner(ws: string, slug: string, body: LearnerConfig): Promise<BrainLearner> {
   const res = await apiV2.PATCH('/api/brain/learners/{slug}/', { params: { path: { slug } }, body, headers: pin(ws) })
   return unwrap(res, 'Could not change the learner') as BrainLearner
@@ -68,6 +69,14 @@ export type BrainTargetIn = components['schemas']['BrainTargetIn']
 export async function addTarget(ws: string, body: BrainTargetIn): Promise<BrainTarget> {
   const res = await apiV2.POST('/api/brain/targets', { body, headers: pin(ws) })
   return unwrap(res, 'Could not add the target') as BrainTarget
+}
+
+/** Hand a target to another of its learner's operators living in the target's workspace or above. */
+export async function setTargetOperator(ws: string, id: number, operator: string): Promise<BrainTarget> {
+  const res = await apiV2.PUT('/api/brain/targets/{target_id}/operator', {
+    params: { path: { target_id: id } }, body: { operator }, headers: pin(ws),
+  })
+  return unwrap(res, 'Could not change who runs the target') as BrainTarget
 }
 
 /** Take a learner's target away; its schedule goes with it. */

@@ -41,13 +41,14 @@ from .schemas import (
 router = Router(auth=session_auth, tags=["brain"])
 
 
-def _cap_out(c: BrainCapability, *, shown: bool = True) -> dict:
-    """A learner as the API shows it. `shown` False (`registry.shown_to`: another tenant's) leaves out who operates
-    it and the command its runs start with."""
+def _cap_out(c: BrainCapability, user, *, shown: bool = True) -> dict:
+    """A learner as the API shows it to `user`: only the operators of their own organisations
+    (`registry.operators_shown`). `shown` False (`registry.shown_to`: another tenant's) also leaves out the command its
+    runs start with."""
     return {"slug": c.slug, "name": c.name, "description": c.description, "purpose_class": c.purpose_class,
             "subject_type": c.subject_type, "purposes": c.purposes, "source_kinds": c.source_kinds,
             "output_kinds": c.output_kinds, "audience": c.audience,
-            "operator": c.operator.slug if c.operator_id and shown else "", "entry": c.entry if shown else "",
+            "operators": registry.operators_shown(user, c) if shown else [], "entry": c.entry if shown else "",
             "enabled": c.enabled, "scope": c.scope}
 
 
@@ -56,13 +57,13 @@ def _superuser(request: HttpRequest) -> None:
         raise ProblemError(403, "Only a canopy admin may register what learns", type_=TYPE_FORBIDDEN)
 
 
-def _operator(slug: str):
-    if not slug:
-        return None
-    agent = Agent.objects.filter(slug=slug).first()
-    if agent is None:
-        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=f"no agent {slug!r}")
-    return agent
+def _operators(slugs) -> list:
+    names = sorted({s.strip() for s in slugs or [] if s.strip()})
+    agents = {a.slug: a for a in Agent.objects.filter(slug__in=names)}
+    missing = [n for n in names if n not in agents]
+    if missing:
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=f"no agent {', '.join(missing)}")
+    return [agents[n] for n in names]
 
 
 @router.get("/brain/capabilities/", response=list[CapabilityOut], summary="What learns from canopy's sessions")
@@ -71,9 +72,9 @@ def list_capabilities(request: HttpRequest) -> list[dict]:
     """Every registered capability: its class, the purposes it reads for and who sees what it produces.
     What a person agrees to when they agree to a class. Which agent operates one, and the command its runs start
     with, only inside the operator's own organisation (`registry.shown_to`)."""
-    caps = list(BrainCapability.objects.select_related("operator").order_by("slug"))
+    caps = list(BrainCapability.objects.prefetch_related("operators").order_by("slug"))
     shown = registry.shown_to(request.user, caps)
-    return [_cap_out(c, shown=c.pk in shown) for c in caps]
+    return [_cap_out(c, request.user, shown=c.pk in shown) for c in caps]
 
 
 @router.post("/brain/capabilities/", response={200: CapabilityOut, **refusals(403, 422)},
@@ -85,11 +86,11 @@ def register_capability(request: HttpRequest, payload: CapabilityIn) -> dict:
     only what people agreed to."""
     _superuser(request)
     try:
-        cap = registry.register(**{**payload.model_dump(), "operator": _operator(payload.operator),
+        cap = registry.register(**{**payload.model_dump(), "operators": _operators(payload.operators),
                                    "registered_by": request.user})
     except registry.RefusedError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
-    return _cap_out(cap)
+    return _cap_out(cap, request.user)
 
 
 @router.patch("/brain/capabilities/{slug}/", response={200: CapabilityOut, **refusals(403, 404, 422)},
@@ -103,9 +104,9 @@ def patch_capability(request: HttpRequest, slug: str, payload: CapabilityPatch) 
     if cap is None:
         raise ProblemError(404, "No such learner", type_=TYPE_NOT_FOUND)
     changes = payload.model_dump(exclude_unset=True)
-    if "operator" in changes:
-        changes["operator"] = _operator(changes["operator"] or "")
-        why = targets.operator_refusal(cap, changes["operator"])
+    if "operators" in changes:
+        changes["operators"] = _operators(changes["operators"])
+        why = targets.operator_refusal(cap, changes["operators"])
         if why:
             raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=why)
     try:
@@ -113,7 +114,7 @@ def patch_capability(request: HttpRequest, slug: str, payload: CapabilityPatch) 
     except registry.RefusedError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     targets.follow(cap)
-    return _cap_out(cap)
+    return _cap_out(cap, request.user)
 
 
 # ---- who manages whom -----------------------------------------------------------------------------
@@ -233,7 +234,7 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
     acting = None if as_person else actor_mod.resolve(request)[0]
     acting = acting if acting is not None and acting.is_agent else None
     qs = (outputs.visible_to(request.user, as_person=as_person, acting=acting)
-          .select_related("capability", "capability__operator", "status_by", "run")
+          .select_related("capability", "status_by", "run__session__agent")
           .filter(workspace_id__in=scope.of_request(request)).order_by("-created_at", "-pk"))
     if subject_type:
         qs = qs.filter(subject_type=subject_type)
@@ -250,6 +251,13 @@ def _outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
     fades: dict = {}
     reach = findings.breadth(rows)
     fixing = fixes.sessions_of(user, rows)
+    memo_fixer: dict = {}
+    fixer = {}
+    for o in rows:                       # one placement per learner, workspace and finding run's agent, not per row
+        key = (o.capability_id, o.workspace_id, o.run.session.agent_id if o.run_id and o.run.session_id else None)
+        if key not in memo_fixer:
+            memo_fixer[key] = fixes.fixer(o)
+        fixer[o.pk] = memo_fixer[key]
 
     def may_set(o) -> bool:
         if acting is not None:
@@ -267,10 +275,9 @@ def _outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "breadth": findings.breadth_label(o, reach[o.pk]["sessions"]),
              "sightings": findings.sighting_times(o),
              "may_set_status": may_set(o),
-             "fixer": ({"slug": o.capability.operator.slug, "name": o.capability.operator.name or
-                        o.capability.operator.slug} if o.capability.operator_id else None),
+             "fixer": ({"slug": f.slug, "name": f.name or f.slug} if (f := fixer[o.pk]) is not None else None),
              "fix_session": fixing.get(o.pk),
-             "may_request_fix": as_person and acting is None and o.capability.operator_id is not None and may_set(o),
+             "may_request_fix": as_person and acting is None and fixer[o.pk] is not None and may_set(o),
              "sessions": [named[s] for s in cited.get(str(o.pk), []) if s in named],
              "hidden_sessions": sum(1 for s in cited.get(str(o.pk), []) if s not in named),
              "source_sessions": [{"source": src, **named[s]} for src, s in by_source.get(str(o.pk), []) if s in named]}
@@ -307,7 +314,7 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
 def _fixable_or_404(request: HttpRequest, output_id: int) -> BrainOutput:
     """A finding the person themselves reads and acts for; anything else is the same 404 or a 403."""
     user = person.the_person(request)
-    out = (BrainOutput.objects.select_related("capability", "capability__operator", "status_by", "run")
+    out = (BrainOutput.objects.select_related("capability", "status_by", "run__session__agent")
            .filter(pk=output_id, state=BrainOutput.ACTIVE, workspace_id__in=wsvc.request_member_slugs(request))
            .first())
     if out is None or not outputs.visible_to(user, as_person=True).filter(pk=out.pk).exists():
@@ -321,17 +328,19 @@ def _fixable_or_404(request: HttpRequest, output_id: int) -> BrainOutput:
             summary="What asking for a finding's fix would do")
 @gate("brain.manage", "self")  # the person themselves, who acts for its audience (findings.acts_for)
 def get_output_fix_plan(request: HttpRequest, output_id: int) -> dict:
-    """Before the button is pressed: which agent is asked (the learner's operator), the words on the button, exactly
+    """Before the button is pressed: which agent is asked (the operator whose run found it, or the learner's operator
+    placed nearest the finding's workspace), the words on the button, exactly
     what happens, and the brief it sends word for word. Changes nothing."""
     out = _fixable_or_404(request, output_id)
     return fixes.plan(out, request.user)
 
 
 @router.post("/brain/outputs/{output_id}/fix", response={200: BrainOutputFixOut, **refusals(403, 404, 422)},
-             summary="Ask the learner's operator agent to fix a finding")
+             summary="Ask a learner's operator agent to fix a finding")
 @gate("brain.manage", "self", kind="action")  # the person themselves, who acts for its audience (findings.acts_for)
 def ask_output_fix(request: HttpRequest, output_id: int) -> dict:
-    """Starts your conversation with the learner's operator agent (or continues the one you have about this finding)
+    """Starts your conversation with its fixer, an operator of its learner in the finding's own organisation (or
+    continues the one you have about this finding)
     with the brief `GET …/fix` shows; the agent fixes it, opens a pull request and sets the finding done once it ships.
     The finding becomes `accepted` (Fixing). Only a person asks: an agent would be starting itself."""
     out = _fixable_or_404(request, output_id)

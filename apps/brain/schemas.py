@@ -77,7 +77,8 @@ class CapabilityOut(StrictModel):
     source_kinds: list[str]
     output_kinds: list[str]
     audience: list[str]
-    operator: str = Field("", description="The agent that runs it, by slug.")
+    operators: list[str] = Field(default_factory=list, description="The agents that may run it, by slug: only those "
+                                 "of your own organisations (each runs it only where it lives and below).")
     entry: str = Field("", description="The plugin command a run starts with.")
     enabled: bool
     scope: str = Field("full", description="How much of a session it reads: full, conversation, userinput or opening.")
@@ -94,7 +95,7 @@ class CapabilityIn(StrictModel):
     source_kinds: list[str] = Field(default_factory=lambda: ["session"])
     output_kinds: list[str] = Field(default_factory=list)
     audience: list[str] | None = Field(None, description="At most its class's audience; omitted means all of it.")
-    operator: str = Field("", description="An agent's slug, or empty.")
+    operators: list[str] = Field(default_factory=list, description="The agents that may run it, by slug.")
     entry: str = Field("", description="One plugin command, `/<plugin>:<skill> [args]`.")
     enabled: bool = False
     scope: Literal["full", "conversation", "userinput", "opening"] = "full"
@@ -109,7 +110,7 @@ class CapabilityPatch(StrictModel):
     source_kinds: list[str] | None = None
     output_kinds: list[str] | None = None
     audience: list[str] | None = Field(None, description="May only narrow what the class allows.")
-    operator: str | None = None
+    operators: list[str] | None = Field(None, description="Every agent that may run it, by slug (replaces the set).")
     entry: str | None = None
     enabled: bool | None = None
     scope: Literal["full", "conversation", "userinput", "opening"] | None = Field(
@@ -402,14 +403,16 @@ class BrainLearnerState(StrictModel):
     purpose_class: str
     enabled: bool
     scope: str
-    operator: str
+    operators: list[str] = Field(default_factory=list, description="The agents that may run it that you may see: "
+                                 "those of your own organisations.")
     entry: str = Field("", description="The plugin command a run starts with.")
     accountable: str = Field(description="The canopy admin its runs act for, or empty: nobody active.")
     runnable: bool = Field(description="Whether it can be aimed at a target and run at all: a project or system "
                            "learner, never the built-in project readers or a per-person learner.")
     targets: int = Field(0, description="How many targets it has here and below: with none it does not run.")
-    configurable: bool = Field(False, description="Whether you may enable or configure it here: you manage this "
-                               "workspace's learning and its operator, if any, lives in this workspace or below.")
+    configurable: bool = Field(False, description="Whether you may configure it here: you manage this workspace's "
+                               "learning. Its operators here and below are yours to set; whether it is on, its entry "
+                               "and its scope also need every operator it has to live here or below.")
 
 
 class LearningReadsChange(StrictModel):
@@ -442,7 +445,8 @@ class LearnerConfigIn(StrictModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool | None = None
-    operator: str | None = Field(None, description="An agent's slug in this workspace or below, or empty for none.")
+    operators: list[str] | None = Field(None, description="The agents of this workspace or below that may run it, by "
+                                        "slug; operators elsewhere are kept. Empty: none here.")
     entry: str | None = Field(None, description="One plugin command, `/<plugin>:<skill> [args]`.")
     scope: Literal["full", "conversation", "userinput", "opening"] | None = Field(
         None, description="May only narrow: full, conversation, userinput, opening.")
@@ -718,6 +722,15 @@ class BrainTargetIn(StrictModel):
     project: str = Field("", description="A workspace project's handle there, for a project target.")
     cron: str = Field("", description="Its schedule, 5-field cron; empty for daily at 06:00.")
     timezone: str = Field("", description="An IANA time zone; empty for UTC.")
+    operator: str = Field("", description="Which of the learner's operators runs it, by slug: one living in that "
+                          "workspace or above. Empty: the nearest such operator (named when several are as near).")
+
+
+class BrainTargetOperatorIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operator: str = Field(min_length=1, description="One of the learner's operators living in the target's workspace "
+                          "or above, by slug.")
 
 
 class LearningOptInIn(StrictModel):
