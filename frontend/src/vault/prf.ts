@@ -2,9 +2,10 @@
  * Passkey + WebAuthn PRF: the key that seals a person's vault
  * key comes from their passkey's PRF output, which never leaves this browser.
  *
- * One assertion does two jobs: it is the ordinary passkey step-up (the server
- * verifies it and opens its five-minute window), and — through
- * `extensions.prf.eval.first = prf_input` — it yields the 32-byte PRF output.
+ * One assertion does two jobs: it is the passkey ceremony the server began (a
+ * step-up that opens its five-minute window, or an approval made for one request:
+ * `touchWithPrf`), and — through `extensions.prf.eval.first = prf_input` — it
+ * yields the 32-byte PRF output.
  * The PRF RESULT is stripped from the credential before it is sent to the
  * server: the server needs the signature, never the secret.
  */
@@ -90,13 +91,19 @@ function stripPrfResults(json: Record<string, unknown>): Record<string, unknown>
   return { ...json, clientExtensionResults: ext }
 }
 
-/** Assert a passkey with PRF, and step up with the same touch. */
-export async function assertWithPrf(prfInputB64u: string, opts: { allow?: string[] } = {}): Promise<PrfAssertion> {
-  const begin = await apiV2.POST('/api/passkeys/step-up/begin')
-  if (!begin.data) {
-    throw new Error(problemMessage((begin as { error?: unknown }).error, 'Could not start the passkey check'))
-  }
-  const options = toRequestOptions(begin.data.options as Record<string, unknown>)
+export interface PrfTouch extends PrfAssertion {
+  /** The assertion as the server verifies it, the PRF result already stripped: safe to send. */
+  credential: Record<string, unknown>
+}
+
+/**
+ * ONE passkey touch on the server's `options` (any ceremony: a step-up, an approval made for one
+ * request) that also yields the PRF output for `prfInputB64u`. Makes no request: the caller sends
+ * `credential` to whichever `finish` began it, and keeps `prf` in this browser.
+ */
+export async function touchWithPrf(serverOptions: Record<string, unknown>, prfInputB64u: string,
+                                   opts: { allow?: string[] } = {}): Promise<PrfTouch> {
+  const options = toRequestOptions(serverOptions)
   if (opts.allow) {
     options.allowCredentials = (options.allowCredentials ?? []).filter((d) =>
       opts.allow!.includes(bufferId(d.id as ArrayBuffer)))
@@ -117,13 +124,21 @@ export async function assertWithPrf(prfInputB64u: string, opts: { allow?: string
     : first instanceof ArrayBuffer ? new Uint8Array(first).slice()
       : new Uint8Array((first as ArrayBufferView).buffer, (first as ArrayBufferView).byteOffset,
         (first as ArrayBufferView).byteLength).slice()
-  const finish = await apiV2.POST('/api/passkeys/step-up/finish', {
-    body: { credential: stripPrfResults(credentialToJSON(asserted)) },
-  })
+  return { cred: asserted.id, prf, credential: stripPrfResults(credentialToJSON(asserted)) }
+}
+
+/** Assert a passkey with PRF, and step up with the same touch. */
+export async function assertWithPrf(prfInputB64u: string, opts: { allow?: string[] } = {}): Promise<PrfAssertion> {
+  const begin = await apiV2.POST('/api/passkeys/step-up/begin')
+  if (!begin.data) {
+    throw new Error(problemMessage((begin as { error?: unknown }).error, 'Could not start the passkey check'))
+  }
+  const touch = await touchWithPrf(begin.data.options as Record<string, unknown>, prfInputB64u, opts)
+  const finish = await apiV2.POST('/api/passkeys/step-up/finish', { body: { credential: touch.credential } })
   if (!finish.data) {
     throw new Error(problemMessage((finish as { error?: unknown }).error, 'The passkey could not be verified'))
   }
-  return { cred: asserted.id, prf }
+  return { cred: touch.cred, prf: touch.prf }
 }
 
 function bufferId(buf: ArrayBuffer): string {

@@ -56,6 +56,11 @@ class AwsSealedRoleOut(Schema):
     #: The agents standing for the role, each of which may have its own sealed key.
     standing: list[str] = []
     keys: list[AwsSealedKeyOut] = []
+    #: What a key for this role is sealed under (`zk-v1` binding and name, kv 0): the approvers' copy,
+    #: and each standing agent's (`agent` -> binding). Seal with exactly these.
+    key_name: str = aws_sealed.KEY_NAME
+    approvers_binding: str = ""
+    standing_bindings: dict[str, str] = {}
 
 
 class AwsSealedHolderOut(Schema):
@@ -103,10 +108,17 @@ def list_aws_sealed_keys(request: HttpRequest) -> list[AwsSealedRoleOut]:
     (ids and who holds them; never a value canopy-web could use)."""
     _superuser(request, "Sealed AWS keys")
     rows = list(AwsSealedKey.objects.select_related("agent", "created_by"))
-    return [AwsSealedRoleOut(role=role, role_arn=arn, summary=aws_grants.summary(role),
-                             standing=aws_grants.standing(role) or [],
-                             keys=[_key_out(r) for r in rows if r.role == role])
-            for role, arn in sorted(aws_grants.roles().items())]
+    standing_agents = {a.slug: a for a in Agent.objects.filter(
+        slug__in={s for role in aws_grants.roles() for s in (aws_grants.standing(role) or [])})}
+    out = []
+    for role, arn in sorted(aws_grants.roles().items()):
+        standing = aws_grants.standing(role) or []
+        out.append(AwsSealedRoleOut(
+            role=role, role_arn=arn, summary=aws_grants.summary(role), standing=standing,
+            keys=[_key_out(r) for r in rows if r.role == role], approvers_binding=aws_sealed.key_binding(role),
+            standing_bindings={s: aws_sealed.key_binding(role, standing_agents[s])
+                               for s in standing if s in standing_agents}))
+    return out
 
 
 @keys_router.get("/sealed-keys/holders", response=list[AwsSealedHolderOut],

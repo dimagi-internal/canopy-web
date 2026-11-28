@@ -220,14 +220,52 @@ def test_a_sealed_request_needs_the_roles_key_and_only_a_holder_may_approve_it(w
     assert any("sealed key" in line for line in page["plan"])
 
 
-def _approved_sealed_grant(w, minutes=60):
+def _session(expires: dt.datetime) -> str:
+    return json.dumps({"AccessKeyId": "ASIASESSION", "SecretAccessKey": "s", "SessionToken": "t",
+                       "Expiration": expires.isoformat()})
+
+
+def _pending_sealed_grant(w, minutes=60):
     _register(_browser(w.owner), "labs-readwrite", _seal_to_jj(w))
-    card = _ask(w, minutes=minutes).json()
-    row = AgentAwsRoleRequest.objects.get(pk=card["id"])
-    r = approve_approval(w.owner, row.approval_id)
+    return AgentAwsRoleRequest.objects.get(pk=_ask(w, minutes=minutes).json()["id"])
+
+
+def _attachment(w, row, *, agent=None, ends=None):
+    ends = ends or timezone.now() + dt.timedelta(minutes=55)
+    value = _seal_to_device(w, agent or w.ace, _session(ends), binding=f"aws-grant:{row.pk}",
+                            name=aws_sealed.SESSION_NAME)
+    return {"value_zk": value, "expires_at": ends.isoformat()}
+
+
+def _approved_sealed_grant(w, minutes=60):
+    """Approved the one way a sealed grant is: the passkey assertion and its sealed session together."""
+    row = _pending_sealed_grant(w, minutes)
+    r = approve_approval(w.owner, row.approval_id, attachment=_attachment(w, row))
     assert r.status_code == 200 and r.json()["status"] == "done", r.content
     row.refresh_from_db()
     return row
+
+
+def test_a_sealed_grant_is_approved_only_together_with_its_session(w):
+    row = _pending_sealed_grant(w)
+    # No session, or one sealed to a machine that does not run the agent: refused, still waiting.
+    for attachment in (None, _attachment(w, row, agent=w.hal)):
+        r = approve_approval(w.owner, row.approval_id, attachment=attachment)
+        assert r.status_code == 422, r.content
+        row.refresh_from_db()
+        assert row.status == "pending" and not row.sealed_session
+    r = approve_approval(w.owner, row.approval_id, attachment=_attachment(w, row))
+    assert r.status_code == 200 and r.json()["status"] == "done", r.content
+    row.refresh_from_db()
+    assert row.status == "approved" and row.sealed_session.startswith("zks1:")
+    assert aws_sealed.session_ok(row)
+
+
+def test_a_custodial_grant_takes_nothing_with_its_approval(w):
+    gid = _ask(w, delivery="custodial").json()["id"]
+    row = AgentAwsRoleRequest.objects.get(pk=gid)
+    assert approve_approval(w.owner, row.approval_id, attachment={"value_zk": "x"}).status_code == 422
+    assert approve_approval(w.owner, row.approval_id).json()["status"] == "done"
 
 
 def test_the_approvers_browser_gets_the_key_sealed_to_them_and_the_agents_machines(w):
@@ -245,42 +283,30 @@ def test_the_approvers_browser_gets_the_key_sealed_to_them_and_the_agents_machin
     assert pat_client(w.owner).get(f"/api/agents/ace/aws-role-requests/{gid}/sealing").status_code == 403
 
 
-def _session(expires: dt.datetime) -> str:
-    return json.dumps({"AccessKeyId": "ASIASESSION", "SecretAccessKey": "s", "SessionToken": "t",
-                       "Expiration": expires.isoformat()})
-
-
 def _hand_over(c, w, row, value, expires):
     return c.put(f"/api/agents/ace/aws-role-requests/{row.pk}/sealed-session",
                  json.dumps({"value_zk": value, "expires_at": expires.isoformat()}), content_type=J)
 
 
-def test_the_approver_hands_over_a_session_sealed_to_the_machines_and_the_machine_opens_it(w, monkeypatch):
+def test_the_machine_opens_the_session_and_the_approver_renews_it_sealed_to_its_machines_only(w, monkeypatch):
     custodial = []
     monkeypatch.setattr(api_aws, "sts_client", lambda: custodial.append(1))
     row = _approved_sealed_grant(w)
-    ends = timezone.now() + dt.timedelta(minutes=55)
     binding = aws_sealed.session_binding(row)
-    # Before the session arrives, the machine is told to wait.
-    pending = _sealed_creds(pat_client(w.ace_login), "ace", "labs-readwrite")
-    assert pending.status_code == 409 and pending.json()["error"] == "session_pending"
-    # Sealed to a machine that does not run the agent: refused.
-    wrong = _seal_to_device(w, w.hal, _session(ends), binding=binding, name=aws_sealed.SESSION_NAME)
-    assert _hand_over(_browser(w.owner), w, row, wrong, ends).status_code == 422
-    # Longer than the grant: refused.
-    late = row.expires_at + dt.timedelta(hours=2)
-    good = _seal_to_device(w, w.ace, _session(ends), binding=binding, name=aws_sealed.SESSION_NAME)
-    assert _hand_over(_browser(w.owner), w, row, good, late).status_code == 422
-    # Only the approver hands it over.
-    assert _hand_over(_browser(w.other_owner), w, row, good, ends).status_code == 404
-    r = _hand_over(_browser(w.owner), w, row, good, ends)
-    assert r.status_code == 200 and r.json()["sealed_session_expires_at"], r.content
     body = _sealed_creds(pat_client(w.ace_login), "ace", "labs-readwrite").json()
     assert body["kind"] == "session" and body["grant"] == row.pk
     dev, priv = w.devices[w.ace.pk]
     opened = zk_seal.open_for(body["value_zk"], agent_id=binding, name=aws_sealed.SESSION_NAME, kv=0,
                               kind="device", target=dev.ecdh_jkt, derive=_derive(priv))
     assert json.loads(opened)["AccessKeyId"] == "ASIASESSION"
+    # Renewing (Make new keys): only the approver, sealed only to the agent's machines, never past the grant.
+    ends = timezone.now() + dt.timedelta(minutes=50)
+    wrong = _seal_to_device(w, w.hal, _session(ends), binding=binding, name=aws_sealed.SESSION_NAME)
+    assert _hand_over(_browser(w.owner), w, row, wrong, ends).status_code == 422
+    good = _seal_to_device(w, w.ace, _session(ends), binding=binding, name=aws_sealed.SESSION_NAME)
+    assert _hand_over(_browser(w.owner), w, row, good, row.expires_at + dt.timedelta(hours=2)).status_code == 422
+    assert _hand_over(_browser(w.other_owner), w, row, good, ends).status_code == 404
+    assert _hand_over(_browser(w.owner), w, row, good, ends).status_code == 200
     # canopy-web's own role never vends a sealed grant.
     refused = pat_client(w.ace_login).post("/api/agents/ace/aws-credentials", json.dumps({"role": "labs-readwrite"}),
                                            content_type=J)
@@ -288,12 +314,16 @@ def test_the_approver_hands_over_a_session_sealed_to_the_machines_and_the_machin
     assert custodial == []
 
 
+def test_an_expired_session_waits_for_the_approver_to_renew_it(w):
+    row = _approved_sealed_grant(w)
+    AgentAwsRoleRequest.objects.filter(pk=row.pk).update(sealed_session_expires_at=timezone.now())
+    pending = _sealed_creds(pat_client(w.ace_login), "ace", "labs-readwrite")
+    assert pending.status_code == 409 and pending.json()["error"] == "session_pending"
+
+
 def test_a_revoked_sealed_grant_hands_out_nothing(w):
     row = _approved_sealed_grant(w)
-    ends = timezone.now() + dt.timedelta(minutes=55)
-    value = _seal_to_device(w, w.ace, _session(ends), binding=aws_sealed.session_binding(row),
-                            name=aws_sealed.SESSION_NAME)
-    assert _hand_over(_browser(w.owner), w, row, value, ends).status_code == 200
+    assert _sealed_creds(pat_client(w.ace_login), "ace", "labs-readwrite").status_code == 200
     assert _browser(w.owner).delete(f"/api/agents/ace/aws-role-requests/{row.pk}").status_code == 200
     assert _sealed_creds(pat_client(w.ace_login), "ace", "labs-readwrite").status_code == 404
 

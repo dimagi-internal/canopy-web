@@ -43,6 +43,9 @@ class ApprovalPasskeyIn(StrictModel):
     comment: str = Field(default="", max_length=2000)
     #: One of the card's `choices`, for a kind that has them.
     choice: str = Field(default="", max_length=32)
+    #: What only your browser can supply with this approval, for a kind that takes it (the card's
+    #: `client_step` says which): e.g. a sealed AWS session, `{"value_zk", "expires_at"}`.
+    attachment: dict[str, Any] | None = None
 
 
 class ApprovalEvidenceOut(StrictModel):

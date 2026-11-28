@@ -7,11 +7,13 @@ access key (an IAM user, `canopy-sealed/<role>`, that may assume only that role;
 person's browser (`AwsSealedKey`). Two holders:
 
 * **A fenced role's approvers** (`agent` null): the key is sealed to their vault keys. When one
-  approves a SEALED grant (`AgentAwsRoleRequest.delivery`), their browser opens the key on a
-  passkey touch, asks AWS STS itself for a session as the agent (`sts_request`), seals the
-  session to the agent's machines (`agent_devices`) and stores it on the grant
-  (`sealed_session`). The approver must hold the key (`may_mint`), so `agent.aws_role`'s
-  approvers for a sealed grant are its holders who may approve.
+  approves a SEALED grant (`AgentAwsRoleRequest.delivery`), ONE passkey touch on the approval's
+  own challenge also opens their vault key; their browser opens the role key, asks AWS STS itself
+  for a session as the agent (`sts_request`), seals it to the agent's machines (`agent_devices`)
+  and sends it WITH the approval (`kinds/agent_aws_role.py::AgentAwsRole.attachment`), which stores
+  it on the grant (`sealed_session`) in the same transaction: a sealed grant is never approved
+  without its keys. `PUT …/sealed-session` only renews them. The approver must hold the key
+  (`may_mint`), so `agent.aws_role`'s approvers for a sealed grant are its holders who may approve.
 * **An agent standing for the role** (`agent` set, `settings.CANOPY_AWS_ROLE_AGENTS`): the key
   is sealed to the machines that run that agent, which open it and ask STS themselves
   (`canopy aws credentials`, the canopy CLI).
@@ -145,13 +147,14 @@ def check_devices(value: str, agent, what: str) -> None:
                           "read the recipients again and seal to those")
 
 
-def sts_request(agent, role: str, *, caller: str, seconds: int) -> dict:
-    """What the browser or the agent's machine asks STS: the session stamped with the agent,
-    exactly as the custodial path stamps it, so CloudTrail reads the same either way."""
+def sts_request(agent, role: str, *, caller: str, seconds: int, delivery: str = AgentAwsRoleRequest.SEALED) -> dict:
+    """The ONE stamp on an agent's AWS session, whoever asks STS (canopy-web's task role, an
+    approver's browser, a standing agent's machine): the agent as sticky SourceIdentity, and tags
+    naming the agent, the caller and how the keys were delivered, so CloudTrail reads alike."""
     return {"role_arn": aws_grants.roles().get(role, ""), "role_session_name": sts_name(f"canopy-{agent.slug}"),
             "source_identity": sts_name(f"canopy-agent-{agent.slug}"),
             "tags": [{"Key": "agent", "Value": agent.slug}, {"Key": "caller", "Value": sts_name(caller)},
-                     {"Key": "delivery", "Value": "sealed"}],
+                     {"Key": "delivery", "Value": delivery}],
             "duration_seconds": max(900, min(int(seconds), MAX_SESSION_SECONDS)), "region": "us-east-1"}
 
 
@@ -161,7 +164,8 @@ def session_ok(grant: AgentAwsRoleRequest, now=None) -> bool:
 
 
 def store_session(grant: AgentAwsRoleRequest, value: str, expires_at: dt.datetime) -> AgentAwsRoleRequest:
-    """The approver's browser hands over the session it made, sealed to the agent's machines.
+    """A session the approver's browser made, sealed to the agent's machines: with the approval
+    (`AgentAwsRole.execute`), or renewing it (`PUT …/sealed-session`).
     The session cannot outlast the grant; a later one replaces it."""
     check_devices(value, grant.agent, SESSION_NAME)
     if expires_at.tzinfo is None:

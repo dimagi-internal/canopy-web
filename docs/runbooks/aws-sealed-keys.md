@@ -47,8 +47,10 @@ Do not keep the secret anywhere else: the terminal output is the only other copy
   approvers' key, custodial otherwise. `canopy aws credentials` tries the sealed source first
   (`POST /api/agents/{slug}/aws-credentials/sealed`) and falls back to canopy-web's own route.
   Update the CLI on every runner (`canopy update`).
-- Approving a sealed grant: the approval page makes the keys in your browser. That is one passkey
-  touch to open your vault key and one to approve, then the keys are handed over. A grant longer
+- Approving a sealed grant: the approval page makes the keys in your browser, with ONE passkey
+  touch that both approves and opens your vault key; the approval carries the sealed keys, so a
+  grant is never approved without them. A vault key with no passkey seal asks for its passphrase
+  first, then the touch. A grant longer
   than the role's MaxSessionDuration (8 hours once connect-labs deploys) gets new keys from the
   same page with **Make new keys for this grant**.
 - Watch CloudTrail: a sealed session's `AssumeRole` is made by `user/canopy-sealed/…`, a custodial

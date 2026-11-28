@@ -7,7 +7,7 @@ import {
   type VaultKeysetOut,
 } from '@/api/vault'
 import { } from '@/api/problem'
-import { assertWithPrf, PrfUnsupportedError, WRONG_PASSPHRASE } from './prf'
+import { assertWithPrf, PrfUnsupportedError, WRONG_PASSPHRASE, type PrfAssertion } from './prf'
 import { rememberSelf } from './trust'
 import {
   importPrivateScalar,
@@ -147,32 +147,49 @@ export async function openScalar(ks: VaultKeysetOut, prompt: UnlockPrompt): Prom
 export async function stepUpAndUnlock(ks: VaultKeysetOut): Promise<Unlocked | null> {
   const byPasskey = prfSeals(ks)
   if (!ks.exists || !ks.public_jwk || !byPasskey.length) return null
-  // Reported like `openScalar`'s: only the browser sees why the touch did not open the key.
-  const fail = (error: string, outcome: 'failed' | 'cancelled' | 'unsupported' = 'failed') =>
-    reportVaultClient({ stage: 'unlock_passkey', method: 'passkey', outcome, error, asked: ['passkey'] })
   let touch
   try {
     touch = await assertWithPrf(ks.prf_input, { allow: byPasskey.map((s) => s.cred) })
   } catch (e) {
-    const name = e instanceof Error ? e.name : 'Error'
-    fail(`${name}: ${e instanceof Error ? e.message : String(e)}`,
-         e instanceof PrfUnsupportedError ? 'unsupported'
-           : name === 'NotAllowedError' || name === 'AbortError' ? 'cancelled' : 'failed')
+    reportTouchFailure(e)
     throw e
   }
-  const seal = byPasskey.find((s) => s.cred === touch.cred)
+  return unlockWithTouch(ks, touch)
+}
+
+/** The passkeys whose PRF output opens this keyset: a touch meant to unlock it asks only these. */
+export const prfCreds = (ks: VaultKeysetOut): string[] => prfSeals(ks).map((s) => s.cred)
+
+/** Reported like `openScalar`'s: only the browser sees why the touch did not open the key. */
+function reportUnlockFailure(error: string, outcome: 'failed' | 'cancelled' | 'unsupported' = 'failed') {
+  reportVaultClient({ stage: 'unlock_passkey', method: 'passkey', outcome, error, asked: ['passkey'] })
+}
+
+/** A touch that did not finish (dismissed, unsupported, failed), reported; the caller rethrows. */
+export function reportTouchFailure(e: unknown): void {
+  const name = e instanceof Error ? e.name : 'Error'
+  reportUnlockFailure(`${name}: ${e instanceof Error ? e.message : String(e)}`,
+                      e instanceof PrfUnsupportedError ? 'unsupported'
+                        : name === 'NotAllowedError' || name === 'AbortError' ? 'cancelled' : 'failed')
+}
+
+/** Open the keyset with a touch already made — by `stepUpAndUnlock`, or by any ceremony that asked
+ *  for the PRF output too (`prf.touchWithPrf`: an approval made for one request). Null when the touched
+ *  passkey holds no seal of this keyset or gave no PRF output (the caller then asks for the passphrase). */
+export async function unlockWithTouch(ks: VaultKeysetOut, touch: PrfAssertion): Promise<Unlocked | null> {
+  const seal = prfSeals(ks).find((s) => s.cred === touch.cred)
   if (!seal) {
-    fail(`touched passkey has no seal on the keyset (cred=${String(touch.cred).slice(0, 8)})`)
+    reportUnlockFailure(`touched passkey has no seal on the keyset (cred=${String(touch.cred).slice(0, 8)})`)
     return null
   }
   if (!touch.prf) {
-    fail('passkey answered without a PRF output', 'unsupported')
+    reportUnlockFailure('passkey answered without a PRF output', 'unsupported')
     return null
   }
   try {
     return opened(ks, await openUserKey(seal, ks.user_id, touch.prf))
   } catch (e) {
-    fail(`PRF seal did not open: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`)
+    reportUnlockFailure(`PRF seal did not open: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`)
     throw e
   }
 }

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const { POST } = vi.hoisted(() => ({ POST: vi.fn() }))
 vi.mock('@/api/client.v2', () => ({ apiV2: { POST } }))
 
-const { assertWithPrf, browserSupportsPrf } = await import('./prf')
+const { assertWithPrf, browserSupportsPrf, touchWithPrf } = await import('./prf')
 const { b64u } = await import('./zk')
 
 function fakeCredential(prf: Uint8Array | null) {
@@ -68,5 +68,24 @@ describe('assertWithPrf', () => {
     expect(await browserSupportsPrf()).toBe(false)
     ;(globalThis as Record<string, unknown>).PublicKeyCredential = {}
     expect(await browserSupportsPrf()).toBeNull()
+  })
+})
+
+describe('touchWithPrf', () => {
+  it('touches on any ceremony\'s challenge, makes no request, and hands back a credential safe to send', async () => {
+    const prfOut = new Uint8Array(32).fill(9)
+    const get = vi.fn().mockResolvedValue(fakeCredential(prfOut))
+    Object.defineProperty(navigator, 'credentials', { value: { get }, configurable: true })
+    const input = b64u(new Uint8Array(32).fill(2))
+    const out = await touchWithPrf({ challenge: 'QVBQUk9WQUw', allowCredentials: [{ id: 'Y3JlZC0x', type: 'public-key' },
+                                                                                  { id: 'b3RoZXI', type: 'public-key' }] },
+                                   input, { allow: ['Y3JlZC0x'] })
+    expect(POST).not.toHaveBeenCalled()
+    const publicKey = get.mock.calls[0][0].publicKey
+    expect(publicKey.allowCredentials).toHaveLength(1)
+    expect(b64u(new Uint8Array(publicKey.extensions.prf.eval.first))).toBe(input)
+    expect(Array.from(out.prf!)).toEqual(Array.from(prfOut))
+    expect(out.credential.clientExtensionResults).toEqual({})
+    expect(JSON.stringify(out.credential)).not.toContain('"prf"')
   })
 })

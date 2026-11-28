@@ -89,6 +89,16 @@ class Kind:
         a sealed AWS session (`agent.aws_role`, delivery sealed). None for most kinds."""
         return None
 
+    def attachment(self, p, raw: dict | None):
+        """What only the approver's browser can supply, sent with their passkey assertion
+        (`api.finish_approve_approval`) and handed to `execute(..., attachment=)` in the same
+        transaction as the approval — a sealed AWS session (`agent.aws_role`). Validate `raw` and
+        return what `execute` takes, or raise KindError (the approval is then refused, not run).
+        A kind that takes none refuses any."""
+        if raw:
+            raise KindError(f"{self.slug} takes nothing with its approval")
+        return None
+
     def lapsed(self, p) -> str | None:
         """Why a pending request can no longer be approved (what it asks for is gone or over), or None.
         `services.expire_due` closes a lapsed request as expired."""

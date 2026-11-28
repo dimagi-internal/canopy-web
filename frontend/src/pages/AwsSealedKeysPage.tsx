@@ -4,14 +4,13 @@ import {
   deleteSealedKey, getAgentMachines, listSealedKeyHolders, listSealedRoles, putSealedKey,
   type AwsSealedHolder, type AwsSealedRole,
 } from '@/api/awsSealed'
+import type { ZkRecipientsOut } from '@/api/vault'
 import { machinesToSealTo, SealedSessionError } from '@/aws/sealedSession'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { TrustPeoplePrompt } from '@/components/vault/TrustPeoplePrompt'
 import { savePins, trustPerson, type Endorser } from '@/vault/trust'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
 import { fingerprint, jkt, sealValue, type Recipient } from '@/vault/zk'
-
-const KEY_NAME = 'AWS_ACCESS_KEY'
-const binding = (role: string, agent: string) => (agent ? `aws-role:${role}@${agent}` : `aws-role:${role}`)
 
 /**
  * Sealed AWS keys (`/aws-keys`, superusers): register each labs role's OWN AWS key, sealed in this
@@ -48,19 +47,22 @@ export function AwsSealedKeysPage(): JSX.Element {
     setError(null)
     setSaved(null)
     try {
-      if (!role || !akid.trim() || !secret.trim()) throw new Error('Choose a role and paste the key id and secret.')
+      if (!current || !akid.trim() || !secret.trim()) throw new Error('Choose a role and paste the key id and secret.')
+      // What the key is sealed under comes from the server, which checks it on write.
+      const binding = agent ? current.standing_bindings?.[agent] : current.approvers_binding
+      if (!binding) throw new Error(`canopy-web names no seal for ${role}${agent ? ` for ${agent}` : ''}.`)
       const me = await vault.unlock()
+      const self = { userId: me.userId, publicJwk: me.publicJwk }
       let to: Recipient[]
       if (agent) {
-        const found = await machinesToSealTo(await getAgentMachines(agent), me, accept)
-        if (found.length && 'by' in found[0]) {
-          setPeople(found as Endorser[])
+        const decided = await machinesToSealTo(await getAgentMachines(agent) as ZkRecipientsOut, self, accept)
+        if ('people' in decided) {
+          setPeople(decided.people)
           return
         }
-        to = found as Recipient[]
+        to = decided.to
       } else {
         to = []
-        const self = { userId: me.userId, publicJwk: me.publicJwk }
         for (const h of holders.filter((x) => chosen.has(x.user_id) || x.user_id === me.userId)) {
           const v = await trustPerson(h, { self })
           if (v.status === 'changed' || v.status === 'bad') throw new Error(`${h.email}'s vault key is not the one this browser trusts.`)
@@ -71,7 +73,7 @@ export function AwsSealedKeysPage(): JSX.Element {
       }
       setPeople(null)
       const plaintext = JSON.stringify({ AccessKeyId: akid.trim(), SecretAccessKey: secret.trim() })
-      const valueZk = await sealValue(plaintext, binding(role, agent), KEY_NAME, 0, to)
+      const valueZk = await sealValue(plaintext, binding, current.key_name ?? 'AWS_ACCESS_KEY', 0, to)
       await putSealedKey(role, { access_key_id: akid.trim(), value_zk: valueZk, agent })
       setSecret('')
       setSaved(`${role}${agent ? ` for ${agent}` : ''}: sealed to ${to.length} ${agent ? 'machine' : 'person'}${to.length === 1 ? '' : agent ? 's' : 's'}.`)
@@ -155,13 +157,9 @@ export function AwsSealedKeysPage(): JSX.Element {
           </div>
         )}
         {people && (
-          <div className="mt-3 rounded-md border border-warning bg-warning/10 p-3" data-testid="aws-sealed-trust">
-            <p className="font-medium">Do you trust these people&rsquo;s word for {agent}&rsquo;s machines?</p>
-            <ul className="mt-1">{people.map((p) => <li key={p.by} className="font-mono text-[12px]">{p.email} · {fingerprint(p.jkt)}</li>)}</ul>
-            <Button className="mt-2" variant="outline" disabled={busy} onClick={() => {
-              savePins(people.map((p) => ({ by: p.by, jkt: p.jkt, email: p.email })))
-              void seal(new Set(people.map((p) => p.by)))
-            }}>I checked: trust them and seal</Button>
+          <div className="mt-3">
+            <TrustPeoplePrompt people={people} whose={`${agent}'s`} busy={busy}
+                               onAccept={(ids) => void seal(new Set(ids))} />
           </div>
         )}
         {error && <p className="mt-2 text-sm text-destructive">{error}</p>}

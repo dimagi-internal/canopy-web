@@ -8872,10 +8872,11 @@ export interface paths {
         };
         readonly get?: never;
         /**
-         * Hand over the AWS session your browser made, sealed to the agent's machines
-         * @description The person who approved this sealed grant stores the session their browser made, sealed only
-         *     to the machines that run the agent now. It must not outlast the grant; a later one replaces it.
-         *     409 when the grant is not live.
+         * Renew a sealed grant's AWS session, made in your browser and sealed to the agent's machines
+         * @description New keys for a live sealed grant: the person who approved it stores a session their browser
+         *     made, sealed only to the machines that run the agent now. The first session travels with the
+         *     approval itself (its `attachment`); this replaces it, never outlasting the grant. 409 when the
+         *     grant is not live.
          */
         readonly put: operations["put_aws_sealed_session"];
         readonly post?: never;
@@ -17756,8 +17757,9 @@ export interface paths {
         /**
          * Approve a request with my passkey
          * @description Verify the passkey assertion begun for this request, then approve it: the kind's handler runs
-         *     as you, once. A card with `choices` needs one of their values as `choice` (422 otherwise). A browser
-         *     session only; no token can. 400 when the passkey does not verify.
+         *     as you, once. A card with `choices` needs one of their values as `choice`, and a kind whose card has a
+         *     `client_step` takes what that step made as `attachment` (422 otherwise, the request left waiting). A
+         *     browser session only; no token can. 400 when the passkey does not verify.
          */
         readonly post: operations["finish_approve_approval"];
         readonly delete?: never;
@@ -38033,6 +38035,23 @@ export interface components {
              * @default []
              */
             readonly keys: readonly components["schemas"]["AwsSealedKeyOut"][];
+            /**
+             * Key Name
+             * @default AWS_ACCESS_KEY
+             */
+            readonly key_name: string;
+            /**
+             * Approvers Binding
+             * @default
+             */
+            readonly approvers_binding: string;
+            /**
+             * Standing Bindings
+             * @default {}
+             */
+            readonly standing_bindings: {
+                readonly [key: string]: string;
+            };
         };
         /** AwsSealedHolderOut */
         readonly AwsSealedHolderOut: {
@@ -50597,6 +50616,10 @@ export interface components {
              * @default
              */
             readonly choice: string;
+            /** Attachment */
+            readonly attachment?: {
+                readonly [key: string]: unknown;
+            } | null;
         };
         /** SlackShareOut */
         readonly SlackShareOut: {

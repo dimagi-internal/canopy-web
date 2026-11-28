@@ -1,23 +1,24 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AwsSealing } from '@/api/awsSealed'
+import type { VaultKeysetOut } from '@/api/vault'
 import type { Unlocked } from '@/vault/userKey'
 import { endorse, generateKeyPair, jkt, openSealedValue, sealValue } from '@/vault/zk'
-import { mintSealedSession, SealedSessionError } from './sealedSession'
+import { approveSealedGrant, SealedSessionError, type ApproveDeps } from './sealedSession'
 
 const OK = `<AssumeRoleResponse><AssumeRoleResult><Credentials><AccessKeyId>ASIAMINTED</AccessKeyId>
 <SecretAccessKey>s</SecretAccessKey><SessionToken>t</SessionToken><Expiration>2030-01-01T01:00:00Z</Expiration>
 </Credentials></AssumeRoleResult></AssumeRoleResponse>`
 
-// The whole browser half with real keys: the approver's vault key, a machine's key they vouched
-// for (or someone else did), the role key sealed to the approver, STS faked at the network.
-async function world(opts: { endorsedBy?: 'me' | 'stranger' | 'nobody' } = {}) {
+// Real keys: the approver's vault key, a machine's key they vouched for (or someone else did), the
+// role key sealed to the approver. The passkey and the network are the only fakes.
+async function world(opts: { endorsedBy?: 'me' | 'stranger' | 'nobody'; prf?: boolean } = {}) {
   const me = await generateKeyPair()
   const stranger = await generateKeyPair()
   const machine = await generateKeyPair()
   const agentId = '42'
   const machineJkt = await jkt(machine.publicJwk)
-  const unlocked: Unlocked = { userId: '7', privateKey: me.privateKey, publicJwk: me.publicJwk, scalar: me.scalar } as Unlocked
+  const unlocked = { userId: '7', privateKey: me.privateKey, publicJwk: me.publicJwk, scalar: me.scalar } as Unlocked
   const endorser = opts.endorsedBy === 'stranger' ? stranger : me
   const endorsements = opts.endorsedBy === 'nobody' ? [] : [{
     ...(await endorse(endorser.scalar, endorser.publicJwk, agentId, 'device', machineJkt, machine.publicJwk)),
@@ -29,7 +30,7 @@ async function world(opts: { endorsedBy?: 'me' | 'stranger' | 'nobody' } = {}) {
                               [{ kind: 'member', target: '7', publicJwk: me.publicJwk }])
   const sealing = {
     grant: 5, role: 'labs-readwrite', key_value_zk: key, key_binding: 'aws-role:labs-readwrite', key_name: 'AWS_ACCESS_KEY',
-    kv: 0, session_binding: 'aws-grant:5', session_name: 'AWS_SESSION', grant_expires_at: '2030-01-01T02:00:00Z',
+    kv: 0, session_binding: 'aws-grant:5', session_name: 'AWS_SESSION', grant_expires_at: null,
     sts: { role_arn: 'arn:aws:iam::1:role/labs-jj-agent-readwrite', role_session_name: 'canopy-ace',
            source_identity: 'canopy-agent-ace', tags: [{ Key: 'agent', Value: 'ace' }], duration_seconds: 3600,
            region: 'us-east-1' },
@@ -37,44 +38,78 @@ async function world(opts: { endorsedBy?: 'me' | 'stranger' | 'nobody' } = {}) {
                 recipients: [{ kind: 'device', target: machineJkt, label: 'box', public_jwk: machine.publicJwk,
                                key_jkt: machineJkt }] },
   } as unknown as AwsSealing
-  return { unlocked, machine, machineJkt, sealing }
+  const ks = { exists: true, user_id: '7', public_jwk: me.publicJwk, prf_input: 'cHJm',
+               seals: opts.prf === false ? [{ alg: '2skd' }] : [{ alg: 'prf', cred: 'cred-1' }] } as unknown as VaultKeysetOut
+  const order: string[] = []
+  const fetcher = vi.fn(async () => { order.push('sts'); return new Response(OK) })
+  const deps: ApproveDeps = {
+    keyset: async () => ks,
+    sealing: async () => sealing,
+    unlockByPassphrase: async () => { order.push('passphrase'); return unlocked },
+    begin: vi.fn(async () => { order.push('begin'); return { challenge: `c${order.length}` } }),
+    touch: vi.fn(async (o: Record<string, unknown>) => {
+      order.push('touch')
+      return { cred: 'cred-1', prf: new Uint8Array(32), credential: { id: 'cred-1', challenge: o.challenge } }
+    }),
+    unlock: vi.fn(async () => { order.push('unlock'); return opts.prf === false ? null : unlocked }),
+    finish: vi.fn(async (_id: number, _cred: Record<string, unknown>, _body?: unknown) => {
+      order.push('finish'); return { id: 9, status: 'done' } as never
+    }),
+    fetcher: fetcher as unknown as typeof fetch,
+  }
+  return { deps, order, fetcher, machine, machineJkt }
 }
 
 beforeEach(() => localStorage.clear())
 
-describe('a sealed AWS session', () => {
-  it('opens the role key, asks STS with it, and seals the session to the vouched machine only', async () => {
+describe('approving a sealed AWS grant', () => {
+  it('is one passkey touch: it approves, opens the vault key, and the approval carries the sealed session', async () => {
     const w = await world()
-    const fetcher = vi.fn().mockResolvedValue(new Response(OK))
-    const minted = await mintSealedSession(w.sealing, w.unlocked, new Set(), fetcher as unknown as typeof fetch)
-    expect(minted.kind).toBe('sealed')
-    if (minted.kind !== 'sealed') return
-    // STS was signed with the ROLE key the vault opened, and nothing was sent to canopy-web.
-    expect(fetcher).toHaveBeenCalledTimes(1)
-    expect(fetcher.mock.calls[0][0]).toBe('https://sts.amazonaws.com/')
-    expect(fetcher.mock.calls[0][1].headers.authorization).toContain('Credential=AKIAROLEKEY/')
-    // The machine opens it with its own key.
-    const opened = JSON.parse(await openSealedValue(minted.valueZk, 'aws-grant:5', 'AWS_SESSION', 'device',
+    const out = await approveSealedGrant(9, 'ok', new Set(), w.deps)
+    expect(out.kind).toBe('approved')
+    expect(w.order).toEqual(['begin', 'touch', 'unlock', 'sts', 'finish'])
+    expect(w.deps.touch).toHaveBeenCalledTimes(1)
+    // The touch asks only the passkeys that open the vault key, for the PRF output too.
+    expect(vi.mocked(w.deps.touch!).mock.calls[0][1]).toBe('cHJm')
+    expect(vi.mocked(w.deps.touch!).mock.calls[0][2]).toEqual({ allow: ['cred-1'] })
+    // STS was signed with the ROLE key the vault opened.
+    expect((w.fetcher.mock.calls[0] as unknown[])[0]).toBe('https://sts.amazonaws.com/')
+    // The approval is the same touch's assertion, with the session sealed to the vouched machine only.
+    const [id, credential, body] = vi.mocked(w.deps.finish!).mock.calls[0] as [number, Record<string, unknown>, { comment: string; attachment: { value_zk: string; expires_at: string } }]
+    expect([id, credential.id, body.comment, body.attachment.expires_at]).toEqual([9, 'cred-1', 'ok', '2030-01-01T01:00:00Z'])
+    const opened = JSON.parse(await openSealedValue(body.attachment.value_zk, 'aws-grant:5', 'AWS_SESSION', 'device',
                                                     w.machineJkt, w.machine.privateKey))
     expect(opened).toMatchObject({ AccessKeyId: 'ASIAMINTED', SessionToken: 't' })
-    expect(minted.valueZk).not.toContain('role-secret')
+    expect(body.attachment.value_zk).not.toContain('role-secret')
   })
 
-  it('asks first about a person this browser has not trusted, and seals once they are accepted', async () => {
+  it('asks about people not trusted yet before any challenge or touch', async () => {
     const w = await world({ endorsedBy: 'stranger' })
-    const fetcher = vi.fn().mockResolvedValue(new Response(OK))
-    const first = await mintSealedSession(w.sealing, w.unlocked, new Set(), fetcher as unknown as typeof fetch)
+    const first = await approveSealedGrant(9, '', new Set(), w.deps)
     expect(first).toMatchObject({ kind: 'trust', people: [{ email: 'bo@dimagi.com' }] })
-    expect(fetcher).not.toHaveBeenCalled()   // no keys made before the machines are decided
-    const second = await mintSealedSession(w.sealing, w.unlocked, new Set(['9']), fetcher as unknown as typeof fetch)
-    expect(second.kind).toBe('sealed')
+    expect(w.order).toEqual([])
+    expect((await approveSealedGrant(9, '', new Set(['9']), w.deps)).kind).toBe('approved')
   })
 
-  it('never seals to a machine nobody vouched for', async () => {
+  it('never seals to a machine nobody vouched for, and touches nothing', async () => {
     const w = await world({ endorsedBy: 'nobody' })
-    const fetcher = vi.fn()
-    await expect(mintSealedSession(w.sealing, w.unlocked, new Set(), fetcher as unknown as typeof fetch))
-      .rejects.toBeInstanceOf(SealedSessionError)
-    expect(fetcher).not.toHaveBeenCalled()
+    await expect(approveSealedGrant(9, '', new Set(), w.deps)).rejects.toBeInstanceOf(SealedSessionError)
+    expect(w.order).toEqual([])
+  })
+
+  it('with no passkey that opens the vault key: the passphrase first, so no challenge waits on typing', async () => {
+    const w = await world({ prf: false })
+    w.deps.unlock = undefined
+    await approveSealedGrant(9, '', new Set(), w.deps)
+    expect(w.order).toEqual(['passphrase', 'begin', 'touch', 'sts', 'finish'])
+  })
+
+  it('a touch that did not open the key: the passphrase, then a fresh challenge for the approval', async () => {
+    const w = await world()
+    w.deps.unlock = vi.fn(async () => { w.order.push('unlock'); return null })
+    await approveSealedGrant(9, '', new Set(), w.deps)
+    expect(w.order).toEqual(['begin', 'touch', 'unlock', 'passphrase', 'begin', 'touch', 'sts', 'finish'])
+    const credential = vi.mocked(w.deps.finish!).mock.calls[0][1]
+    expect(credential.challenge).toBe('c5')   // the second challenge's assertion
   })
 })

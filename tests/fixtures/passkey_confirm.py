@@ -41,7 +41,8 @@ def confirm(raw_token: str, auth: SoftAuthenticator, window_seconds: int | None 
     return finish(raw_token, auth.get(started.json()["options"]), window_seconds)
 
 
-def approve_approval(user, approval_id: int, *, comment: str = "", auth: SoftAuthenticator | None = None):
+def approve_approval(user, approval_id: int, *, comment: str = "", auth: SoftAuthenticator | None = None,
+                     choice: str = "", attachment: dict | None = None):
     """Approve a passkey kind's approval request as `user` in their browser, as its page does: begin,
     sign the challenge made for that request, finish. Gives `user` a passkey unless `auth` is theirs.
     Returns the first refusal (begin's) or finish's response."""
@@ -52,5 +53,6 @@ def approve_approval(user, approval_id: int, *, comment: str = "", auth: SoftAut
     if started.status_code != 200:
         return started
     return browser.post(f"/api/approvals/{approval_id}/approve/finish",
-                        data=json.dumps({"credential": auth.get(started.json()["options"]), "comment": comment}),
+                        data=json.dumps({"credential": auth.get(started.json()["options"]), "comment": comment,
+                                         "choice": choice, "attachment": attachment}),
                         content_type="application/json")
