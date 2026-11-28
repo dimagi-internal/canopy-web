@@ -101,7 +101,7 @@ def _after_create(pk: int) -> None:
 
 
 def decide(request_id: int, user, decision: str, *, comment: str = "", via: str = "web",
-           stepped_up: bool = False, choice: str = "") -> ApprovalRequest:
+           stepped_up: bool = False, choice: str = "", attachment: dict | None = None) -> ApprovalRequest:
     if decision not in ("approve", "decline"):
         raise ApprovalError("decision must be approve or decline", 422)
     if not getattr(user, "is_authenticated", False):
@@ -126,9 +126,7 @@ def decide(request_id: int, user, decision: str, *, comment: str = "", via: str 
         if decision == "approve" and k.step_up and not stepped_up:
             raise ApprovalError(f"{k.label} needs your passkey: approve it on its page in canopy, "
                                 f"{cards.page_url(req)}", 403)
-        offered = [value for value, _label in k.choices(p)]
-        if decision == "approve" and offered and choice not in offered:
-            raise ApprovalError(f"choose one of: {', '.join(offered)}", 422)
+        extras = _extras(k, p, decision, choice=choice, attachment=attachment)
         comment = (comment or "").strip()
         if decision == "decline":
             _close(req, ApprovalRequest.DECLINED, user, via=via, comment=comment, event=ApprovalEvent.DECLINED)
@@ -136,7 +134,7 @@ def decide(request_id: int, user, decision: str, *, comment: str = "", via: str 
             _event(req, ApprovalEvent.APPROVED, user, via=via)
             try:
                 with transaction.atomic():
-                    result = k.execute(user, p, req, choice=choice) if offered else k.execute(user, p, req)
+                    result = k.execute(user, p, req, **extras)
             except kinds.ExecError as exc:
                 _close(req, ApprovalRequest.FAILED, user, via=via, comment=comment, event=ApprovalEvent.FAILED,
                        error=str(exc))
@@ -151,6 +149,27 @@ def decide(request_id: int, user, decision: str, *, comment: str = "", via: str 
         pk = req.pk
         transaction.on_commit(lambda: _after_close(pk))
     return req
+
+
+def _extras(k, p, decision: str, *, choice: str, attachment: dict | None) -> dict:
+    """What `execute` takes beyond (user, params, request): the approver's pick, for a kind with
+    `choices`, and the kind's checked `attachment`, for one that takes one. A refusal here is a 422
+    and leaves the request pending."""
+    if decision != "approve":
+        return {}
+    extras: dict = {}
+    offered = [value for value, _label in k.choices(p)]
+    if offered:
+        if choice not in offered:
+            raise ApprovalError(f"choose one of: {', '.join(offered)}", 422)
+        extras["choice"] = choice
+    try:
+        checked = k.attachment(p, attachment)
+    except kinds.KindError as exc:
+        raise ApprovalError(str(exc), 422) from exc
+    if checked is not None:
+        extras["attachment"] = checked
+    return extras
 
 
 def _close(req: ApprovalRequest, status: str, user, *, via: str, comment: str, event: str,

@@ -208,8 +208,9 @@ def begin_approve_approval(request: HttpRequest, approval_id: int) -> PasskeyOpt
       "_passkey_kind_i_may_approve, and services.decide asks again")
 def finish_approve_approval(request: HttpRequest, approval_id: int, payload: ApprovalPasskeyIn) -> dict:
     """Verify the passkey assertion begun for this request, then approve it: the kind's handler runs
-    as you, once. A card with `choices` needs one of their values as `choice` (422 otherwise). A browser
-    session only; no token can. 400 when the passkey does not verify."""
+    as you, once. A card with `choices` needs one of their values as `choice`, and a kind whose card has a
+    `client_step` takes what that step made as `attachment` (422 otherwise, the request left waiting). A
+    browser session only; no token can. 400 when the passkey does not verify."""
     req = _passkey_kind_i_may_approve(request, approval_id)
     try:
         passkeys.finish_assertion(request, payload.credential, slot=_slot(req, request.user))
@@ -217,7 +218,7 @@ def finish_approve_approval(request: HttpRequest, approval_id: int, payload: App
         raise ProblemError(400, "Passkey verification failed", type_=TYPE_VALIDATION, detail=str(exc)) from exc
     try:
         req = services.decide(approval_id, request.user, "approve", comment=payload.comment, via="web",
-                              stepped_up=True, choice=payload.choice)
+                              stepped_up=True, choice=payload.choice, attachment=payload.attachment)
     except services.ApprovalError as exc:
         _raise(exc)
     return cards.build(_visible(request, req.pk), viewer=request.user)

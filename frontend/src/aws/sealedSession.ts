@@ -1,61 +1,106 @@
 /**
- * Making a sealed grant's AWS session, in the approver's browser (`apps/agents/aws_sealed.py`).
+ * A sealed grant's AWS session, made in the approver's browser (`apps/agents/aws_sealed.py`).
  *
- * 1. Open the role's key, sealed to the approver's own vault key (their passkey touch unlocked it).
- * 2. Decide which of the agent's machines to seal to: only device keys endorsed by someone this
- *    browser trusts (`trust.assess`) — canopy-web's list alone is never enough, so a canopy-web
- *    that names a key of its own gets nothing. A person not trusted yet is shown, with their key's
- *    fingerprint, for the approver to accept.
- * 3. Ask STS for the session as the agent, straight from this browser (`sts.ts`).
- * 4. Seal the session to those machines. canopy-web stores only that ciphertext.
+ * Approving is ONE passkey touch (`approveSealedGrant`): the touch made on the approval's own
+ * challenge also yields the PRF output that opens the approver's vault key. Then, before the
+ * challenge lapses:
+ *   1. open the role's key, sealed to the approver;
+ *   2. ask STS for the agent's session, straight from this browser (`sts.ts`);
+ *   3. seal the session to the agent's machines — only device keys endorsed by someone this browser
+ *      trusts (`trust.assess`), decided BEFORE the touch, so a canopy-web that names a key of its own
+ *      gets nothing and nobody is asked to trust anyone while a challenge ticks;
+ *   4. send the assertion with the sealed session (`attachment`): the server approves and stores it
+ *      in one transaction, so a grant is never approved without its keys.
+ * A keyset with no passkey seal opens with the passphrase first, then the touch approves.
  */
+import { finishPasskeyApproval, beginPasskeyApproval, type ApprovalCard } from '@/api/approvals'
 import type { AwsSealing } from '@/api/awsSealed'
-import type { ZkRecipientsOut } from '@/api/vault'
-import { assess, changedKey, loadPins, newEndorsers, type Endorser } from '@/vault/trust'
-import type { Unlocked } from '@/vault/userKey'
-import { openSealedValue, sealValue, type Recipient } from '@/vault/zk'
+import type { VaultKeysetOut, ZkRecipientsOut } from '@/api/vault'
+import { touchWithPrf } from '@/vault/prf'
+import { assess, changedKey, loadPins, newEndorsers, type Endorser, type Self } from '@/vault/trust'
+import { prfCreds, unlockWithTouch, type Unlocked } from '@/vault/userKey'
+import { openSealedValue, sealValue, type PublicJwk, type Recipient } from '@/vault/zk'
 import { assumeRole, type AwsKey, type StsRequest } from './sts'
-
-export type Minted =
-  | { kind: 'sealed'; valueZk: string; expiresAt: string; machines: number }
-  | { kind: 'trust'; people: Endorser[] }
 
 export class SealedSessionError extends Error {}
 
+export interface SealedSession { valueZk: string; expiresAt: string }
+
+export const selfOf = (ks: VaultKeysetOut): Self => ({ userId: ks.user_id, publicJwk: ks.public_jwk as unknown as PublicJwk })
+
 /** The machines to seal to, or the people the approver must decide about first. */
-export async function machinesToSealTo(machines: ZkRecipientsOut, me: Unlocked, accept: Set<string>):
-    Promise<Recipient[] | Endorser[]> {
-  const a = await assess(machines, { self: { userId: me.userId, publicJwk: me.publicJwk }, pins: loadPins(), accept })
+export async function machinesToSealTo(machines: ZkRecipientsOut, self: Self, accept: Set<string>):
+    Promise<{ to: Recipient[] } | { people: Endorser[] }> {
+  const a = await assess(machines, { self, pins: loadPins(), accept })
   const changed = changedKey(a)
   if (changed) {
     throw new SealedSessionError(`${changed.email}'s vault key changed since this browser last saw it. `
       + 'Confirm the new key with them before sealing anything to the machines they vouch for.')
   }
   const devices = a.sealTo.filter((r) => r.kind === 'device')
-  if (devices.length) return devices
+  if (devices.length) return { to: devices }
   const people = newEndorsers(a)
-  if (people.length) return people
+  if (people.length) return { people }
   throw new SealedSessionError('No machine that runs this agent has a key anyone you trust has vouched for, so '
     + 'its keys cannot be sealed to it. An admin of the agent vouches for its machines on the agent\'s vault page.')
 }
 
-export async function mintSealedSession(sealing: AwsSealing, me: Unlocked, accept = new Set<string>(),
-                                        fetcher: typeof fetch = fetch.bind(globalThis)): Promise<Minted> {
-  const to = await machinesToSealTo(sealing.machines as unknown as ZkRecipientsOut, me, accept)
-  if (to.length && 'by' in to[0]) return { kind: 'trust', people: to as Endorser[] }
+/** Open the role key with the unlocked vault key, ask STS, seal the session to `to`. */
+export async function makeSealedSession(sealing: AwsSealing, me: Unlocked, to: Recipient[],
+                                        fetcher: typeof fetch = fetch.bind(globalThis)): Promise<SealedSession> {
   let key: AwsKey
   try {
     key = JSON.parse(await openSealedValue(sealing.key_value_zk, sealing.key_binding, sealing.key_name,
                                            'member', me.userId, me.privateKey)) as AwsKey
   } catch {
     throw new SealedSessionError(`Your vault key does not open ${sealing.role}'s sealed key. `
-      + 'Someone who holds it re-registers it for you (the AWS keys page).')
+      + 'Someone who holds it re-seals it for you (the Sealed AWS keys page).')
   }
   const session = await assumeRole(key, sealing.sts as unknown as StsRequest, fetcher)
-  if (sealing.grant_expires_at && new Date(session.Expiration) > new Date(new Date(sealing.grant_expires_at).getTime() + 300_000)) {
-    throw new SealedSessionError('AWS made a session that outlasts the grant; ask again.')
-  }
   const valueZk = await sealValue(JSON.stringify(session), sealing.session_binding, sealing.session_name,
-                                  sealing.kv ?? 0, to as Recipient[])
-  return { kind: 'sealed', valueZk, expiresAt: session.Expiration, machines: to.length }
+                                  sealing.kv ?? 0, to)
+  return { valueZk, expiresAt: session.Expiration }
+}
+
+export interface ApproveDeps {
+  keyset: () => Promise<VaultKeysetOut>
+  sealing: () => Promise<AwsSealing>
+  /** The passphrase route, for a keyset no passkey opens. */
+  unlockByPassphrase: (ks: VaultKeysetOut) => Promise<Unlocked>
+  begin?: typeof beginPasskeyApproval
+  touch?: typeof touchWithPrf
+  unlock?: typeof unlockWithTouch
+  finish?: typeof finishPasskeyApproval
+  fetcher?: typeof fetch
+}
+
+export type Approved = { kind: 'trust'; people: Endorser[] } | { kind: 'approved'; card: ApprovalCard; session: SealedSession }
+
+/** Approve sealed grant `cardId` with ONE passkey touch, its session made and sealed here and sent with it. */
+export async function approveSealedGrant(cardId: number, comment: string, accept: Set<string>, deps: ApproveDeps):
+    Promise<Approved> {
+  const begin = deps.begin ?? beginPasskeyApproval
+  const touch = deps.touch ?? touchWithPrf
+  const unlock = deps.unlock ?? unlockWithTouch
+  const finish = deps.finish ?? finishPasskeyApproval
+  const ks = await deps.keyset()
+  const sealing = await deps.sealing()
+  const decided = await machinesToSealTo(sealing.machines as unknown as ZkRecipientsOut, selfOf(ks), accept)
+  if ('people' in decided) return { kind: 'trust', people: decided.people }
+  const creds = prfCreds(ks)
+  // No passkey opens this keyset: the passphrase first, so no challenge waits while it is typed.
+  let me = creds.length ? null : await deps.unlockByPassphrase(ks)
+  let touched = await touch(await begin(cardId), ks.prf_input, creds.length ? { allow: creds } : {})
+  if (!me) {
+    me = await unlock(ks, touched)
+    if (!me) {
+      // The passkey touched did not open the key (no PRF here): passphrase, then a fresh challenge.
+      me = await deps.unlockByPassphrase(ks)
+      touched = await touch(await begin(cardId), ks.prf_input)
+    }
+  }
+  const session = await makeSealedSession(sealing, me, decided.to, deps.fetcher)
+  const card = await finish(cardId, touched.credential, {
+    comment, attachment: { value_zk: session.valueZk, expires_at: session.expiresAt } })
+  return { kind: 'approved', card, session }
 }

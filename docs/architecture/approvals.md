@@ -62,8 +62,14 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   `apps/agents/api_aws.py`'s module docstring. A request filed with `delivery: sealed` (`aws_sealed.py`)
   may be approved only by someone who also holds the role's sealed key (`may_approve` asks
   `aws_sealed.may_mint`); its card's `client_step` (`Kind.client_step`, `aws.sealed_session`) has
-  the page make the session in the approver's browser before the passkey approval and hand it
-  over sealed to the agent's machines (`components/approvals/AwsSealedApprove.tsx`).
+  the page make the session in the approver's browser on the approval's one passkey touch, which
+  also opens their vault key (`frontend/src/aws/sealedSession.ts::approveSealedGrant`), and send it
+  as the approval's attachment.
+- **What only the approver's browser can supply travels with the approval.** `Kind.attachment`
+  checks it before anything runs (a refusal is a 422 and leaves the request waiting) and `execute`
+  takes it in the same transaction (`services._extras`, which also passes a `choices` kind's pick),
+  so a kind's own record is never half-made: a sealed AWS grant is approved together with its
+  session or not at all.
 - **A passkey kind offers no Approve anywhere but its page.** The card says `step_up` and carries
   `page_url` (`cards.py::build`); in Approve's place the Slack DM, the alert and the email offer a
   link to the request's page (`cards.STEP_UP_APPROVE`), the push opens that page, and the page asks

@@ -281,13 +281,14 @@ def get_aws_sealing(request: HttpRequest, slug: str, request_id: int) -> AwsSeal
 
 
 @router.put("/{slug}/aws-role-requests/{request_id}/sealed-session", response=AwsRoleRequestOut,
-            summary="Hand over the AWS session your browser made, sealed to the agent's machines")
+            summary="Renew a sealed grant's AWS session, made in your browser and sealed to the agent's machines")
 @gate("own", "superuser", "self", setting=True, step_up="ciphertext sealed to the agent's machines, in the "
       "approver's browser right after their per-request passkey approval; canopy-web cannot open it")
 def put_aws_sealed_session(request: HttpRequest, slug: str, request_id: int, payload: AwsSealedSessionIn):
-    """The person who approved this sealed grant stores the session their browser made, sealed only
-    to the machines that run the agent now. It must not outlast the grant; a later one replaces it.
-    409 when the grant is not live."""
+    """New keys for a live sealed grant: the person who approved it stores a session their browser
+    made, sealed only to the machines that run the agent now. The first session travels with the
+    approval itself (its `attachment`); this replaces it, never outlasting the grant. 409 when the
+    grant is not live."""
     row = _sealed_grant(request, slug, request_id)
     if not (row.status == AgentAwsRoleRequest.APPROVED and row.approved_by_id == request.user.pk):
         raise HttpError(403, "only the person who approved this grant hands over its session")

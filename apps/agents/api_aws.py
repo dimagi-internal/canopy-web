@@ -69,7 +69,6 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-import re
 
 from django.conf import settings
 from django.http import HttpRequest
@@ -83,7 +82,8 @@ from apps.api.route_gates import gate
 from apps.events import services as events
 from apps.passkeys import stepup
 
-from . import aws_grants
+from . import aws_grants, aws_sealed
+from .models import AgentAwsRoleRequest
 from .gates import agent_for_work
 
 logger = logging.getLogger(__name__)
@@ -94,7 +94,6 @@ router = Router(auth=session_auth, tags=["agents"])
 SESSION_SECONDS = 3600
 #: STS's shortest session: a grant with less left than this vends nothing.
 MIN_SESSION_SECONDS = 900
-_STS_NAME = re.compile(r"[^\w+=,.@-]")
 
 
 class AwsCredentialsIn(Schema):
@@ -119,12 +118,6 @@ def sts_client():
     import boto3  # noqa: PLC0415 — boto3 is heavy; tests replace this seam and never import it
 
     return boto3.client("sts", region_name=getattr(settings, "CANOPY_AWS_STS_REGION", "us-east-1"))
-
-
-def _sts_name(text: str) -> str:
-    """A value STS accepts as a session name / source identity (2-64 of [\\w+=,.@-])."""
-    out = _STS_NAME.sub("-", text)[:64]
-    return out if len(out) >= 2 else (out + "--")[:2]
 
 
 @router.post("/{slug}/aws-credentials", response=AwsCredentialsOut,
@@ -169,14 +162,12 @@ def agent_aws_credentials(request: HttpRequest, slug: str, payload: AwsCredentia
                 members={"error": "approval_required", "request_with": request_with})
         duration = min(SESSION_SECONDS, left)
     caller = "agent-login" if agent.is_own_login(request.user) else f"user-{request.user.pk}"
+    stamp = aws_sealed.sts_request(agent, payload.role, caller=caller, seconds=duration,
+                                   delivery=AgentAwsRoleRequest.CUSTODIAL)
     try:
         out = sts_client().assume_role(
-            RoleArn=role_arn,
-            RoleSessionName=_sts_name(f"canopy-{agent.slug}"),
-            DurationSeconds=duration,
-            SourceIdentity=_sts_name(f"canopy-agent-{agent.slug}"),
-            Tags=[{"Key": "agent", "Value": agent.slug}, {"Key": "caller", "Value": caller}],
-        )
+            RoleArn=role_arn, RoleSessionName=stamp["role_session_name"], DurationSeconds=duration,
+            SourceIdentity=stamp["source_identity"], Tags=stamp["tags"])
     except Exception as exc:  # noqa: BLE001 — botocore's errors; the message is safe to show
         logger.warning("aws-credentials: assume_role %s for %s failed: %s", role_arn, agent.slug, exc)
         raise ProblemError(502, "AWS refused the role",

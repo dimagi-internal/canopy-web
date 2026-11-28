@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as dt
 
 from django.utils import timezone
+from pydantic import Field, ValidationError
 
 from apps.agents import aws_grants, aws_sealed
 from apps.agents.models import Agent, AgentAwsRoleRequest
@@ -25,6 +26,15 @@ SLUG = "agent.aws_role"
 
 class Params(StrictModel):
     request: int
+
+
+class SealedSession(StrictModel):
+    """A sealed grant's session, made in the approver's browser and sent with their approval:
+    `{"AccessKeyId", "SecretAccessKey", "SessionToken", "Expiration"}` sealed to the agent's
+    machines (`aws_sealed.session_binding`, `SESSION_NAME`, kv 0), and when its keys end."""
+
+    value_zk: str = Field(max_length=65536)
+    expires_at: dt.datetime
 
 
 def duration_words(minutes: int) -> str:
@@ -105,7 +115,23 @@ class AgentAwsRole(Kind):
             return None
         return {"name": "aws.sealed_session", "agent": row.agent.slug, "request": row.pk}
 
-    def execute(self, user, p: Params, request) -> dict:
+    def attachment(self, p: Params, raw: dict | None) -> SealedSession | None:
+        """A sealed grant is approved together with its session, so it is never approved and left
+        without keys: required for one, refused for a custodial one. Checked before anything runs."""
+        row = _row(p.request)
+        if row.delivery != AgentAwsRoleRequest.SEALED:
+            return super().attachment(p, raw)
+        if not raw:
+            raise KindError("a sealed AWS grant is approved with its session, sealed in your browser to the "
+                            "agent's machines (the request's page makes it)")
+        try:
+            session = SealedSession.model_validate(raw)
+            aws_sealed.check_devices(session.value_zk, row.agent, aws_sealed.SESSION_NAME)
+        except (ValidationError, aws_sealed.SealedError) as exc:
+            raise KindError(f"the sealed session: {exc}") from exc
+        return session
+
+    def execute(self, user, p: Params, request, *, attachment: SealedSession | None = None) -> dict:
         row = AgentAwsRoleRequest.objects.select_for_update().filter(pk=p.request).first()
         if row is None or row.approval_id != request.pk:
             raise ExecError("This approval is not the one filed for that AWS role request.")
@@ -119,5 +145,10 @@ class AgentAwsRole(Kind):
         row.approved_at = now
         row.expires_at = now + dt.timedelta(minutes=row.minutes)
         row.save(update_fields=["status", "approved_by", "approved_at", "expires_at"])
+        if attachment is not None:
+            try:
+                aws_sealed.store_session(row, attachment.value_zk, attachment.expires_at)
+            except aws_sealed.SealedError as exc:
+                raise ExecError(str(exc)) from exc
         return {"request": row.pk, "agent": row.agent.slug, "role": row.role,
-                "expires_at": row.expires_at.isoformat()}
+                "expires_at": row.expires_at.isoformat(), "sealed_session": attachment is not None}
