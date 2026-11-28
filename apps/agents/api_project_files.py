@@ -46,21 +46,32 @@ def _problem(exc: pf.Refused) -> ProblemError:
 
 
 def _may_publish(request: HttpRequest, project) -> bool:
-    return acting_person.refusal(request) is None and project_members.may_manage(project, request.user)
+    return (not isinstance(acting_person.person_or_act_as(request), str)
+            and project_members.may_manage(project, request.user))
 
 
 def _publisher(request: HttpRequest, workspace: str, handle: str):
-    """The project, when the caller is a person who may publish its files; else 403."""
+    """The project, when the caller is a person who may publish its files; else 403.
+
+    A person's own act, or an agent's acting AS that person under an act-as-you permission
+    they approved with their passkey (`acting_person.person_or_act_as`: live, `write`, naming
+    no other turn), exactly as for a stored agent's definition. Never an agent's own login, a
+    turn's token or a conversation's caller token. The audit row names the agent that acted."""
     project = project_ws_or_404(request, workspace, handle)
-    why = acting_person.refusal(request)
-    if why is not None:
-        raise ProblemError(403, "publishing a project's files is a person's own act, never an agent's login "
-                           "or a turn's token: what is published runs with the project's vault",
-                           type_=TYPE_FORBIDDEN, members={"error": "not_a_publisher", "reason": why})
+    got = acting_person.person_or_act_as(request)
+    if isinstance(got, str):
+        raise ProblemError(403, "publishing a project's files is a person's own act (or an agent's acting as them "
+                           "under an act-as-you permission), never an agent's login or a turn's token: what is "
+                           "published runs with the project's vault",
+                           type_=TYPE_FORBIDDEN, members={"error": "not_a_publisher", "reason": got})
     if not project_members.may_manage(project, request.user):
         raise ProblemError(403, "publishing a project's files takes its lead, an admin on it, or an owner of its "
                            "workspace", type_=TYPE_FORBIDDEN, members={"error": "not_a_publisher",
                                                                         "reason": "not_project_admin"})
+    grant = got[1]
+    if grant is not None:
+        audit.note_acting(request, {"agent": grant.agent.slug, "act_as_grant": str(grant.pk),
+                                    "for_id": grant.person_id, "for": grant.person.email})
     return project
 
 
