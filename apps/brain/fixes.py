@@ -20,7 +20,7 @@ from apps.harness.models import Turn
 from apps.workspaces import permissions as perms
 from apps.workspaces.links import scoped_path
 
-from . import findings
+from . import findings, registry
 from .models import BrainOutput
 
 #: The session metadata key naming the finding a conversation is fixing.
@@ -36,8 +36,16 @@ class FixRefusedError(ValueError):
 
 
 def fixer(out: BrainOutput):
-    """The agent asked to fix `out`: its learner's operator, or None."""
-    return out.capability.operator
+    """The agent asked to fix `out`, or None: the operator whose run found it, while it is still one of its learner's
+    operators placed at the finding's workspace or above; else the operator placed nearest there
+    (`registry.placed`). Never an agent of another organisation: the brief carries what the run read."""
+    cap, ws = out.capability, out.workspace_id
+    run = out.run if out.run_id else None
+    agent = run.session.agent if run is not None and run.session_id and run.session.agent_id else None
+    if agent is not None and ws and not registry.placement_refusal(cap, agent, ws):
+        return agent
+    found = registry.placed(cap, ws) if ws else []
+    return found[0] if found else None
 
 
 def _where(out: BrainOutput) -> str:

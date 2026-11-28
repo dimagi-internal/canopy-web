@@ -198,17 +198,16 @@ confers no read by itself; only a `core` link opens the project leg.
 ## What learns (`apps/brain/registry.py`)
 
 A `BrainCapability` is registered by a canopy admin (`POST /api/brain/capabilities/`, superuser only): one purpose
-class, the purposes it declares, the source kinds and output kinds it works with, an `operator` agent and the plugin
-`entry` a run starts with. It starts dark (`enabled` false). A learner may ship preset with its operator and entry (`registry.PRESETS`:
-`system-learning` with `ada` and `/canopy:brain-learn`, applied by `registry.apply_presets` and migration `0017` when it has
-no operator yet and the agent exists, never over a choice someone made), so turning it on is one switch plus a target. Its runs act for an accountable admin
+class, the purposes it declares, the source kinds and output kinds it works with, its `operators` (agents that may run
+it) and the plugin `entry` a run starts with. It starts dark (`enabled` false), or preset (`registry.PRESETS`, applied by
+`registry.apply_presets` only to a learner with no operator), so turning it on is one switch plus a target. Its runs act for an accountable admin
 (`registry.accountable`: who registered it, while active); a canopy admin who enables or changes a feature nobody active
 answers for (a seeded learner, or one whose registrant left) becomes its accountable admin, and enabling one with nobody
 is refused. Its audience is its class's (`registry.CLASS_AUDIENCE`)
 and may only narrow: a wider one is refused, because that is a new class each person must agree to. Its `scope` is how
 much of a session its runs read, a view of the core read (`transcript_read.VIEWS`): the whole session (`full`) unless
-narrowed, and it too may only narrow; each change is an event (`brain.capability`, `capability.scope_changed`) on its
-operator's workspace. The built-in
+narrowed, and it too may only narrow; each change is an event (`brain.capability`, `capability.scope_changed`) on each
+of its operators' workspaces. The built-in
 `project-readers` (migration `0005`) is the purpose a project's readers read a session under.
 
 ## Who sees what it produced (`apps/brain/outputs.py`)
@@ -399,16 +398,19 @@ with no target never runs. A `system` learner takes either; a `project` learner 
 project's readers); the per-person learners and the built-in project readers take none (`targets.kind_refusal`). Each
 target has its own runs, what they read (`reading.learned`, by the run's subject) and findings: a workspace target's
 run is about `system` and that workspace, a project target's about the project, scoped to its workspace
-(`targets.subject_of`, `runs.subject_of`). The learner's operator must live in the target's workspace or above it
-(`targets.run_place_refusal`), so a run never puts a workspace's words in a sibling's or a sub-workspace's agent; a
-change of operator that would break that, or that takes the operator away while targets stand, is refused
-(`targets.operator_refusal`).
+(`targets.subject_of`, `runs.subject_of`).
 
-**Each target's schedule is a normal canopy schedule** (`harness.AgentSchedule`) on the operator agent, made with the
+**Operators operate where they live.** Each operator runs its learner only in its own workspace and below
+(`registry.placed`), so a learner can have an operator per organisation and none holds another's words. A target is
+run by one of them, its schedule's agent (`BrainTarget.operator`): named on add, else the nearest
+(`registry.nearest`), handed on by `targets.set_operator`. `registry.placement_refusal` is asked on add, each fire and
+in `runs.start`; an operator running a target stays (`targets.operator_refusal`).
+
+**Each target's schedule is a normal canopy schedule** (`harness.AgentSchedule`) on the operator that runs it, made with the
 target (`targets.add`; daily at 06:00 UTC unless given): its cron, Run now and history are on the agent's schedules page
 beside its other schedules, and canopy's own clock fires it (`harness.schedule_clock`, or a laptop runner reporting the
 slot). It fires as the learner's accountable admin's standing request (`created_by` is `registry.accountable`, kept in
-step by `targets.follow` when the learner's operator, entry or admin changes), so a fire whose admin may no longer
+step by `targets.follow` when the learner's entry or admin changes; each keeps its own operator), so a fire whose admin may no longer
 direct the operator is refused like any trigger (`triggers.refusal`). Whoever added the target is recorded on it and in
 its `SettingChange`. Deleting the schedule deletes the target, and taking the target away deletes its schedule.
 
@@ -479,8 +481,8 @@ count. `tests/test_brain_workspace_scope.py` pins each role's slice.
   session in `<ws>` or below that the viewer is in or reads through legs 1 to 6 (an admin agent: one its own login
   reads), whether a learner may read it now and
   why not, by `eligibility.explain` itself. A reason about a person says "you" or "someone in it", never who.
-- **Everyone** sees the learners and who answers for each (`registry.accountable`); which agent operates one, its
-  entry and who answers for it only inside the operator's organisation (`registry.shown_to`), the same on
+- **Everyone** sees the learners; its entry and who answers for it only in an organisation one of its operators lives
+  in (`registry.shown_to`), and only that organisation's operators (`registry.operators_shown`), the same on
   `/api/brain/capabilities/`, so tenants never meet there. A session is named (id, scrubbed
   title) only if the viewer reads it through legs 1 to 6, never the project leg; a run's read of one they do not, or
   an output's citation of it, is a count (`state.run_page`, `api_admin._cited`). A sub-workspace's owner never sees a
@@ -490,8 +492,9 @@ count. `tests/test_brain_workspace_scope.py` pins each role's slice.
   repo, reach), dropdown filters (status, open and fixing at first; severity; repo) and a search, most severe then most
   recently seen. Opened: what's wrong, the fix, fixed when, quotes; the rest behind one disclosure. A quote names a
   source id, mapped to a session only through `source_sessions` (sessions the viewer reads, `api_admin._cited`), else
-  "a session you do not read". The decision: **ask the learner's operator to fix it** (`apps/brain/fixes.py`, `GET`
-  then `POST /api/w/<ws>/brain/outputs/<id>/fix`: the person's own conversation with the operator, brief shown first,
+  "a session you do not read". The decision: **ask an operator to fix it** (`apps/brain/fixes.py`, `GET`
+  then `POST /api/w/<ws>/brain/outputs/<id>/fix`: the person's own conversation with `fixes.fixer`, an operator of
+  the finding's own organisation, brief shown first,
   status `accepted` shown as Fixing and linked), already fixed (done) or not worth fixing (dismissed). Faded findings
   sit in a collapsed group with Keep; a merged duplicate is never listed. `LineageStrip`, `Sightings` draw reach; it says
   when it came back after done or was seen again since it was dismissed. Everything else is "Setup and audit"
@@ -507,9 +510,10 @@ count. `tests/test_brain_workspace_scope.py` pins each role's slice.
   writes one `SettingChange` per change (who, the workspace, its own setting and what was in effect before and after,
   `audit.note_change`), and the page lists the latest (`api_manage.reads_out`) to those who may change it. A change that
   changes nothing records nothing.
-- **A learner** (`PATCH /api/w/<ws>/brain/learners/{slug}/`): whether it is enabled, its operator, `entry`, and
-  `scope` (only narrowing); where and when it runs is its targets. A learner is canopy-wide, so a workspace configures only one whose operator, if it has
-  one, is an agent of `<ws>` or below, and gives it only such an agent, and only a project or system learner
+- **A learner** (`PATCH /api/w/<ws>/brain/learners/{slug}/`): its operators, whether it is enabled, `entry`, and
+  `scope` (only narrowing); where and when it runs is its targets. A workspace sets only its subtree's operators (others
+  kept, unseen), and the rest only when all its operators live there
+  (`api_manage.whole_learner_refusal`), and only a project or system learner
   (`api_manage.learner_refusal`; a per-person learner is canopy-wide); enabling one
   nobody active answers for makes the person its accountable admin (`registry.update`). Its class, purposes and audience
   (what people agreed to) stay a canopy admin's (`/api/brain/capabilities/`). The built-in project readers are never
@@ -541,7 +545,7 @@ schedule, `brain_read`, the learned set and `brain_emit`'s fold by key are those
 - **A new lens** (a new subject, purpose or output kind): a canopy admin registers a `BrainCapability` (`POST
   /api/brain/capabilities/`, or a row in `registry.LEARNERS` for a built-in one; dark until enabled), its audience its
   class's or narrower; then its lens row and paragraph in `brain-learn` (the kinds it emits, each body's shape, what not
-  to emit); then an operator and entry (`configure_learner`, or `registry.PRESETS` for a built-in), a target, and Run
+  to emit); then its operators and entry (`configure_learner`, or `registry.PRESETS` for a built-in), a target, and Run
   now. The scorecard's precision is how it earns its keep.
 
 

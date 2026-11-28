@@ -74,7 +74,7 @@ def w():
                            author={"user_id": p["alice"].pk})
     sources.for_session(s)
     system = BrainCapability.objects.get(slug="system-learning")
-    registry.update(system, by=p["jj"], operator=ada, entry="/canopy:brain-learn", enabled=True)
+    registry.update(system, by=p["jj"], operators=[ada], entry="/canopy:brain-learn", enabled=True)
     reads(connect)
     target = aim(system, connect, by=p["jj"])
     finding = BrainOutput.objects.create(capability=system, kind="finding", workspace=connect, subject_type="system",
@@ -118,7 +118,7 @@ def _routes(w):
     return {
         "set_learning_reads": ("put", "/api/w/connect/brain/learning-reads", {"on": False}, 200),
         "configure_learner": ("patch", "/api/w/connect/brain/learners/project-learning/",
-                              {"operator": "cee", "entry": "/canopy:brain-learn", "enabled": True}, 200),
+                              {"operators": ["cee"], "entry": "/canopy:brain-learn", "enabled": True}, 200),
         "add_learning_target": ("post", "/api/w/connect/brain/targets",
                                 {"learner": "system-learning", "workspace": "connect", "cron": "0 7 * * *"}, 200),
         "remove_learning_target": ("delete", f"/api/w/connect/brain/targets/{t}", None, 204),
@@ -272,7 +272,7 @@ def test_a_setting_change_names_the_agent_its_turn_and_its_person(w):
 def test_a_learner_nobody_answers_for_becomes_the_persons_never_the_agents(w):
     assert _call(w, "configure_learner", _login(w)).status_code == 200
     cap = BrainCapability.objects.get(slug="project-learning")
-    assert cap.enabled and cap.operator == w["cee"]
+    assert cap.enabled and list(cap.operators.all()) == [w["cee"]]
     assert registry.accountable(cap) == w["connect_admin"]
 
 
@@ -308,7 +308,7 @@ def pw(w):
     project = AgentProject.objects.create(workspace=w["connect"], handle="relay", name="Relay",
                                           visibility=AgentProject.WORKSPACE, owner_user=w["alice"])
     learner = BrainCapability.objects.get(slug="project-learning")
-    registry.update(learner, by=w["connect_admin"], operator=w["cee"], entry="/canopy:brain-learn", enabled=True)
+    registry.update(learner, by=w["connect_admin"], operators=[w["cee"]], entry="/canopy:brain-learn", enabled=True)
     return {**w, "project": project, "learner": learner}
 
 

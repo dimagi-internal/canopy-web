@@ -47,7 +47,7 @@ def w(settings):
     member(op_login, dimagi)
     ada = Agent.objects.create(slug="ada", name="Ada", owner=jj, workspace=dimagi, user=op_login)
     cap = BrainCapability.objects.get(slug="system-learning")
-    registry.update(cap, by=jj, operator=ada, entry="/canopy:brain-learn", enabled=True)
+    registry.update(cap, by=jj, operators=[ada], entry="/canopy:brain-learn", enabled=True)
     cap.refresh_from_db()
     aimed = {ws.slug: aim(cap, ws, by=jj) for ws in (dimagi, connect, labs)}
 

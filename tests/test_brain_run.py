@@ -67,7 +67,7 @@ def w(settings):
                                        last_heartbeat_at=timezone.now(), status=Runner.ONLINE)
     out["pace"] = registry.register(
         slug="pace", name="Pace", purpose_class="individual", purposes=["coach"], output_kinds=["note"],
-        operator=operator, entry="/trellis:coach-session", enabled=True, registered_by=root)
+        operators=[operator], entry="/trellis:coach-session", enabled=True, registered_by=root)
     out["other_session"] = _chat(out, out["carol"], "carol's other words")
     out["mine"] = _chat(out, out["alice"], f"deploy with {SECRET}. " + HOSTILE.format(other=out["other_session"].pk))
     out["shared"] = _chat(out, out["alice"], "alice's line in a shared chat", others=[out["bob"]])
@@ -296,7 +296,7 @@ def test_a_project_run_reads_only_the_projects_core_linked_sessions_of_people_wh
     for s in (w["mine"], w["shared"], w["other_session"]):
         associate.put(sources.for_session(s), project, how="signals", tier="core")
     associate.put(sources.for_session(w["shared"]), project, how="signals", tier="candidate")      # weaker: not served
-    registry.update(w["proj"], operator=w["operator"], output_kinds=["idea"], enabled=True, by=w["root"])
+    registry.update(w["proj"], operators=[w["operator"]], output_kinds=["idea"], enabled=True, by=w["root"])
     run, _turn, raw = _start(w, cap="proj", subject=project)
     with as_token(raw):
         page = _call("brain_read", {"limit": 5})
@@ -455,7 +455,7 @@ def test_a_link_with_a_body_that_is_not_an_object_is_refused_not_a_crash(w):
     project = AgentProject.objects.create(agent=lead, ext_id="P1", name="Supply", handle="supply")
     associate.put(sources.for_session(w["mine"]), project, how="signals", tier="candidate")
     judge = registry.ensure_learners()["project-link-judge"]
-    registry.update(judge, operator=w["operator"], enabled=True, by=w["root"])
+    registry.update(judge, operators=[w["operator"]], enabled=True, by=w["root"])
     run = runs.start(judge, subject=project)
     ids = [s["source"] for s in reading.read_next(run, limit=5)["sources"]]
     for body in (["core"], "core", {"tier": "core", "confidence": 0.9, "model": "m", "evidence": "a string"}):
@@ -482,8 +482,8 @@ def test_a_run_s_emits_spend_their_own_budget_not_their_admin_s(w, settings):
 def test_seeded_learners_can_run_once_an_admin_enables_them(w):
     coaching = registry.ensure_learners()["coaching"]
     with pytest.raises(registry.RefusedError):
-        registry.update(coaching, operator=w["operator"], enabled=True)
-    registry.update(coaching, operator=w["operator"], enabled=True, by=w["root"])
+        registry.update(coaching, operators=[w["operator"]], enabled=True)
+    registry.update(coaching, operators=[w["operator"]], enabled=True, by=w["root"])
     w["coaching"] = coaching
     run, turn, raw = _start(w, cap="coaching")
     assert turn.initiator_user_id == w["root"].pk

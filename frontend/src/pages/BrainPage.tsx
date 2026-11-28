@@ -14,6 +14,7 @@ import {
   runTargetNow,
   setLearningReads,
   setTargetBudget,
+  setTargetOperator,
   whyNotRead,
   type BrainFlag,
   type BrainWhy,
@@ -23,6 +24,7 @@ import {
   type BrainStoredLink,
   type BrainTarget,
   type BrainTargetBudgetIn,
+  type LearnerConfig,
   type LearningReads,
 } from '@/api/brain'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -231,7 +233,7 @@ function NowTab({ ws, state, runsKey, onStarted, onChanged }: {
                     {l.purpose_class === 'individual' || l.purpose_class === 'memory' ? 'per person' : 'built in'}
                   </span>}
                 </Td>
-                <Td hideBelow="md" tone="muted">{l.operator || '—'}</Td>
+                <Td hideBelow="md" tone="muted">{l.operators?.length ? l.operators.join(', ') : '—'}</Td>
                 <Td tone="muted">{l.accountable || 'nobody yet'}</Td>
                 {state.can_manage && (
                   <Td>
@@ -489,7 +491,8 @@ function RunContext({ context }: { context: NonNullable<BrainRun['context']> }):
 type Learner = BrainState['learners'][number]
 
 /** Where learners run: each target a workspace (with the ones below it) or a workspace project, on a schedule of its own
- *  (a normal canopy schedule on the operator agent, listed beside its other schedules). Its owners and admins (or an
+ *  (a normal canopy schedule on the operator that runs it, one of the learner's operators living there or above, listed
+ *  beside its other schedules). Its owners and admins (or an
  *  ancestor's) add targets here, run one now (its schedule's own Run now) or take one away. A learner with no target
  *  does not run. */
 function Targets({ ws, state, reads, onStarted, onChanged }: {
@@ -501,6 +504,8 @@ function Targets({ ws, state, reads, onStarted, onChanged }: {
   const [project, setProject] = useState('')
   const [cron, setCron] = useState('0 6 * * *')
   const [tz, setTz] = useState('UTC')
+  const [operator, setOperator] = useState('')
+  const operatorsOf = (slug: string) => state.learners.find((l) => l.slug === slug)?.operators ?? []
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
   const field = 'rounded-md border border-input bg-background px-1.5 py-0.5 text-xs text-foreground'
@@ -534,7 +539,7 @@ function Targets({ ws, state, reads, onStarted, onChanged }: {
               <Th>Learner</Th>
               <Th>Target</Th>
               <Th hideBelow="sm">Schedule</Th>
-              <Th hideBelow="md">Agent</Th>
+              <Th hideBelow="md">Operator</Th>
               <Th>Last run</Th>
               <Th hideBelow="md">Budget</Th>
               <Th srOnly>Manage</Th>
@@ -548,7 +553,18 @@ function Targets({ ws, state, reads, onStarted, onChanged }: {
                 <Td hideBelow="sm" tone="muted">
                   <span className="font-mono">{t.cron}</span> {t.timezone}{t.enabled ? '' : ' (paused)'}
                 </Td>
-                <Td hideBelow="md" tone="muted">{t.agent}</Td>
+                <Td hideBelow="md" tone="muted">
+                  {t.can_manage && operatorsOf(t.learner).length > 1 ? (
+                    <select aria-label={`Operator of ${t.label}`} value={t.agent} disabled={busy} className={field}
+                            onChange={(e) => {
+                              const to = e.target.value
+                              void act(() => setTargetOperator(ws, t.id, to), () => `${to} now runs ${t.label}`,
+                                       onChanged)
+                            }}>
+                      {[...new Set([t.agent, ...operatorsOf(t.learner)])].map((a) => <option key={a} value={a}>{a}</option>)}
+                    </select>
+                  ) : t.agent}
+                </Td>
                 <Td tone="muted">
                   {t.last_run ? `${t.last_run.state}, ${relativeAge(t.last_run.created_at, undefined, { seconds: false })}` : 'never'}
                 </Td>
@@ -591,7 +607,8 @@ function Targets({ ws, state, reads, onStarted, onChanged }: {
           onSubmit={(e) => {
             e.preventDefault()
             void act(() => addTarget(ws, { learner, workspace: where.trim(), project: project.trim(), cron: cron.trim(),
-                                             timezone: tz.trim() }), () => 'Target added', onChanged)
+                                             timezone: tz.trim(), operator: operator.trim() }), () => 'Target added',
+                     onChanged)
           }}
         >
           <select aria-label="Learner" value={learner} onChange={(e) => setLearner(e.target.value)} className={field}>
@@ -603,6 +620,8 @@ function Targets({ ws, state, reads, onStarted, onChanged }: {
                  onChange={(e) => setProject(e.target.value)} className={`w-32 ${field}`} />
           <input aria-label="Cron" value={cron} onChange={(e) => setCron(e.target.value)} className={`w-24 font-mono ${field}`} />
           <input aria-label="Time zone" value={tz} onChange={(e) => setTz(e.target.value)} className={`w-32 ${field}`} />
+          <input aria-label="Operator" placeholder="operator (optional)" value={operator}
+                 onChange={(e) => setOperator(e.target.value)} className={`w-32 ${field}`} />
           <Button size="sm" variant="outline" type="submit" disabled={busy || !learner}>Add target</Button>
         </form>
       )}
@@ -833,12 +852,13 @@ function LearningReadsSection({ ws, reads, onChanged }: {
   )
 }
 
-/** A learner's settings a workspace's owners and admins may change: whether it is on, its operator agent (of this
- *  workspace or below) and the plugin command a run starts with. Where and when it runs is its targets. The server refuses
- *  the rest. */
+/** A learner's settings a workspace's owners and admins may change: which agents of this workspace or below operate it,
+ *  and (when every operator it has lives here or below) whether it is on and the plugin command a run starts with.
+ *  Where and when it runs is its targets. Only what changed is sent; the server refuses the rest. */
 function LearnerForm({ ws, learner, onSaved }: { ws: string; learner: Learner; onSaved: () => void }): JSX.Element {
   const [enabled, setEnabled] = useState(learner.enabled)
-  const [operator, setOperator] = useState(learner.operator)
+  const current = learner.operators ?? []
+  const [operators, setOperators] = useState(current.join(', '))
   const [entry, setEntry] = useState(learner.entry)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
@@ -847,11 +867,13 @@ function LearnerForm({ ws, learner, onSaved }: { ws: string; learner: Learner; o
     setBusy(true)
     setNote('')
     try {
-      await configureLearner(ws, learner.slug, {
-        operator: operator.trim(),
-        entry: entry.trim(),
-        enabled,
-      })
+      const named = operators.split(',').map((s) => s.trim()).filter(Boolean)
+      const body: LearnerConfig = {
+        ...(named.join(',') !== current.join(',') ? { operators: named } : {}),
+        ...(entry.trim() !== learner.entry ? { entry: entry.trim() } : {}),
+        ...(enabled !== learner.enabled ? { enabled } : {}),
+      }
+      await configureLearner(ws, learner.slug, body)
       onSaved()
     } catch (e) {
       setNote(e instanceof Error ? e.message : 'Could not save')
@@ -869,9 +891,9 @@ function LearnerForm({ ws, learner, onSaved }: { ws: string; learner: Learner; o
         <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Enabled
       </label>
       <label className="flex items-center gap-1">
-        Operator
-        <input aria-label="Operator agent" placeholder="agent slug" value={operator}
-               onChange={(e) => setOperator(e.target.value)} className={`w-24 ${field}`} />
+        Operators
+        <input aria-label="Operator agents" placeholder="agent slugs, comma separated" value={operators}
+               onChange={(e) => setOperators(e.target.value)} className={`w-44 ${field}`} />
       </label>
       <label className="flex items-center gap-1">
         Entry

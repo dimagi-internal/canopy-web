@@ -5,13 +5,15 @@ sessions `core`-tied to it, in its workspace's subtree). A `system` learner take
 projects only (what it makes is for the project's readers); the per-person learners and the built-in project readers
 take none. A learner with no target never runs.
 
-Each target owns a normal canopy schedule on the learner's operator agent (`harness.AgentSchedule`): its cron, Run now
-and history are where the agent's other schedules are, and canopy's own clock fires it (`harness.schedule_clock`, or a
-laptop runner reporting the slot). The fire does not enqueue a plain turn: the harness asks this module's announcer
-(`harness.schedule_hooks`), which starts a brain run (`runs.start`) only when one may start and there is something new
-for this target (`reading.candidates`), one per slot and one open per target. The schedule is created by the learner's
-accountable admin's authority (`registry.accountable`), so it fires as their standing request, like any schedule; whoever
-added the target is recorded on it and in the setting's audit.
+Each target is run by ONE of its learner's operators, placed at the target's workspace or above it
+(`registry.placed`): named when the target is added, else the nearest placed one (`registry.nearest`), and changed
+with `set_operator`. Each target owns a normal canopy schedule on that operator (`harness.AgentSchedule`): its cron,
+Run now and history are where the agent's other schedules are, and canopy's own clock fires it
+(`harness.schedule_clock`, or a laptop runner reporting the slot). The fire does not enqueue a plain turn: the harness
+asks this module's announcer (`harness.schedule_hooks`), which starts a brain run (`runs.start`) only when one may
+start and there is something new for this target (`reading.candidates`), one per slot and one open per target. The
+schedule is created by the learner's accountable admin's authority (`registry.accountable`), so it fires as their
+standing request, like any schedule; whoever added the target is recorded on it and in the setting's audit.
 
 Each target's runs, what they read and what they found are its own: a workspace target's run is about `system` and that
 workspace, a project target's about the project, scoped to its workspace (`subject_of`)."""
@@ -71,17 +73,37 @@ def _schedule_name(cap: BrainCapability, workspace: Workspace, project: AgentPro
     return f"Learning: {cap.name} for {where}"[:200]
 
 
+def choose_operator(cap: BrainCapability, workspace: str, slug: str = ""):
+    """The operator a target of `cap` at `workspace` is run by: the one named (`slug`), which must be one of its
+    operators placed there or above, else the nearest placed one. Raises `TargetRefusedError` saying which to name."""
+    if slug.strip():
+        agent = cap.operators.filter(slug=slug.strip()).first()
+        if agent is None:
+            raise TargetRefusedError(f"{slug.strip()} is not an operator of {cap.slug}")
+        why = registry.placement_refusal(cap, agent, workspace)
+        if why:
+            raise TargetRefusedError(why)
+        return agent
+    agent = registry.nearest(cap, workspace)
+    if agent is not None:
+        return agent
+    found = registry.placed(cap, workspace)
+    if not found:
+        raise TargetRefusedError(f"{cap.slug} has no operator placed at {workspace} or above it; give it one first")
+    raise TargetRefusedError(f"name the operator: {', '.join(a.slug for a in found)} may each run {cap.slug} here")
+
+
 def add(cap: BrainCapability, *, workspace: Workspace, project: AgentProject | None = None, by,
-        cron: str = DEFAULT_CRON, tz: str = DEFAULT_TZ) -> BrainTarget:
-    """Aim `cap` at `workspace` (or at `project`, a workspace project of it) on a schedule of its own. The caller has
-    already checked `by` may manage learning there and that the operator lives there or above (`api_manage`)."""
+        cron: str = DEFAULT_CRON, tz: str = DEFAULT_TZ, operator: str = "") -> BrainTarget:
+    """Aim `cap` at `workspace` (or at `project`, a workspace project of it) on a schedule of its own, run by
+    `operator` (a slug; else the nearest operator placed there, `choose_operator`). The caller has already checked
+    `by` may manage learning there (`api_manage`)."""
     why = kind_refusal(cap, project)
     if why:
         raise TargetRefusedError(why)
     if project is not None and (project.is_personal or project.workspace_id != workspace.slug):
         raise TargetRefusedError("aim it at a workspace project of that workspace")
-    if cap.operator_id is None:
-        raise TargetRefusedError(f"{cap.slug} has no operator agent; give it one first")
+    agent = choose_operator(cap, workspace.slug, operator)
     owner = registry.accountable(cap)
     if owner is None:
         raise TargetRefusedError(f"nobody active answers for {cap.slug}; enable it first")
@@ -93,7 +115,7 @@ def add(cap: BrainCapability, *, workspace: Workspace, project: AgentProject | N
     try:
         with transaction.atomic():
             schedule = AgentSchedule.objects.create(
-                agent=cap.operator, created_by=owner, updated_by=by, name=_schedule_name(cap, workspace, project),
+                agent=agent, created_by=owner, updated_by=by, name=_schedule_name(cap, workspace, project),
                 prompt=cap.entry, cron=cron, timezone=tz, grace_minutes=GRACE_MINUTES, always_run=True)
             return BrainTarget.objects.create(capability=cap, workspace=workspace, project=project,
                                               schedule=schedule, created_by=by)
@@ -119,27 +141,32 @@ def remove(target: BrainTarget) -> None:
     AgentSchedule.objects.filter(pk=target.schedule_id).delete()
 
 
-def operator_refusal(cap: BrainCapability, agent) -> str:
-    """Why `cap`'s operator may not become `agent` (None: no operator) given its targets, or "": a learner with targets
-    keeps an operator, and every target's workspace must be the new one's or below it (`run_place_refusal`)."""
-    targets = list(cap.targets.all())
-    if not targets:
+def set_operator(target: BrainTarget, slug: str) -> BrainTarget:
+    """Hand the target to another of its learner's operators placed there or above (`choose_operator`): its schedule
+    moves to that agent. A run still open finishes on the one it started with."""
+    agent = choose_operator(target.capability, target.workspace_id, slug)
+    AgentSchedule.objects.filter(pk=target.schedule_id).update(agent=agent, updated_at=timezone.now())
+    target.schedule.agent = agent
+    return target
+
+
+def operator_refusal(cap: BrainCapability, operators) -> str:
+    """Why `cap`'s operators may not become `operators`, or "": every agent that runs one of its targets stays one
+    (hand the target to another operator first, `set_operator`)."""
+    keep = {a.pk for a in operators}
+    busy = sorted({(t.schedule.agent.slug, label(t)) for t in cap.targets.select_related("schedule__agent")
+                   if t.schedule.agent_id not in keep})
+    if not busy:
         return ""
-    if agent is None:
-        return f"{cap.slug} has {len(targets)} target(s); remove them before taking its operator away"
-    probe = BrainCapability(slug=cap.slug, operator=agent)
-    bad = sorted(t.workspace_id for t in targets if run_place_refusal(probe, t.workspace_id))
-    return (f"{agent.slug} lives outside {', '.join(bad)}, where {cap.slug} has targets; it could not read there"
-            if bad else "")
+    return "; ".join(f"{who} runs {cap.slug} for {where}" for who, where in busy) + (
+        ": hand those targets to another operator, or take them away, first")
 
 
 def follow(cap: BrainCapability) -> int:
-    """The learner changed: its targets' schedules follow its operator and entry, and fire as whoever now answers
-    for it (`registry.accountable`), the authority its runs act with."""
-    if cap.operator_id is None:
-        return 0
+    """The learner changed: its targets' schedules follow its entry, and fire as whoever now answers for it
+    (`registry.accountable`), the authority its runs act with. Each keeps its own operator."""
     owner = registry.accountable(cap)
-    fields = {"agent_id": cap.operator_id, "prompt": cap.entry, **({"created_by": owner} if owner else {})}
+    fields = {"prompt": cap.entry, **({"created_by": owner} if owner else {})}
     return AgentSchedule.objects.filter(brain_target__capability=cap).update(**fields)
 
 
@@ -153,17 +180,15 @@ def _record(target: BrainTarget, kind: str, summary: str, **payload) -> None:
         logger.exception("could not record %s for target %s", kind, target.pk)
 
 
-def run_place_refusal(cap: BrainCapability, ws: str) -> str:
-    """Why a run of `cap` cannot be started for `ws` because of where its operator lives, or "": the operator must be
-    an agent of `ws` or of a workspace above it, so a run's conversation never holds a workspace's words in a sibling's
-    or a sub-workspace's agent."""
-    if cap.operator_id is None:
+def run_place_refusal(cap: BrainCapability, ws: str, agent=None) -> str:
+    """Why a run of `cap` cannot be started for `ws` by `agent` (else: by any operator of it) because of where it
+    lives, or "": the operator must be one of the learner's and an agent of `ws` or of a workspace above it, so a run's
+    conversation never holds a workspace's words in a sibling's, a sub-workspace's or another organisation's agent."""
+    if agent is not None:
+        return registry.placement_refusal(cap, agent, ws)
+    if not cap.operators.exists() or registry.placed(cap, ws):
         return ""
-    home = Workspace.objects.filter(slug=ws).first()
-    above = {ws, *(home.ancestor_slugs() if home is not None else [])}
-    if cap.operator.workspace_id not in above:
-        return f"{cap.slug}'s operator lives outside {ws} and the workspaces above it; it cannot read {ws}"
-    return ""
+    return f"no operator of {cap.slug} lives in {ws} or above it; it cannot read {ws}"
 
 
 def why_not(target: BrainTarget, *, accountable=None) -> str:
@@ -173,8 +198,9 @@ def why_not(target: BrainTarget, *, accountable=None) -> str:
     subject, scope = subject_of(target)
     if subject is not None and (subject.is_personal or subject.status != AgentProject.ACTIVE):
         return f"{subject.handle} is not an active workspace project"
-    return (kind_refusal(cap, subject) or run_place_refusal(cap, scope)
-            or runs.refusal(cap, subject, scope=scope, accountable=accountable) or budget.start_refusal(target))
+    return (kind_refusal(cap, subject) or run_place_refusal(cap, scope, target.operator)
+            or runs.refusal(cap, subject, scope=scope, accountable=accountable, operator=target.operator)
+            or budget.start_refusal(target))
 
 
 def has_new(target: BrainTarget) -> bool:
@@ -200,7 +226,7 @@ def start(target: BrainTarget, *, slot=None, accountable=None) -> tuple[BrainRun
     subject, scope = subject_of(target)
     try:
         return runs.start(target.capability, subject=subject, scope=scope, accountable=accountable, target=target,
-                          slot=slot), ""
+                          slot=slot, operator=target.operator), ""
     except runs.StartRefusedError as e:
         return None, str(e)
 
@@ -208,7 +234,7 @@ def start(target: BrainTarget, *, slot=None, accountable=None) -> tuple[BrainRun
 def announce(schedule: AgentSchedule, slot, *, manual: bool = False) -> tuple[BrainRun | None, bool]:
     """The target's schedule fired (`slot`), or its Run now was pressed (`manual`). Consumes the slot whatever comes
     of it, so no firer reports it again; starts at most one run per slot."""
-    target = (BrainTarget.objects.select_related("capability", "capability__operator", "project", "workspace",
+    target = (BrainTarget.objects.select_related("capability", "project", "workspace", "schedule__agent",
                                                  "schedule__created_by").get(schedule=schedule))
     if not manual:
         with transaction.atomic():

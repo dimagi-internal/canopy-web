@@ -2,7 +2,8 @@
 
 dimagi → {connect, labs}. A learner with no target never runs. A workspace's owners and admins (or an ancestor's) aim a
 learner at their workspace, one below it or a workspace project there, never above or beside. Each target owns a normal
-`AgentSchedule` on the operator agent, listed with the agent's other schedules; canopy's clock (or a runner) fires it,
+`AgentSchedule` on the operator that runs it (one of the learner's operators, living there or above), listed with the
+agent's other schedules; canopy's clock (or a runner) fires it,
 and the fire starts one brain run for that target when there is something new. The brain's own scheduler is gone."""
 from __future__ import annotations
 
@@ -14,13 +15,14 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentProject
-from apps.brain import associate, reading, registry, sources, targets
+from apps.brain import associate, reading, registry, runs, sources, targets
 from apps.brain.models import BrainCapability, BrainRun, BrainTarget, LearningConsent
 from apps.canopy_sessions.models import Session
 from apps.events.models import SettingChange
 from apps.harness import schedule_clock, schedule_hooks, schedule_turns
 from apps.harness.models import AgentSchedule, Turn
-from apps.workspaces.models import Workspace, WorkspaceMembership as M
+from apps.workspaces.models import Workspace
+from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.brain_world import aim, fire, member, reads, user
 
 pytestmark = pytest.mark.django_db
@@ -66,22 +68,25 @@ def _add(u, ws, **body):
 # ---- E: presets -------------------------------------------------------------------------------------------
 
 def test_system_learning_ships_with_ada_and_brain_learn(w):
-    assert (w["system"].operator, w["system"].entry) == (w["ada"], "/canopy:brain-learn")
+    assert (list(w["system"].operators.all()), w["system"].entry) == ([w["ada"]], "/canopy:brain-learn")
     # Enabling it is the one switch; aiming it is the other. Nothing runs before a target.
     assert not BrainTarget.objects.exists()
 
 
 def test_a_preset_never_overrides_a_chosen_operator(w):
     eva = Agent.objects.create(slug="eva", name="Eva", owner=w["jj"], workspace=w["dimagi"])
-    BrainCapability.objects.filter(slug="system-learning").update(operator=eva, entry="/eva:learn")
+    w["system"].operators.set([eva])
+    BrainCapability.objects.filter(slug="system-learning").update(entry="/eva:learn")
     assert registry.apply_presets() == []
     cap = BrainCapability.objects.get(slug="system-learning")
-    assert (cap.operator, cap.entry) == (eva, "/eva:learn")
+    assert (list(cap.operators.all()), cap.entry) == ([eva], "/eva:learn")
 
 
 def test_the_preset_migration_does_what_apply_presets_does():
     mig = importlib.import_module("apps.brain.migrations.0017_preset_system_learning")
-    assert mig.PRESETS == registry.PRESETS
+    for slug, spec in mig.PRESETS.items():
+        assert spec["operator"] in registry.PRESETS[slug]["operators"]
+        assert spec["entry"] == registry.PRESETS[slug]["entry"]
 
 
 # ---- A: targets -------------------------------------------------------------------------------------------
@@ -139,42 +144,88 @@ def test_a_project_target_reads_only_its_project_s_core_sessions(w):
 ])
 def test_what_a_learner_may_be_aimed_at(w, slug, project, words):
     cap = BrainCapability.objects.get(slug=slug)
-    BrainCapability.objects.filter(pk=cap.pk).update(operator=w["ada"], entry="/x:y", registered_by=w["jj"])
+    BrainCapability.objects.filter(pk=cap.pk).update(entry="/x:y", registered_by=w["jj"])
+    cap.operators.set([w["ada"]])
     r = _client(w["jj"]).post("/api/w/dimagi/brain/targets", {"learner": slug}, content_type="application/json")
     assert r.status_code == 422 and words in r.json()["detail"]
 
 
 def test_a_learner_without_an_operator_or_an_admin_takes_no_target(w):
-    BrainCapability.objects.filter(slug="system-learning").update(operator=None)
+    w["system"].operators.clear()
     assert "no operator" in _add(w["jj"], "dimagi").json()["detail"]
-    BrainCapability.objects.filter(slug="system-learning").update(operator=w["ada"], registered_by=None)
+    w["system"].operators.set([w["ada"]])
+    BrainCapability.objects.filter(slug="system-learning").update(registered_by=None)
     assert "enable it first" in _add(w["jj"], "dimagi").json()["detail"]
 
 
 def test_an_operator_must_live_where_its_targets_are_or_above(w):
     lab = Agent.objects.create(slug="lab", name="Lab", owner=w["jj"], workspace=w["labs"])
-    BrainCapability.objects.filter(slug="system-learning").update(operator=lab)
+    w["system"].operators.set([lab])
     r = _add(w["jj"], "dimagi", workspace="connect")
-    assert r.status_code == 422 and "operator lives outside" in r.json()["detail"]
-    BrainCapability.objects.filter(slug="system-learning").update(operator=w["ada"])
-    assert _add(w["jj"], "dimagi", workspace="connect").status_code == 200
-    # Moving the operator beside a target, or taking it away, is refused while the target stands.
-    r = _client(w["jj"]).patch("/api/w/dimagi/brain/learners/system-learning/", {"operator": "lab"},
+    assert r.status_code == 422 and "no operator" in r.json()["detail"]
+    r = _add(w["jj"], "dimagi", workspace="connect", operator="lab")                     # named, still beside it
+    assert r.status_code == 422 and "lives outside" in r.json()["detail"]
+    w["system"].operators.set([w["ada"], lab])
+    assert _add(w["jj"], "dimagi", workspace="connect").json()["agent"] == "ada"
+    # Taking away an operator that runs a target is refused while the target stands.
+    r = _client(w["jj"]).patch("/api/w/dimagi/brain/learners/system-learning/", {"operators": ["lab"]},
                                content_type="application/json")
-    assert r.status_code == 422 and "connect" in r.json()["detail"]
-    r = _client(w["jj"]).patch("/api/w/dimagi/brain/learners/system-learning/", {"operator": ""},
-                               content_type="application/json")
-    assert r.status_code == 422 and "target" in r.json()["detail"]
+    assert r.status_code == 422 and "ada runs system-learning for connect" in r.json()["detail"]
+    assert set(w["system"].operators.values_list("slug", flat=True)) == {"ada", "lab"}
 
 
-def test_a_new_operator_takes_the_targets_schedules_with_it(w):
-    t = aim(w["system"], w["connect"])
+def test_several_operators_each_run_only_where_they_live(w):
+    """ada (dimagi) and eva (dimagi) may both operate; lab (labs) only labs. A target names which one runs it when
+    several are as near; the nearest wins otherwise; a target is handed from one to another."""
     eva = Agent.objects.create(slug="eva", name="Eva", owner=w["jj"], workspace=w["dimagi"])
-    r = _client(w["jj"]).patch("/api/w/dimagi/brain/learners/system-learning/", {"operator": "eva"},
+    Agent.objects.create(slug="lab", name="Lab", owner=w["jj"], workspace=w["labs"])
+    r = _client(w["jj"]).patch("/api/w/dimagi/brain/learners/system-learning/", {"operators": ["ada", "eva", "lab"]},
+                               content_type="application/json")
+    assert r.status_code == 200, r.content
+    assert r.json()["operators"] == ["ada", "eva", "lab"]
+    r = _add(w["jj"], "dimagi", workspace="connect")                       # ada and eva are as near: name one
+    assert r.status_code == 422 and "name the operator: ada, eva" in r.json()["detail"]
+    connect = _add(w["jj"], "dimagi", workspace="connect", operator="eva")
+    assert connect.status_code == 200 and connect.json()["agent"] == "eva"
+    assert _add(w["jj"], "dimagi", workspace="labs").json()["agent"] == "lab"        # nearest: labs's own
+    t = BrainTarget.objects.get(pk=connect.json()["id"])
+    assert t.schedule.agent == eva
+    r = _client(w["jj"]).put(f"/api/w/dimagi/brain/targets/{t.pk}/operator", {"operator": "lab"},
+                             content_type="application/json")                # beside connect: refused
+    assert r.status_code == 422 and "lives outside" in r.json()["detail"]
+    r = _client(w["ca"]).put(f"/api/w/connect/brain/targets/{t.pk}/operator", {"operator": "ada"},
+                             content_type="application/json")
+    assert r.status_code == 200 and r.json()["agent"] == "ada"
+    t.refresh_from_db()
+    assert t.schedule.agent == w["ada"]
+    assert SettingChange.objects.filter(operation="set_target_operator", workspace_id="connect").exists()
+    [run] = fire(t)
+    assert run.session.agent == w["ada"] and run.session.workspace_id == "dimagi"
+
+
+def test_a_run_never_starts_on_an_operator_beside_its_target(w):
+    """Defence in depth: a target whose schedule points at an agent that does not live there or above starts nothing,
+    whoever moved it."""
+    lab = Agent.objects.create(slug="lab", name="Lab", owner=w["jj"], workspace=w["labs"])
+    w["system"].operators.set([w["ada"], lab])
+    t = aim(w["system"], w["connect"])
+    AgentSchedule.objects.filter(pk=t.schedule_id).update(agent=lab)
+    t = BrainTarget.objects.get(pk=t.pk)
+    assert "lives outside connect" in targets.why_not(t)
+    assert fire(t) == []
+    with pytest.raises(runs.StartRefusedError, match="lives outside"):
+        runs.start(w["system"], scope="connect", operator=lab)
+
+
+def test_a_learner_s_entry_follows_to_every_target_and_each_keeps_its_operator(w):
+    eva = Agent.objects.create(slug="eva", name="Eva", owner=w["jj"], workspace=w["dimagi"])
+    w["system"].operators.set([w["ada"], eva])
+    t = aim(w["system"], w["connect"], operator="eva")
+    r = _client(w["jj"]).patch("/api/w/dimagi/brain/learners/system-learning/", {"entry": "/eva:learn"},
                                content_type="application/json")
     assert r.status_code == 200, r.content
     t.schedule.refresh_from_db()
-    assert t.schedule.agent == eva
+    assert (t.schedule.agent, t.schedule.prompt) == (eva, "/eva:learn")
 
 
 def test_removing_a_target_removes_its_schedule_and_deleting_the_schedule_the_target(w):

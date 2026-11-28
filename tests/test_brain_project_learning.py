@@ -48,7 +48,8 @@ def w(settings):
                                        last_heartbeat_at=timezone.now(), status=Runner.ONLINE)
     out["project"] = AgentProject.objects.create(agent=op, ext_id="P1", name="Supply", handle="supply",
                                                  status=AgentProject.ACTIVE, outcome="Tenders run end to end")
-    registry.update(out["proj"], operator=op, output_kinds=["idea"], entry="/canopy:brain-learn", enabled=True, by=root)
+    registry.update(out["proj"], operators=[op], output_kinds=["idea"], entry="/canopy:brain-learn", enabled=True,
+                    by=root)
     out["target"] = aim(out["proj"], out["ws"], out["project"])
     for u in (out["alice"], out["bob"]):
         LearningConsent.objects.create(user=u, classes=["project"])
@@ -181,7 +182,7 @@ def test_what_is_not_due_is_not_started(w, change, settings):
     elif change == "personal":
         AgentProject.objects.filter(pk=w["project"].pk).update(visibility=AgentProject.PERSONAL, owner_user=w["alice"])
     elif change == "no_operator":
-        BrainCapability.objects.filter(pk=w["proj"].pk).update(operator=None)
+        w["proj"].operators.clear()
     elif change == "disabled":
         registry.update(w["proj"], enabled=False)
     elif change == "no_target":
@@ -227,7 +228,7 @@ def _call(name, args=None):
 
 def _judge(w):
     judge = registry.ensure_learners()["project-link-judge"]
-    registry.update(judge, operator=w["operator"], enabled=True, by=w["root"])
+    registry.update(judge, operators=[w["operator"]], enabled=True, by=w["root"])
     run = runs.start(BrainCapability.objects.get(pk=judge.pk), subject=w["project"])
     turn = Turn.objects.get(chat_session=run.session)
     Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, claimed_by=w["box"])

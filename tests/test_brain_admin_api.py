@@ -57,7 +57,7 @@ def test_only_a_canopy_admin_registers_and_it_starts_dark_with_the_whole_class_a
 
 @pytest.mark.parametrize("bad", [
     {"audience": ["person", "everyone"]}, {"audience": ["project_readers"]}, {"audience": []},
-    {"purpose_class": "nonsense"}, {"purposes": "coach"}, {"source_kinds": ["meeting"]}, {"operator": "nobody"},
+    {"purpose_class": "nonsense"}, {"purposes": "coach"}, {"source_kinds": ["meeting"]}, {"operators": ["nobody"]},
 ])
 def test_a_wider_audience_or_a_bad_registration_is_refused(w, bad):
     assert send(client(w["root"]), "post", "/api/brain/capabilities/", {**GOOD, **bad}).status_code == 422
@@ -83,7 +83,7 @@ def test_a_scope_starts_whole_may_only_narrow_and_each_change_is_an_event(w):
 
     Agent.objects.create(slug="trellis", name="Trellis", owner=w["owner"], workspace=w["ws"])
     c = client(w["root"])
-    assert send(c, "post", "/api/brain/capabilities/", {**GOOD, "operator": "trellis"}).json()["scope"] == "full"
+    assert send(c, "post", "/api/brain/capabilities/", {**GOOD, "operators": ["trellis"]}).json()["scope"] == "full"
     assert send(c, "patch", "/api/brain/capabilities/pace/", {"scope": "conversation"}).json()["scope"] == "conversation"
     assert send(c, "patch", "/api/brain/capabilities/pace/", {"scope": "full"}).status_code == 422        # wider
     assert send(c, "patch", "/api/brain/capabilities/pace/", {"scope": "everything"}).status_code == 422
@@ -113,7 +113,7 @@ def test_a_feature_whose_admin_is_gone_is_not_run_until_another_enables_it(w, se
     op = Agent.objects.create(slug="trellis", name="Trellis", owner=w["owner"], workspace=w["ws"],
                               user=user("trellis_login"))
     cap = registry.register(slug="pace", name="Pace", purpose_class="individual", purposes=["coach"],
-                            operator=op, enabled=True, registered_by=w["root"])
+                            operators=[op], enabled=True, registered_by=w["root"])
     w["root"].is_active = False
     w["root"].save()
     with pytest.raises(runs.StartRefusedError, match="accountable"):
@@ -301,7 +301,7 @@ def test_what_learns_is_registered_dark_by_migration_and_equals_the_code(w):
     for spec in registry.LEARNERS:
         c = rows[spec["slug"]]
         assert tuple(c.audience) == CLASS_AUDIENCE[c.purpose_class] and c.purposes == spec["purposes"], spec["slug"]
-        assert c.output_kinds == spec["output_kinds"] and c.enabled is False and c.operator_id is None, spec["slug"]
+        assert c.output_kinds == spec["output_kinds"] and c.enabled is False and not c.operators.exists(), spec["slug"]
 
 
 def test_ensure_learners_registers_the_missing_ones_dark_and_leaves_the_rest_alone(w):

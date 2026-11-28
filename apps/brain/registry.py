@@ -8,7 +8,12 @@ registered but reads nothing (`eligibility.eligible`).
 
 A run of a feature is canopy's own turn, accountable to a person (`runs.start`): the canopy admin who
 registered it, or the one who enabled it when nobody had (a seeded learner). An enabled feature always has
-one, active; enabling one that would not is refused."""
+one, active; enabling one that would not is refused.
+
+A learner's operators (`BrainCapability.operators`) are the agents that may run it. Each operates only where it lives
+and below (`placed`): a target is run by one of them placed at it or above, and a finding is fixed by one placed at
+its workspace or above (`fixes.fixer`), so a learner may have operators in several organisations and none of them
+ever holds another organisation's words. An organisation sees only its own operators (`operators_shown`)."""
 from __future__ import annotations
 
 import logging
@@ -20,6 +25,7 @@ from apps.canopy_sessions import transcript_read
 from apps.events import services as events
 from apps.harness import invocations
 from apps.workspaces import services as wsvc
+from apps.workspaces.models import Workspace
 
 from .models import INDIVIDUAL, MEMORY, PROJECT, SYSTEM, BrainCapability, BrainSource
 
@@ -40,19 +46,76 @@ class RefusedError(ValueError):
     """The registration asked for is not one a canopy admin may make (a 422 at the route)."""
 
 
+def operators_of(cap: BrainCapability) -> list[Agent]:
+    """Every operator of `cap`, by slug."""
+    return sorted(cap.operators.all(), key=lambda a: a.slug)
+
+
+def chain(ws: str) -> list[str]:
+    """`ws` and the workspaces above it, nearest first."""
+    home = Workspace.objects.filter(slug=ws).first()
+    return [ws, *(home.ancestor_slugs() if home is not None else [])]
+
+
+def placed(cap: BrainCapability, ws: str) -> list[Agent]:
+    """The operators of `cap` that may read `ws`: those living in it or a workspace above it, nearest first, then by
+    slug. Never one of a sibling, a sub-workspace or another organisation."""
+    order = {slug: i for i, slug in enumerate(chain(ws))}
+    return sorted((a for a in cap.operators.all() if a.workspace_id in order),
+                  key=lambda a: (order[a.workspace_id], a.slug))
+
+
+def nearest(cap: BrainCapability, ws: str) -> Agent | None:
+    """The operator a target at `ws` gets when none is named: the one placed nearest, if exactly one is placed
+    there; None when none is, or when several are equally near (the caller names one)."""
+    found = placed(cap, ws)
+    if not found or (len(found) > 1 and found[0].workspace_id == found[1].workspace_id):
+        return None
+    return found[0]
+
+
+def placement_refusal(cap: BrainCapability, agent: Agent | None, ws: str) -> str:
+    """Why `agent` may not operate `cap` at `ws`, or "": it must be one of its operators and live at `ws` or above."""
+    if agent is None:
+        return f"{cap.slug} has no operator placed at {ws} or above it"
+    if not cap.operators.filter(pk=agent.pk).exists():
+        return f"{agent.slug} is not an operator of {cap.slug}"
+    if agent.workspace_id not in chain(ws):
+        return f"{agent.slug} lives outside {ws} and the workspaces above it; it cannot read {ws}"
+    return ""
+
+
+def _viewer_roots(user) -> set[str]:
+    return set(wsvc.tree_roots(wsvc.user_workspace_slugs(user)).values())
+
+
+def operators_shown(user, cap: BrainCapability) -> list[str]:
+    """The slugs of `cap`'s operators `user` may see: a canopy admin every one, anyone else only those living in their
+    own organisations (an organisation never learns which agent runs another's learning)."""
+    ops = operators_of(cap)
+    if getattr(user, "is_superuser", False):
+        return [a.slug for a in ops]
+    if not getattr(user, "is_authenticated", False) or not ops:
+        return []
+    roots = wsvc.tree_roots({a.workspace_id for a in ops})
+    mine = _viewer_roots(user)
+    return [a.slug for a in ops if roots.get(a.workspace_id) in mine]
+
+
 def shown_to(user, caps) -> set[int]:
-    """Of `caps`, the learners whose operator, entry and accountable admin `user` may see: a canopy admin sees every
-    one; anyone else only one whose operator lives in their own tenant tree (an organisation never learns which agent
-    or person runs another's learning), or, with no operator, one whose accountable admin is canopy's or theirs. Everything else about
-    a learner (its class, purposes, audience) is what people agree to and is shown to everyone."""
+    """Of `caps`, the learners whose entry and accountable admin `user` may see: a canopy admin sees every one; anyone
+    else only one with an operator in their own tenant tree, or, with no operator, one whose accountable admin is
+    canopy's or theirs. Which operators, of those, is `operators_shown`. Everything else about a learner (its class,
+    purposes, audience) is what people agree to and is shown to everyone."""
     caps = list(caps)
     if getattr(user, "is_superuser", False):
         return {c.pk for c in caps}
     if not getattr(user, "is_authenticated", False):
         return set()
-    mine = set(wsvc.tree_roots(wsvc.user_workspace_slugs(user)).values())
-    homes = {c.operator.workspace_id for c in caps if c.operator_id}
-    roots = wsvc.tree_roots(homes) if homes else {}
+    mine = _viewer_roots(user)
+    homes = {c.pk: {a.workspace_id for a in c.operators.all()} for c in caps}
+    every = set().union(*homes.values()) if homes else set()
+    roots = wsvc.tree_roots(every) if every else {}
     answer: dict[int, bool] = {}
 
     def theirs(registrant) -> bool:
@@ -60,11 +123,10 @@ def shown_to(user, caps) -> set[int]:
         if registrant is None:
             return True
         if registrant.pk not in answer:
-            answer[registrant.pk] = registrant.is_superuser or bool(
-                set(wsvc.tree_roots(wsvc.user_workspace_slugs(registrant)).values()) & mine)
+            answer[registrant.pk] = registrant.is_superuser or bool(_viewer_roots(registrant) & mine)
         return answer[registrant.pk]
 
-    return {c.pk for c in caps if (roots.get(c.operator.workspace_id) in mine if c.operator_id
+    return {c.pk for c in caps if ({roots.get(w) for w in homes[c.pk]} & mine if homes[c.pk]
                                    else theirs(c.registered_by))}
 
 
@@ -104,20 +166,19 @@ def _scope(scope: str) -> str:
 
 
 def _record_scope(cap: BrainCapability, was: str, by) -> None:
-    """A learner's scope changed: an event, ids and view names only, on its operator's workspace."""
-    workspace = cap.operator.workspace if cap.operator_id else None
-    if workspace is None:
-        return
-    try:
-        events.record([{"source": "brain.capability", "kind": "capability.scope_changed",
-                        "payload": {"capability": cap.slug, "from": was, "to": cap.scope,
-                                    "by_id": getattr(by, "pk", None)}}], workspace=workspace)
-    except Exception:  # noqa: BLE001 — a record is never worth a failed change
-        logger.exception("could not record the scope change of %s", cap.slug)
+    """A learner's scope changed: an event, ids and view names only, on each of its operators' workspaces (each
+    organisation logs it in its own)."""
+    for workspace in sorted({a.workspace for a in cap.operators.all()}, key=lambda w: w.slug):
+        try:
+            events.record([{"source": "brain.capability", "kind": "capability.scope_changed",
+                            "payload": {"capability": cap.slug, "from": was, "to": cap.scope,
+                                        "by_id": getattr(by, "pk", None)}}], workspace=workspace)
+        except Exception:  # noqa: BLE001 — a record is never worth a failed change
+            logger.exception("could not record the scope change of %s", cap.slug)
 
 
 def register(*, slug: str, name: str, purpose_class: str, purposes, description: str = "",
-             source_kinds=(BrainSource.SESSION,), output_kinds=(), audience=None, operator=None,
+             source_kinds=(BrainSource.SESSION,), output_kinds=(), audience=None, operators=(),
              enabled: bool = False, entry: str = "", registered_by=None,
              scope: str = transcript_read.FULL) -> BrainCapability:
     if purpose_class not in CLASS_AUDIENCE:
@@ -131,12 +192,15 @@ def register(*, slug: str, name: str, purpose_class: str, purposes, description:
     kinds = _words("source_kinds", list(source_kinds))
     if set(kinds) - {k for k, _ in BrainSource.KIND_CHOICES}:
         raise RefusedError("source_kinds names a kind of source canopy does not hold")
-    return BrainCapability.objects.create(
+    cap = BrainCapability.objects.create(
         slug=slug, name=name[:120], description=description, purpose_class=purpose_class,
         subject_type=CLASS_SUBJECT[purpose_class], purposes=_words("purposes", list(purposes)),
         source_kinds=kinds, output_kinds=_words("output_kinds", list(output_kinds)),
-        audience=_audience(purpose_class, audience), operator=operator,
+        audience=_audience(purpose_class, audience),
         entry=entry.strip(), registered_by=registered_by, enabled=bool(enabled), scope=scope)
+    if operators:
+        cap.operators.set([a for a in operators if a is not None])
+    return cap
 
 
 @transaction.atomic
@@ -161,7 +225,8 @@ def update(cap: BrainCapability, *, by=None, **changes) -> BrainCapability:
     if "entry" in changes:
         _entry(changes["entry"])
         cap.entry = changes.pop("entry").strip()
-    for key in ("name", "description", "enabled", "operator"):
+    operators = changes.pop("operators", None)
+    for key in ("name", "description", "enabled"):
         if key in changes:
             setattr(cap, key, changes.pop(key))
     changes.pop("purpose_class", None)
@@ -172,6 +237,8 @@ def update(cap: BrainCapability, *, by=None, **changes) -> BrainCapability:
             raise RefusedError("an enabled feature runs accountable to an active canopy admin; nobody is")
         cap.registered_by = by
     cap.save()
+    if operators is not None:
+        cap.operators.set([a for a in operators if a is not None])
     if cap.scope != was:
         _record_scope(cap, was, by)
     return cap
@@ -214,22 +281,25 @@ LEARNERS = [
 ]
 
 
-#: What a learner ships set up with, so enabling it is one switch plus a target: its operator agent (by slug) and the
-#: plugin command its runs start with. Applied to a learner that has no operator yet, when that agent exists
-#: (`apply_presets`; migration `0017_preset_system_learning` does the same); never over a choice someone made.
-PRESETS = {"system-learning": {"operator": "ada", "entry": "/canopy:brain-learn"}}
+#: What a learner ships set up with, so enabling it is one switch plus a target: its operator agents (by slug) and
+#: the plugin command its runs start with. Applied to a learner that has no operator yet, with those of the agents
+#: that exist (`apply_presets`; migration `0017_preset_system_learning` did the same for `ada`); never over a choice
+#: someone made.
+PRESETS = {"system-learning": {"operators": ["ada"], "entry": "/canopy:brain-learn"}}
 
 
-def apply_presets(caps=None, agents=None) -> list[str]:
-    """Give each preset learner with no operator its preset operator and entry, when that agent exists. Returns the
-    slugs set. `caps`/`agents` are the model classes (a migration passes its historical ones)."""
-    caps, agents = caps or BrainCapability, agents or Agent
+def apply_presets() -> list[str]:
+    """Give each preset learner with no operator its preset operators and entry, of those agents that exist. Returns
+    the slugs set."""
     done = []
     for slug, preset in PRESETS.items():
-        agent = agents.objects.filter(slug=preset["operator"]).first()
-        if agent is not None and caps.objects.filter(slug=slug, operator__isnull=True).update(
-                operator=agent, entry=preset["entry"]):
-            done.append(slug)
+        cap = BrainCapability.objects.filter(slug=slug).first()
+        agents = list(Agent.objects.filter(slug__in=preset["operators"]))
+        if cap is None or not agents or cap.operators.exists():
+            continue
+        cap.operators.set(agents)
+        BrainCapability.objects.filter(pk=cap.pk).update(entry=preset["entry"])
+        done.append(slug)
     return done
 
 

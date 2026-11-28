@@ -4,7 +4,7 @@
   source the run read and did not cite still reaches it (as it reaches the run's artifacts and conversation).
 * The graph's would-be links are what the associator would make: none on a session someone in it never agreed to
   project learning, or in a workspace whose "Learning reads" is off.
-* A learner's operator and the person who answers for it are shown only inside their own tenant tree.
+* A learner's operators and the person who answers for it are shown only inside their own tenant tree.
 * Taking a session out of learning is recorded in that session's workspace, never in another tenant's log.
 * A run abandoned as stale takes its unclaimed turn with it, so no turn runs later for a run that is over."""
 from __future__ import annotations
@@ -42,9 +42,10 @@ def w():
     out["op"] = Agent.objects.create(slug="ada", name="Ada", owner=owner, workspace=ws, user=user("ada_login"))
     member(out["op"].user, ws)
     sys = out["sys"]
-    sys.purposes, sys.output_kinds, sys.operator, sys.entry, sys.registered_by, sys.subject_type = (
-        ["improve"], ["finding"], out["op"], "/canopy:brain-learn", owner, "system")
+    sys.purposes, sys.output_kinds, sys.entry, sys.registered_by, sys.subject_type = (
+        ["improve"], ["finding"], "/canopy:brain-learn", owner, "system")
     sys.save()
+    sys.operators.set([out["op"]])
     for u in (out["alice"], out["bob"]):
         LearningConsent.objects.create(user=u, classes=["system", "project"])
     out["s1"] = _chat(ws, out["alice"], "the runner idles")
@@ -121,13 +122,30 @@ def test_another_tenant_never_sees_who_operates_or_answers_for_a_learner(w):
     other = Workspace.objects.create(slug="zeta", display_name="Zeta", created_by=other_owner)
     WorkspaceMembership.objects.create(user=other_owner, workspace=other, role=WorkspaceMembership.OWNER)
     row = next(r for r in state.learners(other_owner, "zeta") if r["slug"] == "sys")
-    assert row["operator"] == "" and row["accountable"] == "" and row["entry"] == ""
+    assert row["operators"] == [] and row["accountable"] == "" and row["entry"] == ""
     mine = next(r for r in state.learners(w["alice"], "acme") if r["slug"] == "sys")
-    assert mine["operator"] == "ada" and mine["accountable"]
+    assert mine["operators"] == ["ada"] and mine["accountable"]
     r = Client()
     r.force_login(other_owner)
     caps = {c["slug"]: c for c in r.get("/api/brain/capabilities/").json()}
-    assert caps["sys"]["operator"] == "" and caps["sys"]["entry"] == ""
+    assert caps["sys"]["operators"] == [] and caps["sys"]["entry"] == ""
+
+
+def test_with_an_operator_in_each_tenant_each_sees_only_its_own(w):
+    """One learner, an operator in each organisation: each sees its own operator, never the other's."""
+    other_owner = user("zed")
+    other = Workspace.objects.create(slug="zeta", display_name="Zeta", created_by=other_owner)
+    WorkspaceMembership.objects.create(user=other_owner, workspace=other, role=WorkspaceMembership.OWNER)
+    zed_agent = Agent.objects.create(slug="ada-zeta", name="Ada (Zeta)", owner=other_owner, workspace=other)
+    w["sys"].operators.add(zed_agent)
+    theirs = next(r for r in state.learners(other_owner, "zeta") if r["slug"] == "sys")
+    assert theirs["operators"] == ["ada-zeta"] and theirs["configurable"]
+    mine = next(r for r in state.learners(w["alice"], "acme") if r["slug"] == "sys")
+    assert mine["operators"] == ["ada"]
+    r = Client()
+    r.force_login(other_owner)
+    caps = {c["slug"]: c for c in r.get("/api/brain/capabilities/").json()}
+    assert caps["sys"]["operators"] == ["ada-zeta"]
 
 
 # ---- a removal is recorded where the session lives ----------------------------------------------------------------

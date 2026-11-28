@@ -192,7 +192,8 @@ def _make_world() -> dict:
 
     learner = BrainCapability.objects.create(slug="guard-learner", name="guard learner", purpose_class="project",
                                              subject_type="project", purposes=["learn"], audience=["project"],
-                                             enabled=True, operator=lead_agent)
+                                             enabled=True)
+    learner.operators.set([lead_agent])
     finding = BrainOutput.objects.create(capability=learner, kind="finding", workspace=ws, subject_type="project",
                                          subject=str(project.pk), title=S("output.title"),
                                          body={"what_happened": S("output.what_happened")})

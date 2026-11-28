@@ -24,8 +24,7 @@ def w():
     login = user("ada-login")
     member(login, out["ws"])
     out["ada"] = Agent.objects.create(slug="ada", name="Ada", workspace=out["ws"], owner=out["owner"], user=login)
-    out["sys"].operator = out["ada"]
-    out["sys"].save(update_fields=["operator"])
+    out["sys"].operators.set([out["ada"]])
     out["finding"] = BrainOutput.objects.create(capability=out["sys"], kind="finding", workspace=out["ws"],
                                                 subject_type="system", subject="acme", title="Settled cards resurface",
                                                 body=BODY)
@@ -83,8 +82,7 @@ def test_only_the_people_who_act_for_it_ask_and_never_through_a_token(w):
 
 
 def test_a_learner_with_no_operator_has_nobody_to_ask(w):
-    w["sys"].operator = None
-    w["sys"].save(update_fields=["operator"])
+    w["sys"].operators.clear()
     assert _as(w["owner"]).get("/api/w/acme/brain/outputs/").json()[0]["may_request_fix"] is False
     plan = _as(w["owner"]).get(_url(w)).json()
     assert plan["agent"] is None and plan["label"] == ""
