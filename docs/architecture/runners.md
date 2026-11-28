@@ -157,6 +157,10 @@ first asks `canopy aws request --role <name> --reason "..."`, and a workspace ow
 makes the session with the role's own key and seals it to the machines that run the agent, and `canopy aws
 credentials` opens it with the box's key (`POST /api/agents/{slug}/aws-credentials/sealed`); a standing agent's
 box holds the role key sealed to it and asks STS itself. Set up and migration: `docs/runbooks/aws-sealed-keys.md`.
+**A runner leaves from a fixed address** so the labs roles can refuse an agent session used anywhere else:
+a fleet's members sit in the runner network's private subnets behind one NAT gateway
+(`runner/ec2/network.cfn.yaml`, which `fleet.sh` finds and passes), and a single box gets an Elastic IP
+associated in place (`runner.cfn.yaml` `FixedEgressIp`, which `up.sh` sets).
 
 ### The job broker (`canopy-job-broker`)
 

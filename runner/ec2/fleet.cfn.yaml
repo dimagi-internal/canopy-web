@@ -44,6 +44,18 @@ Parameters:
     Description: >
       The zones the group launches in. fleet.sh passes those that offer InstanceType
       (not every zone in a region does); empty is every zone in the region.
+  VpcId:
+    Type: String
+    Default: ''
+    Description: >
+      The runner network's VPC (network.cfn.yaml output VpcId), with SubnetIds: members then
+      launch in its private subnets and every call they make leaves from its one fixed address,
+      which the labs roles' AWS sessions are limited to. Empty is the default VPC (and an address
+      EC2 picks, which the roles cannot name).
+  SubnetIds:
+    Type: CommaDelimitedList
+    Default: ''
+    Description: The runner network's private subnets (network.cfn.yaml output SubnetIds); used with VpcId.
   MaxMembers:
     Type: Number
     Default: 4
@@ -108,6 +120,7 @@ Parameters:
 
 Conditions:
   HasZones: !Not [!Equals [!Join [',', !Ref Zones], '']]
+  InRunnerNetwork: !Not [!Equals [!Ref VpcId, '']]
 
 Resources:
   # No ingress at all: a member is reached through SSM, never SSH.
@@ -115,6 +128,7 @@ Resources:
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupDescription: !Sub 'canopy runner fleet ${FleetName} (no ingress; SSM only)'
+      VpcId: !If [InRunnerNetwork, !Ref VpcId, !Ref AWS::NoValue]
       Tags:
         - { Key: Name, Value: !Sub 'canopy-fleet-${FleetName}' }
         - { Key: purpose, Value: canopy-cloud-runner }
@@ -207,7 +221,9 @@ Resources:
         Version: !GetAtt LaunchTemplate.LatestVersionNumber
       MinSize: !Ref MinMembers
       MaxSize: !Ref MaxMembers
-      AvailabilityZones: !If [HasZones, !Ref Zones, !GetAZs '']
+      # In the runner network the subnets choose the zones; otherwise the default VPC's.
+      VPCZoneIdentifier: !If [InRunnerNetwork, !Ref SubnetIds, !Ref AWS::NoValue]
+      AvailabilityZones: !If [InRunnerNetwork, !Ref AWS::NoValue, !If [HasZones, !Ref Zones, !GetAZs '']]
       HealthCheckType: EC2
       NewInstancesProtectedFromScaleIn: true
       # A member is held where it is until it has bootstrapped (`--fleet-ready`
