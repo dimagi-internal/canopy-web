@@ -65,7 +65,7 @@ export const NAV: NavEntry[] = [
       // What will fire, and what did. Both scoped to this workspace, like every
       // other entry in the menu; the cross-workspace twins are reached from Home.
       { path: 'schedules', label: 'Schedules', tenant: true },
-      { path: 'activity', label: 'Turn log', tenant: true },
+      { path: 'activity', label: 'Activity', tenant: true },
       // What the agents run on. Admin pages (the map and its tables are `logs.read`).
       { path: 'settings/topology', label: 'Runners', tenant: true, capability: 'logs.read' },
     ],

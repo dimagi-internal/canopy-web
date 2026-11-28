@@ -515,7 +515,7 @@ export function ChatSessionsPanel({
                     title={
                       intent.kind === 'blocked'
                         ? intent.why
-                        : 'Close this session (deletes its emdash task)'
+                        : 'Close this session for good. Its transcript stays under Show archived.'
                     }
                     disabled={intent.kind === 'blocked' || closingId === s.id || s.id in pendingClose}
                     onClick={() => void onClose(s)}
