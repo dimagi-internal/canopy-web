@@ -59,6 +59,7 @@ import { useTranscriptPaging } from './chat/useTranscriptPaging'
 import { useTailCheck } from './chat/useTailCheck'
 import { COMPOSER_REFUSED, usePreviewRefusal } from './chat/usePreviewRefusal'
 import { RefusalNotice } from '@/components/chat/RefusalNotice'
+import { SessionUnavailable } from '@/components/chat/SessionUnavailable'
 import { openInBrowser, passkeysWorkHere } from '@/auth/passkeyHere'
 import { useAuth } from '@/auth/AuthProvider'
 import { cachedMessages, rememberMessages } from './chat/sessionCache'
@@ -382,6 +383,10 @@ function ChatPageInner({
   // the Sessions list show per row. Waits for `meta` so it never flashes
   // "no agent" while the session is still loading.
   const targetLabel = meta ? sessionTargetLabel(agentName, meta.project) : null
+
+  // Nothing to show and the session could not be read: not found, or private to
+  // someone else. A final state, never a spinner over a live composer.
+  if (metaError && !meta) return <SessionUnavailable reason={metaError} />
 
   return (
     <div className="flex h-full flex-col">

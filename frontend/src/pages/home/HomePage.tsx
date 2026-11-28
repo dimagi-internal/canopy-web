@@ -362,7 +362,7 @@ export function HomePage(): JSX.Element {
         <div>
           <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Across your workspaces</h2>
           <ul className="flex flex-col gap-1 text-[13px]">
-            <li><Link to="/activity" className="text-foreground-secondary hover:text-primary">Turn log — what ran</Link></li>
+            <li><Link to="/activity" className="text-foreground-secondary hover:text-primary">Activity — what agents ran</Link></li>
             <li><Link to="/schedules" className="text-foreground-secondary hover:text-primary">Schedules — what will run</Link></li>
             <li><Link to="/supervisor?tab=runners" className="text-foreground-secondary hover:text-primary">Runners</Link></li>
           </ul>
