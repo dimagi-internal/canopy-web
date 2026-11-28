@@ -46,7 +46,8 @@ def test_a_box_template_without_its_name_line_is_refused():
 
 
 def test_the_group_launches_only_in_the_zones_it_is_given(rendered):
-    assert "AvailabilityZones: !If [HasZones, !Ref Zones, !GetAZs '']" in rendered
+    # Outside the runner network (in it, the subnets choose the zones: test_fixed_egress.py).
+    assert "!If [InRunnerNetwork, !Ref AWS::NoValue, !If [HasZones, !Ref Zones, !GetAZs '']]" in rendered
     assert "HasZones:" in rendered
 
 

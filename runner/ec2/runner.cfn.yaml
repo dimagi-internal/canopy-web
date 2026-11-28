@@ -9,6 +9,14 @@ Description: >
   manifest + parts); single source of truth is runner/ec2/cloud_runner.py.
 
 Parameters:
+  FixedEgressIp:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: >
+      'true' gives the box an Elastic IP of its own (EgressIp), associated in place: the box is
+      not replaced. The labs roles limit agents' AWS sessions to canopy's runners by address
+      (connect-labs RunnerEgressIps), and an address EC2 picks changes on every stop and start.
   SshCidr:
     Type: String
     Description: CIDR allowed to SSH (the launcher's IP/32).
@@ -161,6 +169,9 @@ Parameters:
       now prunes those caches; this is the headroom. Changing it on an existing
       stack REPLACES the instance (a new runner row; re-run wire.sh).
 
+Conditions:
+  HasFixedEgressIp: !Equals [!Ref FixedEgressIp, 'true']
+
 Resources:
   KeyPair:
     Type: AWS::EC2::KeyPair
@@ -215,6 +226,22 @@ Resources:
     Type: AWS::IAM::InstanceProfile
     Properties:
       Roles: [ !Ref RunnerRole ]
+
+  # A fixed address (FixedEgressIp): associated with the instance in place, never replacing it.
+  EgressAddress:
+    Type: AWS::EC2::EIP
+    Condition: HasFixedEgressIp
+    Properties:
+      Domain: vpc
+      Tags:
+        - { Key: Name, Value: !Sub '${AWS::StackName}-egress' }
+        - { Key: purpose, Value: canopy-cloud-runner }
+  EgressAddressAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Condition: HasFixedEgressIp
+    Properties:
+      AllocationId: !GetAtt EgressAddress.AllocationId
+      InstanceId: !Ref Instance
 
   Instance:
     Type: AWS::EC2::Instance
@@ -397,6 +424,10 @@ Resources:
 Outputs:
   InstanceId:
     Value: !Ref Instance
+  EgressIp:
+    Condition: HasFixedEgressIp
+    Description: The box's fixed address (the labs roles' RunnerEgressIps).
+    Value: !Ref EgressAddress
   PublicIp:
     Value: !GetAtt Instance.PublicIp
   KeyPairId:

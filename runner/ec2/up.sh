@@ -384,6 +384,10 @@ echo ">> validating template"
 "${AWS[@]}" cloudformation validate-template --template-body "file://runner.cfn.yaml" >/dev/null
 
 PARAMS=("SshCidr=${MYIP}/32" "RunnerName=${NAME}")
+# A fixed address of the box's own, associated in place (runner.cfn.yaml FixedEgressIp): the
+# labs roles' agent sessions work only from canopy's runners' addresses (connect-labs
+# RunnerEgressIps). FIXED_EGRESS_IP=false opts out.
+PARAMS+=("FixedEgressIp=${FIXED_EGRESS_IP:-true}")
 [[ -n "$WORKSPACE" ]] && PARAMS+=("RunnerWorkspace=${WORKSPACE}")
 [[ -n "$VOLUME_SIZE" ]] && PARAMS+=("VolumeSize=${VOLUME_SIZE}")
 [[ -n "$INSTANCE_TYPE" ]] && PARAMS+=("InstanceType=${INSTANCE_TYPE}")
