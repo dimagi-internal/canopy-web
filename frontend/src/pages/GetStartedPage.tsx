@@ -9,10 +9,11 @@ import { pairingCommand } from '@/pages/topology/topologyMap'
 import { useActiveWorkspace } from '@/workspace/WorkspaceProvider'
 
 /**
- * /get-started — how a person starts using canopy agents: install canopy,
- * install an agent, set the agent up. Agents run in the person's OWN Claude
- * Code, set up from the agent's Canopy vault, not remotely through
- * canopy-web's MCP connector.
+ * /get-started — how a person starts using canopy agents. It LEADS with the web:
+ * open an agent and ask it, and a session opens here. Below that, "Use from Claude
+ * Code" is the second way: install canopy, install an agent, set the agent up, and
+ * the agent runs in the person's OWN Claude Code, set up from the agent's Canopy
+ * vault, not remotely through canopy-web's MCP connector.
  *
  * Public (an exact-match allowlist entry in apps/common/middleware.py, beside
  * /about): step 1 is useful before someone has an account. There is ONE agent
@@ -65,10 +66,10 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
         {n}
       </span>
       <section aria-labelledby={`step-${n}`} className="min-w-0">
-        <h2 id={`step-${n}`} className="pt-1 text-base font-semibold text-foreground">
+        <h3 id={`step-${n}`} className="pt-1 text-base font-semibold text-foreground">
           <span className="sr-only">Step {n}: </span>
           {title}
-        </h2>
+        </h3>
         {children}
       </section>
     </li>
@@ -131,153 +132,193 @@ export function GetStartedPage(): JSX.Element {
   return (
     <div className="mx-auto max-w-3xl px-6 py-8">
       <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">Getting started</p>
-      <h1 className="mt-1 text-2xl font-semibold text-foreground">Use a canopy agent in your own Claude Code</h1>
+      <h1 className="mt-1 text-2xl font-semibold text-foreground">Get started with canopy agents</h1>
       <p className="mt-3 text-[15px] leading-relaxed text-foreground-secondary">
-        Agents like ACE are Claude Code plugins. They run on your machine, in your own Claude Code, set up
-        from the agent&apos;s Canopy vault. Three steps, about ten minutes.
+        An agent is a teammate you give work to. The quickest way to use one is right here in canopy: ask
+        it, and the work happens in a session you can follow and reply to.
       </p>
-      <ol aria-label="The three steps" className="mt-4 flex flex-wrap gap-2">
-        {['install canopy', 'install an agent', 'set up the agent'].map((label, i) => (
-          <li key={label} className="rounded-full bg-primary/10 px-3 py-1 font-mono text-[12px] text-primary">
-            <span className="font-semibold">{i + 1}</span> {label}
+
+      <section aria-labelledby="ask-on-the-web" className="mt-8">
+        <h2 id="ask-on-the-web" className="text-lg font-semibold text-foreground">Ask an agent in canopy</h2>
+        <ol className="mt-3 list-decimal space-y-2 pl-5 text-[14px] leading-relaxed text-foreground-secondary">
+          <li>
+            Open{' '}
+            {authed && workspace ? (
+              <Link to={scopedPath(workspace, '/agents')} className="font-medium text-primary hover:underline">
+                Agents
+              </Link>
+            ) : (
+              <strong className="text-foreground">Agents</strong>
+            )}{' '}
+            and pick one. Each agent&apos;s page says what it is for and who owns it.
           </li>
-        ))}
-      </ol>
-
-      <div className="mt-8">
-        <Panel title="Before you start">
-          You need <strong className="text-foreground">Claude Code</strong> and a{' '}
-          <strong className="text-foreground">canopy account that belongs to a workspace</strong> (at Dimagi,{' '}
-          <InlineCode>dimagi</InlineCode> or <InlineCode>connect</InlineCode>), and{' '}
-          <strong className="text-foreground">read access to each agent&apos;s GitHub repo</strong> (ACE&apos;s
-          is public; the others are private and need access granted on GitHub). If you don&apos;t have an
-          account, ask a workspace admin to invite you. You don&apos;t need a runner.
-        </Panel>
-      </div>
-
-      <ol className="mt-8">
-        <Step n={1} title="Install canopy">
-          <p className="mt-1 text-[13px] leading-relaxed text-foreground-secondary">
-            In Claude Code, add canopy&apos;s plugin catalog, install the canopy plugin, then run its setup.
+          <li>
+            Press <strong className="text-foreground">Ask</strong>, type what you want in plain words, and send
+            it. Or use <strong className="text-foreground">Ask an agent</strong> on Home.
+          </li>
+          <li>
+            A session opens with the agent. Follow its work there and reply to steer it. When it needs you (an
+            approval, a question, a review) it shows under{' '}
+            <strong className="text-foreground">Waiting on you</strong> on Home.
+          </li>
+        </ol>
+        {!authed && (
+          <p className="mt-3 text-[13px] text-muted-foreground">
+            You need a canopy account that belongs to a workspace. If you don&apos;t have one, ask a workspace
+            admin to invite you.
           </p>
-          <div className="mt-3 space-y-2">
-            <CopyCommand command="/plugin marketplace add dimagi-internal/canopy" />
-            <CopyCommand command="/plugin install canopy@canopy" />
-            <CopyCommand command="/reload-plugins" />
-            <CopyCommand command="/canopy:setup" />
-          </div>
-          <Notes>
-            <li>
-              Setup opens a browser tab. Click <strong className="text-foreground">Authorize</strong> to sign in
-              with your canopy account.
-            </li>
-            <li>
-              Setup then adds your agent catalog, <InlineCode>{CATALOG}</InlineCode>, which lists every agent in
-              the workspaces you belong to, and prints the install line for each.
-            </li>
-            <li>Setup doesn&apos;t install any agents. You choose them in step 2.</li>
-          </Notes>
-        </Step>
+        )}
+      </section>
 
-        <Step n={2} title="Install an agent">
-          <p className="mt-1 text-[13px] leading-relaxed text-foreground-secondary">
-            {listed
-              ? 'Install the agents you want from your catalog. These are the agents in your workspaces; every one installs the same way:'
-              : 'Install the agents you want from your catalog. Every agent installs the same way:'}
-          </p>
-          {listed ? (
-            <ul className="mt-3 space-y-3" aria-label="Agents you can install">
-              {listed.map((a) => (
-                <li key={a.plugin}>
-                  <p className="text-[13px] font-medium text-foreground">
-                    {a.name}
-                    {a.description ? (
-                      <span className="font-normal text-muted-foreground"> — {a.description}</span>
-                    ) : null}
-                  </p>
-                  <CopyCommand command={`/plugin install ${a.plugin}@${CATALOG}`} />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <div className="mt-3">
-              <CopyCommand command={`/plugin install ${EXAMPLE_AGENT}@${CATALOG}`} />
+      <section aria-labelledby="use-from-claude-code" className="mt-12 border-t border-border pt-8">
+        <h2 id="use-from-claude-code" className="text-lg font-semibold text-foreground">Use from Claude Code</h2>
+        <p className="mt-2 text-[14px] leading-relaxed text-foreground-secondary">
+          Agents like ACE are also Claude Code plugins. They run on your machine, in your own Claude Code, set up
+          from the agent&apos;s Canopy vault. Three steps, about ten minutes.
+        </p>
+        <ol aria-label="The three steps" className="mt-4 flex flex-wrap gap-2">
+          {['install canopy', 'install an agent', 'set up the agent'].map((label, i) => (
+            <li key={label} className="rounded-full bg-primary/10 px-3 py-1 font-mono text-[12px] text-primary">
+              <span className="font-semibold">{i + 1}</span> {label}
+            </li>
+          ))}
+        </ol>
+
+        <div className="mt-8">
+          <Panel title="Before you start">
+            You need <strong className="text-foreground">Claude Code</strong> and a{' '}
+            <strong className="text-foreground">canopy account that belongs to a workspace</strong> (at Dimagi,{' '}
+            <InlineCode>dimagi</InlineCode> or <InlineCode>connect</InlineCode>), and{' '}
+            <strong className="text-foreground">read access to each agent&apos;s GitHub repo</strong> (ACE&apos;s
+            is public; the others are private and need access granted on GitHub). If you don&apos;t have an
+            account, ask a workspace admin to invite you. You don&apos;t need a runner.
+          </Panel>
+        </div>
+
+        <ol className="mt-8">
+          <Step n={1} title="Install canopy">
+            <p className="mt-1 text-[13px] leading-relaxed text-foreground-secondary">
+              In Claude Code, add canopy&apos;s plugin catalog, install the canopy plugin, then run its setup.
+            </p>
+            <div className="mt-3 space-y-2">
+              <CopyCommand command="/plugin marketplace add dimagi-internal/canopy" />
+              <CopyCommand command="/plugin install canopy@canopy" />
+              <CopyCommand command="/reload-plugins" />
+              <CopyCommand command="/canopy:setup" />
             </div>
-          )}
-          <div className="mt-2">
-            <CopyCommand command="/reload-plugins" />
-          </div>
-          <Notes>
-            <li>
-              Or browse them in <InlineCode>/plugin</InlineCode> → Marketplaces → <InlineCode>{CATALOG}</InlineCode>.
-            </li>
-            <li>
-              The plugin downloads from the agent&apos;s GitHub repo with your own GitHub access. If the install
-              fails with a GitHub error, ask the agent&apos;s owner for repo access.
-            </li>
-            <li>Agents update themselves whenever their team ships a change.</li>
-          </Notes>
-        </Step>
+            <Notes>
+              <li>
+                Setup opens a browser tab. Click <strong className="text-foreground">Authorize</strong> to sign in
+                with your canopy account.
+              </li>
+              <li>
+                Setup then adds your agent catalog, <InlineCode>{CATALOG}</InlineCode>, which lists every agent in
+                the workspaces you belong to, and prints the install line for each.
+              </li>
+              <li>Setup doesn&apos;t install any agents. You choose them in step 2.</li>
+            </Notes>
+          </Step>
 
-        <Step n={3} title="Set up the agent">
-          <p className="mt-1 text-[13px] leading-relaxed text-foreground-secondary">
-            Each agent has its own setup command. It loads the agent&apos;s settings and logins from the
-            agent&apos;s Canopy vault, then checks everything works.
-          </p>
-          <div className="mt-3 space-y-2">
-            {setupPlugins.map((p) => (
-              <CopyCommand key={p} command={`/${p}:setup`} />
-            ))}
-          </div>
-          <Notes>
-            <li>
-              You need access to the agent&apos;s Canopy vault. If you don&apos;t have it, ask the agent&apos;s owner.
-            </li>
-            <li>Setup tells you exactly what&apos;s missing, and you can run it again any time.</li>
-          </Notes>
-        </Step>
-      </ol>
+          <Step n={2} title="Install an agent">
+            <p className="mt-1 text-[13px] leading-relaxed text-foreground-secondary">
+              {listed
+                ? 'Install the agents you want from your catalog. These are the agents in your workspaces; every one installs the same way:'
+                : 'Install the agents you want from your catalog. Every agent installs the same way:'}
+            </p>
+            {listed ? (
+              <ul className="mt-3 space-y-3" aria-label="Agents you can install">
+                {listed.map((a) => (
+                  <li key={a.plugin}>
+                    <p className="text-[13px] font-medium text-foreground">
+                      {a.name}
+                      {a.description ? (
+                        <span className="font-normal text-muted-foreground"> — {a.description}</span>
+                      ) : null}
+                    </p>
+                    <CopyCommand command={`/plugin install ${a.plugin}@${CATALOG}`} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="mt-3">
+                <CopyCommand command={`/plugin install ${EXAMPLE_AGENT}@${CATALOG}`} />
+              </div>
+            )}
+            <div className="mt-2">
+              <CopyCommand command="/reload-plugins" />
+            </div>
+            <Notes>
+              <li>
+                Or browse them in <InlineCode>/plugin</InlineCode> → Marketplaces → <InlineCode>{CATALOG}</InlineCode>.
+              </li>
+              <li>
+                The plugin downloads from the agent&apos;s GitHub repo with your own GitHub access. If the install
+                fails with a GitHub error, ask the agent&apos;s owner for repo access.
+              </li>
+              <li>Agents update themselves whenever their team ships a change.</li>
+            </Notes>
+          </Step>
 
-      <div className="mt-8 grid gap-4 sm:grid-cols-2">
-        <Panel title="Make an agent of your own">
-          A new agent starts from an empty GitHub repo you make; canopy fills it with the agent scaffold and
-          then walks you through the rest of its setup.{' '}
-          {authed && workspace ? (
-            <Link to={scopedPath(workspace, '/agents/new')} className="font-medium text-primary hover:underline">
-              Create an agent
-            </Link>
-          ) : (
-            'Sign in and open a workspace to create one.'
-          )}
-        </Panel>
-        <Panel id="runner" title="Pair a runner">
-          A runner is the computer that runs an agent&apos;s turns when someone asks it for something through
-          canopy (a task, an email, Slack). You need one to run an agent for others, not to use one yourself.
-          <h4 className="mt-3 text-[13px] font-semibold text-foreground">Download Canopy Runner</h4>
-          <div className="mt-1">
-            <RunnerDownloads authed={authed} developerCommand={runnerCommand} />
-          </div>
-          <Notes>
-            <li>A runner takes an agent&apos;s turns only if you are one of that agent&apos;s admins.</li>
-            <li>
-              A cloud box is stood up from the{' '}
-              <a href={CLOUD_RUNNER_README} target="_blank" rel="noreferrer" className="text-primary hover:underline">
-                cloud runner guide
-              </a>{' '}
-              and needs AWS access.
-            </li>
-          </Notes>
-        </Panel>
-        <Panel title="Then just ask">
-          Talk to Claude as usual and name the agent: &ldquo;Use ACE to explain how a Connect opportunity is
-          set up.&rdquo; The agent&apos;s skills also appear as slash commands, such as{' '}
-          <InlineCode>/ace:explain-ace</InlineCode>.
-        </Panel>
-        <Panel title="The canopy-web connector is separate">
-          Canopy also offers a connector for using canopy-web itself from Claude (your board, sessions,
-          settings). It isn&apos;t how you use an agent. To use an agent, install it as above.
-        </Panel>
-      </div>
+          <Step n={3} title="Set up the agent">
+            <p className="mt-1 text-[13px] leading-relaxed text-foreground-secondary">
+              Each agent has its own setup command. It loads the agent&apos;s settings and logins from the
+              agent&apos;s Canopy vault, then checks everything works.
+            </p>
+            <div className="mt-3 space-y-2">
+              {setupPlugins.map((p) => (
+                <CopyCommand key={p} command={`/${p}:setup`} />
+              ))}
+            </div>
+            <Notes>
+              <li>
+                You need access to the agent&apos;s Canopy vault. If you don&apos;t have it, ask the agent&apos;s owner.
+              </li>
+              <li>Setup tells you exactly what&apos;s missing, and you can run it again any time.</li>
+            </Notes>
+          </Step>
+        </ol>
+
+        <div className="mt-8 grid gap-4 sm:grid-cols-2">
+          <Panel title="Make an agent of your own">
+            A new agent starts from an empty GitHub repo you make; canopy fills it with the agent scaffold and
+            then walks you through the rest of its setup.{' '}
+            {authed && workspace ? (
+              <Link to={scopedPath(workspace, '/agents/new')} className="font-medium text-primary hover:underline">
+                Create an agent
+              </Link>
+            ) : (
+              'Sign in and open a workspace to create one.'
+            )}
+          </Panel>
+          <Panel id="runner" title="Pair a runner">
+            A runner is the computer that runs an agent&apos;s turns when someone asks it for something through
+            canopy (a task, an email, Slack). You need one to run an agent for others, not to use one yourself.
+            <h4 className="mt-3 text-[13px] font-semibold text-foreground">Download Canopy Runner</h4>
+            <div className="mt-1">
+              <RunnerDownloads authed={authed} developerCommand={runnerCommand} />
+            </div>
+            <Notes>
+              <li>A runner takes an agent&apos;s turns only if you are one of that agent&apos;s admins.</li>
+              <li>
+                A cloud box is stood up from the{' '}
+                <a href={CLOUD_RUNNER_README} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                  cloud runner guide
+                </a>{' '}
+                and needs AWS access.
+              </li>
+            </Notes>
+          </Panel>
+          <Panel title="Then just ask">
+            Talk to Claude as usual and name the agent: &ldquo;Use ACE to explain how a Connect opportunity is
+            set up.&rdquo; The agent&apos;s skills also appear as slash commands, such as{' '}
+            <InlineCode>/ace:explain-ace</InlineCode>.
+          </Panel>
+          <Panel title="The canopy-web connector is separate">
+            Canopy also offers a connector for using canopy-web itself from Claude (your board, sessions,
+            settings). It isn&apos;t how you use an agent. To use an agent, install it as above.
+          </Panel>
+        </div>
+      </section>
     </div>
   )
 }
