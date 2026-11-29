@@ -377,7 +377,10 @@ function ChatPageInner({
     pendingAnswer: answeredResuming,
     runnerFallback: meta?.runner_name ?? null,
   })
-  const title = meta?.sensitive ? privateTitle(meta) : meta?.title?.trim() || 'Chat'
+  // An untitled session reads as what it is and who it is with, never "Chat".
+  const title = meta?.sensitive
+    ? privateTitle(meta)
+    : meta?.title?.trim() || (agentName ? `Session with ${agentName}` : 'Untitled session')
 
   // "with <agent>" / the project name / "no agent" — the same tag the Feed and
   // the Sessions list show per row. Waits for `meta` so it never flashes

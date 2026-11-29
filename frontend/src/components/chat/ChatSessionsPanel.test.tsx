@@ -131,7 +131,7 @@ describe('ChatSessionsPanel — Run on picker', () => {
     ])
 
     renderPanel([agent()])
-    fireEvent.click(await screen.findByText('New chat'))
+    fireEvent.click(await screen.findByText('New session'))
     fireEvent.click(await screen.findByText('Echo'))
 
     const select = (await screen.findByTestId('run-on-select')) as HTMLSelectElement
@@ -153,7 +153,7 @@ describe('ChatSessionsPanel — Run on picker', () => {
 
     renderPanel([agent()])
 
-    fireEvent.click(await screen.findByText('New chat'))
+    fireEvent.click(await screen.findByText('New session'))
     fireEvent.click(await screen.findByText('Echo'))
 
     const select = (await screen.findByTestId('run-on-select')) as HTMLSelectElement
@@ -183,14 +183,14 @@ describe('ChatSessionsPanel — Run on picker', () => {
 
     renderPanel([agent()])
 
-    fireEvent.click(await screen.findByText('New chat'))
+    fireEvent.click(await screen.findByText('New session'))
     fireEvent.click(await screen.findByText('Echo'))
     const select = (await screen.findByTestId('run-on-select')) as HTMLSelectElement
     await waitFor(() => expect(getAgentPinnableRunners).toHaveBeenCalled())
 
     fireEvent.change(select, { target: { value: 'r1' } })
     await act(async () => {
-      fireEvent.click(screen.getByText('Start chat'))
+      fireEvent.click(screen.getByText('Start session'))
     })
 
     await waitFor(() =>
@@ -219,12 +219,12 @@ describe('ChatSessionsPanel — Run on picker', () => {
 
     renderPanel([agent()])
 
-    fireEvent.click(await screen.findByText('New chat'))
+    fireEvent.click(await screen.findByText('New session'))
     fireEvent.click(await screen.findByText('Echo'))
     await screen.findByTestId('run-on-select')
 
     await act(async () => {
-      fireEvent.click(screen.getByText('Start chat'))
+      fireEvent.click(screen.getByText('Start session'))
     })
 
     await waitFor(() => expect(createSession).toHaveBeenCalled())
@@ -248,7 +248,7 @@ describe('ChatSessionsPanel — Run on picker', () => {
     ])
 
     // Pick Echo — still in flight.
-    fireEvent.click(await screen.findByText('New chat'))
+    fireEvent.click(await screen.findByText('New session'))
     fireEvent.click(await screen.findByText('Echo'))
     await waitFor(() => expect(getAgentPinnableRunners).toHaveBeenNthCalledWith(1, 'echo', expect.anything()))
 
@@ -295,7 +295,7 @@ describe('ChatSessionsPanel — Run on picker', () => {
     //
     // The trigger is `disabled={creating || (agents.length === 0 && projects.length === 0)}`.
     // This test renders with agents=[], so the button is disabled until
-    // listRunners() resolves and fills the repo choices. findByText('New chat')
+    // listRunners() resolves and fills the repo choices. findByText('New session')
     // resolves the moment the TEXT exists — which is the first render, while
     // the button is still disabled. Clicking a disabled button is a no-op:
     // the menu never opens, and 'acme' can never render.
@@ -310,7 +310,7 @@ describe('ChatSessionsPanel — Run on picker', () => {
     //
     // Fix: wait on the CONDITION that makes the click meaningful (the button
     // being enabled) rather than on the text being present.
-    const newChatButton = () => screen.getByText('New chat').closest('button')!
+    const newChatButton = () => screen.getByText('New session').closest('button')!
     await waitFor(() => expect(newChatButton().disabled).toBe(false))
     await act(async () => {
       fireEvent.click(newChatButton())
@@ -400,7 +400,7 @@ describe('ChatSessionsPanel — sessions on a parked runner', () => {
 
     renderPanel([agent()])
 
-    expect(await screen.findByText('No chats on a live runner')).toBeTruthy()
+    expect(await screen.findByText('No sessions on a live runner')).toBeTruthy()
     fireEvent.click(screen.getByTestId('toggle-offline'))
     expect(await screen.findByText('Only one')).toBeTruthy()
   })
@@ -563,22 +563,22 @@ describe('ChatSessionsPanel — empty states', () => {
 
     renderPanel([])
 
-    expect(await screen.findByText('No chats yet')).toBeTruthy()
+    expect(await screen.findByText('No sessions yet')).toBeTruthy()
     expect(screen.getByText('You need an agent first')).toBeTruthy()
   })
 
-  it('says "Pick one from New chat with… above" when there are agents but zero sessions', async () => {
+  it('says "Pick an agent from New session above" when there are agents but zero sessions', async () => {
     listRunners.mockResolvedValue([])
     listSessions.mockResolvedValue([])
 
     renderPanel([agent()])
 
-    expect(await screen.findByText('No chats yet')).toBeTruthy()
-    expect(screen.getByText('Pick one from "New chat with…" above to start one.')).toBeTruthy()
+    expect(await screen.findByText('No sessions yet')).toBeTruthy()
+    expect(screen.getByText('Pick an agent from "New session" above to start one.')).toBeTruthy()
     expect(screen.queryByText('You need an agent first')).toBeNull()
   })
 
-  it('says "Pick one from New chat with… above" when there are repos but zero agents and zero sessions', async () => {
+  it('says "Pick an agent from New session above" when there are repos but zero agents and zero sessions', async () => {
     listRunners.mockResolvedValue([
       fleetRunner('a', { name: 'Alpha', status: 'online', capabilities: { sessions: true, projects: ['acme'] }, repo_workspaces: { acme: ['w1'] } }),
     ])
@@ -586,12 +586,12 @@ describe('ChatSessionsPanel — empty states', () => {
 
     renderPanel([])
 
-    expect(await screen.findByText('No chats yet')).toBeTruthy()
-    expect(screen.getByText('Pick one from "New chat with…" above to start one.')).toBeTruthy()
+    expect(await screen.findByText('No sessions yet')).toBeTruthy()
+    expect(screen.getByText('Pick an agent from "New session" above to start one.')).toBeTruthy()
     expect(screen.queryByText('You need an agent first')).toBeNull()
   })
 
-  it('preserves the "No chats on a live runner" message when all sessions are parked', async () => {
+  it('preserves the "No sessions on a live runner" message when all sessions are parked', async () => {
     listRunners.mockResolvedValue([])
     listSessions.mockResolvedValue([
       chatSession('parked', { runner_online: false, runner_status: 'paused' }),
@@ -599,8 +599,8 @@ describe('ChatSessionsPanel — empty states', () => {
 
     renderPanel([agent()])
 
-    expect(await screen.findByText('No chats on a live runner')).toBeTruthy()
-    expect(screen.queryByText('No chats yet')).toBeNull()
+    expect(await screen.findByText('No sessions on a live runner')).toBeTruthy()
+    expect(screen.queryByText('No sessions yet')).toBeNull()
   })
 })
 
@@ -684,7 +684,7 @@ describe('ChatSessionsPanel — Started by me', () => {
     listSessions.mockResolvedValue([chatSession('theirs', { title: 'Their chat', started_by_you: false })])
 
     renderPanel([agent()])
-    expect(await screen.findByText('None of these chats were started by you')).toBeTruthy()
+    expect(await screen.findByText('None of these sessions were started by you')).toBeTruthy()
     fireEvent.click(screen.getByText('Show all 1'))
     expect(await screen.findByText('Their chat')).toBeTruthy()
   })
