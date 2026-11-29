@@ -56,7 +56,7 @@ from apps.api.errors import (
 from apps.api.route_gates import gate
 from apps.common import request_context
 from apps.events import audit
-from apps.harness import acting_person
+from apps.harness import act_as, acting_person
 from apps.harness.models import Runner, Turn
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
@@ -145,7 +145,7 @@ def _acted_by(grant) -> DefinitionActedByOut | None:
     """The agent that did a person's act as them, and the permission it held, or None."""
     if grant is None:
         return None
-    return DefinitionActedByOut(agent=grant.agent.slug, person=grant.person.email, act_as_grant=str(grant.pk))
+    return DefinitionActedByOut(agent=act_as.actor(grant), person=grant.person.email, act_as_grant=str(grant.pk))
 
 
 def _revision_acted_by(rev: AgentDefinitionRevision) -> DefinitionActedByOut | None:
@@ -162,7 +162,7 @@ def _revision_acted_by(rev: AgentDefinitionRevision) -> DefinitionActedByOut | N
 def _who(request: HttpRequest, grant) -> str:
     """The actor, for an audit summary: "<agent> as <person>" under act-as."""
     email = getattr(request.user, "email", "") or ""
-    return f"{grant.agent.slug} as {email}" if grant is not None else email
+    return f"{act_as.actor(grant)} as {email}" if grant is not None else email
 
 
 _REVISION_RELATED = ("parent", "author_user", "published_by", "acting_agent", "act_as_grant__agent",
@@ -172,7 +172,7 @@ _REVISION_RELATED = ("parent", "author_user", "published_by", "acting_agent", "a
 def _note_acting(request: HttpRequest, grant) -> None:
     """The audit row says who did a person's act under act-as: the agent, and the permission."""
     if grant is not None:
-        audit.note_acting(request, {"agent": grant.agent.slug, "act_as_grant": str(grant.pk),
+        audit.note_acting(request, {"agent": act_as.actor(grant), "act_as_grant": str(grant.pk),
                                     "for_id": grant.person_id, "for": grant.person.email})
 
 

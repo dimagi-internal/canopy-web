@@ -164,7 +164,7 @@ def test_an_agent_acting_as_the_lead_publishes_and_is_named(w, monkeypatch):
 
     from apps.agents import api_project_files
     rev = _draft(_client(w.lead)).json()
-    grant = SimpleNamespace(pk="g-1", agent=SimpleNamespace(slug="hal"), person_id=w.lead.pk, person=w.lead)
+    grant = SimpleNamespace(pk="g-1", agent_id=7, agent=SimpleNamespace(slug="hal"), person_id=w.lead.pk, person=w.lead)
     monkeypatch.setattr(api_project_files.acting_person, "person_or_act_as", lambda request: (w.lead, grant))
     with mock.patch.object(api_project_files.audit, "note_acting") as noted:
         resp = Client().post(f"{BASE}/draft/{rev['number']}/publish", data={}, content_type="application/json",

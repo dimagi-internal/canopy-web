@@ -17200,8 +17200,9 @@ export interface paths {
         readonly put?: never;
         /**
          * Ask to act as the person who started this turn, on canopy-web
-         * @description Call with the login canopy-web issued for your turn. canopy-web works out who
-         *     started the turn (never from the request) and asks them — an approval addressed to them
+         * @description Call with the login canopy-web issued for your turn, or, in a chat with no agent,
+         *     with that chat's caller token while the person is present in it. canopy-web works out
+         *     who started the turn (never from the request) and asks them — an approval addressed to them
          *     alone, sent like every approval (a push, Slack, email) and on their supervisor feed and
          *     Settings — to let you act as them for 30 minutes, read-only or read + write, with their
          *     passkey. Give them `approve_url`. 403 says why when there is no one to ask (a confined turn, one

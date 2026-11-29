@@ -800,11 +800,15 @@ class ActAsGrant(models.Model):
     #: The person the agent acts as: the turn's verified human asker (`turn_asker`).
     person = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
                                related_name="act_as_grants")
-    agent = models.ForeignKey("agents.Agent", on_delete=models.CASCADE, related_name="act_as_grants")
+    #: The agent that acts. None for a chat with no agent in it (a repo or project chat the
+    #: person is attending): that chat's caller token asked, and acts (`act_as._chat_ask`).
+    agent = models.ForeignKey("agents.Agent", on_delete=models.CASCADE, related_name="act_as_grants",
+                              null=True, blank=True)
     #: The turn it was asked from. The token dies with it.
     turn = models.ForeignKey(Turn, on_delete=models.CASCADE, related_name="act_as_grants")
-    #: The turn login (`TurnAgentToken.token`) that asked: only it reads the status and
-    #: collects the token.
+    #: The credential that asked: the turn login (`TurnAgentToken.token`), or for a chat with
+    #: no agent its caller token (`CallerToken`). Only it (or a later one of the same
+    #: conversation, `act_as.agent_may`) reads the status and collects the token.
     login_token_id = models.BigIntegerField()
     #: The conversation it was asked in (the turn's chat session, or a laptop's
     #: session-scoped login's session), if any. The request and the permission then live

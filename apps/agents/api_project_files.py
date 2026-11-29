@@ -15,7 +15,7 @@ from apps.api.auth import session_auth
 from apps.api.errors import TYPE_CONFLICT, TYPE_FORBIDDEN, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError, refusals
 from apps.api.route_gates import gate
 from apps.events import audit
-from apps.harness import acting_person
+from apps.harness import act_as, acting_person
 from apps.passkeys import stepup
 
 from . import project_files as pf
@@ -70,7 +70,7 @@ def _publisher(request: HttpRequest, workspace: str, handle: str):
                                                                         "reason": "not_project_admin"})
     grant = got[1]
     if grant is not None:
-        audit.note_acting(request, {"agent": grant.agent.slug, "act_as_grant": str(grant.pk),
+        audit.note_acting(request, {"agent": act_as.actor(grant), "act_as_grant": str(grant.pk),
                                     "for_id": grant.person_id, "for": grant.person.email})
     return project
 
