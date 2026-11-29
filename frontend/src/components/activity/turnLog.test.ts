@@ -39,7 +39,7 @@ describe("agentLabel", () => {
 describe("originLabel", () => {
   it("surfaces the fired slot for a scheduler turn", () => {
     const t = turn({ origin: "canopy_scheduler", origin_ref: { slot: "2026-07-20T13:00:00Z" } });
-    expect(originLabel(t)).toContain("canopy_scheduler");
+    expect(originLabel(t)).toContain("Schedule");
     expect(originLabel(t)).toContain("2026"); // the slot is surfaced
   });
   it("names an off-cycle scheduler run", () => {
@@ -51,9 +51,9 @@ describe("originLabel", () => {
   it("names the launcher when a human enqueued it", () => {
     expect(originLabel(turn({ origin: "api", enqueued_by_email: "jj@dimagi.com" }))).toContain("jj@dimagi.com");
   });
-  it("passes email / api through as the bare origin", () => {
-    expect(originLabel(turn({ origin: "email", enqueued_by_email: null }))).toBe("email");
-    expect(originLabel(turn({ origin: "api", enqueued_by_email: null }))).toBe("api");
+  it("says email / api as a person's word", () => {
+    expect(originLabel(turn({ origin: "email", enqueued_by_email: null }))).toBe("Email");
+    expect(originLabel(turn({ origin: "api", enqueued_by_email: null }))).toBe("API");
   });
 });
 

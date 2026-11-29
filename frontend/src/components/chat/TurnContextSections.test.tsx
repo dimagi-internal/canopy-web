@@ -186,7 +186,7 @@ describe('Session context', () => {
   it('every fact with a plain label', async () => {
     await open({ session_context: { ...FACTS, site: 'connect-labs', page: 'stock://a' }, turn_context: OWNER_NOW, withheld: '' })
     const facts = await screen.findByTestId('session-context')
-    for (const text of ['agent', 'connect', 'canopy chat', 'connect-labs', 'stock://a', 'People who may only read it',
+    for (const text of ['agent', 'connect', 'the web', 'connect-labs', 'stock://a', 'People who may only read it',
       '1 person is an admin of the agent', 'nobody added']) {
       expect(facts.textContent).toContain(text)
     }

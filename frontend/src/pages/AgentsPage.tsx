@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { listAgentRoster, type AgentRosterRow } from '@/api/agents'
 import { agentSummary } from '@/lib/agentSummary'
 import { relativeAge } from '@/lib/relativeAge'
+import { approvalModeHelp, approvalModeLabel } from '@/lib/vocabulary'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { scopedPath } from '../lib/scopedLinks'
@@ -82,13 +83,13 @@ export function AgentsPage() {
               <tr>
                 <Th density="roomy">Agent</Th>
                 <Th density="roomy" title="What the agent is for (hover for its full description)">About</Th>
-                <Th density="roomy">Last turn</Th>
-                <Th density="roomy" className="text-right" title="Turns in the last 7 days">Turns 7d</Th>
+                <Th density="roomy">Last run</Th>
+                <Th density="roomy" className="text-right" title="Runs in the last 7 days">Runs (7 days)</Th>
                 <Th density="roomy" className="text-right" title="Failed or lost in the last 7 days">Failed</Th>
                 <Th density="roomy" className="text-right" title="Tasks not done">Open</Th>
                 <Th density="roomy" className="text-right" title="Open tasks waiting on a person">Waiting</Th>
                 <Th density="roomy" className="text-right" title="Active projects">Projects</Th>
-                <Th density="roomy">Mode</Th>
+                <Th density="roomy" title="Approval mode: whether the agent asks a person before outbound actions">Approval mode</Th>
                 <Th density="roomy">Owner</Th>
               </tr>
             </thead>
@@ -131,7 +132,9 @@ export function AgentsPage() {
                   <Td density="roomy" align="right"><Num n={a.open_tasks} /></Td>
                   <Td density="roomy" align="right"><Num n={a.waiting_tasks} warn /></Td>
                   <Td density="roomy" align="right"><Num n={a.active_projects} /></Td>
-                  <Td density="roomy" tone="secondary">{a.turn_mode}</Td>
+                  <Td density="roomy" tone="secondary" nowrap title={approvalModeHelp(a.turn_mode) || undefined}>
+                    {approvalModeLabel(a.turn_mode) || '—'}
+                  </Td>
                   <Td density="roomy" tone="secondary">{a.owner_email ?? '—'}</Td>
                 </Tr>
                 )
@@ -160,7 +163,7 @@ export function AgentsPage() {
             )}
           </p>
           <p className="mt-2 text-[12px] text-muted-foreground">
-            You will also need a runner online to execute its turns.{' '}
+            You will also need a runner online to do its runs.{' '}
             <Link to="/guide#/w/:workspace/agents" className="text-primary hover:underline">
               Read more in the guide
             </Link>

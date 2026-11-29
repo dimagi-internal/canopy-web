@@ -322,7 +322,7 @@ export function decidingStep(ctx: Pick<TurnContextView, "trace" | "refusal">): n
 // --- the Session Context --------------------------------------------------------------------------
 
 const CHANNEL: Record<string, string> = {
-  canopy_web_chat: "canopy chat",
+  canopy_web_chat: "the web",
   api: "the API",
   ace_web: "ace-web",
   canopy_scheduler: "a schedule",

@@ -7,9 +7,13 @@ import { TurnModeBadge } from './TurnModeBadge'
 afterEach(cleanup)
 
 describe('TurnModeBadge', () => {
-  it.each(['manual', 'auto'])('labels a %s session', (mode) => {
+  it.each([
+    ['manual', 'Asks first'],
+    ['auto', 'Acts on its own'],
+  ])('labels a %s session in a person\'s words', (mode, word) => {
     render(<TurnModeBadge mode={mode} testId="m" />)
-    expect(screen.getByTestId('m').textContent).toBe(mode)
+    expect(screen.getByTestId('m').textContent).toBe(word)
+    expect(screen.getByTestId('m').getAttribute('data-mode')).toBe(mode)
   })
 
   it('renders nothing before a turn has been claimed', () => {
