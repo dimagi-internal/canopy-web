@@ -25,7 +25,9 @@ const s = (over: Partial<IdeSession>): IdeSession => ({
   ...over,
 })
 
-const with_ = (over: Partial<IdeFilters>): IdeFilters => ({ ...DEFAULT_FILTERS, ...over })
+// Every session, whoever's: the filters with "mine and handed to me" off.
+const ALL: IdeFilters = { ...DEFAULT_FILTERS, mineOnly: false }
+const with_ = (over: Partial<IdeFilters>): IdeFilters => ({ ...ALL, ...over })
 
 describe('sessionBelow', () => {
   const rows = [s({ id: 'a' }), s({ id: 'b' }), s({ id: 'c' })]
@@ -64,10 +66,10 @@ describe('matches — held', () => {
   const held = s({ running: true, runner_online: false, runner_status: 'paused' })
 
   it('hides held sessions only when held is switched off', () => {
-    expect(matches(held, DEFAULT_FILTERS)).toBe(true)
-    expect(matches(held, with_({ states: { ...DEFAULT_FILTERS.states, held: false } }))).toBe(false)
+    expect(matches(held, ALL)).toBe(true)
+    expect(matches(held, with_({ states: { ...ALL.states, held: false } }))).toBe(false)
     // Switching running off does not hide it: it is not running.
-    expect(matches(held, with_({ states: { ...DEFAULT_FILTERS.states, running: false } }))).toBe(true)
+    expect(matches(held, with_({ states: { ...ALL.states, running: false } }))).toBe(true)
   })
 
   it('still shows held sessions under a filter saved before held existed', () => {
@@ -76,7 +78,7 @@ describe('matches — held', () => {
   })
 
   it('counts held sessions in their folder', () => {
-    const tree = buildTree([{ ...held, emdash_project: 'p' }], DEFAULT_FILTERS)
+    const tree = buildTree([{ ...held, emdash_project: 'p' }], ALL)
     expect(tree[0].counts.held).toBe(1)
     expect(tree[0].counts.running).toBe(0)
   })
@@ -113,13 +115,13 @@ describe('matches', () => {
   })
 
   it('shows only your own sessions when asked', () => {
-    expect(matches(s({ started_by_you: false }), DEFAULT_FILTERS)).toBe(true)
+    expect(matches(s({ started_by_you: false }), ALL)).toBe(true)
     expect(matches(s({ started_by_you: false }), with_({ mineOnly: true }))).toBe(false)
     expect(matches(s({ started_by_you: true }), with_({ mineOnly: true }))).toBe(true)
   })
 
   it('hides archived sessions unless asked for', () => {
-    expect(matches(s({ status: 'archived' }), DEFAULT_FILTERS)).toBe(false)
+    expect(matches(s({ status: 'archived' }), ALL)).toBe(false)
     expect(matches(s({ status: 'archived' }), with_({ archived: true }))).toBe(true)
   })
 
@@ -140,14 +142,14 @@ describe('buildTree', () => {
       s({ id: 'c', emdash_project: 'alpha', waiting_on_you: true, last_activity_at: '2026-10-16T11:00:00Z' }),
       s({ id: 'd', last_activity_at: '2026-10-16T12:00:00Z' }),
     ]
-    const tree = buildTree(rows, DEFAULT_FILTERS)
+    const tree = buildTree(rows, ALL)
     expect(tree.map((f) => f.key)).toEqual(['alpha', 'zeta', ''])
     expect(tree[0].sessions.map((r) => r.id)).toEqual(['c', 'b'])
     expect(tree[0].counts).toEqual({ running: 1, input: 1, held: 0, idle: 0 })
   })
 
   it('marks agent folders', () => {
-    const tree = buildTree([s({ agent_slug: 'hal', emdash_project: 'hal' }), s({ emdash_project: 'repo' })], DEFAULT_FILTERS)
+    const tree = buildTree([s({ agent_slug: 'hal', emdash_project: 'hal' }), s({ emdash_project: 'repo' })], ALL)
     expect(tree.find((f) => f.key === 'hal')?.isAgent).toBe(true)
     expect(tree.find((f) => f.key === 'repo')?.isAgent).toBe(false)
   })
@@ -158,7 +160,7 @@ describe('buildTree', () => {
       s({ id: 'other', emdash_project: 'repo', last_activity_at: '2026-10-16T10:00:00Z' }),
       s({ id: 'fork', emdash_project: 'repo', parent_session_id: 'src', last_activity_at: '2026-10-16T11:00:00Z' }),
     ]
-    const [folder, ...rest] = buildTree(rows, DEFAULT_FILTERS)
+    const [folder, ...rest] = buildTree(rows, ALL)
     expect(rest).toEqual([])
     expect(folder.sessions.map((r) => r.id)).toEqual(['fork', 'other', 'src'])
   })
@@ -179,8 +181,8 @@ describe('childLinks', () => {
   ]
 
   it('links every session started from a parent under it, newest first, wherever it lives', () => {
-    expect(childLinks(rows, DEFAULT_FILTERS).get('src')?.map((r) => r.id)).toEqual(['job', 'fork'])
-    expect(childLinks(rows, DEFAULT_FILTERS).has('self')).toBe(false)
+    expect(childLinks(rows, ALL).get('src')?.map((r) => r.id)).toEqual(['job', 'fork'])
+    expect(childLinks(rows, ALL).has('self')).toBe(false)
   })
 
   it('still links a child whose own row the filters hide, and an archived one only when archived is shown', () => {

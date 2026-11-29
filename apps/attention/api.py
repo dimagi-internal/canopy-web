@@ -30,11 +30,12 @@ router = Router(auth=session_auth, tags=["attention"])
 @gate("self")
 def list_attention(request: HttpRequest) -> AttentionOut:
     """Everything waiting on the caller in scope — tasks asking you to decide or
-    parked on you, requests to join a workspace you manage, sign-offs — as `now`
+    parked on you, requests to join a workspace you manage, sign-offs, sessions
+    handed to you to take over (`session_handoff`, until closed) — as `now`
     (something happened in the last few days), `quiet` (nothing has for a while)
     and `hidden` (taken off your list by you; each returns when something new
     happens on it). Newest first. Branch on each row's `state` (asking,
-    your_move); `reason` is display text. Sessions are not listed here: the
+    your_move); `reason` is display text. Other sessions are not listed here: the
     sessions you started are `/api/me/sessions/` rows with `started_by_you`."""
     groups = services.attention(request)
     roots = wsvc.tree_roots({i.workspace for v in groups.values() for i in v})

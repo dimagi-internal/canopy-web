@@ -10,7 +10,14 @@ from ninja import Schema
 from pydantic import AliasChoices, Field, field_validator
 
 from apps.harness import clis
-from apps.harness.schemas import ChatSendOrigin, ParentIn, TurnOut, chat_send_origin
+from apps.harness.schemas import (
+    ChatSendOrigin,
+    Ownership,
+    OwnershipFields,
+    ParentIn,
+    TurnOut,
+    chat_send_origin,
+)
 
 from . import transcript_read
 
@@ -39,7 +46,7 @@ class ConversationKeyIn(Schema):
     recipient_jkt: str
 
 
-class SessionCreateIn(Schema):
+class SessionCreateIn(OwnershipFields):
     agent_slug: str | None = None
     # An agentless PROJECT chat: the repo checkout to drive. Mutually exclusive
     # with agent_slug.
@@ -584,6 +591,18 @@ class SessionOut(Schema):
     parent_session_id: uuid.UUID | None = None
     parent_task: str = ""
     parent_claude_session: str = ""
+    #: How it stands to `parent_session`: dispatch | branch | fork, "" for none (lineage.py).
+    relation: str = ""
+    #: Who drives it and must end it (apps/canopy_sessions/ownership.py): `managed` by
+    #: `owner_agent_slug`'s turn, `handoff` to `handoff_to` (an email) for `handoff_reason`,
+    #: or "" (no parent, or older than the rule).
+    ownership: str = ""
+    handoff_to: str | None = None
+    handoff_reason: str = ""
+    #: The agent whose turn spawned it (the parent turn's agent).
+    owner_agent_slug: str | None = None
+    #: What the orphan reaper decided: "" | reaped | needs_judgment.
+    reap_state: str = ""
     # What the session DID, folded from its transcript as it was ingested: cwd(s),
     # repos, remotes, branches, PRs created/merge-requested, edited directories,
     # MCP tool counts. Shape and limits: apps/canopy_sessions/activity.py. The
@@ -709,6 +728,64 @@ class GithubIdentityOut(Schema):
     repo: str = ""
 
 
+class OwnershipEventOut(Schema):
+    """One entry of a session's ownership log: who (`actor`: an email, an agent's slug,
+    or `canopy` for the reaper), what (`kind`: created, take_over, hand_off, hand_back,
+    closed, reaped, needs_judgment), from and to which mode, to whom, why, when."""
+    kind: str
+    at: dt.datetime
+    actor: str
+    from_ownership: str = ""
+    to_ownership: str = ""
+    handoff_to: str | None = None
+    reason: str = ""
+
+
+class ChildSessionOut(Schema):
+    """A child session of this one that you can read."""
+    id: uuid.UUID
+    title: str
+    status: str
+    relation: str = ""
+    ownership: str = ""
+    handoff_to: str | None = None
+    owner_agent_slug: str | None = None
+    reap_state: str = ""
+    created_at: dt.datetime
+
+
+class OwnershipIn(Schema):
+    """Take over (`handoff` to yourself, from a `managed` child), hand off (`handoff` to
+    `handoff_to`, an email or user id, with a one-line `reason`), or hand back
+    (`managed`, by the person it was handed to)."""
+    ownership: Ownership
+    handoff_to: str | int | None = None
+    reason: str | None = Field(default=None, max_length=300)
+
+
+class LineageStatsRowOut(Schema):
+    """One owning agent's child sessions: dispatched (by mode) and take-overs since `since`;
+    closed by the parent's own agent, reaped, refused for ownership or the spawn caps since
+    `since`; and, now, the orphans still open, those waiting on a judgment, and the handoffs
+    open longer than `SESSION_HANDOFF_STALE`."""
+    agent_slug: str
+    dispatched_managed: int = 0
+    dispatched_handoff: int = 0
+    closed_by_parent: int = 0
+    orphaned: int = 0
+    reaped: int = 0
+    needs_judgment: int = 0
+    handoffs_open_stale: int = 0
+    take_overs: int = 0
+    spawn_cap_refusals: int = 0
+    ownership_refusals: int = 0
+
+
+class LineageStatsOut(Schema):
+    since: dt.datetime
+    agents: list[LineageStatsRowOut]
+
+
 class SessionInfoOut(Schema):
     """Everything canopy stores about a session, in one read — for the Session
     info panel. `session` is the same shape the list and detail reads serve."""
@@ -731,6 +808,10 @@ class SessionInfoOut(Schema):
     participant_count: int = 0
     message_count: int = 0
     github_identity: GithubIdentityOut = GithubIdentityOut()
+    #: Its ownership log, oldest first (apps/canopy_sessions/ownership.py).
+    ownership_log: list[OwnershipEventOut] = []
+    #: Its child sessions you can read, newest first.
+    children: list[ChildSessionOut] = []
 
 
 class StandingOut(Schema):

@@ -28,6 +28,7 @@ from . import (
     exports,
     feed,
     filing,
+    ownership,
     serializers,
     session_state,
     slash_commands,
@@ -56,6 +57,7 @@ from .schemas import (
 # The one session router and the helpers its routes share; api.py imports this
 # module after defining them.
 from .api import (
+    LineageFilter,
     SessionState,
     _aware,
     _filtered_sessions,
@@ -82,6 +84,10 @@ def list_sessions(
     session_key: str = "", q: str = "", repo: str = "", branch: str = "", pr: str = "",
     since: dt.datetime | None = None, until: dt.datetime | None = None, runner: str = "",
     of_user: int | None = None, slack_channel: str = "",
+    parent_session: uuid.UUID | None = None, parent_turn: uuid.UUID | None = None,
+    ownership: Literal["managed", "handoff", "none"] | None = None, handoff_to: str = "",
+    reap_state: Literal["reaped", "needs_judgment", "none"] | None = None,
+    orphaned: bool | None = None,
 ):
     """The sessions you can see: waiting on you first, then running, then most
     recent activity — at most `limit` (≤ 500) of them, with no paging.
@@ -98,6 +104,11 @@ def list_sessions(
     an admin gave that channel to lists what it may review). To reach EVERY session
     rather than the newest 500, walk `GET /api/canopy-sessions/search` instead.
     A `pr` in none of its three forms is a 422.
+
+    Lineage and ownership: `parent_session` / `parent_turn` (its children), `ownership`
+    (`managed`, `handoff`, or `none`), `handoff_to=me` (handed to you; or an email),
+    `reap_state` (`reaped`, `needs_judgment`, `none`), and `orphaned=true` (managed, its
+    parent turn over, still open).
     """
     # The ONE list: every session the caller can see in their workspaces — their
     # own web sessions UNION any session that has a RunnerBinding
@@ -116,6 +127,9 @@ def list_sessions(
         page_path=page_path, session_key=session_key, q=q, repo=repo,
         branch=branch, pr=pr, since=since, until=until, runner=runner, of_user=of_user,
         slack_channel=slack_channel,
+        lineage=LineageFilter(parent_session=parent_session, parent_turn=parent_turn,
+                              ownership=ownership or "", handoff_to=handoff_to,
+                              reap_state=reap_state or "", orphaned=orphaned),
     ).order_by("-created_at")
 
     # Every row says which mode drove it — the list shows it on each card, so an
@@ -402,7 +416,20 @@ def get_session_info(request: HttpRequest, session_id: uuid.UUID):
         "participant_count": session.participants.count(),
         "message_count": session.messages.count(),
         "github_identity": _github_identity(session),
+        "ownership_log": ownership.log_of(session),
+        "children": _children(request, session),
     }
+
+
+def _children(request: HttpRequest, session) -> list[dict]:
+    """This session's children the caller can read, newest first."""
+    rows = (access.readable_sessions(request.user).filter(parent_session=session)
+            .select_related("owner_agent", "handoff_to").distinct().order_by("-created_at")[:50])
+    return [{"id": c.pk, "title": "" if sensitivity.is_sensitive(c) else c.title, "status": c.status,
+             "relation": c.relation, "ownership": c.ownership,
+             "handoff_to": c.handoff_to.email if c.handoff_to_id else None,
+             "owner_agent_slug": c.owner_agent.slug if c.owner_agent_id else None,
+             "reap_state": c.reap_state, "created_at": c.created_at} for c in rows]
 
 
 def _github_identity(session) -> dict:

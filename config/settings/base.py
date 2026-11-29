@@ -804,6 +804,17 @@ CANOPY_SENSITIVE_KEEP_DAYS = env.int("CANOPY_SENSITIVE_KEEP_DAYS", default=30)
 # and its prompt wiped (apps/harness/sweeps.py::expire_unrun_sensitive_turns).
 CANOPY_SENSITIVE_TURN_DEADLINE_SECONDS = env.int("CANOPY_SENSITIVE_TURN_DEADLINE_SECONDS", default=3600)
 
+# --- Child-session ownership (apps/canopy_sessions/ownership.py) ---
+# A managed child whose parent turn has ended and that has been idle this long (seconds) is
+# the orphan reaper's: archived when clearly inert, else marked needs_judgment.
+SESSION_ORPHAN_TTL = env.int("SESSION_ORPHAN_TTL", default=24 * 3600)
+# Spawn caps on an agent's own creates (refusal `spawn_cap`): open managed children per parent
+# turn, and how deep a chain of child sessions may go.
+SESSION_SPAWN_CAP_MANAGED_PER_TURN = env.int("SESSION_SPAWN_CAP_MANAGED_PER_TURN", default=8)
+SESSION_SPAWN_CAP_DEPTH = env.int("SESSION_SPAWN_CAP_DEPTH", default=3)
+# A handoff nobody has closed this long (seconds) counts as unaccepted in lineage-stats.
+SESSION_HANDOFF_STALE = env.int("SESSION_HANDOFF_STALE", default=48 * 3600)
+
 
 # --- Auto-debug: a failed turn starts a debugger turn (apps/harness/auto_debug.py) ---
 # ON by default: a turn that ends FAILED immediately

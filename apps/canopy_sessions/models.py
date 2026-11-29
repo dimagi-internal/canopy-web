@@ -131,6 +131,21 @@ class Session(models.Model):
     #: "" for a session with no parent. One vocabulary for every way a child is
     #: born: apps/canopy_sessions/lineage.py.
     relation = models.CharField(max_length=16, blank=True, default="")
+    #: Who drives this child and must end it (apps/canopy_sessions/ownership.py):
+    #: `managed` (its parent agent's turn), `handoff` (`handoff_to`, a person), or ""
+    #: (no parent, or a row older than the rule). Changed only by `ownership.transition`.
+    ownership = models.CharField(max_length=8, blank=True, default="", db_default="")
+    handoff_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+    )
+    handoff_reason = models.CharField(max_length=300, blank=True, default="", db_default="")
+    #: The agent whose turn spawned it (`parent_turn`'s agent), kept so a managed
+    #: child's access and the reaper do not walk the turn.
+    owner_agent = models.ForeignKey(
+        "agents.Agent", on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+    )
+    #: What the orphan reaper decided (`ownership.reap`): "" | `reaped` | `needs_judgment`.
+    reap_state = models.CharField(max_length=16, blank=True, default="", db_default="")
     #: What the session DID — repos, cwd, branches, PRs, edited directories and MCP
     #: tools — folded from its transcript rows as they are ingested. Shape, sources
     #: and limits: apps/canopy_sessions/activity.py. Served on SessionOut and
@@ -1280,3 +1295,38 @@ class AppViewSubscription(models.Model):
 
     def __str__(self) -> str:  # pragma: no cover
         return f"app-view-sub:{self.session_id}:{self.tool_call_id}:{self.uri[:60]}"
+
+
+class SessionOwnershipEvent(models.Model):
+    """One entry of a child session's ownership log (apps/canopy_sessions/ownership.py):
+    its birth mode, every take-over, hand-off and hand-back, a close, what the
+    orphan reaper decided — and an agent's create refused for its ownership
+    (`session` null). Who, from what, to what, why, when. Never content."""
+
+    CREATED, TAKE_OVER, HAND_OFF, HAND_BACK = "created", "take_over", "hand_off", "hand_back"
+    CLOSED, REAPED, NEEDS_JUDGMENT, REFUSED = "closed", "reaped", "needs_judgment", "refused"
+
+    session = models.ForeignKey(Session, on_delete=models.CASCADE, null=True, blank=True,
+                                related_name="ownership_events")
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="+")
+    kind = models.CharField(max_length=16)
+    #: The agent whose child it is (`Session.owner_agent`, or the refused creator's).
+    agent_slug = models.CharField(max_length=100, blank=True, default="")
+    from_ownership = models.CharField(max_length=8, blank=True, default="")
+    to_ownership = models.CharField(max_length=8, blank=True, default="")
+    handoff_to = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
+                                   blank=True, related_name="+")
+    reason = models.CharField(max_length=300, blank=True, default="")
+    #: Who did it: a person or an agent's login; null for canopy itself (the reaper).
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
+                              blank=True, related_name="+")
+    #: A refusal's code (`ownership.OWNERSHIP_REQUIRED` / `ownership.SPAWN_CAP`).
+    code = models.CharField(max_length=32, blank=True, default="")
+    at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["at", "pk"]
+        indexes = [models.Index(fields=["workspace", "kind", "at"], name="ownership_event_ws_kind_at")]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"ownership:{self.kind}:{self.session_id}"

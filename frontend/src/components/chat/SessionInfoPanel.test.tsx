@@ -117,6 +117,21 @@ describe('SessionInfoPanel', () => {
     expect(screen.queryByTestId('session-info-cli')).toBeNull()
   })
 
+  it('shows who owns it, its children and its ownership log', async () => {
+    getSessionInfo.mockResolvedValue({
+      ...INFO,
+      session: { ...INFO.session, ownership: 'managed', owner_agent_slug: 'ada', relation: 'dispatch' },
+      children: [{ id: 'c1', title: 'child work', status: 'active', relation: 'dispatch', ownership: 'managed',
+                   created_at: '2026-11-29T10:00:00Z' }],
+      ownership_log: [{ kind: 'take_over', at: '2026-11-29T10:00:00Z', actor: 'jj@dimagi.com',
+                        handoff_to: 'jj@dimagi.com', reason: 'taken over' }],
+    })
+    render(<SessionInfoPanel sessionId="s1" />)
+    expect((await screen.findByTestId('session-info-ownership')).textContent).toContain('managed by ada')
+    expect(screen.getByTestId('session-info-children').textContent).toContain('child work')
+    expect(screen.getByTestId('session-info-ownership-log').textContent).toContain('take over → jj@dimagi.com')
+  })
+
   it('Raw shows the whole stored record', async () => {
     getSessionInfo.mockResolvedValue(INFO)
     render(<SessionInfoPanel sessionId="s1" />)

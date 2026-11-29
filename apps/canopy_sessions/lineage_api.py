@@ -1,15 +1,18 @@
-"""A child session reports back to the conversation it came from (lineage.py).
+"""A child session reports back to the conversation it came from (lineage.py); its
+ownership changes hands (ownership.py); and the fleet's lineage stats.
 
-Mounted at `/api/canopy-sessions/lineage/...` (`apps/api/api.py`), before the
-`/{session_id}` routes.
+Mounted at `/api/canopy-sessions/...` (`apps/api/api.py`), before the `/{session_id}`
+routes, so the one-segment `lineage-stats` is not read as a session id.
 """
 from __future__ import annotations
 
+import datetime as dt
 import time
 import uuid
 
 from django.db import transaction
 from django.http import HttpRequest
+from django.utils import timezone
 from ninja import Router
 from ninja.errors import HttpError
 
@@ -21,10 +24,14 @@ from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.workspaces import links
 
-from . import access, lineage, send_paths
+from apps.workspaces import permissions as perms
+from apps.workspaces import services as wsvc
+
+from . import access, lineage, ownership, send_paths
 from . import api as session_api
 from .models import Session
-from .schemas import ReportBackIn, ReportBackOut
+from .schemas import LineageStatsOut, OwnershipIn, ReportBackIn, ReportBackOut, SessionOut
+from .session_row import session_out
 
 router = Router(auth=session_auth, tags=["chat"])
 
@@ -73,6 +80,41 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
     return {"status": "sent", "message": "Reported back: the conversation this came from has the outcome.",
             "session_id": child.pk, "parent_session_id": child.parent_session_id,
             "turn_id": report.pk if report is not None else None}
+
+
+@router.post("/{session_id}/ownership", response={200: SessionOut, **declared_refusals(422)},
+             summary="Take over, hand off or hand back a child session")
+# write; a hand back is the handoff person's (`ownership.transition`)
+@gate("session-acl", kind="conversation")
+def set_session_ownership(request: HttpRequest, session_id: uuid.UUID, payload: OwnershipIn):
+    """Change who owns a child session. `handoff` with no `handoff_to` is a take over:
+    yours to drive from here (anyone who may write in it). `handoff` naming
+    `handoff_to` (an email or user id; an agent's login may leave it out for the person
+    its turn works for) with a one-line `reason` hands it off. `managed` hands it back to
+    the agent whose turn spawned it — only the person it was handed to. Every change is
+    in the session's ownership log (`GET /{id}/info`). A closed session, a hand back by
+    anyone else, or a hand off with no reason is 422 `ownership_required`."""
+    session = session_api._session_or_404(request, session_id)
+    handing_back = payload.ownership == ownership.MANAGED and session.handoff_to_id == request.user.pk
+    if not handing_back and not access.can_write(request.user, session):
+        raise HttpError(403, refusals.cannot_write_message(session))
+    ownership.transition(session, user=request.user, to=payload.ownership,
+                         handoff_to=payload.handoff_to, reason=payload.reason)
+    return session_out(session, viewer=request.user)
+
+
+@router.get("/lineage-stats", response={200: LineageStatsOut, **declared_refusals(422)}, summary="Child-session ownership, counted by agent")
+@gate("logs.read")  # counts over the workspaces where you read the logs; none elsewhere
+def lineage_stats(request: HttpRequest, since: dt.datetime | None = None):
+    """For the fleet's improvement loop: per owning agent, its child sessions dispatched
+    `managed` and `handoff`, closed by its own login, reaped, take-overs and refusals
+    (`ownership_required`, `spawn_cap`) since `since` (default 7 days), and, as of now,
+    its orphans still open, those waiting on a judgment (`reap_state=needs_judgment`) and
+    handoffs open longer than `SESSION_HANDOFF_STALE`. Counts only, over the workspaces
+    in scope where you hold `logs.read`."""
+    since = session_api._aware(since) or (timezone.now() - dt.timedelta(days=7))
+    slugs = perms.slugs_with(request.user, perms.LOGS_READ, within=wsvc.request_workspace_slugs(request))
+    return {"since": since, "agents": ownership.stats(slugs, since=since)}
 
 
 def _session_by(request: HttpRequest, *, turn_id: str, session_id: str):

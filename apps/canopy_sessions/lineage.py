@@ -44,10 +44,12 @@ def inherits_people(relation: str) -> bool:
     return (relation or DISPATCH) in INHERITS_PEOPLE
 
 
-def link(child: Session, parent: Session, *, relation: str, claude_session: str = "") -> None:
+def link(child: Session, parent: Session, *, relation: str, claude_session: str = "", by=None) -> None:
     """Record `child` as `relation` of `parent`, for a child created before its
     parent was known to it (a Slack thread's session is found or made first).
-    Saves the lineage columns only."""
+    Saves the lineage columns, and for a branch or fork `by` a person, hands it to
+    them (`ownership.born_of_person`)."""
+    from . import ownership  # noqa: PLC0415 — cycle: ownership imports lineage
     if relation not in RELATIONS:
         raise ValueError(f"unknown relation {relation!r}")
     child.parent_session = parent
@@ -56,7 +58,13 @@ def link(child: Session, parent: Session, *, relation: str, claude_session: str 
     if claude_session:
         child.parent_claude_session = claude_session[:100]
         fields.append("parent_claude_session")
+    declared = ownership.born_of_person(relation, by) if not child.ownership else ownership.NONE
+    if declared.ownership:
+        ownership.stamp(child, declared)
+        fields += ["ownership", "handoff_to", "handoff_reason"]
     child.save(update_fields=[*fields, "updated_at"])
+    if declared.ownership:
+        ownership.born(child, actor=by)
 
 
 def context_prompt(parent: Session, ask: str, *, how: str = "BRANCH", after: str = "") -> str:

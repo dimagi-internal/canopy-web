@@ -266,6 +266,8 @@ def test_an_agent_session_points_at_the_agent_move(m):
 #: does not report, each with its reason. Everything else such must appear in
 #: the plan, moved or left behind.
 _NOT_THE_AGENTS = {
+    "canopy_sessions.SessionOwnershipEvent": "a session's ownership log, kept in the session's workspace; "
+                                             "`agent_slug` names whose child it was",
     "contacts.PersonAccess": "a person's audit of who read them stays where it happened",
     "meetings.Meeting": "a person's or a project's, and `agent` only says who helped; it stays when the agent moves",
     "harness.FailureInvestigation": "the DEBUGGER agent's workspace; `agents` only lists who failed",

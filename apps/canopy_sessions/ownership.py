@@ -1,0 +1,581 @@
+"""Who drives a child session and who must end it — one rule, one writer.
+
+Every session an AGENT creates as a child (`relation` dispatch, `lineage.py`) is born
+declaring one ownership mode, kept on `Session.ownership`:
+
+* **managed** — the parent agent's turn drives it, consumes its result and closes it
+  (or hands it off) before it ends. The parent turn's agent (`Session.owner_agent`) is
+  an editor of it (`access._managed_child_q`), so it can close it.
+* **handoff** — made for a named person (`handoff_to`) to take over, with a one-line
+  `handoff_reason`. It is on that person's attention list until closed
+  (`canopy_sessions.attention`); the parent's duty ends at the handoff.
+* **""** — no parent, or a row older than the rule. A person's own branch or fork of a
+  session is born `handoff` to them (`born_of_person`): it is theirs.
+
+`for_create` is the one check every create route asks before anything is written (REST
+and MCP `create_session`, `POST /api/harness/turns/`): an agent's login creating a child
+without a mode, or a handoff without a reason, is refused `ownership_required`, and the
+spawn caps refuse `spawn_cap`. A person's and a parentless create are never refused for
+leaving it out. A turn carries its declaration to the session its runner makes for it
+(`adopt_from_turn`, from `harness.session_sync`).
+
+`transition` is the one writer after birth (take over, hand off, hand back), and every
+change is a `SessionOwnershipEvent` (who, from, to, why, when). The orphan reaper
+(`reap`, on the off-request clock from `harness.sweeps`) archives a managed child whose
+parent turn is over only when it is clearly inert, and otherwise marks it
+`needs_judgment` for a person or a conducting agent to decide: uncertainty never closes.
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import timedelta
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.db.models import Max, Q
+from django.utils import timezone
+
+from apps.agents.models import Agent
+from apps.api.errors import TYPE_VALIDATION, ProblemError
+from apps.harness import provenance, sensitivity, turn_asker
+from apps.harness.models import Turn
+from apps.harness.turn_agent_tokens import turn_agent as acting
+from apps.workspaces import services as wsvc
+
+from . import control, lineage, serializers, session_state, staleness, transcript_read
+from .models import Session, SessionOwnershipEvent, SessionParticipant
+
+logger = logging.getLogger(__name__)
+
+MANAGED, HANDOFF = "managed", "handoff"
+MODES = (MANAGED, HANDOFF)
+REAPED, NEEDS_JUDGMENT = "reaped", "needs_judgment"
+REAP_STATES = (REAPED, NEEDS_JUDGMENT)
+
+#: The refusal codes (problem+json `error`), the only two this rule returns.
+OWNERSHIP_REQUIRED = "ownership_required"
+SPAWN_CAP = "spawn_cap"
+#: What every `ownership_required` refusal names as the fix.
+FIX = "`canopy agent dispatch --managed` or `--handoff --handoff-reason ...`"
+REASON_MAX = 300
+#: Why a person's own branch or fork is handed to them at birth.
+BORN_REASON = {lineage.BRANCH: "you branched this", lineage.FORK: "you forked this"}
+TAKE_OVER_REASON = "taken over"
+#: The actor name the reaper's events carry.
+REAPER = "canopy"
+
+
+class OwnershipRefused(ProblemError):
+    """A create or a transition the ownership rule refuses: 422 with a stable `error` code."""
+
+    def __init__(self, code: str, detail: str) -> None:
+        super().__init__(422, "Session ownership refused", type_=TYPE_VALIDATION, detail=detail,
+                         members={"error": code})
+        self.code = code
+
+
+@dataclass(frozen=True)
+class Declared:
+    """The ownership a new child is born with."""
+
+    ownership: str = ""
+    handoff_to: object = None
+    handoff_reason: str = ""
+    owner_agent: object = None
+
+    def fields(self) -> dict:
+        return {"ownership": self.ownership, "handoff_to": self.handoff_to,
+                "handoff_reason": self.handoff_reason}
+
+
+NONE = Declared()
+
+
+# -- settings ----------------------------------------------------------------
+
+def orphan_ttl() -> timedelta:
+    return timedelta(seconds=int(getattr(settings, "SESSION_ORPHAN_TTL", 24 * 3600)))
+
+
+def managed_cap() -> int:
+    return int(getattr(settings, "SESSION_SPAWN_CAP_MANAGED_PER_TURN", 8))
+
+
+def depth_cap() -> int:
+    return int(getattr(settings, "SESSION_SPAWN_CAP_DEPTH", 3))
+
+
+def handoff_stale() -> timedelta:
+    return timedelta(seconds=int(getattr(settings, "SESSION_HANDOFF_STALE", 48 * 3600)))
+
+
+# -- small readers -----------------------------------------------------------
+
+def one_line(text) -> str:
+    """A reason as stored: one line, whitespace collapsed, at most `REASON_MAX`."""
+    return " ".join(str(text or "").split())[:REASON_MAX]
+
+
+def agent_of_login(user):
+    """The agent whose own login `user` is, or None for a person."""
+    if user is None or not getattr(user, "is_authenticated", False):
+        return None
+
+    return Agent.objects.filter(user_id=user.pk).first()
+
+
+def turn_agent(turn):
+    """The agent a turn runs as (its own, or its chat's); None for a project turn."""
+    if turn is None:
+        return None
+
+    return acting(turn)
+
+
+def requested(payload) -> dict:
+    """The ownership keys a create payload names, on itself or on its `parent`; the
+    payload's own win."""
+    out: dict = {}
+    for src in (getattr(payload, "parent", None), payload):
+        for key in ("ownership", "handoff_to", "handoff_reason"):
+            value = getattr(src, key, None) if src is not None else None
+            if value not in (None, ""):
+                out[key] = value
+    return out
+
+
+def _person(value, workspace_slug: str):
+    """The active person `value` (a user id or an email) names, a member of
+    `workspace_slug`; refused otherwise. Never an agent's login."""
+
+    User = get_user_model()
+    text = str(value).strip()
+    person = (User.objects.filter(pk=int(text)).first() if text.isdecimal()
+              else User.objects.filter(email__iexact=text, is_active=True).order_by("pk").first())
+    if (person is None or not person.is_active or agent_of_login(person) is not None
+            or not wsvc.is_member(person, workspace_slug)):
+        raise OwnershipRefused(OWNERSHIP_REQUIRED, f"handoff_to {text!r} names no person in this "
+                               "workspace: name a member by email or user id")
+    return person
+
+
+def _default_person(parent_turn, user):
+    """Whom a handoff goes to when it names nobody: the person the parent turn works for
+    (its verified asker, or the person an agent's chain carries), else the caller when
+    the caller is a person."""
+    if parent_turn is not None:
+
+        person = turn_asker.accountable_person(parent_turn)
+        if person is not None:
+            return person
+    if user is not None and getattr(user, "is_authenticated", False) and agent_of_login(user) is None:
+        return user
+    return None
+
+
+def depth_of(session) -> int:
+    """How many sessions stand above `session` (0 for a root), counted to one past the cap."""
+    depth, seen, node = 0, set(), session
+    while node is not None and node.parent_session_id and depth <= depth_cap() + 1:
+        if node.parent_session_id in seen:
+            break
+        seen.add(node.parent_session_id)
+        node = Session.objects.filter(pk=node.parent_session_id).only("pk", "parent_session_id").first()
+        depth += 1
+    return depth
+
+
+def open_managed_children(parent_turn) -> int:
+    """Managed children of `parent_turn` still open: its sessions not archived, and its
+    dispatched turns not yet ended and with no session yet."""
+
+    sessions = Session.objects.filter(parent_turn=parent_turn, ownership=MANAGED).exclude(
+        status=Session.ARCHIVED).count()
+    turns = Turn.objects.filter(parent_turn=parent_turn, ownership=MANAGED,
+                                canopy_session__isnull=True, chat_session__isnull=True,
+                                status__in=list(Turn.NON_TERMINAL)).count()
+    return sessions + turns
+
+
+# -- birth -------------------------------------------------------------------
+
+def _refuse(code: str, detail: str, *, user, workspace_slug: str, agent=None):
+    """Record the refusal (lineage-stats counts them) and raise it."""
+    try:
+        SessionOwnershipEvent.objects.create(
+            workspace_id=workspace_slug, kind=SessionOwnershipEvent.REFUSED, code=code,
+            agent_slug=(agent.slug if agent is not None else ""), reason=one_line(detail),
+            actor=user if getattr(user, "is_authenticated", False) else None)
+    except Exception:  # noqa: BLE001 — a record must never change the answer
+        logger.exception("could not record an ownership refusal")
+    raise OwnershipRefused(code, detail)
+
+
+def for_create(user, *, parent, asked: dict, workspace_slug: str) -> Declared:
+    """THE check before a child session (or the turn that will make one) is created.
+
+    `parent` is the create's `parent` (payload or internal), resolved with the request's
+    headers exactly as the creation will resolve it (`provenance.parent_fields`); `asked`
+    is `requested(payload)`. Returns what the child is born with, or raises
+    `OwnershipRefused`. Only an agent's own login is held to declaring a mode, and only for
+    a child with a parent; only it meets the spawn caps."""
+
+    fields, _record = provenance.parent_fields(parent, strict=True)
+    parent_turn, parent_session = fields.get("parent_turn"), fields.get("parent_session")
+    if parent_session is None and parent_turn is not None and parent_turn.canopy_session_id:
+        parent_session = parent_turn.canopy_session
+    has_parent = parent_turn is not None or parent_session is not None
+    creator_agent = agent_of_login(user)
+    mode = asked.get("ownership") or ""
+    say = {"user": user, "workspace_slug": workspace_slug, "agent": creator_agent}
+    if mode not in ("", *MODES):
+        raise OwnershipRefused(OWNERSHIP_REQUIRED, f"ownership is `managed` or `handoff`: {FIX}")
+    if not mode:
+        if creator_agent is not None and has_parent:
+            _refuse(OWNERSHIP_REQUIRED, "An agent's child session says who owns it: managed (you drive "
+                    f"and close it) or handoff (a named person takes it over, and why). Use {FIX}.", **say)
+        return NONE
+    # The parent turn's agent; an agent creating a child with no turn named owns it itself.
+    owner = turn_agent(parent_turn) or creator_agent
+    if creator_agent is not None and has_parent:
+        if parent_session is not None and depth_of(parent_session) + 1 > depth_cap():
+            _refuse(SPAWN_CAP, f"This child would be more than {depth_cap()} sessions deep "
+                    "(SESSION_SPAWN_CAP_DEPTH): finish the work here, or hand it to a person.", **say)
+        if mode == MANAGED and parent_turn is not None and open_managed_children(parent_turn) >= managed_cap():
+            _refuse(SPAWN_CAP, f"This turn already has {managed_cap()} open managed children "
+                    "(SESSION_SPAWN_CAP_MANAGED_PER_TURN): close one or hand it off first.", **say)
+    if mode == MANAGED:
+        if owner is None:
+            raise OwnershipRefused(OWNERSHIP_REQUIRED, "`managed` is for a child an agent's turn drives: "
+                                   f"name that turn as `parent`, or hand it to a person. Use {FIX}.")
+        return Declared(MANAGED, owner_agent=owner)
+    reason = one_line(asked.get("handoff_reason"))
+    if not reason:
+        _refuse(OWNERSHIP_REQUIRED, "A handoff says in one line why that person takes it over "
+                f"(handoff_reason). Use {FIX}.", **say)
+    target = asked.get("handoff_to")
+    person = _person(target, workspace_slug) if target not in (None, "") else _default_person(parent_turn, user)
+    if person is None:
+        raise OwnershipRefused(OWNERSHIP_REQUIRED, "No person could be worked out for this handoff from "
+                               "its parent turn: name them with handoff_to (an email).")
+    return Declared(HANDOFF, person, reason, owner)
+
+
+def check_spec(spec: dict, *, user, workspace_slug: str) -> None:
+    """A deferred turn an agent files on a card (`on_approve[]`, `harness.dispatch`) says
+    who owns the session it will make, as a dispatch does: an agent's login leaving
+    `ownership` out, or a handoff with no reason, is refused here, when the card is filed."""
+    mode = spec.get("ownership") or ""
+    say = {"user": user, "workspace_slug": workspace_slug, "agent": agent_of_login(user)}
+    if not mode:
+        if say["agent"] is not None:
+            _refuse(OWNERSHIP_REQUIRED, "Each on_approve turn says who owns the session it makes: "
+                    f"`ownership: managed` or `handoff` with a handoff_reason. Use {FIX}.", **say)
+        return
+    if mode == HANDOFF:
+        if not one_line(spec.get("handoff_reason")):
+            _refuse(OWNERSHIP_REQUIRED, "A handoff says in one line why that person takes it over "
+                    f"(handoff_reason). Use {FIX}.", **say)
+        if spec.get("handoff_to") not in (None, ""):
+            _person(spec["handoff_to"], workspace_slug)
+
+
+def for_spec(spec, *, parent_turn, sender_agent, approver, workspace_slug: str) -> Declared:
+    """What the session an approved card's turn makes is born with: the spec's own
+    declaration (`check_spec` held it when it was filed). A managed child is its parent
+    turn's agent's (else the card's agent's); a handoff names its person, else the
+    person who approved the card, else the person the parent turn works for. A spec filed
+    before the rule declares nothing."""
+    mode = getattr(spec, "ownership", "") or ""
+    if mode == MANAGED:
+        return Declared(MANAGED, owner_agent=turn_agent(parent_turn) or sender_agent)
+    if mode != HANDOFF:
+        return NONE
+    target = getattr(spec, "handoff_to", None)
+    person = None
+    if target not in (None, ""):
+        try:
+            person = _person(target, workspace_slug)
+        except OwnershipRefused:
+            person = None
+    if person is None and approver is not None and agent_of_login(approver) is None:
+        person = approver
+    if person is None:
+        person = _default_person(parent_turn, None)
+    if person is None:
+        return NONE
+    return Declared(HANDOFF, person, one_line(getattr(spec, "handoff_reason", "")) or "handed to you",
+                    turn_agent(parent_turn) or sender_agent)
+
+
+def born_of_person(relation: str, created_by) -> Declared:
+    """A person's own branch or fork of a session is handed to them at birth."""
+    if relation in BORN_REASON and created_by is not None and agent_of_login(created_by) is None:
+        return Declared(HANDOFF, created_by, BORN_REASON[relation], None)
+    return NONE
+
+
+def _join(session: Session, person) -> None:
+    """The person a session is handed to can work in it (an editor row, never a demotion)."""
+    if person is None:
+        return
+    row, made = SessionParticipant.objects.get_or_create(
+        session=session, user=person, defaults={"role": SessionParticipant.EDITOR})
+    if not made and row.role == SessionParticipant.VIEWER:
+        row.role = SessionParticipant.EDITOR
+        row.save(update_fields=["role"])
+
+
+def _log(session: Session, kind: str, *, before: str, actor=None, reason: str = "") -> None:
+    SessionOwnershipEvent.objects.create(
+        session=session, workspace_id=session.workspace_id, kind=kind,
+        agent_slug=session.owner_agent.slug if session.owner_agent_id else "",
+        from_ownership=before, to_ownership=session.ownership,
+        handoff_to=session.handoff_to if session.ownership == HANDOFF else None,
+        reason=one_line(reason), actor=actor if getattr(actor, "is_authenticated", False) else None)
+
+
+def stamp(session: Session, declared: Declared) -> None:
+    """Set a NEW session's ownership columns from `declared` (before its first save)."""
+    if not declared.ownership:
+        return
+    session.ownership = declared.ownership
+    session.handoff_to = declared.handoff_to
+    session.handoff_reason = declared.handoff_reason
+    if declared.owner_agent is not None:
+        session.owner_agent = declared.owner_agent
+
+
+def born(session: Session, *, actor=None) -> None:
+    """After a new child's first save: its birth in the log, and its handoff person in it."""
+    if not session.ownership:
+        return
+    if session.ownership == HANDOFF:
+        _join(session, session.handoff_to)
+    _log(session, SessionOwnershipEvent.CREATED, before="", actor=actor, reason=session.handoff_reason)
+
+
+def adopt_from_turn(session: Session, turn) -> bool:
+    """The session a runner made for `turn` takes the ownership the turn was enqueued
+    with, when it has none yet. Returns whether anything changed."""
+    if session is None or turn is None or not turn.ownership or session.ownership:
+        return False
+    session.ownership = turn.ownership
+    session.handoff_to_id = turn.handoff_to_id
+    session.handoff_reason = turn.handoff_reason
+    parent = turn.parent_turn if turn.parent_turn_id else None
+    owner = turn_agent(parent)
+    session.owner_agent = owner
+    if not session.parent_turn_id and parent is not None:
+        session.parent_turn = parent
+    session.save(update_fields=["ownership", "handoff_to", "handoff_reason", "owner_agent",
+                                "parent_turn", "updated_at"])
+    born(session, actor=turn.enqueued_by or turn.initiator_user)
+    return True
+
+
+# -- after birth -------------------------------------------------------------
+
+def transition(session: Session, *, user, to: str, handoff_to=None, reason: str = "") -> str:
+    """Take over, hand off or hand back — the one writer of a session's ownership after
+    birth. Returns the event kind it logged ("" for a no-op). The caller has write in
+    `session` (`access.can_write`), except a hand back, which is the handoff person's.
+
+    * take over — `handoff` to yourself, from a `managed` child;
+    * hand off — `handoff` to a named person (default: the person the parent turn works
+      for) with a reason;
+    * hand back — `managed`, by the person it was handed to, to its parent agent."""
+    if session.status == Session.ARCHIVED:
+        raise OwnershipRefused(OWNERSHIP_REQUIRED, "this session is closed; its ownership no longer changes")
+    before = session.ownership
+    reason = one_line(reason)
+    if to == MANAGED:
+        if session.owner_agent_id is None:
+            raise OwnershipRefused(OWNERSHIP_REQUIRED, "no agent's turn started this session, so there is "
+                                   "nobody to hand it back to")
+        if before == MANAGED:
+            return ""
+        if session.handoff_to_id != user.pk:
+            raise OwnershipRefused(OWNERSHIP_REQUIRED, "only the person it was handed to can hand it back")
+        session.ownership, session.handoff_to, session.handoff_reason = MANAGED, None, ""
+        kind = SessionOwnershipEvent.HAND_BACK
+    elif to == HANDOFF:
+        person = _person(handoff_to, session.workspace_id) if handoff_to not in (None, "") else None
+        if person is None and agent_of_login(user) is None:
+            person = user
+        if person is None:
+            person = _default_person(session.parent_turn if session.parent_turn_id else None, user)
+        if person is None:
+            raise OwnershipRefused(OWNERSHIP_REQUIRED, "name the person to hand it to: handoff_to (an email)")
+        taking = person.pk == user.pk
+        if not reason:
+            if not taking:
+                raise OwnershipRefused(OWNERSHIP_REQUIRED, "a hand off says in one line why that person: reason")
+            reason = TAKE_OVER_REASON
+        if before == HANDOFF and session.handoff_to_id == person.pk and session.handoff_reason == reason:
+            return ""
+        session.ownership, session.handoff_to, session.handoff_reason = HANDOFF, person, reason
+        kind = SessionOwnershipEvent.TAKE_OVER if person.pk == user.pk else SessionOwnershipEvent.HAND_OFF
+    else:
+        raise OwnershipRefused(OWNERSHIP_REQUIRED, "ownership is `managed` or `handoff`")
+    session.reap_state = ""
+    with transaction.atomic():
+        session.save(update_fields=["ownership", "handoff_to", "handoff_reason", "reap_state", "updated_at"])
+        if session.ownership == HANDOFF:
+            _join(session, session.handoff_to)
+        _log(session, kind, before=before, actor=user, reason=reason)
+    return kind
+
+
+def note_closed(session: Session, user) -> None:
+    """A child was closed or archived by someone: the log says who (lineage-stats tells
+    a close by the parent's own agent from anyone else's). Never raises."""
+    if not session.ownership:
+        return
+    try:
+        _log(session, SessionOwnershipEvent.CLOSED, before=session.ownership, actor=user)
+    except Exception:  # noqa: BLE001
+        logger.exception("could not log the close of %s", session.pk)
+
+
+def log_of(session: Session) -> list[dict]:
+    """The session's ownership log, oldest first, as the API serves it."""
+    out = []
+    for e in session.ownership_events.select_related("actor", "handoff_to").order_by("at", "pk"):
+        actor_agent = agent_of_login(e.actor) if e.actor_id else None
+        out.append({
+            "kind": e.kind, "at": e.at, "from_ownership": e.from_ownership, "to_ownership": e.to_ownership,
+            "handoff_to": e.handoff_to.email if e.handoff_to_id else None, "reason": e.reason,
+            "actor": (actor_agent.slug if actor_agent is not None else e.actor.email) if e.actor_id else REAPER,
+        })
+    return out
+
+
+# -- the list's filters --------------------------------------------------------
+
+def orphaned_q() -> Q:
+    """A managed child whose parent turn is over (or gone) and that is still open."""
+
+    return (Q(ownership=MANAGED) & ~Q(status=Session.ARCHIVED)
+            & (Q(parent_turn__isnull=True) | Q(parent_turn__status__in=list(Turn.TERMINAL))))
+
+
+# -- the orphan reaper -------------------------------------------------------
+
+REAP_BATCH = 200
+
+
+def _asks_something(text: str) -> bool:
+    tail = (text or "").strip()[-400:]
+    return "?" in tail
+
+
+def inert(session: Session) -> bool:
+    """Whether a managed orphan is CLEARLY done: nothing running or queued, no dialog
+    waiting, its last turn finished cleanly, and its last reply asks nothing. Anything
+    this cannot read for certain (a sensitive conversation's words, an unreadable reply)
+    is not inert."""
+
+
+    if sensitivity.is_sensitive(session):
+        return False
+    binding = getattr(session, "runner_binding", None)
+    if serializers.pending_menu(session) is not None or session_state.is_running(session, binding):
+        return False
+    if binding is not None and (binding.pending_answer or binding.close_error):
+        return False
+    turns = staleness.driving_turns_of(session)
+    if turns.filter(status__in=list(Turn.NON_TERMINAL)).exists():
+        return False
+    last = turns.order_by("-created_at").first()
+    if last is None:
+        return not session.messages.exists()
+    if last.status != Turn.DONE:
+        return False
+    rows = transcript_read.with_last_reply(Session.objects.filter(pk=session.pk))
+    text, agent_last = transcript_read.last_reply_of(rows.first() or session, binding)
+    if not agent_last or not text:
+        return False
+    return not _asks_something(text)
+
+
+def reap(now=None) -> dict[str, int]:
+    """The orphan reaper: every managed child whose parent turn is over and that has been
+    idle at least `SESSION_ORPHAN_TTL`, not yet decided. Clearly inert → archived,
+    `reaped`; anything else (or anything that fails to read) → `needs_judgment`. Never
+    closes on doubt. Returns counts."""
+
+    now = now or timezone.now()
+    cutoff = now - orphan_ttl()
+    rows = (transcript_read.with_activity(Session.objects.filter(orphaned_q(), reap_state=""))
+            .filter(_activity__lt=cutoff).select_related("owner_agent", "runner_binding__runner")
+            .order_by("_activity")[:REAP_BATCH])
+    counts = {REAPED: 0, NEEDS_JUDGMENT: 0}
+    for session in rows:
+        try:
+            done = inert(session)
+        except Exception:  # noqa: BLE001 — doubt is a judgment, never a close
+            logger.exception("reaper could not classify %s", session.pk)
+            done = False
+        try:
+            with transaction.atomic():
+                if done:
+                    control.archive_session(session, by=REAPER)
+                    session.reap_state = REAPED
+                    kind = SessionOwnershipEvent.REAPED
+                else:
+                    session.reap_state = NEEDS_JUDGMENT
+                    kind = SessionOwnershipEvent.NEEDS_JUDGMENT
+                Session.objects.filter(pk=session.pk).update(reap_state=session.reap_state)
+                _log(session, kind, before=session.ownership,
+                     reason="inert orphan: archived" if done else "orphan needs a decision: close or hand off")
+            counts[session.reap_state] += 1
+        except Exception:  # noqa: BLE001 — one row must not stop the sweep
+            logger.exception("reaper could not settle %s", session.pk)
+    return counts
+
+
+# -- lineage stats -----------------------------------------------------------
+
+def stats(workspace_slugs: set[str], *, since) -> list[dict]:
+    """Counts by owning agent, over `workspace_slugs`, for the improvement loop."""
+
+    E = SessionOwnershipEvent
+    rows: dict[str, dict] = {}
+
+    def row(slug: str) -> dict:
+        return rows.setdefault(slug or "", {
+            "agent_slug": slug or "", "dispatched_managed": 0, "dispatched_handoff": 0,
+            "closed_by_parent": 0, "orphaned": 0, "reaped": 0, "needs_judgment": 0,
+            "handoffs_open_stale": 0, "take_overs": 0, "spawn_cap_refusals": 0,
+            "ownership_refusals": 0})
+
+    events = E.objects.filter(workspace_id__in=workspace_slugs, at__gte=since)
+    logins = dict(Agent.objects.filter(user__isnull=False).values_list("user_id", "slug"))
+    for e in events.only("kind", "agent_slug", "to_ownership", "actor_id", "code"):
+        r = row(e.agent_slug)
+        if e.kind == E.CREATED:
+            r["dispatched_managed" if e.to_ownership == MANAGED else "dispatched_handoff"] += 1
+        elif e.kind == E.CLOSED and e.agent_slug and logins.get(e.actor_id) == e.agent_slug:
+            r["closed_by_parent"] += 1
+        elif e.kind == E.REAPED:
+            r["reaped"] += 1
+        elif e.kind == E.TAKE_OVER:
+            r["take_overs"] += 1
+        elif e.kind == E.REFUSED:
+            r["spawn_cap_refusals" if e.code == SPAWN_CAP else "ownership_refusals"] += 1
+    live = Session.objects.filter(workspace_id__in=workspace_slugs)
+    for slug in live.filter(orphaned_q()).values_list("owner_agent__slug", flat=True):
+        row(slug)["orphaned"] += 1
+    for slug in (live.filter(reap_state=NEEDS_JUDGMENT).exclude(status=Session.ARCHIVED)
+                 .values_list("owner_agent__slug", flat=True)):
+        row(slug)["needs_judgment"] += 1
+    stale_before = timezone.now() - handoff_stale()
+    handed = Max("ownership_events__at", filter=Q(ownership_events__kind__in=[E.CREATED, E.HAND_OFF, E.TAKE_OVER]))
+    for slug in (live.filter(ownership=HANDOFF).exclude(status=Session.ARCHIVED)
+                 .exclude(relation__in=list(BORN_REASON)).annotate(_handed=handed)
+                 .filter(_handed__lt=stale_before).values_list("owner_agent__slug", flat=True)):
+        row(slug)["handoffs_open_stale"] += 1
+    return sorted(rows.values(), key=lambda r: r["agent_slug"])

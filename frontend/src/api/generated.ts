@@ -7358,7 +7358,9 @@ export interface paths {
         /**
          * Create tasks (a list; an idempotency_key replays instead of duplicating)
          * @description A reference that names nothing this agent can use — a person, a project, a
-         *     `raised_by` turn of this agent — is a 422.
+         *     `raised_by` turn of this agent — is a 422. Each `on_approve` turn an agent's login
+         *     files says who owns the session it makes (`ownership: managed`, or `handoff` with a
+         *     `handoff_reason` and optional `handoff_to`), else 422 `ownership_required`.
          */
         readonly post: operations["create_tasks"];
         readonly delete?: never;
@@ -16344,7 +16346,10 @@ export interface paths {
          *     `parent={turn, session}` (the caller-context hook prints both ids) so the
          *     session the runner makes for it records where it came from and includes that
          *     conversation's people. A turn names an `agent_slug` or a `project`, not both;
-         *     a shape the target cannot take (a CLI, a pin, an origin) is a 422.
+         *     a shape the target cannot take (a CLI, a pin, an origin) is a 422. An agent's
+         *     login dispatching from inside a turn says who owns the session it makes —
+         *     `ownership: managed` or `handoff` with `handoff_reason` — or is refused 422
+         *     `ownership_required`; past a spawn cap it is 422 `spawn_cap`.
          */
         readonly post: operations["enqueue_turn"];
         readonly delete?: never;
@@ -17108,11 +17113,12 @@ export interface paths {
         /**
          * What is waiting on you
          * @description Everything waiting on the caller in scope — tasks asking you to decide or
-         *     parked on you, requests to join a workspace you manage, sign-offs — as `now`
+         *     parked on you, requests to join a workspace you manage, sign-offs, sessions
+         *     handed to you to take over (`session_handoff`, until closed) — as `now`
          *     (something happened in the last few days), `quiet` (nothing has for a while)
          *     and `hidden` (taken off your list by you; each returns when something new
          *     happens on it). Newest first. Branch on each row's `state` (asking,
-         *     your_move); `reason` is display text. Sessions are not listed here: the
+         *     your_move); `reason` is display text. Other sessions are not listed here: the
          *     sessions you started are `/api/me/sessions/` rows with `started_by_you`.
          */
         readonly get: operations["list_attention"];
@@ -18039,6 +18045,57 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/canopy-sessions/{session_id}/ownership": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Take over, hand off or hand back a child session
+         * @description Change who owns a child session. `handoff` with no `handoff_to` is a take over:
+         *     yours to drive from here (anyone who may write in it). `handoff` naming
+         *     `handoff_to` (an email or user id; an agent's login may leave it out for the person
+         *     its turn works for) with a one-line `reason` hands it off. `managed` hands it back to
+         *     the agent whose turn spawned it — only the person it was handed to. Every change is
+         *     in the session's ownership log (`GET /{id}/info`). A closed session, a hand back by
+         *     anyone else, or a hand off with no reason is 422 `ownership_required`.
+         */
+        readonly post: operations["set_session_ownership"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/lineage-stats": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Child-session ownership, counted by agent
+         * @description For the fleet's improvement loop: per owning agent, its child sessions dispatched
+         *     `managed` and `handoff`, closed by its own login, reaped, take-overs and refusals
+         *     (`ownership_required`, `spawn_cap`) since `since` (default 7 days), and, as of now,
+         *     its orphans still open, those waiting on a judgment (`reap_state=needs_judgment`) and
+         *     handoffs open longer than `SESSION_HANDOFF_STALE`. Counts only, over the workspaces
+         *     in scope where you hold `logs.read`.
+         */
+        readonly get: operations["lineage_stats"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/canopy-sessions/": {
         readonly parameters: {
             readonly query?: never;
@@ -18063,6 +18120,11 @@ export interface paths {
          *     an admin gave that channel to lists what it may review). To reach EVERY session
          *     rather than the newest 500, walk `GET /api/canopy-sessions/search` instead.
          *     A `pr` in none of its three forms is a 422.
+         *
+         *     Lineage and ownership: `parent_session` / `parent_turn` (its children), `ownership`
+         *     (`managed`, `handoff`, or `none`), `handoff_to=me` (handed to you; or an email),
+         *     `reap_state` (`reaped`, `needs_judgment`, `none`), and `orphaned=true` (managed, its
+         *     parent turn over, still open).
          */
         readonly get: operations["canopy_sessions_list_sessions"];
         readonly put?: never;
@@ -18071,6 +18133,11 @@ export interface paths {
          * @description Create a chat session. Started from inside a canopy session? Pass
          *     `parent={turn, session}` (the caller-context hook prints both ids) so the new
          *     session records where it came from and includes that conversation's people.
+         *     An agent's login creating such a child says who owns it — `ownership: managed`
+         *     (its turn drives and closes it) or `handoff` with a one-line `handoff_reason`
+         *     (and `handoff_to`, default the person its turn works for) — or is refused 422
+         *     `ownership_required`; more open managed children than its turn may hold, or a
+         *     chain too deep, is 422 `spawn_cap`.
          *     An agent and a project together, a CLI the target cannot run (a chat with no
          *     agent runs on Claude Code only), or no workspace to start it in, is a 422.
          */
@@ -27128,6 +27195,18 @@ export interface components {
              * @default
              */
             readonly parent_claude_session: string;
+            /**
+             * Ownership
+             * @default
+             */
+            readonly ownership: string;
+            /** Handoff To */
+            readonly handoff_to?: string | null;
+            /**
+             * Handoff Reason
+             * @default
+             */
+            readonly handoff_reason: string;
             /** Raised From Task Ext Id */
             readonly raised_from_task_ext_id?: string | null;
             /** Session Id */
@@ -35447,9 +35526,16 @@ export interface components {
         /**
          * TurnSpecIn
          * @description One deferred Turn enqueue. `target_agent=""` means the task's own agent —
-         *     self-dispatch is the default; Ada's fan-out is this field set.
+         *     self-dispatch is the default; Ada's fan-out is this field set. `ownership` (with
+         *     `handoff_reason`, `handoff_to`) is carried onto the turn for the session it makes.
          */
         readonly TurnSpecIn: {
+            /** Ownership */
+            readonly ownership?: ("managed" | "handoff") | null;
+            /** Handoff To */
+            readonly handoff_to?: string | number | null;
+            /** Handoff Reason */
+            readonly handoff_reason?: string | null;
             /**
              * Prompt
              * @default
@@ -39969,6 +40055,12 @@ export interface components {
              * @default
              */
             readonly claude_session: string;
+            /** Ownership */
+            readonly ownership?: ("managed" | "handoff") | null;
+            /** Handoff To */
+            readonly handoff_to?: string | number | null;
+            /** Handoff Reason */
+            readonly handoff_reason?: string | null;
         };
         /** AgentTaskResultIn */
         readonly AgentTaskResultIn: {
@@ -47765,6 +47857,18 @@ export interface components {
              * @default
              */
             readonly parent_claude_session: string;
+            /**
+             * Ownership
+             * @default
+             */
+            readonly ownership: string;
+            /** Handoff To */
+            readonly handoff_to?: string | null;
+            /**
+             * Handoff Reason
+             * @default
+             */
+            readonly handoff_reason: string;
             /** Raised From Task Ext Id */
             readonly raised_from_task_ext_id?: string | null;
             /** Session Id */
@@ -48683,6 +48787,12 @@ export interface components {
         };
         /** TurnIn */
         readonly TurnIn: {
+            /** Ownership */
+            readonly ownership?: ("managed" | "handoff") | null;
+            /** Handoff To */
+            readonly handoff_to?: string | number | null;
+            /** Handoff Reason */
+            readonly handoff_reason?: string | null;
             /**
              * Agent Slug
              * @default
@@ -51235,6 +51345,30 @@ export interface components {
              */
             readonly parent_claude_session: string;
             /**
+             * Relation
+             * @default
+             */
+            readonly relation: string;
+            /**
+             * Ownership
+             * @default
+             */
+            readonly ownership: string;
+            /** Handoff To */
+            readonly handoff_to?: string | null;
+            /**
+             * Handoff Reason
+             * @default
+             */
+            readonly handoff_reason: string;
+            /** Owner Agent Slug */
+            readonly owner_agent_slug?: string | null;
+            /**
+             * Reap State
+             * @default
+             */
+            readonly reap_state: string;
+            /**
              * Activity
              * @default {}
              */
@@ -51282,6 +51416,94 @@ export interface components {
             readonly shared: boolean;
         };
         /**
+         * OwnershipIn
+         * @description Take over (`handoff` to yourself, from a `managed` child), hand off (`handoff` to
+         *     `handoff_to`, an email or user id, with a one-line `reason`), or hand back
+         *     (`managed`, by the person it was handed to).
+         */
+        readonly OwnershipIn: {
+            /**
+             * Ownership
+             * @enum {string}
+             */
+            readonly ownership: "managed" | "handoff";
+            /** Handoff To */
+            readonly handoff_to?: string | number | null;
+            /** Reason */
+            readonly reason?: string | null;
+        };
+        /** LineageStatsOut */
+        readonly LineageStatsOut: {
+            /**
+             * Since
+             * Format: date-time
+             */
+            readonly since: string;
+            /** Agents */
+            readonly agents: readonly components["schemas"]["LineageStatsRowOut"][];
+        };
+        /**
+         * LineageStatsRowOut
+         * @description One owning agent's child sessions: dispatched (by mode) and take-overs since `since`;
+         *     closed by the parent's own agent, reaped, refused for ownership or the spawn caps since
+         *     `since`; and, now, the orphans still open, those waiting on a judgment, and the handoffs
+         *     open longer than `SESSION_HANDOFF_STALE`.
+         */
+        readonly LineageStatsRowOut: {
+            /** Agent Slug */
+            readonly agent_slug: string;
+            /**
+             * Dispatched Managed
+             * @default 0
+             */
+            readonly dispatched_managed: number;
+            /**
+             * Dispatched Handoff
+             * @default 0
+             */
+            readonly dispatched_handoff: number;
+            /**
+             * Closed By Parent
+             * @default 0
+             */
+            readonly closed_by_parent: number;
+            /**
+             * Orphaned
+             * @default 0
+             */
+            readonly orphaned: number;
+            /**
+             * Reaped
+             * @default 0
+             */
+            readonly reaped: number;
+            /**
+             * Needs Judgment
+             * @default 0
+             */
+            readonly needs_judgment: number;
+            /**
+             * Handoffs Open Stale
+             * @default 0
+             */
+            readonly handoffs_open_stale: number;
+            /**
+             * Take Overs
+             * @default 0
+             */
+            readonly take_overs: number;
+            /**
+             * Spawn Cap Refusals
+             * @default 0
+             */
+            readonly spawn_cap_refusals: number;
+            /**
+             * Ownership Refusals
+             * @default 0
+             */
+            readonly ownership_refusals: number;
+        };
+        /**
          * ConversationKeyIn
          * @description A key pair for this conversation, made in your browser: its public half, and its
          *     private half wrapped to YOUR current vault key (info `canopy-chat/v1/wrap|<conversation>|<your
@@ -51323,6 +51545,12 @@ export interface components {
         };
         /** SessionCreateIn */
         readonly SessionCreateIn: {
+            /** Ownership */
+            readonly ownership?: ("managed" | "handoff") | null;
+            /** Handoff To */
+            readonly handoff_to?: string | number | null;
+            /** Handoff Reason */
+            readonly handoff_reason?: string | null;
             /** Agent Slug */
             readonly agent_slug?: string | null;
             /**
@@ -52388,6 +52616,30 @@ export interface components {
              */
             readonly parent_claude_session: string;
             /**
+             * Relation
+             * @default
+             */
+            readonly relation: string;
+            /**
+             * Ownership
+             * @default
+             */
+            readonly ownership: string;
+            /** Handoff To */
+            readonly handoff_to?: string | null;
+            /**
+             * Handoff Reason
+             * @default
+             */
+            readonly handoff_reason: string;
+            /** Owner Agent Slug */
+            readonly owner_agent_slug?: string | null;
+            /**
+             * Reap State
+             * @default
+             */
+            readonly reap_state: string;
+            /**
              * Activity
              * @default {}
              */
@@ -52445,6 +52697,45 @@ export interface components {
             readonly sealed_key?: components["schemas"]["SealedKeyOut"] | null;
         };
         /**
+         * ChildSessionOut
+         * @description A child session of this one that you can read.
+         */
+        readonly ChildSessionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /** Title */
+            readonly title: string;
+            /** Status */
+            readonly status: string;
+            /**
+             * Relation
+             * @default
+             */
+            readonly relation: string;
+            /**
+             * Ownership
+             * @default
+             */
+            readonly ownership: string;
+            /** Handoff To */
+            readonly handoff_to?: string | null;
+            /** Owner Agent Slug */
+            readonly owner_agent_slug?: string | null;
+            /**
+             * Reap State
+             * @default
+             */
+            readonly reap_state: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+        };
+        /**
          * GithubIdentityOut
          * @description Whose GitHub identity this session's turns borrow (`delegations.session_identity`).
          */
@@ -52465,6 +52756,40 @@ export interface components {
              * @default
              */
             readonly repo: string;
+        };
+        /**
+         * OwnershipEventOut
+         * @description One entry of a session's ownership log: who (`actor`: an email, an agent's slug,
+         *     or `canopy` for the reaper), what (`kind`: created, take_over, hand_off, hand_back,
+         *     closed, reaped, needs_judgment), from and to which mode, to whom, why, when.
+         */
+        readonly OwnershipEventOut: {
+            /** Kind */
+            readonly kind: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            readonly at: string;
+            /** Actor */
+            readonly actor: string;
+            /**
+             * From Ownership
+             * @default
+             */
+            readonly from_ownership: string;
+            /**
+             * To Ownership
+             * @default
+             */
+            readonly to_ownership: string;
+            /** Handoff To */
+            readonly handoff_to?: string | null;
+            /**
+             * Reason
+             * @default
+             */
+            readonly reason: string;
         };
         /**
          * SessionBindingInfoOut
@@ -52596,6 +52921,16 @@ export interface components {
              *     }
              */
             readonly github_identity: components["schemas"]["GithubIdentityOut"];
+            /**
+             * Ownership Log
+             * @default []
+             */
+            readonly ownership_log: readonly components["schemas"]["OwnershipEventOut"][];
+            /**
+             * Children
+             * @default []
+             */
+            readonly children: readonly components["schemas"]["ChildSessionOut"][];
         };
         /** CredentialLineOut */
         readonly CredentialLineOut: {
@@ -81056,6 +81391,72 @@ export interface operations {
             };
         };
     };
+    readonly set_session_ownership: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly session_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["OwnershipIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SessionOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly lineage_stats: {
+        readonly parameters: {
+            readonly query?: {
+                readonly since?: string | null;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["LineageStatsOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly canopy_sessions_list_sessions: {
         readonly parameters: {
             readonly query?: {
@@ -81079,6 +81480,12 @@ export interface operations {
                 readonly runner?: string;
                 readonly of_user?: number | null;
                 readonly slack_channel?: string;
+                readonly parent_session?: string | null;
+                readonly parent_turn?: string | null;
+                readonly ownership?: ("managed" | "handoff" | "none") | null;
+                readonly handoff_to?: string;
+                readonly reap_state?: ("reaped" | "needs_judgment" | "none") | null;
+                readonly orphaned?: boolean | null;
             };
             readonly header?: never;
             readonly path?: never;

@@ -37,6 +37,8 @@ const session = (id: string, minutesAgo: number, project = 'repo') => ({
   runner_online: true,
   runner_status: 'online',
   runner_requirements: [],
+  // Yours, so the default top level ("mine and handed to me") lists it.
+  started_by_you: true,
   last_activity_at: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
 })
 

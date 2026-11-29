@@ -397,7 +397,7 @@ def recheck_sockets(session_id, *, user_ids=()) -> None:
 def create_session(*, workspace, created_by=None, agent=None, project: str = "", title: str = "",
                    metadata: dict | None = None, contact=None, parent=None,
                    conversation_key: dict | None = None, cli: str = "",
-                   relation: str = "") -> Session:
+                   relation: str = "", ownership=None) -> Session:
     """One way to start a conversation, whoever starts it. A USER owns it (a
     participant row, SP3 multiplayer); a CONTACT has no account, so the session
     records them on `contact` instead and has no creator — which is what keeps
@@ -405,8 +405,12 @@ def create_session(*, workspace, created_by=None, agent=None, project: str = "",
 
     `relation` is how it stands to its parent (`lineage.RELATIONS`); a session
     with a parent and none is a dispatch, and only a dispatch starts with the
-    parent's people."""
+    parent's people.
+
+    `ownership` is what `ownership.for_create` decided for an agent's child; a person's
+    own branch or fork is handed to them (`ownership.born_of_person`)."""
     # Atomic so a session never exists without its owner. Local imports avoid a cycle.
+    from . import ownership as owning  # noqa: PLC0415 — cycle: ownership -> control -> services
     from .models import SessionParticipant
     from .participants import ensure_participant
 
@@ -432,11 +436,14 @@ def create_session(*, workspace, created_by=None, agent=None, project: str = "",
         # A key pair its starter's browser made (`conversation_keys.check_offer`), kept by
         # the birth signal in place of one made here.
         session._offered_key = conversation_key
+        owning.stamp(session, ownership if ownership is not None and ownership.ownership
+                     else owning.born_of_person(relation, created_by))
         session.save(force_insert=True)
         if created_by is not None:
             ensure_participant(session, created_by, SessionParticipant.OWNER)
             if lineage.inherits_people(session.relation):
                 _inherit_participants(session, created_by)
+        owning.born(session, actor=created_by)
     return session
 
 

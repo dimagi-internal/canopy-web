@@ -283,6 +283,13 @@ class Turn(models.Model):
     # An emdash task (`task`) or `host:project:task`.
     parent_task = models.CharField(max_length=300, blank=True, default="")
     parent_claude_session = models.CharField(max_length=100, blank=True, default="")
+    # The ownership the session a runner makes for this turn is born with
+    # (`canopy_sessions.ownership`): declared at enqueue, copied by session_sync.
+    ownership = models.CharField(max_length=8, blank=True, default="", db_default="")
+    handoff_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+    )
+    handoff_reason = models.CharField(max_length=300, blank=True, default="", db_default="")
     # THE MODE THIS TURN RUNS IN (manual | auto), decided once at CLAIM by
     # `apps/harness/turn_mode.py` — a turn-mode rule's mode where one matches, else
     # the agent's own `turn_mode`. "" until claimed, and always "" for a project

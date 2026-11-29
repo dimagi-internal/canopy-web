@@ -50,7 +50,7 @@ def world():
 
 def _dispatch(raw, **headers):
     r = Client(HTTP_AUTHORIZATION=f"Bearer {raw}", **headers).post(
-        "/api/canopy-sessions/", {"project": "connect-labs", "title": "dispatched"},
+        "/api/canopy-sessions/", {"project": "connect-labs", "title": "dispatched", "ownership": "managed"},
         content_type="application/json")
     assert r.status_code == 200, r.content
     return Session.objects.get(pk=r.json()["id"])

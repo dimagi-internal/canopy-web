@@ -261,6 +261,8 @@ from .turns import (  # noqa: F401
     InitiatorOut,
     InitiatorPersonOut,
     InvocationOut,
+    Ownership,
+    OwnershipFields,
     ParentIn,
     TranscriptAppendIn,
     TranscriptAppendOut,

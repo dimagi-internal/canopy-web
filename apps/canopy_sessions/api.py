@@ -6,6 +6,8 @@ bottom, after the helpers they use.
 """
 from __future__ import annotations
 
+import dataclasses
+
 import datetime as dt
 import uuid
 
@@ -113,6 +115,40 @@ def _aware(value: dt.datetime | None) -> dt.datetime | None:
 SessionState = Literal["active", "archived", "all"]
 
 
+@dataclasses.dataclass(frozen=True)
+class LineageFilter:
+    """The list's lineage and ownership filters (`GET /api/canopy-sessions/`)."""
+
+    parent_session: uuid.UUID | None = None
+    parent_turn: uuid.UUID | None = None
+    ownership: str = ""
+    handoff_to: str = ""
+    reap_state: str = ""
+    orphaned: bool | None = None
+
+    def apply(self, rows, user):
+        from . import ownership as owning  # noqa: PLC0415 — cycle: ownership -> control -> api's helpers
+
+        if self.parent_session is not None:
+            rows = rows.filter(parent_session_id=self.parent_session)
+        if self.parent_turn is not None:
+            rows = rows.filter(parent_turn_id=self.parent_turn)
+        if self.ownership:
+            rows = rows.filter(ownership="" if self.ownership == "none" else self.ownership)
+        if self.handoff_to:
+            who = self.handoff_to.strip()
+            rows = (rows.filter(handoff_to=user) if who == "me"
+                    else rows.filter(handoff_to__email__iexact=who))
+            rows = rows.filter(ownership=owning.HANDOFF)
+        if self.reap_state:
+            rows = rows.filter(reap_state="" if self.reap_state == "none" else self.reap_state)
+        if self.orphaned is True:
+            rows = rows.filter(owning.orphaned_q())
+        elif self.orphaned is False:
+            rows = rows.exclude(owning.orphaned_q())
+        return rows
+
+
 def _filtered_sessions(
     request: HttpRequest, *, state: str, source: str = "", opp_slug: str = "",
     opp_run_id: str = "", origin_key: str = "", embed_app: str = "",
@@ -120,7 +156,7 @@ def _filtered_sessions(
     q: str = "", repo: str = "", branch: str = "", pr: str = "",
     since: dt.datetime | None = None,
     until: dt.datetime | None = None, runner: str = "", of_user: int | None = None,
-    slack_channel: str = "",
+    slack_channel: str = "", lineage: LineageFilter | None = None,
 ):
     """Every session the caller may see, narrowed by the list filters, with
     `_last_msg_at`, `_activity` (= `last_activity_at`, computed in SQL) and
@@ -137,7 +173,8 @@ def _filtered_sessions(
         # The brain's project leg too: a row of one read only through it carries no words
         # (`session_row._brain_scrubbed`).
         _site_scoped(request, access.readable_sessions(request.user, workspace_slugs=slugs, brain=True))
-        .select_related("agent", "created_by", "runner_binding", "runner_binding__runner")
+        .select_related("agent", "created_by", "runner_binding", "runner_binding__runner",
+                        "owner_agent", "handoff_to")
     )
     # Embedder filters: an embedder (e.g. ace-web) narrows the shared
     # session list to the sessions it cares about, keyed on the opaque
@@ -192,6 +229,9 @@ def _filtered_sessions(
     # Only narrows what the caller may already read — a channel's reviewer lists its sessions so.
     if slack_channel:
         rows = rows.filter(metadata__slack_channel=slack_channel)
+    # Lineage and ownership (apps/canopy_sessions/ownership.py): only narrows.
+    if lineage is not None:
+        rows = lineage.apply(rows, request.user)
     # Free text over what a person reads off a card: the title, or the runner's
     # session_key (an emdash task name, or a cloud session's Claude UUID).
     # Never over a session read only through the brain's project leg: its title is served

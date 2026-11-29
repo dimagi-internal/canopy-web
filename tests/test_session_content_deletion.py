@@ -755,6 +755,8 @@ WORDS = {  # holds what was said: emptied (or dropped) by `content_deletion`
 IDS_ONLY = {  # ids, switches and timestamps; nothing anyone said
     "canopy_sessions.SessionParticipant", "canopy_sessions.JoinRequest", "canopy_sessions.SessionReviewAsk",
     "harness.TurnAgentToken",
+    # who owns a child, and the dispatcher's one-line reason for a handoff; nothing said in it
+    "canopy_sessions.SessionOwnershipEvent",
     "events.SessionUsage", "contacts.SessionAgentMemory", "contacts.PersonAccess",
     "slack.SlackAudienceMember", "slack.SlackTranscriptPost", "slack.SlackRelayPost",
     "capabilities.CapabilityLease",

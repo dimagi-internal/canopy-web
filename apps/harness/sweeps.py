@@ -133,6 +133,21 @@ def release_held_mail() -> None:
     mail_coalesce.release_due()
 
 
+def orphan_reap_every_s() -> float:
+    return float(getattr(settings, "SESSION_ORPHAN_REAP_TICK_S", 600) or 0)
+
+
+def reap_orphan_sessions() -> None:
+    """The managed-child orphan reaper (apps/canopy_sessions/ownership.py::reap): a managed
+    child whose parent turn is over and that has idled out `SESSION_ORPHAN_TTL` is archived
+    when clearly inert, else marked `needs_judgment`. Never closes on doubt."""
+    from apps.canopy_sessions import ownership  # noqa: PLC0415 — canopy_sessions imports harness
+
+    counts = ownership.reap()
+    if any(counts.values()):
+        logger.info("orphan reaper: %s", counts)
+
+
 def register() -> None:
     from apps.common import ticks
 
@@ -142,3 +157,4 @@ def register() -> None:
     ticks.register("harness.sensitive_turn_deadline", expire_unrun_sensitive_turns, 60)
     ticks.register("harness.retire_mail_anchors", retire_mail_anchors, mail_anchor_sweep_every_s)
     ticks.register("harness.release_held_mail", release_held_mail, 60)
+    ticks.register("harness.reap_orphan_sessions", reap_orphan_sessions, orphan_reap_every_s)
