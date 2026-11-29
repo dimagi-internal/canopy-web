@@ -11,7 +11,7 @@ import { TASK_RESOURCE, useResource } from '@/widget/useResource'
 // The fleet's "Waiting on you" — every task across the agents you can see with an
 // open ask, or parked on you, in every workspace you are in
 // (`GET /api/me/tasks/?waiting=me`, a user-level view; the same filter as the
-// Tasks page's Waiting on me). Shown as THE task table every list uses, ranked
+// Tasks page's Waiting on you). Shown as THE task table every list uses, ranked
 // reviews first; a title opens the task beside the list, where you decide it.
 // Status, priority and assignee change in place on tasks of the workspace
 // you are in (its people and agents are the assignee choices).

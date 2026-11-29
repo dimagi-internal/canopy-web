@@ -39,7 +39,7 @@ vi.mock('@/api/workspaces', async (orig) => ({
   listMyInvites: () => listMyInvites(),
 }))
 vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspace: () => ({ workspaces: [{ slug: 'connect', display_name: 'Connect', parent: null }], loading: false }),
+  useWorkspace: () => ({ workspaces: [{ slug: 'connect', display_name: 'Connect', parent: null }], active: 'connect', loading: false }),
 }))
 vi.mock('@/auth/AuthProvider', () => ({
   useAuth: () => ({ status: 'authenticated', user: { name: 'Jonathan', email: 'jj@dimagi.com' } }),
@@ -115,8 +115,21 @@ describe('HomePage', () => {
     expect(s.compareDocumentPosition(task) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(task.closest('a')?.getAttribute('href')).toBe('/w/connect/tasks/CON-1')
     // Still foldable by hand.
-    fireEvent.click(screen.getByText('Tasks and requests'))
+    fireEvent.click(screen.getByText('Waiting on you'))
     expect(screen.queryByText('Send EOI?')).toBeNull()
+  })
+
+  it('counts everything waiting on you, quiet and hidden too, and links to the Tasks list it matches', async () => {
+    // Tasks' "Waiting on you" is the same set (`waiting=me`): a quiet task left
+    // off this count made Home say 1 where Tasks said 2.
+    loadAttention.mockResolvedValue({
+      now: [item({})],
+      quiet: [item({ key: 'task:eva:T2', title: 'Old one' })],
+      hidden: [item({ key: 'task:eva:T3', title: 'Hid it' })],
+    })
+    show()
+    expect(await screen.findByText(/3 waiting on you \(1 gone quiet, 1 hidden\)\./)).toBeTruthy()
+    expect(screen.getByText('See the list →').getAttribute('href')).toBe('/w/connect/tasks?tab=waiting')
   })
 
   it('groups sessions by agent or project, newest group first', async () => {

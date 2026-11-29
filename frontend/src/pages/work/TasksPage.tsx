@@ -1,5 +1,5 @@
 // /w/:workspace/tasks — every task in the workspace, people's and agents'
-// alike: My tasks, Waiting on me, Created by me and All, as one dense list.
+// alike: My tasks, Waiting on you, Created by me and All, as one dense list.
 import type { JSX } from 'react'
 import { useParams } from 'react-router-dom'
 

@@ -2,7 +2,7 @@
 //
 // An agent's Tasks tab is the workspace task list pinned to the agent. Old
 // links keep working: `?waiting=me` (and the retired Inbox, which redirects
-// to it) opens Waiting on me; `?batch=` opens one sitting, settled tasks too.
+// to it) opens Waiting on you; `?batch=` opens one sitting, settled tasks too.
 // A change made here re-reads the rail's waiting badge.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -96,7 +96,7 @@ describe('AgentTasksSection', () => {
     expect(screen.queryByTestId('tab-mine')).toBeNull()
   })
 
-  it('reads ?waiting=me as the Waiting on me tab', async () => {
+  it('reads ?waiting=me as the Waiting on you tab', async () => {
     show('/w/connect/agents/eva/tasks?waiting=me')
     await waitFor(() => expect(lastCall()[0]).toMatchObject({ agent: 'eva', waiting: 'me' }))
     expect(screen.getByTestId('tab-waiting').getAttribute('aria-selected')).toBe('true')

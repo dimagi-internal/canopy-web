@@ -464,7 +464,7 @@ export const routeTable: RouteObject[] = [
       { path: '/w/:workspace/agents', element: <AgentsPage /> },
       // Static, so it outranks `agents/:slug`; the server reserves the slug `new`.
       { path: '/w/:workspace/agents/new', element: <LazySection><NewAgentPage /></LazySection> },
-      // The workspace's work: every task (My tasks, Waiting on me, …) as a table,
+      // The workspace's work: every task (My tasks, Waiting on you, …) as a table,
       // a board or a calendar; one task's page; what waits for a decision.
       { path: '/w/:workspace/tasks', element: <TasksPage /> },
       // Your own copies of mail forwarded to you (Settings → Email: keep a copy).
