@@ -81,6 +81,7 @@ import json
 import os
 import pathlib
 import pty
+import random
 import re
 import secrets
 import select
@@ -4325,6 +4326,8 @@ def install_runners(*, run=subprocess.run, systemd: pathlib.Path | None = None,
             pass
     install_broker(run=run)
     install_aws_broker(run=run)
+    # Before any runner starts: its agents' AWS sessions work only from the fleet's addresses.
+    claim_egress_address(run=run)
     run(["systemctl", "daemon-reload"], capture_output=True)
     run(["systemctl", "enable", "--now", "canopy-runners.service"], capture_output=True)
     runners = load_runners().get("runners") or []
@@ -4334,6 +4337,57 @@ def install_runners(*, run=subprocess.run, systemd: pathlib.Path | None = None,
     if read_env_file(BOX_ENV_FILE).get("RUNNER_FLEET_GROUP"):
         run(["systemctl", "enable", "--now", "canopy-fleet-ready.timer"], capture_output=True)
     return services
+
+
+#: The tag on a fleet's own Elastic IPs (fleet_template.py EGRESS_TAG).
+EGRESS_TAG = "canopy-fleet-egress"
+
+
+def claim_egress_address(*, run=subprocess.run, imds=None) -> str:
+    """ROOT, on a fleet member whose box.env names its fleet's address pool (`RUNNER_FLEET_EGRESS`,
+    fleet_template.py): take one of the fleet's free Elastic IPs, so every call this member makes
+    leaves from an address the labs roles can name (connect-labs RunnerEgressIps), the only
+    addresses an agent's AWS session works from. Idempotent (a member that holds one keeps it,
+    across a stop in the warm pool too); never takes one in use (`--no-allow-reassociation`), so two
+    members booting at once cannot take the same one. Returns the address, or "" (no pool, or none
+    free: the member runs, and its agents' AWS calls are refused until an address frees up)."""
+    fleet = read_env_file(BOX_ENV_FILE).get("RUNNER_FLEET_EGRESS", "")
+    if not fleet:
+        return ""
+    get = imds or _imds
+    try:
+        token = get("/latest/api/token", put=True, headers={"X-aws-ec2-metadata-token-ttl-seconds": "300"})
+        instance = get("/latest/meta-data/instance-id", token=token).strip()
+        region = get("/latest/meta-data/placement/region", token=token).strip()
+    except Exception as exc:  # noqa: BLE001 — no IMDS: nothing to claim with
+        _log(f"egress: could not read IMDS: {exc}")
+        return ""
+    aws = ["aws", "--region", region, "ec2"]
+    res = run(aws + ["describe-addresses", "--filters", f"Name=tag:{EGRESS_TAG},Values={fleet}", "--output", "json"],
+              capture_output=True, text=True)
+    addresses = None
+    if res.returncode == 0:
+        try:
+            addresses = json.loads(res.stdout or "{}").get("Addresses") or []
+        except ValueError:
+            addresses = None
+    if addresses is None:
+        _log(f"egress: could not list {fleet}'s addresses: {(res.stderr or '').strip()[:300]}")
+        return ""
+    mine = [a for a in addresses if a.get("InstanceId") == instance]
+    if mine:
+        return mine[0].get("PublicIp", "")
+    free = [a for a in addresses if not a.get("AssociationId")]
+    random.shuffle(free)  # members booting together try different ones first
+    for a in free:
+        res = run(aws + ["associate-address", "--allocation-id", a["AllocationId"], "--instance-id", instance,
+                         "--no-allow-reassociation"], capture_output=True, text=True)
+        if res.returncode == 0:
+            _log(f"egress: {instance} leaves from {a.get('PublicIp')} ({fleet}'s address)")
+            return a.get("PublicIp", "")
+    _log(f"egress: none of {fleet}'s {len(addresses)} addresses is free; this member's agents cannot use "
+         "labs AWS until one is (re-run fleet.sh up, which keeps MaxMembers + WarmPoolSize of them)")
+    return ""
 
 
 #: Written once the group has been told this boot (`/run` is emptied at every boot).
