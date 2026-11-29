@@ -18,6 +18,7 @@ The rules these hold:
 from __future__ import annotations
 
 import datetime as dt
+import json
 
 import pytest
 from django.core.cache import cache
@@ -606,6 +607,26 @@ def test_the_fleets_routing_outlives_every_member(world, sts, aws):
     res = _join(sts, I3)
     new = Runner.objects.get(pk=res.json()["runner_id"])
     assert _routes(new) == ([("echo", "", True)], [])
+
+
+def test_a_copy_saved_while_routing_carried_a_mode_still_routes_a_new_member(world, sts, aws):
+    # A fleet copy written before turn mode left routing rows (now `TurnModeRule`)
+    # holds `turn_mode` in each agent row; a member joining from it is routed all
+    # the same, and the copy stops carrying the old field.
+    fleets.tick()
+    del aws.instances[I1]
+    fleets.tick()
+    fleet = RunnerFleet.objects.get(name="dimagi")
+    fleet.routing = {k: ({**v, "turn_mode": "auto"} if json.loads(k)[0] == "a" else v)
+                     for k, v in fleet.routing.items()}
+    fleet.save(update_fields=["routing"])
+    aws.add(I3)
+    res = _join(sts, I3)
+    new = Runner.objects.get(pk=res.json()["runner_id"])
+    assert _routes(new) == ([("echo", "", True)], [])
+    fleets.tick()
+    fleet.refresh_from_db()
+    assert not any("turn_mode" in v for v in fleet.routing.values())
 
 
 # ---- a member built as a machine of several runners --------------------------------------
