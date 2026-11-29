@@ -530,7 +530,7 @@ def _pkce_pair() -> tuple[str, str]:
 def begin(session, *, app: ConnectionApp, owner: Owner, redirect_uri: str, return_to: str = "",
           lend_minutes: int | None = None, owner_turns_only: bool = False, for_agent: str = "",
           temporary: bool = False, for_screens: bool = False, surface_workspace: str = "",
-          grant_minutes: int | None = None) -> str:
+          grant_minutes: int | None = None, for_app: str = "") -> str:
     """Park a PKCE verifier, a CSRF `state` and `app` in the session; return the
     authorize URL (with `app`'s client). `lend_minutes` and `owner_turns_only` are the
     limits the connection will carry (`complete`); `for_agent` is the slug the share
@@ -539,7 +539,8 @@ def begin(session, *, app: ConnectionApp, owner: Owner, redirect_uri: str, retur
     with `for_screens`, for the person's own calls from screens. `surface_workspace` is where those
     screens are when it is not the app's own workspace (a sub-workspace using its parent's app,
     `app_serving`): the callback checks the person may still use THAT workspace. `grant_minutes` is how
-    long a temporary grant lasts, as the person chose it (`temporary.grant_length`).
+    long a temporary grant lasts, as the person chose it (`temporary.grant_length`). `for_app` is what a
+    grant for screens is for (`TemporaryAccess.for_app`): one workspace app, or "" for screens in no app.
 
     The verifier never leaves the server; only its S256 challenge goes to the
     provider, so an intercepted `code` cannot be exchanged by anyone else.
@@ -557,6 +558,7 @@ def begin(session, *, app: ConnectionApp, owner: Owner, redirect_uri: str, retur
                       "owner_kind": kind, "owner_id": owner_id, "verifier": verifier, "return_to": return_to,
                       "lend_minutes": lend_minutes, "owner_turns_only": owner_turns_only, "for_agent": for_agent,
                       "temporary": temporary, "for_screens": bool(temporary and for_screens),
+                      "for_app": for_app if temporary and for_screens else "",
                       "surface_workspace": surface_workspace or app.workspace_id,
                       "grant_minutes": grant_minutes if temporary else None}
     session[SESSION_KEY] = pending  # reassigned so a Django session marks itself modified
@@ -1140,10 +1142,15 @@ def stop_surface_share(share: ConnectionSurfaceShare, *, by) -> None:
 
 def surface_removed(kind: str, ref: str) -> None:
     """A project or app is gone for good (`declarations.on_share_target_removed`): what was approved
-    for it must not pass to the next thing of that name."""
+    for it, and the grants people made for an app's pages (`temporary.app_removed`), must not pass to the
+    next thing of that name."""
     for share in (ConnectionSurfaceShare.objects.filter(kind=kind, ref=ref)
                   .select_related("connection__agent__workspace")):
         stop_surface_share(share, by=None)
+    if kind == "app":
+        from . import temporary  # noqa: PLC0415 — temporary imports this module
+
+        temporary.app_removed(ref)
 
 
 def surface_share_state(share: ConnectionSurfaceShare) -> dict:

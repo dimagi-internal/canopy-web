@@ -5,7 +5,9 @@ Pinned: the start of a grant lands on the page that asks how long, and only its 
 length is checked (`temporary.LONGEST_GRANT`); the grant keeps the refresh token encrypted, only until
 its end; a screen's call runs on it first, renewing an access token that ran out (or was refused), and
 otherwise on the stored connection canopy-web may use; with neither the refusal carries the grant's
-start; the sweep and ending it revoke the refresh token at Salesforce. Salesforce is stubbed at the
+start; the sweep and ending it revoke the refresh token at Salesforce. A grant is for what asked for it:
+an app's pages use only the grant made for that app (`for_app`), a screen in no app only the one made
+for such screens; an app that is removed takes its grants with it. Salesforce is stubbed at the
 `requests` boundary, as the other suites do: `FakeSF` for its token and revoke endpoints, `Salesforce`
 for its API.
 """
@@ -27,6 +29,7 @@ from apps.connections import call_service, keeper, server_key, server_tokens, te
 from apps.connections.models import Connection, TemporaryAccess
 from apps.dynamic_views import services as view_services
 from apps.events.models import Event
+from apps.workspace_apps.models import AppInstallation, AppTemplate
 from tests.fixtures.connection_calls import Answer, Salesforce, TokensWorld
 from tests.fixtures.connections import (
     REVOKE_URL,
@@ -88,9 +91,10 @@ def _granted(world, fake, minutes="1440"):
 
 
 def _grant(world, *, ends_in=timedelta(days=1), access_in=timedelta(minutes=30), token="00D!grant_access",
-           refresh="5Aep_grant_refresh"):
+           refresh="5Aep_grant_refresh", for_app=""):
     return TemporaryAccess.objects.create(
-        app=world.app, user=world.person, agent=None, provider="salesforce", account_id="00Dorg/005user",
+        app=world.app, user=world.person, agent=None, for_app=for_app, provider="salesforce",
+        account_id="00Dorg/005user",
         account_label="jj@example.org", scopes="api refresh_token", token=encrypt_secret(token),
         refresh_token=encrypt_secret(refresh), instance_url=INSTANCE,
         access_expires_at=timezone.now() + access_in, expires_at=timezone.now() + ends_in)
@@ -170,6 +174,7 @@ def test_my_connections_lists_it_with_its_end(w):
     row = _grant(w)
     out = w.client.get("/api/connections/").json()["temporary"]
     assert out == [{"id": str(row.pk), "provider": "salesforce", "workspace": "w", "agent": None,
+                    "for_app": "", "for_app_title": None,
                     "account_label": "jj@example.org", "expires_at": out[0]["expires_at"], "renews": True}]
     assert "5Aep" not in json.dumps(out) and "00D!" not in json.dumps(out)
 
@@ -324,3 +329,132 @@ def test_a_shared_agent_call_never_uses_the_viewers_grant(w):
         assert call_service._on_temporary(w.person, "salesforce", mock.Mock(workspace="w"), "shared") is False
     looked.assert_not_called()
 
+
+
+# ---- a grant is for what asked for it --------------------------------------------------------------
+
+SALES = "w/sales"
+
+
+def _install(world, key="sales", name="Sales", *, enabled=True):
+    template = AppTemplate.objects.create(key=key, name=name)
+    return AppInstallation.objects.create(workspace=world.ws, key=key, name=name, template=template, enabled=enabled,
+                                          manifest={"pages": [], "collections": {}, "connections": [DECL]})
+
+
+def _app_call(world, key="sales"):
+    body = {"method": "GET", "path": "query", "query": {"q": "SELECT Id FROM Lead"},
+            "surface": {"kind": "app", "workspace": "w", "key": key}}
+    return world.client.post(CALL, json.dumps(body), content_type="application/json")
+
+
+def test_an_apps_refusal_asks_for_a_grant_for_that_app(w):
+    _install(w)
+    with Salesforce() as sf:
+        r = _app_call(w)
+    assert r.status_code == 409 and r.json()["error"] == "not_connected"
+    assert r.json()["connect_url"].endswith(
+        "/auth/connections/salesforce/w/start/?temporary=1&for_screens=1&for_app=w%2Fsales")
+    assert sf.calls == []
+
+
+def test_the_link_lands_on_the_page_that_asks_for_that_app(w):
+    _install(w)
+    resp = w.client.get(START, {"temporary": "1", "for_screens": "1", "for_app": SALES, "return_to": "/w/w/apps/sales"})
+    assert resp.status_code == 302
+    where = urlparse(resp["Location"])
+    assert where.path == "/w/w/connections/salesforce/allow"
+    assert parse_qs(where.query) == {"for_app": [SALES], "return_to": ["/w/w/apps/sales"]}
+
+
+def test_the_grant_is_kept_for_the_app_that_asked(w):
+    _install(w)
+    with FakeSF():
+        state = parse_qs(urlparse(_allow(w.client, for_app=SALES)["Location"]).query)["state"][0]
+        assert w.client.get(CALLBACK, {"code": "c", "state": state}).status_code == 302
+    row = TemporaryAccess.objects.get(user=w.person)
+    assert row.for_app == SALES and row.agent is None
+    out = w.client.get("/api/connections/").json()["temporary"]
+    assert out[0]["for_app"] == SALES and out[0]["for_app_title"] == "Sales"
+
+
+@pytest.mark.parametrize("for_app", ["w/nope", "other/sales", "w/", "sales"])
+def test_a_grant_for_an_app_the_person_cannot_open_is_refused_before_salesforce(w, for_app):
+    _install(w)
+    resp = _allow(w.client, for_app=for_app)
+    assert "reason=bad_app" in resp["Location"]
+    assert TemporaryAccess.objects.count() == 0
+
+
+def test_a_switched_off_app_cannot_be_granted(w):
+    _install(w, enabled=False)
+    assert "reason=bad_app" in _allow(w.client, for_app=SALES)["Location"]
+
+
+def test_an_app_switched_off_between_start_and_callback_gets_no_grant(w):
+    inst = _install(w)
+    with FakeSF():
+        state = parse_qs(urlparse(_allow(w.client, for_app=SALES)["Location"]).query)["state"][0]
+        AppInstallation.objects.filter(pk=inst.pk).update(enabled=False)
+        resp = w.client.get(CALLBACK, {"code": "c", "state": state})
+    assert "reason=forbidden" in resp["Location"]
+    assert TemporaryAccess.objects.count() == 0
+
+
+def test_an_apps_pages_run_on_that_apps_grant(w):
+    _install(w)
+    _grant(w, for_app=SALES)
+    with FakeSF(), Salesforce() as sf:
+        assert _app_call(w).status_code == 200
+    assert _bearer(sf.calls[0]) == "00D!grant_access"
+
+
+def test_an_apps_grant_is_not_another_apps_nor_a_views(w):
+    _install(w)
+    _install(w, "crm", "CRM")
+    _grant(w, for_app=SALES)
+    with Salesforce() as sf:
+        assert _app_call(w, "crm").json()["error"] == "not_connected"
+        assert _call(w).json()["error"] == "not_connected"
+    assert sf.calls == []
+
+
+def test_a_grant_for_screens_in_no_app_is_not_an_apps(w):
+    _install(w)
+    _grant(w)
+    with Salesforce() as sf:
+        r = _app_call(w)
+    assert r.json()["error"] == "not_connected" and sf.calls == []
+    with FakeSF(), Salesforce() as sf:
+        assert _call(w).status_code == 200
+
+
+def test_one_grant_per_app_and_one_for_screens_in_no_app(w):
+    _install(w)
+    _install(w, "crm", "CRM")
+    for for_app in (SALES, "w/crm", ""):
+        _grant(w, for_app=for_app)
+    assert TemporaryAccess.objects.filter(user=w.person).count() == 3
+
+
+def test_removing_an_app_ends_its_grants_at_salesforce(w):
+    inst = _install(w)
+    _grant(w, for_app=SALES)
+    _grant(w)
+    with FakeSF() as fake:
+        inst.delete()
+    assert list(TemporaryAccess.objects.values_list("for_app", flat=True)) == [""]
+    revokes = [c for c in fake.calls if c[1] == REVOKE_URL]
+    assert [c[2]["token"] for c in revokes] == ["5Aep_grant_refresh"]
+
+
+def test_removing_an_app_drops_its_google_hour_without_revoking_at_google(w):
+    """Revoking at Google would end every token of that account on the client: the person's other grants."""
+    inst = _install(w)
+    TemporaryAccess.objects.create(app=w.app, user=w.person, agent=None, for_app=SALES, provider="google",
+                                   account_id="g", token=encrypt_secret("ya29.hour"),
+                                   expires_at=timezone.now() + timedelta(minutes=30))
+    with mock.patch.object(temporary, "_revoke_row") as revoke:
+        inst.delete()
+    revoke.assert_not_called()
+    assert not TemporaryAccess.objects.exists()

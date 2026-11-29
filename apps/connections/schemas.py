@@ -173,8 +173,10 @@ class TemporaryAccessOut(StrictModel):
     id: uuid.UUID
     provider: str
     workspace: str
-    agent: str | None = Field(description="The slug of the agent it is lent to; null: for my own calls from screens "
-                                          "and apps in that workspace.")
+    agent: str | None = Field(description="The slug of the agent it is lent to; null: for my own calls from screens.")
+    for_app: str = Field("", description="With no agent, what it is for: the workspace app (`<workspace>/<key>`) "
+                                         "whose pages alone use it, or \"\" for my screens there that are in no app.")
+    for_app_title: str | None = Field(None, description="That app's name, while it is installed.")
     account_label: str
     expires_at: datetime = Field(description="When it ends, and canopy-web lets go of it (revoked at the provider).")
     renews: bool = Field(False, description="canopy-web holds a refresh token until `expires_at`, so it keeps working "
@@ -187,7 +189,7 @@ class ConnectionsOut(StrictModel):
     connections: list[ConnectionOut]
     temporary: list[TemporaryAccessOut] = Field(
         default_factory=list, description="Access that ends by itself, while it lasts: lent to an agent for turns I "
-                                          "start, or allowed for my own screens and apps in a workspace.")
+                                          "start, or allowed for one app's pages or my screens in no app.")
 
 
 class TemporaryEndedOut(StrictModel):

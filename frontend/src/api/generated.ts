@@ -22778,7 +22778,7 @@ export interface components {
             readonly connections: readonly components["schemas"]["ConnectionOut"][];
             /**
              * Temporary
-             * @description Access that ends by itself, while it lasts: lent to an agent for turns I start, or allowed for my own screens and apps in a workspace.
+             * @description Access that ends by itself, while it lasts: lent to an agent for turns I start, or allowed for one app's pages or my screens in no app.
              */
             readonly temporary?: readonly components["schemas"]["TemporaryAccessOut"][];
         };
@@ -22856,9 +22856,20 @@ export interface components {
             readonly workspace: string;
             /**
              * Agent
-             * @description The slug of the agent it is lent to; null: for my own calls from screens and apps in that workspace.
+             * @description The slug of the agent it is lent to; null: for my own calls from screens.
              */
             readonly agent: string | null;
+            /**
+             * For App
+             * @description With no agent, what it is for: the workspace app (`<workspace>/<key>`) whose pages alone use it, or "" for my screens there that are in no app.
+             * @default
+             */
+            readonly for_app: string;
+            /**
+             * For App Title
+             * @description That app's name, while it is installed.
+             */
+            readonly for_app_title?: string | null;
             /** Account Label */
             readonly account_label: string;
             /**

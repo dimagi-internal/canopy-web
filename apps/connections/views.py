@@ -43,7 +43,10 @@ starts. No vault key is needed, there is no share screen, and it lands back on `
 `?connection=<provider>&status=ok`. Reasons of its own: `temporary_unsupported`, for a provider
 that cannot be asked for no refresh token, and `bad_agent`, for a slug not in this workspace.
 `temporary=1&for_screens=1` (and no `for_agent`) keeps it instead for the person's own calls
-from screens in this workspace (`temporary.for_screens`): how a Drive page gets its access.
+from screens (`temporary.for_screens`): how a Drive page gets its access. With
+`for_app=<workspace>/<key>` it is for that workspace app's pages alone (the app asks for itself;
+`bad_app` unless the person may open that app, an enabled app in this workspace); without, for the
+person's screens in this workspace that are in no app.
 For a provider whose grants renew (`temporary.renews`: Salesforce), a GET of that start lands on the
 page where the person chooses how long (`/w/<workspace>/connections/<provider>/allow`), whose form
 POSTs it back with `minutes` (`temporary.grant_length`; anything else lands `bad_duration`). Such a
@@ -57,7 +60,7 @@ the share screen, `/w/<workspace>/connections/<id>/share?return_to=<return_to>` 
 `&agent=<for_agent>` when named), where the owner's browser opens the sealed token and
 shares it. Any other outcome lands back on a
 same-site `return_to` with `?connection=<provider>&status=error&reason=<code>`;
-reasons: `not_configured`, `no_vault_key`, `bad_lend`, `bad_state`, `forbidden` (the caller
+reasons: `not_configured`, `no_vault_key`, `bad_lend`, `bad_state`, `bad_app`, `forbidden` (the caller
 no longer administers the agent, the agent left the workspace, or the person
 left it), `access_denied`,
 `insufficient_scope`, `wrong_account` (the provider signed in an account this
@@ -82,10 +85,11 @@ from django.http import (
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods
+from ninja.errors import HttpError
 
 from apps.agents.models import Agent
 
-from . import providers, services, temporary
+from . import declarations, providers, services, temporary
 
 DEFAULT_RETURN = "/settings"
 #: A lend for a while, in minutes: long enough to be used, and no longer than the week an
@@ -177,6 +181,10 @@ def connections_start(request: HttpRequest, provider: str, workspace: str) -> Ht
     # A person's own screens may sign in with a parent's app the parent shares (`app_serving`); every
     # other connect uses this workspace's own app.
     screens = short_lived and params.get("for_screens") == "1" and not for_agent
+    # What a grant for screens is for: one app (it asks for itself), or the screens in no app.
+    for_app = params.get("for_app", "") if screens else ""
+    if for_app and not _may_open_app(request, workspace, for_app):
+        return _land(request, return_to, provider, "error", "bad_app")
     try:
         app = (services.app_serving if screens else services.app_for)(workspace, provider)
     except services.NotConfigured:
@@ -193,7 +201,7 @@ def connections_start(request: HttpRequest, provider: str, workspace: str) -> Ht
             # A grant that can last days is chosen on canopy's own page (`ALLOW_PAGE`), and only that
             # page's form (a POST, CSRF-checked) starts one: a link alone never allows a long grant.
             if request.method != "POST":
-                return _allow_page(request, workspace, provider, return_to)
+                return _allow_page(request, workspace, provider, return_to, for_app)
             if temporary.grant_length(provider, params.get("minutes")) is None:
                 return _land(request, return_to, provider, "error", "bad_duration")
             grant_minutes = int(params["minutes"]) if params.get("minutes") else None
@@ -201,7 +209,7 @@ def connections_start(request: HttpRequest, provider: str, workspace: str) -> Ht
         return HttpResponseRedirect(services.begin(
             request.session, app=app, owner=owner, redirect_uri=_redirect_uri(request, provider, app.workspace_id),
             return_to=return_to, for_agent=for_agent, temporary=True, for_screens=screens,
-            surface_workspace=workspace, grant_minutes=grant_minutes))
+            surface_workspace=workspace, grant_minutes=grant_minutes, for_app=for_app))
     try:
         services.owner_keyset(owner[0], owner_obj, request.user)
     except services.ConnectionError as e:  # no vault key: nothing to seal to, so nothing is begun
@@ -237,6 +245,9 @@ def connections_callback(request: HttpRequest, provider: str, workspace: str) ->
         # Where the screens are (a sub-workspace using this app), else the app's own workspace.
         allowed = (parked.get("owner_id") == request.user.pk
                    and services.person_may_use(request.user, parked.get("surface_workspace") or workspace))
+        # A grant for one app: the person may still open that app (it may have been switched off meanwhile).
+        if allowed and parked.get("for_app"):
+            allowed = _may_open_app(request, parked.get("surface_workspace") or workspace, parked["for_app"])
     if not allowed:
         services.spend(request.session, state)  # nothing exchanged, nothing stored
         return _land(request, return_to, provider, "error", "forbidden")
@@ -265,10 +276,25 @@ def connections_callback(request: HttpRequest, provider: str, workspace: str) ->
     return _connected(request, workspace, conn, return_to, for_agent=parked.get("for_agent") or "")
 
 
-def _allow_page(request: HttpRequest, workspace: str, provider: str, return_to: str) -> HttpResponse:
-    """Redirect (under SCRIPT_NAME) to the page where the person chooses how long to allow `provider`
-    for their screens in `workspace`, carrying `return_to`. That page posts back here with `minutes`."""
-    query = urlencode({"return_to": _safe_return_to(return_to)})
+def _may_open_app(request: HttpRequest, workspace: str, for_app: str) -> bool:
+    """Whether `for_app` (`"<workspace>/<key>"`) is an app of THIS workspace whose pages the person may open:
+    the same check every call from that app's pages makes (`declarations.resolve_surface`)."""
+    ws, _, key = for_app.partition("/")
+    if ws != workspace or not key:
+        return False
+    try:
+        declarations.resolve_surface(request, {"kind": "app", "workspace": ws, "key": key})
+    except (HttpError, LookupError):
+        return False
+    return True
+
+
+def _allow_page(request: HttpRequest, workspace: str, provider: str, return_to: str,
+                for_app: str = "") -> HttpResponse:
+    """Redirect (under SCRIPT_NAME) to the page where the person chooses how long to allow `provider`,
+    for the app that asked (`for_app`) or their screens in no app in `workspace`, carrying `return_to`.
+    That page posts back here with `minutes` (and `for_app`)."""
+    query = urlencode({"return_to": _safe_return_to(return_to), **({"for_app": for_app} if for_app else {})})
     url = (f"{request.META.get('SCRIPT_NAME', '')}/w/{quote(workspace, safe='')}/connections/"
            f"{quote(provider, safe='')}/allow?{query}")
     if not url_has_allowed_host_and_scheme(url, allowed_hosts=set(), require_https=True):

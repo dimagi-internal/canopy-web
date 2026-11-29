@@ -10,12 +10,19 @@ Two shapes, by provider:
 - Google asks for no refresh token (`Provider.temporary_params`), so nothing can renew it and it dies
   with its access token: an hour at most (`MAX_LIFETIME`). Lent to one agent (`for_agent=<slug>`, handed
   only to the runner holding a turn that person started), or, `for_screens=1`, for the person's own calls
-  from screens in that workspace: the one way a screen calls Google.
+  from screens: the one way a screen calls Google.
 - A provider with `temporary_renews` (Salesforce) is allowed for the person's own screens only, for as
   long as they choose, up to `LONGEST_GRANT` (`grant_length`). Its access token lives only the
   Connected App's session timeout, so the grant holds the refresh token too, encrypted the same way,
   renews the access token when it runs out (`access`, `renewed`), and revokes the refresh token at its
   end. It is never handed to a turn: a refresh token never leaves canopy-web.
+
+A grant for screens is for what asked for it (`TemporaryAccess.for_app`): a workspace app asks for itself
+(`for_app=<workspace>/<key>`, its pages' surface `full_ref`), and only that app's pages use the grant; a
+screen in no app (a dynamic view) asks for the workspace (`for_app` ""), and only such screens use that
+one (`for_screens`, `surface_for_app`). The start checks the person may open that app, and the callback
+checks again (`views.connections_start`, `connections_callback`); an app that is removed takes its grants
+with it (`app_removed`).
 
 Everything `apps.connections.services` says about sealing does not apply here, on purpose:
 canopy-web can read this token, until the end the person chose. See `TemporaryAccess` for what that
@@ -85,6 +92,12 @@ def grant_length(provider: str, minutes) -> timedelta | None:
     return chosen if SHORTEST_GRANT <= chosen <= longest(provider) else None
 
 
+def surface_for_app(surface) -> str:
+    """What a grant for `surface`'s screens is for (`TemporaryAccess.for_app`): its app's `full_ref`
+    (`"<workspace>/<key>"`) for an app page, "" for a screen in no app."""
+    return surface.full_ref if surface.kind == "app" else ""
+
+
 def agent_for(workspace, slug: str) -> Agent | None:
     """The agent a temporary connect may name: one in the workspace whose app it signs in with."""
     return Agent.objects.filter(slug=slug, workspace_id=services._slug(workspace)).first() if slug else None
@@ -94,10 +107,12 @@ def complete(session, *, provider: str, workspace, code: str, state: str, redire
     """Exchange `code`, check the account, and keep the access for the parked agent or screens. The same
     checks as `services.complete`, and a refused grant is discarded the same way. A provider that does not
     renew and answers with a refresh token anyway is refused, so nothing renewable is held for it. A new
-    sign-in replaces this person's last one for that agent and provider, or for their screens."""
+    sign-in replaces this person's last one for that agent and provider, or for the same screens (the same
+    workspace app, or the screens in no app: `parked["for_app"]`)."""
     parked, app = services.take_parked(session, provider=provider, workspace=workspace, state=state)
     p = services._configured(app)
     screens = bool(parked.get("for_screens"))
+    for_app = (parked.get("for_app") or "") if screens else ""
     keeps_refresh = screens and renews(provider)
     agent = None if screens else agent_for(workspace, parked.get("for_agent") or "")
     if agent is None and not screens:
@@ -134,9 +149,9 @@ def complete(session, *, provider: str, workspace, code: str, state: str, redire
     # With a refresh token the grant lasts the length chosen; without one, no longer than its token.
     ends = now + length if token.refresh_token else min(token.expires_at, now + length)
     with transaction.atomic():
-        # A person's screens: one per workspace app. An agent's: one per agent and provider.
-        key = {"user": by, "agent": None, "app": app} if screens else {"user": by, "agent": agent,
-                                                                       "provider": provider}
+        # A person's screens: one per OAuth app and what it is for. An agent's: one per agent and provider.
+        key = ({"user": by, "agent": None, "app": app, "for_app": for_app} if screens
+               else {"user": by, "agent": agent, "provider": provider})
         before = TemporaryAccess.objects.select_for_update().filter(**key).first()
         old = None
         if before is not None and before.refresh_token:
@@ -157,7 +172,8 @@ def complete(session, *, provider: str, workspace, code: str, state: str, redire
     if old:
         _revoke(p, subject, old[0], hint=old[1])
     services.record(_subject(row), "temporary_connected", by=by, agent=agent.slug if agent else None,
-                    screens=screens, expires_at=row.expires_at.isoformat(), renews=bool(token.refresh_token))
+                    screens=screens, for_app=for_app or None, expires_at=row.expires_at.isoformat(),
+                    renews=bool(token.refresh_token))
     return row
 
 
@@ -244,21 +260,41 @@ def sweep(now=None) -> int:
     return done + deleted
 
 
-def for_screens(user, provider: str, workspace: str) -> TemporaryAccess | None:
-    """The person's own access for screens in `workspace`, while it lasts and while they may still use
-    that workspace: what a screen's call runs on first (`call_service._on_temporary`). It is the grant
-    made with the app serving `workspace` (`services.app_serving`: its own, or a parent's it shares), so
-    one grant serves every workspace that app serves."""
+def for_screens(user, provider: str, workspace: str, for_app: str = "") -> TemporaryAccess | None:
+    """The person's own access for one kind of screen in `workspace`, while it lasts and while they may
+    still use that workspace: what a screen's call runs on first (`call_service._on_temporary`). `for_app`
+    is what the calling screen is (`surface_for_app`): an app's pages find only the grant made for that
+    app, and a screen in no app only the one made for such screens. It is the grant made with the OAuth
+    app serving `workspace` (`services.app_serving`: its own, or a parent's it shares)."""
     try:
         app = services.app_serving(workspace, provider)
     except services.NotConfigured:
         return None
     row = (TemporaryAccess.objects.select_related("app")
-           .filter(user=user, agent__isnull=True, provider=provider, app=app, expires_at__gt=timezone.now())
+           .filter(user=user, agent__isnull=True, provider=provider, app=app, for_app=for_app,
+                   expires_at__gt=timezone.now())
            .first())
     if row is None or not services.person_may_use(user, workspace):
         return None
     return row
+
+
+def app_removed(ref: str) -> int:
+    """A workspace app is gone for good (`declarations.on_share_target_removed`, `ref` its
+    `"<workspace>/<key>"`): end every grant made for it, so a later app of the same key never inherits one.
+    A grant holding a refresh token (Salesforce) is revoked at the provider (`end`). One that is a lone
+    access token (Google, an hour at most) is only deleted and runs out by itself: revoking it at Google
+    would end every token of that account on the OAuth client, the person's grants for other apps too.
+    Counted."""
+    rows = list(TemporaryAccess.objects.filter(agent__isnull=True, for_app=ref).select_related("app"))
+    for row in rows:
+        if row.refresh_token:
+            end(row, by=None)
+        else:
+            subject = _subject(row)
+            row.delete()
+            services.record(subject, "temporary_ended", by=None, revoked=False, app_removed=True)
+    return len(rows)
 
 
 def token_of(row: TemporaryAccess) -> str:

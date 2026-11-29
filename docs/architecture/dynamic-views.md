@@ -116,7 +116,7 @@ A view may call Salesforce through canopy-web only as it declared: `connections`
 a click and an operation lease, bounded by the screen's declaration; `as: "shared"` needs the
 agent's admin to have approved the project's declared lines. A rejection carries `e.connect_url`
 when connecting would fix it, which the frame can only reach through `canopy.navigate`. A screen
-access start (`temporary=1&for_screens=1`, this workspace) is canopy's own: on a click the page goes
+access start (`temporary=1&for_screens=1`, this workspace; a view's has no `for_app`, so the grant is for the viewer's screens in no app, never an app's: [`vault-connections.md`](vault-connections.md) § What a grant for screens is for) is canopy's own: on a click the page goes
 there in the same tab with `return_to` set to itself, so it comes back here (`bridge.ts::resolveNavigation`). Readers see
 the declaration beside the declared tasks (`DeclaredConnections.tsx`). The trade and its limits:
 [`vault-connections.md`](vault-connections.md) § Calls from screens.
