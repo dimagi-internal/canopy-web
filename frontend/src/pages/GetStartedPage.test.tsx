@@ -48,9 +48,27 @@ afterEach(() => {
 })
 
 describe('GetStartedPage', () => {
-  it('shows the three steps in order', () => {
+  it('leads with asking an agent in canopy, then Use from Claude Code', () => {
     renderPage()
-    const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Ask an agent in canopy',
+      'Use from Claude Code',
+    ])
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Get started with canopy agents')
+  })
+
+  it('signed in with a workspace, the web steps link to its Agents', () => {
+    authState.value = { status: 'authenticated', user: { email: 'a@dimagi.com' } }
+    active.value = 'dimagi'
+    listAgents.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 200 })
+    renderPage()
+    expect(screen.getByRole('link', { name: 'Agents' }).getAttribute('href')).toBe('/w/dimagi/agents')
+  })
+
+  it('shows the three Claude Code steps in order', () => {
+    renderPage()
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+      .filter((t) => t?.startsWith('Step '))
     expect(headings).toEqual([
       'Step 1: Install canopy',
       'Step 2: Install an agent',
