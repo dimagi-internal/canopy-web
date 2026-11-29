@@ -10,6 +10,12 @@ by `tests/test_act_as_you_on_canopy.py`:
   started by a verified, active human who is not an agent (or by a chain on their
   behalf). Nothing the agent sends names the person, so it can never ask to act as anyone
   else. A contact is never anyone's asker here, and has no passkey anyway.
+* **Or by a chat with no agent in it** (a repo or project chat), with its own caller token
+  (`_chat_ask`): the conversation's current turn is executing, unconfined, has no agent, is
+  a message the person typed in the canopy-web chat, and the person is present in it now
+  (`attended_by`). The grant then names no agent (`ActAsGrant.agent` is None) and is
+  attributed "chat as <person>" (`actor`); the same caller token, or a later one of the
+  same conversation for the same person, collects and stops it (`agent_may`).
 * **Approved only with a fresh passkey touch.** Asking files a personal approval of kind
   `agent.act_as` (`apps/approvals/kinds/agent_act_as.py`), addressed to the person alone and
   delivered like every approval; `approve` runs only from its handler, after a WebAuthn
@@ -268,6 +274,8 @@ def agent_may(user, credential: dict | None, grant: ActAsGrant) -> bool:
     — a later chat message is a new turn with a new login, and it is the one that sees the
     approval (exactly once: `collect_token`)."""
     cred = credential or {}
+    if grant.agent_id is None:
+        return _chat_may(user, cred, grant)
     if kinds.kind_of(cred) is not kinds.KINDS[kinds.PAT] or cred.get("id") is None:
         return False
     if user.pk != grant.agent.user_id:
@@ -279,6 +287,21 @@ def agent_may(user, credential: dict | None, grant: ActAsGrant) -> bool:
     ob = agent_turn(user, cred)
     return bool(ob is not None and ob.agent.pk == grant.agent_id and ob.user.pk == grant.person_id
                 and session_of(ob.turn, ob.login) == grant.login_session_id)
+
+
+def _chat_may(user, cred: dict, grant: ActAsGrant) -> bool:
+    """For a chat with no agent: the caller token that asked, or a caller token now serving a
+    later turn of the same conversation for the same person (each message is a new turn)."""
+    if kinds.kind_of(cred) is not kinds.KINDS[kinds.CALLER_TOKEN] or cred.get("id") is None:
+        return False
+    if user.pk != grant.person_id:
+        return False
+    if int(cred["id"]) == grant.login_token_id:
+        return True
+    if not grant.login_session_id or not cred.get("turn_id"):
+        return False
+    return Turn.objects.filter(pk=cred["turn_id"], chat_session_id=grant.login_session_id,
+                               agent__isnull=True, initiator_user_id=grant.person_id).exists()
 
 
 def status_of(grant: ActAsGrant, *, now=None) -> str:
@@ -379,6 +402,8 @@ def ask(user, credential: dict | None, *, reason: str, scope: str) -> ActAsGrant
         raise Refused(f"the reason is at most {REASON_MAX} characters", status=422)
     if scope not in ActAsGrant.REQUESTABLE:
         raise Refused(f"scope is one of {', '.join(ActAsGrant.REQUESTABLE)}", status=422)
+    if kinds.kind_of(credential or {}) is kinds.KINDS[kinds.CALLER_TOKEN]:
+        return _chat_ask(user, credential, reason=reason, scope=scope)
     try:
         ob = turn_asker.check(user, credential, session_login_live=True)
     except turn_asker.Refused as exc:
@@ -407,6 +432,76 @@ def ask(user, credential: dict | None, *, reason: str, scope: str) -> ActAsGrant
             reason=reason, requested_scope=scope, request_expires_at=now + REQUEST_TTL)
     _event(grant, "act_as.requested", requested_scope=scope)
     return grant
+
+
+def _chat_turn(user, credential: dict | None):
+    """The turn a chat with no agent asks from, with its own caller token: the conversation's
+    current turn, which must be executing, unconfined, agentless, a message `user` typed in
+    the canopy-web chat, verified, and attended by them now. Raises Refused saying why not."""
+    from apps.workspaces import role_cap  # noqa: PLC0415 — only a chat's ask pays
+
+    cred = credential or {}
+    turn = (Turn.objects.select_related("agent", "chat_session", "chat_session__agent", "initiator_user")
+            .filter(pk=cred.get("turn_id")).first()) if cred.get("turn_id") else None
+    if turn is None:
+        raise Refused("no one to act as: this caller token names no turn")
+    if turn.acting_agent is not None:
+        raise Refused("no one to act as: an agent's turn asks with the login canopy-web issued for it, "
+                      "not with its conversation's caller token")
+    if turn.status not in EXECUTING:
+        raise Refused("no one to act as: the turn this caller token serves has ended")
+    if role_cap.cap_of(user):
+        raise Refused("no one to act as: a request in a lower role (acts_as) cannot act as the person")
+    if not attended_by(turn, user, live=True):
+        raise Refused("no one to act as: a chat acts as its person only while they typed this turn in the "
+                      "canopy-web chat and are present in it, verified and unconfined")
+    return turn
+
+
+def _chat_ask(user, credential: dict | None, *, reason: str, scope: str) -> ActAsGrant:
+    """A chat with no agent asks, with its caller token, to act as the person attending it."""
+    from apps.passkeys.models import Passkey  # noqa: PLC0415 — passkeys sits beside harness; only an ask pays
+
+    turn = _chat_turn(user, credential)
+    if not Passkey.objects.filter(user=user).exists():
+        raise Refused(f"{user.email} has no passkey, so they cannot approve an act-as-you "
+                      "permission; they register one in canopy Settings → Passkeys")
+    now = timezone.now()
+    with transaction.atomic():
+        waiting = [g for g in ActAsGrant.objects.select_for_update(of=("self",))
+                   .select_related("turn", "person", "agent")
+                   .filter(status=ActAsGrant.PENDING, agent__isnull=True, person=user,
+                           login_session_id=turn.chat_session_id)
+                   if status_of(g, now=now) == ActAsGrant.PENDING]
+        if waiting:
+            raise Refused(f"a request is already waiting for {user.email} ({waiting[0].pk}); "
+                          "wait for it, or stop it first", status=409)
+        grant = ActAsGrant.objects.create(
+            person=user, agent=None, turn=turn, login_token_id=int(credential["id"]),
+            login_session_id=turn.chat_session_id, reason=reason, requested_scope=scope,
+            request_expires_at=now + REQUEST_TTL)
+    _event(grant, "act_as.requested", requested_scope=scope)
+    return grant
+
+
+def actor(grant: ActAsGrant) -> str:
+    """Who acts, for every record: the agent's slug, or "chat" for a chat with no agent."""
+    return grant.agent.slug if grant.agent_id else "chat"
+
+
+def actor_name(grant: ActAsGrant) -> str:
+    """Who acts, for the person to read."""
+    if grant.agent_id:
+        return grant.agent.name or grant.agent.slug
+    return "this canopy chat (no agent)"
+
+
+def workspace_of(grant: ActAsGrant):
+    """Where the grant's events and links live: the agent's workspace, else its conversation's."""
+    if grant.agent_id:
+        return grant.agent.workspace
+    session = grant.login_session or getattr(grant.turn, "chat_session", None)
+    return session.workspace if session is not None else None
 
 
 def approve(grant: ActAsGrant, person, scope: str) -> ActAsGrant:
@@ -519,11 +614,11 @@ def credential(grant: ActAsGrant) -> dict:
     <person>"."""
     return {"type": kinds.ACT_AS, "id": str(grant.pk), "label": attribution(grant),
             "turn_id": str(grant.turn_id), "act_as_grant": str(grant.pk),
-            "acting_agent": grant.agent.slug, "act_as_scope": grant.scope}
+            "acting_agent": grant.agent.slug if grant.agent_id else "", "act_as_scope": grant.scope}
 
 
 def attribution(grant: ActAsGrant) -> str:
-    return f"{grant.agent.slug} as {grant.person.email}"
+    return f"{actor(grant)} as {grant.person.email}"
 
 
 def touch(grant: ActAsGrant) -> None:
@@ -548,11 +643,11 @@ def _event(grant: ActAsGrant, kind: str, **extra) -> None:
             "kind": kind,
             "level": "info",
             "key": f"{grant.pk}:{kind}",
-            "summary": f"{grant.agent.slug} {verb} {grant.person.email} on canopy"
+            "summary": f"{actor(grant)} {verb} {grant.person.email} on canopy"
                        + (f" ({scope})" if scope else ""),
-            "payload": {"agent": grant.agent.slug, "person": grant.person.email,
+            "payload": {"agent": actor(grant), "person": grant.person.email,
                         "turn": str(grant.turn_id), "grant": str(grant.pk),
                         "scope": grant.scope, "requested_scope": grant.requested_scope, **extra},
-        }], workspace=grant.agent.workspace)
+        }], workspace=workspace_of(grant))
     except Exception:  # noqa: BLE001 — the record must not undo the transition
         logger.exception("act-as: could not record %s for %s", kind, grant.pk)

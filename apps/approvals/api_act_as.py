@@ -6,9 +6,9 @@ person alone; they approve it on its page (`/approvals/<id>`) with a passkey tou
 picking read-only or read + write, or decline it there — the one approval path every kind uses
 (`api.py`). These routes are the rest:
 
-* **the agent**, with the login canopy-web issued for its turn: asks (POST), reads the
-  status and collects the token once (GET `{id}`), stops it (POST `{id}/stop`). It reads
-  only requests that same login made.
+* **the agent**, with the login canopy-web issued for its turn — or a chat with no agent,
+  with its caller token: asks (POST), reads the status and collects the token once (GET
+  `{id}`), stops it (POST `{id}/stop`). It reads only requests its own conversation made.
 * **the person**: lists theirs (GET), reads one, stops one.
 """
 from __future__ import annotations
@@ -108,7 +108,8 @@ def _is_the_person(request: HttpRequest, grant: ActAsGrant) -> bool:
 
 def _session_url(grant: ActAsGrant) -> str:
     sid = grant.turn.chat_session_id
-    path = links.scoped_path_or_none(grant.agent.workspace, f"/sessions/{sid}") if sid else None
+    ws = act_as.workspace_of(grant)
+    path = links.scoped_path_or_none(ws, f"/sessions/{sid}") if sid and ws is not None else None
     return path or ""
 
 
@@ -122,8 +123,8 @@ def _out(grant: ActAsGrant) -> ActAsRequestOut:
     approval = _approval(grant) if status == ActAsGrant.PENDING else None
     return ActAsRequestOut(
         id=grant.pk, status=status, scope=grant.scope, requested_scope=grant.requested_scope,
-        expires_at=expires, agent=grant.agent.slug,
-        agent_name=grant.agent.name or grant.agent.slug, person=grant.person.email,
+        expires_at=expires, agent=act_as.actor(grant),
+        agent_name=act_as.actor_name(grant), person=grant.person.email,
         reason=grant.reason, turn_id=str(grant.turn_id), session_url=_session_url(grant),
         created_at=grant.created_at, approved_at=grant.approved_at,
         approval_url=cards.url(approval) if approval is not None and approval.is_pending else "")
@@ -134,10 +135,11 @@ def _out(grant: ActAsGrant) -> ActAsRequestOut:
 
 @router.post("/", response={201: ActAsCreatedOut},
              summary="Ask to act as the person who started this turn, on canopy-web")
-@gate("agent-login", kind="request")  # the turn's own login; the person decides
+@gate("agent-login", "caller-token", kind="request")  # the turn's own login, or an agentless chat's caller token; the person decides
 def create_act_as_request(request: HttpRequest, payload: ActAsRequestIn):
-    """Call with the login canopy-web issued for your turn. canopy-web works out who
-    started the turn (never from the request) and asks them — an approval addressed to them
+    """Call with the login canopy-web issued for your turn, or, in a chat with no agent,
+    with that chat's caller token while the person is present in it. canopy-web works out
+    who started the turn (never from the request) and asks them — an approval addressed to them
     alone, sent like every approval (a push, Slack, email) and on their supervisor feed and
     Settings — to let you act as them for 30 minutes, read-only or read + write, with their
     passkey. Give them `approve_url`. 403 says why when there is no one to ask (a confined turn, one
@@ -166,7 +168,7 @@ def create_act_as_request(request: HttpRequest, payload: ActAsRequestIn):
 # collects it, once, after the person's own passkey approved it.
 @router.get("/{uuid:request_id}", response=ActAsStatusOut,
             summary="An act-as-you request's status (and, once, its token)")
-@gate("agent-login", "self",
+@gate("agent-login", "caller-token", "self",
       step_up="the token goes only to the turn login that asked, once, after the person approved "
               "with a passkey; the person's own read never carries it")
 def get_act_as_request(request: HttpRequest, request_id: uuid.UUID) -> ActAsStatusOut:
@@ -189,7 +191,7 @@ def get_act_as_request(request: HttpRequest, request_id: uuid.UUID) -> ActAsStat
 
 @router.post("/{uuid:request_id}/stop", response=ActAsRequestOut,
              summary="End an act-as-you request or permission now")
-@gate("agent-login", "self", setting=True)
+@gate("agent-login", "caller-token", "self", setting=True)
 def stop_act_as_request(request: HttpRequest, request_id: uuid.UUID) -> ActAsRequestOut:
     """The agent (the turn login that asked) or the person ends it at once: a waiting
     request is withdrawn, a live token stops signing in from its next request."""

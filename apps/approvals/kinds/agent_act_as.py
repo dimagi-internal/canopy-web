@@ -58,10 +58,10 @@ class AgentActAs(Kind):
 
     def describe(self, p: Params) -> Described:
         grant = _grant(p.request)
-        agent = grant.agent
-        name = agent.name or agent.slug
+        name = act_as.actor_name(grant)
+        ws = act_as.workspace_of(grant)
         return Described(
-            workspace=agent.workspace_id,
+            workspace=ws.pk if ws is not None else None,
             title=f"Let {name} act as you on canopy",
             summary=f"{name} asks to use canopy as you ({_ASKED.get(grant.requested_scope, '')}) for 30 minutes.",
             plan=[f"{name} may use canopy as you, within your own access: {_ASKED.get(grant.requested_scope, '')}",
@@ -70,7 +70,7 @@ class AgentActAs(Kind):
                   "It can never touch your tokens, passkeys, vaults, memory settings or these permissions",
                   "Everything it does is recorded as " + act_as.attribution(grant),
                   "You can stop it at any time (Settings → Act as you)"],
-            scopes=[f"agent:{agent.slug}"])
+            scopes=[f"agent:{grant.agent.slug}"] if grant.agent_id else [f"session:{grant.login_session_id}"])
 
     def approvers(self, p: Params, d: Described) -> list:
         grant = _grant(p.request)
@@ -114,7 +114,7 @@ class AgentActAs(Kind):
             grant = act_as.approve(grant, user, choice)
         except act_as.Refused as exc:
             raise ExecError(str(exc)) from exc
-        return {"request": str(grant.pk), "agent": grant.agent.slug, "scope": grant.scope,
+        return {"request": str(grant.pk), "agent": act_as.actor(grant), "scope": grant.scope,
                 "expires_at": grant.expires_at.isoformat()}
 
     def closed(self, p: Params, request) -> None:
