@@ -21,6 +21,10 @@ vi.mock('@/api/chat', () => ({ createSession, listSessions, closeSession, transf
 const getAgentRoutePreview = vi.fn(() => Promise.resolve({ summary: '' }))
 vi.mock('@/api/agents', () => ({ getAgentPinnableRunners, getAgentRoutePreview, listAgents: vi.fn() }))
 vi.mock('@/api/harness', () => ({ listRunners, recentRunners: () => null }))
+// Runner names and transfer are operator controls (canopy-web#2991 §4). These
+// tests read them, so the viewer operates by default; the member case flips it.
+const operator = { current: true }
+vi.mock('@/workspace/useOperatorCheck', () => ({ useOperatorCheck: () => () => operator.current }))
 
 const { ChatSessionsPanel, forgetListed } = await import('./ChatSessionsPanel')
 
@@ -568,6 +572,22 @@ describe('ChatSessionsPanel — transfer a session', () => {
 
     const trigger = (await screen.findByTestId('transfer-session-s1')) as HTMLButtonElement
     expect(trigger.disabled).toBe(true)
+  })
+
+  it('shows a member neither the runner nor the transfer control', async () => {
+    operator.current = false
+    try {
+      listRunners.mockResolvedValue([])
+      listSessions.mockResolvedValue([chatSession('s1', { runner_name: 'cloud-ec2-9', origin: 'web' })])
+
+      renderPanel([agent()])
+
+      await screen.findByTestId('session-status-s1')
+      expect(screen.queryByTestId('transfer-session-s1')).toBeNull()
+      expect(screen.queryByText(/cloud-ec2-9/)).toBeNull()
+    } finally {
+      operator.current = true
+    }
   })
 })
 

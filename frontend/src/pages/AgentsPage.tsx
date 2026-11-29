@@ -4,7 +4,7 @@ import { listAgentRoster, type AgentRosterRow } from '@/api/agents'
 import { agentSummary } from '@/lib/agentSummary'
 import { relativeAge } from '@/lib/relativeAge'
 import { approvalModeHelp, approvalModeLabel } from '@/lib/vocabulary'
-import { roleAllows } from '@/lib/workspaceRoles'
+import { operates, roleAllows } from '@/lib/workspaceRoles'
 import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { scopedPath } from '../lib/scopedLinks'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -50,7 +50,14 @@ function CountLink({ n, to, label, warn }: { n: number; to: string; label: strin
 
 export function AgentsPage() {
   const { workspace = '' } = useParams<{ workspace: string }>()
-  const canCreate = roleAllows(useWorkspaceRole(workspace), 'agent.work')
+  const role = useWorkspaceRole(workspace)
+  const canCreate = roleAllows(role, 'agent.work')
+  // Runs this week, failures and approval mode are fleet health: the questions of
+  // someone who RUNS the agents. A member's question is who each agent is and
+  // what it is doing, and the Last turn cell still says when one failed
+  // (canopy-web#2991 §4). Hidden, not behind a toggle: a column you have to
+  // reveal is one nobody scans.
+  const ops = operates(role)
   const [agents, setAgents] = useState<AgentRosterRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -98,12 +105,12 @@ export function AgentsPage() {
                 <Th density="roomy">Agent</Th>
                 <Th density="roomy" title="What the agent is for (hover for its full description)">About</Th>
                 <Th density="roomy">Last run</Th>
-                <Th density="roomy" className="text-right" title="Runs in the last 7 days">Runs (7 days)</Th>
-                <Th density="roomy" className="text-right" title="Failed or lost in the last 7 days">Failed</Th>
+                {ops && <Th density="roomy" className="text-right" title="Runs in the last 7 days">Runs (7 days)</Th>}
+                {ops && <Th density="roomy" className="text-right" title="Failed or lost in the last 7 days">Failed</Th>}
                 <Th density="roomy" className="text-right" title="Open tasks on its board: its Tasks tab">Open</Th>
                 <Th density="roomy" className="text-right" title="Its open tasks waiting on you: its Tasks tab, Waiting on you">Waiting on you</Th>
                 <Th density="roomy" className="text-right" title="Open projects it leads or works on: its Projects tab">Projects</Th>
-                <Th density="roomy" title="Approval mode: whether the agent asks a person before outbound actions">Approval mode</Th>
+                {ops && <Th density="roomy" title="Approval mode: whether the agent asks a person before outbound actions">Approval mode</Th>}
                 <Th density="roomy">Owner</Th>
               </tr>
             </thead>
@@ -153,10 +160,12 @@ export function AgentsPage() {
                       <span className="text-muted-foreground">never</span>
                     )}
                   </Td>
-                  <Td density="roomy" align="right"><Num n={a.turns_7d} /></Td>
-                  <Td density="roomy" align="right">
-                    {a.failed_7d ? <span className="tabular-nums font-medium text-destructive">{a.failed_7d}</span> : <Num n={0} />}
-                  </Td>
+                  {ops && <Td density="roomy" align="right"><Num n={a.turns_7d} /></Td>}
+                  {ops && (
+                    <Td density="roomy" align="right">
+                      {a.failed_7d ? <span className="tabular-nums font-medium text-destructive">{a.failed_7d}</span> : <Num n={0} />}
+                    </Td>
+                  )}
                   <Td density="roomy" align="right">
                     <CountLink n={a.open_tasks} to={`${a.url}/tasks?tab=all`} label="open tasks" />
                   </Td>
@@ -166,9 +175,11 @@ export function AgentsPage() {
                   <Td density="roomy" align="right">
                     <CountLink n={a.active_projects} to={`${a.url}/projects`} label="open projects" />
                   </Td>
-                  <Td density="roomy" tone="secondary" nowrap title={approvalModeHelp(a.turn_mode) || undefined}>
-                    {approvalModeLabel(a.turn_mode) || '—'}
-                  </Td>
+                  {ops && (
+                    <Td density="roomy" tone="secondary" nowrap title={approvalModeHelp(a.turn_mode) || undefined}>
+                      {approvalModeLabel(a.turn_mode) || '—'}
+                    </Td>
+                  )}
                   <Td density="roomy" tone="secondary">
                     {a.owner_email ? <ActorChip actor={{ kind: 'person', email: a.owner_email }} /> : '—'}
                   </Td>

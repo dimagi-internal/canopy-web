@@ -63,6 +63,21 @@ export function roleAllows(role: string | null | undefined, capability: Capabili
 }
 
 /**
+ * The capability that marks someone who RUNS canopy in a workspace (admin and
+ * up), as opposed to someone who works in it. Operator scaffolding — runner
+ * names, fleet failure counts, approval-mode columns, an agent's triggers and
+ * settings — is shown by this, so a member's everyday screens carry their work
+ * and not the machinery under it (canopy-web#2991 §4). It is the same cut the
+ * nav already makes for Runners and Health.
+ */
+export const OPERATOR_CAPABILITY: Capability = 'logs.read'
+
+/** Does `role` run canopy here (see OPERATOR_CAPABILITY)? */
+export function operates(role: string | null | undefined): boolean {
+  return roleAllows(role, OPERATOR_CAPABILITY)
+}
+
+/**
  * May `actor` change a member holding `target` (to `next`), or invite at
  * `next`? An owner or a superuser may do anything; anyone else with members.manage acts
  * strictly below themselves and grants only roles below themselves.
