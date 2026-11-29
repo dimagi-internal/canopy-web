@@ -87,7 +87,7 @@ def list_sessions(
     parent_session: uuid.UUID | None = None, parent_turn: uuid.UUID | None = None,
     ownership: Literal["managed", "handoff", "none"] | None = None, handoff_to: str = "",
     reap_state: Literal["reaped", "needs_judgment", "none"] | None = None,
-    orphaned: bool | None = None,
+    orphaned: bool | None = None, agent: str = "",
 ):
     """The sessions you can see: waiting on you first, then running, then most
     recent activity — at most `limit` (≤ 500) of them, with no paging.
@@ -101,7 +101,8 @@ def list_sessions(
     by canopy user id: the chats they started and the runner sessions on their own
     boxes — how a coach lists the sessions of someone who let it review them),
     `slack_channel` (a Slack channel id: the sessions that live in it — how an agent
-    an admin gave that channel to lists what it may review). To reach EVERY session
+    an admin gave that channel to lists what it may review). `agent` (an agent's slug: its
+    sessions — what the agent's Overview lists as recent work). To reach EVERY session
     rather than the newest 500, walk `GET /api/canopy-sessions/search` instead.
     A `pr` in none of its three forms is a 422.
 
@@ -126,7 +127,7 @@ def list_sessions(
         origin_key=origin_key, embed_app=embed_app, resource=resource,
         page_path=page_path, session_key=session_key, q=q, repo=repo,
         branch=branch, pr=pr, since=since, until=until, runner=runner, of_user=of_user,
-        slack_channel=slack_channel,
+        slack_channel=slack_channel, agent=agent,
         lineage=LineageFilter(parent_session=parent_session, parent_turn=parent_turn,
                               ownership=ownership or "", handoff_to=handoff_to,
                               reap_state=reap_state or "", orphaned=orphaned),

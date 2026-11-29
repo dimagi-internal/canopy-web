@@ -205,3 +205,17 @@ def test_runner_owner_name_falls_back_to_the_email_name():
     laptop = Runner.objects.create(name="jj-air", workspace=ws, location=Runner.LOCAL, owner=user)
     assert laptop.owner_name() == "jj"
     assert Runner(name="x", workspace=ws, location=Runner.LOCAL).owner_name() == ""
+
+
+def test_agent_filter_lists_one_agents_sessions():
+    # The agent page's Overview lists the agent's recent sessions: `?agent=<slug>`.
+    from apps.agents.models import Agent
+    user, ws, c = _ctx()
+    hal = Agent.objects.create(slug="hal", name="Hal", workspace=ws, owner=user)
+    eva = Agent.objects.create(slug="eva", name="Eva", workspace=ws, owner=user)
+    mine = Session.objects.create(workspace=ws, created_by=user, origin=Session.ORIGIN_WEB, title="h", agent=hal)
+    Session.objects.create(workspace=ws, created_by=user, origin=Session.ORIGIN_WEB, title="e", agent=eva)
+    Session.objects.create(workspace=ws, created_by=user, origin=Session.ORIGIN_WEB, title="none")
+    rows = c.get("/api/w/w1/canopy-sessions/?agent=hal").json()
+    assert [r["id"] for r in rows] == [str(mine.id)]
+    assert c.get("/api/w/w1/canopy-sessions/?agent=nobody").json() == []
