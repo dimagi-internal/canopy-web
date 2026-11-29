@@ -88,9 +88,15 @@ class AgentRosterRowOut(StrictModel):
     url: str
     skills: int = 0
     schedules: int = 0
+    #: Open projects (active, paused, planned, proposed) it leads or works on:
+    #: its Projects tab at the default filter. The name predates the wider set.
     active_projects: int = 0
     open_tasks: int = 0
+    #: Open tasks on its board waiting on any person.
     waiting_tasks: int = 0
+    #: Open tasks on its board waiting on the caller (`waiting=me`), its Tasks
+    #: tab's "Waiting on you".
+    waiting_on_you: int = 0
     last_turn_at: dt.datetime | None = None
     last_turn_status: str = ""
     turns_7d: int = 0

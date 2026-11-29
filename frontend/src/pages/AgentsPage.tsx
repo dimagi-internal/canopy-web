@@ -11,8 +11,9 @@ import { Td, Th, Tr } from '@/components/DataTable'
 import { ActorChip } from '@/components/people/ActorChip'
 
 // The workspace's agents, one row each: who it is, what it is for (About: its
-// description, shown whole, not clamped), and what it is doing — tasks
-// open and waiting on a person, active projects, and its turns (the last one and
+// description, shown whole, not clamped), and what it is doing — open tasks,
+// tasks waiting on you and open projects (each a link to the agent's tab that
+// lists exactly those), and its turns (the last one and
 // how it ended, and how many ran and failed this week). A table, so the fleet
 // can be scanned; each row opens the agent's own workspace.
 
@@ -33,6 +34,16 @@ function Num({ n, warn }: { n: number; warn?: boolean }) {
     <span className={`tabular-nums ${n === 0 ? 'text-muted-foreground' : warn ? 'font-medium text-warning' : 'text-foreground'}`}>
       {n}
     </span>
+  )
+}
+
+/** A count that opens the list it counts: the agent's own tab, filtered the
+ *  same way the server counted it (`health._counts`, `_waiting_on_you`). */
+function CountLink({ n, to, label, warn }: { n: number; to: string; label: string; warn?: boolean }) {
+  return (
+    <Link to={to} aria-label={`${n} ${label}`} className="hover:underline">
+      <Num n={n} warn={warn} />
+    </Link>
   )
 }
 
@@ -87,9 +98,9 @@ export function AgentsPage() {
                 <Th density="roomy">Last run</Th>
                 <Th density="roomy" className="text-right" title="Runs in the last 7 days">Runs (7 days)</Th>
                 <Th density="roomy" className="text-right" title="Failed or lost in the last 7 days">Failed</Th>
-                <Th density="roomy" className="text-right" title="Tasks not done">Open</Th>
-                <Th density="roomy" className="text-right" title="Open tasks waiting on a person">Waiting</Th>
-                <Th density="roomy" className="text-right" title="Active projects">Projects</Th>
+                <Th density="roomy" className="text-right" title="Open tasks on its board: its Tasks tab">Open</Th>
+                <Th density="roomy" className="text-right" title="Its open tasks waiting on you: its Tasks tab, Waiting on you">Waiting on you</Th>
+                <Th density="roomy" className="text-right" title="Open projects it leads or works on: its Projects tab">Projects</Th>
                 <Th density="roomy" title="Approval mode: whether the agent asks a person before outbound actions">Approval mode</Th>
                 <Th density="roomy">Owner</Th>
               </tr>
@@ -130,9 +141,15 @@ export function AgentsPage() {
                   <Td density="roomy" align="right">
                     {a.failed_7d ? <span className="tabular-nums font-medium text-destructive">{a.failed_7d}</span> : <Num n={0} />}
                   </Td>
-                  <Td density="roomy" align="right"><Num n={a.open_tasks} /></Td>
-                  <Td density="roomy" align="right"><Num n={a.waiting_tasks} warn /></Td>
-                  <Td density="roomy" align="right"><Num n={a.active_projects} /></Td>
+                  <Td density="roomy" align="right">
+                    <CountLink n={a.open_tasks} to={`${a.url}/tasks?tab=all`} label="open tasks" />
+                  </Td>
+                  <Td density="roomy" align="right">
+                    <CountLink n={a.waiting_on_you} to={`${a.url}/tasks?tab=waiting`} label="tasks waiting on you" warn />
+                  </Td>
+                  <Td density="roomy" align="right">
+                    <CountLink n={a.active_projects} to={`${a.url}/projects`} label="open projects" />
+                  </Td>
                   <Td density="roomy" tone="secondary" nowrap title={approvalModeHelp(a.turn_mode) || undefined}>
                     {approvalModeLabel(a.turn_mode) || '—'}
                   </Td>

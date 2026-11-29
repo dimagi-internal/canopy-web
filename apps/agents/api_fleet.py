@@ -271,13 +271,27 @@ def _project_rows(qs, *, status: str) -> list[AgentProjectOut]:
     return [AgentProjectOut.model_validate(p) for p in projects]
 
 
+def _waiting_on_you(agents: list[Agent], user) -> dict[int, int]:
+    """Per agent, the tasks on its board waiting on `user` (`waiting=me`): what
+    its Tasks tab's "Waiting on you" lists and its nav badge counts."""
+    ids = [a.pk for a in agents]
+    rows = services.filter_tasks(AgentTask.objects.filter(services.task_read_q(user)), user=user, waiting="me")
+    out: dict[int, int] = {}
+    for by, qs in (("agent_id", rows), ("created_by_agent_id", rows.filter(agent__isnull=True))):
+        for agent_id, n in (qs.filter(**{f"{by}__in": ids}).order_by().values(by)
+                            .annotate(n=Count("pk")).values_list(by, "n")):
+            out[agent_id] = out.get(agent_id, 0) + n
+    return out
+
+
 @router.get("/agent-roster/", response=list[AgentRosterRowOut],
             summary="Every agent you can see, with what it is doing")
 @gate("member")  # counts over the same agents list_agents shows; turns through visible_turns_qs
 def agent_roster(request: HttpRequest) -> list[AgentRosterRowOut]:
-    """One row per agent: open tasks and those waiting on a person, active
-    projects, skills, schedules, and its turns — the last one and how it ended,
-    and how many ran and failed in the last 7 days."""
+    """One row per agent: open tasks, those waiting on a person and those waiting
+    on you, open projects it leads or works on, skills, schedules, and its turns
+    — the last one and how it ended, and how many ran and failed in the last 7
+    days. Each count is the list its agent page shows at that tab."""
     import datetime as dt
 
     from django.db.models import Max
@@ -286,6 +300,7 @@ def agent_roster(request: HttpRequest) -> list[AgentRosterRowOut]:
     visible = listed_agent_workspaces(request)
     agents = list(Agent.objects.filter(workspace_id__in=visible).select_related("owner").order_by("name"))
     counts = _counts(agents, request.user)
+    waiting_on_you = _waiting_on_you(agents, request.user)
     since = timezone.now() - dt.timedelta(days=7)
     failed = [Turn.FAILED, Turn.LOST]
     turns = visible_turns_qs(request).filter(agent__in=agents).order_by()
@@ -305,7 +320,7 @@ def agent_roster(request: HttpRequest) -> list[AgentRosterRowOut]:
             url=scoped_path(a.workspace_id, f"/agents/{a.slug}"),
             skills=c.get("skills", 0), schedules=c.get("schedules", 0),
             active_projects=c.get("projects", 0), open_tasks=c.get("open_tasks", 0),
-            waiting_tasks=c.get("waiting_tasks", 0),
+            waiting_tasks=c.get("waiting_tasks", 0), waiting_on_you=waiting_on_you.get(a.pk, 0),
             last_turn_at=t.get("last"), last_turn_status=last_status.get((a.pk, t.get("last")), ""),
             turns_7d=t.get("n7", 0), failed_7d=t.get("f7", 0),
         ))
