@@ -262,7 +262,7 @@ export function HomePage(): JSX.Element {
               <Link to="/ide" className="text-[12px] text-muted-foreground hover:text-primary">
                 All sessions in the IDE →
               </Link>
-              <NewChatMenu label="New session" className="h-6 px-1.5 text-[12px]" onError={setNewChatError} />
+              <NewChatMenu label="Ask an agent" ask className="h-6 px-1.5 text-[12px]" onError={setNewChatError} />
             </div>
           }
         >

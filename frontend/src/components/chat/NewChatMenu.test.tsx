@@ -155,3 +155,21 @@ describe('NewChatMenu keeps the "Run on" list still while it is open', () => {
       { project: 'canopy-web', workspace: 'dimagi', runnerId: 'j' }))
   })
 })
+
+describe('NewChatMenu as Home’s "Ask an agent"', () => {
+  it('asks which agent, and its button names the agent it starts with', async () => {
+    createSession.mockResolvedValue({ id: 'new', workspace: 'dimagi' } as ChatSession)
+    const onCreated = vi.fn()
+    render(
+      <MemoryRouter>
+        <NewChatMenu agents={[ace, hal]} runners={[]} label="Ask an agent" ask onError={vi.fn()} onCreated={onCreated} />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Ask an agent/ }))
+    expect(await screen.findByText('Which agent?')).toBeTruthy()
+    fireEvent.click(screen.getByText('Hal'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask Hal' }))
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(createSession).toHaveBeenCalledWith({ agentSlug: 'hal', workspace: 'dimagi', runnerId: undefined })
+  })
+})

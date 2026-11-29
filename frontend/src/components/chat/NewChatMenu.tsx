@@ -46,6 +46,7 @@ export function NewChatMenu({
   target,
   title,
   className,
+  ask = false,
 }: {
   agents?: readonly AgentOut[]
   runners?: readonly RunnerOut[] | null
@@ -55,6 +56,9 @@ export function NewChatMenu({
   target?: NewChatTarget
   title?: string
   className?: string
+  /** Home's "Ask an agent": the menu asks which agent and its button reads "Ask <agent>"
+   *  (docs/ui-vocabulary.md). The session it starts is the same. */
+  ask?: boolean
 }) {
   const navigate = useNavigate()
   const [ownRunners, setOwnRunners] = useState<RunnerOut[] | null>(null)
@@ -216,7 +220,7 @@ export function NewChatMenu({
       <DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">
         {!pending ? (
           <>
-            <DropdownMenuLabel>New chat with…</DropdownMenuLabel>
+            <DropdownMenuLabel>{ask ? 'Which agent?' : 'New chat with…'}</DropdownMenuLabel>
             {agents.length === 0 && projects.length === 0 && <DropdownMenuItem disabled>No agents available</DropdownMenuItem>}
             {agents.map((a) => (
               <DropdownMenuItem
@@ -293,7 +297,7 @@ export function NewChatMenu({
             )}
             <div className="flex items-center gap-2">
               <Button size="sm" disabled={creating} onClick={confirmStart}>
-                Start chat
+                {!ask ? 'Start chat' : pending.kind === 'agent' ? `Ask ${pending.agent.name}` : 'Start session'}
               </Button>
               {!target && (
                 <button
