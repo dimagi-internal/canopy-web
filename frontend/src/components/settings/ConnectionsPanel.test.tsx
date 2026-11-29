@@ -504,17 +504,19 @@ describe('ConnectionsPanel: Used by canopy-web', () => {
 
   it('lists what is allowed for a while, with when it ends, and ends it now', async () => {
     const grant = {
-      id: 'g1', provider: 'salesforce', workspace: 'w', agent: null, account_label: 'jj@example.org',
-      expires_at: '2026-12-02T15:00:00Z', renews: true,
+      id: 'g1', provider: 'salesforce', workspace: 'w', agent: null, for_app: '', for_app_title: null,
+      account_label: 'jj@example.org', expires_at: '2026-12-02T15:00:00Z', renews: true,
     }
-    listMyConnections.mockResolvedValueOnce({ providers: [PROVIDER], connections: [], temporary: [grant] })
+    const forSales = { ...grant, id: 'g2', for_app: 'w/sales', for_app_title: 'Sales' }
+    listMyConnections.mockResolvedValueOnce({ providers: [PROVIDER], connections: [], temporary: [grant, forSales] })
     listMyConnections.mockResolvedValue({ providers: [PROVIDER], connections: [], temporary: [] })
     endTemporaryAccess.mockResolvedValue({ outcome: 'revoked' })
     at('/settings')
     const section = await screen.findByTestId('allowed-for-a-while')
     expect(section.textContent).toContain('Salesforce (jj@example.org)')
-    expect(section.textContent).toContain('Used by your pages and apps in w. Ends ')
-    fireEvent.click(screen.getByRole('button', { name: 'End now' }))
+    expect(section.textContent).toContain('For your pages in w that are not part of an app. Ends ')
+    expect(section.textContent).toContain('For the Sales app, in w. Ends ')
+    fireEvent.click(screen.getAllByRole('button', { name: 'End now' })[0])
     await waitFor(() => expect(endTemporaryAccess).toHaveBeenCalledWith('g1'))
     expect(await screen.findByText('Ended. Salesforce has been told, and canopy no longer holds it.')).toBeTruthy()
     await waitFor(() => expect(screen.queryByTestId('allowed-for-a-while')).toBeNull())

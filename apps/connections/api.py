@@ -34,7 +34,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces.gates import workspace_for
 from apps.workspaces.links import base_url
 
-from . import call_service, proofs, providers, server_key, services, sharing, temporary, tokens
+from . import call_service, declarations, proofs, providers, server_key, services, sharing, temporary, tokens
 from . import recipients as rcpt
 from .models import Connection, ConnectionApp, ConnectionSurfaceShare, TemporaryAccess
 from .problems import problem_for, problem_for_call, problem_for_wire
@@ -241,9 +241,16 @@ def my_connections(request: HttpRequest) -> ConnectionsOut:
                                        for c in rows],
                           temporary=[TemporaryAccessOut(id=t.pk, provider=t.provider, workspace=t.app.workspace_id,
                                                         agent=t.agent.slug if t.agent else None,
+                                                        for_app=t.for_app, for_app_title=_app_title(t.for_app),
                                                         account_label=t.account_label,
                                                         expires_at=t.expires_at, renews=bool(t.refresh_token))
                                      for t in temporary.mine(request.user)])
+
+
+def _app_title(for_app: str) -> str | None:
+    """The name of the workspace app a grant is for (`TemporaryAccess.for_app`), while it is installed."""
+    target = declarations.share_target("app", for_app) if for_app else None
+    return target.title if target is not None else None
 
 
 @router.delete("/temporary/{access_id}", response=TemporaryEndedOut, summary="End access I lent or allowed for a while")

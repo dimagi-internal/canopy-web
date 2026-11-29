@@ -26,10 +26,13 @@ export function endsAt(minutes: number, now: Date = new Date()): string {
   })
 }
 
-/** The workspace app a `return_to` comes back to (`/w/<workspace>/apps/<key>[/<page>]`), or null. */
-export function appOf(returnTo: string): { workspace: string; key: string } | null {
-  const m = /^\/w\/([^/?#]+)\/apps\/([^/?#]+)/.exec(returnTo)
-  return m ? { workspace: decodeURIComponent(m[1]), key: decodeURIComponent(m[2]) } : null
+/**
+ * The workspace app asking (`for_app`, `"<workspace>/<key>"`, which the start passes on after checking the
+ * person may open it), or null for screens in no app.
+ */
+export function appOf(forApp: string | null): { workspace: string; key: string } | null {
+  const m = /^([^/]+)\/([^/]+)$/.exec(forApp ?? '')
+  return m ? { workspace: m[1], key: m[2] } : null
 }
 
 const plural = (s: string) => (/y$/i.test(s) ? s.slice(0, -1) + 'ies' : s + 's')
@@ -63,10 +66,13 @@ function titleOf(provider: string): string {
 }
 
 /**
- * "Use your Salesforce here" (`/w/:workspace/connections/:provider/allow`): where a person allows their own
- * account for their screens and apps in this workspace, for a length they choose. canopy's start of such a
- * grant sends any link here (apps/connections/views.py), and only this page's form, a CSRF-checked POST,
- * starts one; the provider's own sign-in comes next and lands back on `return_to`.
+ * "<App> wants to use your Salesforce" (`/w/:workspace/connections/:provider/allow?for_app=<ws>/<key>`): where
+ * a person allows their own account for the app that asked, and for that app alone, for a length they
+ * choose (apps/connections/temporary.py, `TemporaryAccess.for_app`). Without `for_app` it is for their pages
+ * in this workspace that are in no app ("Use your Salesforce here"). canopy's start of such a grant sends any
+ * link here (apps/connections/views.py, which checked the person may open that app), and only this page's
+ * form, a CSRF-checked POST carrying `for_app` back, starts one; the provider's sign-in comes next and lands
+ * back on `return_to`.
  *
  * Built for a phone first: one sentence, three big choices, one full-width button. What canopy does with
  * the sign-in is stated in full under "How this works" (folded, never removed).
@@ -77,8 +83,9 @@ export function AllowAccessPage(): JSX.Element {
   const returnTo = safeReturnTo(params.get('return_to'))
   const [title, setTitle] = useState(titleOf(provider))
   const [minutes, setMinutes] = useState<number>(DEFAULT_GRANT_MINUTES)
-  // The app that asked (the one `return_to` goes back to): it is what the person is allowing, so it leads.
-  const asker = appOf(returnTo)
+  // The app that asked: the grant is for it alone, so it leads.
+  const forApp = params.get('for_app') ?? ''
+  const asker = appOf(forApp)
   const askerWorkspace = asker?.workspace ?? ''
   const askerKey = asker?.key ?? ''
   const [app, setApp] = useState<{ name: string; uses: string[] } | null>(null)
@@ -109,7 +116,9 @@ export function AllowAccessPage(): JSX.Element {
       {app ? (
         <div className="space-y-3">
           <h1 className="text-xl font-semibold text-foreground">{app.name} wants to use your {title}</h1>
-          <p className="text-sm text-foreground-secondary">Sign in to {title} once, and {app.name} works as you. It can:</p>
+          <p className="text-sm text-foreground-secondary">
+            Sign in to {title} once, and {app.name} works as you. Only {app.name} uses it. It can:
+          </p>
           {app.uses.length > 0 && (
             <ul className="space-y-1.5 text-sm text-foreground" data-testid="app-uses">
               {app.uses.map((u) => <li key={u} className="flex gap-2"><span aria-hidden className="text-primary">•</span>{u}</li>)}
@@ -120,7 +129,7 @@ export function AllowAccessPage(): JSX.Element {
         <div className="space-y-1.5">
           <h1 className="text-xl font-semibold text-foreground">Use your {title} here</h1>
           <p className="text-sm text-foreground-secondary">
-            Sign in to {title} once, and the pages and apps in this workspace read it as you.
+            Sign in to {title} once, and your pages in this workspace that are not part of an app read it as you.
           </p>
         </div>
       )}
@@ -129,6 +138,7 @@ export function AllowAccessPage(): JSX.Element {
         <input type="hidden" name="temporary" value="1" />
         <input type="hidden" name="for_screens" value="1" />
         <input type="hidden" name="return_to" value={returnTo} />
+        {asker && <input type="hidden" name="for_app" value={forApp} />}
         <input type="hidden" name="minutes" value={String(minutes)} />
         <fieldset className="space-y-2">
           <legend className="mb-2 text-sm font-medium text-foreground">For how long?</legend>
@@ -145,7 +155,7 @@ export function AllowAccessPage(): JSX.Element {
             ))}
           </div>
           <p className="text-[13px] text-muted-foreground">
-            Until {endsAt(minutes)}.{app ? ` Other apps you open in this workspace can use it too until then.` : ''} You can end it sooner in Settings → Connections.
+            Until {endsAt(minutes)}. You can end it sooner in Settings → Connections.
           </p>
         </fieldset>
         <div className="space-y-3">
@@ -159,9 +169,10 @@ export function AllowAccessPage(): JSX.Element {
       <details className="text-[13px] text-muted-foreground">
         <summary className="cursor-pointer select-none">How this works</summary>
         <p className="mt-2">
-          Until then canopy holds your {title} sign-in and can use it; it uses it only for the pages and apps
-          you open here. When the time is up, canopy ends it at {title} and deletes it. You can end it sooner
-          in Settings → Connections.
+          Until then canopy holds your {title} sign-in and can use it; it uses it only for{' '}
+          {app ? `${app.name}'s pages` : 'your pages here that are not part of an app'}, and only for what
+          {app ? ` ${app.name}` : ' they'} declared. When the time is up, canopy ends it at {title} and deletes it.
+          You can end it sooner in Settings → Connections.
         </p>
       </details>
     </div>

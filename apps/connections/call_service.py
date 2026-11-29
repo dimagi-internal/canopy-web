@@ -207,6 +207,9 @@ def call(request, provider: str, payload) -> dict:
             start = reverse("connections_start", args=[provider, surface.workspace])
             if grant:  # a grant for this person's screens, for a while: nothing stored, no passkey
                 start += "?temporary=1&for_screens=1"
+                # An app's page asks for itself: the grant it starts is for that app's pages alone.
+                if (for_app := temporary.surface_for_app(surface)):
+                    start += f"&for_app={quote(for_app, safe='')}"
             said.members = {"connect_url": f"{base_url()}{start}"}
         raise said from None
 
@@ -240,8 +243,14 @@ def _server_calls(provider: str) -> bool:
     return bool(getattr(providers.CLASSES.get(provider), "server_calls", False))
 
 
+def _grant_for(user, provider: str, surface: declarations.Surface):
+    """The viewer's grant for THIS screen (`temporary.for_screens`): an app page's, made for that app; a
+    screen in no app's, made for such screens. Never another app's."""
+    return temporary.for_screens(user, provider, surface.workspace, temporary.surface_for_app(surface))
+
+
 def _on_temporary(user, provider: str, surface: declarations.Surface, as_: str = "viewer") -> bool:
-    """Whether a screen's call runs on the viewer's own grant for screens (`temporary.for_screens`).
+    """Whether a screen's call runs on the viewer's own grant for this screen (`_grant_for`).
 
     Only a call `as: viewer`: an agent's account shared with the screen is never the viewer's grant.
     A `calls.TEMPORARY_ONLY` provider whose `server_calls` is off (Google today): always, never a stored
@@ -254,12 +263,12 @@ def _on_temporary(user, provider: str, surface: declarations.Surface, as_: str =
         return False
     if provider in calls.TEMPORARY_ONLY and not _server_calls(provider):
         return True
-    return temporary.for_screens(user, provider, surface.workspace) is not None
+    return _grant_for(user, provider, surface) is not None
 
 
 def _call_on_temporary(user, provider: str, surface: declarations.Surface, plan: _Planned, payload) -> dict:
-    """A call for a `calls.TEMPORARY_ONLY` provider: on the viewer's own short-lived access for screens in
-    the surface's workspace (`temporary.for_screens`), never a stored connection. None, or one the provider
+    """A call on the viewer's own access for this screen (`_grant_for`: its app's grant, or the grant for
+    screens in no app, in the surface's workspace), never a stored connection. None, or one the provider
     no longer takes, is `not_connected` / `session_ended` with a `connect_url` that grants a new one. A grant
     that renews (Salesforce) is renewed when its access token ran out, or once on a 401. The same order of
     checks, limits and audit as any other call, composite calls and the duplicate-rule header included."""
@@ -268,7 +277,7 @@ def _call_on_temporary(user, provider: str, surface: declarations.Surface, plan:
     # No app here means no grant can ever be made: say so, without the link that grants one, or the
     # page loops through a start that lands straight back on it.
     services.app_serving(surface.workspace, provider)
-    row = temporary.for_screens(user, provider, surface.workspace)
+    row = _grant_for(user, provider, surface)
     if row is None:
         raise services.NotConnected(f"This page needs your {title} for the next hour. Allow it, then try again.")
     # An hour allowed before the app's admin ticked another permission: the provider would refuse what

@@ -140,9 +140,10 @@ function when(iso: string): string {
 }
 
 /**
- * Access that ends by itself (`temporary`): an account allowed for your own pages and apps in a
- * workspace for a while, or lent to an agent for turns you start. Each says when it ends, with a
- * button to end it now (no passkey: ending only takes access away).
+ * Access that ends by itself (`temporary`): an account allowed for a while for one app (`for_app`,
+ * named by its title) or for your pages in a workspace that are in no app, or lent to an agent for
+ * turns you start. Each says when it ends, with a button to end it now (no passkey: ending only takes
+ * access away).
  */
 export function AllowedForAWhile({
   rows,
@@ -165,7 +166,9 @@ export function AllowedForAWhile({
           const title = titleOf(t.provider)
           const forWhat = t.agent
             ? `Lent to ${t.agent} for turns you start, in ${t.workspace}`
-            : `Used by your pages and apps in ${t.workspace}`
+            : t.for_app
+              ? `For the ${t.for_app_title ?? t.for_app} app, in ${t.workspace}`
+              : `For your pages in ${t.workspace} that are not part of an app`
           return (
             <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-border p-3">
               <div className="min-w-0 space-y-0.5">
@@ -203,6 +206,7 @@ const REASONS: Record<string, string> = {
   revoking: 'is being disconnected. Wait for that to finish, then connect again.',
   bad_duration: 'can be allowed for 5 minutes up to 30 days. Choose again.',
   temporary_unsupported: 'can’t be allowed that way.',
+  bad_app: 'can’t be allowed for that app: it is not one you can open in this workspace.',
   wrong_account:
     'was signed in with an account this connection may not use — sign in as the agent’s own account, or one in the workspace’s allowed domains.',
 }

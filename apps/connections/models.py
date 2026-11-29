@@ -340,7 +340,12 @@ class ConnectionSurfaceShare(models.Model):
 
 class TemporaryAccess(models.Model):
     """A person's short-lived access token, lent to one agent for turns that person starts, or, with
-    no agent, kept for that person's own calls from screens in the app's workspace (`temporary.for_screens`).
+    no agent, kept for that person's own calls from screens (`temporary.for_screens`).
+
+    A grant for screens is for ONE thing, named by `for_app`: a workspace app (`"<workspace>/<key>"`),
+    whose pages alone may use it, or (`""`) the person's screens that are not part of any app (dynamic
+    views) in the workspaces this row's `app` serves. The app asks for itself: a grant made for the
+    Sales app is never used by another app, nor by a view, and the reverse.
 
     The other way to lend an account, for a clean-up rather than a standing connection. No vault key
     or passkey: the provider's own consent screen is the person's yes. For Google no refresh token is
@@ -360,6 +365,9 @@ class TemporaryAccess(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
     # None: for the person's own screen calls, never handed to any turn.
     agent = models.ForeignKey("agents.Agent", on_delete=models.CASCADE, related_name="+", null=True, blank=True)
+    # With no agent, what the grant is for: `"<workspace>/<app key>"` for one workspace app's pages
+    # (`declarations.Surface.full_ref`), or "" for the person's screens that are in no app.
+    for_app = models.CharField(max_length=200, blank=True, default="", db_default="")
     provider = models.CharField(max_length=40)
     account_id = models.CharField(max_length=255)
     account_label = models.CharField(max_length=255, blank=True, default="")
@@ -382,10 +390,12 @@ class TemporaryAccess(models.Model):
             # One per person, agent and provider: a new sign-in replaces it, so which token a
             # turn gets is never a guess.
             models.UniqueConstraint(fields=["user", "agent", "provider"], name="one_temporary_access_per_lend"),
-            # One for a person's screens per workspace app: which token a screen call uses is never a guess.
-            models.UniqueConstraint(fields=["user", "app"], condition=models.Q(agent__isnull=True),
+            # One for a person's screens per OAuth app and per thing it is for (one workspace app, or the
+            # screens in no app): which token a screen's call uses is never a guess.
+            models.UniqueConstraint(fields=["user", "app", "for_app"], condition=models.Q(agent__isnull=True),
                                     name="one_temporary_access_for_screens"),
         ]
 
     def __str__(self) -> str:
-        return f"{self.provider} {self.account_label} for {self.agent_id or 'screens'} until {self.expires_at}"
+        return (f"{self.provider} {self.account_label} for {self.agent_id or self.for_app or 'screens'} "
+                f"until {self.expires_at}")

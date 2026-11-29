@@ -69,6 +69,9 @@ links). Record-level access is `scope.py`. An optional top-level `connections` d
 (same shape as a dynamic view's, composed through overlays unchanged) lets member-only
 pages call Salesforce through canopy-web; public pages never do. A shared agent connection
 is approved per app on the agent's Accounts tab ([`vault-connections.md`](vault-connections.md) § Calls from screens).
+A viewer's own account works the same way, per app: the app asks for itself ("Sales wants to use your
+Salesforce"), and the grant the person makes is for that app's pages alone, never another app's or a
+view's; removing the app ends it ([`vault-connections.md`](vault-connections.md) § What a grant for screens is for).
 
 An optional top-level `ai` declaration (`{"purpose": …}`) lets member pages ask canopy's model with
 `canopy.ai.complete`, as the viewer, logged and rate-limited ([`app-ai.md`](app-ai.md)).
