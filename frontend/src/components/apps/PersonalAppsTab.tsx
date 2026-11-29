@@ -101,9 +101,12 @@ export function PersonalAppsTab(): JSX.Element {
       <AppListHeading>App store</AppListHeading>
       {store?.length === 0 ? (
         <div className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">No apps here yet.</div>
+      ) : store?.every((a) => a.installed) ? (
+        <div className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">Every app in the store is installed.</div>
       ) : (
         <StoreAppGrid>
-          {(store ?? []).map((a) => (
+          {/* Installed ones are listed above, not again here. */}
+          {(store ?? []).filter((a) => !a.installed).map((a) => (
             <StoreAppCard
               key={a.key}
               to={page(a.key)}
@@ -112,11 +115,7 @@ export function PersonalAppsTab(): JSX.Element {
               badge={UNRELEASED}
               summary={a.tagline || a.description}
               detailsLabel="Details"
-              action={a.installed ? (
-                <span className="text-sm text-muted-foreground">Installed</span>
-              ) : (
-                <Link to={`${page(a.key)}#install`} className={STORE_ACTION_CLASS}>Install</Link>
-              )}
+              action={<Link to={`${page(a.key)}#install`} className={STORE_ACTION_CLASS}>Install</Link>}
             />
           ))}
         </StoreAppGrid>

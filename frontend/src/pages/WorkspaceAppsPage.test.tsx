@@ -118,16 +118,22 @@ describe('Workspace apps', () => {
     const { container } = open()
     const row = (await screen.findAllByTestId('app-installed-row'))[0]
     expect(within(row).getByRole('link', { name: 'Hiring' }).getAttribute('href')).toBe('/w/dimagi/apps/hiring')
-    expect(row.textContent).toContain('version 3 · template hiring 2.2.0')
+    // One version on the card; the template is behind Details (canopy-web#2991 §6).
+    expect(row.textContent).toContain('version 3')
+    expect(within(row).getByText('Details').closest('details')?.textContent).toContain('From template hiring 2.2.0')
     expect(within(row).getByLabelText('On')).toBeTruthy()
     expect(within(row).getByLabelText('Public pages')).toBeTruthy()
     expect(within(row).getByRole('button', { name: 'Remove' })).toBeTruthy()
-    const [have, other] = await screen.findAllByTestId('app-store-card')
-    expect(within(have).getAllByRole('link')[0].getAttribute('href')).toBe('/w/dimagi/apps/store?template=hiring')
-    expect(have.querySelector('img')?.getAttribute('src')).toBe('/shot.png')
-    expect(have.textContent).toContain('by canopy · 2.2.0')
-    expect(have.textContent).toContain('Screenshots and details')
-    expect(have.textContent).toContain('Installed')
+    // Hiring is installed, so the store lists only the other one: an installed app
+    // is in Installed above, not a second time here.
+    const cards = await screen.findAllByTestId('app-store-card')
+    expect(cards).toHaveLength(1)
+    const [other] = cards
+    expect(other.textContent).not.toContain('Hiring')
+    expect(within(other).getAllByRole('link')[0].getAttribute('href')).toBe('/w/dimagi/apps/store?template=other')
+    expect(other.querySelector('img')?.getAttribute('src')).toBe('/shot.png')
+    expect(other.textContent).toContain('by canopy · 2.2.0')
+    expect(other.textContent).toContain('Screenshots and details')
     expect(within(other).getByRole('button', { name: 'Install' })).toBeTruthy()
     expect(container.textContent).not.toContain('Unreleased')
   })
@@ -142,12 +148,11 @@ describe('Personal apps', () => {
     expect(within(card).getByRole('link', { name: 'Install' }).getAttribute('href')).toBe('/w/dimagi/apps/personal/meeting-assistant#install')
   })
 
-  it('marks one already installed', async () => {
+  it('leaves one already installed out of the store, since Installed lists it', async () => {
     getStore.mockResolvedValue({ apps: [{ ...APP, installed: true }] })
     open('/w/dimagi/apps?tab=personal')
-    const card = (await screen.findAllByTestId('app-store-card'))[0]
-    expect(within(card).getByText('Installed')).toBeTruthy()
-    expect(within(card).queryByRole('link', { name: 'Install' })).toBeNull()
+    expect(await screen.findByText('Every app in the store is installed.')).toBeTruthy()
+    expect(screen.queryByTestId('app-store-card')).toBeNull()
   })
 
   it("shows every copy, whichever workspace it lands in, with what's running, Stop and needs-acceptance", async () => {
