@@ -497,7 +497,19 @@ def refresh_wraps(fleet: RunnerFleet) -> None:
 # ["a", agent id, source, actor] for an agent's runner list (`RunnerAssignment`),
 # ["w", workspace] for a workspace's runner order (`WorkspaceRunnerOrder`).
 
-_A_FIELDS = ("rank", "enabled", "strict", "turn_mode")
+_A_FIELDS = ("rank", "enabled", "strict")
+
+
+def _stored_routing(fleet: RunnerFleet) -> dict:
+    """The fleet's copy, keeping only the fields a routing row still has. A copy saved
+    while routing rows carried `turn_mode` (now `TurnModeRule`'s) would otherwise
+    fail to write back and look changed on every tick."""
+    out = {}
+    for key, fields in (fleet.routing or {}).items():
+        if json.loads(key)[0] == "a":
+            fields = {f: fields[f] for f in _A_FIELDS if f in fields}
+        out[key] = fields
+    return out
 
 
 def _routes_of(runner: Runner) -> dict:
@@ -538,7 +550,7 @@ def _current_routing(fleet: RunnerFleet, *, exclude: Runner | None = None) -> di
     the next tick has not carried yet), else the fleet's own copy."""
     sibling = (fleet.members.exclude(status=Runner.RETIRED).exclude(pk=getattr(exclude, "pk", None))
                .order_by("-power_changed_at").first())
-    return _routes_of(sibling) if sibling is not None else dict(fleet.routing or {})
+    return _routes_of(sibling) if sibling is not None else _stored_routing(fleet)
 
 
 def sync_routing(fleet: RunnerFleet, members: list[Runner]) -> list[str]:
@@ -550,7 +562,7 @@ def sync_routing(fleet: RunnerFleet, members: list[Runner]) -> list[str]:
     changed something."""
     if not members:
         return []
-    base = dict(fleet.routing or {})
+    base = _stored_routing(fleet)
     seen = {m.pk: _routes_of(m) for m in members}
     want = dict(base)
     removed = set()
@@ -566,7 +578,7 @@ def sync_routing(fleet: RunnerFleet, members: list[Runner]) -> list[str]:
         for m in members:
             if seen[m.pk] != want and _put_routes(m, want):
                 did.append(f"routed {m.name} as the fleet")
-        if want != base:
+        if want != (fleet.routing or {}):  # the raw copy, so a stale field is dropped too
             RunnerFleet.objects.filter(pk=fleet.pk).update(routing=want)
             fleet.routing = want
     return did
