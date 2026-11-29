@@ -6,6 +6,7 @@ import { EventLedger } from "@/components/activity/EventLedger";
 import { JobLog } from "@/components/activity/JobLog";
 import { EventLogTable, McpCallsTable } from "@/components/activity/WorkspaceLogs";
 import { relativeAge } from "@/lib/relativeAge";
+import { triggerLabel } from "@/lib/vocabulary";
 import { Td, Th, Tr } from '@/components/DataTable'
 import {
   type Turn,
@@ -23,7 +24,7 @@ const LIMIT = 20;
  * URL. Read-only log of the last 20 fired turns. Sibling of the Schedule page:
  * schedules are what WILL fire, this is what DID. */
 const TABS = [
-  { id: "turns", label: "Turns" },
+  { id: "turns", label: "Runs" },
   { id: "events", label: "Event log" },
   { id: "mcp", label: "MCP calls" },
 ] as const;
@@ -79,7 +80,7 @@ export default function ActivityPage() {
         <div>
           <h1 className="text-lg font-semibold text-foreground">Activity</h1>
           <p className="text-xs text-muted-foreground">
-            {log === "turns" ? `Last ${LIMIT} triggered turns · ` : ""}times in {tz}
+            {log === "turns" ? `Last ${LIMIT} runs · ` : ""}times in {tz}
           </p>
         </div>
         <button type="button" onClick={() => void load()}
@@ -105,7 +106,7 @@ export default function ActivityPage() {
       <div className="mb-3 flex flex-wrap gap-2 text-xs">
         <FilterRow label="Agent" value={filters.agent} options={agents}
           onChange={(v) => setFilters((f) => ({ ...f, agent: v }))} />
-        <FilterRow label="Trigger" value={filters.origin} options={origins}
+        <FilterRow label="Trigger" value={filters.origin} options={origins} display={triggerLabel}
           onChange={(v) => setFilters((f) => ({ ...f, origin: v }))} />
         <FilterRow label="Status" value={filters.status} options={statuses}
           onChange={(v) => setFilters((f) => ({ ...f, status: v }))} />
@@ -160,7 +161,7 @@ function TurnRow({ turn, now, open, onToggle }: {
             <WorkspaceBadge workspace={turn.workspace_slug} />
           </span>
         </Td>
-        <Td density="roomy" tone="muted">{originLabel(turn)}</Td>
+        <Td density="roomy" tone="muted" title={turn.origin}>{originLabel(turn)}</Td>
         <Td density="roomy" tone="secondary">{turn.claimed_by_name ?? "—"}</Td>
         <Td density="roomy">
           <span className={`inline-block rounded border px-1.5 py-0.5 text-xs ${statusToken(turn.status)}`}>
@@ -173,7 +174,7 @@ function TurnRow({ turn, now, open, onToggle }: {
           <Td density="roomy" colSpan={5}>
             {turn.content_hidden ? (
               <p className="text-xs text-muted-foreground">
-                This turn's details are visible to whoever started it, the agent's admins, and workspace admins.
+                This run's details are visible to whoever started it, the agent's admins, and workspace admins.
               </p>
             ) : turn.job ? (
               <>
@@ -190,8 +191,9 @@ function TurnRow({ turn, now, open, onToggle }: {
   );
 }
 
-function FilterRow({ label, value, options, onChange }: {
+function FilterRow({ label, value, options, onChange, display = (o) => o }: {
   label: string; value: string | null; options: string[]; onChange: (v: string | null) => void;
+  display?: (option: string) => string;
 }) {
   return (
     <label className="flex items-center gap-1">
@@ -202,7 +204,7 @@ function FilterRow({ label, value, options, onChange }: {
         onChange={(e) => onChange(e.target.value || null)}
       >
         <option value="">All</option>
-        {options.map((o) => (<option key={o} value={o}>{o}</option>))}
+        {options.map((o) => (<option key={o} value={o}>{display(o)}</option>))}
       </select>
     </label>
   );
@@ -222,8 +224,8 @@ function EmptyState({ hasTurns }: { hasTurns: boolean }) {
   return (
     <p className="text-sm text-muted-foreground">
       {hasTurns
-        ? "No turns match these filters."
-        : "No turns yet. Triggered turns appear here — from a schedule, an email, or a manual run."}
+        ? "No runs match these filters."
+        : "No runs yet. Runs appear here — from a schedule, an email, a message on the web, or one started by hand."}
     </p>
   );
 }

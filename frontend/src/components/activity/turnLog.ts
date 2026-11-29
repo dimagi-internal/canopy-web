@@ -1,5 +1,6 @@
 import type { components } from "@/api/generated";
 import { toneClasses } from "canopy-ui/lib";
+import { triggerLabel } from "@/lib/vocabulary";
 
 export type Turn = components["schemas"]["TurnOut"];
 
@@ -9,29 +10,30 @@ export type TurnFilters = {
   status: string | null;
 };
 
-/** Agent turns show their slug; project turns have no agent, so show the repo. */
+/** Agent runs show their slug; project runs have no agent, so show the repo. */
 export function agentLabel(turn: Turn): string {
   return turn.agent_slug ?? `project:${turn.project}`;
 }
 
-/** The Trigger column: what caused this turn.
- * - canopy_scheduler → the fired slot, or "run now" when a human fired it
- *   off-cycle (run_schedule_now sets origin_ref.manual and no launcher — both
- *   are scheduler work, so the distinction lives in origin_ref, not in origin)
- * - anything with a launcher → "<origin> · <who enqueued it>" (the old `manual`
- *   branch — "manual" is now just an api turn, so the launcher is the signal)
- * - otherwise → the bare origin string */
+/** The Trigger column: what caused this run, in a person's word (`triggerLabel`;
+ * the raw origin goes in the cell's tooltip).
+ * - a schedule → the fired slot, or "run now" when a human fired it off-cycle
+ *   (run_schedule_now sets origin_ref.manual and no launcher — both are
+ *   scheduler work, so the distinction lives in origin_ref, not in origin)
+ * - anything with a launcher → "<trigger> · <who enqueued it>"
+ * - otherwise → the trigger alone */
 export function originLabel(turn: Turn): string {
+  const word = triggerLabel(turn.origin);
   if (turn.origin === "canopy_scheduler") {
     const slot = turn.origin_ref?.slot;
-    if (typeof slot === "string") return `canopy_scheduler · ${slot}`;
-    if (turn.origin_ref?.manual) return "canopy_scheduler · run now";
-    return "canopy_scheduler";
+    if (typeof slot === "string") return `${word} · ${slot}`;
+    if (turn.origin_ref?.manual) return `${word} · run now`;
+    return word;
   }
   if (turn.enqueued_by_email) {
-    return `${turn.origin} · ${turn.enqueued_by_email}`;
+    return `${word} · ${turn.enqueued_by_email}`;
   }
-  return turn.origin;
+  return word;
 }
 
 /** AND across the set filters; a null filter matches everything. The agent
