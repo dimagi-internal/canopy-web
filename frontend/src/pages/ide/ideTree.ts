@@ -12,8 +12,8 @@
  * (forked, Slack-branched, dispatched) also carries a LINK to it underneath —
  * a reference to the real row, never a move (`childLinks`). The one exception is a
  * `managed` child (its parent agent drives and closes it, `SessionOut.ownership`):
- * it has no row of its own while its parent is listed, and shows only under it,
- * counted (`managedSummary`).
+ * while its parent's row is in the tree it has no row of its own and shows only as
+ * that link (`collapsedIds`). A `handoff` child keeps its own row as well.
  */
 
 import { scopedPath } from '@/lib/scopedLinks'
@@ -85,7 +85,7 @@ export const DEFAULT_FILTERS: IdeFilters = {
   states: { running: true, input: true, held: true, idle: true },
   modes: { manual: true, auto: true, none: true },
   archived: false,
-  mineOnly: true,
+  mineOnly: false,
   query: '',
 }
 
@@ -120,28 +120,35 @@ export function isMine(s: IdeSession, me?: string | null): boolean {
   return Boolean(s.started_by_you) || handedToMe(s, me)
 }
 
-/** The badge a row wears for its ownership; null for a session that is no one's child. */
-export function ownershipBadge(s: IdeSession, me?: string | null): string | null {
-  if (s.ownership === 'managed') return `managed by ${s.owner_agent_slug ?? 'its agent'}`
-  if (s.ownership === 'handoff') {
-    const reason = s.handoff_reason ? ` — ${s.handoff_reason}` : ''
-    return handedToMe(s, me) ? `handed to you${reason}` : `handed to ${s.handoff_to ?? 'someone'}${reason}`
+/** The managed children that are shown only under their parent: those whose parent
+ *  has a row of its own in the tree. A managed child whose parent is filtered out (or
+ *  not listed) keeps its own row, so it never disappears from the tree. */
+export function collapsedIds(
+  sessions: readonly IdeSession[],
+  filters: IdeFilters,
+  me?: string | null,
+): Set<string> {
+  const byId = new Map(sessions.map((s) => [s.id, s]))
+  const memo = new Map<string, boolean>()
+  // Has a row of its own: matches the filters and is not itself collapsed.
+  const topLevel = (s: IdeSession, seen: Set<string>): boolean => {
+    const known = memo.get(s.id)
+    if (known !== undefined) return known
+    let out = matches(s, filters, me)
+    if (out && collapses(s, seen)) out = false
+    memo.set(s.id, out)
+    return out
   }
-  return null
-}
-
-/** A managed child whose parent is in the list: shown only under that parent. */
-export function collapsesUnderParent(s: IdeSession, listed: ReadonlySet<string>): boolean {
-  return s.ownership === 'managed' && !!s.parent_session_id && s.parent_session_id !== s.id
-    && listed.has(s.parent_session_id)
-}
-
-/** "3 managed · 1 running" for the managed children under a row; "" for none. */
-export function managedSummary(children: readonly IdeSession[]): string {
-  const managed = children.filter((c) => c.ownership === 'managed')
-  if (managed.length === 0) return ''
-  const running = managed.filter((c) => sessionState(c) === 'running').length
-  return `${managed.length} managed${running ? ` · ${running} running` : ''}`
+  const collapses = (s: IdeSession, seen: Set<string>): boolean => {
+    const pid = s.parent_session_id
+    if (s.ownership !== 'managed' || !pid || pid === s.id || seen.has(pid)) return false
+    const parent = byId.get(pid)
+    if (!parent) return false
+    return topLevel(parent, new Set(seen).add(s.id))
+  }
+  const out = new Set<string>()
+  for (const s of sessions) if (collapses(s, new Set())) out.add(s.id)
+  return out
 }
 
 export function matches(s: IdeSession, f: IdeFilters, me?: string | null): boolean {
@@ -178,9 +185,9 @@ export function buildTree<T extends IdeSession>(
   me?: string | null,
 ): IdeFolder<T>[] {
   const byKey = new Map<string, T[]>()
-  const listed = new Set(sessions.map((s) => s.id))
+  const collapsed = collapsedIds(sessions, filters, me)
   for (const s of sessions) {
-    if (collapsesUnderParent(s, listed)) continue
+    if (collapsed.has(s.id)) continue
     if (!matches(s, filters, me)) continue
     const key = folderKey(s)
     const list = byKey.get(key)

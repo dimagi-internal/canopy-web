@@ -72,10 +72,13 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
 
 ## On /ide
 
-`frontend/src/pages/ide/ideTree.ts`: a managed child whose parent is listed has no row of its
-own (`collapsesUnderParent`) and is counted under the parent (`managedSummary`, "3 managed ·
-1 running"); rows wear `ownershipBadge`; the default top level is your own sessions plus those
-handed to you (`DEFAULT_FILTERS.mineOnly`, `isMine`). The row menu offers Take over and Hand back
+`frontend/src/pages/ide/ideTree.ts`: rows and child links look as they always did — the
+ownership mode adds no badge or count. The one difference: a managed child is NOT also listed as
+its own top-level row while its parent's row is in the tree (`collapsedIds`); it shows only as the
+usual link under the parent. A handoff child keeps its own row as well as the link. A managed child
+whose parent has no row (filtered out, archived, not listed, or itself collapsed) keeps its own row,
+so nothing vanishes. "Started by me" also keeps sessions handed to you (`isMine`); the default list
+is unchanged (`DEFAULT_FILTERS`). The row menu offers Take over and Hand back
 (`SessionContextMenu.tsx`); Session info shows ownership, owner agent, children and the log
 (`SessionInfoPanel.tsx`).
 

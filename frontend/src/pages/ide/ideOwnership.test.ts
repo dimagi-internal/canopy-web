@@ -2,11 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_FILTERS,
   buildTree,
-  collapsesUnderParent,
+  childLinks,
+  collapsedIds,
   handedToMe,
-  managedSummary,
   matches,
-  ownershipBadge,
   type IdeSession,
 } from './ideTree'
 
@@ -18,37 +17,49 @@ const s = (over: Partial<IdeSession>): IdeSession => ({
   ...over,
 })
 const ME = 'jj@dimagi.com'
+const ids = (tree: ReturnType<typeof buildTree>) => tree.flatMap((f) => f.sessions.map((r) => r.id)).sort()
 
 describe('child-session ownership on /ide', () => {
-  it('lists your own sessions and those handed to you by default, nothing else', () => {
-    expect(DEFAULT_FILTERS.mineOnly).toBe(true)
-    expect(matches(s({ started_by_you: true }), DEFAULT_FILTERS, ME)).toBe(true)
-    expect(matches(s({ ownership: 'handoff', handoff_to: 'JJ@dimagi.com' }), DEFAULT_FILTERS, ME)).toBe(true)
-    expect(matches(s({ ownership: 'handoff', handoff_to: 'mate@dimagi.com' }), DEFAULT_FILTERS, ME)).toBe(false)
-    expect(matches(s({}), DEFAULT_FILTERS, ME)).toBe(false)
+  it('keeps the default list as it was: every session, not only yours', () => {
+    expect(DEFAULT_FILTERS.mineOnly).toBe(false)
+    expect(matches(s({}), DEFAULT_FILTERS, ME)).toBe(true)
   })
 
-  it('collapses a managed child under its listed parent, and only then', () => {
-    const parent = s({ id: 'p', started_by_you: true, emdash_project: 'ada' })
-    const kid = s({ id: 'k', ownership: 'managed', parent_session_id: 'p', started_by_you: true, emdash_project: 'hal' })
-    const handed = s({ id: 'h', ownership: 'handoff', handoff_to: ME, parent_session_id: 'p', emdash_project: 'hal' })
-    const tree = buildTree([parent, kid, handed], DEFAULT_FILTERS, undefined, ME)
-    expect(tree.flatMap((f) => f.sessions.map((r) => r.id)).sort()).toEqual(['h', 'p'])
-    expect(collapsesUnderParent(kid, new Set(['k']))).toBe(false)
-  })
-
-  it('counts managed children, running ones apart', () => {
-    const kids = [s({ ownership: 'managed', running: true }), s({ ownership: 'managed' }), s({ ownership: 'handoff' })]
-    expect(managedSummary(kids)).toBe('2 managed · 1 running')
-    expect(managedSummary([s({})])).toBe('')
-  })
-
-  it('badges a row by who owns it', () => {
-    expect(ownershipBadge(s({ ownership: 'managed', owner_agent_slug: 'ada' }), ME)).toBe('managed by ada')
-    expect(ownershipBadge(s({ ownership: 'handoff', handoff_to: ME, handoff_reason: 'review the PR' }), ME)).toBe(
-      'handed to you — review the PR',
-    )
-    expect(ownershipBadge(s({}), ME)).toBeNull()
+  it('"Started by me" also keeps the sessions handed to you', () => {
+    const mine = { ...DEFAULT_FILTERS, mineOnly: true }
+    expect(matches(s({ ownership: 'handoff', handoff_to: 'JJ@dimagi.com' }), mine, ME)).toBe(true)
+    expect(matches(s({ ownership: 'handoff', handoff_to: 'mate@dimagi.com' }), mine, ME)).toBe(false)
     expect(handedToMe(s({ ownership: 'handoff', handoff_to: ME }), null)).toBe(false)
+  })
+
+  it('shows a managed child only as its link under the parent; a handoff child keeps its own row too', () => {
+    const parent = s({ id: 'p', emdash_project: 'ada' })
+    const kid = s({ id: 'k', ownership: 'managed', parent_session_id: 'p', emdash_project: 'hal' })
+    const handed = s({ id: 'h', ownership: 'handoff', handoff_to: ME, parent_session_id: 'p', emdash_project: 'hal' })
+    const legacy = s({ id: 'l', parent_session_id: 'p', emdash_project: 'hal' })
+    const all = [parent, kid, handed, legacy]
+    expect(ids(buildTree(all, DEFAULT_FILTERS, undefined, ME))).toEqual(['h', 'l', 'p'])
+    // The link rows under the parent are unchanged: all three children, managed included.
+    expect((childLinks(all, DEFAULT_FILTERS).get('p') ?? []).map((c) => c.id).sort()).toEqual(['h', 'k', 'l'])
+  })
+
+  it('never hides a managed child whose parent has no row of its own', () => {
+    const orphan = s({ id: 'k', ownership: 'managed', parent_session_id: 'gone' })
+    expect(ids(buildTree([orphan], DEFAULT_FILTERS))).toEqual(['k'])
+    const archivedParent = s({ id: 'p', status: 'archived' })
+    const kid = s({ id: 'k2', ownership: 'managed', parent_session_id: 'p' })
+    expect(ids(buildTree([archivedParent, kid], DEFAULT_FILTERS))).toEqual(['k2'])
+    const mine = { ...DEFAULT_FILTERS, mineOnly: true }
+    const othersParent = s({ id: 'p2' })
+    const myKid = s({ id: 'k3', ownership: 'managed', parent_session_id: 'p2', started_by_you: true })
+    expect(ids(buildTree([othersParent, myKid], mine))).toEqual(['k3'])
+  })
+
+  it('keeps a managed grandchild on its own row when its parent is itself collapsed (no row to link under)', () => {
+    const root = s({ id: 'r' })
+    const kid = s({ id: 'k', ownership: 'managed', parent_session_id: 'r' })
+    const grandkid = s({ id: 'g', ownership: 'managed', parent_session_id: 'k' })
+    expect([...collapsedIds([root, kid, grandkid], DEFAULT_FILTERS)].sort()).toEqual(['k'])
+    expect(ids(buildTree([root, kid, grandkid], DEFAULT_FILTERS))).toEqual(['g', 'r'])
   })
 })

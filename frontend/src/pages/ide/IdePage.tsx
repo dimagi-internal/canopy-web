@@ -46,7 +46,7 @@ import {
   NO_RUNNER,
   buildTree,
   childLinks,
-  collapsesUnderParent,
+  collapsedIds,
   deleteConsequence,
   runnerKey,
   sessionBelow,
@@ -194,9 +194,9 @@ export function IdePage() {
   }
   // Sessions the filters keep out of the tree. Said in the list itself, with a
   // way back: a runner switched off weeks ago otherwise reads as "no sessions".
-  const listedIds = useMemo(() => new Set(sessions.map((s) => s.id)), [sessions])
+  const collapsedKids = useMemo(() => collapsedIds(sessions, filters, me), [sessions, filters, me])
   const filteredOut = sessions.filter(
-    (s) => (filters.archived || s.status !== 'archived') && !collapsesUnderParent(s, listedIds),
+    (s) => (filters.archived || s.status !== 'archived') && !collapsedKids.has(s.id),
   ).length - shown.length
   const showAll = () =>
     setFilters((f) => ({ ...DEFAULT_FILTERS, archived: f.archived }))
@@ -525,7 +525,7 @@ export function IdePage() {
               title="Sessions you started, ran on your own machine or on a schedule you set up, or that an agent dispatched from one of those, and sessions handed to you"
               className="text-[12px]"
             >
-              Mine and handed to me
+              Started by me
             </DropdownMenuCheckboxItem>
             <DropdownMenuCheckboxItem
               checked={filters.archived}
@@ -612,7 +612,6 @@ export function IdePage() {
           collapsedLinks={collapsedLinks}
           toggleLinks={toggleLinks}
           menuSessionId={menu?.session.id}
-          me={me}
           onRowMenu={(session, x, y) => setMenu({ session, x, y })}
           renamingId={renamingId}
           onRename={setRenamingId}

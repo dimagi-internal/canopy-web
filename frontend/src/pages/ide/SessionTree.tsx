@@ -14,8 +14,6 @@ import { StateDot as SharedStateDot } from '@/components/sessions/StateDot'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
 import {
   linkKind,
-  managedSummary,
-  ownershipBadge,
   sessionMode,
   sessionReference,
   sessionState,
@@ -84,8 +82,6 @@ export interface IdeTreeProps {
   toggleLinks: (sessionId: string) => void
   /** The row whose context menu is open (ringed). */
   menuSessionId: string | undefined
-  /** The viewer's email: which handed-off rows are theirs. */
-  me?: string | null
   onRowMenu: (s: ChatSession, x: number, y: number) => void
   renamingId: string | null
   onRename: (sessionId: string | null) => void
@@ -118,7 +114,6 @@ export function IdeTree({
   collapsedLinks,
   toggleLinks,
   menuSessionId,
-  me,
   onRowMenu,
   renamingId,
   onRename,
@@ -197,8 +192,6 @@ export function IdeTree({
                 const parent = s.parent_session_id ? sessions.find((p) => p.id === s.parent_session_id) : undefined
                 const kids = links.get(s.id) ?? []
                 const kidsOpen = !collapsedLinks.has(s.id)
-                const badge = ownershipBadge(s, me)
-                const managed = managedSummary(kids)
                 return (
                   <div key={s.id} className="relative">
                   {kids.length > 0 && (
@@ -264,27 +257,6 @@ export function IdeTree({
                       <span className="flex min-w-0 items-center gap-1">
                         {s.sensitive && <PrivateMark />}
                         <span className="truncate">{deleting ? `Deleting… ${title}` : moving ? `Transferring… ${title}` : title}</span>
-                        {badge && (
-                          <span
-                            className={clsx(
-                              'max-w-[160px] shrink-0 truncate rounded px-1 text-[10px]',
-                              badge.startsWith('handed to you') ? 'bg-warning/10 text-warning' : 'bg-muted text-muted-foreground',
-                            )}
-                            title={badge}
-                            data-testid={`ide-ownership-${s.id}`}
-                          >
-                            {badge}
-                          </span>
-                        )}
-                        {managed && (
-                          <span
-                            className="shrink-0 text-[10px] text-muted-foreground"
-                            title="Child sessions its agent drives and closes, listed under it"
-                            data-testid={`ide-managed-${s.id}`}
-                          >
-                            {managed}
-                          </span>
-                        )}
                       </span>
                     )}
                     <span
