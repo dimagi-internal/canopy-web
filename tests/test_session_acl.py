@@ -250,6 +250,7 @@ ALLOWED_GRANTERS = {
     "apps/canopy_sessions/api_people.py",    # add_participant: the owner shares
     "apps/slack/audience.py",                # a member in the Slack conversation
     "apps/harness/channels/email.py",        # a member on an (aligned) email thread
+    "apps/canopy_sessions/ownership.py",     # the person a session is handed to (a handoff)
 }
 
 

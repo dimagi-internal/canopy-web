@@ -4,7 +4,7 @@ import type { ChatSession } from '@/api/chat'
 import type { RunnerOut } from '@/api/harness'
 import { closeIntent } from '@/components/chat/closeAction'
 import { onlineSessionCapableRunners, runnerOptionLabel } from '@/components/chat/runnerEligibility'
-import { deleteConsequence } from './ideTree'
+import { deleteConsequence, handedToMe } from './ideTree'
 import { listTitle } from '@/components/chat/privateConversation'
 
 /**
@@ -24,6 +24,8 @@ export type IdeAction =
   | { kind: 'archive' }
   | { kind: 'unarchive' }
   | { kind: 'close' }
+  | { kind: 'take-over' }
+  | { kind: 'hand-back' }
 
 function Item({
   onClick,
@@ -93,6 +95,7 @@ export function SessionContextMenu({
   x,
   y,
   runners,
+  me,
   onAction,
   onDismiss,
 }: {
@@ -100,6 +103,8 @@ export function SessionContextMenu({
   x: number
   y: number
   runners: readonly RunnerOut[]
+  /** The viewer's email: whether a handed-off session is theirs to hand back. */
+  me?: string | null
   onAction: (a: IdeAction) => void
   onDismiss: () => void
 }) {
@@ -247,6 +252,24 @@ export function SessionContextMenu({
             </Item>
           ))}
         </div>
+      )}
+      {!archived && session.ownership === 'managed' && (
+        <Item
+          onClick={() => onAction({ kind: 'take-over' })}
+          title={`Make it yours: ${session.owner_agent_slug ?? 'its agent'} stops being the one to close it`}
+          testId="ide-menu-take-over"
+        >
+          Take over
+        </Item>
+      )}
+      {!archived && handedToMe(session, me) && session.owner_agent_slug && (
+        <Item
+          onClick={() => onAction({ kind: 'hand-back' })}
+          title={`Give it back to ${session.owner_agent_slug} to drive and close`}
+          testId="ide-menu-hand-back"
+        >
+          Hand back
+        </Item>
       )}
       <Sep />
       {archived ? (

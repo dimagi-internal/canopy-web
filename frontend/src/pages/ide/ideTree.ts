@@ -10,7 +10,10 @@
  *
  * Every session sits in its own place. A session another one was started from
  * (forked, Slack-branched, dispatched) also carries a LINK to it underneath —
- * a reference to the real row, never a move (`childLinks`).
+ * a reference to the real row, never a move (`childLinks`). The one exception is a
+ * `managed` child (its parent agent drives and closes it, `SessionOut.ownership`):
+ * it has no row of its own while its parent is listed, and shows only under it,
+ * counted (`managedSummary`).
  */
 
 import { scopedPath } from '@/lib/scopedLinks'
@@ -43,6 +46,12 @@ export type IdeSession = {
   parent_session_id?: string | null
   /** What created it; a fork records `forked_from`. */
   provenance?: { [key: string]: unknown }
+  /** Who drives it and must end it: `managed` by `owner_agent_slug`, `handoff` to `handoff_to`. */
+  ownership?: string
+  owner_agent_slug?: string | null
+  handoff_to?: string | null
+  handoff_reason?: string
+  reap_state?: string
   last_activity_at: string
 }
 
@@ -66,7 +75,7 @@ export type IdeFilters = {
   states: Record<IdeState, boolean>
   modes: Record<IdeMode, boolean>
   archived: boolean
-  /** Show only the sessions you started (`started_by_you`). */
+  /** Show only your own sessions (`started_by_you`) and those handed to you. */
   mineOnly: boolean
   query: string
 }
@@ -76,7 +85,7 @@ export const DEFAULT_FILTERS: IdeFilters = {
   states: { running: true, input: true, held: true, idle: true },
   modes: { manual: true, auto: true, none: true },
   archived: false,
-  mineOnly: false,
+  mineOnly: true,
   query: '',
 }
 
@@ -101,9 +110,43 @@ export function folderKey(s: Pick<IdeSession, 'emdash_project' | 'project' | 'ag
   return (s.emdash_project || s.project || s.agent_slug || '').trim()
 }
 
-export function matches(s: IdeSession, f: IdeFilters): boolean {
+/** Handed to the viewer (`me`, their email) to take over. */
+export function handedToMe(s: IdeSession, me: string | null | undefined): boolean {
+  return s.ownership === 'handoff' && !!me && (s.handoff_to ?? '').toLowerCase() === me.toLowerCase()
+}
+
+/** Yours at the top level: you started it, or it was handed to you. */
+export function isMine(s: IdeSession, me?: string | null): boolean {
+  return Boolean(s.started_by_you) || handedToMe(s, me)
+}
+
+/** The badge a row wears for its ownership; null for a session that is no one's child. */
+export function ownershipBadge(s: IdeSession, me?: string | null): string | null {
+  if (s.ownership === 'managed') return `managed by ${s.owner_agent_slug ?? 'its agent'}`
+  if (s.ownership === 'handoff') {
+    const reason = s.handoff_reason ? ` — ${s.handoff_reason}` : ''
+    return handedToMe(s, me) ? `handed to you${reason}` : `handed to ${s.handoff_to ?? 'someone'}${reason}`
+  }
+  return null
+}
+
+/** A managed child whose parent is in the list: shown only under that parent. */
+export function collapsesUnderParent(s: IdeSession, listed: ReadonlySet<string>): boolean {
+  return s.ownership === 'managed' && !!s.parent_session_id && s.parent_session_id !== s.id
+    && listed.has(s.parent_session_id)
+}
+
+/** "3 managed · 1 running" for the managed children under a row; "" for none. */
+export function managedSummary(children: readonly IdeSession[]): string {
+  const managed = children.filter((c) => c.ownership === 'managed')
+  if (managed.length === 0) return ''
+  const running = managed.filter((c) => sessionState(c) === 'running').length
+  return `${managed.length} managed${running ? ` · ${running} running` : ''}`
+}
+
+export function matches(s: IdeSession, f: IdeFilters, me?: string | null): boolean {
   if (!f.archived && s.status === 'archived') return false
-  if (f.mineOnly && !s.started_by_you) return false
+  if (f.mineOnly && !isMine(s, me)) return false
   if (f.hiddenRunners.includes(runnerKey(s))) return false
   // Only an explicit `false` hides a state, so a filter saved before a state
   // existed still shows it.
@@ -132,10 +175,13 @@ export function buildTree<T extends IdeSession>(
   sessions: readonly T[],
   filters: IdeFilters,
   agentSlugs: ReadonlySet<string> = new Set(),
+  me?: string | null,
 ): IdeFolder<T>[] {
   const byKey = new Map<string, T[]>()
+  const listed = new Set(sessions.map((s) => s.id))
   for (const s of sessions) {
-    if (!matches(s, filters)) continue
+    if (collapsesUnderParent(s, listed)) continue
+    if (!matches(s, filters, me)) continue
     const key = folderKey(s)
     const list = byKey.get(key)
     if (list) list.push(s)

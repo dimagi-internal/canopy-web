@@ -31,6 +31,10 @@ class TurnSpec:
     origin: str = Turn.ORIGIN_API
     origin_ref: dict = field(default_factory=dict)
     routing: str = Turn.PREFER_LOCAL
+    # Who owns the session the turn makes (canopy_sessions.ownership.for_spec).
+    ownership: str = ""
+    handoff_to: str = ""
+    handoff_reason: str = ""
 
     @classmethod
     def from_dict(cls, d: dict) -> TurnSpec:
@@ -40,6 +44,9 @@ class TurnSpec:
             origin=(d.get("origin") or Turn.ORIGIN_API).strip(),
             origin_ref=d.get("origin_ref") or {},
             routing=(d.get("routing") or Turn.PREFER_LOCAL).strip(),
+            ownership=str(d.get("ownership") or "").strip(),
+            handoff_to=str(d.get("handoff_to") or "").strip(),
+            handoff_reason=str(d.get("handoff_reason") or "").strip(),
         )
 
 
@@ -144,6 +151,12 @@ def dispatch(task, *, action, actor_workspace_ids: set[str]) -> list[Turn]:
         # spec is frozen and shared with the task's stored JSON).
         origin_ref = dict(spec.origin_ref)
         origin_ref.setdefault("task_title", task.title)
+        parent = _dispatch_parent(task)
+        from apps.canopy_sessions import ownership  # noqa: PLC0415 — canopy_sessions imports harness
+
+        declared = ownership.for_spec(spec, parent_turn=(parent or {}).get("turn"), sender_agent=sender,
+                                      approver=getattr(action, "by_user", None),
+                                      workspace_slug=target.workspace_id)
         turn, _created = services.enqueue_turn(
             agent=target,
             origin=spec.origin,
@@ -154,7 +167,8 @@ def dispatch(task, *, action, actor_workspace_ids: set[str]) -> list[Turn]:
             initiator=_dispatch_initiator(task, action),
             # The turn that raised the task (and its conversation) is what this
             # work came FROM — the chain a reader follows back from the new turn.
-            parent=_dispatch_parent(task),
+            parent=parent,
+            ownership=declared,
         )
         if turn.raised_from_task_id is None:
             turn.raised_from_task = task

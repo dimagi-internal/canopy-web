@@ -302,13 +302,22 @@ def list_tasks(request: HttpRequest, slug: str, project: str = "", status: str =
 @gate("agent.work", kind="content")  # or the agent's own login
 def create_tasks(request: HttpRequest, slug: str, payload: list[AgentTaskIn]) -> Status:
     """A reference that names nothing this agent can use — a person, a project, a
-    `raised_by` turn of this agent — is a 422."""
+    `raised_by` turn of this agent — is a 422. Each `on_approve` turn an agent's login
+    files says who owns the session it makes (`ownership: managed`, or `handoff` with a
+    `handoff_reason` and optional `handoff_to`), else 422 `ownership_required`."""
     agent = agent_for_read(request, slug)
     # A task can carry `on_approve` — work that runs the moment a viewer approves
     # it — so WRITING one is the reshaping tier: an editor, or the agent itself
     # under its own login.
     if not agent.is_own_login(request.user):
         agent = agent_for_work(request, slug)
+    # Each `on_approve` turn says who owns the session it makes (canopy_sessions.ownership).
+    from apps.canopy_sessions import ownership  # noqa: PLC0415 — cycle: ownership imports agents.models
+
+    for p in payload:
+        for spec in p.on_approve:
+            ownership.check_spec(spec.model_dump(exclude_unset=True), user=request.user,
+                                 workspace_slug=agent.workspace_id)
     try:
         tasks = services.create_tasks(agent, [p.model_dump(exclude_unset=True) for p in payload],
                                       by_user=request.user)

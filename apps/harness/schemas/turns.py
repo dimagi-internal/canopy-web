@@ -17,6 +17,11 @@ from .common import Origin, Routing, normalize_origin
 from .sessions import LEGACY_SESSION_KEY, adopt_legacy_session_key
 
 
+#: How a child session is owned: its parent agent drives and closes it, or a named
+#: person takes it over (apps/canopy_sessions/ownership.py).
+Ownership = Literal["managed", "handoff"]
+
+
 class ParentIn(Schema):
     """What the caller was running INSIDE when it asked for this work — recorded
     on the new turn/session as `parent_*` + `provenance.parent`. Every field is
@@ -29,9 +34,25 @@ class ParentIn(Schema):
     turn: str = ""
     session: str = ""
     claude_session: str = ""
+    # Who owns the child this creates (apps/canopy_sessions/ownership.py); the same
+    # keys on the payload itself win over these.
+    ownership: Ownership | None = None
+    handoff_to: str | int | None = None
+    handoff_reason: str | None = Field(default=None, max_length=300)
 
 
-class TurnIn(Schema):
+class OwnershipFields(Schema):
+    """Who owns the child session a create makes. An agent's login creating a child
+    (one with a parent) must name `ownership`; `handoff` needs a one-line
+    `handoff_reason` and goes to `handoff_to` (an email or user id; default: the person
+    the parent turn works for). Refused 422 `ownership_required` otherwise."""
+
+    ownership: Ownership | None = None
+    handoff_to: str | int | None = None
+    handoff_reason: str | None = Field(default=None, max_length=300)
+
+
+class TurnIn(OwnershipFields):
     # Exactly one of agent_slug / project. Enforced in the view (422) rather than
     # by a validator so the error matches the rest of the harness's shape.
     agent_slug: str = ""
@@ -165,6 +186,11 @@ class TurnOut(Schema):
     parent_session_id: uuid.UUID | None = None
     parent_task: str = ""
     parent_claude_session: str = ""
+    # The ownership the session this turn makes is born with (`managed` / `handoff` / ""),
+    # and for a handoff whom (an email) and why (apps/canopy_sessions/ownership.py).
+    ownership: str = ""
+    handoff_to: str | None = None
+    handoff_reason: str = ""
     # The board task whose approved dispatch created this turn, if any — by its
     # ext_id, the way every route names a task (it is the agent's own task).
     raised_from_task_ext_id: str | None = None
@@ -248,6 +274,11 @@ class TurnOut(Schema):
         if cs is not None:
             return cs.workspace_id
         return obj.workspace_id
+
+    @staticmethod
+    def resolve_handoff_to(obj) -> str | None:
+        person = obj.handoff_to if getattr(obj, "handoff_to_id", None) else None
+        return person.email if person is not None else None
 
     @staticmethod
     def resolve_canopy_session_id(obj) -> uuid.UUID | None:
@@ -566,9 +597,10 @@ class TranscriptAppendOut(Schema):
     truncated: bool
 
 
-class TurnSpecIn(Schema):
+class TurnSpecIn(OwnershipFields):
     """One deferred Turn enqueue. `target_agent=""` means the task's own agent —
-    self-dispatch is the default; Ada's fan-out is this field set."""
+    self-dispatch is the default; Ada's fan-out is this field set. `ownership` (with
+    `handoff_reason`, `handoff_to`) is carried onto the turn for the session it makes."""
 
     prompt: str = ""
     target_agent: str = ""

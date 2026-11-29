@@ -20,6 +20,7 @@ import { setAppBarHidden, useAppBarHidden } from '@/components/AppLayout/appBarS
 import {
   archiveSession,
   closeSession,
+  setSessionOwnership,
   stopSession,
   transferSession,
   unarchiveSession,
@@ -35,6 +36,7 @@ import { scopedPath } from '@/lib/scopedLinks'
 import { SessionInfoPanel } from '@/components/chat/SessionInfoPanel'
 import { AddRepoToRunnerDialog } from '@/components/supervisor/AddRepoToRunnerDialog'
 import { useCloseReview } from './useCloseReview'
+import { useAuth } from '@/auth/AuthProvider'
 import { IdeTree, MODE_LABEL, STATE_LABEL, StateDot, sessionLabel } from './SessionTree'
 import { LIST_LIMIT, POLL_MS, useIdeData } from './useIdeData'
 import { RAIL_DEFAULT, clampRail, useIdePrefs } from './useIdePrefs'
@@ -44,6 +46,7 @@ import {
   NO_RUNNER,
   buildTree,
   childLinks,
+  collapsesUnderParent,
   deleteConsequence,
   runnerKey,
   sessionBelow,
@@ -97,6 +100,7 @@ export function IdePage() {
     live,
   } = useIdeData(state)
   const appBarHidden = useAppBarHidden()
+  const me = useAuth().user?.email ?? null
   const searchRef = useRef<HTMLInputElement>(null)
   const [menu, setMenu] = useState<{ session: ChatSession; x: number; y: number } | null>(null)
 
@@ -144,7 +148,7 @@ export function IdePage() {
     )
   }, [runners, sessions, filters.archived])
 
-  const tree = useMemo(() => buildTree(sessions, filters), [sessions, filters])
+  const tree = useMemo(() => buildTree(sessions, filters, undefined, me), [sessions, filters, me])
   // What each folder's + starts a session with: the agent of that name, else a
   // repo some online runner holds. A folder with neither gets no +.
   const repos = useMemo(() => repoChoices(runners), [runners])
@@ -190,7 +194,10 @@ export function IdePage() {
   }
   // Sessions the filters keep out of the tree. Said in the list itself, with a
   // way back: a runner switched off weeks ago otherwise reads as "no sessions".
-  const filteredOut = sessions.filter((s) => filters.archived || s.status !== 'archived').length - shown.length
+  const listedIds = useMemo(() => new Set(sessions.map((s) => s.id)), [sessions])
+  const filteredOut = sessions.filter(
+    (s) => (filters.archived || s.status !== 'archived') && !collapsesUnderParent(s, listedIds),
+  ).length - shown.length
   const showAll = () =>
     setFilters((f) => ({ ...DEFAULT_FILTERS, archived: f.archived }))
   // The agent panel's close review reads what is on screen, as you.
@@ -331,6 +338,14 @@ export function IdePage() {
         case 'archive':
           await archiveSession(s.id)
           setNote({ text: `Archived “${label(s)}”`, error: false })
+          break
+        case 'take-over':
+          await setSessionOwnership(s.id, { ownership: 'handoff' })
+          setNote({ text: `“${label(s)}” is yours to drive now`, error: false })
+          break
+        case 'hand-back':
+          await setSessionOwnership(s.id, { ownership: 'managed' })
+          setNote({ text: `Handed “${label(s)}” back to ${s.owner_agent_slug ?? 'its agent'}`, error: false })
           break
         case 'unarchive':
           await unarchiveSession(s.id)
@@ -507,10 +522,10 @@ export function IdePage() {
               checked={filters.mineOnly}
               onClick={() => setFilters((f) => ({ ...f, mineOnly: !f.mineOnly }))}
               data-testid="ide-mine-only"
-              title="Sessions you started, ran on your own machine or on a schedule you set up, or that an agent dispatched from one of those"
+              title="Sessions you started, ran on your own machine or on a schedule you set up, or that an agent dispatched from one of those, and sessions handed to you"
               className="text-[12px]"
             >
-              Started by me
+              Mine and handed to me
             </DropdownMenuCheckboxItem>
             <DropdownMenuCheckboxItem
               checked={filters.archived}
@@ -597,6 +612,7 @@ export function IdePage() {
           collapsedLinks={collapsedLinks}
           toggleLinks={toggleLinks}
           menuSessionId={menu?.session.id}
+          me={me}
           onRowMenu={(session, x, y) => setMenu({ session, x, y })}
           renamingId={renamingId}
           onRename={setRenamingId}
@@ -661,6 +677,7 @@ export function IdePage() {
           x={menu.x}
           y={menu.y}
           runners={runners}
+          me={me}
           onAction={(a) => void runAction(menu.session, a)}
           onDismiss={dismissMenu}
         />

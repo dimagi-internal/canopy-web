@@ -247,6 +247,12 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
         "parent_session_id": session.parent_session_id,
         "parent_task": session.parent_task,
         "parent_claude_session": session.parent_claude_session,
+        "relation": session.relation,
+        "ownership": session.ownership,
+        "handoff_to": session.handoff_to.email if session.handoff_to_id else None,
+        "handoff_reason": session.handoff_reason,
+        "owner_agent_slug": session.owner_agent.slug if session.owner_agent_id else None,
+        "reap_state": session.reap_state,
         "activity": session_activity.public(session.activity),
         # Where else the conversation is had (a Slack thread), from each channel's
         # own reader — canopy_sessions knows no channel (channel_bindings.py).

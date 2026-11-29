@@ -121,7 +121,7 @@ def handle(installation, inbound: Inbound, ask: str, agent=None) -> Outcome:
         branch.metadata[REVIEW_METADATA_KEY] = parent.metadata[REVIEW_METADATA_KEY]
     branch.save(update_fields=["metadata", "updated_at"])
     lineage.link(branch, parent, relation=lineage.BRANCH,
-                 claude_session=getattr(binding, "transcript_id", "") or "")
+                 claude_session=getattr(binding, "transcript_id", "") or "", by=user)
     # The branch carries the parent's words on (its seed), so it is held to what the
     # parent requires — sensitive before its first message, never only by a link.
     add_runner_requirements(branch, rr.requirements_of_session(parent))

@@ -1,9 +1,10 @@
 """The one shape every attention source returns — `AttentionRow`.
 
 A thing waiting on a person, wherever it lives: a task asking for a decision or
-parked on them, a request to join a workspace, a sign-off. Sessions are not
-attention items: Home lists the sessions you started from the session list
-itself (`/api/me/sessions/`, `started_by_you`), the same list /ide reads.
+parked on them, a request to join a workspace, a sign-off, a session handed to them
+(`canopy_sessions.attention`). Otherwise sessions are not attention items: Home lists
+the sessions you started from the session list itself (`/api/me/sessions/`,
+`started_by_you`), the same list /ide reads.
 
 Each owning app builds its own items (`<app>/attention.py`), so the rule for
 "is this waiting on you" stays where the thing is; this module only fixes

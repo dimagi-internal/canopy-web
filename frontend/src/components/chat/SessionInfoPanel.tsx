@@ -175,6 +175,38 @@ export function SessionInfoPanel({ sessionId }: { sessionId: string }) {
             {first?.prompt && <Row label="Brief" value={first.prompt.slice(0, 400) + (first.prompt.length > 400 ? "…" : "")} />}
           </Section>
 
+          <Section title="Ownership">
+            <div data-testid="session-info-ownership">
+              <Row label="Owned" value={ownershipText(s)} />
+              <Row label="Relation" value={s.relation ?? ""} />
+              <Row label="Owner agent" value={s.owner_agent_slug ?? ""} />
+              <Row label="Reaper" value={s.reap_state === "needs_judgment" ? "needs a decision: close or hand off" : s.reap_state ?? ""} />
+            </div>
+            {(info.children ?? []).length > 0 && (
+              <ul className="space-y-0.5" data-testid="session-info-children">
+                {(info.children ?? []).map((c) => (
+                  <li key={c.id} className="flex gap-2">
+                    <a href={`/ide/${c.id}`} className="truncate underline">{c.title || "(untitled)"}</a>
+                    <span className="text-muted-foreground">
+                      {[c.relation, c.ownership, c.status === "archived" ? "closed" : ""].filter(Boolean).join(" · ")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {(info.ownership_log ?? []).length > 0 && (
+              <ul className="space-y-0.5" data-testid="session-info-ownership-log">
+                {(info.ownership_log ?? []).map((e, i) => (
+                  <li key={i} className="text-muted-foreground">
+                    {when(e.at)} · {e.actor} · {e.kind.replace(/_/g, " ")}
+                    {e.handoff_to ? ` → ${e.handoff_to}` : ""}
+                    {e.reason ? ` — ${e.reason}` : ""}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+
           <Section title="Where it runs">
             {s.cli && (
               <div data-testid="session-info-cli">
@@ -233,6 +265,19 @@ export function SessionInfoPanel({ sessionId }: { sessionId: string }) {
       )}
     </div>
   );
+}
+
+/** Who drives a child session and must end it, in a few words. */
+export function ownershipText(s: {
+  ownership?: string;
+  owner_agent_slug?: string | null;
+  handoff_to?: string | null;
+  handoff_reason?: string;
+}): string {
+  if (s.ownership === "managed") return `managed by ${s.owner_agent_slug ?? "its parent agent"}`;
+  if (s.ownership === "handoff")
+    return `handed to ${s.handoff_to ?? "a person"}${s.handoff_reason ? ` — ${s.handoff_reason}` : ""}`;
+  return "";
 }
 
 /** Whose GitHub token this session's turns borrow, and why — the answer to "which agent's token is this?" */

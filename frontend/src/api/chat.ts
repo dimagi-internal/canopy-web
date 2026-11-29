@@ -398,6 +398,18 @@ export function archiveSession(id: string): Promise<ChatSession> {
   return request<ChatSession>(`/api/canopy-sessions/${encodeURIComponent(id)}/archive`, { method: "POST" });
 }
 
+export type OwnershipChange = components["schemas"]["OwnershipIn"];
+
+/** Take over (`handoff` to yourself), hand off (`handoff` + `handoff_to` + `reason`) or
+ *  hand back (`managed`) a child session — `POST /{id}/ownership`. */
+export function setSessionOwnership(id: string, body: OwnershipChange): Promise<ChatSession> {
+  return request<ChatSession>(`/api/canopy-sessions/${encodeURIComponent(id)}/ownership`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
 export function unarchiveSession(id: string): Promise<ChatSession> {
   return request<ChatSession>(`/api/canopy-sessions/${encodeURIComponent(id)}/unarchive`, { method: "POST" });
 }

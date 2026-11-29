@@ -219,7 +219,7 @@ def visible_session_q(user, *, brain: bool = False) -> Q:
     Tenancy is a separate and prior gate (`_visible_slugs`) — this narrows
     inside it and must never be used as the only check.
 
-    Eight ways in, the seventh the brain's (`_brain_project_q`, inert until its rollout gate):
+    Nine ways in, the seventh the brain's (`_brain_project_q`, inert until its rollout gate):
 
     1. you created it;
     2. you were made a participant — `SessionParticipant` is what "multiplayer"
@@ -271,6 +271,9 @@ def visible_session_q(user, *, brain: bool = False) -> Q:
        sessions" as leg 5 (`sessions_of_q`), the same exclusions (never sensitive, never a contact's,
        never deleted words, never one taken out of learning), read-only and never a pull. Never an
        agent's login: an agent reads a learning-mode person only as a coach (leg 5).
+    9. it is a `managed` child an agent's turn spawned, and you are that agent's own login
+       (`_managed_child_q`): an editor, so the parent can drive it and close it
+       (`ownership.py`). A `handoff` child gives the agent nothing beyond the other legs.
 
     **Leg 7 is opt-in, per surface (`brain=True`).** Every other caller (turn content, attachments,
     the chat socket, exports, Slack, people, push, a turn's reach) reads every leg but 7, so a
@@ -292,7 +295,7 @@ def visible_session_q(user, *, brain: bool = False) -> Q:
 
 
 def _own_legs_q(user) -> Q:
-    """Legs 1 to 6 and 8: the sessions of people, boxes, agents, coaching and learning mode. The brain's project leg
+    """Legs 1 to 6, 8 and 9: the sessions of people, boxes, agents, coaching and learning mode. The brain's project leg
     (`_brain_project_q`) is the seventh and is kept apart, so `read_through_brain_only` can ask whether
     it was the ONLY way in."""
     return (
@@ -305,7 +308,23 @@ def _own_legs_q(user) -> Q:
         | _coach_q(user)
         | _runner_admin_q(user)
         | _learning_mode_q(user)
+        | _managed_child_q(user)
     )
+
+
+def _managed_child_q(user) -> Q:
+    """Leg 9: a `managed` child session an agent's turn spawned is read (and driven:
+    `role_for` gives an editor) by that agent's own login, so it can see the work through
+    and close it (`ownership.py`). Never a `handoff` child: that is the person's."""
+    if not getattr(user, "is_authenticated", False):
+        return Q(pk__in=[])
+    return Q(ownership="managed", owner_agent__isnull=False, owner_agent__user=user)
+
+
+def is_managing_agent(user, session) -> bool:
+    """Whether `user` is the login of the agent whose turn spawned this `managed` child."""
+    return bool(getattr(user, "is_authenticated", False) and session.ownership == "managed"
+                and session.owner_agent_id and session.owner_agent.user_id == user.pk)
 
 
 def _brain_project_q(user) -> Q:
@@ -796,6 +815,9 @@ def role_for(user, session, *, brain: bool = False) -> str | None:
         # Runner-discovered, on YOUR box: your laptop, your conversation. You
         # work in it and decide who else is in it.
         derived = SessionParticipant.OWNER
+    elif is_managing_agent(user, session):
+        # Leg 9: the parent agent drives the managed child it spawned, and closes it.
+        derived = SessionParticipant.EDITOR
     elif session.origin == Session.ORIGIN_RUNNER and session.created_by_id is None:
         # Seen through a read-only leg (a coach's review grant, a runner admin,
         # an agent's own login on its own work):

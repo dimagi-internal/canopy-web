@@ -150,6 +150,7 @@ def enqueue_turn(
     job: str = "",
     job_repo: str = "",
     reads_for: int | None = None,
+    ownership=None,
 ) -> tuple[Turn, bool]:
     """Queued turns stack freely — the executing-turn index never blocks intake
     (new turns are born `queued`, which the index does not cover).
@@ -175,6 +176,9 @@ def enqueue_turn(
 
     `reads_for`: the one grantor a dispatch is for, already checked by the caller
     (`turn_gates.check_reads_for`). Never taken from `origin_ref`.
+
+    `ownership` (`canopy_sessions.ownership.Declared`, decided by the route) is what the
+    session a runner makes for it is born with (`ownership.adopt_from_turn`).
 
     `job` / `job_repo` (a schedule's fire and "Run now" only) make it a PLAIN JOB: it must
     be an agent's turn, routes `cloud_only`, and carries no prompt.
@@ -327,6 +331,7 @@ def enqueue_turn(
                 prompt=prompt,
                 job=job,
                 job_repo=job_repo,
+                **(ownership.fields() if ownership is not None and ownership.ownership else {}),
                 origin_ref=origin_ref or {},
                 routing=routing,
                 enqueued_by=enqueued_by if getattr(enqueued_by, "is_authenticated", False) else None,

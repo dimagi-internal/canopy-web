@@ -110,7 +110,10 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
     `parent={turn, session}` (the caller-context hook prints both ids) so the
     session the runner makes for it records where it came from and includes that
     conversation's people. A turn names an `agent_slug` or a `project`, not both;
-    a shape the target cannot take (a CLI, a pin, an origin) is a 422."""
+    a shape the target cannot take (a CLI, a pin, an origin) is a 422. An agent's
+    login dispatching from inside a turn says who owns the session it makes —
+    `ownership: managed` or `handoff` with `handoff_reason` — or is refused 422
+    `ownership_required`; past a spawn cap it is 422 `spawn_cap`."""
     turn_gates.check_shape(payload)
     origin_ref = turn_gates.capped_origin_ref(request, payload)
     agent, workspace = turn_gates.resolve_target(request, payload)
@@ -122,6 +125,13 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
     # them on the turn, and they are who asked for its mode (the claim re-checks them).
     if (refused := clis.refusal(agent, payload.cli or "")) is not None:
         raise HttpError(422, refused)
+    # Who owns the session the runner makes for it (canopy_sessions.ownership): an
+    # agent's dispatch declares a mode, else 422 `ownership_required` / `spawn_cap`.
+    from apps.canopy_sessions import ownership  # noqa: PLC0415 — canopy_sessions imports harness
+
+    declared = ownership.for_create(
+        request.user, parent=payload.parent, asked=ownership.requested(payload),
+        workspace_slug=agent.workspace_id if agent is not None else getattr(workspace, "slug", ""))
 
     turn, created = services.enqueue_turn(
         agent=agent,
@@ -145,6 +155,7 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
         parent=payload.parent,
         requested_cli=payload.cli or "",
         reads_for=reads_for,
+        ownership=declared,
     )
     from . import turn_access
 

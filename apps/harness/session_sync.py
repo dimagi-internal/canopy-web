@@ -128,6 +128,10 @@ def _thread_session(agent, project, workspace, thread_key, *, runner, turn=None)
     )
     if parent:
         _adopt_turn_parent(session, turn)
+    # Born with the ownership its turn was dispatched with (canopy_sessions.ownership).
+    from apps.canopy_sessions import ownership  # noqa: PLC0415 — canopy_sessions imports harness
+
+    ownership.adopt_from_turn(session, turn)
     return session
 
 
@@ -567,6 +571,13 @@ def link_turn_session(turn, session) -> bool:
     linked = bool(
         Turn.objects.filter(pk=turn.pk, canopy_session__isnull=True).update(canopy_session=session)
     )
+    if (linked and turn.ownership and not session.ownership and turn.parent_turn_id
+            and session.parent_turn_id == turn.parent_turn_id):
+        # A session made for this turn's dispatch before the turn was linked to it still
+        # takes the turn's ownership; never a session some other conversation started.
+        from apps.canopy_sessions import ownership  # noqa: PLC0415 — canopy_sessions imports harness
+
+        ownership.adopt_from_turn(session, turn)
     if linked and turn.cli:
         # A follow-up into it runs on the CLI that holds its history (`clis.allowed`).
         clis.pin_conversation([session.pk], turn.cli)

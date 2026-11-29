@@ -44,6 +44,8 @@ READERS: dict[str, str] = {
     "apps/canopy_sessions/conversation_keys.py": PLUMBING,
     "apps/canopy_sessions/exports.py": SHARING,
     "apps/canopy_sessions/maintenance.py": PLUMBING,
+    "apps/canopy_sessions/ownership.py": ("the orphan reaper asks whether a managed child's last reply asks "
+                                          "anything, to keep it open if so; keeps and sends no word"),
     "apps/canopy_sessions/placement.py": CHAT,
     "apps/canopy_sessions/private_attachments.py": PLUMBING,
     "apps/canopy_sessions/send.py": CHAT,

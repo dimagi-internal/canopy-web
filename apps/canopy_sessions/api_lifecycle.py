@@ -26,6 +26,7 @@ from . import (
     conversation_keys,
     filing,
     maintenance,
+    ownership,
     placement,
     send_paths,
     services,
@@ -72,7 +73,10 @@ OPERATION_LABEL = "canopy_sessions"
 def _set_status(request: HttpRequest, session_id: uuid.UUID, status: str) -> dict:
     session = _session_or_404(request, session_id, write=True)   # membership gate: non-member -> 404
     if status == Session.ARCHIVED:
+        was_open = session.status != Session.ARCHIVED
         control.archive_session(session, by=control.person_name(request.user), user=request.user)
+        if was_open:
+            ownership.note_closed(session, request.user)
     else:
         control.unarchive_session(session, user=request.user)
     return session_out(session)
@@ -91,6 +95,11 @@ def create_session(request: HttpRequest, payload: SessionCreateIn):
     """Create a chat session. Started from inside a canopy session? Pass
     `parent={turn, session}` (the caller-context hook prints both ids) so the new
     session records where it came from and includes that conversation's people.
+    An agent's login creating such a child says who owns it — `ownership: managed`
+    (its turn drives and closes it) or `handoff` with a one-line `handoff_reason`
+    (and `handoff_to`, default the person its turn works for) — or is refused 422
+    `ownership_required`; more open managed children than its turn may hold, or a
+    chain too deep, is 422 `spawn_cap`.
     An agent and a project together, a CLI the target cannot run (a chat with no
     agent runs on Claude Code only), or no workspace to start it in, is a 422."""
     if payload.agent_slug and payload.project:
@@ -166,10 +175,15 @@ def create_session(request: HttpRequest, payload: SessionCreateIn):
         # Directed new chat: stashed for the session's first send to pin onto
         # (as long as it's still unbound at that point) — see send.send_message.
         metadata["requested_runner_id"] = str(payload.runner_id)
+    # Who owns it, decided before anything is written: an agent's child declares a mode
+    # (`ownership.for_create`, 422 `ownership_required` / `spawn_cap`).
+    declared = ownership.for_create(request.user, parent=payload.parent,
+                                    asked=ownership.requested(payload), workspace_slug=workspace.slug)
     session = services.create_session(
         workspace=workspace, created_by=request.user, agent=agent,
         project=payload.project, title=payload.title, metadata=metadata,
         parent=payload.parent, conversation_key=offered, cli=payload.cli or "",
+        ownership=declared,
     )
     _ring_prepare(session)
     return session_out(session)
@@ -476,6 +490,8 @@ def close_session(request: HttpRequest, session_id: uuid.UUID):
     session = _session_or_404(request, session_id, write=True)   # membership gate: non-member -> 404
     outcome = control.close_session(session=session)
     ok = outcome in ("closing", "closed")
+    if ok:
+        ownership.note_closed(session, request.user)
     return {"ok": ok, "closing": outcome == "closing", "reason": "" if ok else outcome}
 
 

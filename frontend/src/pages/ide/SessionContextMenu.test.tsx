@@ -78,3 +78,28 @@ describe('SessionContextMenu', () => {
   })
 })
 
+
+describe('SessionContextMenu — ownership', () => {
+  function openAs(s: ChatSession, me: string) {
+    const onAction = vi.fn()
+    render(<SessionContextMenu session={s} x={10} y={10} runners={[]} me={me} onAction={onAction} onDismiss={() => {}} />)
+    return onAction
+  }
+
+  it('offers Take over on a managed child', () => {
+    const onAction = openAs(session({ ownership: 'managed', owner_agent_slug: 'ada' }), 'jj@dimagi.com')
+    fireEvent.click(screen.getByTestId('ide-menu-take-over'))
+    expect(onAction).toHaveBeenCalledWith({ kind: 'take-over' })
+    expect(screen.queryByTestId('ide-menu-hand-back')).toBeNull()
+  })
+
+  it('offers Hand back only to the person it was handed to', () => {
+    const handed = session({ ownership: 'handoff', handoff_to: 'jj@dimagi.com', owner_agent_slug: 'ada' })
+    const onAction = openAs(handed, 'jj@dimagi.com')
+    fireEvent.click(screen.getByTestId('ide-menu-hand-back'))
+    expect(onAction).toHaveBeenCalledWith({ kind: 'hand-back' })
+    cleanup()
+    openAs(handed, 'mate@dimagi.com')
+    expect(screen.queryByTestId('ide-menu-hand-back')).toBeNull()
+  })
+})
