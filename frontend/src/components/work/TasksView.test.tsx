@@ -89,7 +89,7 @@ describe('TasksView tabs', () => {
     expect(screen.getByTestId('tab-all').getAttribute('aria-selected')).toBe('true')
   })
 
-  it('an old ?waiting=me link opens Waiting on me', async () => {
+  it('an old ?waiting=me link opens Waiting on you', async () => {
     show('?waiting=me')
     await waitFor(() => expect(lastQuery()).toMatchObject({ waiting: 'me' }))
     expect(screen.getByTestId('tab-waiting').getAttribute('aria-selected')).toBe('true')

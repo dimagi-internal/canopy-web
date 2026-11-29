@@ -14,7 +14,7 @@ export type DueFilter = '' | 'overdue' | 'week' | 'none'
 
 export const TABS: { id: TabId; label: string; query: TaskQuery }[] = [
   { id: 'mine', label: 'My tasks', query: { assignee: 'me' } },
-  { id: 'waiting', label: 'Waiting on me', query: { waiting: 'me' } },
+  { id: 'waiting', label: 'Waiting on you', query: { waiting: 'me' } },
   { id: 'created', label: 'Created by me', query: { created_by: 'me' } },
   { id: 'all', label: 'All', query: {} },
 ]

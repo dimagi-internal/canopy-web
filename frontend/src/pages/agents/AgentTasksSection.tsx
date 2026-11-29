@@ -1,6 +1,6 @@
 // An agent's Tasks tab: the workspace task list pinned to this agent — the
 // same table, board and calendar as /w/:ws/tasks, so a task looks and behaves
-// the same here as everywhere else. "Waiting on me" is a tab, which is where
+// the same here as everywhere else. "Waiting on you" is a tab, which is where
 // `?waiting=me` (and the old Inbox address) lands; any change re-reads the
 // rail's waiting badge.
 import { useMemo, type JSX } from 'react'

@@ -88,7 +88,7 @@ const activity = (s: ChatSession) => Date.parse(s.last_activity_at) || 0
 
 export function HomePage(): JSX.Element {
   const auth = useAuth()
-  const { workspaces, loading: wsLoading } = useWorkspace()
+  const { workspaces, active, loading: wsLoading } = useWorkspace()
   const [data, setData] = useState<Attention | null>(null)
   const [sessionList, setSessionList] = useState<ChatSession[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -179,6 +179,11 @@ export function HomePage(): JSX.Element {
     }
   }
 
+  // One count, the same set as Tasks' "Waiting on you" (`waiting=me`, which the
+  // task rows here are built from): what is new, plus what has gone quiet or
+  // you hid. Only the new ones are listed open; the rest stay folded below.
+  const waitingTotal = now.length + quiet.length + hidden.length
+  const listWorkspace = filter || active
   const firstName = auth.status === 'authenticated' ? (auth.user.name || auth.user.email).split(/[ @]/)[0] : ''
   const shown = showAll ? live : live.slice(0, SHOWN)
 
@@ -188,11 +193,20 @@ export function HomePage(): JSX.Element {
         <div className="mb-4">
           <h1 className="text-xl font-semibold text-foreground">Home</h1>
           <p className="mt-1 text-[13px] text-muted-foreground">
-            {data == null
-              ? 'Your sessions, and what is waiting on you, across every workspace you are in.'
-              : now.length === 0
-                ? `Nothing new needs you${firstName ? `, ${firstName}` : ''}.`
-                : `${plural(now.length, 'task or request', 'tasks or requests')} waiting on you. Newest first.`}
+            {data == null ? (
+              'Your sessions, and what is waiting on you, across every workspace you are in.'
+            ) : waitingTotal === 0 ? (
+              `Nothing is waiting on you${firstName ? `, ${firstName}` : ''}.`
+            ) : (
+              <>
+                {waitingSummary(now.length, quiet.length, hidden.length)}{' '}
+                {listWorkspace && (
+                  <Link to={scopedPath(listWorkspace, '/tasks?tab=waiting')} className="text-primary hover:underline">
+                    See the list →
+                  </Link>
+                )}
+              </>
+            )}
           </p>
         </div>
 
@@ -301,7 +315,7 @@ export function HomePage(): JSX.Element {
 
         {now.length > 0 && (
           <Section
-            title="Tasks and requests"
+            title="Waiting on you"
             count={now.length}
             hint="Approvals, questions and tasks parked on you."
             open={showTasks}
@@ -372,7 +386,12 @@ export function HomePage(): JSX.Element {
   )
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+/** "3 waiting on you (1 gone quiet, 1 hidden)." — the whole set, and how much
+ *  of it is folded away, so the number matches the Tasks list it links to. */
+export function waitingSummary(now: number, quiet: number, hidden: number): string {
+  const folded = [quiet && `${quiet} gone quiet`, hidden && `${hidden} hidden`].filter(Boolean).join(', ')
+  return `${now + quiet + hidden} waiting on you${folded ? ` (${folded})` : ''}.`
+}
 
 function Section({ title, count, hint, open = true, onToggle, action, children }: {
   title: string
