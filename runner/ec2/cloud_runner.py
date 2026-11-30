@@ -14223,7 +14223,12 @@ def profiles_supported(plugin_root: pathlib.Path | None = None) -> int:
 #: completion notification has nobody to wake. canopy's one_shot_turn_guard hook
 #: blocks background Bash/subagents/waits when this is set — stated
 #: explicitly here rather than inferred from an unrelated variable.
-ONE_SHOT_TURN_ENV = {"CANOPY_ONE_SHOT_TURN": "1"}
+#: CLAUDE_CODE_DISABLE_BACKGROUND_TASKS stops Claude Code itself from moving a
+#: foreground command that outlives its Bash timeout into the background, and drops
+#: its hints to use run_in_background/Monitor: the guard refuses what the model asks
+#: for, this keeps Claude Code from doing it on its own. Every turn here is one-shot,
+#: so no turn kind is left needing background tasks.
+ONE_SHOT_TURN_ENV = {"CANOPY_ONE_SHOT_TURN": "1", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
 
 #: A turn canopy-web marks `isolated` (a learning run's: it read other people's sessions through `brain_read`)
 #: keeps nothing on this box for the agent's later turns: Claude Code's auto memory is off for it, so what it read
