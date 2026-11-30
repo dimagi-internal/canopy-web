@@ -18124,6 +18124,154 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/canopy-sessions/reaper/run": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Run the orphan reaper now, or see what it would do
+         * @description The orphan reaper's own sweep, by hand: a managed child whose parent turn is over
+         *     and that has idled out `SESSION_ORPHAN_TTL` is archived (`reaped`) when clearly inert,
+         *     else marked `needs_judgment`. `dry_run: true` says, per session, what it would do and
+         *     changes nothing. `session_ids` narrows it; `ignore_ttl` takes an orphan however briefly
+         *     idle. Over the workspaces where you may run the housekeeping. A run that would act
+         *     while the reaper is paused is 409 `reaper_paused`.
+         */
+        readonly post: operations["run_session_reaper"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/reaper/state": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Is the orphan reaper on
+         * @description The orphan reaper's kill switch: who turned it off or on, when and why.
+         */
+        readonly get: operations["get_session_reaper_state"];
+        readonly put?: never;
+        /**
+         * Pause or resume the orphan reaper
+         * @description Turn the orphan reaper off (`enabled: false`, with a `reason`) or back on. Off, its
+         *     clock does nothing and a run that would act is refused; a dry run still answers. One
+         *     switch for every workspace: it only ever stops housekeeping.
+         */
+        readonly post: operations["set_session_reaper_state"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/settle/state": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Is the turn-end settle on
+         * @description The turn-end settle's kill switch, and whether this deployment runs it at all
+         *     (`configured`, `SESSION_SETTLE_ENABLED`).
+         */
+        readonly get: operations["get_session_settle_state"];
+        readonly put?: never;
+        /**
+         * Pause or resume the turn-end settle
+         * @description Turn the turn-end settle off (`enabled: false`, with a `reason`) or back on. Off,
+         *     neither a turn's end nor its clock settles anything and a run that would act is refused;
+         *     a dry run still answers.
+         */
+        readonly post: operations["set_session_settle_state"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/settle/run": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Settle finished unattended sessions now, or see what it would do
+         * @description The turn-end settle over every top-level session that ran unattended (an agent's
+         *     own scheduled, triggered or inbound work in auto mode, not a person's conversation)
+         *     and was active since `since` (default 24h ago), optionally one `agent`'s: clearly done
+         *     → archived (`settled`); its last reply asks a person something → handed to the person
+         *     who set up its trigger, else its agent's owner (`handed_off`); anything else
+         *     `left_open`. Never a session bound to a Slack thread. `dry_run: true` changes nothing.
+         *     409 `settle_paused` while it is off.
+         */
+        readonly post: operations["run_session_settle"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/handoff-nudges/run": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Nudge stale handoffs now, or see which would be
+         * @description Every handoff open longer than `SESSION_HANDOFF_STALE` with no turn on it since it
+         *     was handed gets ONE push to its person and rises on their attention list; never a
+         *     second for the same handoff. `dry_run: true` lists them and sends nothing.
+         */
+        readonly post: operations["run_handoff_nudges"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/{session_id}/settle": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Settle one finished unattended session now, or see what it would do
+         * @description The turn-end settle for one session (as `POST /settle/run`). One that is not a
+         *     candidate comes back `skipped`, saying why. 404 for a session outside the workspaces
+         *     where you may run the housekeeping.
+         */
+        readonly post: operations["settle_session"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/canopy-sessions/": {
         readonly parameters: {
             readonly query?: never;
@@ -18152,8 +18300,9 @@ export interface paths {
          *
          *     Lineage and ownership: `parent_session` / `parent_turn` (its children), `ownership`
          *     (`managed`, `handoff`, or `none`), `handoff_to=me` (handed to you; or an email),
-         *     `reap_state` (`reaped`, `needs_judgment`, `none`), and `orphaned=true` (managed, its
-         *     parent turn over, still open).
+         *     `reap_state` (`reaped`, `needs_judgment`, `settled`, `none`; with it, `since` / `until`
+         *     window when that was decided), `orphaned=true` (managed, its parent turn over, still
+         *     open), and `handoff_stale=true` (a handoff open past `SESSION_HANDOFF_STALE`, untouched).
          */
         readonly get: operations["canopy_sessions_list_sessions"];
         readonly put?: never;
@@ -46266,6 +46415,12 @@ export interface components {
              * @default
              */
             readonly expected_canopy_version: string;
+            /** Canopy Version */
+            readonly canopy_version?: string | null;
+            /** Canopy Plugin Version */
+            readonly canopy_plugin_version?: string | null;
+            /** Canopy Behind */
+            readonly canopy_behind?: boolean | null;
             /**
              * Sync Version
              * @default 0
@@ -47704,6 +47859,11 @@ export interface components {
              * @default
              */
             readonly canopy_version: string;
+            /**
+             * Canopy Plugin Version
+             * @default
+             */
+            readonly canopy_plugin_version: string;
             /**
              * Refresh Floor Until
              * @default 0
@@ -51463,6 +51623,8 @@ export interface components {
              * @default
              */
             readonly reap_state: string;
+            /** Reaped At */
+            readonly reaped_at?: string | null;
             /**
              * Activity
              * @default {}
@@ -51588,6 +51750,21 @@ export interface components {
              */
             readonly take_overs: number;
             /**
+             * Settled
+             * @default 0
+             */
+            readonly settled: number;
+            /**
+             * Settle Handoffs
+             * @default 0
+             */
+            readonly settle_handoffs: number;
+            /**
+             * Nudges
+             * @default 0
+             */
+            readonly nudges: number;
+            /**
              * Spawn Cap Refusals
              * @default 0
              */
@@ -51597,6 +51774,125 @@ export interface components {
              * @default 0
              */
             readonly ownership_refusals: number;
+        };
+        /**
+         * SweepRowOut
+         * @description One session a sweep looked at. `title` is blank unless you may read the session.
+         *     `action`: reaped | needs_judgment | settled | handed_off | left_open | skipped | nudged.
+         */
+        readonly SweepRowOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /**
+             * Title
+             * @default
+             */
+            readonly title: string;
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+            /** Action */
+            readonly action: string;
+            /**
+             * Why
+             * @default
+             */
+            readonly why: string;
+        };
+        /** SweepRunOut */
+        readonly SweepRunOut: {
+            /** Dry Run */
+            readonly dry_run: boolean;
+            /**
+             * Counts
+             * @default {}
+             */
+            readonly counts: {
+                readonly [key: string]: number;
+            };
+            /**
+             * Rows
+             * @default []
+             */
+            readonly rows: readonly components["schemas"]["SweepRowOut"][];
+        };
+        /**
+         * SweepRunIn
+         * @description Run the orphan reaper by hand. `dry_run` says what it would do and changes nothing.
+         *     `session_ids` narrows it; `ignore_ttl` takes an orphan however briefly idle (its parent
+         *     turn must still be over and nothing running).
+         */
+        readonly SweepRunIn: {
+            /** Dry Run */
+            readonly dry_run: boolean;
+            /** Session Ids */
+            readonly session_ids?: readonly string[] | null;
+            /**
+             * Ignore Ttl
+             * @default false
+             */
+            readonly ignore_ttl: boolean;
+        };
+        /**
+         * SweepStateOut
+         * @description A sweep's kill switch. `configured`: whether this deployment runs it at all (its
+         *     setting), apart from the switch.
+         */
+        readonly SweepStateOut: {
+            /** Sweep */
+            readonly sweep: string;
+            /** Enabled */
+            readonly enabled: boolean;
+            /**
+             * Reason
+             * @default
+             */
+            readonly reason: string;
+            /** Changed By */
+            readonly changed_by?: string | null;
+            /** Changed At */
+            readonly changed_at?: string | null;
+            /**
+             * Configured
+             * @default true
+             */
+            readonly configured: boolean;
+        };
+        /** SweepStateIn */
+        readonly SweepStateIn: {
+            /** Enabled */
+            readonly enabled: boolean;
+            /**
+             * Reason
+             * @default
+             */
+            readonly reason: string;
+        };
+        /**
+         * SettleRunIn
+         * @description Settle the finished unattended top-level sessions active since `since` (default 24h
+         *     ago), optionally one agent's (`agent`, a slug).
+         */
+        readonly SettleRunIn: {
+            /** Dry Run */
+            readonly dry_run: boolean;
+            /** Since */
+            readonly since?: string | null;
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+        };
+        /** DryRunIn */
+        readonly DryRunIn: {
+            /** Dry Run */
+            readonly dry_run: boolean;
         };
         /**
          * ConversationKeyIn
@@ -52749,6 +53045,8 @@ export interface components {
              * @default
              */
             readonly reap_state: string;
+            /** Reaped At */
+            readonly reaped_at?: string | null;
             /**
              * Activity
              * @default {}
@@ -81603,6 +81901,372 @@ export interface operations {
             };
         };
     };
+    readonly run_session_reaper: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["SweepRunIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SweepRunOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly get_session_reaper_state: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SweepStateOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly set_session_reaper_state: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["SweepStateIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SweepStateOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly get_session_settle_state: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SweepStateOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly set_session_settle_state: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["SweepStateIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SweepStateOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly run_session_settle: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["SettleRunIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SweepRunOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly run_handoff_nudges: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["DryRunIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SweepRunOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly settle_session: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly session_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["DryRunIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SweepRunOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly canopy_sessions_list_sessions: {
         readonly parameters: {
             readonly query?: {
@@ -81630,8 +82294,9 @@ export interface operations {
                 readonly parent_turn?: string | null;
                 readonly ownership?: ("managed" | "handoff" | "none") | null;
                 readonly handoff_to?: string;
-                readonly reap_state?: ("reaped" | "needs_judgment" | "none") | null;
+                readonly reap_state?: ("reaped" | "needs_judgment" | "settled" | "none") | null;
                 readonly orphaned?: boolean | null;
+                readonly handoff_stale?: boolean | null;
                 readonly agent?: string;
             };
             readonly header?: never;

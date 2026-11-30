@@ -1,0 +1,75 @@
+"""The world the child-session ownership tests share: a workspace with jj (owner), mate
+(editor), Ada and Hal (agents whose logins are editors), a chat of jj's with Ada whose turn is
+running, and jj's runner — plus the few helpers that make a child in it."""
+from __future__ import annotations
+
+import uuid
+from datetime import timedelta
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.test import Client
+from django.utils import timezone
+
+from apps.agents.models import Agent
+from apps.canopy_sessions.models import Message, Session, SessionParticipant
+from apps.harness.models import Runner, Turn
+from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.access_helpers import editors_run
+from tests.token_helpers import pat_client
+
+User = get_user_model()
+
+
+@pytest.fixture
+def w():
+    jj = User.objects.create_user("jj", "jj@dimagi.com")
+    mate = User.objects.create_user("mate", "mate@dimagi.com")
+    ada_login = User.objects.create_user("ada", "ada@dimagi-ai.com")
+    hal_login = User.objects.create_user("hal", "hal@dimagi-ai.com")
+    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=jj)
+    for u, role in ((jj, WorkspaceMembership.OWNER), (mate, WorkspaceMembership.EDITOR),
+                    (ada_login, WorkspaceMembership.EDITOR), (hal_login, WorkspaceMembership.EDITOR)):
+        WorkspaceMembership.objects.create(workspace=ws, user=u, role=role)
+    ada = Agent.objects.create(slug="ada", name="Ada", workspace=ws, owner=jj, user=ada_login)
+    hal = Agent.objects.create(slug="hal", name="Hal", workspace=ws, owner=jj, user=hal_login)
+    editors_run(hal)
+    parent = Session.objects.create(workspace=ws, agent=ada, created_by=jj, title="jj and ada")
+    SessionParticipant.objects.create(session=parent, user=jj, role=SessionParticipant.OWNER)
+    turn = Turn.objects.create(chat_session=parent, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="go",
+                               idempotency_key=uuid.uuid4().hex, initiator_kind="user", initiator_user=jj,
+                               initiator_assurance="session", status=Turn.RUNNING)
+    box = Runner.objects.create(name="cloud-1", kind=Runner.EMDASH, owner=jj, workspace=ws,
+                                status=Runner.ONLINE, last_heartbeat_at=timezone.now())
+    return {"ws": ws, "jj": jj, "mate": mate, "ada": ada, "hal": hal, "ada_login": ada_login,
+            "parent": parent, "turn": turn, "box": box}
+
+
+def _create(client, w, **body):
+    payload = {"agent_slug": "hal", "title": "child",
+               "parent": {"turn": str(w["turn"].pk), "session": str(w["parent"].pk)}, **body}
+    return client.post("/api/canopy-sessions/", payload, content_type="application/json")
+
+
+def _as(user) -> Client:
+    c = Client()
+    c.force_login(user)
+    return c
+
+
+def _managed_child(w):
+    r = _create(pat_client(w["ada_login"]), w, ownership="managed")
+    return Session.objects.get(pk=r.json()["id"])
+
+
+def _orphan(w, *, reply="All done, PR merged.", turn_status=Turn.DONE):
+    child = _managed_child(w)
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
+    Turn.objects.create(chat_session=child, origin=Turn.ORIGIN_API, prompt="x", status=turn_status,
+                        idempotency_key=uuid.uuid4().hex)
+    Message.objects.create(session=child, role=Message.USER, plaintext="go", typed=True, turn_index=0)
+    Message.objects.create(session=child, role=Message.ASSISTANT, plaintext=reply, turn_index=1)
+    old = timezone.now() - timedelta(days=2)
+    Session.objects.filter(pk=child.pk).update(created_at=old)
+    Message.objects.filter(session=child).update(created_at=old)
+    return child

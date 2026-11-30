@@ -610,8 +610,10 @@ class SessionOut(Schema):
     handoff_reason: str = ""
     #: The agent whose turn spawned it (the parent turn's agent).
     owner_agent_slug: str | None = None
-    #: What the orphan reaper decided: "" | reaped | needs_judgment.
+    #: What the orphan reaper or the turn-end settle decided: "" | reaped | needs_judgment |
+    #: settled; and when.
     reap_state: str = ""
+    reaped_at: dt.datetime | None = None
     # What the session DID, folded from its transcript as it was ingested: cwd(s),
     # repos, remotes, branches, PRs created/merge-requested, edited directories,
     # MCP tool counts. Shape and limits: apps/canopy_sessions/activity.py. The
@@ -786,8 +788,66 @@ class LineageStatsRowOut(Schema):
     needs_judgment: int = 0
     handoffs_open_stale: int = 0
     take_overs: int = 0
+    #: Unattended top-level sessions the turn-end settle archived, and handed to a person.
+    settled: int = 0
+    settle_handoffs: int = 0
+    #: Stale handoffs nudged (one each).
+    nudges: int = 0
     spawn_cap_refusals: int = 0
     ownership_refusals: int = 0
+
+
+class SweepRunIn(Schema):
+    """Run the orphan reaper by hand. `dry_run` says what it would do and changes nothing.
+    `session_ids` narrows it; `ignore_ttl` takes an orphan however briefly idle (its parent
+    turn must still be over and nothing running)."""
+    dry_run: bool
+    session_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
+    ignore_ttl: bool = False
+
+
+class SettleRunIn(Schema):
+    """Settle the finished unattended top-level sessions active since `since` (default 24h
+    ago), optionally one agent's (`agent`, a slug)."""
+    dry_run: bool
+    since: dt.datetime | None = None
+    agent: str = Field(default="", max_length=100)
+
+
+class DryRunIn(Schema):
+    dry_run: bool
+
+
+class SweepRowOut(Schema):
+    """One session a sweep looked at. `title` is blank unless you may read the session.
+    `action`: reaped | needs_judgment | settled | handed_off | left_open | skipped | nudged."""
+    id: uuid.UUID
+    title: str = ""
+    agent: str = ""
+    action: str
+    why: str = ""
+
+
+class SweepRunOut(Schema):
+    dry_run: bool
+    counts: dict[str, int] = {}
+    rows: list[SweepRowOut] = []
+
+
+class SweepStateIn(Schema):
+    enabled: bool
+    reason: str = Field(default="", max_length=300)
+
+
+class SweepStateOut(Schema):
+    """A sweep's kill switch. `configured`: whether this deployment runs it at all (its
+    setting), apart from the switch."""
+    sweep: str
+    enabled: bool
+    reason: str = ""
+    changed_by: str | None = None
+    changed_at: dt.datetime | None = None
+    configured: bool = True
 
 
 class LineageStatsOut(Schema):

@@ -812,8 +812,16 @@ SESSION_ORPHAN_TTL = env.int("SESSION_ORPHAN_TTL", default=24 * 3600)
 # turn, and how deep a chain of child sessions may go.
 SESSION_SPAWN_CAP_MANAGED_PER_TURN = env.int("SESSION_SPAWN_CAP_MANAGED_PER_TURN", default=8)
 SESSION_SPAWN_CAP_DEPTH = env.int("SESSION_SPAWN_CAP_DEPTH", default=3)
-# A handoff nobody has closed this long (seconds) counts as unaccepted in lineage-stats.
+# A handoff nobody has closed or touched this long (seconds) is stale: counted in lineage-stats,
+# and nudged once (apps/canopy_sessions/housekeeping.py::nudge_stale_handoffs).
 SESSION_HANDOFF_STALE = env.int("SESSION_HANDOFF_STALE", default=48 * 3600)
+SESSION_HANDOFF_NUDGE_TICK_S = env.int("SESSION_HANDOFF_NUDGE_TICK_S", default=1800)
+# The turn-end settle (apps/canopy_sessions/housekeeping.py::settle): a top-level session whose
+# turn ran unattended is archived when done, handed to its person when it asks something. Its
+# runtime kill switch is in the DB (`POST /api/canopy-sessions/settle/state`); this turns it off
+# for the deployment. The clock re-checks recent ones every SESSION_SETTLE_TICK_S.
+SESSION_SETTLE_ENABLED = env.bool("SESSION_SETTLE_ENABLED", default=True)
+SESSION_SETTLE_TICK_S = env.int("SESSION_SETTLE_TICK_S", default=900)
 
 
 # --- Auto-debug: a failed turn starts a debugger turn (apps/harness/auto_debug.py) ---

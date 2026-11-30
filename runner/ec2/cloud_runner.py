@@ -1483,6 +1483,9 @@ def _marketplace_canopy_version() -> str:
 #: on the heartbeat reply; "" = unknown). The clone on the box is not enough to
 #: judge by: a box whose clone is as stale as its CLI reads self-consistent.
 _CANOPY_CLI: dict = {"v": None}
+#: The installed canopy plugin's version (`installed_plugins.json`, read by the plugins
+#: check; "" = not read), reported beside the CLI's as `canopy_plugin_version`.
+_CANOPY_PLUGIN: dict = {"v": ""}
 _CANOPY_RELEASE: dict = {"v": ""}
 
 
@@ -1642,6 +1645,7 @@ def _plugins_check(now: float | None = None, home: pathlib.Path | None = None) -
         versions.append(f"{name} {version}")
         if key == "canopy@canopy":
             canopy_version = str(entry.get("version") or "")
+            _CANOPY_PLUGIN["v"] = canopy_version
         sha = str(entry.get("gitCommitSha") or "")
         loc = str((markets.get(key.rpartition("@")[2]) or {}).get("installLocation") or "")
         if not sha:
@@ -1749,6 +1753,7 @@ def health_report() -> dict:
     # for a refresh (canopy_release.refresh_owed). "" = unknown.
     return {"checks": checks, "checked_at": time.time(), "bootstrapped_at": _BOOTSTRAPPED_AT,
             "canopy_version": _CANOPY_CLI["v"] or "",
+            "canopy_plugin_version": _CANOPY_PLUGIN["v"] or "",
             "refresh_floor_until": _refresh_floor_until(),
             # Why this box is not asking for work for the moment ("" = it is); what a
             # queued turn's status says instead of "picking this up".

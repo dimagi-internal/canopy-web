@@ -93,8 +93,8 @@ def list_sessions(
     of_user: int | None = None, slack_channel: str = "",
     parent_session: uuid.UUID | None = None, parent_turn: uuid.UUID | None = None,
     ownership: Literal["managed", "handoff", "none"] | None = None, handoff_to: str = "",
-    reap_state: Literal["reaped", "needs_judgment", "none"] | None = None,
-    orphaned: bool | None = None, agent: str = "",
+    reap_state: Literal["reaped", "needs_judgment", "settled", "none"] | None = None,
+    orphaned: bool | None = None, handoff_stale: bool | None = None, agent: str = "",
 ):
     """The sessions you can see: waiting on you first, then running, then most
     recent activity — at most `limit` (≤ 500) of them, with no paging.
@@ -115,8 +115,9 @@ def list_sessions(
 
     Lineage and ownership: `parent_session` / `parent_turn` (its children), `ownership`
     (`managed`, `handoff`, or `none`), `handoff_to=me` (handed to you; or an email),
-    `reap_state` (`reaped`, `needs_judgment`, `none`), and `orphaned=true` (managed, its
-    parent turn over, still open).
+    `reap_state` (`reaped`, `needs_judgment`, `settled`, `none`; with it, `since` / `until`
+    window when that was decided), `orphaned=true` (managed, its parent turn over, still
+    open), and `handoff_stale=true` (a handoff open past `SESSION_HANDOFF_STALE`, untouched).
     """
     # The ONE list: every session the caller can see in their workspaces — their
     # own web sessions UNION any session that has a RunnerBinding
@@ -137,7 +138,8 @@ def list_sessions(
         slack_channel=slack_channel, agent=agent,
         lineage=LineageFilter(parent_session=parent_session, parent_turn=parent_turn,
                               ownership=ownership or "", handoff_to=handoff_to,
-                              reap_state=reap_state or "", orphaned=orphaned),
+                              reap_state=reap_state or "", orphaned=orphaned,
+                              handoff_stale=handoff_stale),
     ).order_by("-created_at")
 
     # Every row says which mode drove it — the list shows it on each card, so an

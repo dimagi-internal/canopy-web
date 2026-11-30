@@ -126,6 +126,13 @@ class LineageFilter:
     handoff_to: str = ""
     reap_state: str = ""
     orphaned: bool | None = None
+    handoff_stale: bool | None = None
+
+    @property
+    def windows_decision(self) -> bool:
+        """`since`/`until` read when the reaper or settle decided (`reaped_at`), not the
+        last activity, while the list filters on a decision."""
+        return bool(self.reap_state) and self.reap_state != "none"
 
     def apply(self, rows, user):
         from . import ownership as owning  # noqa: PLC0415 — cycle: ownership -> control -> api's helpers
@@ -147,6 +154,9 @@ class LineageFilter:
             rows = rows.filter(owning.orphaned_q())
         elif self.orphaned is False:
             rows = rows.exclude(owning.orphaned_q())
+        if self.handoff_stale is not None:
+            stale = owning.stale_handoffs(Session.objects.all()).values("pk")
+            rows = rows.filter(pk__in=stale) if self.handoff_stale else rows.exclude(pk__in=stale)
         return rows
 
 
@@ -264,10 +274,12 @@ def _filtered_sessions(
     # `_activity` is transcript_read.last_activity_at's rule in SQL, so a window and a
     # cursor can be applied to it.
     rows = transcript_read.with_activity(transcript_read.with_opening(rows)).distinct()
+    # While filtering on a reaper/settle decision, the window is when it was decided.
+    at = "reaped_at" if lineage is not None and lineage.windows_decision else "_activity"
     if since is not None:
-        rows = rows.filter(_activity__gte=_aware(since))
+        rows = rows.filter(**{f"{at}__gte": _aware(since)})
     if until is not None:
-        rows = rows.filter(_activity__lt=_aware(until))
+        rows = rows.filter(**{f"{at}__lt": _aware(until)})
     if state == "active":
         rows = staleness.active(rows)
     elif state == "archived":

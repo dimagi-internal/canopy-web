@@ -12,7 +12,7 @@ from apps.attention.types import YOUR_MOVE, AttentionRow
 from apps.harness import sensitivity
 from apps.workspaces.links import scoped_path
 
-from . import access, ownership, transcript_read
+from . import access, housekeeping, ownership, transcript_read
 from .models import Session
 
 LIMIT = 200
@@ -26,7 +26,7 @@ def items(request, *, slugs: set[str]) -> list[AttentionRow]:
         .exclude(status=Session.ARCHIVED)
         .exclude(Q(relation__in=list(ownership.BORN_REASON)) & Q(created_by=F("handoff_to")))
         .select_related("agent", "owner_agent")
-    ).distinct().order_by("-_activity")[:LIMIT]
+    ).annotate(_nudged=housekeeping.last_nudge()).distinct().order_by("-_activity")[:LIMIT]
     out = []
     for s in rows:
         private = sensitivity.is_sensitive(s)
@@ -40,7 +40,8 @@ def items(request, *, slugs: set[str]) -> list[AttentionRow]:
             body=f"Handed to you by {who}" if who else "",
             workspace=s.workspace_id,
             url=scoped_path(s.workspace_id, f"/sessions/{s.pk}"),
-            last_activity_at=s._activity,
+            # A stale handoff's nudge lifts it again (`housekeeping.nudge_stale_handoffs`).
+            last_activity_at=max(t for t in (s._activity, s._nudged) if t is not None),
             agent_slug=s.agent.slug if s.agent_id else "",
             actions=("open",),
             target={"session": str(s.pk)},

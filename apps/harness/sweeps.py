@@ -140,12 +140,42 @@ def orphan_reap_every_s() -> float:
 def reap_orphan_sessions() -> None:
     """The managed-child orphan reaper (apps/canopy_sessions/ownership.py::reap): a managed
     child whose parent turn is over and that has idled out `SESSION_ORPHAN_TTL` is archived
-    when clearly inert, else marked `needs_judgment`. Never closes on doubt."""
-    from apps.canopy_sessions import ownership  # noqa: PLC0415 — canopy_sessions imports harness
+    when clearly inert, else marked `needs_judgment`. Never closes on doubt. Nothing while
+    its kill switch is off (`housekeeping.reaper_tick`)."""
+    from apps.canopy_sessions import housekeeping, ownership  # noqa: PLC0415 — canopy_sessions imports harness
 
-    counts = ownership.reap()
-    if any(counts.values()):
-        logger.info("orphan reaper: %s", counts)
+    rows = housekeeping.reaper_tick()
+    if rows:
+        logger.info("orphan reaper: %s", ownership.counts(rows))
+
+
+def settle_every_s() -> float:
+    return float(getattr(settings, "SESSION_SETTLE_TICK_S", 900) or 0)
+
+
+def settle_unattended_sessions() -> None:
+    """The turn-end settle's backstop (apps/canopy_sessions/housekeeping.py::settle): a
+    finished unattended top-level session whose last reply had not arrived when its turn
+    ended. Nothing while `SESSION_SETTLE_ENABLED` is off or its kill switch is."""
+    from apps.canopy_sessions import housekeeping, ownership  # noqa: PLC0415 — canopy_sessions imports harness
+
+    rows = housekeeping.settle_tick()
+    if rows:
+        logger.info("settle: %s", ownership.counts(rows, keys=()))
+
+
+def handoff_nudge_every_s() -> float:
+    return float(getattr(settings, "SESSION_HANDOFF_NUDGE_TICK_S", 1800) or 0)
+
+
+def nudge_stale_handoffs() -> None:
+    """One push per handoff left untouched past `SESSION_HANDOFF_STALE`
+    (apps/canopy_sessions/housekeeping.py::nudge_stale_handoffs)."""
+    from apps.canopy_sessions import housekeeping  # noqa: PLC0415 — canopy_sessions imports harness
+
+    rows = housekeeping.nudge_tick()
+    if rows:
+        logger.info("stale handoffs nudged: %d", len(rows))
 
 
 def register() -> None:
@@ -158,3 +188,5 @@ def register() -> None:
     ticks.register("harness.retire_mail_anchors", retire_mail_anchors, mail_anchor_sweep_every_s)
     ticks.register("harness.release_held_mail", release_held_mail, 60)
     ticks.register("harness.reap_orphan_sessions", reap_orphan_sessions, orphan_reap_every_s)
+    ticks.register("harness.settle_unattended_sessions", settle_unattended_sessions, settle_every_s)
+    ticks.register("harness.nudge_stale_handoffs", nudge_stale_handoffs, handoff_nudge_every_s)

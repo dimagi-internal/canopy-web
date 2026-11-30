@@ -178,15 +178,19 @@ def _laptop_health(cfg: Config) -> dict | None:
     from . import login_probe
     from . import update as update_mod
 
+    from . import cli_refresh
+
     report = refresh.health()
     # The updater's answer, and when this box's Claude login was last proven
     # (login_probe.py — only once a signed-out box has probed).
     extra = [c for c in (update_mod.health_check(cfg), login_probe.health_check(cfg)) if c]
-    if not extra:
+    # What canopy this box runs (CLI and plugin), so the runner list can say who is behind.
+    versions = {k: v for k, v in cli_refresh.versions().items() if v}
+    if not extra and not versions:
         return report
     names = {c["name"] for c in extra}
     base = report or {"checks": [], "bootstrapped_at": 0}
-    return {**base, "checked_at": time.time(),
+    return {**base, **versions, "checked_at": time.time(),
             "checks": [c for c in base.get("checks") or [] if c.get("name") not in names] + extra}
 
 

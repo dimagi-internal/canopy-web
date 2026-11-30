@@ -163,6 +163,17 @@ def ran_on_its_own_q() -> Q:
     return Q(Exact(mode, "auto")) & (~conversation | Q(Exact(by_agent, True)))
 
 
+def unattended_q(person_mail: Q | None = None, for_a_person: Q | None = None) -> Q:
+    """Under a Session queryset: nobody was attending it when it ran — it ran on its own
+    (`ran_on_its_own_q`), and it is neither mail a member sent (`person_mail_q`) nor an
+    agent's work for a person (`for_a_person_q`). The leg the cloud runner's sessions retire
+    on (`_predicates`), and what the turn-end settle archives or hands off
+    (`housekeeping.settle`). The two Q's may be passed in when the caller already built them."""
+    person_mail = person_mail if person_mail is not None else person_mail_q()
+    for_a_person = for_a_person if for_a_person is not None else for_a_person_q()
+    return ran_on_its_own_q() & ~person_mail & ~for_a_person
+
+
 def person_mail_q() -> Q:
     """Under a Session queryset: its first claimed turn is mail from a canopy member
     (`initiator_kind="user"`, proven by the message's DMARC alignment). Not a trigger's
@@ -276,7 +287,7 @@ def _predicates() -> _Predicates:
     for_a_person = for_a_person_q()
     conversation = (Q(Exact(first("origin"), Turn.ORIGIN_CANOPY_WEB_CHAT)) | slack_thread
                     | person_mail | for_a_person)
-    ran_on_its_own = ran_on_its_own_q() & ~person_mail & ~for_a_person
+    ran_on_its_own = unattended_q(person_mail, for_a_person)
     # Idle: no driving turn created or finished within CLOUD_CHAT_IDLE. Turn times,
     # not the binding's: a cloud binding's `live_seen_at` is stamped per turn and
     # its `last_interacted_at` is never reported.

@@ -191,3 +191,14 @@ def _isolate_claude_config(monkeypatch, tmp_path):
     test writing it would trust a folder for every live session."""
     from canopy_runner import claude_trust
     monkeypatch.setattr(claude_trust, "config_path", lambda: tmp_path / "claude.json")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_canopy_versions(monkeypatch, request):
+    """The heartbeat reports the installed canopy versions (`cli_refresh.versions`), which
+    runs the real `canopy --version`: never in a test that drives the heartbeat. The
+    module's own tests opt out of this stub."""
+    if request.module.__name__.endswith("test_cli_refresh"):
+        return
+    from canopy_runner import cli_refresh
+    monkeypatch.setattr(cli_refresh, "versions", lambda *a, **kw: {"canopy_version": "", "canopy_plugin_version": ""})
