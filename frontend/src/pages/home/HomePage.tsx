@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 
 import { type ProjectOut } from '@/api/agents'
 import { hide, loadAttention, unhide, type Attention, type AttentionRow } from '@/api/attention'
@@ -94,7 +94,6 @@ export function HomePage(): JSX.Element {
   const [sessionList, setSessionList] = useState<ChatSession[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [newChatError, setNewChatError] = useState<string | null>(null)
-  const [filter, setFilter] = useState<string>('')
   const [showAll, setShowAll] = useState(false)
   const [showTasks, setShowTasks] = useState(true)
   const [showQuiet, setShowQuiet] = useState(false)
@@ -114,7 +113,14 @@ export function HomePage(): JSX.Element {
 
   const names = useMemo(() => new Map(workspaces.map((w) => [w.slug, w.display_name])), [workspaces])
   const multi = workspaces.length > 1
-  const inFilter = (i: AttentionRow) => !filter || i.workspace === filter
+  // Home's scope is the header's workspace switcher (`?workspace=`, "All
+  // workspaces" by default): one control, not a second row of chips beside it.
+  // A workspace covers the ones below it, as every list pinned to it does.
+  const [params] = useSearchParams()
+  const filter = homeScope(params.get('workspace'), workspaces)
+  const scope = useMemo(() => (filter ? subtree(filter, workspaces) : null), [filter, workspaces])
+  const inScope = (ws: string) => !scope || scope.has(ws)
+  const inFilter = (i: AttentionRow) => inScope(i.workspace)
   const now = (data?.now ?? []).filter(inFilter)
   const quiet = (data?.quiet ?? []).filter(inFilter)
   const hidden = (data?.hidden ?? []).filter(inFilter)
@@ -122,7 +128,7 @@ export function HomePage(): JSX.Element {
     () => (sessionList ?? []).filter((s) => matches(s, STARTED_BY_ME)).sort((a, b) => activity(b) - activity(a)),
     [sessionList],
   )
-  const live = mine.filter((s) => !filter || s.workspace === filter)
+  const live = mine.filter((s) => inScope(s.workspace))
   const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsed)
   function toggleGroup(key: string) {
     setCollapsed((prev) => {
@@ -133,11 +139,6 @@ export function HomePage(): JSX.Element {
       return next
     })
   }
-  const counts = useMemo(() => {
-    const c = new Map<string, number>()
-    for (const w of [...(data?.now ?? []), ...mine].map((i) => i.workspace)) c.set(w, (c.get(w) ?? 0) + 1)
-    return c
-  }, [data, mine])
 
   // Optimistic: the row leaves at once; a failure puts it back on the next read.
   function drop(keys: string[]) {
@@ -214,28 +215,6 @@ export function HomePage(): JSX.Element {
         <PendingInvites />
 
         {workspaces.length > 0 && <AlertList title="Alerts" hideEmpty showCounts showDismissed className="mb-6" />}
-
-        {multi && (
-          <div className="mb-3 flex flex-wrap gap-1.5 text-[12px]" role="group" aria-label="Workspace">
-            {[{ slug: '', label: 'All workspaces' }, ...workspaces.map((w) => ({ slug: w.slug, label: w.display_name }))]
-              .filter((w) => !w.slug || counts.get(w.slug) || filter === w.slug)
-              .map((w) => (
-                <button
-                  key={w.slug || 'all'}
-                  type="button"
-                  onClick={() => setFilter(w.slug)}
-                  className={`rounded-full border px-2.5 py-0.5 ${
-                    filter === w.slug
-                      ? 'border-primary/30 bg-primary/10 font-medium text-primary'
-                      : 'border-border text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {w.label}
-                  {w.slug && counts.get(w.slug) ? <span className="ml-1 tabular-nums">{counts.get(w.slug)}</span> : null}
-                </button>
-              ))}
-          </div>
-        )}
 
         {undo && (
           <div className="mb-3 flex items-center justify-between gap-3 rounded border border-border bg-card px-3 py-2 text-[13px]">
@@ -385,6 +364,26 @@ export function HomePage(): JSX.Element {
       </aside>
     </div>
   )
+}
+
+/** The workspace Home is scoped to: `?workspace=` when it names one you are in, else all. */
+export function homeScope(raw: string | null, workspaces: readonly { slug: string }[]): string {
+  return raw && workspaces.some((w) => w.slug === raw) ? raw : ''
+}
+
+/** `root` and every workspace below it that you are in. */
+export function subtree(root: string, workspaces: readonly { slug: string; parent?: string | null }[]): Set<string> {
+  const out = new Set([root])
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const w of workspaces) {
+      if (w.parent && out.has(w.parent) && !out.has(w.slug)) {
+        out.add(w.slug)
+        grew = true
+      }
+    }
+  }
+  return out
 }
 
 /** "3 waiting on you (1 gone quiet, 1 hidden)." — the whole set, and how much

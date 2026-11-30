@@ -25,6 +25,9 @@ interface WorkspaceCtx {
   // full reload, then gets surprised by a 403 on the very next owner-only
   // action it still thinks it can take.
   refresh: () => Promise<void>
+  /** Make `slug` the workspace root pages stand in, as picking it on a tenant
+   *  page does: Home's switcher filters Home and moves the menus with it. */
+  remember: (slug: string) => void
 }
 
 const Ctx = createContext<WorkspaceCtx | null>(null)
@@ -85,13 +88,19 @@ export function WorkspaceProvider({
     }
   }, [])
 
+  // Bumped by `remember` so a choice made off a tenant page re-renders at once.
+  const [, setRemembered] = useState(0)
+  const remember = useCallback((slug: string) => {
+    writeRemembered(slug)
+    setRemembered((n) => n + 1)
+  }, [])
   const active = resolveActiveWorkspace(workspaces, urlSlug, readRemembered())
   // Remember a workspace only once it is confirmed a membership — a bad slug in
   // a pasted URL must not become the default for every root page after it.
   useEffect(() => {
     if (urlSlug && workspaces.some((w) => w.slug === urlSlug)) writeRemembered(urlSlug)
   }, [urlSlug, workspaces])
-  return <Ctx.Provider value={{ workspaces, guestOf, active, loading, refresh }}>{children}</Ctx.Provider>
+  return <Ctx.Provider value={{ workspaces, guestOf, active, loading, refresh, remember }}>{children}</Ctx.Provider>
 }
 
 /** The caller's role in `slug`, or null when it is unknown — outside a
