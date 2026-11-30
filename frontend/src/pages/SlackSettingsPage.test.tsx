@@ -25,6 +25,9 @@ vi.mock('@/api/slack', async (orig) => ({
   disallowSlackChannel: vi.fn(async () => base),
 }))
 
+const role = vi.hoisted(() => ({ current: 'admin' }))
+vi.mock('@/workspace/WorkspaceProvider', () => ({ useWorkspaceRole: () => role.current }))
+
 const { SlackSettingsPage } = await import('./SlackSettingsPage')
 
 afterEach(() => cleanup())
@@ -46,6 +49,18 @@ describe('SlackSettingsPage', () => {
     expect((await screen.findByTestId('slack-note')).textContent).toBe('Added /hal.')
     expect(vi.mocked(slack.setSlackConfigToken)).toHaveBeenCalledWith('connect', 'xoxe-1-abc')
     expect((input as HTMLInputElement).value).toBe('')
+  })
+
+  it('reads, but offers no live control, below a workspace admin', async () => {
+    role.current = 'editor'
+    try {
+      renderPage()
+      const input = await screen.findByLabelText('Slack app configuration refresh token')
+      expect((screen.getByTestId('slack-controls') as HTMLFieldSetElement).disabled).toBe(true)
+      expect((input as HTMLInputElement).matches(':disabled')).toBe(true)
+    } finally {
+      role.current = 'admin'
+    }
   })
 })
 

@@ -14,6 +14,8 @@ import {
   type SlackConfigOut,
 } from '@/api/slack'
 import { relativeAge } from '@/lib/relativeAge'
+import { roleAllows } from '@/lib/workspaceRoles'
+import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 
 // The workspace's Slack connection, and the one credential that lets canopy
 // keep the Slack app's `/<agent>` commands in step with each agent's Slack
@@ -22,6 +24,7 @@ import { relativeAge } from '@/lib/relativeAge'
 // command exist.
 export function SlackSettingsPage(): JSX.Element {
   const { workspace = '' } = useParams()
+  const canManage = roleAllows(useWorkspaceRole(workspace), 'integrations')
   const [config, setConfig] = useState<SlackConfigOut | null>(null)
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState(false)
@@ -84,6 +87,11 @@ export function SlackSettingsPage(): JSX.Element {
   return (
     <div className="max-w-3xl" data-testid="slack-settings">
       <WorkbenchSubHeader title="Slack" />
+      {/* Every write here is a workspace admin's (integrations; the token and the
+          channel switch the owner's). Below that the section reads, and its
+          controls are inert rather than live buttons that 403 (canopy-web#2991 §4);
+          the settings header says "View only". */}
+      <fieldset disabled={!canManage} className="contents" data-testid="slack-controls">
 
       <section className="mb-8">
         <h2 className="text-[15px] font-semibold text-foreground">Connection</h2>
@@ -422,6 +430,7 @@ export function SlackSettingsPage(): JSX.Element {
           {note.text}
         </p>
       )}
+      </fieldset>
     </div>
   )
 }

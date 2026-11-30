@@ -3,6 +3,8 @@ import { Link, useNavigate } from 'react-router-dom'
 import { createWorkspaceVault, listWorkspaceVaults, type WorkspaceVaultOut } from '@/api/vault'
 import { vaultHref } from '@/lib/scopedLinks'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { roleAllows } from '@/lib/workspaceRoles'
+import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 
 // A workspace's own vaults: shared secrets its agents read, layered under each agent's own, and a runner's own
 // Claude credentials. One row each here; everything about one vault — its key, what it
@@ -20,6 +22,7 @@ export function WorkspaceVaultsSection({ slug }: { slug: string }): JSX.Element 
   const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)
   const navigate = useNavigate()
+  const canCreate = roleAllows(useWorkspaceRole(slug), 'own')
 
   useEffect(() => {
     let off = false
@@ -61,7 +64,9 @@ export function WorkspaceVaultsSection({ slug }: { slug: string }): JSX.Element 
           </tbody>
         </table>
       )}
-      <form className="mt-3 flex flex-wrap items-center gap-2" data-testid="ws-vault-create"
+      {/* Making a vault is the owner's (api_vaults.py): a form anyone else could
+          only submit into a 403 is not offered (canopy-web#2991 §4). */}
+      {canCreate && <form className="mt-3 flex flex-wrap items-center gap-2" data-testid="ws-vault-create"
             onSubmit={(e) => {
               e.preventDefault()
               setError(null)
@@ -75,7 +80,7 @@ export function WorkspaceVaultsSection({ slug }: { slug: string }): JSX.Element 
                 className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0">
           New vault
         </button>
-      </form>
+      </form>}
       {error && <p className="mt-2 text-[12px] text-destructive" data-testid="ws-vault-error">{error}</p>}
     </section>
   )

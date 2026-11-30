@@ -23,7 +23,7 @@ import { roleOptions } from '@/components/people/roles'
 import { WorkspaceAgentDefaults } from '@/components/agents/WorkspaceAgentDefaults'
 import { MemberLearningModeSection } from '@/components/people/MemberLearningMode'
 import { scopedPath } from '@/lib/scopedLinks'
-import { grantableRoles, mayManageMember, roleAllows, ROLE_RANK, type WorkspaceRole } from '@/lib/workspaceRoles'
+import { grantableRoles, mayManageMember, roleAllows, ROLE_RANK, type Capability, type WorkspaceRole } from '@/lib/workspaceRoles'
 import { emailOutcomeText, inviteExpiryLabel, isInviteOutstanding, isInvitePending, type EmailStatus } from './workspaceInvites'
 import { ApiError } from '@/api/problem'
 
@@ -35,27 +35,19 @@ function inviteLink(token: string): string {
   return `${window.location.origin}${base}/invite/${token}`
 }
 
-// What each workspace role means, said plainly (docs/architecture/access.md).
-// Workspace roles are not agent roles: a workspace ADMIN runs the workspace but
-// holds no agent's keys; a workspace OWNER is every agent's admin.
-const ROLE_HELP: { role: string; text: string }[] = [
-  { role: 'Viewer', text: 'Reads the workspace and talks to agents through what each agent offers members.' },
-  {
-    role: 'Editor',
-    text: 'Creates and changes content, edits agents and sends them work — those turns always run manual, so anything outbound waits for an agent admin.',
-  },
-  {
-    role: 'Admin',
-    text: 'Runs the workspace: every log, members below admin, the integrations. Holds no agent keys — not an admin of any agent unless made one.',
-  },
-  {
-    role: 'Owner',
-    text: "Holds the keys: the shared vault, the Slack app, host sites, deleting the workspace — and is every agent's admin. Gets the workspace's alert and access-request email.",
-  },
-  {
-    role: 'Superuser',
-    text: "Everything an owner can do, here and in every workspace below, including holding or stopping all work (Supervisor → Runners) — as oversight: gets none of the owner's email.",
-  },
+// What each workspace role may do, as a table read off MINIMUM_ROLE (the mirror
+// of apps/workspaces/permissions.py), so it cannot drift from what the server
+// enforces. Workspace roles are not agent roles: a workspace ADMIN runs the
+// workspace but holds no agent's keys; a workspace OWNER is every agent's admin.
+const ROLE_COLUMNS: WorkspaceRole[] = ['viewer', 'editor', 'admin', 'owner']
+const PERMISSION_ROWS: { label: string; capability: Capability }[] = [
+  { label: 'Read the workspace, ask its agents', capability: 'read' },
+  { label: 'Create and change content, send agents work', capability: 'agent.work' },
+  { label: 'Every log, runners and the fleet map', capability: 'logs.read' },
+  { label: 'Invite and manage members below admin', capability: 'members.manage' },
+  { label: 'Integrations: Slack, email, connectors', capability: 'integrations' },
+  { label: 'Retention and admission rules', capability: 'retention.manage' },
+  { label: 'The shared vault, host sites, deleting the workspace', capability: 'own' },
 ]
 
 /** A guest (or any role this build does not know) sorts below a viewer. */
@@ -437,14 +429,36 @@ export function WorkspaceMembersPage(): JSX.Element | null {
 
       <div className="rounded-lg border border-border bg-card p-5" data-testid="workspace-role-help">
         <h2 className="mb-2 text-sm font-semibold text-foreground">What each role can do</h2>
-        <dl className="m-0 grid gap-1 text-[12px] text-foreground-secondary sm:grid-cols-[6rem_1fr]">
-          {ROLE_HELP.map((r) => (
-            <div key={r.role} className="contents">
-              <dt className="font-medium text-foreground">{r.role}</dt>
-              <dd className="m-0">{r.text}</dd>
-            </div>
-          ))}
-        </dl>
+        <table className="w-full text-[12px] text-foreground-secondary">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+              <th className="py-1 pr-3 font-medium"><span className="sr-only">Permission</span></th>
+              {ROLE_COLUMNS.map((r) => (
+                <th key={r} className="px-2 py-1 text-center font-medium">{r.charAt(0).toUpperCase() + r.slice(1)}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {PERMISSION_ROWS.map((row) => (
+              <tr key={row.capability} className="border-t border-border">
+                <td className="py-1 pr-3">{row.label}</td>
+                {ROLE_COLUMNS.map((r) => (
+                  <td key={r} className="px-2 py-1 text-center">
+                    {roleAllows(r, row.capability)
+                      ? <span aria-label="yes" className="text-foreground">✓</span>
+                      : <span aria-label="no" className="text-muted-foreground">·</span>}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="m-0 mt-2 text-[11px] text-muted-foreground">
+          An editor&rsquo;s turns always run manual: anything outbound waits for an agent admin. An admin
+          holds no agent&rsquo;s keys unless made one. An owner is every agent&rsquo;s admin and gets the
+          workspace&rsquo;s alert and access-request email. A superuser can do everything an owner can,
+          here and in every workspace below, without the email.
+        </p>
       </div>
     </div>
   )
