@@ -1072,7 +1072,7 @@ def _asker_turn_agent(request: HttpRequest):
 # asks "has my asker opted in, and am I one of their coaches?"); changing consent stays the person's alone.
 @gate("self")
 def list_my_session_reviewers(request: HttpRequest) -> dict:
-    """Whether you opted into coaching, and who coaches you now (agents and people designated for your
+    """Whether you opted into coaching, and who coaches you now (the agents designated for your
     workspaces): the list you agree to by opting in. Only you see this. An agent's turn, asked by you,
     sees only whether it is itself one of your coaches and you are opted in."""
     agent = _asker_turn_agent(request)
@@ -1189,7 +1189,7 @@ def withdraw_my_session_review(request: HttpRequest, session_id: uuid.UUID) -> d
 
 @router.get("/session-reviewers/granted-to-me/", response=SessionGrantersOut,
             summary="The people who opted into coaching, within this coach's reach")
-@gate("authenticated")  # empty unless the caller is a coach (an agent's own login or a designated person)
+@gate("authenticated")  # empty unless the caller is a coach (an agent's own login in its turn)
 def list_session_granters(request: HttpRequest) -> dict:
     """For a coach: who opted into coaching among the people it may coach (an agent coach sees only the
     ones its turn may use). List one person's sessions with `GET /api/canopy-sessions/?of_user=<user_id>`.

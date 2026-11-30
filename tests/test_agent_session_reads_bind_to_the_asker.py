@@ -213,13 +213,17 @@ def test_the_grantor_and_everyone_else_are_unchanged(w):
     # The workspace's owner reads the people in learning mode (leg 8), and only them: never col, who is not.
     assert access.can_read(w["owner"], w["chat"]["bo"]) and access.can_read(w["owner"], w["chat"]["lili"])
     assert not access.can_read(w["owner"], w["chat"]["col"])
-    # An editor holds no coaching role and administers nothing: no read. Designated a coach, they read the people
-    # who opted in, and only them.
+    # An editor holds no coaching role and administers nothing: no read. No person can hold one (coaching is an
+    # agent's role): a role naming no agent is refused by the database, so col never reads as a coach.
+    from django.db import IntegrityError, transaction
+
     from apps.canopy_sessions.models import CoachingRole
 
     assert not access.can_read(w["col"], w["chat"]["bo"])
-    CoachingRole.objects.create(workspace=w["ws"], user=w["col"])
-    assert access.can_read(w["col"], w["chat"]["bo"]) and access.can_read(w["col"], w["chat"]["lili"])
+    with pytest.raises(IntegrityError), transaction.atomic():
+        CoachingRole.objects.create(workspace=w["ws"])
+    assert access.coach_scope(w["col"]) == set() and not access.review_grantors(w["col"]).exists()
+    assert not access.can_read(w["col"], w["chat"]["bo"]) and not access.can_read(w["col"], w["chat"]["lili"])
 
 
 def test_a_revoked_grant_ends_it_inside_the_turn(w):

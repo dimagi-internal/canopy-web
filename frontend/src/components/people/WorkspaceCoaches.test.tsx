@@ -43,21 +43,19 @@ describe('WorkspaceCoachesSection', () => {
     await waitFor(() => expect(pick.options.length).toBe(2))      // "Choose…" and Bailey; Trellis already coaches
     fireEvent.change(pick, { target: { value: 'bailey' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add agent' }))
-    await waitFor(() => expect(addCoach).toHaveBeenCalledWith('acme', { agent: 'bailey', email: '' }))
+    await waitFor(() => expect(addCoach).toHaveBeenCalledWith('acme', { agent: 'bailey' }))
     expect(await screen.findByText('Bailey')).toBeTruthy()
   })
 
-  it('lets an owner add a member by email and stop a coach', async () => {
+  it('lets an owner stop a coach, and offers no way to make a person one', async () => {
     listCoaches.mockResolvedValue([trellis])
     listWorkspaceAgents.mockResolvedValue([])
-    addCoach.mockResolvedValue({ ...trellis, id: 3, kind: 'person', slug: '', name: 'Gina' })
     removeCoach.mockResolvedValue(undefined)
     render(<WorkspaceCoachesSection slug="acme" canManage />)
-    fireEvent.change(await screen.findByLabelText("Coach's email"), { target: { value: 'gina@example.com' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add person' }))
-    await waitFor(() => expect(addCoach).toHaveBeenCalledWith('acme', { agent: '', email: 'gina@example.com' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Stop Trellis coaching' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop Trellis coaching' }))
     await waitFor(() => expect(removeCoach).toHaveBeenCalledWith('acme', 1))
+    expect(screen.queryByLabelText("Coach's email")).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add person' })).toBeNull()
   })
 
   it('shows the server refusal', async () => {

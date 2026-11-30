@@ -378,21 +378,18 @@ class CoachingOptIn(models.Model):
 
 
 class CoachingRole(models.Model):
-    """Who coaches, and for whom: an agent or a person designated to coach the workspace
-    `workspace` and everything below it in the tree.
+    """Who coaches, and for whom: an AGENT designated to coach the workspace `workspace` and
+    everything below it in the tree. Coaching is a role an agent holds; no person is a coach.
 
-    A workspace owner makes or ends it (`apps/workspaces`'s coaches API); it opens nothing by
+    A workspace owner makes or ends it (`api_coaching`'s coaches routes); it opens nothing by
     itself: a coach reads only people who opted in (`CoachingOptIn`) and only sessions that live
-    in a workspace its role covers (`access._coach_scope`). An AGENT coach reads through its own
-    login inside a running turn (`access.review_grantors`); a PERSON coach reads as themselves.
-    Exactly one of `agent` and `user` is set. Revoking sets `revoked_at`."""
+    in a workspace its role covers (`access.coach_scope`), through its own login inside a running
+    turn (`access.review_grantors`). Revoking sets `revoked_at`."""
 
     workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE,
                                   related_name="coaching_roles")
     agent = models.ForeignKey("agents.Agent", null=True, blank=True, on_delete=models.CASCADE,
                               related_name="coaching_roles")
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE,
-                             related_name="coaching_roles")
     granted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                                    on_delete=models.SET_NULL, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -402,15 +399,10 @@ class CoachingRole(models.Model):
         db_table = "canopy_sessions_coaching_role"
         ordering = ["created_at", "pk"]
         constraints = [
-            models.CheckConstraint(condition=(models.Q(agent__isnull=False, user__isnull=True)
-                                              | models.Q(agent__isnull=True, user__isnull=False)),
-                                   name="coaching_role_one_coach"),
+            models.CheckConstraint(condition=models.Q(agent__isnull=False), name="coaching_role_is_an_agent"),
             models.UniqueConstraint(fields=["workspace", "agent"],
                                     condition=models.Q(revoked_at__isnull=True, agent__isnull=False),
                                     name="coaching_role_one_live_agent"),
-            models.UniqueConstraint(fields=["workspace", "user"],
-                                    condition=models.Q(revoked_at__isnull=True, user__isnull=False),
-                                    name="coaching_role_one_live_user"),
         ]
 
 

@@ -246,15 +246,13 @@ def visible_session_q(user, *, brain: bool = False) -> Q:
        read-only, and a sensitive one stays sealed to its own people.
     5. you are a COACH of the session's person (`_coach_q`): they opted into coaching
        (a live `CoachingOptIn`, the person's own act, naming no agent), and you hold a
-       `CoachingRole` covering the workspace the session lives in: an agent's own login or
-       a person designated for that workspace and below (today Trellis and Ada, tomorrow
-       a division's director). Their sessions are the ones they created and the
+       `CoachingRole` covering the workspace the session lives in, held by the agent whose own
+       login asks (coaching is an agent's role; no person is a coach). Their sessions are the ones they created and the
        runner-discovered sessions on a box they own that are not an agent's own work
        (`sessions_of_q`). Never a sensitive one (a session carrying any runner requirement
        is left out, `_not_sensitive_q`, failing closed), never a contact's, never words
-       the person deleted. An AGENT coach reads only inside a running turn and only as that
-       turn answers to someone (`review_grantors`); a PERSON coach reads as themselves,
-       in the app or on a step-up. Another agent, a plain member, or an admin who holds no
+       the person deleted. The coach reads only inside a running turn of its own and only as that
+       turn answers to someone (`review_grantors`). Another agent, a plain member, or an admin who holds no
        role gains nothing; revoking the opt-in or the role drops the next read.
     7. (the brain's) the session is tied to a project you may read and everyone whose words are in it
        agreed to project learning (`brain.readers.project_q`): read-only, redacted, stored rows, never
@@ -529,15 +527,15 @@ def _not_sensitive_q() -> Q:
 
 
 def coach_scope(user) -> set[str]:
-    """The workspaces `user` coaches: every live `CoachingRole` held by `user` (a person) or by the
-    agent whose own login `user` is, each covering its workspace and everything below it.
-    Empty for anyone who coaches nothing. Membership is the caller's tenant gate."""
+    """The workspaces `user` coaches: every live `CoachingRole` held by the agent whose own login `user`
+    is, each covering its workspace and everything below it. Empty for anyone else, every person
+    included. Membership is the caller's tenant gate."""
     if not getattr(user, "is_authenticated", False):
         return set()
     from apps.workspaces import services as wsvc  # noqa: PLC0415 — as `_tenant_slugs`
 
     roots = set(CoachingRole.objects.filter(revoked_at__isnull=True)
-                .filter(Q(user=user) | Q(agent__user=user)).values_list("workspace_id", flat=True))
+                .filter(agent__user=user).values_list("workspace_id", flat=True))
     return roots | wsvc.descendant_slugs(roots) if roots else set()
 
 
@@ -547,8 +545,7 @@ def review_grantors(user):
     `user` is a coach (`coach_scope`), and an opt-in counts only for people who are members of a
     workspace the coach covers. Then:
 
-    * a PERSON coach reads every such person, as themselves (no turn is involved);
-    * an AGENT coach must make the request INSIDE a running turn of that agent (`turn_asker.standing`,
+    * the coach (always an agent) must make the request INSIDE a running turn of that agent (`turn_asker.standing`,
       worked out from the turn's server-side record, never from anything the agent sends). Then:
       - a turn a person asked for (verified, or the person an agent was started for) reads the sessions
         of THAT person alone, "coach me" is me only, so only their own opt-in counts;
@@ -575,7 +572,7 @@ def review_grantors(user):
     in_scope = WorkspaceMembership.objects.filter(workspace_id__in=scope).values("user_id")
     grants = CoachingOptIn.objects.filter(revoked_at__isnull=True, user_id__in=in_scope)
     if not Agent.objects.filter(user=user).exists():
-        return grants                                   # a person coaching as themselves
+        return grants.none()                            # coaching is an agent's role: no person reads this way
     stand = turn_asker.standing(user)
     if stand is None:
         return grants.none()

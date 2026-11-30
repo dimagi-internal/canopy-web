@@ -20,6 +20,7 @@ from apps.harness import runner_requirements as rr
 from apps.harness.models import Turn
 from tests.fixtures.brain_project_leg import client, project_leg_world
 from tests.fixtures.brain_world import member, user
+from tests.fixtures.session_world import coach_in_turn
 from tests.token_helpers import bearer_headers, pat_token
 
 pytestmark = pytest.mark.django_db
@@ -50,11 +51,13 @@ def w(settings):
                                                   visibility=AgentProject.PERSONAL, owner_user=carol)
     SourceLink.objects.create(source=out["source"], subject=str(out["personal"].pk), how="declared", tier="core",
                               by=alice)
-    # Bob reports to the owner; carol opted into coaching, with a person coach for the workspace.
+    # Bob reports to the owner; carol opted into coaching, with an agent coach for the workspace.
     ReportingLine.objects.create(workspace=ws, person=bob, manager=out["owner"], set_by=out["owner"])
-    out["coach"] = user("coachy")
-    member(out["coach"], ws)
-    coaching.designate(ws, user=out["coach"], by=out["owner"])
+    coach_login = user("trellis_login")
+    member(coach_login, ws)
+    out["coach"] = Agent.objects.create(slug="trellis", name="Trellis", owner=out["owner"], workspace=ws,
+                                        user=coach_login)
+    coaching.designate(ws, agent=out["coach"], by=out["owner"])
     CoachingOptIn.objects.create(user=carol)
     out["carols"] = Session.objects.create(workspace=ws, created_by=carol, origin=Session.ORIGIN_WEB, title="carol's")
     # An output about alice, learned from the session.
@@ -155,16 +158,20 @@ def test_reporting_lines_go_to_who_the_reporting_route_shows_them_to(w):
 
 
 def test_a_coach_sees_their_roster_and_everyone_sees_the_program(w):
-    coach, carol = f"person:{w['coach'].pk}", f"person:{w['carol'].pk}"
-    body = _get(client(w["coach"]))
+    coach, carol = "agent:trellis", f"person:{w['carol'].pk}"
+    body = _get(coach_in_turn(w["coach"], asked_by=w["carol"]))          # its login, in a turn carol asked
     assert (coach, carol) in _edges(body, "coaches")
     assert (coach, "workspace:acme") in _edges(body, "coaches")
     assert f"session:{w['carols'].pk}" in _ids(body)                                # leg 5, as the session list
     assert (carol, f"session:{w['carols'].pk}") in _edges(body, "started")
-    # Carol sees who coaches her; bob sees the program and not who opted in.
+    # Its login with no turn coaches nobody: the program, no roster, no session of hers.
+    idle = _get(Client(**bearer_headers(pat_token(w["coach"].user))))
+    assert (coach, carol) not in _edges(idle, "coaches") and f"session:{w['carols'].pk}" not in _ids(idle)
+    # Carol sees who coaches her; bob sees the program and not who opted in. Every coach is an agent.
     assert (coach, carol) in _edges(_get(client(w["carol"])), "coaches")
     bob = _get(client(w["bob"]))
     assert (coach, "workspace:acme") in _edges(bob, "coaches") and (coach, carol) not in _edges(bob, "coaches")
+    assert all(e["source"].startswith("agent:") for e in bob["edges"] if e["kind"] == "coaches")
 
 
 def test_proposed_links_are_the_brains_compute_marked_and_written_nowhere(w, django_capture_on_commit_callbacks):

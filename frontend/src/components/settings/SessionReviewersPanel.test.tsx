@@ -43,13 +43,13 @@ describe('SessionReviewersPanel', () => {
 
   it('makes no claims about coaches the detailed copy was not checked for', async () => {
     listMySessionReviewers.mockResolvedValue({
-      ...off, coaches: [{ kind: 'person', slug: '', name: 'A. Director', workspace: 'division' }],
+      ...off, coaches: [{ kind: 'agent', slug: 'bailey', name: 'Bailey', workspace: 'division' }],
     })
     render(<SessionReviewersPanel />)
-    await screen.findByRole('checkbox', { name: /Opt in to coaching: A. Director/ })
+    await screen.findByRole('checkbox', { name: /Opt in to coaching: Bailey/ })
     expect(screen.queryByText('What does this mean?')).toBeNull()
     expect(screen.queryByText(/emails me/)).toBeNull()
-    expect(screen.getByText(/a person designated for division/)).toBeTruthy()
+    expect(screen.getByText(/an agent designated for division/)).toBeTruthy()
   })
 
   it('stays on screen, with the list, while opted in even if no coach is listed', async () => {

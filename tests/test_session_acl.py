@@ -403,10 +403,10 @@ def test_who_you_could_add_is_the_workspace_s_members_not_yet_in_it():
         f"/api/canopy-sessions/{chat.id}/participants/candidates").status_code == 403
 
 
-def test_a_person_designated_as_coach_reads_the_people_who_opted_in_and_no_more():
-    """Leg 5 for a PERSON coach: someone designated for the workspace (and below) reads, as themselves,
-    the sessions of people who opted into coaching: read-only, never sensitive, never a contact's, never
-    words the person deleted. Administering an agent, owning a workspace, or running a box is not coaching."""
+def test_the_agent_coach_reads_the_people_who_opted_in_and_no_more():
+    """Leg 5: the coach (Trellis's login, inside a turn dispatched for one grantor) reads the sessions of
+    people who opted into coaching: read-only, never sensitive, never words the person deleted, never an
+    agent's own work. Administering an agent, owning a workspace, or running a box is not coaching."""
     from django.utils import timezone
 
     from apps.canopy_sessions.models import CoachingOptIn, CoachingRole, Session
@@ -417,30 +417,51 @@ def test_a_person_designated_as_coach_reads_the_people_who_opted_in_and_no_more(
                                     metadata={"runner_requirements": ["sensitive_data"]})
     deleted = Session.objects.create(workspace=ws, created_by=people["mate"], origin=Session.ORIGIN_WEB,
                                      content_deleted_at=timezone.now())
+    coach = people["coach"]
+    setattr(coach, turn_asker.STANDING_ATTR, turn_asker.AnsweringTo("t", unattended=True,
+                                                                    reads_for=people["mate"].pk))
     # The owner owns the workspace and administers the coaching agent, yet reads nothing of mate's until
     # mate is in learning mode (then leg 8 lets the workspace's owners and admins read, not a coach role).
     assert access.can_read(people["owner"], mate_chat) is False
+    assert access.can_read(coach, mate_chat) is False                      # mate has not opted in
     opt = CoachingOptIn.objects.create(user=people["mate"])
     assert access.can_read(people["owner"], mate_chat) is True            # learning mode: the workspace's owner
     assert access.can_read(people["owner"], sealed) is False
-    assert access.can_read(people["viewer"], mate_chat) is False          # no coach role yet
-    role = CoachingRole.objects.create(workspace=ws, user=people["viewer"], granted_by=people["owner"])
-    assert access.can_read(people["viewer"], mate_chat) is True
-    assert access.role_for(people["viewer"], mate_chat) == SessionParticipant.VIEWER
-    assert access.can_write(people["viewer"], mate_chat) is False and access.may_pull(people["viewer"], mate_chat) is False
-    assert access.can_read(people["viewer"], sealed) is False and access.can_read(people["viewer"], deleted) is False
-    for who in ("box_admin", "hal_login", "outsider"):
+    assert access.can_read(coach, mate_chat) is True
+    assert access.role_for(coach, mate_chat) == SessionParticipant.VIEWER
+    assert access.can_write(coach, mate_chat) is False and access.may_pull(coach, mate_chat) is False
+    assert access.can_read(coach, sealed) is False and access.can_read(coach, deleted) is False
+    for who in ("box_admin", "hal_login", "outsider", "viewer"):
         assert access.can_read(people[who], mate_chat) is False, who
-    assert access.can_read(people["viewer"], s["agent_thread"]) is False  # not a person's session
+    assert access.can_read(coach, s["agent_thread"]) is False             # not a person's session
     # Opting out ends it at once; so does removing the role.
     opt.revoked_at = timezone.now()
     opt.save(update_fields=["revoked_at"])
-    assert access.can_read(people["viewer"], mate_chat) is False
+    assert access.can_read(coach, mate_chat) is False
     CoachingOptIn.objects.create(user=people["mate"])
-    assert access.can_read(people["viewer"], mate_chat) is True
-    role.revoked_at = timezone.now()
-    role.save(update_fields=["revoked_at"])
+    assert access.can_read(coach, mate_chat) is True
+    CoachingRole.objects.filter(agent__user=coach).update(revoked_at=timezone.now())
+    assert access.can_read(coach, mate_chat) is False
+
+
+def test_no_person_is_a_coach_not_even_the_workspace_s_owner():
+    """Coaching is an agent's role. A person, the workspace's owner included, coaches nothing
+    (`coach_scope` is empty, `review_grantors` is none), whatever roles exist; a role naming no agent
+    is refused by the database. What the owner reads of a person in learning mode is leg 8, not coaching."""
+    from django.db import IntegrityError, transaction
+
+    from apps.canopy_sessions.models import CoachingOptIn, CoachingRole, Session
+
+    people, _s, ws = _world()
+    mate_chat = Session.objects.create(workspace=ws, created_by=people["mate"], origin=Session.ORIGIN_WEB)
+    CoachingOptIn.objects.create(user=people["mate"])
+    for who in ("owner", "viewer", "mate", "box_admin"):
+        assert access.coach_scope(people[who]) == set(), who
+        assert not access.review_grantors(people[who]).exists(), who
     assert access.can_read(people["viewer"], mate_chat) is False
+    with pytest.raises(IntegrityError), transaction.atomic():
+        CoachingRole.objects.create(workspace=ws, granted_by=people["owner"])
+    assert access.coach_scope(people["coach"]) == {ws.slug}                 # the agent's login does coach
 
 
 def test_an_agent_coach_reads_only_inside_a_running_turn_and_a_plain_agent_never():

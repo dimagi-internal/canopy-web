@@ -4,13 +4,13 @@ import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow }
 import { addCoach, listCoaches, listWorkspaceAgents, removeCoach, type Coach } from '@/api/coaching'
 
 /** The members page: who coaches this workspace and the ones below it — what a person agrees to when they opt in to
- *  coaching. Every member sees the list; an owner names a coach (an agent of this workspace's tree, or a member by
- *  email) and stops one. A coach reads nobody until that person opts in (Settings → Account, or Learning mode below). */
+ *  coaching. Every member sees the list; an owner names a coach (an agent of this workspace's tree; coaching is an
+ *  agent's role, never a person's) and stops one. A coach reads nobody until that person opts in (Settings →
+ *  Account, or Learning mode below). */
 export function WorkspaceCoachesSection({ slug, canManage }: { slug: string; canManage: boolean }) {
   const [coaches, setCoaches] = useState<Coach[] | null>(null)
   const [agents, setAgents] = useState<{ slug: string; name: string }[]>([])
   const [agent, setAgent] = useState('')
-  const [email, setEmail] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -23,7 +23,7 @@ export function WorkspaceCoachesSection({ slug, canManage }: { slug: string; can
     }
   }, [slug, canManage])
 
-  const coachingAgents = new Set((coaches ?? []).filter((c) => c.kind === 'agent').map((c) => c.slug))
+  const coachingAgents = new Set((coaches ?? []).map((c) => c.slug))
   const choices = agents.filter((a) => !coachingAgents.has(a.slug))
 
   const act = async (what: () => Promise<void>) => {
@@ -39,11 +39,10 @@ export function WorkspaceCoachesSection({ slug, canManage }: { slug: string; can
     }
   }
 
-  const add = (body: { agent?: string; email?: string }) =>
+  const add = (agentSlug: string) =>
     act(async () => {
-      await addCoach(slug, { agent: body.agent ?? '', email: body.email ?? '' })
+      await addCoach(slug, { agent: agentSlug })
       setAgent('')
-      setEmail('')
     })
 
   const field = 'rounded-md border border-input bg-background px-2 py-1 text-[13px] text-foreground'
@@ -65,7 +64,6 @@ export function WorkspaceCoachesSection({ slug, canManage }: { slug: string; can
           <TableHeader>
             <TableRow>
               <TableHead>Coach</TableHead>
-              <TableHead>Kind</TableHead>
               {canManage && <TableHead className="sr-only">Manage</TableHead>}
             </TableRow>
           </TableHeader>
@@ -73,7 +71,6 @@ export function WorkspaceCoachesSection({ slug, canManage }: { slug: string; can
             {coaches.map((c) => (
               <TableRow key={c.id}>
                 <TableCell className="whitespace-normal text-foreground">{c.name}</TableCell>
-                <TableCell className="text-muted-foreground">{c.kind === 'agent' ? 'Agent' : 'Person'}</TableCell>
                 {canManage && (
                   <TableCell>
                     <Button size="sm" variant="ghost" disabled={busy} aria-label={`Stop ${c.name} coaching`}
@@ -90,19 +87,13 @@ export function WorkspaceCoachesSection({ slug, canManage }: { slug: string; can
       {canManage && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <form aria-label="Add an agent as a coach" className="flex items-center gap-2"
-                onSubmit={(e) => { e.preventDefault(); if (agent) void add({ agent }) }}>
+                onSubmit={(e) => { e.preventDefault(); if (agent) void add(agent) }}>
             <select aria-label="Agent to coach" value={agent} onChange={(e) => setAgent(e.target.value)}
                     className={field}>
               <option value="">Choose an agent…</option>
               {choices.map((a) => <option key={a.slug} value={a.slug}>{a.name}</option>)}
             </select>
             <Button size="sm" variant="outline" type="submit" disabled={busy || !agent}>Add agent</Button>
-          </form>
-          <form aria-label="Add a person as a coach" className="flex items-center gap-2"
-                onSubmit={(e) => { e.preventDefault(); if (email.trim()) void add({ email: email.trim() }) }}>
-            <input aria-label="Coach's email" type="email" placeholder="or a member's email" value={email}
-                   onChange={(e) => setEmail(e.target.value)} className={`w-52 ${field}`} />
-            <Button size="sm" variant="outline" type="submit" disabled={busy || !email.trim()}>Add person</Button>
           </form>
         </div>
       )}
