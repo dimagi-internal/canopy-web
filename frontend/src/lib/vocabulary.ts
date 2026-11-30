@@ -14,9 +14,9 @@ const TRIGGER: Record<string, string> = {
   ace_web: 'API',
   task: 'Task',
   // A person's own Claude Code session on their computer (`apps/harness/local_turns.py`).
-  local: 'Claude Code',
+  local: 'Local',
   // A message a host site relayed from its own channel (WhatsApp, PersonalID).
-  site_message: 'Site message',
+  site_message: 'Site',
 }
 
 /** A person's word for a run's trigger. An origin this does not know shows as itself. */
