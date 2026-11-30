@@ -46,7 +46,7 @@ describe('NewChatMenu with a target (/ide per-project +)', () => {
     expect(await screen.findByTestId('run-on-picker')).toBeTruthy()
     expect(screen.queryByText('Hal')).toBeNull()
     expect(screen.queryByText('Back')).toBeNull()
-    fireEvent.click(screen.getByText('Start session'))
+    fireEvent.click(screen.getByRole('button', { name: 'Ask ACE' }))
     await waitFor(() => expect(onCreated).toHaveBeenCalled())
     expect(createSession).toHaveBeenCalledWith({ agentSlug: 'ace', workspace: 'dimagi', runnerId: undefined })
   })
@@ -97,7 +97,7 @@ describe('NewChatMenu agent CLI choice', () => {
     const select = (await screen.findByTestId('new-chat-cli')) as HTMLSelectElement
     expect(Array.from(select.options).map((o) => o.text)).toEqual(['Claude Code (default)', 'Codex'])
     fireEvent.change(select, { target: { value: 'codex' } })
-    fireEvent.click(screen.getByText('Start session'))
+    fireEvent.click(screen.getByRole('button', { name: 'Ask ACE' }))
     await waitFor(() => expect(createSession).toHaveBeenCalledWith(
       { agentSlug: 'ace', workspace: 'dimagi', runnerId: undefined, cli: 'codex' }))
   })
@@ -156,13 +156,26 @@ describe('NewChatMenu keeps the "Run on" list still while it is open', () => {
   })
 })
 
-describe('NewChatMenu as Home’s "Ask an agent"', () => {
+describe('NewChatMenu as the one agent picker', () => {
+  it('is the same picker behind a plain "New session" (Sessions, the feed, /ide)', async () => {
+    render(
+      <MemoryRouter>
+        <NewChatMenu agents={[ace, hal]} runners={[]} onError={vi.fn()} />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /New session/ }))
+    expect(await screen.findByText('Which agent?')).toBeTruthy()
+    fireEvent.click(screen.getByText('Hal'))
+    expect(await screen.findByRole('button', { name: 'Ask Hal' })).toBeTruthy()
+  })
+
+
   it('asks which agent, and its button names the agent it starts with', async () => {
     createSession.mockResolvedValue({ id: 'new', workspace: 'dimagi' } as ChatSession)
     const onCreated = vi.fn()
     render(
       <MemoryRouter>
-        <NewChatMenu agents={[ace, hal]} runners={[]} label="Ask an agent" ask onError={vi.fn()} onCreated={onCreated} />
+        <NewChatMenu agents={[ace, hal]} runners={[]} label="Ask an agent" onError={vi.fn()} onCreated={onCreated} />
       </MemoryRouter>,
     )
     fireEvent.click(screen.getByRole('button', { name: /Ask an agent/ }))
