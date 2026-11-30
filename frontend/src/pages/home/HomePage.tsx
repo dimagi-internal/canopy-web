@@ -20,6 +20,7 @@ import { sessionLabel } from '@/pages/ide/SessionTree'
 import { LIST_LIMIT } from '@/pages/ide/useIdeData'
 import { scopedPath } from '@/lib/scopedLinks'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
+import { operates } from '@/lib/workspaceRoles'
 import { PrivateMark } from '@/components/chat/privateConversation'
 import { displayAgent } from '@/components/work/meta'
 import { ActorChip } from '@/components/people/ActorChip'
@@ -91,6 +92,9 @@ const activity = (s: ChatSession) => Date.parse(s.last_activity_at) || 0
 export function HomePage(): JSX.Element {
   const auth = useAuth()
   const { workspaces, active, loading: wsLoading } = useWorkspace()
+  // Schedules and Runners are how canopy is RUN, not the work: only someone who
+  // operates a workspace gets them on Home.
+  const operatesSomewhere = workspaces.some((w) => operates(w.role))
   const [data, setData] = useState<Attention | null>(null)
   const [sessionList, setSessionList] = useState<ChatSession[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -358,8 +362,10 @@ export function HomePage(): JSX.Element {
           <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Across your workspaces</h2>
           <ul className="flex flex-col gap-1 text-[13px]">
             <li><Link to="/activity" className="text-foreground-secondary hover:text-primary">Activity — what agents ran</Link></li>
-            <li><Link to="/schedules" className="text-foreground-secondary hover:text-primary">Schedules — what will run</Link></li>
-            <li><Link to="/supervisor?tab=runners" className="text-foreground-secondary hover:text-primary">Runners</Link></li>
+            {operatesSomewhere && (<>
+              <li><Link to="/schedules" className="text-foreground-secondary hover:text-primary">Schedules — what will run</Link></li>
+              <li><Link to="/supervisor?tab=runners" className="text-foreground-secondary hover:text-primary">Runners</Link></li>
+            </>)}
           </ul>
         </div>
       </aside>

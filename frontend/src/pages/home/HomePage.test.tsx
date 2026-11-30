@@ -38,11 +38,16 @@ vi.mock('@/api/workspaces', async (orig) => ({
   ...(await orig<typeof import('@/api/workspaces')>()),
   listMyInvites: () => listMyInvites(),
 }))
-let memberships: { slug: string; display_name: string; parent: string | null }[] = [
+const wsRole = vi.hoisted(() => ({ current: 'editor' }))
+let memberships: { slug: string; display_name: string; parent: string | null; role?: string }[] = [
   { slug: 'connect', display_name: 'Connect', parent: null },
 ]
 vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspace: () => ({ workspaces: memberships, active: 'connect', loading: false }),
+  useWorkspace: () => ({
+    workspaces: memberships.map((m) => ({ ...m, role: m.role ?? wsRole.current })),
+    active: 'connect',
+    loading: false,
+  }),
 }))
 vi.mock('@/auth/AuthProvider', () => ({
   useAuth: () => ({ status: 'authenticated', user: { name: 'Jonathan', email: 'jj@dimagi.com' } }),
@@ -75,6 +80,24 @@ const session = (over: Partial<ChatSession>): ChatSession => ({
 const empty: Attention = { now: [], quiet: [], hidden: [] }
 
 describe('HomePage', () => {
+  it('gives Schedules and Runners to an operator and keeps them off a member\'s Home', async () => {
+    // they are how canopy is run, not the work. Activity is everyone's.
+    loadAttention.mockResolvedValue(empty)
+    show()
+    expect(await screen.findByText('Activity — what agents ran')).toBeTruthy()
+    expect(screen.queryByText('Schedules — what will run')).toBeNull()
+    expect(screen.queryByText('Runners')).toBeNull()
+    cleanup()
+    wsRole.current = 'admin'
+    try {
+      show()
+      expect(await screen.findByText('Schedules — what will run')).toBeTruthy()
+      expect(screen.getByText('Runners')).toBeTruthy()
+    } finally {
+      wsRole.current = 'editor'
+    }
+  })
+
   it('offers an invite the person has not accepted yet', async () => {
     // Signing in joins nothing; without this, someone who signed in instead of
     // opening their invite link had no way back to it.

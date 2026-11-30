@@ -24,6 +24,7 @@ import { StateDot } from '@/components/sessions/StateDot'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
 import { scopedPath } from '../../lib/scopedLinks'
 import { runsInLabel } from '@/lib/vocabulary'
+import { useOperatorCheck } from '@/workspace/useOperatorCheck'
 
 /** An independent on/off filter — deliberately shaped unlike the sort segments
  *  beside it, so the row does not read as four options where you pick one. */
@@ -146,6 +147,9 @@ export function ChatSessionsPanel({
     [setSearchParams],
   )
   const [sessions, setSessions] = useState<ChatSession[]>(() => listedBefore.get(listKey(false, workspace, agentFilter)) ?? [])
+  // Which box a session is on, and moving it to another, are operator controls:
+  // shown per row to someone who runs that row's workspace.
+  const operatorIn = useOperatorCheck()
   const [agents, setAgents] = useState<AgentOut[]>(agentsProp ?? [])
   const [runners, setRunners] = useState<RunnerOut[] | null>(() => recentRunners(FLEET_REUSE_MS))
   const [loading, setLoading] = useState(() => !listedBefore.has(listKey(false, workspace, agentFilter)))
@@ -566,7 +570,7 @@ export function ChatSessionsPanel({
                         >
                           {runsInLabel(s.runner_location, s.runner_owner_name)}
                         </span>
-                      ) : display.runner && (
+                      ) : display.runner && operatorIn(s.workspace) && (
                         <span
                           className="text-muted-foreground"
                           title={display.runnerRequested ? `Starts on ${s.requested_runner_name} with its first message` : undefined}
@@ -576,7 +580,7 @@ export function ChatSessionsPanel({
                       )}
                     </div>
                   </Link>
-                  <TransferSessionMenu session={s} onResult={onTransferred} />
+                  {operatorIn(s.workspace) && <TransferSessionMenu session={s} onResult={onTransferred} />}
                   <button
                     type="button"
                     data-testid={`close-session-${s.id}`}

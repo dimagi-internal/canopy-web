@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 // The backend table, read as source so the two cannot drift: a capability
 // added or moved in permissions.py without the same edit here fails this test.
 import permissionsSrc from '../../../apps/workspaces/permissions.py?raw'
-import { MINIMUM_ROLE, grantableRoles, mayManageMember, roleAllows } from './workspaceRoles'
+import { MINIMUM_ROLE, grantableRoles, mayManageMember, operates, roleAllows } from './workspaceRoles'
 
 function backendTable(): Record<string, string> {
   const consts: Record<string, string> = {}
@@ -32,5 +32,10 @@ describe('workspaceRoles', () => {
     expect(grantableRoles('admin')).toEqual(['viewer', 'editor'])
     expect(grantableRoles('owner')).toEqual(['viewer', 'editor', 'admin', 'owner', 'superuser'])
     expect(grantableRoles('editor')).toEqual([])
+  })
+
+  it('counts admins and up as operators, editors and viewers as members', () => {
+    expect(['viewer', 'editor', undefined].map(operates)).toEqual([false, false, false])
+    expect(['admin', 'owner', 'superuser'].map(operates)).toEqual([true, true, true])
   })
 })
