@@ -158,11 +158,10 @@ def resolve_pin(request: HttpRequest, payload: TurnIn, agent, workspace=None):
             # claim_next_turn refuses it anyway; say so now rather than leave a
             # turn queued that nothing will ever claim.
             if not runner_may_hold_agent(pinned, agent):
-                raise HttpError(
-                    403,
-                    f"runner {pinned.name} cannot run {agent.slug}: its owner must "
-                    "be the agent's owner, a workspace owner, or one of its admins",
-                )
+                from .routing_serving import why_cannot_run  # noqa: PLC0415 — routing imports the gates' peers
+
+                raise HttpError(403, f"runner {pinned.name} cannot run {agent.slug}: "
+                                     f"{why_cannot_run(pinned, agent)}")
             # Pinning places the agent's work on one box: the agent's admins may
             # pin any box that can hold it, anyone else only a box they administer
             # (docs/architecture/access.md).

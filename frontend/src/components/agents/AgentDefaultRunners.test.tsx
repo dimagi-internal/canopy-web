@@ -20,7 +20,7 @@ vi.mock('@/components/agents/RunnerAssignments', () => ({ RunnerAssignments: () 
 const { AgentDefaultRunners } = await import('./AgentDefaultRunners')
 
 const runner = (name: string, i: number) => ({
-  runner_id: `id-${name}`, runner_name: name, kind: 'emdash', rank: i, online: true, ready: true, enabled: true,
+  runner_id: `id-${name}`, runner_name: name, kind: 'emdash', rank: i, online: true, ready: true, enabled: true, cannot_run: '',
 })
 
 function renderIt() {
