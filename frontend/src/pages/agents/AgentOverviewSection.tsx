@@ -91,7 +91,12 @@ export function AgentOverviewSection(): JSX.Element {
         )}
       </Block>
 
-      <Block title="Recent sessions">
+      <Block
+        title="Recent sessions"
+        more={sessionRows?.length && agent.workspace
+          ? { to: scopedPath(agent.workspace, `/sessions?agent=${encodeURIComponent(agent.slug)}`), label: 'All sessions' }
+          : undefined}
+      >
         {sessionRows == null ? (
           <Loading />
         ) : sessionRows.length === 0 ? (
