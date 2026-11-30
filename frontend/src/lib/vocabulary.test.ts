@@ -10,6 +10,8 @@ describe('triggerLabel', () => {
     ['slack', 'Slack'],
     ['api', 'API'],
     ['task', 'Task'],
+    ['local', 'Local'],
+    ['site_message', 'Site'],
   ])('says %s as %s', (origin, word) => {
     expect(triggerLabel(origin)).toBe(word)
   })
