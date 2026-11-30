@@ -2,9 +2,9 @@
 // (`apps/agents/project_files.py`) — its skills, the scripts they run and their docs.
 // What is published runs in the project's member agents' turns with its vault, so the files
 // are written (drafted and published) only by the people and agents that vault opens to: its
-// people, and its lead and member agents. Where only a person publishes (`person_publishes`,
-// on by default for a project shared with other workspaces), an agent drafts and a person
-// publishes here after reading the draft; an agent's publish is told to the project's people.
+// people, and its lead and member agents. Where its people turn on "only a person publishes"
+// (`person_publishes`, off by default), an agent drafts and a person publishes here after
+// reading the draft; an agent's publish is always told to the project's people.
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { Button } from 'canopy-ui/ui'
 
@@ -174,11 +174,6 @@ export function ProjectFiles({ workspace, handle }: { workspace: string; handle:
         ) : (
           <span>{data.person_publishes ? 'Only a person publishes these files.' : 'Its people or agents publish these files.'}</span>
         )}
-        <span>
-          {data.person_publishes_set === null || data.person_publishes_set === undefined
-            ? (data.person_publishes ? '(on because the project is shared with other workspaces)' : '(the default for a project used by one workspace)')
-            : ''}
-        </span>
       </div>
       {error && <div className="mt-2 text-[13px] text-destructive">{error}</div>}
     </Section>

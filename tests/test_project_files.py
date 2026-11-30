@@ -165,14 +165,14 @@ def test_where_only_a_person_publishes_an_agent_drafts_and_a_person_publishes(w)
                                 content_type="application/json").status_code == 200
 
 
-def test_a_project_shared_with_other_workspaces_has_a_person_publish_by_default(w):
+def test_agents_publish_unless_the_people_turn_it_on_shared_or_not(w):
     from apps.agents.models import ProjectShare
 
     other = Workspace.objects.create(slug="connect", display_name="Connect", created_by=w.owner)
     ProjectShare.objects.create(project=w.project, workspace=other)
-    assert pf.person_publishes(w.project) is True
-    w.project.files_person_publishes = False  # its people may still choose otherwise
     assert pf.person_publishes(w.project) is False
+    w.project.files_person_publishes = True
+    assert pf.person_publishes(w.project) is True
 
 
 def test_only_the_projects_managers_set_who_publishes(w):

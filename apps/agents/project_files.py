@@ -150,13 +150,11 @@ def _refuse_policy(problems: list[sdk.Problem]) -> Refused:
 
 
 def person_publishes(project: AgentProject) -> bool:
-    """Whether only a person (of the project's own people) may publish its files. Its people's
-    explicit choice (`AgentProject.files_person_publishes`), else on exactly when the project
-    is shared with other workspaces: shared tooling runs in other teams' agents' turns, so one
-    agent's mistake there would become everyone's code."""
-    if project.files_person_publishes is not None:
-        return project.files_person_publishes
-    return bool(project.shared_with)
+    """Whether only a person (of the project's own people) may publish its files: its people's
+    choice (`AgentProject.files_person_publishes`), off unless they turn it on. Its lead and
+    member agents already hold the project's vault, so letting them publish exposes nothing
+    new; every agent publish is told to the project's people, and one step rolls it back."""
+    return bool(project.files_person_publishes)
 
 
 def is_working_agent(project: AgentProject, agent) -> bool:

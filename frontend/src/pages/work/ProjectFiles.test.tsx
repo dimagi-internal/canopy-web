@@ -34,12 +34,11 @@ beforeEach(() => vi.clearAllMocks())
 afterEach(cleanup)
 
 describe('ProjectFiles: who publishes', () => {
-  it('says only a person publishes a shared project, and why, to someone who cannot change it', async () => {
-    m.getProjectFiles.mockResolvedValue(files())
+  it('says only a person publishes, to someone who cannot change it', async () => {
+    m.getProjectFiles.mockResolvedValue(files({ person_publishes_set: true }))
     render(<ProjectFiles workspace="dimagi" handle="intacct" />)
     await screen.findByTestId('project-files-draft')
     expect(screen.getByText('Only a person publishes these files.')).toBeTruthy()
-    expect(screen.getByText(/shared with other workspaces/)).toBeTruthy()
     expect(screen.getByText(/Waiting for one of the project’s people to publish it/)).toBeTruthy()
   })
 

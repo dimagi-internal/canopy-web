@@ -105,8 +105,8 @@ def _publisher(request: HttpRequest, workspace: str, handle: str):
                            type_=TYPE_FORBIDDEN, members={"error": "not_a_publisher", "reason": w})
     kind, who = w
     if kind == AGENT and pf.person_publishes(project):
-        raise ProblemError(403, f"only a person publishes {project.address}'s files: other workspaces' agents run "
-                           "them, so its people review each change (they can change that on the project page)",
+        raise ProblemError(403, f"only a person publishes {project.address}'s files: its people chose to review "
+                           "each change (they can change that on the project page)",
                            type_=TYPE_FORBIDDEN, members={"error": "not_a_publisher", "reason": "person_publishes"})
     if kind == PERSON and who is not None:
         audit.note_acting(request, {"agent": act_as.actor(who), "act_as_grant": str(who.pk),
@@ -251,8 +251,8 @@ def publish_project_files(request: HttpRequest, workspace: str, handle: str, num
     """What is published runs in the project's member agents' turns, with every vault
     attached to the project, so it is published only by the people and agents those vaults
     already open to: a person on it, or its lead or a member agent unless the project has
-    only a person publish (`person_publishes`, on by default when it is shared with other
-    workspaces). An agent's publish is told to the project's people."""
+    only a person publish when its people turn that on
+    (`person_publishes`, off by default). An agent's publish is told to the project's people."""
     project, kind, who = _publisher(request, workspace, handle)
     if stepup.is_browser(request):
         stepup.require_recent_step_up(request)
@@ -325,7 +325,7 @@ def set_project_files_settings(request: HttpRequest, workspace: str, handle: str
                                payload: ProjectFilesSettingsIn) -> ProjectFilesOut:
     """`person_publishes`: true has only a person publish this project's files; false lets its
     lead and member agents publish too (each such publish is told to its people); null returns
-    it to the default, on exactly when the project is shared with other workspaces."""
+    it to the default, off."""
     project = project_ws_or_404(request, workspace, handle)
     if not _may_set(request, project):
         raise ProblemError(403, "who may publish a project's files is decided by its lead, an admin on it or an owner "
