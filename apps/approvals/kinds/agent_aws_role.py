@@ -85,7 +85,8 @@ class AgentAwsRole(Kind):
             plan=[f"The agent {name} ({agent.workspace_id}) may take the AWS role {row.role}"
                   + (f" ({arn})" if arn else ""),
                   f"What {row.role} can do: {what}",
-                  (f"For {lasts} from your approval; your browser makes one set of keys that never outlasts it"
+                  (f"For {lasts} from your approval; each set of keys your browser makes lasts at most an hour "
+                   "(a longer grant gets new keys from this page) and never past that"
                    if sealed else
                    f"For {lasts} from your approval; each set of keys lasts at most an hour and never past that"),
                   how,

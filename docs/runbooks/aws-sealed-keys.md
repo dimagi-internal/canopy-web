@@ -50,9 +50,9 @@ Do not keep the secret anywhere else: the terminal output is the only other copy
 - Approving a sealed grant: the approval page makes the keys in your browser, with ONE passkey
   touch that both approves and opens your vault key; the approval carries the sealed keys, so a
   grant is never approved without them. A vault key with no passkey seal asks for its passphrase
-  first, then the touch. A grant longer
-  than the role's MaxSessionDuration (8 hours once connect-labs deploys) gets new keys from the
-  same page with **Make new keys for this grant**.
+  first, then the touch. Each set of keys lasts an hour at most (the roles' MaxSessionDuration),
+  so keys taken off a runner stop working soon; a longer grant gets new keys from the same page
+  with **Make new keys for this grant**.
 - Watch CloudTrail: a sealed session's `AssumeRole` is made by `user/canopy-sealed/…`, a custodial
   one by `role/canopy-web-task-role`. Each carries the session tag `delivery=sealed` or no tag.
 
