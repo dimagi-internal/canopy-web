@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 import type { MemberOut, InviteOut } from '@/api/workspaces'
@@ -135,7 +135,7 @@ describe('WorkspaceMembersPage', () => {
     listInvites.mockResolvedValue([])
     renderPage()
     await screen.findByText('Alice Ames')
-    const names = () => screen.getAllByRole('row').slice(1).map((r) => r.querySelector('[data-kind] .truncate')?.textContent)
+    const names = () => Array.from(document.querySelectorAll('tr [data-kind] .truncate')).map((c) => c.textContent)
     // Name order by default; the agent carries its tag, a person does not.
     expect(names()).toEqual(['Alice Ames', 'Carol Cole', 'Dan Dole', 'Erin Eto', 'Hal', 'Zed Zane'])
     expect(document.querySelectorAll('[data-kind="agent"]')).toHaveLength(1)
@@ -145,6 +145,19 @@ describe('WorkspaceMembersPage', () => {
     expect(names()).toEqual(['Alice Ames', 'Zed Zane', 'Dan Dole', 'Erin Eto', 'Hal', 'Carol Cole'])
     fireEvent.change(screen.getByLabelText('Search members'), { target: { value: 'cole' } })
     expect(names()).toEqual(['Carol Cole'])
+  })
+
+  it('says what each role can do as a table read off the role mirror', async () => {
+    listMembers.mockResolvedValue([member()])
+    listInvites.mockResolvedValue([])
+    renderPage()
+    const table = within(await screen.findByTestId('workspace-role-help')).getByRole('table')
+    const row = (label: RegExp) => within(table).getByText(label).closest('tr') as HTMLElement
+    const marks = (tr: HTMLElement) => within(tr).getAllByLabelText(/yes|no/).map((c) => c.getAttribute('aria-label'))
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Permission', 'Viewer', 'Editor', 'Admin', 'Owner'])
+    expect(marks(row(/^Read the workspace/))).toEqual(['yes', 'yes', 'yes', 'yes'])
+    expect(marks(row(/^Every log/))).toEqual(['no', 'no', 'yes', 'yes'])
+    expect(marks(row(/^The shared vault/))).toEqual(['no', 'no', 'no', 'yes'])
   })
 
   it('shows the default access for agents for this workspace; what the caller may change is the server\'s to say', async () => {

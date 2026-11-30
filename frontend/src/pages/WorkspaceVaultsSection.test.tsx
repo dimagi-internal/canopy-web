@@ -8,6 +8,8 @@ import { MemoryRouter } from 'react-router-dom'
 
 const api = vi.hoisted(() => ({ listWorkspaceVaults: vi.fn(), createWorkspaceVault: vi.fn() }))
 vi.mock('@/api/vault', () => api)
+const role = vi.hoisted(() => ({ current: 'owner' }))
+vi.mock('@/workspace/WorkspaceProvider', () => ({ useWorkspaceRole: () => role.current }))
 
 const { WorkspaceVaultsSection } = await import('./WorkspaceVaultsSection')
 
@@ -30,5 +32,20 @@ describe('WorkspaceVaultsSection', () => {
     expect(screen.getByTestId('ws-vault-v1').textContent).toContain('every agent in dimagi and below')
     expect(screen.getByTestId('ws-vault-v2').textContent).toContain('runner cloud-ec2-2')
     expect(screen.getByTestId('ws-vault-v2').textContent).toContain('none yet')
+  })
+
+  it('offers New vault only to an owner, who is the only one the server lets make one', async () => {
+    api.listWorkspaceVaults.mockResolvedValue([])
+    render(<MemoryRouter><WorkspaceVaultsSection slug="dimagi" /></MemoryRouter>)
+    expect(await screen.findByTestId('ws-vault-create')).toBeTruthy()
+    cleanup()
+    role.current = 'admin'
+    try {
+      render(<MemoryRouter><WorkspaceVaultsSection slug="dimagi" /></MemoryRouter>)
+      expect(await screen.findByText('No vaults yet.')).toBeTruthy()
+      expect(screen.queryByTestId('ws-vault-create')).toBeNull()
+    } finally {
+      role.current = 'owner'
+    }
   })
 })

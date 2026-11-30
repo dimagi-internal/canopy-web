@@ -60,6 +60,40 @@ describe('WorkspaceSettingsPage', () => {
     role.current = 'owner'
   })
 
+  it('shows an editor only the tabs they can open, and says which ones they cannot change', () => {
+    role.current = 'editor'
+    try {
+      renderSettings('/w/connect/settings/slack')
+      for (const gone of ['Access requests', 'Host sites', 'Connectors', 'Topology']) {
+        expect(screen.queryByRole('link', { name: gone })).toBeNull()
+      }
+      expect(screen.getAllByRole('link').filter((a) => a.getAttribute('href')?.startsWith('/w/connect/settings/'))).toHaveLength(9)
+      expect(screen.getByTestId('settings-view-only').textContent).toBe('View only: you’re an Editor')
+      cleanup()
+      // Tasks is the one an editor changes: no chip.
+      renderSettings('/w/connect/settings/tasks')
+      expect(screen.queryByTestId('settings-view-only')).toBeNull()
+    } finally {
+      role.current = 'owner'
+    }
+  })
+
+  it('gives a viewer the chip on Tasks too, and an owner none anywhere', () => {
+    role.current = 'viewer'
+    try {
+      renderSettings('/w/connect/settings/tasks')
+      expect(screen.getByTestId('settings-view-only').textContent).toBe('View only: you’re a Viewer')
+    } finally {
+      role.current = 'owner'
+    }
+    cleanup()
+    for (const s of SETTINGS_SECTIONS) {
+      renderSettings(`/w/connect/settings/${s.segment}`)
+      expect(screen.queryByTestId('settings-view-only')).toBeNull()
+      cleanup()
+    }
+  })
+
   it('points at the personal settings page too — two settings, so say which is which', () => {
     renderSettings('/w/connect/settings/members')
     expect(screen.getByRole('link', { name: 'your settings' }).getAttribute('href')).toBe('/settings')

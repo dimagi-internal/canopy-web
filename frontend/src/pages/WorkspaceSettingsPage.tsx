@@ -1,5 +1,5 @@
 import type { JSX } from 'react'
-import { Link, Outlet, useParams } from 'react-router-dom'
+import { Link, Outlet, useLocation, useParams } from 'react-router-dom'
 import { ObjectPage } from '@/components/objectPage/ObjectPage'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { roleAllows, type Capability } from '@/lib/workspaceRoles'
@@ -30,27 +30,44 @@ export interface SettingsSection {
   /** Path segment under /w/:workspace/settings. */
   segment: string
   label: string
-  /** Shown only to someone holding this capability (the page gates itself too). */
+  /** Shown only to someone holding this capability (the page gates itself too):
+   *  the server refuses the section's data below it, so the tab would only ever
+   *  open on "only an admin can see this". */
   capability?: Capability
+  /** What CHANGING anything here takes. Someone who can open the tab but not
+   *  hold this gets a "View only" chip, so twelve read-only tabs no longer look
+   *  exactly like twelve editable ones. Mirrors the
+   *  section's write routes; the server is still the gate. */
+  edit: Capability
 }
 
 /** The tab row, in the order it renders. `members` is also the index target —
  *  it is the section every workspace has something to say about. */
 export const SETTINGS_SECTIONS: SettingsSection[] = [
-  { segment: 'members', label: 'Members' },
-  { segment: 'access-requests', label: 'Access requests' },
-  { segment: 'slack', label: 'Slack' },
-  { segment: 'inbound', label: 'Inbound email' },
-  { segment: 'email', label: 'Email' },
-  { segment: 'host-sites', label: 'Host sites' },
-  { segment: 'connections', label: 'Connectors', capability: 'integrations' },
-  { segment: 'secrets', label: 'Secrets' },
-  { segment: 'tasks', label: 'Tasks' },
-  { segment: 'retention', label: 'Retention' },
-  { segment: 'admission-rules', label: 'Admission rules' },
-  { segment: 'roles', label: 'Agent roles' },
-  { segment: 'topology', label: 'Topology' },
+  { segment: 'members', label: 'Members', edit: 'members.manage' },
+  // The list itself is members.manage (apps/workspaces/api.py, access requests).
+  { segment: 'access-requests', label: 'Access requests', capability: 'members.manage', edit: 'members.manage' },
+  { segment: 'slack', label: 'Slack', edit: 'integrations' },
+  { segment: 'inbound', label: 'Inbound email', edit: 'integrations' },
+  { segment: 'email', label: 'Email', edit: 'integrations' },
+  // Reading host sites is integrations; changing one is the owner's (host_sites_api.py).
+  { segment: 'host-sites', label: 'Host sites', capability: 'integrations', edit: 'own' },
+  { segment: 'connections', label: 'Connectors', capability: 'integrations', edit: 'integrations' },
+  // Anyone may list the vaults; making one is the owner's (api_vaults.py).
+  { segment: 'secrets', label: 'Secrets', edit: 'own' },
+  { segment: 'tasks', label: 'Tasks', edit: 'agent.work' },
+  { segment: 'retention', label: 'Retention', edit: 'retention.manage' },
+  { segment: 'admission-rules', label: 'Admission rules', edit: 'admission.manage' },
+  { segment: 'roles', label: 'Agent roles', edit: 'members.manage' },
+  // The map and its tables read the workspace's logs (api_workspace_routing.py).
+  { segment: 'topology', label: 'Topology', capability: 'logs.read', edit: 'runners.route' },
 ]
+
+/** "Editor" → "an Editor": the role as the chip says it. */
+function roleName(role: string): string {
+  const name = role.charAt(0).toUpperCase() + role.slice(1)
+  return `${/^[AEIOU]/.test(name) ? 'an' : 'a'} ${name}`
+}
 
 export function WorkspaceSettingsPage(): JSX.Element {
   const { workspace: slug = '' } = useParams()
@@ -58,6 +75,9 @@ export function WorkspaceSettingsPage(): JSX.Element {
   const here = workspaces.find((w) => w.slug === slug)
   const name = here?.display_name
   const sections = SETTINGS_SECTIONS.filter((s) => !s.capability || roleAllows(here?.role, s.capability))
+  const { pathname } = useLocation()
+  const open = sections.find((s) => new RegExp(`/settings/${s.segment}(/|$)`).test(pathname))
+  const viewOnly = !!here?.role && !!open && !roleAllows(here.role, open.edit)
 
   return (
     <ObjectPage
@@ -65,6 +85,13 @@ export function WorkspaceSettingsPage(): JSX.Element {
       context={name}
       wide
       tabsLabel="Workspace settings"
+      status={viewOnly && here?.role ? (
+        <span data-testid="settings-view-only"
+          title="You can see this section but not change it. A workspace admin or owner can."
+          className="rounded border border-border bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+          View only: you&rsquo;re {roleName(here.role)}
+        </span>
+      ) : null}
       tabs={sections.map((s) => ({ to: s.segment, label: s.label }))}
       subtitle={<>
         How this workspace is configured — who is in it, and how work reaches it. Your own
