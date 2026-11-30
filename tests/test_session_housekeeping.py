@@ -103,6 +103,21 @@ def test_ignore_ttl_takes_a_fresh_orphan(w, ada_operates):
     assert [r["id"] for r in now["rows"]] == [str(child.pk)]
 
 
+def test_a_named_session_the_reaper_passes_over_says_why(w, ada_operates):
+    # The smoke's step g: a dry run on a managed child whose parent turn is still running
+    # used to answer with no rows at all, which read as a broken reaper.
+    child = _managed_child(w)
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.RUNNING)
+    body = _post(ada_operates, "reaper/run",
+                 {"dry_run": True, "ignore_ttl": True, "session_ids": [str(child.pk)]}).json()
+    assert [(r["id"], r["action"]) for r in body["rows"]] == [(str(child.pk), "skipped")]
+    assert "parent turn is still" in body["rows"][0]["why"]
+    # Unnamed sessions are never listed as skipped: the plain sweep answer is unchanged.
+    assert _post(ada_operates, "reaper/run", {"dry_run": True, "ignore_ttl": True}).json()["rows"] == []
+    child.refresh_from_db()
+    assert (child.status, child.reap_state) == (Session.ACTIVE, "")
+
+
 def test_the_clock_logs_system_reaper(w):
     child = _orphan(w)
     sweeps.reap_orphan_sessions()
@@ -332,3 +347,35 @@ def test_the_runner_row_serves_its_canopy_version(w, monkeypatch):
     box.save(update_fields=["health"])
     row = next(r for r in _as(w["jj"]).get("/api/harness/runners/").json() if r["id"] == str(box.pk))
     assert (row["canopy_version"], row["canopy_behind"]) == (None, None)
+
+
+# --- what counts as asking a person ----------------------------------------------------
+
+@pytest.mark.parametrize("reply", [
+    "Done the sweep.\n\n⏸ Session paused — waiting on you for: approval of the four CI nudges.",
+    "Report below.\n\nFizzy needs your yes to push the calendar-command fix.",
+    "Drafted the reply to Hal; it is unsent until you approve it.",
+    "The correction email is drafted but not sent.",
+    "Shall I go ahead?",
+    "**Waiting on you**\n- your call on CCC-108",
+    "I sent nothing.\n\nFor Eva's owner: update the DIM-427 card, waiting on Amie's check.",
+    "You can choose between two options:\n1. Accept these figures.\n2. Rebuild first.",
+])
+def test_a_reply_that_waits_on_a_person_asks_something(reply):
+    assert ownership._asks_something(reply), reply
+    assert ownership.asking_line(reply)
+
+
+@pytest.mark.parametrize("reply", [
+    "All done, PR merged.",
+    "Turn complete.\n\nWaiting on you: nothing.\nDecisions: none",
+    "✅ Session complete — safe to close. Nothing needs you.",
+    "Posted the digest to #ds. No approvals pending.",
+])
+def test_a_finished_report_asks_nothing(reply):
+    assert not ownership._asks_something(reply), reply
+
+
+def test_the_waiting_line_is_the_handoff_reason():
+    reply = "Summary of work.\n\n⏸ Session paused — waiting on you for: approval to send the reply above."
+    assert "approval to send the reply above" in ownership.asking_line(reply)

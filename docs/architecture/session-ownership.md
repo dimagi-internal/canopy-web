@@ -72,6 +72,14 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   (`ownership.reap`, `housekeeping.settle`, `housekeeping.nudge_stale_handoffs`), and `dry_run`
   (required on the API) decides and writes nothing. Each row says `{id, title, agent, action, why}`;
   the title only to someone who may read the session (`housekeeping.rows_out`).
+  A session NAMED in a reaper run that the sweep passes over still gets a `skipped` row saying
+  why (parent turn still running, not managed, already decided…; `housekeeping._why_not_orphan`) —
+  a by-hand run never answers with silence.
+* **"Asks a person" is read from the reply's last `ownership.ASK_TAIL` characters**
+  (`ownership._asking_lines`): a question mark, or a waiting-on-you phrasing without one — the fleet's
+  `⏸ … waiting on you for:` line, an approval, a decision, an unsent draft, a note "for <agent>'s
+  owner", a choice offered — unless the line says there is nothing (`Waiting on you: nothing`). A
+  reply that asks is handed off (settle) or left for judgment (reaper), never closed.
 * **Who may run them: `housekeeping.operator_slugs`** — `sessions.operate` (workspace admins), or
   whoever may start a runner's readiness drill (`harness.runners.can_administer_runner`) for the
   workspaces that box serves (`routing_orders.runner_tenant_slugs_of`); anyone else 403
