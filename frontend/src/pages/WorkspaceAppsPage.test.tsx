@@ -118,7 +118,7 @@ describe('Workspace apps', () => {
     const { container } = open()
     const row = (await screen.findAllByTestId('app-installed-row'))[0]
     expect(within(row).getByRole('link', { name: 'Hiring' }).getAttribute('href')).toBe('/w/dimagi/apps/hiring')
-    // One version on the card; the template is behind Details (canopy-web#2991 §6).
+    // One version on the card; the template is behind Details.
     expect(row.textContent).toContain('version 3')
     expect(within(row).getByText('Details').closest('details')?.textContent).toContain('From template hiring 2.2.0')
     expect(within(row).getByLabelText('On')).toBeTruthy()
