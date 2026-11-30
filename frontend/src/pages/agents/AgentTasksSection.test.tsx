@@ -38,7 +38,10 @@ vi.mock('@/components/work/useDirectory', () => ({
 }))
 vi.mock('@/components/work/TaskDetailView', () => ({ TaskDetailView: () => null }))
 vi.mock('@/widget/usePageState', () => ({ usePageState: () => {} }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({ useWorkspaceList: () => [{ slug: 'connect', role: 'owner' }] }))
+vi.mock('@/workspace/WorkspaceProvider', () => ({
+  useWorkspaceList: () => [{ slug: 'connect', role: 'owner' }],
+  useActiveWorkspace: () => 'connect',
+}))
 // The router test imports the whole route table; the fleet page is not under test here.
 vi.mock('@/pages/SupervisorPage', () => ({ default: () => null }))
 vi.mock('react-router-dom', async (orig) => ({

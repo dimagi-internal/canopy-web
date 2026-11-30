@@ -9,6 +9,7 @@ import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { scopedPath } from '../lib/scopedLinks'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { ActorChip } from '@/components/people/ActorChip'
+import { WorkspaceBadge } from '@/components/WorkspaceBadge'
 
 // The workspace's agents, one row each: who it is, what it is for (About: its
 // description, shown whole, not clamped), and what it is doing — tasks
@@ -104,6 +105,7 @@ export function AgentsPage() {
                       <Avatar agent={a} />
                       <span className="font-medium text-foreground hover:text-primary">{a.name}</span>
                     </Link>
+                    <WorkspaceBadge workspace={a.workspace} className="ml-9 mt-0.5" />
                   </Td>
                   <Td density="roomy">
                     {about ? (

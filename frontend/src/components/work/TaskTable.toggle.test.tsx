@@ -9,7 +9,10 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 vi.mock('@/auth/AuthProvider', () => ({ useAuth: () => ({ status: 'authenticated', user: { email: 'jj@dimagi.com' } }) }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({ useWorkspaceList: () => [{ slug: 'dim', role: 'owner' }] }))
+vi.mock('@/workspace/WorkspaceProvider', () => ({
+  useWorkspaceList: () => [{ slug: 'dim', role: 'owner' }],
+  useActiveWorkspace: () => 'dim',
+}))
 
 const { TaskTable } = await import('./TaskTable')
 

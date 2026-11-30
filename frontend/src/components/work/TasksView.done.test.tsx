@@ -36,7 +36,10 @@ vi.mock('./bits', async (orig) => ({
     </select>
   ),
 }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({ useWorkspaceList: () => [{ slug: 'dim', role: 'owner' }] }))
+vi.mock('@/workspace/WorkspaceProvider', () => ({
+  useWorkspaceList: () => [{ slug: 'dim', role: 'owner' }],
+  useActiveWorkspace: () => 'dim',
+}))
 
 const { TasksView } = await import('./TasksView')
 const { resourceChanged } = await import('@/widget/pageInvalidation')

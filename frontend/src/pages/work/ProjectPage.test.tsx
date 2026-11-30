@@ -34,7 +34,10 @@ vi.mock('@/components/work/useDirectory', () => ({
 }))
 vi.mock('@/components/work/TaskDetailView', () => ({ TaskDetailView: ({ taskKey }: { taskKey: string }) => <div>detail {taskKey}</div> }))
 vi.mock('@/widget/usePageState', () => ({ usePageState: () => {} }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({ useWorkspaceList: () => [{ slug: 'dimagi', role: 'owner' }] }))
+vi.mock('@/workspace/WorkspaceProvider', () => ({
+  useWorkspaceList: () => [{ slug: 'dimagi', role: 'owner' }],
+  useActiveWorkspace: () => 'dimagi',
+}))
 vi.mock('@/components/projects/useEngagementView', () => ({ useEngagementView: () => {} }))
 vi.mock('@/components/projects/ProposalCard', () => ({
   ProposalCard: ({ proposal }: { proposal?: { name?: string } }) => <div data-testid="proposal-card">{proposal?.name ?? 'task'}</div>,
