@@ -154,6 +154,39 @@ def test_a_queued_follow_up_is_not_your_move_either(ctx):
     assert _row(ctx, s, reply="true")["feed_status"] == ""
 
 
+def test_a_message_sent_while_it_works_is_counted_as_queued(ctx):
+    """What kind of running: the list says a follow-up waits behind the working turn,
+    without opening the session."""
+    s = _session(ctx, ctx.cloud, key="uuid-q")
+    _turn(s, "k1", status=Turn.RUNNING, claimed_by=ctx.cloud, claimed_at=timezone.now())
+    _turn(s, "k2", status=Turn.QUEUED)
+    _turn(s, "k3", status=Turn.QUEUED)
+    row = _row(ctx, s)
+    assert (row["running"], row["queued_turns"]) == (True, 2)
+    # The single read, which computes it per row instead of annotating the page.
+    one = Session.objects.select_related("runner_binding__runner").get(pk=s.pk)
+    assert session_state.queued_turns(one) == 2
+
+    Turn.objects.filter(chat_session=s).update(status=Turn.DONE, finished_at=timezone.now())
+    assert _row(ctx, s)["queued_turns"] == 0
+
+
+def _subagents(*states):
+    return [{"agent_id": f"a{i}", "state": st, "description": f"job {i}"} for i, st in enumerate(states)]
+
+
+def test_running_subagents_are_counted_only_while_the_session_runs(ctx):
+    """A box stops reporting a session that ended, so its last report would read as work
+    forever: the count follows the session's own running."""
+    s = _session(ctx, ctx.cloud, key="uuid-sa", subagents=_subagents("running", "running", "done"))
+    t = _turn(s, "k1", status=Turn.RUNNING, claimed_by=ctx.cloud, claimed_at=timezone.now())
+    assert _row(ctx, s)["subagents_running"] == 2
+
+    Turn.objects.filter(pk=t.pk).update(status=Turn.DONE, finished_at=timezone.now())
+    row = _row(ctx, s)
+    assert (row["running"], row["subagents_running"]) == (False, 0)
+
+
 def test_the_socket_snapshot_carries_the_resolved_activity(ctx):
     from apps.canopy_sessions import agui, serializers
 

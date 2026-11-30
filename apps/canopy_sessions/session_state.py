@@ -14,10 +14,18 @@ A session is RUNNING when either
 Its ACTIVITY is `blocked` while a dialog is up, else `working` while running,
 else `idle` — the same three values the runner's live `session.activity` frames
 carry, so a snapshot can replace whatever a client last heard.
+
+Two counts say what kind of running it is, for a list to show without opening the
+session: `queued_turns`, the turns that drive it still waiting to be claimed (a
+message sent while it works, or a session waiting for a runner), and
+`subagents_running`, its subagents the runner reports as running — counted only
+while the session itself is running, since a box stops reporting a session that
+ended and its last report would otherwise read as work forever.
 """
 from __future__ import annotations
 
-from django.db.models import Exists, Subquery
+from django.db.models import Count, Exists, IntegerField, Subquery
+from django.db.models.functions import Coalesce
 
 from apps.harness.models import Runner, Turn
 
@@ -41,10 +49,14 @@ def _working_turns():
 def with_state(sessions):
     """`sessions` annotated for `is_running` and the feed: `_working_runner_id` (the
     runner holding the newest in-flight turn that drives each, or None) and
-    `_turn_open` (a turn that drives it is queued or in flight)."""
+    `_turn_open` (a turn that drives it is queued or in flight) and `_queued_turns`
+    (how many of those are still queued)."""
+    queued = (staleness.driving_turns().filter(status=Turn.QUEUED).order_by()
+              .values("status").annotate(n=Count("pk")).values("n")[:1])
     return sessions.annotate(
         _working_runner_id=Subquery(_working_turns().values("claimed_by_id")[:1]),
         _turn_open=Exists(staleness.driving_turns().filter(status__in=Turn.NON_TERMINAL)),
+        _queued_turns=Coalesce(Subquery(queued, output_field=IntegerField()), 0),
     )
 
 
@@ -86,6 +98,22 @@ def turn_open(session) -> bool:
     if hasattr(session, "_turn_open"):
         return bool(session._turn_open)
     return staleness.driving_turns_of(session).filter(status__in=Turn.NON_TERMINAL).exists()
+
+
+def queued_turns(session) -> int:
+    """How many turns that drive `session` are queued, not yet claimed."""
+    if hasattr(session, "_queued_turns"):
+        return int(session._queued_turns or 0)
+    return staleness.driving_turns_of(session).filter(status=Turn.QUEUED).count()
+
+
+def subagents_running(binding, *, running: bool) -> int:
+    """How many of the session's subagents are running (the module docstring: only
+    while the session is)."""
+    if not running or binding is None:
+        return 0
+    return sum(1 for s in (binding.subagents or [])
+               if isinstance(s, dict) and s.get("state") == "running")
 
 
 def activity(session, binding=_UNSET) -> str:

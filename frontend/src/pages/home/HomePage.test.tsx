@@ -168,15 +168,20 @@ describe('HomePage', () => {
     expect(order).toEqual([...order].sort((x, y) => x - y))
   })
 
-  it('shows a running session as live, and folds a group', async () => {
+  it('shows a running session with the running icon, its subagents and its queue, and folds a group', async () => {
     loadAttention.mockResolvedValue(empty)
     listSessions.mockResolvedValue([
       session({ agent_slug: 'hal', emdash_project: 'canopy-web' }),
-      session({ id: 'r', title: 'Busy one', running: true, agent_slug: 'hal', emdash_project: 'canopy-web' }),
+      session({ id: 'r', title: 'Busy one', running: true, subagents_running: 3, queued_turns: 1,
+                agent_slug: 'hal', emdash_project: 'canopy-web' }),
     ])
     show()
     expect(await screen.findByText('Busy one')).toBeTruthy()
-    expect(screen.getByText('live')).toBeTruthy()
+    expect(screen.getByLabelText('running')).toBeTruthy()
+    expect(screen.getByLabelText('3 subagents').textContent).toBe('3')
+    expect(screen.getByLabelText('1 queued').textContent).toBe('+1')
+    expect(screen.getByTitle('running · 3 subagents · 1 message queued')).toBeTruthy()
+    expect(screen.queryByText('live')).toBeNull()
     fireEvent.click(screen.getByText('canopy-web'))
     expect(screen.queryByText('Busy one')).toBeNull()
     expect(screen.queryByText('Fix the deploy')).toBeNull()

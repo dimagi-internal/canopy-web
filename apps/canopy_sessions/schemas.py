@@ -475,6 +475,12 @@ class SessionOut(Schema):
     # binding is origin="web", running=False, runner_name=None.
     origin: str = "web"
     running: bool = False
+    #: Turns that drive it still waiting to be claimed: a message sent while it works,
+    #: or one waiting for a runner (`session_state.queued_turns`).
+    queued_turns: int = 0
+    #: Its subagents the runner reports running, counted only while it is running
+    #: (`session_state.subagents_running`).
+    subagents_running: int = 0
     runner_name: str | None = None
     #: The bound runner's id — a stable key to filter by, where names can repeat.
     runner_id: uuid.UUID | None = None

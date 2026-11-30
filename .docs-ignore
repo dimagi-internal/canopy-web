@@ -6,6 +6,7 @@
 capability.yaml  # a file in each capability's own repository (the manifest canopy-web validates), not here
 .canopy/jobs.yaml  # a file in an agent's own repository
 connect_labs/*  # the connect-labs repository
+background_wait_guard.py  # a hook in the canopy plugin repository (plugins/canopy/hooks/)
 HttpAgent  # the AG-UI client library
 strict_required_status_checks_policy  # GitHub's ruleset API field
 merge_queue  # GitHub's ruleset rule type

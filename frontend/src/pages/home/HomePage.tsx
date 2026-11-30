@@ -14,6 +14,7 @@ import { usePolled } from '@/hooks/usePolled'
 import { relativeAge } from '@/lib/relativeAge'
 import { StateDot } from '@/components/sessions/StateDot'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
+import { SessionActivity } from '@/components/sessions/SessionActivity'
 import { DEFAULT_FILTERS, folderKey, matches, sessionState, shortAge, type IdeFilters } from '@/pages/ide/ideTree'
 import { sessionLabel } from '@/pages/ide/SessionTree'
 import { LIST_LIMIT } from '@/pages/ide/useIdeData'
@@ -493,7 +494,7 @@ function SessionRow({ s, workspaceName, showAgent = true }: {
   const to = desktop ? `/ide/${s.id}` : scopedPath(s.workspace, `/sessions/${s.id}`)
   return (
     <div
-      className="grid grid-cols-[8px_minmax(0,1fr)_auto] items-center gap-2 border-t border-border py-1.5 pl-5 pr-3 text-[13px] hover:bg-muted sm:grid-cols-[8px_minmax(0,1fr)_auto_auto_2.25rem]"
+      className="grid grid-cols-[8px_minmax(0,1fr)_auto] items-center gap-2 border-t border-border py-1.5 pl-5 pr-3 text-[13px] hover:bg-muted sm:grid-cols-[8px_minmax(0,1fr)_auto_auto_minmax(2.25rem,auto)]"
       data-testid="session-row"
     >
       <StateDot tone={state === 'input' ? 'asking' : state} />
@@ -507,12 +508,7 @@ function SessionRow({ s, workspaceName, showAgent = true }: {
         {showAgent && s.agent_slug ? <ActorChip actor={{ kind: 'agent', slug: s.agent_slug }} /> : ''}
       </span>
       <span className="hidden max-w-[120px] truncate text-[11px] text-muted-foreground sm:inline">{workspaceName ?? ''}</span>
-      <span
-        className={`text-right text-[11px] tabular-nums ${state === 'running' ? 'text-success' : 'text-muted-foreground'}`}
-        title={new Date(s.last_activity_at).toLocaleString()}
-      >
-        {state === 'running' ? 'live' : shortAge(s.last_activity_at, new Date())}
-      </span>
+      <SessionActivity session={s} age={shortAge(s.last_activity_at, new Date())} />
     </div>
   )
 }

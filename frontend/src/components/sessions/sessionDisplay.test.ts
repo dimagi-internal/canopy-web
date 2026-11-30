@@ -46,3 +46,21 @@ describe('sessionDisplay — runner', () => {
     expect(sessionDisplay({ runner_name: null })).toMatchObject({ runner: null, runnerRequested: false })
   })
 })
+
+describe('sessionDisplay — what kind of running', () => {
+  it('counts subagents only while running, and says so in words', () => {
+    const d = sessionDisplay({ running: true, runner_online: true, subagents_running: 2, queued_turns: 1 })
+    expect(d).toMatchObject({ tone: 'running', subagents: 2, queued: 1 })
+    expect(d.detail).toBe('running · 2 subagents · 1 message queued')
+    expect(sessionDisplay({ running: false, subagents_running: 3 }).subagents).toBe(0)
+  })
+
+  it('a message waiting for a runner is queued on an idle session too', () => {
+    const d = sessionDisplay({ queued_turns: 2 })
+    expect(d).toMatchObject({ tone: 'idle', queued: 2, detail: 'idle · 2 messages queued' })
+  })
+
+  it('a plain status has no extras', () => {
+    expect(sessionDisplay({ running: true, runner_online: true }).detail).toBe('running')
+  })
+})

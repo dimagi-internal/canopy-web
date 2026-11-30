@@ -51,7 +51,16 @@ host metadata, reset), `transcript_read`, `transcript_ingest`, `placement`
   has the rule). One resolver for every list, the feed, stop-everything and the socket
   snapshot; `status_feed` says `idle` when a turn settles and the resolver agrees, so a
   missed live `session.activity` frame never leaves a client drawing "working". Never
-  compute "running" from the binding alone.
+  compute "running" from the binding alone. The same module gives the KIND of running a
+  list row shows without opening the session (`queued_turns`, `subagents_running`; the
+  subagent count only while the session runs, since a box stops reporting an ended
+  session); every list draws them with one cell, `components/sessions/SessionActivity.tsx`,
+  in `sessionDisplay`'s words.
+- **A one-shot turn that ends with background work drops it.** A cloud turn's session
+  closes with the turn, so a task Claude Code moved to the background itself (a Bash call
+  past its timeout, an async Agent) can never wake it: the session goes idle under "I'll pick
+  it up when it finishes". The canopy plugin's `background_wait_guard.py` keeps such a turn
+  from stopping until the work is done, so it stays running (and shows so) meanwhile.
 - **Every channel reacts to the same three events:** enqueue
   (`harness.signals.turn_status_changed`; enqueue appends no `status` event and is the
   moment someone is watching), a `status` event row, and the throttled sweep on

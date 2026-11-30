@@ -12,6 +12,7 @@ import { sessionDisplayTitle } from '@/components/chat/sessionDisplayTitle'
 import { listTitle, PrivateMark } from '@/components/chat/privateConversation'
 import { StateDot as SharedStateDot } from '@/components/sessions/StateDot'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
+import { SessionActivity } from '@/components/sessions/SessionActivity'
 import {
   linkKind,
   sessionMode,
@@ -223,7 +224,7 @@ export function IdeTree({
                     title={[
                       s.sensitive ? title : s.title,
                       parent ? `${linkKind(s) === 'fork' ? 'forked' : 'started'} from ${label(parent)}` : '',
-                      `${display.label} · ${MODE_LABEL[sessionMode(s)]}`,
+                      `${display.detail} · ${MODE_LABEL[sessionMode(s)]}`,
                       s.runner_name ? `runner ${s.runner_name}${s.runner_host ? ` (${s.runner_host})` : ''}` : 'no runner',
                       s.runner_signed_out ? `Claude isn't signed in on ${s.runner_name}` : '',
                       `workspace ${s.workspace}`,
@@ -234,7 +235,7 @@ export function IdeTree({
                       .filter(Boolean)
                       .join('\n')}
                     className={clsx(
-                      'grid grid-cols-[8px_minmax(0,1fr)_auto_auto_2.25rem] items-center gap-2 py-1 pr-2',
+                      'grid grid-cols-[8px_minmax(0,1fr)_auto_auto_minmax(2.25rem,auto)] items-center gap-2 py-1 pr-2',
                       s.id === id ? 'bg-primary/10 text-foreground' : 'text-foreground-secondary hover:bg-muted',
                       (s.status === 'archived' || deleting || moving) && 'opacity-60',
                       menuSessionId === s.id && 'ring-1 ring-inset ring-primary/50',
@@ -277,14 +278,12 @@ export function IdeTree({
                       {display.runner ?? 'web'}
                     </span>
                     <ModeTag mode={sessionMode(s)} />
-                    <span
-                      className={clsx(
-                        'text-right text-[11px] tabular-nums',
-                        st === 'running' ? 'text-success' : 'text-muted-foreground',
-                      )}
-                    >
-                      {deleting || moving ? '…' : st === 'running' ? 'live' : shortAge(s.last_activity_at, now)}
-                    </span>
+                    <SessionActivity
+                      session={s}
+                      age={shortAge(s.last_activity_at, now)}
+                      pending={deleting || moving}
+                      testId={`ide-activity-${s.id}`}
+                    />
                   </Link>
                   {kidsOpen &&
                     kids.map((k) => {
@@ -304,7 +303,7 @@ export function IdeTree({
                           }}
                           title={`${linkKind(k) === 'fork' ? 'Forked' : 'Started'} from this session · opens ${label(k)} where it lives`}
                           className={clsx(
-                            'grid grid-cols-[minmax(0,1fr)_auto_2.25rem] items-center gap-2 py-0.5 pr-2 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground-secondary',
+                            'grid grid-cols-[minmax(0,1fr)_auto_minmax(2.25rem,auto)] items-center gap-2 py-0.5 pr-2 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground-secondary',
                             k.id === id && 'bg-primary/5',
                           )}
                           style={{ paddingLeft: '2.75rem' }}
@@ -317,9 +316,7 @@ export function IdeTree({
                             <StateDot state={kst} />
                             {sessionDisplay(k).label}
                           </span>
-                          <span className="text-right text-[11px] tabular-nums">
-                            {kst === 'running' ? 'live' : shortAge(k.last_activity_at, now)}
-                          </span>
+                          <SessionActivity session={k} age={shortAge(k.last_activity_at, now)} />
                         </Link>
                       )
                     })}
