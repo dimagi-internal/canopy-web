@@ -18,6 +18,7 @@ import {
   type ProjectStatusFilter,
 } from '@/components/work/ProjectTable'
 import { displayAgent } from '@/components/work/meta'
+import { UpdatesDueChip } from '@/components/work/projectBits'
 import { PageHeader } from '@/components/PageHeader'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -56,6 +57,7 @@ export function ProjectsPage(): JSX.Element {
     <div>
       <PageHeader
         title="Projects"
+        status={<UpdatesDueChip projects={rows} />}
         subtitle={<>
           Every project in this workspace: who leads it, the agents on it, how far along it is and how it is going.
           {' '}What projects serve to the whole workspace:{' '}
@@ -76,10 +78,15 @@ export function ProjectsPage(): JSX.Element {
           empty={
             fresh.rows.length === 0
               ? status === 'open'
-                ? 'No open projects. Start one with New project.'
+                ? 'No open projects.'
                 : 'No projects here.'
               : 'No project matches.'
           }
+          emptyAction={fresh.rows.length === 0 && roleAllows(role, 'agent.work') && (
+            <Button size="sm" onClick={() => setCreating(true)}>
+              New project
+            </Button>
+          )}
         />
       )}
       <NewProjectDialog workspace={workspace} open={creating} onClose={() => setCreating(false)} />

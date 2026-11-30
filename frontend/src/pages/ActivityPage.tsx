@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { WorkspaceBadge } from "@/components/WorkspaceBadge";
 import { PageHeader } from "@/components/PageHeader";
+import { EmptyState, EmptyValue } from "@/components/EmptyState";
 import { ActorChip } from "@/components/people/ActorChip";
 import { listTurns } from "@/api/turns";
 import { EventLedger } from "@/components/activity/EventLedger";
@@ -118,7 +119,7 @@ export default function ActivityPage() {
       {!error && (turns === null ? (
         <SkeletonRows />
       ) : shown.length === 0 ? (
-        <EmptyState hasTurns={(turns ?? []).length > 0} />
+        <NoRuns hasTurns={(turns ?? []).length > 0} />
       ) : (
         <div className="overflow-x-auto rounded border border-border">
           <table className="w-full text-sm">
@@ -169,7 +170,7 @@ function TurnRow({ turn, now, open, onToggle }: {
           </span>
         </Td>
         <Td density="roomy" tone="secondary" title={turn.claimed_by_name ? `Runner: ${turn.claimed_by_name}` : undefined}>
-          {runsInLabel(turn.claimed_by_location, turn.claimed_by_owner_name) || "—"}
+          {runsInLabel(turn.claimed_by_location, turn.claimed_by_owner_name) || <EmptyValue />}
         </Td>
         <Td density="roomy">
           <span className={`inline-block rounded border px-1.5 py-0.5 text-xs ${statusToken(turn.status)}`}>
@@ -228,12 +229,12 @@ function SkeletonRows() {
   );
 }
 
-function EmptyState({ hasTurns }: { hasTurns: boolean }) {
-  return (
-    <p className="text-sm text-muted-foreground">
-      {hasTurns
-        ? "No runs match these filters."
-        : "No runs yet. Runs appear here — from a schedule, an email, a message on the web, or one started by hand."}
-    </p>
+function NoRuns({ hasTurns }: { hasTurns: boolean }) {
+  return hasTurns ? (
+    <EmptyState title="No runs match these filters." />
+  ) : (
+    <EmptyState title="No runs yet.">
+      Runs appear here: from a schedule, an email, a message on the web, or one started by hand.
+    </EmptyState>
   );
 }

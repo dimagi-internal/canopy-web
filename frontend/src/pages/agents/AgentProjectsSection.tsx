@@ -19,6 +19,7 @@ import {
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { NewProject } from '@/pages/agents/projectParts'
 import { PageHeader } from '@/components/PageHeader'
+import { UpdatesDueChip } from '@/components/work/projectBits'
 
 export function AgentProjectsSection(): JSX.Element {
   const { agent, canEdit } = useOutletContext<AgentOutletContext>()
@@ -60,7 +61,7 @@ export function AgentProjectsSection(): JSX.Element {
 
   return (
     <div className="px-6 py-8">
-      <PageHeader title="Projects" count={fresh ? rows.length : undefined} />
+      <PageHeader title="Projects" count={fresh ? rows.length : undefined} status={<UpdatesDueChip projects={rows} />} />
       <div className="mb-4">
         <NewProject slug={agent.slug} canEdit={canEdit} onCreated={() => void reload()} />
       </div>

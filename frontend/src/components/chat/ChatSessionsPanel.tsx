@@ -26,6 +26,7 @@ import { scopedPath } from '../../lib/scopedLinks'
 import { runsInLabel } from '@/lib/vocabulary'
 import { useOperatorCheck } from '@/workspace/useOperatorCheck'
 import { PageHeader } from '@/components/PageHeader'
+import { EmptyState } from '@/components/EmptyState'
 
 /** An independent on/off filter — deliberately shaped unlike the sort segments
  *  beside it, so the row does not read as four options where you pick one. */
@@ -467,45 +468,42 @@ export function ChatSessionsPanel({
         <div className="py-6 text-sm text-muted-foreground">Loading sessions…</div>
       ) : visible.length === 0 ? (
         agentFilter && sessions.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-1 py-12 text-center" data-testid="sessions-agent-empty">
-            <div className="text-sm text-foreground">No sessions with {agentName(agentFilter)}</div>
-            <button type="button" onClick={() => setAgentFilter('')} className="text-xs text-primary hover:underline">
-              Show every agent’s
-            </button>
+          <div data-testid="sessions-agent-empty">
+            <EmptyState
+              title={`No sessions with ${agentName(agentFilter)}`}
+              action={
+                <button type="button" onClick={() => setAgentFilter('')} className="text-xs text-primary hover:underline">
+                  Show every agent’s
+                </button>
+              }
+            />
           </div>
         ) : mineOnly && scoped.length === 0 && sessions.length > 0 ? (
-          <div className="flex flex-col items-center justify-center gap-1 py-12 text-center">
-            <div className="text-sm text-foreground">None of these sessions were started by you</div>
-            <button type="button" onClick={toggleMineOnly} className="text-xs text-primary hover:underline">
-              Show all {sessions.length}
-            </button>
-          </div>
+          <EmptyState
+            title="None of these sessions were started by you"
+            action={
+              <button type="button" onClick={toggleMineOnly} className="text-xs text-primary hover:underline">
+                Show all {sessions.length}
+              </button>
+            }
+          />
         ) : parked.length > 0 ? (
-          <div className="flex flex-col items-center justify-center gap-1 py-12 text-center">
-            <div className="text-sm text-foreground">No sessions on a live runner</div>
-            <div className="text-xs text-muted-foreground">{parkedSummary(parked)}</div>
-          </div>
+          <EmptyState title="No sessions on a live runner">{parkedSummary(parked)}</EmptyState>
         ) : (
-          <div className="rounded-lg border border-border bg-card p-4">
-            <h2 className="text-sm font-semibold text-foreground">No sessions yet</h2>
-            <p className="mt-2 text-[13px] leading-relaxed text-foreground-secondary">
-              Start a session to hand an agent a job. Each message starts a run, and a runner
-              picks it up and streams the reply back as it works.
-            </p>
-            <p className="mt-2 text-[12px] text-muted-foreground">
-              {agents.length === 0 && repos.length === 0 ? (
-                <>
-                  No one to ask?{' '}
-                  <Link to="/guide#/w/:workspace/agents" className="text-primary hover:underline">
-                    You need an agent first
-                  </Link>
-                  .
-                </>
-              ) : (
-                <>Pick an agent from "New session" above to start one.</>
-              )}
-            </p>
-          </div>
+          <EmptyState title="No sessions yet">
+            Start a session to hand an agent a job.{' '}
+            {agents.length === 0 && repos.length === 0 ? (
+              <>
+                No one to ask?{' '}
+                <Link to="/guide#/w/:workspace/agents" className="text-primary hover:underline">
+                  You need an agent first
+                </Link>
+                .
+              </>
+            ) : (
+              <span>Pick an agent from "New session" above to start one.</span>
+            )}
+          </EmptyState>
         )
       ) : (
         <ul className="divide-y divide-border rounded-md border border-border">

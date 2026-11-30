@@ -11,6 +11,7 @@ import { Td, Th, Tr } from '@/components/DataTable'
 import { ActorChip } from '@/components/people/ActorChip'
 import { WorkspaceBadge } from '@/components/WorkspaceBadge'
 import { PageHeader } from '@/components/PageHeader'
+import { EmptyState, EmptyValue } from '@/components/EmptyState'
 
 // The workspace's agents, one row each: who it is, what it is for (About: its
 // description, shown whole, not clamped), and what it is doing — open tasks,
@@ -156,7 +157,7 @@ export function AgentsPage() {
                         {FAILED.has(a.last_turn_status) && ' · failed'}
                       </span>
                     ) : (
-                      <span className="text-muted-foreground">never</span>
+                      <EmptyValue title="No runs yet" />
                     )}
                   </Td>
                   {ops && <Td density="roomy" align="right"><Num n={a.turns_7d} /></Td>}
@@ -191,31 +192,21 @@ export function AgentsPage() {
       )}
 
       {agents && agents.length === 0 && (
-        <div className="rounded-lg border border-border bg-card p-4">
-          <h2 className="text-sm font-semibold text-foreground">No agents in this workspace</h2>
-          <p className="mt-2 text-[13px] leading-relaxed text-foreground-secondary">
-            An agent is a persona with its own git repo — skills, hooks and an identity.{' '}
-            {canCreate ? (
-              <>
-                <Link to={scopedPath(workspace, '/agents/new')} className="text-primary hover:underline">
-                  Create one
-                </Link>{' '}
-                here: canopy makes the repo from its agent template, registers it, and walks you
-                through the rest. Or run <code className="text-primary">/canopy:create-agent</code> in
-                Claude Code — same template.
-              </>
-            ) : (
-              'Creating one needs the editor role in this workspace.'
-            )}
-          </p>
-          <p className="mt-2 text-[12px] text-muted-foreground">
-            You will also need a runner online to do its runs.{' '}
-            <Link to="/guide#/w/:workspace/agents" className="text-primary hover:underline">
-              Read more in the guide
+        <EmptyState
+          title="No agents in this workspace"
+          action={canCreate && (
+            <Link
+              to={scopedPath(workspace, '/agents/new')}
+              className="shrink-0 rounded-md bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
+            >
+              New agent
             </Link>
-            .
-          </p>
-        </div>
+          )}
+        >
+          An agent is a persona with its own git repo, and it needs a runner online to do its runs.{' '}
+          {!canCreate && 'Creating one needs the editor role in this workspace. '}
+          <Link to="/guide#/w/:workspace/agents" className="text-primary hover:underline">Read more in the guide</Link>.
+        </EmptyState>
       )}
     </div>
   )

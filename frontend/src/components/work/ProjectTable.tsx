@@ -1,8 +1,10 @@
 // THE project row — one dense table, the same on the workspace's Projects page
-// and an agent's Projects tab: name, status, health (or "Update missing"),
+// and an agent's Projects tab: name, status, health (only when an update set
+// one; how many are due an update is one chip above the list, `UpdatesDueChip`),
 // lead person and lead agent, the other agents, progress, open and waiting-on-you
 // counts, target date, last change. A row's name opens the project's one page
-// (`url`). The filter bar beside it (status, text, sort) is shared too.
+// (`url`). The filter bar beside it (status, text, sort) is shared too. An empty
+// value is "—" (`EmptyValue`); an empty list is the one `EmptyState`.
 import type { JSX, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { cn } from 'canopy-ui/lib'
@@ -15,6 +17,7 @@ import { PROJECT_STATUSES } from './meta'
 import { AgentList, AgentName, HealthBadge, PersonalBadge, PersonName, ProgressBar, ProjectStatusBadge } from './projectBits'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { WorkspaceBadge } from '@/components/WorkspaceBadge'
+import { EmptyState, EmptyValue } from '@/components/EmptyState'
 
 /** Tasks filtered to one project: `all` (open tasks, its default categories) or
  *  `waiting` (waiting on you). The counts in a project row are these lists'
@@ -159,15 +162,19 @@ function shortDate(iso: string | null | undefined): string {
 export function ProjectTable({
   projects,
   empty,
+  emptyAction,
   showLeadAgent = true,
 }: {
   projects: readonly Project[]
+  /** The empty list's sentence. */
   empty?: ReactNode
+  /** What to do about an empty list ("New project"), when there is something. */
+  emptyAction?: ReactNode
   /** An agent's own tab already says whose projects these are. */
   showLeadAgent?: boolean
 }): JSX.Element {
   if (projects.length === 0) {
-    return <div className="rounded-lg border border-border bg-card px-4 py-6 text-[13px] text-muted-foreground">{empty ?? 'No projects.'}</div>
+    return <EmptyState title={empty ?? 'No projects.'} action={emptyAction} />
   }
   return (
     <div className="overflow-x-auto rounded-lg border border-border bg-card" data-testid="project-table">
@@ -208,21 +215,21 @@ export function ProjectTable({
                   <ProjectStatusBadge status={p.status} />
                 </Td>
                 <Td density="tight">
-                  <HealthBadge project={p} /> {!p.update_missing && !p.health && <span className="text-foreground-subtle">—</span>}
+                  {p.health ? <HealthBadge project={p} missing={false} /> : <EmptyValue />}
                 </Td>
                 <Td density="tight" hideBelow="md" className="max-w-[9rem]">
-                  {p.owner_email ? <PersonName email={p.owner_email} /> : <span className="text-foreground-subtle">—</span>}
+                  {p.owner_email ? <PersonName email={p.owner_email} /> : <EmptyValue />}
                 </Td>
                 {showLeadAgent && (
                   <Td density="tight" hideBelow="md" className="max-w-[9rem]">
-                    {p.agent_slug ? <AgentName slug={p.agent_slug} /> : <span className="text-foreground-subtle">—</span>}
+                    {p.agent_slug ? <AgentName slug={p.agent_slug} /> : <EmptyValue />}
                   </Td>
                 )}
                 <Td density="tight" hideBelow="lg" className="max-w-[10rem]">
-                  {others.length ? <AgentList slugs={others} max={2} /> : <span className="text-foreground-subtle">—</span>}
+                  {others.length ? <AgentList slugs={others} max={2} /> : <EmptyValue />}
                 </Td>
                 <Td density="tight">
-                  <ProgressBar done={p.done_task_count} total={p.task_count} />
+                  {p.task_count > 0 ? <ProgressBar done={p.done_task_count} total={p.task_count} /> : <EmptyValue title="No tasks yet" />}
                 </Td>
                 <Td density="tight" numeric align="right">
                   <TaskCount n={p.open_task_count} to={projectTasksPath(p, 'all')} label="open tasks" />
@@ -236,7 +243,7 @@ export function ProjectTable({
                   <TaskCount n={p.waiting_on_you} to={projectTasksPath(p, 'waiting')} label="tasks waiting on you" />
                 </Td>
                 <Td density="tight" tone="secondary" nowrap hideBelow="sm" className="text-[12px]">
-                  {shortDate(p.target_date) || <span className="text-foreground-subtle">—</span>}
+                  {shortDate(p.target_date) || <EmptyValue />}
                 </Td>
                 <Td density="cozy" tone="muted" nowrap align="right" hideBelow="md"
                   className="pl-2 pr-3 text-[11.5px]"
