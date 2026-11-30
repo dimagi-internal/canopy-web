@@ -69,27 +69,23 @@ Once CloudTrail shows no `AssumeRole` by `canopy-web-task-role` on the three rol
 ## Limit agent sessions to the runners' addresses
 
 Once agents' sessions are made this way, each labs role can refuse a `canopy-agent-*` session
-used from anywhere but canopy's cloud runners (connect-labs `RunnerEgressIps`, off by default),
+used from anywhere but canopy's cloud runners (connect-labs: `RunnerEgressIps`, off by default),
 so a key that leaks off a runner works nowhere else. That needs every runner to leave from an
-address that does not change. There is no NAT gateway; each box has an Elastic IP of its own:
+address that does not change:
 
-1. Single runners: re-run `./up.sh` for each. It gives the box an Elastic IP
-   (`runner.cfn.yaml` `FixedEgressIp`), associated in place: the box is not replaced and needs no
-   new approval. Its stack's `EgressIp` output is the address.
-2. Fleets: re-run `./fleet.sh up --name <fleet>`. It keeps MaxMembers + WarmPoolSize Elastic IPs
-   for the fleet (`fleet_template.py --egress-addresses`), and each member claims a free one at
-   boot (`cloud_runner.py::claim_egress_address`); members already running claim one when they
-   next start. The stack's `EgressIps` output lists them. A member that finds none free runs on,
-   but its agents' AWS calls are refused, so raise `--max` and re-run before growing past them.
-3. If the default VPC has an S3 gateway endpoint (`aws ec2 describe-vpc-endpoints`), its S3 calls
-   carry the VPC instead of an address: pass that VPC as `RunnerVpcId` too.
-4. Redeploy the three role stacks with
-   `--parameter-overrides RunnerEgressIps=<ip>/32,<ip>/32,… [RunnerVpcId=vpc-…]`. From then on a
-   session used from any other address, a laptop included, is refused (`AccessDenied`, explicit
-   deny). A new runner's address must be added before its agents can use AWS.
-
-Cost: an Elastic IP in use costs what the public address a box already has does (AWS charges every
-public IPv4 address); only spare, unclaimed fleet addresses add to the bill.
+1. Deploy the runner network once: `aws cloudformation deploy --stack-name canopy-runner-network
+   --template-file runner/ec2/network.cfn.yaml --profile labs` (one NAT gateway with a fixed
+   Elastic IP, two private subnets, an S3 gateway endpoint).
+2. Fleets: re-run `./fleet.sh up --name <fleet>`. It finds the network and moves the members into
+   its private subnets; the group replaces them, and new members join by themselves.
+3. Single runners: re-run `./up.sh` for each. It now gives the box an Elastic IP of its own
+   (`FixedEgressIp`, associated in place: the box is not replaced and needs no new approval).
+4. Collect the addresses: the network stack's `EgressIp` and each runner stack's `EgressIp`.
+   Then redeploy the three role stacks with
+   `--parameter-overrides RunnerEgressIps=<ip>/32,<ip>/32 RunnerVpcId=<the network's VpcId>`.
+   From then on a session used from any other address, a laptop included, is refused
+   (`AccessDenied`, explicit deny). A new single runner's address must be added before its
+   agents can use AWS.
 
 The approver's browser and a standing agent's box call STS with the role's own key, not with a
 session, so this rule never blocks making a session. It only limits where the session works.

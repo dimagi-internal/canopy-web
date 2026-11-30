@@ -177,11 +177,7 @@ done
 put_secret "$SEED_SECRET" "$TMPC/seed/manifest.json" "cloud_runner.py seed manifest — published by up.sh/fleet.sh"
 
 echo ">> rendering the fleet template (runner.cfn.yaml's own cloud-init)"
-# One Elastic IP per member the group can hold (in service + warm pool): each member claims a
-# free one at boot, so the labs roles can name every address an agent session is used from
-# (connect-labs RunnerEgressIps; the stack's EgressIps output). FLEET_EGRESS_ADDRESSES=0 opts out.
-EGRESS_ADDRESSES=${FLEET_EGRESS_ADDRESSES:-$((MAX + WARM))}
-python3 fleet_template.py fleet.cfn.yaml runner.cfn.yaml --egress-addresses "$EGRESS_ADDRESSES" > fleet.rendered.cfn.yaml
+python3 fleet_template.py fleet.cfn.yaml runner.cfn.yaml > fleet.rendered.cfn.yaml
 "${AWS[@]}" cloudformation validate-template --template-body file://fleet.rendered.cfn.yaml >/dev/null
 PARAMS=("FleetName=$NAME" "InstanceType=$INSTANCE_TYPE" "MaxMembers=$MAX")
 # Only the zones that offer the type: AWS otherwise tries one that does not (us-east-1e
@@ -191,6 +187,19 @@ ZONES=$("${AWS[@]}" ec2 describe-instance-type-offerings --location-type availab
           --output text | tr -s '\t ' '\n' | sort | paste -sd, -)
 [[ -n "$ZONES" ]] || die "no zone in $REGION offers $INSTANCE_TYPE"
 PARAMS+=("Zones=$ZONES")
+# The runner network (network.cfn.yaml), when it is deployed: members launch in its private
+# subnets and leave from its one fixed address, the only address the labs roles' agent
+# sessions work from (connect-labs RunnerEgressIps). Without it, the default VPC.
+NETWORK_STACK=${RUNNER_NETWORK_STACK:-canopy-runner-network}
+network_output() {
+  "${AWS[@]}" cloudformation describe-stacks --stack-name "$NETWORK_STACK" \
+    --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text 2>/dev/null || true
+}
+NET_VPC=$(network_output VpcId)
+if [[ -n "$NET_VPC" && "$NET_VPC" != "None" ]]; then
+  echo ">> placing members in the runner network $NET_VPC (leaving from $(network_output EgressIp))"
+  PARAMS+=("VpcId=$NET_VPC" "SubnetIds=$(network_output SubnetIds)")
+fi
 [[ -n "$WORKSPACE" ]] && PARAMS+=("RunnerWorkspace=$WORKSPACE")
 [[ -n "$AGENTS" ]] && PARAMS+=("RunnerAgents=$AGENTS" "AgentSlugs=$AGENTS")
 [[ -n "$PROJECTS" ]] && PARAMS+=("RunnerProjects=$PROJECTS")

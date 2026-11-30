@@ -44,6 +44,18 @@ Parameters:
     Description: >
       The zones the group launches in. fleet.sh passes those that offer InstanceType
       (not every zone in a region does); empty is every zone in the region.
+  VpcId:
+    Type: String
+    Default: ''
+    Description: >
+      The runner network's VPC (network.cfn.yaml output VpcId), with SubnetIds: members then
+      launch in its private subnets and every call they make leaves from its one fixed address,
+      which the labs roles' AWS sessions are limited to. Empty is the default VPC (and an address
+      EC2 picks, which the roles cannot name).
+  SubnetIds:
+    Type: CommaDelimitedList
+    Default: ''
+    Description: The runner network's private subnets (network.cfn.yaml output SubnetIds); used with VpcId.
   MaxMembers:
     Type: Number
     Default: 4
@@ -108,6 +120,7 @@ Parameters:
 
 Conditions:
   HasZones: !Not [!Equals [!Join [',', !Ref Zones], '']]
+  InRunnerNetwork: !Not [!Equals [!Ref VpcId, '']]
 
 Resources:
   # No ingress at all: a member is reached through SSM, never SSH.
@@ -115,6 +128,7 @@ Resources:
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupDescription: !Sub 'canopy runner fleet ${FleetName} (no ingress; SSM only)'
+      VpcId: !If [InRunnerNetwork, !Ref VpcId, !Ref AWS::NoValue]
       Tags:
         - { Key: Name, Value: !Sub 'canopy-fleet-${FleetName}' }
         - { Key: purpose, Value: canopy-cloud-runner }
@@ -155,26 +169,6 @@ Resources:
                   - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:canopy/cloud-runner/*'
         # `cloud_runner.py --fleet-ready`: a member says it has bootstrapped. Its own
         # group only.
-        # A member takes one of its fleet's own Elastic IPs at boot (cloud_runner.py
-        # claim_egress_address): only an address tagged for this fleet, only onto a member of
-        # this fleet's group, and never one already in use (it asks --no-allow-reassociation).
-        - PolicyName: claim-a-fleet-egress-address
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              - Effect: Allow
-                Action: ec2:DescribeAddresses
-                Resource: '*'
-              - Effect: Allow
-                Action: ec2:AssociateAddress
-                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:elastic-ip/*'
-                Condition:
-                  StringEquals: { 'aws:ResourceTag/canopy-fleet-egress': !Ref FleetName }
-              - Effect: Allow
-                Action: ec2:AssociateAddress
-                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*'
-                Condition:
-                  StringEquals: { 'aws:ResourceTag/aws:autoscaling:groupName': !Sub 'canopy-fleet-${FleetName}' }
         - PolicyName: complete-own-lifecycle-hook
           PolicyDocument:
             Version: '2012-10-17'
@@ -227,7 +221,9 @@ Resources:
         Version: !GetAtt LaunchTemplate.LatestVersionNumber
       MinSize: !Ref MinMembers
       MaxSize: !Ref MaxMembers
-      AvailabilityZones: !If [HasZones, !Ref Zones, !GetAZs '']
+      # In the runner network the subnets choose the zones; otherwise the default VPC's.
+      VPCZoneIdentifier: !If [InRunnerNetwork, !Ref SubnetIds, !Ref AWS::NoValue]
+      AvailabilityZones: !If [InRunnerNetwork, !Ref AWS::NoValue, !If [HasZones, !Ref Zones, !GetAZs '']]
       HealthCheckType: EC2
       NewInstancesProtectedFromScaleIn: true
       # A member is held where it is until it has bootstrapped (`--fleet-ready`
@@ -280,12 +276,7 @@ Resources:
                       autoscaling:DescribeWarmPool, ec2:DescribeInstances ]
             Resource: '*'
 
-  # The members' Elastic IPs: `fleet_template.py --egress-addresses N` renders N here (fleet.sh:
-  # MaxMembers + WarmPoolSize), tagged canopy-fleet-egress; each member claims a free one at boot.
-  __EGRESS_ADDRESSES__
-
 Outputs:
-  __EGRESS_OUTPUT__
   RoleArn:
     Value: !GetAtt RunnerRole.Arn
   GroupName:
