@@ -43,7 +43,8 @@ def test_the_bulk_read_matches_can_write_for_every_leg():
     AgentAdmin.objects.create(agent=agent, user=granted)
     box = Runner.objects.create(name="cloud-ec2-live", kind=Runner.CLOUD, host="cloud-1", owner=jj,
                                 workspace=root, status=Runner.ONLINE, last_heartbeat_at=timezone.now())
-    gone = Runner.objects.create(name="old", kind=Runner.EMDASH, host="jj-mac", owner=jj, workspace=root)
+    # The box a session that fell off its report is found by, through its host.
+    Runner.objects.create(name="old", kind=Runner.EMDASH, host="jj-mac", owner=jj, workspace=root)
     contact = Contact.objects.create(workspace=ws, email="worker@else.org")
 
     def session(*, by=None, origin=Session.ORIGIN_RUNNER, on=box, host=None, **kw):
