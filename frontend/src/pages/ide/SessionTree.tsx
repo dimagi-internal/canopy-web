@@ -173,7 +173,7 @@ export function IdeTree({
                 runners={runners}
                 target={target}
                 label=""
-                title={`New session with ${folder.key}`}
+                title={target.kind === 'agent' ? `Ask ${target.agent.name}` : `New session in ${folder.key}`}
                 className="ml-1.5 h-5 w-5 shrink-0 p-0 text-muted-foreground hover:text-foreground"
                 onError={onError}
                 onCreated={onCreated}

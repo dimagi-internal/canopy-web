@@ -190,7 +190,7 @@ describe('ChatSessionsPanel — Run on picker', () => {
 
     fireEvent.change(select, { target: { value: 'r1' } })
     await act(async () => {
-      fireEvent.click(screen.getByText('Start session'))
+      fireEvent.click(screen.getByRole('button', { name: 'Ask Echo' }))
     })
 
     await waitFor(() =>
@@ -224,7 +224,7 @@ describe('ChatSessionsPanel — Run on picker', () => {
     await screen.findByTestId('run-on-select')
 
     await act(async () => {
-      fireEvent.click(screen.getByText('Start session'))
+      fireEvent.click(screen.getByRole('button', { name: 'Ask Echo' }))
     })
 
     await waitFor(() => expect(createSession).toHaveBeenCalled())

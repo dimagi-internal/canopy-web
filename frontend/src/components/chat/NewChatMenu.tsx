@@ -24,7 +24,12 @@ export type NewChatTarget =
   | { kind: 'project'; project: RepoChoice }
 
 /**
- * "+ New session": pick an agent ("Ask <agent>" when the menu opens on one agent) (or a repo, for an agentless project chat), pick
+ * THE agent picker, everywhere a session starts (Home's "Ask an agent", Sessions'
+ * "New session", the supervisor feed, /ide): "Which agent?", then the button reads
+ * "Ask <agent>" (docs/ui-vocabulary.md); a menu opened on a known agent skips
+ * straight to "Ask <agent>".
+ *
+ * "+ New session": pick an agent (or a repo, for an agentless project chat), pick
  * where it runs, start. CROSS-WORKSPACE — an agent chat is created in the
  * agent's own workspace, a repo chat in its runner's. One implementation, two
  * entry points: the Sessions list and the supervisor feed.
@@ -46,7 +51,6 @@ export function NewChatMenu({
   target,
   title,
   className,
-  ask = false,
 }: {
   agents?: readonly AgentOut[]
   runners?: readonly RunnerOut[] | null
@@ -56,9 +60,6 @@ export function NewChatMenu({
   target?: NewChatTarget
   title?: string
   className?: string
-  /** Home's "Ask an agent": the menu asks which agent and its button reads "Ask <agent>"
-   *  (docs/ui-vocabulary.md). The session it starts is the same. */
-  ask?: boolean
 }) {
   // The words for starting one (docs/ui-vocabulary.md): "Ask <agent>" when the
   // agent is known, else "New session". "" keeps the + alone.
@@ -223,7 +224,7 @@ export function NewChatMenu({
       <DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">
         {!pending ? (
           <>
-            <DropdownMenuLabel>{ask ? 'Which agent?' : 'Start a session with…'}</DropdownMenuLabel>
+            <DropdownMenuLabel>Which agent?</DropdownMenuLabel>
             {agents.length === 0 && projects.length === 0 && <DropdownMenuItem disabled>No agents available</DropdownMenuItem>}
             {agents.map((a) => (
               <DropdownMenuItem
@@ -300,7 +301,7 @@ export function NewChatMenu({
             )}
             <div className="flex items-center gap-2">
               <Button size="sm" disabled={creating} onClick={confirmStart}>
-                {!ask ? 'Start session' : pending.kind === 'agent' ? `Ask ${pending.agent.name}` : 'Start session'}
+                {pending.kind === 'agent' ? `Ask ${pending.agent.name}` : 'Start session'}
               </Button>
               {!target && (
                 <button
