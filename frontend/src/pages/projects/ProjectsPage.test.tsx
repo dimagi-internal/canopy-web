@@ -62,12 +62,15 @@ describe('ProjectsPage', () => {
     expect(api.listProjects).toHaveBeenCalledWith('open', 'dimagi')
     expect(link.getAttribute('href')).toBe('/w/dimagi/projects/idm-talk')
     const row = link.closest('tr')!
-    expect(within(row).getByText('Active')).toBeTruthy()
-    expect(within(row).getByText('On track')).toBeTruthy()
+    // Status, health and progress are columns from sm up and the phone line under the name below it.
+    const phone = within(row).getByTestId(/^phone-line-/)
+    for (const text of ['Active', 'On track', '1/4']) {
+      expect(within(row).getAllByText(text)).toHaveLength(2)
+      expect(within(phone).getByText(text)).toBeTruthy()
+    }
     expect(within(row).getByText('jj')).toBeTruthy()
     expect(within(row).getByText('Eva')).toBeTruthy()
     expect(within(row).getByText('Hal')).toBeTruthy()
-    expect(within(row).getByText('1/4')).toBeTruthy()
     // A project due an update is counted once at the top, not flagged on its row; a row with
     // no health set shows "—".
     const kb = screen.getByRole('link', { name: 'GiveWell KB' }).closest('tr')!

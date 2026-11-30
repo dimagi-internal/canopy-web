@@ -10,7 +10,7 @@ import { JobLog } from "@/components/activity/JobLog";
 import { EventLogTable, McpCallsTable } from "@/components/activity/WorkspaceLogs";
 import { relativeAge } from "@/lib/relativeAge";
 import { runsInLabel, triggerLabel } from "@/lib/vocabulary";
-import { Td, Th, Tr } from '@/components/DataTable'
+import { PhoneLine, Td, Th, Tr } from '@/components/DataTable'
 import {
   type Turn,
   type TurnFilters,
@@ -125,10 +125,10 @@ export default function ActivityPage() {
           <table className="w-full text-sm">
             <thead>
               <Tr rule="bottom" head="xs">
-                <Th density="roomy">Time</Th>
+                <Th density="roomy" hideBelow="sm">Time</Th>
                 <Th density="roomy">Agent</Th>
-                <Th density="roomy">Trigger</Th>
-                <Th density="roomy" title="Where it ran (hover a row for the runner's name)">Runs in</Th>
+                <Th density="roomy" hideBelow="sm">Trigger</Th>
+                <Th density="roomy" hideBelow="sm" title="Where it ran (hover a row for the runner's name)">Runs in</Th>
                 <Th density="roomy">Status</Th>
               </Tr>
             </thead>
@@ -154,7 +154,7 @@ function TurnRow({ turn, now, open, onToggle }: {
     <>
       <Tr rule="bottom-last" onClick={onToggle}
         className="cursor-pointer hover:bg-muted">
-        <Td density="roomy" tone="secondary" title={new Date(turn.created_at).toLocaleString()}>
+        <Td density="roomy" tone="secondary" hideBelow="sm" title={new Date(turn.created_at).toLocaleString()}>
           {relativeAge(turn.created_at, now, { seconds: false })}
         </Td>
         <Td density="roomy" tone="foreground">
@@ -162,14 +162,22 @@ function TurnRow({ turn, now, open, onToggle }: {
             {turn.agent_slug ? <ActorChip actor={{ kind: "agent", slug: turn.agent_slug }} /> : agentLabel(turn)}
             <WorkspaceBadge workspace={turn.workspace_slug} />
           </span>
+          {/* A phone's card: when, what started it and where it ran, the columns hidden below sm. */}
+          <PhoneLine data-testid={`phone-line-${turn.id}`}>
+            <span>{relativeAge(turn.created_at, now, { seconds: false })}</span>
+            <span>{originLabel(turn, { launcher: false })}</span>
+            {runsInLabel(turn.claimed_by_location, turn.claimed_by_owner_name) && (
+              <span>{runsInLabel(turn.claimed_by_location, turn.claimed_by_owner_name)}</span>
+            )}
+          </PhoneLine>
         </Td>
-        <Td density="roomy" tone="muted">
+        <Td density="roomy" tone="muted" hideBelow="sm">
           <span className="inline-flex min-w-0 items-center gap-1.5">
             <span title={turn.origin}>{originLabel(turn, { launcher: false })}</span>
             {launcherOf(turn) && <>· <ActorChip actor={{ kind: "person", email: launcherOf(turn)! }} /></>}
           </span>
         </Td>
-        <Td density="roomy" tone="secondary" title={turn.claimed_by_name ? `Runner: ${turn.claimed_by_name}` : undefined}>
+        <Td density="roomy" tone="secondary" hideBelow="sm" title={turn.claimed_by_name ? `Runner: ${turn.claimed_by_name}` : undefined}>
           {runsInLabel(turn.claimed_by_location, turn.claimed_by_owner_name) || <EmptyValue />}
         </Td>
         <Td density="roomy">
