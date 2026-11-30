@@ -512,14 +512,35 @@ _NOTHING = re.compile(r"[:—-]\s*(?:nothing|none|n/?a|no(?:thing)? (?:pending|n
 
 
 def _asking_lines(text: str) -> list[str]:
-    tail = (text or "").strip()[-ASK_TAIL:]
+    """The lines of a reply's tail that ask a person something, in reply order. The tail's
+    first line is dropped when the cut landed mid-line (it would quote half a sentence)."""
+    whole = (text or "").strip()
+    tail = whole[-ASK_TAIL:]
+    lines = tail.splitlines()
+    if len(whole) > ASK_TAIL and lines and not whole[-ASK_TAIL - 1:-ASK_TAIL].endswith("\n"):
+        lines = lines[1:]
     out = []
-    for ln in tail.splitlines():
+    for ln in lines:
         if not ln.strip() or _NOTHING.search(ln):
             continue
         if "?" in ln or _ASK_PHRASES.search(ln):
             out.append(ln)
     return out
+
+
+#: Which asking line names the ask best, strongest first: the fleet's own status line, then
+#: an explicit "waiting on / needs your" line, then a question, then any other phrasing.
+_STATUS_LINE = re.compile(r"⏸|waiting on you for\b", re.IGNORECASE)
+_DIRECT = re.compile(r"waiting on you\b|needs? your\b|your (?:call|go|ok|yes|pick|decision|approval|review)\b|"
+                     r"\bfor (?:[\w-]+'s |your )?owner\b|\byou can choose\b|\bchoose between\b", re.IGNORECASE)
+
+
+def _best_asking_line(lines: list[str]) -> str:
+    for test in (_STATUS_LINE.search, _DIRECT.search, lambda ln: "?" in ln):
+        hits = [ln for ln in lines if test(ln)]
+        if hits:
+            return hits[-1]
+    return lines[-1]
 
 
 def _asks_something(text: str) -> bool:
@@ -530,7 +551,21 @@ def asking_line(text: str) -> str:
     """The line of a reply that asks — the last one with a question mark or a waiting-on-you
     phrase in its tail — as one line of at most `REASON_MAX`."""
     lines = _asking_lines(text)
-    return one_line(lines[-1] if lines else (text or "")[-400:]) or "it asks you something"
+    if not lines:
+        return one_line((text or "")[-400:]) or "it asks you something"
+    best = _best_asking_line(lines)
+    if _is_heading(best):
+        # "**Needs your go**" / "You can choose between two options:" — the ask is what follows.
+        rest = (text or "").strip()[-ASK_TAIL:].splitlines()
+        at = max(i for i, ln in enumerate(rest) if ln == best)
+        follow = [ln.strip() for ln in rest[at + 1:] if ln.strip()][:2]
+        best = " ".join([best.strip().strip("*").rstrip(":").strip() + ":"] + follow)
+    return one_line(best) or "it asks you something"
+
+
+def _is_heading(line: str) -> bool:
+    bare = line.strip().strip("*#").strip()
+    return len(bare) < 45 and (line.strip().endswith(":") or line.strip().startswith(("**", "#")))
 
 
 def classify(session: Session, *, empty_is_inert: bool = True) -> tuple[str, str]:
