@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 
 import type { AgentOut, AgentPinnableRunnerOut } from '@/api/agents'
 import type { RunnerOut } from '@/api/harness'
@@ -249,12 +249,12 @@ describe('ChatSessionsPanel — Run on picker', () => {
 
     // Pick Echo — still in flight.
     fireEvent.click(await screen.findByText('New session'))
-    fireEvent.click(await screen.findByText('Echo'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^Echo/ }))
     await waitFor(() => expect(getAgentPinnableRunners).toHaveBeenNthCalledWith(1, 'echo', expect.anything()))
 
     // Before it resolves, go back and pick Hal instead — also in flight.
     fireEvent.click(screen.getByText('Back'))
-    fireEvent.click(await screen.findByText('Hal'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^Hal/ }))
     await waitFor(() => expect(getAgentPinnableRunners).toHaveBeenNthCalledWith(2, 'hal', 'dimagi'))
 
     // Resolve the NEWER (Hal) request first.
@@ -702,5 +702,59 @@ describe('ChatSessionsPanel — Started by me', () => {
     expect(await screen.findByText('None of these sessions were started by you')).toBeTruthy()
     fireEvent.click(screen.getByText('Show all 1'))
     expect(await screen.findByText('Their chat')).toBeTruthy()
+  })
+})
+
+describe('ChatSessionsPanel — agent filter', () => {
+  const calls = () => listSessions.mock.calls as unknown as [string, { agent?: string }][]
+
+  function Where() {
+    const loc = useLocation()
+    return <div data-testid="where">{loc.search}</div>
+  }
+
+  function renderAt(url: string, agents: AgentOut[]) {
+    return render(
+      <MemoryRouter initialEntries={[url]}>
+        <ChatSessionsPanel agents={agents} />
+        <Where />
+      </MemoryRouter>,
+    )
+  }
+
+  it('reads ?agent= from the URL and lists only that agent’s sessions', async () => {
+    listRunners.mockResolvedValue([])
+    listSessions.mockResolvedValue([chatSession('h', { title: 'Hal chat', agent_slug: 'hal' })])
+
+    renderAt('/sessions?agent=hal', [agent(), agent({ slug: 'hal', name: 'Hal' })])
+    expect(await screen.findByText('Hal chat')).toBeTruthy()
+    expect(calls().at(-1)?.[1].agent).toBe('hal')
+    expect((screen.getByTestId('sessions-agent-filter') as HTMLSelectElement).value).toBe('hal')
+  })
+
+  it('keeps the choice in the URL, and "All agents" clears it', async () => {
+    listRunners.mockResolvedValue([])
+    listSessions.mockResolvedValue([chatSession('a', { title: 'A chat' })])
+
+    renderAt('/sessions', [agent(), agent({ slug: 'hal', name: 'Hal' })])
+    await screen.findByText('A chat')
+    expect(calls().at(-1)?.[1].agent).toBeUndefined()
+
+    fireEvent.change(screen.getByTestId('sessions-agent-filter'), { target: { value: 'hal' } })
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?agent=hal'))
+    await waitFor(() => expect(calls().at(-1)?.[1].agent).toBe('hal'))
+
+    fireEvent.change(screen.getByTestId('sessions-agent-filter'), { target: { value: '' } })
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(''))
+  })
+
+  it('says when the agent has no sessions, with a way back', async () => {
+    listRunners.mockResolvedValue([])
+    listSessions.mockResolvedValue([])
+
+    renderAt('/sessions?agent=hal', [agent(), agent({ slug: 'hal', name: 'Hal' })])
+    expect(await screen.findByText('No sessions with Hal')).toBeTruthy()
+    fireEvent.click(screen.getByText('Show every agent’s'))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(''))
   })
 })

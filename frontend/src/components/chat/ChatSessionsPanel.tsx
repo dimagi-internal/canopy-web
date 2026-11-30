@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { closeSession, listSessions, type ChatSession, type SessionState } from '@/api/chat'
 import { listMyAgents, type AgentOut } from '@/api/agents'
@@ -92,14 +92,16 @@ export function forgetListed(): void {
 }
 
 const listState = (archived: boolean): SessionState => (archived ? 'all' : 'active')
-const listKey = (archived: boolean, workspace?: string) => `${workspace ?? ''}:${listState(archived)}`
+const listKey = (archived: boolean, workspace?: string, agent?: string) =>
+  `${workspace ?? ''}:${listState(archived)}:${agent ?? ''}`
 
 /** The list as the server has it now, kept for the next mount, and each row
  *  marked so opening it skips the private-conversation read (as /ide's do).
- *  With a workspace, only that workspace's sessions (and those below it). */
-function readList(archived: boolean, workspace?: string): Promise<ChatSession[]> {
-  return listSessions(listState(archived), { workspace }).then((rows) => {
-    listedBefore.set(listKey(archived, workspace), rows)
+ *  With a workspace, only that workspace's sessions (and those below it); with
+ *  an agent, only that agent's (`?agent=<slug>`). */
+function readList(archived: boolean, workspace?: string, agent?: string): Promise<ChatSession[]> {
+  return listSessions(listState(archived), { workspace, agent: agent || undefined }).then((rows) => {
+    listedBefore.set(listKey(archived, workspace, agent), rows)
     rememberListed(rows)
     return rows
   })
@@ -126,10 +128,27 @@ export function ChatSessionsPanel({
   subtitle?: string
   workspace?: string
 }) {
-  const [sessions, setSessions] = useState<ChatSession[]>(() => listedBefore.get(listKey(false, workspace)) ?? [])
+  // The agent filter lives in the URL (?agent=<slug>), so a link (the agent
+  // page's "All sessions") opens on it and the choice survives a reload.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const agentFilter = searchParams.get('agent') ?? ''
+  const setAgentFilter = useCallback(
+    (slug: string) =>
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          if (slug) next.set('agent', slug)
+          else next.delete('agent')
+          return next
+        },
+        { replace: true },
+      ),
+    [setSearchParams],
+  )
+  const [sessions, setSessions] = useState<ChatSession[]>(() => listedBefore.get(listKey(false, workspace, agentFilter)) ?? [])
   const [agents, setAgents] = useState<AgentOut[]>(agentsProp ?? [])
   const [runners, setRunners] = useState<RunnerOut[] | null>(() => recentRunners(FLEET_REUSE_MS))
-  const [loading, setLoading] = useState(() => !listedBefore.has(listKey(false, workspace)))
+  const [loading, setLoading] = useState(() => !listedBefore.has(listKey(false, workspace, agentFilter)))
   const [sort, setSort] = useState<SessionSort>('time')
   const [showArchived, setShowArchived] = useState(false)
   // Sessions whose bound runner is paused or offline are held back by default:
@@ -162,10 +181,10 @@ export function ChatSessionsPanel({
   // menu, so neither holds the rows back. A list read before paints at once.
   useEffect(() => {
     let live = true
-    const before = listedBefore.get(listKey(showArchived, workspace))
+    const before = listedBefore.get(listKey(showArchived, workspace, agentFilter))
     if (before) setSessions(before)
     setLoading(!before)
-    readList(showArchived, workspace)
+    readList(showArchived, workspace, agentFilter)
       .then((rows) => {
         if (live) setSessions(rows)
       })
@@ -178,7 +197,7 @@ export function ChatSessionsPanel({
     return () => {
       live = false
     }
-  }, [showArchived, workspace])
+  }, [showArchived, workspace, agentFilter])
 
   useEffect(() => {
     if (recentRunners(FLEET_REUSE_MS)) return
@@ -215,8 +234,8 @@ export function ChatSessionsPanel({
   // list is a deferred follow-up; per-row liveness is live inside ChatPanel).
   // A failed refresh keeps last-good; the mount fetch owns first-error surfacing.
   usePolled(
-    () => readList(showArchived, workspace).then(setSessions).catch(() => {}),
-    { ms: 20_000, deps: [showArchived, workspace], immediate: false },
+    () => readList(showArchived, workspace, agentFilter).then(setSessions).catch(() => {}),
+    { ms: 20_000, deps: [showArchived, workspace, agentFilter], immediate: false },
   )
 
   const repos = useMemo(() => repoChoices(runners ?? []), [runners])
@@ -248,14 +267,14 @@ export function ChatSessionsPanel({
         const message = closeResultMessage(result, s)
         if (message) setCloseError(message)
         else if (result.closing) setPendingClose((prev) => ({ ...prev, [s.id]: Date.now() }))
-        else setSessions(await readList(showArchived, workspace))
+        else setSessions(await readList(showArchived, workspace, agentFilter))
       } catch {
         setCloseError('Couldn’t close this session')
       } finally {
         setClosingId(null)
       }
     },
-    [showArchived, workspace],
+    [showArchived, workspace, agentFilter],
   )
 
   // `result` is null on failure (the message is the error instead). A "moved"
@@ -276,9 +295,9 @@ export function ChatSessionsPanel({
         return
       }
       setTransferNote({ text: `Moved to ${result?.runner}.${handoffNote(result)}`, error: false })
-      void readList(showArchived, workspace).then(setSessions)
+      void readList(showArchived, workspace, agentFilter).then(setSessions)
     },
-    [showArchived, workspace],
+    [showArchived, workspace, agentFilter],
   )
 
   // Watch the relayed closes through to the end, quickly, rather than leaving
@@ -286,7 +305,7 @@ export function ChatSessionsPanel({
   const waitingOnCloses = Object.keys(pendingClose).length > 0
   usePolled(
     () =>
-      readList(showArchived, workspace)
+      readList(showArchived, workspace, agentFilter)
         .then((listed) => {
           setSessions(listed)
           setPendingClose((prev) => {
@@ -301,7 +320,7 @@ export function ChatSessionsPanel({
           })
         })
         .catch(() => { /* keep waiting; the next tick retries */ }),
-    { ms: 2_000, deps: [showArchived, workspace], enabled: waitingOnCloses, immediate: false },
+    { ms: 2_000, deps: [showArchived, workspace, agentFilter], enabled: waitingOnCloses, immediate: false },
   )
 
 
@@ -344,7 +363,7 @@ export function ChatSessionsPanel({
       {/* `parked.length` opens the toolbar too: with one session, and that one
           held back, the sort row would never render and its own reveal toggle
           would be unreachable — a chat you cannot get back to. */}
-      {(sessions.length > 1 || showArchived || parked.length > 0 || showOffline || mineOnly) && (
+      {(sessions.length > 1 || showArchived || parked.length > 0 || showOffline || mineOnly || agents.length > 1 || agentFilter) && (
         // Four identical pills in a row, but the first two are a choose-ONE sort
         // and the last two are independent switches — a difference carried only
         // by the word "Sort" at the far left, which governs half the row. The
@@ -371,6 +390,30 @@ export function ChatSessionsPanel({
               ))}
             </div>
           </div>
+          <label className="flex items-center gap-1.5">
+            <span className="text-muted-foreground">Agent</span>
+            <select
+              value={agentFilter}
+              onChange={(e) => setAgentFilter(e.target.value)}
+              data-testid="sessions-agent-filter"
+              className={clsx(
+                'min-h-11 rounded-md border border-input bg-input px-1.5 py-0.5 sm:min-h-0',
+                agentFilter ? 'font-medium text-primary' : 'text-foreground-secondary',
+              )}
+            >
+              <option value="">All agents</option>
+              {agents.map((a) => (
+                <option key={`${a.workspace}/${a.slug}`} value={a.slug}>
+                  {a.name}
+                </option>
+              ))}
+              {/* A link can name an agent this list has not loaded (or you do not
+                  run): keep it selectable, so the select still says what filters. */}
+              {agentFilter && !agents.some((a) => a.slug === agentFilter) && (
+                <option value={agentFilter}>{agentFilter}</option>
+              )}
+            </select>
+          </label>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <FilterToggle checked={mineOnly} onChange={toggleMineOnly} testId="toggle-mine-only"
               title="Sessions you started, ran on your own machine or on a schedule you set up, or that an agent dispatched from one of those">
@@ -402,7 +445,14 @@ export function ChatSessionsPanel({
       {loading ? (
         <div className="py-6 text-sm text-muted-foreground">Loading sessions…</div>
       ) : visible.length === 0 ? (
-        mineOnly && scoped.length === 0 && sessions.length > 0 ? (
+        agentFilter && sessions.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-1 py-12 text-center" data-testid="sessions-agent-empty">
+            <div className="text-sm text-foreground">No sessions with {agentName(agentFilter)}</div>
+            <button type="button" onClick={() => setAgentFilter('')} className="text-xs text-primary hover:underline">
+              Show every agent’s
+            </button>
+          </div>
+        ) : mineOnly && scoped.length === 0 && sessions.length > 0 ? (
           <div className="flex flex-col items-center justify-center gap-1 py-12 text-center">
             <div className="text-sm text-foreground">None of these sessions were started by you</div>
             <button type="button" onClick={toggleMineOnly} className="text-xs text-primary hover:underline">
