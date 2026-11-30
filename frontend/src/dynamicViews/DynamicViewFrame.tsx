@@ -197,6 +197,8 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
   const loads = useRef(0)
   const [height, setHeight] = useState(240)
   const [gone, setGone] = useState(false)
+  // Bumped by a bundle page's `reload` message: a new key mounts a fresh frame, whose first load is a first load.
+  const [epoch, setEpoch] = useState(0)
   // A view asking to lend an agent the viewer's Google account: canopy's own dialog.
   const [accessAsk, setAccessAsk] = useState<{ id: number; ask: GoogleAccessAsk } | null>(null)
   const navigate = useNavigate()
@@ -304,6 +306,16 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
           onError?.(null)
           draw().catch((e) => onError?.(e instanceof Error ? e.message : String(e)))
           return
+        case 'reload': {
+          if (!view.bundle) return
+          tasks.current?.cancelAll()
+          connectionCalls.current?.closeAll()
+          panel.current?.dispose()
+          gestures.current?.forget()
+          loads.current = 0
+          setEpoch((e) => e + 1)
+          return
+        }
         case 'refresh': {
           post({ channel: CHANNEL, type: 'data', data: await load() })
           return
@@ -634,6 +646,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
       />
     )}
     <iframe
+      key={epoch}
       ref={frame}
       title={view.bundle ? scope.view.title : 'Dynamic view'}
       src={view.bundle ? apiUrl(view.bundle.src) : apiUrl(`/dynamic-views/frame/?theme=${theme()}`)}

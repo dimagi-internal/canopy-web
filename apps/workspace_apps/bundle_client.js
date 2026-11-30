@@ -122,6 +122,9 @@
     },
     /** `canopy.open(url)` for an https address, by a name that says so. */
     openExternal: function (u) { return openUrl(u) },
+    /** Draw this page again from the start, as a reload would. A page must not reload or navigate its own
+     *  frame (canopy stops answering a frame whose document was replaced), so it asks canopy to. */
+    reload: function () { toHost({ type: 'reload' }) },
     /** Copy text to the viewer's clipboard, from a click. */
     clipboard: {
       write: function (text) { return ask(function (id) { return { type: 'clipboard', id: id, text: String(text == null ? '' : text) } }) },
