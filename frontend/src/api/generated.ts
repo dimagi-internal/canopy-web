@@ -18118,7 +18118,8 @@ export interface paths {
          *     by canopy user id: the chats they started and the runner sessions on their own
          *     boxes — how a coach lists the sessions of someone who let it review them),
          *     `slack_channel` (a Slack channel id: the sessions that live in it — how an agent
-         *     an admin gave that channel to lists what it may review). To reach EVERY session
+         *     an admin gave that channel to lists what it may review). `agent` (an agent's slug: its
+         *     sessions — what the agent's Overview lists as recent work). To reach EVERY session
          *     rather than the newest 500, walk `GET /api/canopy-sessions/search` instead.
          *     A `pr` in none of its three forms is a 422.
          *
@@ -81516,6 +81517,7 @@ export interface operations {
                 readonly handoff_to?: string;
                 readonly reap_state?: ("reaped" | "needs_judgment" | "none") | null;
                 readonly orphaned?: boolean | null;
+                readonly agent?: string;
             };
             readonly header?: never;
             readonly path?: never;

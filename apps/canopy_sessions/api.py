@@ -157,7 +157,7 @@ def _filtered_sessions(
     q: str = "", repo: str = "", branch: str = "", pr: str = "",
     since: dt.datetime | None = None,
     until: dt.datetime | None = None, runner: str = "", of_user: int | None = None,
-    slack_channel: str = "", lineage: LineageFilter | None = None,
+    slack_channel: str = "", lineage: LineageFilter | None = None, agent: str = "",
 ):
     """Every session the caller may see, narrowed by the list filters, with
     `_last_msg_at`, `_activity` (= `last_activity_at`, computed in SQL) and
@@ -226,6 +226,10 @@ def _filtered_sessions(
     # Only narrows what the caller may already read.
     if of_user is not None:
         rows = rows.filter(access.sessions_of_q([of_user]))
+    # One agent's sessions, by slug — what its Overview lists as recent work. Only
+    # narrows what the caller may already read.
+    if agent:
+        rows = rows.filter(agent__slug=agent)
     # The sessions that live in one Slack channel (its id), as the session's metadata names it.
     # Only narrows what the caller may already read — a channel's reviewer lists its sessions so.
     if slack_channel:
