@@ -117,21 +117,26 @@ def test_the_session_view_carries_it():
 
 
 def test_the_audience_names_the_coaches_of_a_person_who_opted_in():
-    from apps.canopy_sessions.models import CoachingOptIn, CoachingRole, Session
+    """Every coach named is an agent (its login, as the ACL's widest case: inside a turn that answers to the
+    person); no person is a coach, so a plain member of the workspace is not among the readers."""
+    from apps.canopy_sessions import coaching
+    from apps.canopy_sessions.models import CoachingOptIn, Session
 
     people, shapes, ws = _world()
     chat = Session.objects.create(workspace=ws, created_by=people["mate"], origin=Session.ORIGIN_WEB)
     CoachingOptIn.objects.create(user=people["mate"])
-    CoachingRole.objects.create(workspace=ws, user=people["viewer"])
+    coaching.designate(ws, agent=Agent.objects.get(slug="hal"), by=people["owner"])    # a second agent coach
     from apps.harness import turn_asker
 
-    setattr(people["coach"], turn_asker.STANDING_ATTR,
-            turn_asker.AnsweringTo("t", person_id=people["mate"].pk, operator=False))
+    for login in ("coach", "hal_login"):
+        setattr(people[login], turn_asker.STANDING_ATTR,
+                turn_asker.AnsweringTo("t", person_id=people["mate"].pk, operator=False))
     readers = audience.readers(chat)
-    assert people["viewer"].pk in readers
+    assert people["coach"].pk in readers and people["hal_login"].pk in readers
+    assert people["viewer"].pk not in readers     # a member, and no person coaches
     assert people["owner"].pk in readers          # the workspace's owner: mate is in learning mode (leg 8)
     assert people["box_admin"].pk not in readers
     for who, user in people.items():
         assert (user.pk in readers) is access.can_read(user, chat, brain=True), who
     extras = audience.summary(chat, people["mate"])["extras"]
-    assert any("Trellis" in e and "may review (coaching)" in e and "viewer" in e for e in extras), extras
+    assert "Hal, Trellis may review (coaching)" in extras, extras

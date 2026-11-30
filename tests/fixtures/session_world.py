@@ -21,6 +21,32 @@ def grant_coaching(user, agent):
     return opt
 
 
+def coach_in_turn(agent, *, asked_by=None, reads_for=None):
+    """A bearer client for `agent`'s own login inside a running turn of it: how an agent coach reads
+    (`access.review_grantors`, the asker taken from the server's `Turn.initiator_*`). `asked_by` a person: a
+    verified chat they asked; otherwise a turn canopy started that nobody asked (a sweep), dispatched for
+    `reads_for` when given. Who may ask, and what each reads, is tests/test_agent_session_reads_bind_to_the_asker.py."""
+    import uuid
+
+    from django.test import Client
+
+    from apps.harness import turn_agent_tokens
+    from apps.harness.models import Turn
+
+    box = Runner.objects.create(name=f"box-{agent.slug}-{uuid.uuid4().hex[:6]}", kind=Runner.CLOUD,
+                                owner=agent.owner, workspace=agent.workspace, last_heartbeat_at=timezone.now(),
+                                status=Runner.ONLINE)
+    if asked_by is not None:
+        how = {"initiator_kind": "user", "initiator_via": "chat", "initiator_assurance": "session",
+               "initiator_user": asked_by}
+    else:
+        how = {"initiator_kind": "system", "initiator_via": "schedule", "initiator_assurance": "internal",
+               "origin_ref": {"reads_for": {"user_id": reads_for.pk}} if reads_for else {}}
+    turn = Turn.objects.create(agent=agent, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="coach",
+                               idempotency_key=uuid.uuid4().hex, status=Turn.RUNNING, claimed_by=box, **how)
+    return Client(HTTP_AUTHORIZATION=f"Bearer {turn_agent_tokens.issue(turn, box)['token']}")
+
+
 def make_user(name):
     return User.objects.create_user(name, f"{name}@dimagi.com", "pw")
 

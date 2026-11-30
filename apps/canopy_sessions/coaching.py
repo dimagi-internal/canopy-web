@@ -66,19 +66,17 @@ def full_upload_session_ids(runner) -> set:
 
 # ---- who coaches (a workspace owner's act) ----------------------------------------------------------
 
-def designate(workspace, *, agent=None, user=None, by) -> CoachingRole:
-    """Make an agent or a person a coach for `workspace` and everything below it. Doing it again is a
-    no-op. The caller has checked `by` owns the workspace and that `agent`/`user` is one of its own."""
-    assert (agent is None) != (user is None)
+def designate(workspace, *, agent, by) -> CoachingRole:
+    """Make an agent a coach for `workspace` and everything below it. Doing it again is a no-op. The
+    caller has checked `by` owns the workspace and that `agent` lives in its tree."""
     with transaction.atomic():
-        existing = CoachingRole.objects.filter(workspace=workspace, agent=agent, user=user,
+        existing = CoachingRole.objects.filter(workspace=workspace, agent=agent,
                                                revoked_at__isnull=True).first()
         if existing is not None:
             return existing
-        role = CoachingRole.objects.create(workspace=workspace, agent=agent, user=user, granted_by=by)
+        role = CoachingRole.objects.create(workspace=workspace, agent=agent, granted_by=by)
         lifecycle.record(lifecycle.SHARING_CHANGED, None, by=by, workspace_id=workspace.slug,
-                         change={"field": "coach", "agent": agent.slug if agent else "",
-                                 "user_id": user.pk if user else None, "before": False, "after": True})
+                         change={"field": "coach", "agent": agent.slug, "before": False, "after": True})
     return role
 
 
@@ -87,10 +85,9 @@ def remove(role: CoachingRole, *, by) -> None:
         role.revoked_at = timezone.now()
         role.save(update_fields=["revoked_at"])
         lifecycle.record(lifecycle.SHARING_CHANGED, None, by=by, workspace_id=role.workspace_id,
-                         change={"field": "coach", "agent": role.agent.slug if role.agent_id else "",
-                                 "user_id": role.user_id, "before": True, "after": False})
+                         change={"field": "coach", "agent": role.agent.slug, "before": True, "after": False})
 
 
 def roles_in(workspace) -> list[CoachingRole]:
     return list(CoachingRole.objects.filter(workspace=workspace, revoked_at__isnull=True)
-                .select_related("agent", "user").order_by("created_at"))
+                .select_related("agent").order_by("created_at"))

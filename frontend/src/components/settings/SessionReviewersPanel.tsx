@@ -64,7 +64,7 @@ const CONSENT: { title: string; body: (name: string) => string }[] = [
   {
     title: 'Who else can see it',
     body: (n) =>
-      `Its mail: ${n}'s mailbox is hosted on canopy, and any member of its workspace can open it, so each note and your reply stay there for them to read. Its work log: each time ${n} reads your sessions it is a "turn" on canopy, and these people can open a turn's log: whoever started it, ${n}'s owner and admins, the owners and admins of its workspace, and the owner of the machine that ran it. Anyone that owner made an admin of the machine can read the turn's session. A turn inside a chat is read by that chat's people instead. That log can contain lines quoted from your sessions and the note itself. In manual mode a person who runs ${n} approves a note before it goes. Anyone allowed to edit ${n} can change its instructions, which can change what a later run does with what it reads. Any person a workspace owner has designated as a coach for your workspace can also read the sessions the coaches read, directly in canopy and read-only; each session's "Who can see this" line names every coach. Your uploaded sessions follow the rule for all your sessions: people you added and that machine's admins can read them. Each session's "Who can see this" line says who.`,
+      `Its mail: ${n}'s mailbox is hosted on canopy, and any member of its workspace can open it, so each note and your reply stay there for them to read. Its work log: each time ${n} reads your sessions it is a "turn" on canopy, and these people can open a turn's log: whoever started it, ${n}'s owner and admins, the owners and admins of its workspace, and the owner of the machine that ran it. Anyone that owner made an admin of the machine can read the turn's session. A turn inside a chat is read by that chat's people instead. That log can contain lines quoted from your sessions and the note itself. In manual mode a person who runs ${n} approves a note before it goes. Anyone allowed to edit ${n} can change its instructions, which can change what a later run does with what it reads. Each session's "Who can see this" line names every coach. Your uploaded sessions follow the rule for all your sessions: people you added and that machine's admins can read them. Each session's "Who can see this" line says who.`,
   },
   {
     title: 'What it keeps',
@@ -170,7 +170,7 @@ export function SessionReviewersPanel() {
             {data.coaches.map((c) => (
               <li key={`${c.kind}:${c.slug || c.name}:${c.workspace}`}>
                 <span className="text-foreground">{c.name}</span>{' '}
-                {c.kind === 'agent' ? 'an agent' : 'a person'} designated for {c.workspace}
+                an agent designated for {c.workspace}
               </li>
             ))}
           </ul>

@@ -19,8 +19,8 @@ from apps.agents.models import Agent
 from apps.brain import consent
 from apps.brain.models import LearningConsent
 from apps.canopy_sessions import access, audience, coaching
-from apps.canopy_sessions.models import Attachment, CoachingOptIn, CoachingRole, Session
-from apps.harness import ledger
+from apps.canopy_sessions.models import Attachment, CoachingOptIn, Session
+from apps.harness import ledger, turn_asker
 from apps.harness.models import Turn
 from tests.fixtures.brain_project_leg import SECRET, client, project_leg_world
 from tests.fixtures.brain_project_leg import socket_connects as _socket_role
@@ -206,10 +206,13 @@ def test_a_page_of_rows_asks_the_leg_a_fixed_number_of_times(w):
 
 @pytest.fixture()
 def coached(w):
-    """Alice is coached by a person who coaches the workspace."""
+    """Alice is coached by an agent that coaches the workspace: its own login (returned), inside a turn alice
+    asked (`access.review_grantors`)."""
     coach = user("coach")
     member(coach, w["ws"])
-    CoachingRole.objects.create(workspace=w["ws"], user=coach)
+    agent = Agent.objects.create(slug="trellis", name="Trellis", owner=w["owner"], workspace=w["ws"], user=coach)
+    coaching.designate(w["ws"], agent=agent, by=w["owner"])
+    setattr(coach, turn_asker.STANDING_ATTR, turn_asker.AnsweringTo("t", person_id=w["alice"].pk))
     CoachingOptIn.objects.create(user=w["alice"])
     LearningConsent.objects.filter(user=w["alice"]).update(classes=["project", "individual"])
     return coach

@@ -9200,17 +9200,17 @@ export interface paths {
         };
         /**
          * Who coaches this workspace's people (the coaching program)
-         * @description The agents and people designated to coach this workspace and everything below it: what a person
+         * @description The agents designated to coach this workspace and everything below it: what a person
          *     agrees to when they opt into coaching. Any member may see who they are.
          */
         readonly get: operations["list_coaches"];
         readonly put?: never;
         /**
          * Designate a coach for this workspace and below (owner-only)
-         * @description Owner-only. Name an `agent` (its slug; it must live in this workspace's tree) or a person (`email`;
-         *     a member of it). The coach may then read people who opted into coaching and are in this workspace or
-         *     below, read-only, never sensitive sessions (`canopy_sessions.access`, leg 5). Nobody is read until
-         *     they opt in themselves. Designating the same coach again is a no-op.
+         * @description Owner-only. Name an `agent` (its slug; it must live in this workspace's tree). It may then read
+         *     people who opted into coaching and are in this workspace or below, read-only, never sensitive sessions
+         *     (`canopy_sessions.access`, leg 5), only inside its own running turns. Nobody is read until they opt in
+         *     themselves. Designating the same coach again is a no-op.
          */
         readonly post: operations["add_coach"];
         readonly delete?: never;
@@ -20666,7 +20666,7 @@ export interface paths {
         };
         /**
          * Your coaching: whether you opted in, and who coaches you
-         * @description Whether you opted into coaching, and who coaches you now (agents and people designated for your
+         * @description Whether you opted into coaching, and who coaches you now (the agents designated for your
          *     workspaces): the list you agree to by opting in. Only you see this. An agent's turn, asked by you,
          *     sees only whether it is itself one of your coaches and you are opted in.
          */
@@ -39136,12 +39136,12 @@ export interface components {
         readonly CoachingRoleOut: {
             /** Id */
             readonly id: number;
-            /** Kind */
-            readonly kind: string;
             /**
-             * Slug
-             * @default
+             * Kind
+             * @default agent
              */
+            readonly kind: string;
+            /** Slug */
             readonly slug: string;
             /** Name */
             readonly name: string;
@@ -39155,19 +39155,11 @@ export interface components {
         };
         /**
          * CoachingRoleIn
-         * @description Owner-only. Name exactly one: an `agent` (its slug) or a person (their `email`, a member).
+         * @description Owner-only. The `agent` (its slug) to make a coach. Coaching is an agent's role; no person is one.
          */
         readonly CoachingRoleIn: {
-            /**
-             * Agent
-             * @default
-             */
+            /** Agent */
             readonly agent: string;
-            /**
-             * Email
-             * @default
-             */
-            readonly email: string;
         };
         /** MemberLearningModeOut */
         readonly MemberLearningModeOut: {

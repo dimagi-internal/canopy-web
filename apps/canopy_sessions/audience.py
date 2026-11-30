@@ -104,25 +104,22 @@ def _grantor(session):
 
 
 def _coaches(session) -> dict[int, str]:
-    """Leg 5: the coaches of the session's person: every agent login and every person holding a live
-    `CoachingRole` that covers this session's workspace (that workspace or one above it), when the
-    person opted in. {user id: name}. An agent coach reads only inside a running turn; it is named here
-    as the ACL's widest case."""
+    """Leg 5: the coaches of the session's person: the login of every agent holding a live `CoachingRole`
+    that covers this session's workspace (that workspace or one above it), when the person opted in.
+    {user id: name}. A coach reads only inside a running turn; it is named here as the ACL's widest case."""
     person = _grantor(session)
     if person is None:
         return {}
     covering = wsvc.with_ancestors({session.workspace_id})
     out: dict[int, str] = {}
     roles = (CoachingRole.objects.filter(revoked_at__isnull=True, workspace_id__in=covering)
-             .select_related("agent", "user"))
+             .select_related("agent"))
     for r in roles:
         scope = {r.workspace_id} | wsvc.descendant_slugs({r.workspace_id})
         if not WorkspaceMembership.objects.filter(user_id=person, workspace_id__in=scope).exists():
             continue                      # the rule reads only people in a workspace the coach covers
-        if r.agent_id and r.agent.user_id:
+        if r.agent.user_id:
             out[r.agent.user_id] = r.agent.name or r.agent.slug
-        elif r.user_id:
-            out[r.user_id] = r.user.get_full_name() or r.user.email or r.user.username
     return out
 
 

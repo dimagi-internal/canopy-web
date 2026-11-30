@@ -14,6 +14,7 @@ from apps.canopy_sessions.models import CoachingRole
 from apps.events.models import Event
 from apps.mcp.api_tools import excluded_reason
 from tests.fixtures.brain_world import brain_world, member, user
+from tests.fixtures.session_world import coach_in_turn
 
 pytestmark = pytest.mark.django_db
 
@@ -188,22 +189,34 @@ def _out(w, cap, subject_type, subject, **kw):
 
 
 def _ids(u, ws=None, **params):
-    """The outputs `u` lists: unpinned (one organisation), or pinned to `ws` (one of several: a list never mixes)."""
+    """The outputs `u` (a person, or a ready client) lists: unpinned (one organisation), or pinned to `ws` (one of
+    several: a list never mixes)."""
     qs = "&".join(f"{k}={v}" for k, v in params.items())
     base = f"/api/w/{ws}/brain/outputs/" if ws else "/api/brain/outputs/"
-    return {o["id"] for o in client(u).get(f"{base}?{qs}").json()}
+    c = u if isinstance(u, Client) else client(u)
+    return {o["id"] for o in c.get(f"{base}?{qs}").json()}
+
+
+def _coach(w, *also):
+    """An agent coaching the workspace (coaching is an agent's role), its login a member of `w["ws"]` and `also`."""
+    login = user("coach_login")
+    for ws in (w["ws"], *also):
+        member(login, ws)
+    agent = Agent.objects.create(slug="trellis", name="Trellis", owner=w["owner"], workspace=w["ws"], user=login)
+    CoachingRole.objects.create(workspace=w["ws"], agent=agent)
+    return agent
 
 
 def test_an_individual_output_goes_to_the_person_their_coach_and_their_manager_only(w):
-    coach = user("coach_person")
-    member(coach, w["ws"])
-    CoachingRole.objects.create(workspace=w["ws"], user=coach)
+    coach = _coach(w)
     from tests.fixtures.brain_world import agree
 
     agree(w["alice"], "individual")                                  # opts into coaching too (the same fact)
     o = _out(w, w["coach"], "person", w["alice"].pk)
     reporting.set_manager(w["ws"], person=w["alice"], manager=w["bob"], by=w["owner"])
-    assert o.pk in _ids(w["alice"]) and o.pk in _ids(coach) and o.pk in _ids(w["bob"])
+    assert o.pk in _ids(w["alice"]) and o.pk in _ids(w["bob"])
+    assert o.pk in _ids(coach_in_turn(coach, asked_by=w["alice"]))          # the coach, in a turn alice asked
+    assert o.pk not in _ids(coach.user)                                      # its login with no turn: nobody's
     assert o.pk not in _ids(w["carol"]) and o.pk not in _ids(w["owner"])     # not a colleague, not even a workspace owner
     ReportingLine.objects.update(ended_at=__import__("django").utils.timezone.now())
     assert o.pk not in _ids(w["bob"])                                        # the line ended
@@ -240,11 +253,9 @@ def test_the_manager_leg_is_the_person_s_own_never_a_token_acting_for_them(w):
 
 
 def test_a_coach_sees_only_those_who_opted_in(w):
-    coach = user("coach_person")
-    member(coach, w["ws"])
-    CoachingRole.objects.create(workspace=w["ws"], user=coach)
+    coach = _coach(w)
     o = _out(w, w["coach"], "person", w["alice"].pk)
-    assert o.pk not in _ids(coach)                                           # alice never opted in
+    assert o.pk not in _ids(coach_in_turn(coach, asked_by=w["alice"]))      # alice never opted in
 
 
 def test_memory_outputs_are_the_persons_alone_and_project_outputs_the_project_s_readers(w):
@@ -336,17 +347,15 @@ def test_the_manager_leg_opens_only_for_the_manager_s_own_session_or_hand_minted
 def test_a_coach_sees_outputs_only_of_the_workspaces_they_coach(w):
     from apps.workspaces.models import Workspace
 
-    coach = user("coach_person")
-    member(coach, w["ws"])
-    CoachingRole.objects.create(workspace=w["ws"], user=coach)
     other = Workspace.objects.create(slug="beta", display_name="Beta", created_by=w["owner"])
-    for u in (w["alice"], coach):
-        member(u, other)                                         # both in beta too, but coaching is only in acme
+    coach = _coach(w, other)
+    member(w["alice"], other)                                    # both in beta too, but coaching is only in acme
     from tests.fixtures.brain_world import agree
 
     agree(w["alice"], "individual")
     here = _out(w, w["coach"], "person", w["alice"].pk)
     there = BrainOutput.objects.create(capability=w["coach"], kind="note", workspace=other, subject_type="person",
                                        subject=str(w["alice"].pk), title="t", body={"x": 1})
-    assert here.pk in _ids(coach, "acme") and there.pk not in _ids(coach, "beta")
+    asked = coach_in_turn(coach, asked_by=w["alice"])
+    assert here.pk in _ids(asked, "acme") and there.pk not in _ids(asked, "beta")
     assert there.pk in _ids(w["alice"], "beta")

@@ -316,22 +316,19 @@ def build(viewer, slugs, *, days: int = 30, proposed: bool = False, as_person: b
 
     # ---- coaching: the program, the coach's roster, the viewer's own opt-in -----------------------------------
     roles = list(CoachingRole.objects.filter(workspace_id__in=slugs, revoked_at__isnull=True)
-                 .values("workspace_id", "user_id", "agent_id", "agent__slug", "agent__name",
+                 .values("workspace_id", "agent_id", "agent__slug", "agent__name",
                          "agent__workspace_id", "created_at"))
     roster = set(access.review_grantors(viewer).values_list("user_id", flat=True))
     opted_in = CoachingOptIn.objects.filter(user=viewer, revoked_at__isnull=True).exists()
-    _people_nodes(node, users, {r["user_id"] for r in roles if r["user_id"]} | roster | ({viewer.pk} if opted_in else set()))
+    _people_nodes(node, users, roster | ({viewer.pk} if opted_in else set()))
     viewer_agent = login_of.get(viewer.pk) or Agent.objects.filter(user_id=viewer.pk).values(
         "pk", "slug", "name", "workspace_id", "user_id").first()
     viewer_coach_id = (f"agent:{viewer_agent['slug']}" if viewer_agent else f"person:{viewer.pk}")
     for r in roles:
-        if r["agent_id"]:
-            if r["agent__workspace_id"] not in mine:
-                continue
-            coach = node(f"agent:{r['agent__slug']}", AGENT, r["agent__name"] or r["agent__slug"],
-                         workspace=r["agent__workspace_id"], ref=r["agent__slug"])["id"]
-        else:
-            coach = f"person:{r['user_id']}"
+        if r["agent__workspace_id"] not in mine:
+            continue
+        coach = node(f"agent:{r['agent__slug']}", AGENT, r["agent__name"] or r["agent__slug"],
+                     workspace=r["agent__workspace_id"], ref=r["agent__slug"])["id"]
         edge(coach, f"workspace:{r['workspace_id']}", COACHES, at=r["created_at"])
         if opted_in and coach != viewer_coach_id:
             edge(coach, f"person:{viewer.pk}", COACHES, at=r["created_at"])

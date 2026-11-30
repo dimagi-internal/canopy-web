@@ -30,7 +30,6 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.gates import membership_or_404
 from apps.workspaces.gates import require as require_role
-from apps.workspaces.models import WorkspaceMembership
 
 from . import access, coaching
 
@@ -103,31 +102,27 @@ def record_coaching_fact(request: HttpRequest, payload: CoachingFactIn) -> dict:
     return {"recorded": fact is not None}
 
 
-# ---- who coaches: a workspace owner designates agents and people --------------------------------------
+# ---- who coaches: a workspace owner designates agents --------------------------------------------------
 
 class CoachingRoleIn(Schema):
-    """Owner-only. Name exactly one: an `agent` (its slug) or a person (their `email`, a member)."""
+    """Owner-only. The `agent` (its slug) to make a coach. Coaching is an agent's role; no person is one."""
 
     model_config = ConfigDict(extra="forbid")
 
-    agent: str = ""
-    email: str = ""
+    agent: str
 
 
 class CoachingRoleOut(Schema):
     id: int
-    kind: str  # "agent" | "person"
-    slug: str = ""
+    kind: str = "agent"
+    slug: str
     name: str
     workspace: str
     created_at: dt.datetime
 
 
 def _coach_out(role) -> dict:
-    return {"id": role.pk, "kind": "agent" if role.agent_id else "person",
-            "slug": role.agent.slug if role.agent_id else "",
-            "name": (role.agent.name or role.agent.slug) if role.agent_id
-            else (role.user.get_full_name() or role.user.email or role.user.username),
+    return {"id": role.pk, "kind": "agent", "slug": role.agent.slug, "name": role.agent.name or role.agent.slug,
             "workspace": role.workspace_id, "created_at": role.created_at}
 
 
@@ -135,7 +130,7 @@ def _coach_out(role) -> dict:
             summary="Who coaches this workspace's people (the coaching program)")
 @gate("member")
 def list_coaches(request: HttpRequest, slug: str) -> list[dict]:
-    """The agents and people designated to coach this workspace and everything below it: what a person
+    """The agents designated to coach this workspace and everything below it: what a person
     agrees to when they opt into coaching. Any member may see who they are."""
     m = membership_or_404(request.user, slug)
     return [_coach_out(r) for r in coaching.roles_in(m.workspace)]
@@ -145,27 +140,20 @@ def list_coaches(request: HttpRequest, slug: str) -> list[dict]:
              summary="Designate a coach for this workspace and below (owner-only)")
 @gate("own", setting=True)
 def add_coach(request: HttpRequest, slug: str, payload: CoachingRoleIn) -> dict:
-    """Owner-only. Name an `agent` (its slug; it must live in this workspace's tree) or a person (`email`;
-    a member of it). The coach may then read people who opted into coaching and are in this workspace or
-    below, read-only, never sensitive sessions (`canopy_sessions.access`, leg 5). Nobody is read until
-    they opt in themselves. Designating the same coach again is a no-op."""
+    """Owner-only. Name an `agent` (its slug; it must live in this workspace's tree). It may then read
+    people who opted into coaching and are in this workspace or below, read-only, never sensitive sessions
+    (`canopy_sessions.access`, leg 5), only inside its own running turns. Nobody is read until they opt in
+    themselves. Designating the same coach again is a no-op."""
     m = require_role(request.user, slug, perms.OWN)
     ws = m.workspace
-    agent_slug, email = payload.agent.strip(), payload.email.strip()
-    if bool(agent_slug) == bool(email):
-        raise HttpError(422, "name exactly one: an agent (its slug) or a person (their email)")
+    agent_slug = payload.agent.strip()
+    if not agent_slug:
+        raise HttpError(422, "name the agent to make a coach (its slug)")
     tree = wsvc.with_ancestors({ws.slug}) | wsvc.descendant_slugs({ws.slug})
-    if agent_slug:
-        agent = Agent.objects.filter(slug=agent_slug, workspace_id__in=tree).first()
-        if agent is None:
-            raise HttpError(404, f"no agent {agent_slug!r} in this workspace's tree")
-        role = coaching.designate(ws, agent=agent, by=request.user)
-    else:
-        person = get_user_model().objects.filter(email__iexact=email).first()
-        if person is None or not WorkspaceMembership.objects.filter(user=person, workspace_id__in=tree).exists():
-            raise HttpError(404, f"{email} is not a member of this workspace's tree")
-        role = coaching.designate(ws, user=person, by=request.user)
-    return _coach_out(role)
+    agent = Agent.objects.filter(slug=agent_slug, workspace_id__in=tree).first()
+    if agent is None:
+        raise HttpError(404, f"no agent {agent_slug!r} in this workspace's tree")
+    return _coach_out(coaching.designate(ws, agent=agent, by=request.user))
 
 
 @router.delete("/workspaces/{slug}/coaches/{role_id}/", response={204: None, **refusals(403, 404)},

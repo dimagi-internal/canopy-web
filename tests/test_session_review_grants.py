@@ -2,9 +2,9 @@
 
 * only the person opts in (naming no agent); each opt-in and opt-out is on their audit; they are shown
   who coaches them now, which is what they agree to;
-* a coach (an agent's own login or a designated person, for a workspace and everything below it) then
-  reads their sessions through the one session ACL (`canopy_sessions.access`, leg 5), read-only, and
-  lists who opted in within its reach;
+* a coach (an agent designated for a workspace and everything below it, reading through its own login
+  inside a running turn; no person is a coach) then reads their sessions through the one session ACL
+  (`canopy_sessions.access`, leg 5), read-only, and lists who opted in within its reach;
 * never a sensitive conversation; another agent, an admin with no role, or a co-tenant gains nothing;
 * opting out, or removing the role, ends it at once.
 """
@@ -160,28 +160,33 @@ def test_sensitive_sessions_stay_sealed(w):
 
 
 def test_only_a_coach_reads_and_a_coach_is_a_role_not_an_admin(w):
+    from django.db import IntegrityError, transaction
+    from django.utils import timezone
+
+    from apps.canopy_sessions import coaching
     from apps.canopy_sessions.models import CoachingRole
 
     _let_in(w)
     assert not _reads(w["hal"], w["chat"])                               # an agent that is no coach
     assert not _reads(w["stranger"], w["chat"])
     assert _as(w["bo"]).get(f"/api/canopy-sessions/{w['chat'].pk}").status_code == 404
-    # The agent's owner administers Trellis but holds no coaching role: administering is not coaching.
+    # The agents' owner administers Trellis but holds no coaching role: administering is not coaching. Nor can a
+    # person hold one: a role naming no agent is refused, and a person coaches nothing.
     jj = User.objects.get(username="jj")
     WorkspaceMembership.objects.create(user=jj, workspace=w["ws"], role=WorkspaceMembership.EDITOR)
     assert not access.can_read(jj, w["chat"])
-    # Designated a coach for the workspace, they read as themselves; never a sensitive one.
-    role = CoachingRole.objects.create(workspace=w["ws"], user=jj)
-    assert access.can_read(jj, w["chat"]) and not access.can_read(jj, w["sealed"])
-    assert not access.can_read(jj, w["bos"])                             # bo never opted in
-    assert access.role_for(jj, w["chat"]) == "viewer" and not access.can_write(jj, w["chat"])
+    with pytest.raises(IntegrityError), transaction.atomic():
+        CoachingRole.objects.create(workspace=w["ws"], granted_by=jj)
+    assert access.coach_scope(jj) == set() and not access.review_grantors(jj).exists()
+    # Designated a coach for the workspace, Hal reads inside its turn; never a sensitive one, never bo's.
+    role = coaching.designate(w["ws"], agent=w["hal"], by=jj)
+    assert _reads(w["hal"], w["chat"]) and not _reads(w["hal"], w["sealed"])
+    assert not _reads(w["hal"], w["bos"])                                # bo never opted in
     # A plain member who coaches nothing gains nothing; removing the role ends it at once.
     assert not access.can_read(User.objects.get(username="bo"), w["chat"])
-    from django.utils import timezone
-
     role.revoked_at = timezone.now()
     role.save(update_fields=["revoked_at"])
-    assert not access.can_read(jj, w["chat"])
+    assert not _reads(w["hal"], w["chat"])
 
 
 def test_a_coach_for_one_workspace_does_not_reach_a_person_in_another(w):
@@ -192,13 +197,11 @@ def test_a_coach_for_one_workspace_does_not_reach_a_person_in_another(w):
     WorkspaceMembership.objects.create(user=mia, workspace=elsewhere, role=WorkspaceMembership.EDITOR)
     theirs = Session.objects.create(workspace=elsewhere, created_by=mia, title="mia's chat")
     CoachingOptIn.objects.create(user=mia)
-    jj = User.objects.get(username="jj")
-    WorkspaceMembership.objects.create(user=jj, workspace=w["ws"], role=WorkspaceMembership.EDITOR)
-    CoachingRole.objects.create(workspace=w["ws"], user=jj)
-    assert not access.can_read(jj, theirs)                               # her workspace is outside jj's scope
-    CoachingRole.objects.create(workspace=elsewhere, user=jj)            # now designated there too
-    WorkspaceMembership.objects.create(user=jj, workspace=elsewhere, role=WorkspaceMembership.EDITOR)
-    assert access.can_read(jj, theirs)
+    trellis = w["trellis"]                                               # the coach for dimagi
+    WorkspaceMembership.objects.create(user=trellis.user, workspace=elsewhere, role=WorkspaceMembership.EDITOR)
+    assert not _reads(trellis, theirs)                                   # her workspace is outside its scope
+    CoachingRole.objects.create(workspace=elsewhere, agent=trellis)      # now designated there too
+    assert _reads(trellis, theirs)
 
 
 def test_a_coach_designated_above_covers_the_workspaces_below(w):
@@ -210,20 +213,19 @@ def test_a_coach_designated_above_covers_the_workspaces_below(w):
     WorkspaceMembership.objects.create(user=nik, workspace=division, role=WorkspaceMembership.EDITOR)
     theirs = Session.objects.create(workspace=division, created_by=nik, title="nik's chat")
     CoachingOptIn.objects.create(user=nik)
-    md = User.objects.create_user("md", "md@dimagi.com", "pw")
-    # The tenant gate is unchanged: md is in both. An editor, so only the coach role reads (an owner or admin
-    # would read a learning-mode person anyway: `access._learning_mode_q`).
-    WorkspaceMembership.objects.create(user=md, workspace=w["ws"], role=WorkspaceMembership.EDITOR)
-    WorkspaceMembership.objects.create(user=md, workspace=division, role=WorkspaceMembership.EDITOR)
-    CoachingRole.objects.create(workspace=w["ws"], user=md)              # designated for dimagi and below
-    assert access.can_read(md, theirs)
-    CoachingRole.objects.filter(user=md).update(workspace=division)      # the role's own scope still counts
-    assert access.can_read(md, theirs)
+    hal = w["hal"]
+    # The tenant gate is unchanged: Hal's login is in both.
+    WorkspaceMembership.objects.create(user=hal.user, workspace=division, role=WorkspaceMembership.EDITOR)
+    assert not _reads(hal, theirs)                                       # no role yet
+    CoachingRole.objects.create(workspace=w["ws"], agent=hal)            # designated for dimagi and below
+    assert _reads(hal, theirs)
+    CoachingRole.objects.filter(agent=hal).update(workspace=division)    # the role's own scope still counts
+    assert _reads(hal, theirs)
     mia = User.objects.create_user("mia2", "mia2@dimagi.com", "pw")
     WorkspaceMembership.objects.create(user=mia, workspace=w["ws"], role=WorkspaceMembership.EDITOR)
     other = Session.objects.create(workspace=w["ws"], created_by=mia, title="in the parent")
     CoachingOptIn.objects.create(user=mia)
-    assert not access.can_read(md, other)                                # a role for the division is not for dimagi
+    assert not _reads(hal, other)                                        # a role for the division is not for dimagi
 
 
 @override_settings(COACHING_AGENT_SLUG="")

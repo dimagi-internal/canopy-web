@@ -9,6 +9,7 @@ from apps.agents.models import Agent, AgentProject
 from apps.brain import outputs, registry, reporting
 from apps.brain.models import BrainCapability, BrainOutput
 from apps.canopy_sessions.models import CoachingRole
+from apps.harness import turn_asker
 from apps.workspaces.models import Workspace
 from tests.fixtures.brain_world import agree, brain_world, member, user
 
@@ -22,12 +23,15 @@ def w():
     root.is_superuser = True
     root.save()
     member(root, out["ws"])
-    coach = user("coach_person")
+    # The coach is an agent; its login reads inside a turn alice asked (`access.review_grantors`).
+    coach = user("coach_login")
     member(coach, out["ws"])
-    CoachingRole.objects.create(workspace=out["ws"], user=coach)
+    agent = Agent.objects.create(slug="trellis", name="Trellis", owner=out["owner"], workspace=out["ws"], user=coach)
+    CoachingRole.objects.create(workspace=out["ws"], agent=agent)
+    setattr(coach, turn_asker.STANDING_ATTR, turn_asker.AnsweringTo("t", person_id=out["alice"].pk))
     agree(out["alice"], "individual")
     reporting.set_manager(out["ws"], person=out["alice"], manager=out["bob"], by=out["owner"])
-    return {**out, "root": root, "coach_person": coach}
+    return {**out, "root": root, "coach_login": coach}
 
 
 def _out(w, cap, subject_type, subject):
@@ -45,16 +49,16 @@ def _sees(u, o, *, as_person=True) -> bool:
 
 def test_the_whole_class_audience_reads_as_before(w):
     o = _out(w, w["coach"], "person", w["alice"].pk)
-    assert all(_sees(u, o) for u in (w["alice"], w["coach_person"], w["bob"]))
+    assert all(_sees(u, o) for u in (w["alice"], w["coach_login"], w["bob"]))
     s = _out(w, w["sys"], "system", "acme")
     assert _sees(w["root"], s) and _sees(w["owner"], s)
 
 
 @pytest.mark.parametrize(("audience", "seen_by", "hidden_from"), [
-    (("person",), ("alice",), ("coach_person", "bob")),
-    (("coaches",), ("coach_person",), ("alice", "bob")),
-    (("manager",), ("bob",), ("alice", "coach_person")),
-    (("person", "manager"), ("alice", "bob"), ("coach_person",)),
+    (("person",), ("alice",), ("coach_login", "bob")),
+    (("coaches",), ("coach_login",), ("alice", "bob")),
+    (("manager",), ("bob",), ("alice", "coach_login")),
+    (("person", "manager"), ("alice", "bob"), ("coach_login",)),
 ])
 def test_an_individual_learner_narrowed_hides_the_legs_it_left_out(w, audience, seen_by, hidden_from):
     _narrow(w["coach"], *audience)
@@ -66,7 +70,7 @@ def test_an_individual_learner_narrowed_hides_the_legs_it_left_out(w, audience, 
 def test_a_learner_with_no_audience_is_read_by_no_one(w):
     _narrow(w["coach"])
     o = _out(w, w["coach"], "person", w["alice"].pk)
-    assert not any(_sees(w[n], o) for n in ("alice", "coach_person", "bob", "root"))
+    assert not any(_sees(w[n], o) for n in ("alice", "coach_login", "bob", "root"))
 
 
 def test_a_persons_own_memory_stays_theirs_whatever_its_audience(w):

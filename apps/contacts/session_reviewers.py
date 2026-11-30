@@ -2,9 +2,9 @@
 
 COACHING IS CANOPY'S, NOT AN AGENT'S. The person's own act, on their memory page or the first-run
 screen, is to opt in to coaching: `CoachingOptIn`, naming no agent. Who coaches them is a separate fact
-(`CoachingRole`: an agent or a person designated for a workspace and everything below it, by that
-workspace's owner), so the program can change hands without anyone opting in again: today Trellis and
-Ada, later a division's director and their agents. The person is always shown who coaches them now
+(`CoachingRole`: an agent designated for a workspace and everything below it, by that workspace's
+owner; coaching is an agent's role, never a person's), so the program can change hands without anyone
+opting in again. The person is always shown who coaches them now
 (`coaches_for`) and the session ACL (`canopy_sessions.access`, leg 5) enforces it: coaches read the
 chats the person started and the runner-discovered sessions on their own boxes, never a sensitive
 conversation, never a write. Revoking ends it at once.
@@ -51,14 +51,10 @@ def coaches_for(user) -> list[dict]:
         return []
     out = []
     roles = (CoachingRole.objects.filter(revoked_at__isnull=True, workspace_id__in=wsvc.with_ancestors(mine))
-             .select_related("agent", "user", "workspace").order_by("created_at"))
+             .select_related("agent", "workspace").order_by("created_at"))
     for r in roles:
-        if r.agent_id:
-            out.append({"kind": "agent", "slug": r.agent.slug, "name": r.agent.name or r.agent.slug,
-                        "workspace": r.workspace_id})
-        else:
-            out.append({"kind": "person", "slug": "", "name": r.user.get_full_name() or r.user.email
-                        or r.user.username, "workspace": r.workspace_id})
+        out.append({"kind": "agent", "slug": r.agent.slug, "name": r.agent.name or r.agent.slug,
+                    "workspace": r.workspace_id})
     return out
 
 
