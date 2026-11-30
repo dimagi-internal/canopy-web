@@ -22,6 +22,7 @@ import { AddPersonForm, PeopleTable, type PersonRow } from '@/components/people/
 import { roleOptions } from '@/components/people/roles'
 import { WorkspaceAgentDefaults } from '@/components/agents/WorkspaceAgentDefaults'
 import { MemberLearningModeSection } from '@/components/people/MemberLearningMode'
+import { WorkspaceCoachesSection } from '@/components/people/WorkspaceCoaches'
 import { scopedPath } from '@/lib/scopedLinks'
 import { grantableRoles, mayManageMember, roleAllows, ROLE_RANK, type WorkspaceRole } from '@/lib/workspaceRoles'
 import { emailOutcomeText, inviteExpiryLabel, isInviteOutstanding, isInvitePending, type EmailStatus } from './workspaceInvites'
@@ -432,6 +433,8 @@ export function WorkspaceMembersPage(): JSX.Element | null {
           </Table>
         )}
       </div>
+
+      {slug && <WorkspaceCoachesSection slug={slug} canManage={roleAllows(myRole, 'own')} />}
 
       {slug && roleAllows(myRole, 'own') && <MemberLearningModeSection slug={slug} />}
 
