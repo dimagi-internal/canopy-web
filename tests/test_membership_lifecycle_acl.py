@@ -281,6 +281,16 @@ def test_the_members_list_names_people_whose_address_does_not(tree):
     assert by_email["life-owner@dimagi.com"]["display_name"].strip() == by_email["life-owner@dimagi.com"]["display_name"]
 
 
+def test_the_members_list_tells_an_agent_from_a_person(tree):
+    """An agent's own login is a member like anyone; the list names which agent it is."""
+    bot = a_member(tree["ws"], email="lifebot@dimagi-ai.com", role=M.EDITOR)
+    tree["agent"].user = bot
+    tree["agent"].save()
+    rows = {r["email"]: r for r in _client(tree["owner"]).get(f"/api/workspaces/{WS}/members/").json()}
+    assert rows["lifebot@dimagi-ai.com"]["agent_slug"] == "lifebot"
+    assert rows["life-owner@dimagi.com"]["agent_slug"] == ""
+
+
 def test_an_inherited_owner_outranks_their_weaker_direct_row(tree):
     WorkspaceMembership.objects.create(workspace=tree["ws"], user=tree["boss"], role=M.VIEWER)
     rows = {m.user_id: m for m in wsvc.effective_memberships(tree["ws"])}

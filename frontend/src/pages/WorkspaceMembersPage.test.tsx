@@ -72,6 +72,7 @@ function member(overrides: Partial<MemberOut> = {}): MemberOut {
     inherited: false,
     scope: {},
     label: '',
+    agent_slug: '',
     ...overrides,
   }
 }
@@ -120,6 +121,30 @@ describe('WorkspaceMembersPage', () => {
     expect(await screen.findByText('alice@dimagi.com')).toBeTruthy()
     expect(screen.getByText('carol@dimagi.com')).toBeTruthy()
     expect(screen.getByText('bob@example.com')).toBeTruthy()
+  })
+
+  it('names each member, tags an agent, and searches and sorts the list', async () => {
+    listMembers.mockResolvedValue([
+      member({ user_id: 1, email: 'alice@dimagi.com', display_name: 'Alice Ames', role: 'owner' }),
+      member({ user_id: 2, email: 'zed@dimagi.com', display_name: 'Zed Zane', role: 'admin' }),
+      member({ user_id: 3, email: 'carol@dimagi.com', display_name: 'Carol Cole', role: 'viewer' }),
+      member({ user_id: 4, email: 'dan@dimagi.com', display_name: 'Dan Dole', role: 'editor' }),
+      member({ user_id: 5, email: 'erin@dimagi.com', display_name: 'Erin Eto', role: 'editor' }),
+      member({ user_id: 6, email: 'hal@dimagi-ai.com', display_name: 'Hal', role: 'editor', agent_slug: 'hal' }),
+    ])
+    listInvites.mockResolvedValue([])
+    renderPage()
+    await screen.findByText('Alice Ames')
+    const names = () => screen.getAllByRole('row').slice(1).map((r) => r.querySelector('[data-kind] .truncate')?.textContent)
+    // Name order by default; the agent carries its tag, a person does not.
+    expect(names()).toEqual(['Alice Ames', 'Carol Cole', 'Dan Dole', 'Erin Eto', 'Hal', 'Zed Zane'])
+    expect(document.querySelectorAll('[data-kind="agent"]')).toHaveLength(1)
+    expect(screen.getByText('Agent')).toBeTruthy()
+    expect(screen.getByText('hal@dimagi-ai.com')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Sort members'), { target: { value: 'role' } })
+    expect(names()).toEqual(['Alice Ames', 'Zed Zane', 'Dan Dole', 'Erin Eto', 'Hal', 'Carol Cole'])
+    fireEvent.change(screen.getByLabelText('Search members'), { target: { value: 'cole' } })
+    expect(names()).toEqual(['Carol Cole'])
   })
 
   it('shows the default access for agents for this workspace; what the caller may change is the server\'s to say', async () => {

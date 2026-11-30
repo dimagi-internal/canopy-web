@@ -41988,6 +41988,11 @@ export interface components {
              * @default
              */
             readonly label: string;
+            /**
+             * Agent Slug
+             * @default
+             */
+            readonly agent_slug: string;
         };
         /** MemberAddIn */
         readonly MemberAddIn: {

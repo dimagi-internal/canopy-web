@@ -2,6 +2,7 @@ import { useId, useState, type FormEvent, type JSX, type ReactNode } from 'react
 import { Link } from 'react-router-dom'
 import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
 
+import { ActorChip, type Actor } from './ActorChip'
 import { RoleControl, RoleSelect, ROLE_TEXT_CLASS } from './RoleSelect'
 import type { RoleOption } from './roles'
 import { errorText } from '../../api/problem'
@@ -22,6 +23,9 @@ export interface PersonRow {
   href?: string
   /** Shown muted beside the name when it differs from it. */
   email?: string | null
+  /** Present ⇒ the person cell is the person/agent chip (name, avatar, "Agent"
+   *  tag), with `email` on a muted line under it. */
+  actor?: Actor
   /** A small muted line under the person (e.g. "workspace editor"). */
   detail?: ReactNode
   role: string
@@ -96,8 +100,23 @@ export function PeopleTable({
           return (
             <TableRow key={r.key} data-testid={r.testId}>
               <TableCell className="whitespace-normal align-top text-foreground">
-                {r.href ? <Link to={r.href} className="hover:text-primary hover:underline">{r.name}</Link> : r.name}
-                {r.email && r.email !== r.name && <span className="text-muted-foreground"> ({r.email})</span>}
+                {r.actor ? (
+                  <>
+                    {r.href ? (
+                      <Link to={r.href} className="hover:text-primary hover:underline">
+                        <ActorChip actor={r.actor} className="text-foreground" />
+                      </Link>
+                    ) : (
+                      <ActorChip actor={r.actor} className="text-foreground" />
+                    )}
+                    {r.email && <div className="text-[11px] text-muted-foreground">{r.email}</div>}
+                  </>
+                ) : (
+                  <>
+                    {r.href ? <Link to={r.href} className="hover:text-primary hover:underline">{r.name}</Link> : r.name}
+                    {r.email && r.email !== r.name && <span className="text-muted-foreground"> ({r.email})</span>}
+                  </>
+                )}
                 {r.detail && <div className="text-[11px] text-muted-foreground">{r.detail}</div>}
               </TableCell>
               <TableCell className="whitespace-normal align-top">

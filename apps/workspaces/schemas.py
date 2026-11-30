@@ -151,6 +151,9 @@ class MemberOut(StrictModel):
     # (assistant)". Empty for everyone else.
     scope: dict = {}
     label: str = ""
+    # The agent this account is the login of ("" for a person), so a member list
+    # can tell an agent from a person.
+    agent_slug: str = ""
 
 
 class MemberAgentRef(StrictModel):

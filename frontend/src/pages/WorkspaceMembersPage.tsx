@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type JSX } from 'react'
 import { copyText } from 'canopy-ui/lib'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
+import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
 import { WorkbenchSubHeader } from 'canopy-ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { useAuth } from '@/auth/AuthProvider'
@@ -23,7 +23,7 @@ import { roleOptions } from '@/components/people/roles'
 import { WorkspaceAgentDefaults } from '@/components/agents/WorkspaceAgentDefaults'
 import { MemberLearningModeSection } from '@/components/people/MemberLearningMode'
 import { scopedPath } from '@/lib/scopedLinks'
-import { grantableRoles, mayManageMember, roleAllows } from '@/lib/workspaceRoles'
+import { grantableRoles, mayManageMember, roleAllows, ROLE_RANK, type WorkspaceRole } from '@/lib/workspaceRoles'
 import { emailOutcomeText, inviteExpiryLabel, isInviteOutstanding, isInvitePending, type EmailStatus } from './workspaceInvites'
 import { ApiError } from '@/api/problem'
 
@@ -57,6 +57,11 @@ const ROLE_HELP: { role: string; text: string }[] = [
     text: "Everything an owner can do, here and in every workspace below, including holding or stopping all work (Supervisor → Runners) — as oversight: gets none of the owner's email.",
   },
 ]
+
+/** A guest (or any role this build does not know) sorts below a viewer. */
+function roleRank(role: string): number {
+  return role in ROLE_RANK ? ROLE_RANK[role as WorkspaceRole] : -1
+}
 
 export function WorkspaceMembersPage(): JSX.Element | null {
   const { workspace: slug } = useParams()
@@ -112,7 +117,19 @@ export function WorkspaceMembersPage(): JSX.Element | null {
     }
   }, [slug, navigate])
 
-  const people = members
+  // Search by name, address or role; sort by name (the default) or by role, highest first.
+  const [query, setQuery] = useState('')
+  const [sortBy, setSortBy] = useState<'name' | 'role'>('name')
+  const people = useMemo(() => {
+    if (members === null) return null
+    const q = query.trim().toLowerCase()
+    const nameOf = (m: MemberOut) => (m.display_name || m.email).toLowerCase()
+    const shown = q
+      ? members.filter((m) => [m.display_name, m.email, m.role, m.agent_slug].some((f) => f?.toLowerCase().includes(q)))
+      : [...members]
+    return shown.sort((a, b) =>
+      (sortBy === 'role' ? roleRank(b.role) - roleRank(a.role) : 0) || nameOf(a).localeCompare(nameOf(b)))
+  }, [members, query, sortBy])
 
   const outstandingInvites = useMemo(() => (invites ?? []).filter(isInviteOutstanding), [invites])
   // Owners of a parent workspace own this one too (`inherited`). They count
@@ -221,6 +238,30 @@ export function WorkspaceMembersPage(): JSX.Element | null {
             </Link>
           }
         />
+        {members !== null && members.length > 5 && (
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <Input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search by name, email or role"
+              aria-label="Search members"
+              className="h-8 max-w-xs text-[13px]"
+            />
+            <label className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+              Sort by
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as 'name' | 'role')}
+                aria-label="Sort members"
+                className="h-8 rounded-md border border-border bg-background px-2 text-[13px] text-foreground"
+              >
+                <option value="name">Name</option>
+                <option value="role">Role</option>
+              </select>
+            </label>
+          </div>
+        )}
         {people === null ? (
           <div className="h-24 animate-pulse rounded-lg bg-muted" />
         ) : (
@@ -236,7 +277,11 @@ export function WorkspaceMembersPage(): JSX.Element | null {
               const guest = m.role === 'guest'
               return {
                 key: m.user_id,
-                name: m.email,
+                name: m.display_name || m.email,
+                email: m.email,
+                actor: m.agent_slug
+                  ? { kind: 'agent', slug: m.agent_slug, name: m.display_name || null }
+                  : { kind: 'person', email: m.email, name: m.display_name || null },
                 href: scopedPath(slug, `/members/${m.user_id}`),
                 role: m.role,
                 options: roleOptions(grantable),
