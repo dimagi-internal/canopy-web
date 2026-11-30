@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import sys
 from pathlib import Path
 
 logger = logging.getLogger("canopy_runner.hooks")
@@ -103,6 +105,75 @@ def _is_ours(entry: dict) -> bool:
                for h in entry.get("hooks", []) if isinstance(h, dict))
 
 
+# The shell Claude Code's Bash tool runs under. On macOS it is otherwise the login
+# shell, zsh, which aborts a whole command on an unmatched glob ("no matches found").
+# Only a modern bash qualifies: /bin/bash on a Mac is bash 3.2, which Claude Code
+# itself treats as too old, so it is never a candidate.
+SHELL_ENV = "CLAUDE_CODE_SHELL"
+MODERN_BASH = ("/opt/homebrew/bin/bash", "/usr/local/bin/bash")
+SHELL_CHECK_NAME = "claude.shell"
+
+
+def modern_bash(candidates: tuple[str, ...] | None = None) -> str | None:
+    """The first executable modern bash on this machine, or None."""
+    for path in MODERN_BASH if candidates is None else candidates:
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def _shell_already_chosen(settings: dict, environ) -> bool:
+    env = settings.get("env")
+    return bool(environ.get(SHELL_ENV)) or (isinstance(env, dict) and bool(env.get(SHELL_ENV)))
+
+
+def apply_shell(settings: dict, *, platform: str | None = None, environ=None,
+                candidates: tuple[str, ...] | None = None) -> bool:
+    """Point Claude Code's Bash tool at a modern bash on macOS. Returns True if
+    `settings` changed.
+
+    Never overwrites a shell already chosen — in `env` here or in this process's
+    environment — whoever chose it, so it is idempotent and a person's own choice
+    stands. Leaves an `env` that is not an object alone."""
+    if (platform or sys.platform) != "darwin":
+        return False
+    environ = os.environ if environ is None else environ
+    if _shell_already_chosen(settings, environ):
+        return False
+    env = settings.setdefault("env", {})
+    if not isinstance(env, dict):
+        return False
+    bash = modern_bash(candidates)
+    if bash is None:
+        if not env:
+            settings.pop("env")
+        return False
+    env[SHELL_ENV] = bash
+    return True
+
+
+def shell_health_check(settings_path: Path, *, platform: str | None = None, environ=None,
+                       candidates: tuple[str, ...] | None = None) -> dict | None:
+    """The heartbeat check saying which shell the Bash tool runs under on macOS: a
+    warning when no modern bash exists to point it at. None elsewhere, or when the
+    settings cannot be read."""
+    if (platform or sys.platform) != "darwin":
+        return None
+    settings = _load(settings_path)
+    if settings is None:
+        return None
+    environ = os.environ if environ is None else environ
+    if _shell_already_chosen(settings, environ):
+        env = settings.get("env") if isinstance(settings.get("env"), dict) else {}
+        return {"name": SHELL_CHECK_NAME, "status": "ok",
+                "detail": f"Bash tool runs under {environ.get(SHELL_ENV) or env.get(SHELL_ENV)}"}
+    return {"name": SHELL_CHECK_NAME, "status": "warn",
+            "detail": "no modern bash here (" + ", ".join(MODERN_BASH if candidates is None else candidates)
+                      + "), so Claude Code's Bash "
+                      "tool runs under zsh, which aborts a command with an unmatched glob; "
+                      "`brew install bash`, then restart the runner"}
+
+
 def install(settings_path: Path, *, port: int, nonce: str) -> bool:
     """Add (or refresh) canopy's hook. Returns True if the file was written.
 
@@ -123,6 +194,9 @@ def install(settings_path: Path, *, port: int, nonce: str) -> bool:
         entries.append({"hooks": [{"type": "command",
                                    "command": hook_command(port, nonce)}]})
         hooks[event] = entries
+    if apply_shell(settings):
+        logger.info("Claude Code's Bash tool now runs under %s (%s in %s)",
+                    settings["env"][SHELL_ENV], SHELL_ENV, settings_path)
     try:
         settings_path.parent.mkdir(parents=True, exist_ok=True)
         settings_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
