@@ -379,3 +379,20 @@ def test_a_finished_report_asks_nothing(reply):
 def test_the_waiting_line_is_the_handoff_reason():
     reply = "Summary of work.\n\n⏸ Session paused — waiting on you for: approval to send the reply above."
     assert "approval to send the reply above" in ownership.asking_line(reply)
+
+
+def test_the_reason_is_the_strongest_asking_line_not_the_last():
+    reply = ("- Pre-send review ran on FR-0023 and fixed the quote.\n"
+             "⏸ Session paused — waiting on you for: approval of the FR-0023 plan.\n"
+             "- Skill self-check: it now checks for a live approval before `start`.")
+    assert "approval of the FR-0023 plan" in ownership.asking_line(reply)
+
+
+def test_a_line_cut_by_the_tail_window_is_never_the_reason():
+    reply = "x" * (ownership.ASK_TAIL + 10) + " needs your approval mid-cut\n" + "Done. Shall I send it?"
+    assert ownership.asking_line(reply).startswith("Done. Shall I send it?")
+
+
+def test_a_heading_reason_carries_the_ask_under_it():
+    reply = "Turn done.\n\n**Needs your go**\n- Approve FR-0024 triage and plan v1 (drafts parked).\n- Nothing else."
+    assert "Approve FR-0024 triage" in ownership.asking_line(reply)
