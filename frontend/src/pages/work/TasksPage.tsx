@@ -3,13 +3,14 @@
 import type { JSX } from 'react'
 import { useParams } from 'react-router-dom'
 
+import { PageHeader } from '@/components/PageHeader'
 import { TasksView } from '@/components/work/TasksView'
 
 export function TasksPage(): JSX.Element {
   const { workspace = '' } = useParams()
   return (
     <div className="mx-auto max-w-6xl">
-      <h1 className="mb-3 text-[18px] font-semibold text-foreground">Tasks</h1>
+      <PageHeader title="Tasks" subtitle="Every task in this workspace, people's and agents' alike." />
       <TasksView key={workspace} workspace={workspace} tabs storageKey={`canopy.tasks.${workspace}`} />
     </div>
   )

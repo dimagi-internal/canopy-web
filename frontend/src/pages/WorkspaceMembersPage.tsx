@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState, type JSX } from 'react'
 import { copyText } from 'canopy-ui/lib'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
-import { WorkbenchSubHeader } from 'canopy-ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { useAuth } from '@/auth/AuthProvider'
 import {
@@ -27,6 +26,7 @@ import { Td, Th, Tr } from '@/components/DataTable'
 import { grantableRoles, mayManageMember, roleAllows, ROLE_RANK, type Capability, type WorkspaceRole } from '@/lib/workspaceRoles'
 import { emailOutcomeText, inviteExpiryLabel, isInviteOutstanding, isInvitePending, type EmailStatus } from './workspaceInvites'
 import { ApiError } from '@/api/problem'
+import { PageHeader } from '@/components/PageHeader'
 
 
 // The absolute, copy-pasteable accept link — the same one the email carries,
@@ -219,10 +219,10 @@ export function WorkspaceMembersPage(): JSX.Element | null {
       {rowError && <div className="mb-4 text-sm text-destructive">{rowError}</div>}
 
       <div className="mb-8">
-        <WorkbenchSubHeader
+        <PageHeader
           title="Members"
           count={people?.length}
-          action={
+          actions={
             <Link
               to={scopedPath(slug, '/settings/member-tree')}
               className="text-[13px] text-primary hover:underline"
@@ -334,7 +334,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
       <WorkspaceAgentDefaults workspace={slug} />
 
       <div className="mb-8">
-        <WorkbenchSubHeader title="Pending invites" count={outstandingInvites.length} />
+        <PageHeader title="Pending invites" count={outstandingInvites.length} />
         {reissued && (
           <div className="mb-3 rounded-lg border border-primary/30 bg-primary/5 p-4">
             <p className="text-[12px] font-semibold text-foreground">

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
-import { WorkbenchSubHeader } from 'canopy-ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import {
   listAccessRequests,
@@ -12,6 +11,7 @@ import {
 import { roleAllows } from '@/lib/workspaceRoles'
 import { notifyProblem, requesterLabel } from './accessRequests'
 import { ApiError } from '@/api/problem'
+import { PageHeader } from '@/components/PageHeader'
 
 /**
  * Access requests — people asking to be invited into this workspace
@@ -127,7 +127,7 @@ export function WorkspaceAccessRequestsPage(): JSX.Element | null {
         {settingError && <p className="mt-2 text-[12px] text-destructive">{settingError}</p>}
       </div>
 
-      <WorkbenchSubHeader title="Access requests" count={pendingCount} />
+      <PageHeader title="Access requests" count={pendingCount} />
       {error && <div className="mb-4 text-sm text-destructive">{error}</div>}
       {rows === null && !error ? (
         <div className="h-16 animate-pulse rounded-lg bg-muted" />

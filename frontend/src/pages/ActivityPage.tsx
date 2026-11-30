@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { WorkspaceBadge } from "@/components/WorkspaceBadge";
+import { PageHeader } from "@/components/PageHeader";
 import { ActorChip } from "@/components/people/ActorChip";
 import { listTurns } from "@/api/turns";
 import { EventLedger } from "@/components/activity/EventLedger";
@@ -77,19 +78,17 @@ export default function ActivityPage() {
   const now = new Date();
 
   return (
-    <div className="p-6">
-      <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold text-foreground">Activity</h1>
-          <p className="text-xs text-muted-foreground">
-            {log === "turns" ? `Last ${LIMIT} runs · ` : ""}times in {tz}
-          </p>
-        </div>
-        <button type="button" onClick={() => void load()}
-          className="rounded border border-border px-2 py-1 text-sm text-foreground hover:bg-muted">
-          Refresh
-        </button>
-      </header>
+    <div>
+      <PageHeader
+        title="Activity"
+        subtitle={`What happened in this workspace, newest first. ${log === "turns" ? `Last ${LIMIT} runs · ` : ""}Times in ${tz}.`}
+        actions={
+          <button type="button" onClick={() => void load()}
+            className="rounded border border-border px-2 py-1 text-sm text-foreground hover:bg-muted">
+            Refresh
+          </button>
+        }
+      />
 
       <nav className="mb-3 flex gap-1 border-b border-border text-sm" aria-label="Logs">
         {TABS.map((t) => (

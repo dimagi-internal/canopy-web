@@ -1,4 +1,5 @@
 import type { JSX, ReactNode } from 'react'
+import { PageHeader, PageHeaderNested } from '@/components/PageHeader'
 import { ObjectTabs, type ObjectTab } from './ObjectTabs'
 
 /**
@@ -7,6 +8,9 @@ import { ObjectTabs, type ObjectTab } from './ObjectTabs'
  * tab. Every core object has ONE such page at ONE address (docs/architecture/
  * pages.md § One editor per object); other surfaces link to it rather than
  * rebuilding its controls.
+ *
+ * The name is the page's one H1 (the shared `PageHeader`); a `PageHeader` inside
+ * the open tab renders as an H2.
  *
  * No page padding: AppLayout's <main> already applies the gutter.
  */
@@ -28,19 +32,15 @@ export function ObjectPage({ title, context, status, subtitle, actions, tabs, ta
 }): JSX.Element {
   return (
     <div className={wide ? undefined : 'max-w-5xl'}>
-      <header className="mb-5">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className="text-lg font-semibold text-foreground">
-            {title}
-            {context ? <span className="text-muted-foreground"> · {context}</span> : null}
-          </h1>
-          {status}
-          {actions && <div className="ml-auto flex items-center gap-3 text-[12px]">{actions}</div>}
-        </div>
-        {subtitle && <p className="mt-1 text-[13px] text-foreground-secondary">{subtitle}</p>}
-      </header>
+      <PageHeader
+        className="mb-5"
+        title={<>{title}{context ? <span className="text-muted-foreground"> · {context}</span> : null}</>}
+        status={status}
+        subtitle={subtitle}
+        actions={actions && <div className="flex items-center gap-3 text-[12px]">{actions}</div>}
+      />
       {tabs && tabsLabel && <ObjectTabs label={tabsLabel} tabs={tabs} />}
-      {children}
+      <PageHeaderNested>{children}</PageHeaderNested>
     </div>
   )
 }

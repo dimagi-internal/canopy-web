@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, } from 'react'
 import { useOutletContext } from 'react-router-dom'
-import { WorkbenchSubHeader } from 'canopy-ui'
 import {
   getAgentCapabilities,
   type AgentCapabilitiesOut,
@@ -10,6 +9,7 @@ import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { CapabilityRow, LeaseTable } from './CapabilityParts'
 import { Th } from '@/components/DataTable'
+import { PageHeader } from '@/components/PageHeader'
 
 // WHAT CLOUD MACHINES THIS AGENT MAY LEASE, and the one place a workspace admin
 // says yes (docs/architecture/capabilities.md).
@@ -43,7 +43,7 @@ export function AgentCapabilitiesSection() {
 
   return (
     <div className="max-w-5xl px-6 py-8">
-      <WorkbenchSubHeader title="Capabilities" count={data ? caps.length : undefined} />
+      <PageHeader title="Capabilities" count={data ? caps.length : undefined} />
 
       <p className="-mt-2 mb-2 text-[13px] text-foreground-secondary">
         Cloud machines and pools {agent.name} declares it can lease. {agent.name} can lease one only after a

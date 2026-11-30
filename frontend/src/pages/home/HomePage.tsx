@@ -5,6 +5,7 @@ import { type ProjectOut } from '@/api/agents'
 import { hide, loadAttention, unhide, type Attention, type AttentionRow } from '@/api/attention'
 import { listSessions, type ChatSession } from '@/api/chat'
 import { apiV2 } from '@/api/client.v2'
+import { PageHeader } from '@/components/PageHeader'
 import { listMyInvites, type MyInviteOut } from '@/api/workspaces'
 import { actOn } from '@/api/work'
 import { AlertList } from '@/components/alerts/AlertList'
@@ -197,10 +198,10 @@ export function HomePage(): JSX.Element {
   return (
     <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_18rem]">
       <div className="min-w-0">
-        <div className="mb-4">
-          <h1 className="text-xl font-semibold text-foreground">Home</h1>
-          <p className="mt-1 text-[13px] text-muted-foreground">
-            {data == null ? (
+        <PageHeader
+          title="Home"
+          subtitle={
+            data == null ? (
               'Your sessions, and what is waiting on you, across every workspace you are in.'
             ) : waitingTotal === 0 ? (
               `Nothing is waiting on you${firstName ? `, ${firstName}` : ''}.`
@@ -213,9 +214,9 @@ export function HomePage(): JSX.Element {
                   </Link>
                 )}
               </>
-            )}
-          </p>
-        </div>
+            )
+          }
+        />
 
         <PendingInvites />
 

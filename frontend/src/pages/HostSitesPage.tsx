@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type JSX } from 'react'
 import { useLocation, useParams } from 'react-router-dom'
 import { Button, Input } from 'canopy-ui/ui'
-import { WorkbenchSubHeader } from 'canopy-ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { listAgents, type AgentOut } from '@/api/agents'
 import {
@@ -25,6 +24,7 @@ import { ConnectionTester } from '@/pages/hostSites/ConnectionTester'
 import { SiteHealthTable } from '@/pages/hostSites/SiteHealthTable'
 import { SiteNeedsSection } from '@/pages/hostSites/SiteNeedsTable'
 import { FillFromSite, SiteAddressFill } from '@/pages/hostSites/SiteFactsTable'
+import { PageHeader } from '@/components/PageHeader'
 
 /**
  * Connect a site to canopy — the page that replaced the Django admin.
@@ -137,7 +137,7 @@ export function HostSitesPage(): JSX.Element | null {
 
   return (
     <div className="max-w-4xl space-y-6">
-      <WorkbenchSubHeader title="Host sites" count={apps?.length} />
+      <PageHeader title="Host sites" count={apps?.length} />
       <p className="-mt-4 text-sm text-muted-foreground">
         Websites allowed to host one of this workspace's agents.
       </p>

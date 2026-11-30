@@ -3,7 +3,8 @@ import { useOutletContext } from 'react-router-dom'
 import { listAgentSkills, type AgentSkillOut } from '@/api/agents'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { SkillCard } from '@/components/agents/cards'
-import { WorkbenchSubHeader, WorkbenchSkeleton } from 'canopy-ui'
+import { WorkbenchSkeleton } from 'canopy-ui'
+import { PageHeader } from '@/components/PageHeader'
 
 export function AgentSkillsSection() {
   const { agent } = useOutletContext<AgentOutletContext>()
@@ -24,7 +25,7 @@ export function AgentSkillsSection() {
 
   return (
     <div className="max-w-4xl px-6 py-8">
-      <WorkbenchSubHeader title="Skills" count={skills?.length} />
+      <PageHeader title="Skills" count={skills?.length} />
       {skills && internal > 0 && (
         <p className="text-[12px] text-muted-foreground mb-3">
           {skills.length - internal} you can start with <code>/</code> in chat. {internal} internal: the agent

@@ -87,7 +87,8 @@ export function AgentLeftNav({ agent, waiting }: { agent: AgentDetailOut; waitin
           </span>
         )}
         <div className="min-w-0">
-          <h2 className="truncate text-sm font-semibold leading-snug text-foreground">{agent.name}</h2>
+          {/* Not a heading: the open section's PageHeader is the page's first and only H1. */}
+          <p className="truncate text-sm font-semibold leading-snug text-foreground">{agent.name}</p>
           {agent.email && (
             <a
               href={`mailto:${agent.email}`}

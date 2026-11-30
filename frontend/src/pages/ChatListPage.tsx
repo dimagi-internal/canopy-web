@@ -12,8 +12,8 @@ const SESSIONS_SUBTITLE = 'A session is your work with an agent: what you asked,
 export function ChatListPage() {
   const { workspace } = useParams()
   return (
-    <div className="mx-auto flex h-full w-full max-w-2xl flex-col p-4">
-      <ChatSessionsPanel heading="Sessions" subtitle={SESSIONS_SUBTITLE} workspace={workspace} />
+    <div className="flex h-full w-full max-w-5xl flex-col">
+      <ChatSessionsPanel asPage heading="Sessions" subtitle={SESSIONS_SUBTITLE} workspace={workspace} />
     </div>
   )
 }

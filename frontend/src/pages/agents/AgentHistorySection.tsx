@@ -3,6 +3,7 @@ import { useOutletContext, useSearchParams } from 'react-router-dom'
 import { getSkillHistory, syncSkillHistory, type SkillHistoryOut } from '@/api/agents'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { WorkbenchSkeleton } from 'canopy-ui'
+import { PageHeader } from '@/components/PageHeader'
 import { describeSelection } from '@/widget/pageState'
 import { usePageAction } from '@/widget/usePageAction'
 import { usePageState } from '@/widget/usePageState'
@@ -241,11 +242,14 @@ export function AgentHistorySection() {
     <div className="flex flex-col gap-6 px-6 py-8">
       <header className="flex flex-wrap items-end justify-between gap-6">
         <div className="flex max-w-3xl flex-col gap-2">
-          <h1 className="m-0 text-[28px] font-semibold text-foreground">How {agent.name}’s skills changed</h1>
-          <p className="m-0 text-[14px] text-foreground-secondary">
-            Every skill in the repository, read from its git history. A revision is a commit that changed the skill’s SKILL.md.
-            Select a group, a skill, a week on the chart or a commit.
-          </p>
+          <PageHeader
+            className="mb-0"
+            title={<>How {agent.name}’s skills changed</>}
+            subtitle={<>
+              Every skill in the repository, read from its git history. A revision is a commit that changed the skill’s SKILL.md.
+              Select a group, a skill, a week on the chart or a commit.
+            </>}
+          />
           <p className="m-0 text-[12px] text-muted-foreground">
             {data.synced_at ? `Read ${new Date(data.synced_at).toLocaleString()} using ${data.synced_with}’s GitHub access.` : 'Not read yet.'}
             {data.viewer_can_sync && (

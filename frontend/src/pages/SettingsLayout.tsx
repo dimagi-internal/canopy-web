@@ -54,7 +54,8 @@ function SettingsLeftNav(): JSX.Element {
   // names the page.
   const header = (
     <div className="px-4 py-4">
-      <h2 className="text-sm font-semibold leading-snug text-foreground">Settings</h2>
+      {/* Not a heading: the open section's PageHeader is the page's first and only H1. */}
+      <p className="text-sm font-semibold leading-snug text-foreground">Settings</p>
     </div>
   )
 
