@@ -54,6 +54,12 @@ vi.mock('@/components/people/MemberLearningMode', () => ({
   MemberLearningModeSection: () => <div data-testid="learning-mode-stub" />,
 }))
 
+vi.mock('@/components/people/WorkspaceCoaches', () => ({
+  WorkspaceCoachesSection: ({ canManage }: { canManage: boolean }) => (
+    <div data-testid="coaches-stub">{canManage ? 'manage' : 'view'}</div>
+  ),
+}))
+
 vi.mock('@/components/agents/WorkspaceAgentDefaults', () => ({
   WorkspaceAgentDefaults: ({ workspace }: { workspace: string }) => (
     <div data-testid="agent-defaults-stub">{workspace}</div>
