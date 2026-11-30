@@ -65,7 +65,7 @@ export function WorkspaceVaultsSection({ slug }: { slug: string }): JSX.Element 
         </table>
       )}
       {/* Making a vault is the owner's (api_vaults.py): a form anyone else could
-          only submit into a 403 is not offered (canopy-web#2991 §4). */}
+          only submit into a 403 is not offered. */}
       {canCreate && <form className="mt-3 flex flex-wrap items-center gap-2" data-testid="ws-vault-create"
             onSubmit={(e) => {
               e.preventDefault()

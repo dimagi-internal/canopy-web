@@ -89,7 +89,7 @@ export function SlackSettingsPage(): JSX.Element {
       <WorkbenchSubHeader title="Slack" />
       {/* Every write here is a workspace admin's (integrations; the token and the
           channel switch the owner's). Below that the section reads, and its
-          controls are inert rather than live buttons that 403 (canopy-web#2991 §4);
+          controls are inert rather than live buttons that 403;
           the settings header says "View only". */}
       <fieldset disabled={!canManage} className="contents" data-testid="slack-controls">
 

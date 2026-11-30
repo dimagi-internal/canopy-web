@@ -36,7 +36,7 @@ export interface SettingsSection {
   capability?: Capability
   /** What CHANGING anything here takes. Someone who can open the tab but not
    *  hold this gets a "View only" chip, so twelve read-only tabs no longer look
-   *  exactly like twelve editable ones (canopy-web#2991 §4). Mirrors the
+   *  exactly like twelve editable ones. Mirrors the
    *  section's write routes; the server is still the gate. */
   edit: Capability
 }
