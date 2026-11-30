@@ -7,68 +7,27 @@ lineage stats read the same columns.
 """
 from __future__ import annotations
 
-import uuid
-from datetime import timedelta
-
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import Client, override_settings
-from django.utils import timezone
+from django.test import override_settings
 
-from apps.agents.models import Agent
 from apps.canopy_sessions import access, ownership
-from apps.canopy_sessions.models import Message, Session, SessionOwnershipEvent, SessionParticipant
+from apps.canopy_sessions.models import Session, SessionOwnershipEvent, SessionParticipant
 from apps.harness import session_sync
-from apps.harness.models import Runner, Turn
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.harness.models import Turn
 from tests.token_helpers import pat_client
 
-from .access_helpers import editors_run
+from .fixtures.session_ownership import _as, _create, _managed_child, _orphan, w  # noqa: F401 — the fixture
 
 pytestmark = pytest.mark.django_db
+_WORLD = w  # the shared fixture (tests/fixtures/session_ownership.py)
 User = get_user_model()
-
-
-@pytest.fixture
-def w():
-    jj = User.objects.create_user("jj", "jj@dimagi.com")
-    mate = User.objects.create_user("mate", "mate@dimagi.com")
-    ada_login = User.objects.create_user("ada", "ada@dimagi-ai.com")
-    hal_login = User.objects.create_user("hal", "hal@dimagi-ai.com")
-    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=jj)
-    for u, role in ((jj, WorkspaceMembership.OWNER), (mate, WorkspaceMembership.EDITOR),
-                    (ada_login, WorkspaceMembership.EDITOR), (hal_login, WorkspaceMembership.EDITOR)):
-        WorkspaceMembership.objects.create(workspace=ws, user=u, role=role)
-    ada = Agent.objects.create(slug="ada", name="Ada", workspace=ws, owner=jj, user=ada_login)
-    hal = Agent.objects.create(slug="hal", name="Hal", workspace=ws, owner=jj, user=hal_login)
-    editors_run(hal)
-    parent = Session.objects.create(workspace=ws, agent=ada, created_by=jj, title="jj and ada")
-    SessionParticipant.objects.create(session=parent, user=jj, role=SessionParticipant.OWNER)
-    turn = Turn.objects.create(chat_session=parent, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="go",
-                               idempotency_key=uuid.uuid4().hex, initiator_kind="user", initiator_user=jj,
-                               initiator_assurance="session", status=Turn.RUNNING)
-    box = Runner.objects.create(name="cloud-1", kind=Runner.EMDASH, owner=jj, workspace=ws,
-                                status=Runner.ONLINE, last_heartbeat_at=timezone.now())
-    return {"ws": ws, "jj": jj, "mate": mate, "ada": ada, "hal": hal, "ada_login": ada_login,
-            "parent": parent, "turn": turn, "box": box}
-
-
-def _create(client, w, **body):
-    payload = {"agent_slug": "hal", "title": "child",
-               "parent": {"turn": str(w["turn"].pk), "session": str(w["parent"].pk)}, **body}
-    return client.post("/api/canopy-sessions/", payload, content_type="application/json")
 
 
 def _enqueue(client, w, key="k1", **body):
     payload = {"agent_slug": "hal", "origin": "api", "idempotency_key": key, "prompt": "do it",
                "parent": {"turn": str(w["turn"].pk), "session": str(w["parent"].pk)}, **body}
     return client.post("/api/harness/turns/", payload, content_type="application/json")
-
-
-def _as(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 # --- birth: the refusals ------------------------------------------------------
@@ -183,11 +142,6 @@ def test_lineage_depth_is_capped(w):
 
 # --- transitions ----------------------------------------------------------------
 
-def _managed_child(w):
-    r = _create(pat_client(w["ada_login"]), w, ownership="managed")
-    return Session.objects.get(pk=r.json()["id"])
-
-
 def _set(user, session, **body):
     return _as(user).post(f"/api/canopy-sessions/{session.pk}/ownership", body, content_type="application/json")
 
@@ -269,19 +223,6 @@ def test_a_person_s_own_fork_is_theirs_and_asks_nothing(w):
 
 
 # --- the reaper ----------------------------------------------------------------------
-
-def _orphan(w, *, reply="All done, PR merged.", turn_status=Turn.DONE):
-    child = _managed_child(w)
-    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
-    Turn.objects.create(chat_session=child, origin=Turn.ORIGIN_API, prompt="x", status=turn_status,
-                        idempotency_key=uuid.uuid4().hex)
-    Message.objects.create(session=child, role=Message.USER, plaintext="go", typed=True, turn_index=0)
-    Message.objects.create(session=child, role=Message.ASSISTANT, plaintext=reply, turn_index=1)
-    old = timezone.now() - timedelta(days=2)
-    Session.objects.filter(pk=child.pk).update(created_at=old)
-    Message.objects.filter(session=child).update(created_at=old)
-    return child
-
 
 def test_an_inert_orphan_is_reaped(w):
     child = _orphan(w)

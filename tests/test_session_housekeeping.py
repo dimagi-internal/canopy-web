@@ -23,9 +23,10 @@ from apps.harness.models import AgentSchedule, RunnerAdmin, RunnerEnrollment, Tu
 from apps.harness.turn_close import close_turn
 from tests.token_helpers import pat_client
 
-from .test_session_ownership import _as, _managed_child, _orphan, w  # noqa: F401 — the fixture
+from .fixtures.session_ownership import _as, _managed_child, _orphan, w  # noqa: F401 — the fixture
 
 pytestmark = pytest.mark.django_db
+_WORLD = w  # the shared fixture (tests/fixtures/session_ownership.py)
 
 
 def _post(client, path, body):
@@ -33,7 +34,7 @@ def _post(client, path, body):
 
 
 @pytest.fixture
-def ada_operates(w):  # noqa: F811
+def ada_operates(w):
     """Ada's login administers the box serving the workspace — the readiness-drill gate."""
     RunnerAdmin.objects.create(runner=w["box"], user=w["ada_login"], granted_by=w["jj"])
     RunnerEnrollment.objects.get_or_create(runner=w["box"], workspace=w["ws"])
@@ -47,7 +48,7 @@ def ada_operates(w):  # noqa: F811
     ("handoff-nudges/run", {"dry_run": True}), ("reaper/state", {"enabled": False, "reason": "x"}),
     ("settle/state", {"enabled": False, "reason": "x"}),
 ])
-def test_a_non_operator_is_refused(w, path, body):  # noqa: F811
+def test_a_non_operator_is_refused(w, path, body):
     r = _post(_as(w["mate"]), path, body)  # an editor, administering no runner
     assert r.status_code == 403, r.content
     assert r.json()["error"] == ownership.NOT_OPERATOR
@@ -55,18 +56,18 @@ def test_a_non_operator_is_refused(w, path, body):  # noqa: F811
     assert housekeeping.is_on(housekeeping.REAPER)
 
 
-def test_a_runner_admin_and_a_workspace_admin_may(w, ada_operates):  # noqa: F811
+def test_a_runner_admin_and_a_workspace_admin_may(w, ada_operates):
     assert _post(ada_operates, "reaper/run", {"dry_run": True}).status_code == 200
     assert _post(_as(w["jj"]), "reaper/run", {"dry_run": True}).status_code == 200  # owner ⊇ admin
 
 
-def test_dry_run_is_required_on_the_api(w):  # noqa: F811
+def test_dry_run_is_required_on_the_api(w):
     assert _post(_as(w["jj"]), "reaper/run", {}).status_code == 422
 
 
 # --- the reaper by hand ------------------------------------------------------------
 
-def test_reaper_dry_run_returns_rows_and_changes_nothing(w, ada_operates):  # noqa: F811
+def test_reaper_dry_run_returns_rows_and_changes_nothing(w, ada_operates):
     child = _orphan(w)
     r = _post(ada_operates, "reaper/run", {"dry_run": True})
     assert r.status_code == 200, r.content
@@ -80,7 +81,7 @@ def test_reaper_dry_run_returns_rows_and_changes_nothing(w, ada_operates):  # no
     assert not child.ownership_events.exclude(kind="created").exists()
 
 
-def test_reaper_apply_acts_and_logs_the_caller(w, ada_operates):  # noqa: F811
+def test_reaper_apply_acts_and_logs_the_caller(w, ada_operates):
     child = _orphan(w)
     r = _post(ada_operates, "reaper/run", {"dry_run": False, "session_ids": [str(child.pk)]})
     assert r.json()["counts"]["reaped"] == 1
@@ -93,7 +94,7 @@ def test_reaper_apply_acts_and_logs_the_caller(w, ada_operates):  # noqa: F811
     assert [s["id"] for s in listed.json()] == [str(child.pk)]
 
 
-def test_ignore_ttl_takes_a_fresh_orphan(w, ada_operates):  # noqa: F811
+def test_ignore_ttl_takes_a_fresh_orphan(w, ada_operates):
     child = _managed_child(w)
     Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
     plain = _post(ada_operates, "reaper/run", {"dry_run": True}).json()
@@ -102,7 +103,7 @@ def test_ignore_ttl_takes_a_fresh_orphan(w, ada_operates):  # noqa: F811
     assert [r["id"] for r in now["rows"]] == [str(child.pk)]
 
 
-def test_the_clock_logs_system_reaper(w):  # noqa: F811
+def test_the_clock_logs_system_reaper(w):
     child = _orphan(w)
     sweeps.reap_orphan_sessions()
     child.refresh_from_db()
@@ -110,7 +111,7 @@ def test_the_clock_logs_system_reaper(w):  # noqa: F811
     assert ownership.log_of(child)[-1]["actor"] == "system:reaper"
 
 
-def test_a_paused_reaper_blocks_the_tick_and_an_apply(w, ada_operates):  # noqa: F811
+def test_a_paused_reaper_blocks_the_tick_and_an_apply(w, ada_operates):
     child = _orphan(w)
     r = _post(ada_operates, "reaper/state", {"enabled": False, "reason": "first week: watching"})
     assert r.status_code == 200 and r.json()["enabled"] is False
@@ -129,7 +130,7 @@ def test_a_paused_reaper_blocks_the_tick_and_an_apply(w, ada_operates):  # noqa:
 
 # --- the turn-end settle ------------------------------------------------------------
 
-def _unattended(w, *, reply="Report filed; nothing else to do.", status=Turn.DONE, slack=False,  # noqa: F811
+def _unattended(w, *, reply="Report filed; nothing else to do.", status=Turn.DONE, slack=False,
                 schedule_by=None, mode="auto", origin=Turn.ORIGIN_API):
     meta = {"slack_thread": "T:C:1"} if slack else {}
     s = Session.objects.create(workspace=w["ws"], agent=w["hal"], title="hal: nightly", metadata=meta)
@@ -146,7 +147,7 @@ def _unattended(w, *, reply="Report filed; nothing else to do.", status=Turn.DON
     return s, turn
 
 
-def test_settle_dry_run_changes_nothing_then_apply_archives(w):  # noqa: F811
+def test_settle_dry_run_changes_nothing_then_apply_archives(w):
     s, _ = _unattended(w)
     client = _as(w["jj"])
     dry = _post(client, "settle/run", {"dry_run": True}).json()
@@ -160,7 +161,7 @@ def test_settle_dry_run_changes_nothing_then_apply_archives(w):  # noqa: F811
     assert s.ownership_events.get(kind="settled").actor == w["jj"]
 
 
-def test_a_question_is_handed_to_who_set_up_its_trigger(w):  # noqa: F811
+def test_a_question_is_handed_to_who_set_up_its_trigger(w):
     s, _ = _unattended(w, reply="Draft is ready.\nShould I send it to the partner?", schedule_by=w["mate"])
     rows = housekeeping.settle(dry_run=False)
     assert [r.action for r in rows] == ["handed_off"]
@@ -173,7 +174,7 @@ def test_a_question_is_handed_to_who_set_up_its_trigger(w):  # noqa: F811
     assert any(row["key"] == f"session_handoff:{s.pk}" for row in att["now"] + att["quiet"])
 
 
-def test_a_question_with_no_trigger_goes_to_the_agents_owner(w):  # noqa: F811
+def test_a_question_with_no_trigger_goes_to_the_agents_owner(w):
     s, _ = _unattended(w, reply="Which repo did you mean?")
     housekeeping.settle(dry_run=False)
     s.refresh_from_db()
@@ -181,7 +182,7 @@ def test_a_question_with_no_trigger_goes_to_the_agents_owner(w):  # noqa: F811
 
 
 @pytest.mark.parametrize("kw", [{"status": Turn.FAILED}, {"reply": ""}])
-def test_a_failed_or_unreadable_turn_is_left_open(w, kw):  # noqa: F811
+def test_a_failed_or_unreadable_turn_is_left_open(w, kw):
     s, _ = _unattended(w, **kw)
     rows = housekeeping.settle(dry_run=False)
     assert [r.action for r in rows] == ["left_open"]
@@ -189,7 +190,7 @@ def test_a_failed_or_unreadable_turn_is_left_open(w, kw):  # noqa: F811
     assert (s.status, s.reap_state, s.ownership) == (Session.ACTIVE, "", "")
 
 
-def test_a_classification_error_is_fail_safe(w, monkeypatch):  # noqa: F811
+def test_a_classification_error_is_fail_safe(w, monkeypatch):
     s, _ = _unattended(w)
 
     def boom(*a, **kw):
@@ -204,7 +205,7 @@ def test_a_classification_error_is_fail_safe(w, monkeypatch):  # noqa: F811
 @pytest.mark.parametrize("kw,why", [({"mode": "manual"}, "not unattended"),
                                     ({"origin": Turn.ORIGIN_CANOPY_WEB_CHAT}, "not unattended"),
                                     ({"slack": True}, "Slack thread")])
-def test_a_persons_conversation_or_a_slack_thread_is_never_settled(w, kw, why):  # noqa: F811
+def test_a_persons_conversation_or_a_slack_thread_is_never_settled(w, kw, why):
     s, _ = _unattended(w, **kw)
     assert housekeeping.settle(dry_run=False) == []
     r = _post(_as(w["jj"]), f"{s.pk}/settle", {"dry_run": False})
@@ -216,7 +217,7 @@ def test_a_persons_conversation_or_a_slack_thread_is_never_settled(w, kw, why): 
 
 
 @override_settings(SESSION_SETTLE_ENABLED=True)
-def test_a_turns_end_settles_its_session(w, django_capture_on_commit_callbacks):  # noqa: F811
+def test_a_turns_end_settles_its_session(w, django_capture_on_commit_callbacks):
     s, turn = _unattended(w, status=Turn.RUNNING)
     with django_capture_on_commit_callbacks(execute=True):
         close_turn(turn, Turn.DONE, from_states=[Turn.RUNNING])
@@ -225,7 +226,7 @@ def test_a_turns_end_settles_its_session(w, django_capture_on_commit_callbacks):
 
 
 @pytest.mark.parametrize("paused,enabled", [(True, True), (False, False)])
-def test_the_kill_switch_and_the_setting_stop_the_turn_end_settle(w, django_capture_on_commit_callbacks,  # noqa: F811
+def test_the_kill_switch_and_the_setting_stop_the_turn_end_settle(w, django_capture_on_commit_callbacks,
                                                                    paused, enabled):
     if paused:
         housekeeping.set_state(housekeeping.SETTLE, enabled=False, reason="hold", user=w["jj"])
@@ -243,7 +244,7 @@ def test_the_kill_switch_and_the_setting_stop_the_turn_end_settle(w, django_capt
 
 # --- continuity: a settled conversation still takes the next message ------------------
 
-def test_a_send_into_a_settled_session_reopens_it(w):  # noqa: F811
+def test_a_send_into_a_settled_session_reopens_it(w):
     from apps.canopy_sessions import send
 
     s, _ = _unattended(w)
@@ -255,7 +256,7 @@ def test_a_send_into_a_settled_session_reopens_it(w):  # noqa: F811
     assert s.status == Session.ACTIVE
 
 
-def test_new_mail_reopens_a_settled_work_session(w):  # noqa: F811
+def test_new_mail_reopens_a_settled_work_session(w):
     s, _ = _unattended(w, origin=Turn.ORIGIN_EMAIL)
     housekeeping.settle(dry_run=False)
     s.refresh_from_db()
@@ -271,7 +272,7 @@ def test_new_mail_reopens_a_settled_work_session(w):  # noqa: F811
 
 # --- stale handoffs --------------------------------------------------------------------
 
-def _stale_handoff(w):  # noqa: F811
+def _stale_handoff(w):
     r = pat_client(w["ada_login"]).post("/api/canopy-sessions/", {
         "agent_slug": "hal", "title": "for mate", "ownership": "handoff", "handoff_to": "mate@dimagi.com",
         "handoff_reason": "mate owns the partner call",
@@ -284,7 +285,7 @@ def _stale_handoff(w):  # noqa: F811
     return s
 
 
-def test_a_stale_handoff_is_nudged_once(w, monkeypatch, django_capture_on_commit_callbacks):  # noqa: F811
+def test_a_stale_handoff_is_nudged_once(w, monkeypatch, django_capture_on_commit_callbacks):
     pushed = []
     monkeypatch.setattr("apps.push.services.send_to_user", lambda user, *a, **kw: pushed.append(user) or 1)
     s = _stale_handoff(w)
@@ -306,7 +307,7 @@ def test_a_stale_handoff_is_nudged_once(w, monkeypatch, django_capture_on_commit
     assert f"session_handoff:{s.pk}" in [r["key"] for r in att["now"]]
 
 
-def test_a_touched_handoff_is_not_stale(w):  # noqa: F811
+def test_a_touched_handoff_is_not_stale(w):
     s = _stale_handoff(w)
     Turn.objects.create(chat_session=s, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="on it", status=Turn.DONE,
                         idempotency_key=uuid.uuid4().hex)
@@ -316,7 +317,7 @@ def test_a_touched_handoff_is_not_stale(w):  # noqa: F811
 
 # --- runners say which canopy they run ---------------------------------------------------
 
-def test_the_runner_row_serves_its_canopy_version(w, monkeypatch):  # noqa: F811
+def test_the_runner_row_serves_its_canopy_version(w, monkeypatch):
     from apps.harness import canopy_release
 
     monkeypatch.setattr(canopy_release, "expected", lambda: "0.2.927")
