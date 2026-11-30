@@ -74,6 +74,17 @@ class ProjectFilesOut(StrictModel):
     may_draft: bool
     may_publish: bool
     policy: list[str]
+    #: Only a person may publish (`project_files.person_publishes`): the project's own choice
+    #: (`person_publishes_set`), else on exactly when it is shared with other workspaces.
+    person_publishes: bool = False
+    person_publishes_set: bool | None = None
+    #: May the caller change `person_publishes` (the project's lead, an admin on it, a workspace owner).
+    may_set_person_publishes: bool = False
+
+
+class ProjectFilesSettingsIn(StrictModel):
+    #: true or false sets it; null returns it to the default (on when shared with other workspaces).
+    person_publishes: bool | None
 
 
 class ProjectFilesRevisionSummaryOut(StrictModel):

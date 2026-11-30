@@ -196,6 +196,7 @@ from .project_files import (
     ProjectFilesRevisionOut,
     ProjectFilesRevisionSummaryOut,
     ProjectFilesRollbackIn,
+    ProjectFilesSettingsIn,
     ProjectSkillFilesOut,
 )
 from .tasks import (
@@ -354,6 +355,7 @@ __all__ = [
     "ProjectFilesRevisionOut",
     "ProjectFilesRevisionSummaryOut",
     "ProjectFilesRollbackIn",
+    "ProjectFilesSettingsIn",
     "ProjectSkillFilesOut",
     "Recurrence",
     "SpawnIn",
