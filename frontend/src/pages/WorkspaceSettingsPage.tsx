@@ -43,7 +43,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { segment: 'inbound', label: 'Inbound email' },
   { segment: 'email', label: 'Email' },
   { segment: 'host-sites', label: 'Host sites' },
-  { segment: 'connections', label: 'Connections', capability: 'integrations' },
+  { segment: 'connections', label: 'Connectors', capability: 'integrations' },
   { segment: 'secrets', label: 'Secrets' },
   { segment: 'tasks', label: 'Tasks' },
   { segment: 'retention', label: 'Retention' },

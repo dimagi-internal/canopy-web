@@ -40,7 +40,7 @@ export function KnowledgeBasePage(): JSX.Element {
         setLoadError(
           err instanceof ApiError && err.status === 404
             ? `No knowledge base ${key} that you can see.`
-            : errorText(err, 'Could not load the knowledge base'),
+            : errorText(err, 'Could not load the knowledge'),
         )
       })
     return () => {
@@ -55,7 +55,7 @@ export function KnowledgeBasePage(): JSX.Element {
 
   return (
     <div className="max-w-6xl" data-testid="kb-page">
-      <h1 className="text-xl font-semibold text-foreground">Knowledge base · {key}</h1>
+      <h1 className="text-xl font-semibold text-foreground">Knowledge · {key}</h1>
       <p className="mt-1 text-[12px] text-muted-foreground">
         {current ? `serving version ${current.number}` : 'not published yet'}
         {' · '}

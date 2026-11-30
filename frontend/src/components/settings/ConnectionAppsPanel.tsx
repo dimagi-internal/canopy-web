@@ -55,13 +55,13 @@ export function ConnectionAppsPanel({ workspace }: { workspace: string }): JSX.E
   return (
     <div className="flex max-w-3xl flex-col gap-5" data-testid="connection-apps">
       <section>
-        <h2 className="text-[15px] font-semibold text-foreground">Connections</h2>
+        <h2 className="text-[15px] font-semibold text-foreground">Connectors</h2>
         <p className="mt-1 text-[13px] text-foreground-secondary">
           The OAuth apps people and agents in this workspace connect their accounts with.
         </p>
       </section>
       {!allowed ? (
-        <p className="text-[13px] text-muted-foreground">Only a workspace admin or owner can set up connections.</p>
+        <p className="text-[13px] text-muted-foreground">Only a workspace admin or owner can set up connectors.</p>
       ) : (
         <>
           {error && <p className="text-[13px] text-destructive">{error}</p>}

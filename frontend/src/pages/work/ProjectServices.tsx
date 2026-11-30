@@ -20,7 +20,7 @@ import { vaultHref } from '@/lib/scopedLinks'
 import { Td, Th, Tr } from '@/components/DataTable'
 
 const KIND_LABEL: Record<string, string> = {
-  kb: 'Knowledge base',
+  kb: 'Knowledge',
   mcp: 'MCP server',
   skill: 'Skill',
   plugin: 'Plugin',
