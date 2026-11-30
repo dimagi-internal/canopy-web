@@ -170,6 +170,15 @@ def _reset_cdp_health_state() -> None:
     _cdp_down_signalled = False
 
 
+def _shell_health() -> dict | None:
+    from . import hook_install, hooks
+    try:
+        return hook_install.shell_health_check(hooks.user_settings_path())
+    except Exception:  # noqa: BLE001 — a health note never takes the heartbeat down
+        logger.debug("shell health check failed", exc_info=True)
+        return None
+
+
 def _laptop_health(cfg: Config) -> dict | None:
     """The heartbeat's `health`: refresh's report (refresh.py) plus the updater's last
     answer (update.health_check) and the login probe's (login_probe.health_check). None while neither has anything to say, so the
@@ -183,7 +192,9 @@ def _laptop_health(cfg: Config) -> dict | None:
     report = refresh.health()
     # The updater's answer, and when this box's Claude login was last proven
     # (login_probe.py — only once a signed-out box has probed).
-    extra = [c for c in (update_mod.health_check(cfg), login_probe.health_check(cfg)) if c]
+    # And, on a Mac, which shell Claude Code's Bash tool runs under (hook_install).
+    extra = [c for c in (update_mod.health_check(cfg), login_probe.health_check(cfg),
+                         _shell_health()) if c]
     # What canopy this box runs (CLI and plugin), so the runner list can say who is behind.
     versions = {k: v for k, v in cli_refresh.versions().items() if v}
     if not extra and not versions:
