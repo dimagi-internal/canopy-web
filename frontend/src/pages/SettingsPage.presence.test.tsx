@@ -155,6 +155,7 @@ describe('SettingsPage sections', () => {
     ['/settings#vault-key', '/settings/security#vault-key'],
     ['/settings?device_key=7#your-runners', '/settings/security?device_key=7#your-runners'],
     ['/settings?github=connected', '/settings/connections?github=connected'],
+    ['/settings?connection=salesforce&status=ok', '/settings/connections?connection=salesforce&status=ok'],
     ['/settings#canopy-projects', '/settings/runners#canopy-projects'],
     ['/settings/account#passkeys', '/settings/security#passkeys'],
     ['/settings/nope', '/settings/profile'],

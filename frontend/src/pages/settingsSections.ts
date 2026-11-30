@@ -36,6 +36,8 @@ const ANCHORS: Record<string, SettingsSection> = {
 const PARAMS: [string, SettingsSection][] = [
   ['device_key', 'security'],
   ['github', 'connections'],
+  // A connect flow's outcome (`?connection=<provider>&status=…`, the Allow page's return): Connections says it.
+  ['connection', 'connections'],
 ]
 
 export function isSettingsSection(s: string | undefined): s is SettingsSection {
