@@ -10,6 +10,7 @@ import { scopedPath } from '../lib/scopedLinks'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { ActorChip } from '@/components/people/ActorChip'
 import { WorkspaceBadge } from '@/components/WorkspaceBadge'
+import { PageHeader } from '@/components/PageHeader'
 
 // The workspace's agents, one row each: who it is, what it is for (About: its
 // description, shown whole, not clamped), and what it is doing — open tasks,
@@ -75,16 +76,14 @@ export function AgentsPage() {
 
   return (
     <div>
-      <div className="mb-4 flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold text-foreground">Agents</h1>
-          <p className="mt-1 text-[13px] text-muted-foreground">
-            Every agent in this workspace and what it is doing. Ask one to start a session with it. New
-            here?{' '}
-            <Link to="/get-started" className="text-primary hover:underline">Get started</Link>.
-          </p>
-        </div>
-        {canCreate && (
+      <PageHeader
+        title="Agents"
+        subtitle={<>
+          Every agent in this workspace and what it is doing. Ask one to start a session with it. New
+          here?{' '}
+          <Link to="/get-started" className="text-primary hover:underline">Get started</Link>.
+        </>}
+        actions={canCreate && (
           <Link
             to={scopedPath(workspace, '/agents/new')}
             className="shrink-0 rounded-md bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
@@ -92,7 +91,7 @@ export function AgentsPage() {
             New agent
           </Link>
         )}
-      </div>
+      />
 
       {error && <p className="text-sm text-destructive">{error}</p>}
       {!agents && !error && <p className="text-sm text-muted-foreground">Loading…</p>}

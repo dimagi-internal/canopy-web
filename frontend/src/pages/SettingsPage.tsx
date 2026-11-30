@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { WorkbenchSubHeader } from 'canopy-ui'
 import { listRunners, type RunnerOut } from '@/api/harness'
 import { listRunnerDeviceKeys, type RunnerDeviceKeyOut } from '@/api/deviceKeys'
 import { DeviceKeysTable } from '@/components/settings/DeviceKeysTable'
@@ -30,6 +29,7 @@ import {
   type SettingsSection,
 } from '@/pages/settingsSections'
 import { Td, Tr } from '@/components/DataTable'
+import { PageHeader } from '@/components/PageHeader'
 
 // ONE SECTION OF SETTINGS (`/settings/<section>`), beside the rail that lists
 // them all (SettingsLayout).
@@ -84,7 +84,7 @@ export function SettingsPage() {
 
   return (
     <div className="max-w-4xl px-6 py-8">
-      <WorkbenchSubHeader title={title} />
+      <PageHeader title={title} subtitle="Your own account: the same in every workspace you are in." />
 
       {/* An agent asking to sign in as you waits on you whichever section is
           open; it renders nothing when none is. */}

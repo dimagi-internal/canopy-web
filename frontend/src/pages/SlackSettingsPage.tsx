@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
-import { WorkbenchSubHeader, WorkbenchSkeleton } from 'canopy-ui'
+import { WorkbenchSkeleton } from 'canopy-ui'
 import {
   allowSlackChannel,
   clearSlackConfigToken,
@@ -16,6 +16,7 @@ import {
 import { relativeAge } from '@/lib/relativeAge'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
+import { PageHeader } from '@/components/PageHeader'
 
 // The workspace's Slack connection, and the one credential that lets canopy
 // keep the Slack app's `/<agent>` commands in step with each agent's Slack
@@ -77,7 +78,7 @@ export function SlackSettingsPage(): JSX.Element {
   if (config === null) {
     return (
       <div className="max-w-3xl">
-        <WorkbenchSubHeader title="Slack" />
+        <PageHeader title="Slack" />
         <WorkbenchSkeleton />
       </div>
     )
@@ -86,7 +87,7 @@ export function SlackSettingsPage(): JSX.Element {
 
   return (
     <div className="max-w-3xl" data-testid="slack-settings">
-      <WorkbenchSubHeader title="Slack" />
+      <PageHeader title="Slack" />
       {/* Every write here is a workspace admin's (integrations; the token and the
           channel switch the owner's). Below that the section reads, and its
           controls are inert rather than live buttons that 403;

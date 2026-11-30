@@ -10,7 +10,6 @@ import {
   tabForStepHref,
   type SettingsTab,
 } from '@/pages/agents/settingsTabs'
-import { WorkbenchSubHeader } from 'canopy-ui'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { AccountsTab } from '@/pages/agents/settings/AccountsTab'
@@ -18,6 +17,7 @@ import { ChannelsTab } from '@/pages/agents/settings/ChannelsTab'
 import { OverviewTab } from '@/pages/agents/settings/OverviewTab'
 import { RolesTab } from '@/pages/agents/settings/RolesTab'
 import { SecurityTab } from '@/pages/agents/settings/SecurityTab'
+import { PageHeader } from '@/components/PageHeader'
 
 // EVERYTHING THAT CONFIGURES AN AGENT, behind tabs (`settings/<tab>`).
 //
@@ -99,7 +99,7 @@ export function AgentSettingsSection() {
 
   return (
     <div className="max-w-5xl px-6 py-8">
-      <WorkbenchSubHeader title="Settings" />
+      <PageHeader title="Settings" />
 
       <ObjectTabs
         label="Agent settings"

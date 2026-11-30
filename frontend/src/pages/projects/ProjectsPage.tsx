@@ -18,6 +18,7 @@ import {
   type ProjectStatusFilter,
 } from '@/components/work/ProjectTable'
 import { displayAgent } from '@/components/work/meta'
+import { PageHeader } from '@/components/PageHeader'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { scopedPath } from '@/lib/scopedLinks'
 import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
@@ -53,21 +54,20 @@ export function ProjectsPage(): JSX.Element {
 
   return (
     <div>
-      <div className="mb-3">
-        <h1 className="text-xl font-semibold text-foreground">Projects</h1>
-        <p className="mt-1 text-[13px] text-muted-foreground">
+      <PageHeader
+        title="Projects"
+        subtitle={<>
           Every project in this workspace: who leads it, the agents on it, how far along it is and how it is going.
           {' '}What projects serve to the whole workspace:{' '}
           <Link className="underline hover:text-foreground" to={scopedPath(workspace, '/mcp')}>MCP servers</Link>.
-        </p>
-      </div>
-      <ProjectFilters status={status} onStatus={setStatus} q={q} onQ={setQ} sort={sort} onSort={setSort}>
-        {roleAllows(role, 'agent.work') && (
+        </>}
+        actions={roleAllows(role, 'agent.work') && (
           <Button size="sm" onClick={() => setCreating(true)}>
             New project
           </Button>
         )}
-      </ProjectFilters>
+      />
+      <ProjectFilters status={status} onStatus={setStatus} q={q} onQ={setQ} sort={sort} onSort={setSort} />
       {fresh?.error && <p className="text-[13px] text-destructive">{fresh.error}</p>}
       {!fresh && <p className="text-[13px] text-muted-foreground">Loading…</p>}
       {fresh?.rows && (

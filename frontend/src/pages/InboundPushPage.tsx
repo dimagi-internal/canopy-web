@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type JSX } from 'react'
 import { useParams } from 'react-router-dom'
 import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
-import { WorkbenchSubHeader } from 'canopy-ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { listAgents, type AgentOut } from '@/api/agents'
 import {
@@ -28,6 +27,7 @@ import {
 } from './inboundSetup'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { toneText, useCopy } from 'canopy-ui/lib'
+import { PageHeader } from '@/components/PageHeader'
 
 const TONE_CLASS: Record<string, string> = {
   success: toneText('success'),
@@ -163,7 +163,7 @@ export function InboundPushPage(): JSX.Element | null {
 
   return (
     <div className="max-w-4xl space-y-8">
-      <WorkbenchSubHeader title="Inbound email push" />
+      <PageHeader title="Inbound email push" />
       <p className="-mt-6 text-sm text-foreground-secondary">
         Deliver mail to an agent in seconds instead of waiting out the 5-minute poll.
       </p>

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState, type JSX, } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Button, Input, Textarea } from 'canopy-ui/ui'
-import { WorkbenchSubHeader } from 'canopy-ui'
 import {
   checkScaffoldRepo,
   CreationError,
@@ -17,6 +16,7 @@ import { roleAllows } from '@/lib/workspaceRoles'
 import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { scopedPath } from '../../lib/scopedLinks'
 import { rememberedOwner, remember, Step, Field, RepoState, Problem } from './NewAgentParts'
+import { PageHeader } from '@/components/PageHeader'
 
 /**
  * Create an agent — the web half of `/canopy:create-agent`.
@@ -174,7 +174,7 @@ export function NewAgentPage(): JSX.Element {
   if (!canCreate) {
     return (
       <div className="max-w-3xl px-6 py-8">
-        <WorkbenchSubHeader title="New agent" />
+        <PageHeader title="New agent" />
         <p className="text-[13px] text-muted-foreground">
           Creating an agent needs the editor role in this workspace. Ask a workspace owner.
         </p>
@@ -184,7 +184,7 @@ export function NewAgentPage(): JSX.Element {
 
   return (
     <div className="max-w-3xl px-6 py-8">
-      <WorkbenchSubHeader title="New agent" />
+      <PageHeader title="New agent" />
       <p className="-mt-2 mb-4 text-[13px] text-foreground-secondary">
         {stored
           ? 'Canopy keeps its files: no GitHub repository or token. Its persona and first skill come after, as a draft you publish.'

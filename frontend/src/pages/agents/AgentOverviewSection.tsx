@@ -3,6 +3,7 @@ import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
 import { listTasks, type TaskOut } from '@/api/agents'
 import { listSessions, type ChatSession } from '@/api/chat'
 import { AskAgentBox } from '@/components/agents/AskAgentBox'
+import { PageHeader } from '@/components/PageHeader'
 import { ActorChip } from '@/components/people/ActorChip'
 import { StateDot } from '@/components/sessions/StateDot'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
@@ -55,7 +56,7 @@ export function AgentOverviewSection(): JSX.Element {
 
   return (
     <div className="max-w-4xl px-6 py-6">
-      <h1 className="text-xl font-semibold text-foreground">{agent.name}</h1>
+      <PageHeader title={agent.name} className="mb-0" />
       {agent.description ? (
         <p className="mt-2 whitespace-pre-line text-[14px] leading-relaxed text-foreground-secondary">{agent.description}</p>
       ) : (

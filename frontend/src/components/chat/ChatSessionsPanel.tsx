@@ -25,6 +25,7 @@ import { sessionDisplay } from '@/components/sessions/sessionDisplay'
 import { scopedPath } from '../../lib/scopedLinks'
 import { runsInLabel } from '@/lib/vocabulary'
 import { useOperatorCheck } from '@/workspace/useOperatorCheck'
+import { PageHeader } from '@/components/PageHeader'
 
 /** An independent on/off filter — deliberately shaped unlike the sort segments
  *  beside it, so the row does not read as four options where you pick one. */
@@ -122,12 +123,16 @@ export function ChatSessionsPanel({
   heading = 'Sessions',
   subtitle,
   workspace,
+  asPage = false,
 }: {
   agents?: AgentOut[]
   heading?: string
   /** One short line under the heading saying what a session is (the Sessions page). */
   subtitle?: string
   workspace?: string
+  /** The panel IS the page (/w/:ws/sessions): its heading is the page's PageHeader (the H1),
+   *  not a section heading inside another page (the supervisor's tab). */
+  asPage?: boolean
 }) {
   // The agent filter lives in the URL (?agent=<slug>), so a link (the agent
   // page's "All sessions") opens on it and the choice survives a reload.
@@ -345,24 +350,36 @@ export function ChatSessionsPanel({
   // the one thing you want to know is there even when the current filter is
   // hiding it. Sits beside the heading so it reads from a collapsed tab.
   const waitingCount = sessions.filter((s) => s.waiting_on_you).length
+  const waitingChip = waitingCount > 0 && (
+    <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[11px] font-medium text-warning">
+      {waitingCount} waiting on you
+    </span>
+  )
 
   return (
     // Named so a test can assert this tab is (or is not) showing. The supervisor
     // spec used to reach for `open-sessions`, which belonged to the composer UI
     // this panel replaced.
     <div className="flex min-h-0 flex-col" data-testid="sessions-panel">
-      <div className="flex items-center justify-between gap-2 pb-2">
-        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-          {heading}
-          {waitingCount > 0 && (
-            <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[11px] font-medium text-warning">
-              {waitingCount} waiting on you
-            </span>
-          )}
-        </h2>
-        <NewChatMenu agents={agents} runners={runners} onError={setError} />
-      </div>
-      {subtitle && <p className="-mt-1 pb-2 text-xs text-muted-foreground">{subtitle}</p>}
+      {asPage ? (
+        <PageHeader
+          title={heading}
+          status={waitingChip}
+          subtitle={subtitle}
+          actions={<NewChatMenu agents={agents} runners={runners} onError={setError} />}
+        />
+      ) : (
+        <>
+          <div className="flex items-center justify-between gap-2 pb-2">
+            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+              {heading}
+              {waitingChip}
+            </h2>
+            <NewChatMenu agents={agents} runners={runners} onError={setError} />
+          </div>
+          {subtitle && <p className="-mt-1 pb-2 text-xs text-muted-foreground">{subtitle}</p>}
+        </>
+      )}
 
       {/* `parked.length` opens the toolbar too: with one session, and that one
           held back, the sort row would never render and its own reveal toggle

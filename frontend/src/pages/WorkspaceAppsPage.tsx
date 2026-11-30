@@ -2,6 +2,7 @@ import { useParams, useSearchParams } from 'react-router-dom'
 import { Tabs, TabsList, TabsTrigger } from 'canopy-ui/ui'
 import { PersonalAppsTab } from '@/components/apps/PersonalAppsTab'
 import { WorkspaceAppsTab } from '@/components/apps/WorkspaceAppsTab'
+import { PageHeader } from '@/components/PageHeader'
 
 /**
  * Every app, on one page: the workspace's, and the ones that are yours. Each tab draws the same
@@ -14,8 +15,8 @@ export default function WorkspaceAppsPage() {
   const tab = search.get('tab') === 'personal' ? 'personal' : 'workspace'
 
   return (
-    <div className="mx-auto max-w-5xl p-6">
-      <h1 className="mb-3 text-2xl font-semibold">Apps</h1>
+    <div className="mx-auto max-w-5xl">
+      <PageHeader title="Apps" subtitle="The workspace's apps, and the ones that are yours." />
       <Tabs value={tab} onValueChange={(next) => setSearch(next === 'personal' ? { tab: 'personal' } : {})}>
         <TabsList>
           <TabsTrigger value="workspace">Workspace apps</TabsTrigger>

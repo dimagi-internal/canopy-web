@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Badge, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
-import { WorkbenchSubHeader } from 'canopy-ui'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { useAuth } from '@/auth/AuthProvider'
 import {
@@ -19,6 +18,7 @@ import { ROLE_SELECT_CLASS } from '@/components/people/RoleSelect'
 import { scopedPath } from '@/lib/scopedLinks'
 import { grantableRoles, mayManageMember } from '@/lib/workspaceRoles'
 import { ApiError } from '@/api/problem'
+import { PageHeader } from '@/components/PageHeader'
 
 // Everyone across this workspace and the ones below it, one row per person,
 // one column per workspace. Owners and admins of a workspace are in every
@@ -126,10 +126,10 @@ export function WorkspaceMemberTreePage(): JSX.Element | null {
 
   return (
     <div>
-      <WorkbenchSubHeader
+      <PageHeader
         title="Members across workspaces"
         count={tree?.people.length}
-        action={
+        actions={
           <Link to={scopedPath(slug, '/settings/members')} className="text-[13px] text-primary hover:underline">
             Back to members
           </Link>

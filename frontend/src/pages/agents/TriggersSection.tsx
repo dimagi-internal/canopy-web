@@ -6,8 +6,9 @@ import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { describeCron } from '@/components/agents/cronDescribe'
 import { relativeAge } from '@/lib/relativeAge'
 import { TriggerEditor } from '@/components/agents/TriggerEditor'
-import { WorkbenchSubHeader, WorkbenchSkeleton } from 'canopy-ui'
+import { WorkbenchSkeleton } from 'canopy-ui'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { PageHeader } from '@/components/PageHeader'
 
 function StatusChip({ status }: { status: string }): JSX.Element {
   if (!status) return <span className="text-foreground-subtle">—</span>
@@ -93,10 +94,10 @@ export function TriggersSection(): JSX.Element {
 
   return (
     <div className="max-w-4xl px-6 py-8">
-      <WorkbenchSubHeader
+      <PageHeader
         title="Triggers"
         count={rows?.length}
-        action={
+        actions={
           <button
             type="button"
             onClick={() => setEditing('new')}

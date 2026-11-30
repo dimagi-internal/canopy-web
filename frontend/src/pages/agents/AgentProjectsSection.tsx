@@ -5,7 +5,7 @@
 // creates through the agent, so the project carries its `P<n>` alias.
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { useOutletContext, useParams } from 'react-router-dom'
-import { WorkbenchSkeleton, WorkbenchSubHeader } from 'canopy-ui'
+import { WorkbenchSkeleton } from 'canopy-ui'
 
 import { listProjects as listAgentProjects } from '@/api/agents'
 import { listProjects, type Project } from '@/api/work'
@@ -18,6 +18,7 @@ import {
 } from '@/components/work/ProjectTable'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { NewProject } from '@/pages/agents/projectParts'
+import { PageHeader } from '@/components/PageHeader'
 
 export function AgentProjectsSection(): JSX.Element {
   const { agent, canEdit } = useOutletContext<AgentOutletContext>()
@@ -59,7 +60,7 @@ export function AgentProjectsSection(): JSX.Element {
 
   return (
     <div className="px-6 py-8">
-      <WorkbenchSubHeader title="Projects" count={fresh ? rows.length : undefined} />
+      <PageHeader title="Projects" count={fresh ? rows.length : undefined} />
       <div className="mb-4">
         <NewProject slug={agent.slug} canEdit={canEdit} onCreated={() => void reload()} />
       </div>

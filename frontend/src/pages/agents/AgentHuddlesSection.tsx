@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useOutletContext, useParams } from 'react-router-dom'
-import { WorkbenchSkeleton, WorkbenchSubHeader } from 'canopy-ui'
+import { WorkbenchSkeleton } from 'canopy-ui'
 import { listHuddles, type HuddleSummary } from '@/api/huddles'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { HuddleList } from '@/pages/huddles/HuddleList'
+import { PageHeader } from '@/components/PageHeader'
 
 /** The huddles this agent led or was in. The tasks they produced live on its
  * Work board, linked back to each huddle. */
@@ -25,7 +26,7 @@ export function AgentHuddlesSection() {
 
   return (
     <div className="max-w-4xl px-6 py-8">
-      <WorkbenchSubHeader title="Huddles" count={rows?.length} />
+      <PageHeader title="Huddles" count={rows?.length} />
       {rows === null ? (
         <WorkbenchSkeleton />
       ) : rows.length === 0 ? (

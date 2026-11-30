@@ -4,7 +4,8 @@ import { listAgentSyncs, listAgentTurns, type AgentSyncOut, type AgentTurnOut } 
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { SyncCard, TurnCard } from '@/components/agents/cards'
 import { Section } from '@/components/objectPage/settingsLayout'
-import { WorkbenchSubHeader, WorkbenchSkeleton } from 'canopy-ui'
+import { WorkbenchSkeleton } from 'canopy-ui'
+import { PageHeader } from '@/components/PageHeader'
 
 // Turns, and the periodic report on them.
 //
@@ -41,7 +42,7 @@ export function AgentTurnsSection() {
 
   return (
     <div className="max-w-4xl px-6 py-8">
-      <WorkbenchSubHeader title="Turns" count={turns?.length} />
+      <PageHeader title="Turns" count={turns?.length} />
       {turns === null ? (
         <WorkbenchSkeleton />
       ) : turns.length === 0 ? (

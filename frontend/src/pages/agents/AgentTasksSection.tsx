@@ -5,11 +5,11 @@
 // rail's waiting badge.
 import { useMemo, type JSX } from 'react'
 import { useOutletContext, useParams } from 'react-router-dom'
-import { WorkbenchSubHeader } from 'canopy-ui'
 
 import { TasksView } from '@/components/work/TasksView'
 import type { TabId } from '@/components/work/viewState'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
+import { PageHeader } from '@/components/PageHeader'
 
 const AGENT_TABS: readonly TabId[] = ['all', 'waiting']
 
@@ -20,7 +20,7 @@ export function AgentTasksSection(): JSX.Element {
   const fixed = useMemo(() => ({ agent: agent.slug }), [agent.slug])
   return (
     <div className="px-6 py-8">
-      <WorkbenchSubHeader title="Tasks" />
+      <PageHeader title="Tasks" />
       <TasksView
         key={`${workspace}|${agent.slug}`}
         workspace={workspace}

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
 import { Button } from 'canopy-ui/ui'
-import { WorkbenchSubHeader } from 'canopy-ui'
 import {
   discardRevision,
   getDefinition,
@@ -19,6 +18,7 @@ import {
 import { Td, Th, Tr } from '@/components/DataTable'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
 import { scopedPath } from '@/lib/scopedLinks'
+import { PageHeader } from '@/components/PageHeader'
 
 /**
  * A STORED agent's definition (docs/architecture/stored-agents.md): the files of its
@@ -75,7 +75,7 @@ export function AgentDefinitionSection(): JSX.Element {
   if (def && def.source !== 'stored') {
     return (
       <div className="max-w-5xl px-6 py-8">
-        <WorkbenchSubHeader title="Definition" />
+        <PageHeader title="Definition" />
         <p className="text-[13px] text-foreground-secondary">
           {agent.name}&apos;s definition is its git repository.
         </p>
@@ -86,7 +86,7 @@ export function AgentDefinitionSection(): JSX.Element {
   const draft = def?.draft ?? null
   return (
     <div className="max-w-6xl px-6 py-8">
-      <WorkbenchSubHeader title="Definition" />
+      <PageHeader title="Definition" />
       <p className="-mt-2 mb-4 text-[13px] text-foreground-secondary">
         Canopy keeps {agent.name}&apos;s files. Its runners run the live revision. A change is a draft, and it goes
         live only when an owner or admin of {agent.name} publishes it.
