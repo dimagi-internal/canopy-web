@@ -66,7 +66,14 @@ from .api import (
     me_router,
     router,
 )
-from .session_row import is_brain_only, mark_brain_only, mark_people_in, mark_started_by_you, session_out
+from .session_row import (
+    is_brain_only,
+    mark_brain_only,
+    mark_people_in,
+    mark_started_by_you,
+    mark_writable,
+    session_out,
+)
 
 #: Published operationIds keep this app's label (apps/api/api.py `_app_label`): an
 #: operationId is an MCP tool name and a `generated.ts` key.
@@ -137,7 +144,8 @@ def list_sessions(
     # auto session that just ran and a manual one waiting on you can be told apart.
     rows = session_state.with_state(transcript_read.with_driving_turn(rows))
     if reply:
-        rows = transcript_read.with_last_reply(rows)
+        # The feed's verdict asks, per row, whether you may act in it: read once here.
+        rows = mark_writable(transcript_read.with_last_reply(rows), request.user)
     out = [session_out(s, reply=reply, viewer=request.user)
            for s in mark_brain_only(mark_started_by_you(mark_people_in(rows, request.user), request.user),
                                     request.user)]

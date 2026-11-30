@@ -240,6 +240,12 @@ read and never written, when no runner has reported it within `SESSION_LIVE_WIND
   session is on a person's supervisor Feed: `needs_next_prompt` and not `held`
   (`not_yours`, `parked`, `auto`). `auto` is `staleness.ran_on_its_own`, the same rule
   the cloud retire leg uses.
+- **Every card on the Feed is one you can answer and close.** `not_yours` starts with
+  `feed.may_act`, the session ACL's own `access.can_write` (what Close and Send ask), so a
+  chat a colleague started on your runner, or a contact's conversation with an agent you
+  run, is theirs, never on your Feed. Owning the box or administering the agent is not
+  enough. A list reads it once per page (`access.writable_ids`, held to `can_write` by
+  `tests/test_session_writable_ids.py`); never ask the role per row.
 - `parked` needs evidence: a dialog (`waiting_on_you`) or a turn for the session queued
   or in flight (`Turn.NON_TERMINAL`, via `driving_turns`). An idle session on a
   paused/offline runner is not parked and not on the Feed; Supervisor → Runners counts

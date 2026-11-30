@@ -252,3 +252,62 @@ def test_the_runner_list_counts_open_sessions(fleet):
     rows = {r["name"]: r for r in c.get("/api/harness/runners/").json()}
     assert rows["jj-mbp"]["open_sessions"] == 2
     assert rows["sarvesh-mbp"]["open_sessions"] == 0
+
+
+# Every card on the feed is one you can answer and close. A chat a colleague
+# started on your runner, or a contact's conversation with an agent you run, is
+# theirs to answer: Close and Send would refuse you, so the feed must not show it.
+
+def _waiting_chat(fleet, *, by, on=None, **kw):
+    session = Session.objects.create(
+        workspace=fleet["ws"], agent=fleet["agent"], title="chat", created_by=by,
+        origin=Session.ORIGIN_WEB, **kw,
+    )
+    if on is not None:
+        RunnerBinding.objects.create(
+            session=session, runner=fleet["runners"][on], session_key=str(session.pk),
+            live_seen_at=timezone.now(), pending_question=MENU,
+        )
+    return Session.objects.select_related("runner_binding__runner").get(pk=session.pk)
+
+
+def _lets_jj_read(fleet, session):
+    """jj sees the colleague's chat (here as its viewer), but may not act in it."""
+    from apps.canopy_sessions.models import SessionParticipant
+
+    SessionParticipant.objects.create(session=session, user=fleet["jj"], role=SessionParticipant.VIEWER)
+
+
+def test_a_colleagues_chat_on_your_runner_is_theirs_not_yours(fleet, monkeypatch):
+    session = _waiting_chat(fleet, by=fleet["sarvesh"], on="jj")
+    _lets_jj_read(fleet, session)
+    assert _feed_status(fleet["jj"], session) == feed.NOT_YOURS
+    assert _feed_status(fleet["sarvesh"], session) == feed.WAITING
+    assert _pushed_to(monkeypatch, session) == ["sarvesh"]
+
+
+def test_a_colleagues_chat_with_no_runner_is_theirs_not_yours(fleet):
+    session = _waiting_chat(fleet, by=fleet["sarvesh"])
+    RunnerBinding.objects.create(session=session, session_key="unbound", pending_question=MENU)
+    _lets_jj_read(fleet, session)
+    assert _feed_status(fleet["jj"], session) == feed.NOT_YOURS
+    assert _feed_status(fleet["sarvesh"], session) == feed.WAITING
+
+
+def test_every_card_on_the_feed_can_be_closed(fleet):
+    from apps.contacts.models import Contact
+
+    contact = Contact.objects.create(workspace=fleet["ws"], email="worker@else.org")
+    for by, kw in ((fleet["sarvesh"], {}), (None, {"contact": contact}), (fleet["jj"], {})):
+        s = _waiting_chat(fleet, by=by, **kw)
+        RunnerBinding.objects.create(session=s, session_key=f"k{s.pk}", pending_question=MENU)
+        if by is not fleet["jj"]:
+            _lets_jj_read(fleet, s)
+    _blocked_session(fleet, on="jj", key="discovered")
+    c = Client()
+    c.force_login(fleet["jj"])
+    cards = [r for r in c.get("/api/canopy-sessions/?reply=true").json() if r["feed_status"] == feed.WAITING]
+    assert len(cards) == 2   # the chat jj started, and the session discovered on jj's box
+    for card in cards:
+        resp = c.post(f"/api/canopy-sessions/{card['id']}/close")
+        assert resp.status_code == 200 and resp.json()["ok"], resp.content

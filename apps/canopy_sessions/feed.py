@@ -13,10 +13,13 @@ fired it (a dialog appeared; a turn finished) while the list has to read it:
     dialog, or the agent had the last word, has stopped (`session_state`) and
     nothing is queued for it.
   - `held` — why a waiting session is still not on this person's feed:
-      NOT_YOURS  it runs on somebody else's runner and they did not start it —
-                 the box's owner drives it and sees it on their own feed. A
-                 cloud box has nobody at it, so a session an agent opened there
-                 belongs to the agent's owner;
+      NOT_YOURS  you may not act in it (`access.can_write`, the rule the
+                 session's Close and Send ask): a chat someone else started, or a
+                 contact's conversation, even on your own runner or with your
+                 agent. Or it runs on somebody else's runner and they did not
+                 start it — the box's owner drives it and sees it on their own
+                 feed. A cloud box has nobody at it, so a session an agent opened
+                 there belongs to the agent's owner;
       PARKED     its runner is paused or offline AND something is demonstrably
                  held up there: a dialog is waiting (`waiting_on_you`) or a turn
                  for it is queued/in flight (`turn_open`). An idle session on a
@@ -32,7 +35,7 @@ fired it (a dialog appeared; a turn finished) while the list has to read it:
 
 from __future__ import annotations
 
-from . import staleness
+from . import access, staleness
 
 WAITING = "waiting"
 NOT_YOURS = "not_yours"
@@ -79,6 +82,11 @@ def held(viewer, session, *, auto: bool) -> str:
     not. `auto`: it ran on its own (`ran_on_its_own`)."""
     from apps.harness.models import Runner
 
+    # Every card on the feed is one you can answer and close: never one the
+    # session's own rule would refuse you. A list marks this once for its page
+    # (`session_row.mark_writable`); a push asks for its one session.
+    if not may_act(viewer, session):
+        return NOT_YOURS
     binding = getattr(session, "runner_binding", None)
     runner = binding.runner if (binding is not None and binding.runner_id) else None
     if runner is not None and not _is_yours(viewer, session, runner):
@@ -126,6 +134,14 @@ def driving_turn(session) -> tuple[str, str, bool]:
         .first()
     )
     return (row[0] or "", row[1] or "", bool(row[2])) if row else ("", "", False)
+
+
+def may_act(viewer, session) -> bool:
+    """`access.can_write`, from the page's mark when the list made one."""
+    marked = getattr(session, "_writable", None)
+    if marked is not None:
+        return marked
+    return getattr(viewer, "is_authenticated", False) and access.can_write(viewer, session)
 
 
 def _is_yours(viewer, session, runner) -> bool:

@@ -94,6 +94,16 @@ def mark_brain_only(rows, viewer) -> list:
     return rows
 
 
+def mark_writable(rows, viewer) -> list:
+    """`rows`, each told whether `viewer` may act in it (`access.writable_ids`) — once
+    per page, for the feed's verdict (`feed.may_act`), not a role read per row."""
+    rows = list(rows)
+    mine = access.writable_ids(viewer, rows) if viewer is not None else set()
+    for s in rows:
+        s._writable = s.pk in mine
+    return rows
+
+
 def is_brain_only(session, viewer) -> bool:
     """Whether `viewer` reads `session` only through the brain's project leg: the page's mark
     (`mark_brain_only`) when there is one, else asked for this one row."""
