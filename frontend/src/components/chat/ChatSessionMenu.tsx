@@ -227,7 +227,7 @@ export function ChatSessionMenu({
             <DropdownMenuItem
               inset
               data-testid="copy-join-link"
-              title="The link a teammate opens to join this chat live. It lets in only the people this chat is given to (People…)."
+              title="The link a teammate opens to join this session live. It lets in only the people this session is given to (People…)."
               // Stays open so the item can say it worked.
               closeOnClick={false}
               onClick={() => void copyText(joinUrl).then((ok) => setCopied(ok ? "yes" : "blocked"))}

@@ -117,10 +117,13 @@ function readList(archived: boolean, workspace?: string): Promise<ChatSession[]>
 export function ChatSessionsPanel({
   agents: agentsProp,
   heading = 'Sessions',
+  subtitle,
   workspace,
 }: {
   agents?: AgentOut[]
   heading?: string
+  /** One short line under the heading saying what a session is (the Sessions page). */
+  subtitle?: string
   workspace?: string
 }) {
   const [sessions, setSessions] = useState<ChatSession[]>(() => listedBefore.get(listKey(false, workspace)) ?? [])
@@ -234,7 +237,7 @@ export function ChatSessionsPanel({
       if (intent.kind === 'blocked') return
       if (
         intent.confirm &&
-        !window.confirm(`${listTitle(s, s.title?.trim() || 'This chat')} is still working. Close it anyway?`)
+        !window.confirm(`${listTitle(s, s.title?.trim() || 'This session')} is still working. Close it anyway?`)
       ) {
         return
       }
@@ -289,7 +292,7 @@ export function ChatSessionsPanel({
           setPendingClose((prev) => {
             const { pending, stuck } = settleClosing(prev, listed, Date.now())
             if (stuck.length > 0) {
-              const names = listed.filter((x) => stuck.includes(x.id)).map((x) => x.title?.trim() || 'A chat')
+              const names = listed.filter((x) => stuck.includes(x.id)).map((x) => x.title?.trim() || 'A session')
               setCloseError(
                 `${names.join(', ')} ${names.length === 1 ? 'is' : 'are'} still open: its runner has not confirmed the close. Try again, or close it in emdash.`,
               )
@@ -336,6 +339,7 @@ export function ChatSessionsPanel({
         </h2>
         <NewChatMenu agents={agents} runners={runners} onError={setError} />
       </div>
+      {subtitle && <p className="-mt-1 pb-2 text-xs text-muted-foreground">{subtitle}</p>}
 
       {/* `parked.length` opens the toolbar too: with one session, and that one
           held back, the sort row would never render and its own reveal toggle
@@ -400,34 +404,34 @@ export function ChatSessionsPanel({
       ) : visible.length === 0 ? (
         mineOnly && scoped.length === 0 && sessions.length > 0 ? (
           <div className="flex flex-col items-center justify-center gap-1 py-12 text-center">
-            <div className="text-sm text-foreground">None of these chats were started by you</div>
+            <div className="text-sm text-foreground">None of these sessions were started by you</div>
             <button type="button" onClick={toggleMineOnly} className="text-xs text-primary hover:underline">
               Show all {sessions.length}
             </button>
           </div>
         ) : parked.length > 0 ? (
           <div className="flex flex-col items-center justify-center gap-1 py-12 text-center">
-            <div className="text-sm text-foreground">No chats on a live runner</div>
+            <div className="text-sm text-foreground">No sessions on a live runner</div>
             <div className="text-xs text-muted-foreground">{parkedSummary(parked)}</div>
           </div>
         ) : (
           <div className="rounded-lg border border-border bg-card p-4">
-            <h2 className="text-sm font-semibold text-foreground">No chats yet</h2>
+            <h2 className="text-sm font-semibold text-foreground">No sessions yet</h2>
             <p className="mt-2 text-[13px] leading-relaxed text-foreground-secondary">
-              Start a chat to hand an agent a job. Sending a message enqueues a turn, and a runner
+              Start a session to hand an agent a job. Each message starts a run, and a runner
               picks it up and streams the reply back as it works.
             </p>
             <p className="mt-2 text-[12px] text-muted-foreground">
               {agents.length === 0 && repos.length === 0 ? (
                 <>
-                  Nothing to chat with?{' '}
+                  No one to ask?{' '}
                   <Link to="/guide#/w/:workspace/agents" className="text-primary hover:underline">
                     You need an agent first
                   </Link>
                   .
                 </>
               ) : (
-                <>Pick one from "New chat with…" above to start one.</>
+                <>Pick an agent from "New session" above to start one.</>
               )}
             </p>
           </div>
@@ -463,7 +467,7 @@ export function ChatSessionsPanel({
                         className="truncate text-sm font-medium text-foreground"
                         title={s.sensitive ? undefined : s.title?.trim() || undefined}
                       >
-                        <ListTitle s={s} fallback={sessionDisplayTitle(s.title) || 'Untitled chat'} />
+                        <ListTitle s={s} fallback={sessionDisplayTitle(s.title) || 'Untitled session'} />
                       </div>
                       <div className="flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
                         <WorkspaceBadge workspace={s.workspace} />
@@ -526,7 +530,7 @@ export function ChatSessionsPanel({
                   <button
                     type="button"
                     data-testid={`close-session-${s.id}`}
-                    aria-label={`Close ${listTitle(s, s.title?.trim() || 'Untitled chat')}`}
+                    aria-label={`Close ${listTitle(s, s.title?.trim() || 'Untitled session')}`}
                     title={
                       intent.kind === 'blocked'
                         ? intent.why

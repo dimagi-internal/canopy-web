@@ -238,11 +238,11 @@ describe('SessionFeed', () => {
     expect(screen.queryByTestId('feed-parked')).toBeNull()
   })
 
-  it('offers New chat right on the feed', async () => {
+  it('offers New session right on the feed', async () => {
     listSessions.mockResolvedValue([])
     renderFeed()
     expect(await screen.findByTestId('feed-empty')).toBeTruthy()
-    expect(screen.getByTestId('new-chat').textContent).toContain('New chat')
+    expect(screen.getByTestId('new-chat').textContent).toContain('New session')
   })
 
   it('holds back sessions an agent ran on its own until you show them', async () => {

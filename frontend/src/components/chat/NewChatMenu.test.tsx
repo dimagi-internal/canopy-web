@@ -46,7 +46,7 @@ describe('NewChatMenu with a target (/ide per-project +)', () => {
     expect(await screen.findByTestId('run-on-picker')).toBeTruthy()
     expect(screen.queryByText('Hal')).toBeNull()
     expect(screen.queryByText('Back')).toBeNull()
-    fireEvent.click(screen.getByText('Start chat'))
+    fireEvent.click(screen.getByText('Start session'))
     await waitFor(() => expect(onCreated).toHaveBeenCalled())
     expect(createSession).toHaveBeenCalledWith({ agentSlug: 'ace', workspace: 'dimagi', runnerId: undefined })
   })
@@ -67,7 +67,7 @@ describe('NewChatMenu with a target (/ide per-project +)', () => {
       </MemoryRouter>,
     )
     fireEvent.click(screen.getByLabelText('New session with canopy-web'))
-    fireEvent.click(await screen.findByText('Start chat'))
+    fireEvent.click(await screen.findByText('Start session'))
     await waitFor(() =>
       expect(createSession).toHaveBeenCalledWith({ project: 'canopy-web', workspace: 'dimagi', runnerId: undefined }),
     )
@@ -97,7 +97,7 @@ describe('NewChatMenu agent CLI choice', () => {
     const select = (await screen.findByTestId('new-chat-cli')) as HTMLSelectElement
     expect(Array.from(select.options).map((o) => o.text)).toEqual(['Claude Code (default)', 'Codex'])
     fireEvent.change(select, { target: { value: 'codex' } })
-    fireEvent.click(screen.getByText('Start chat'))
+    fireEvent.click(screen.getByText('Start session'))
     await waitFor(() => expect(createSession).toHaveBeenCalledWith(
       { agentSlug: 'ace', workspace: 'dimagi', runnerId: undefined, cli: 'codex' }))
   })
@@ -150,7 +150,7 @@ describe('NewChatMenu keeps the "Run on" list still while it is open', () => {
     rerender(menu([box('j', 'jj-mbp-cdp'), box('e', 'cloud-ec2-live'), box('z', 'cloud-zdr-1')]))
     expect(labels()).toEqual(['Auto', '● cloud-ec2-live', '● cloud-zdr-1', '● jj-mbp-cdp'])
     expect(select.options[select.selectedIndex].textContent).toBe('● jj-mbp-cdp')
-    fireEvent.click(screen.getByText('Start chat'))
+    fireEvent.click(screen.getByText('Start session'))
     await waitFor(() => expect(createSession).toHaveBeenCalledWith(
       { project: 'canopy-web', workspace: 'dimagi', runnerId: 'j' }))
   })

@@ -72,7 +72,7 @@ export function TransferSessionMenu({
     <DropdownMenu onOpenChange={(open: boolean) => { if (open) load(); else reset() }}>
       <DropdownMenuTrigger
         data-testid={`transfer-session-${session.id}`}
-        aria-label={`Transfer ${session.title?.trim() || 'Untitled chat'} to another runner`}
+        aria-label={`Transfer ${session.title?.trim() || 'Untitled session'} to another runner`}
         title={disabled ? 'Nothing to move — this session has no runner, or is archived' : 'Transfer to another runner'}
         disabled={disabled}
         className="shrink-0 px-2 text-muted-foreground hover:text-foreground disabled:opacity-40"

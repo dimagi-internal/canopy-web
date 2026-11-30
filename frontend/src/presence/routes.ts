@@ -42,7 +42,7 @@ export const canopyPresenceRules: RouteRule[] = [
   // "on the same page" just because both are chatting.
   {
     pattern: /^\/w\/([^/]+)\/sessions\/([^/]+)/,
-    build: (m) => ({ workspace: m[1], resource: `session:${m[2]}`, subLocation: 'Chat' }),
+    build: (m) => ({ workspace: m[1], resource: `session:${m[2]}`, subLocation: 'Session' }),
   },
 
   // DDD: a specific run (`/ddd/:narrative/:runId`) is its own roster — a
