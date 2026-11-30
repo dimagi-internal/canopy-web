@@ -2,7 +2,7 @@ import type { JSX, ReactNode } from 'react'
 import { cn } from 'canopy-ui/lib'
 
 /**
- * The one empty state (canopy-web#2991 §5): a list with nothing in it says so in a sentence, and
+ * The one empty state: a list with nothing in it says so in a sentence, and
  * offers the one thing to do about it when there is one ("New project"). Agents, Projects,
  * Sessions, Activity and the agent's Projects tab all use it, so an empty list looks the same
  * everywhere instead of as five different cards.
