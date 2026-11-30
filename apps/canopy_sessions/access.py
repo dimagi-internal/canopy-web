@@ -875,6 +875,36 @@ def can_write(user, session) -> bool:
     return role_for(user, session) in _WRITE_ROLES
 
 
+def writable_ids(user, sessions) -> set:
+    """`can_write` for many sessions at once: the pks of `sessions` `user` may act in.
+
+    The same legs as `role_for`, read once for the page instead of once per row
+    (`tests/test_session_writable_ids.py` holds the two to the same answer): the
+    creator; a participant row of owner or editor; and, with no creator and no
+    contact, the agent's admins (leg 4) and the owner of the box it was discovered
+    on (leg 3), which a SENSITIVE session gives only to someone already in it."""
+    rows = [s for s in sessions if not is_content_deleted(s)]
+    if not rows or not getattr(user, "is_authenticated", False):
+        return set()
+    pks = [s.pk for s in rows]
+    readable = readable_ids(user, pks)
+    in_it = dict(SessionParticipant.objects.filter(session_id__in=pks, user=user)
+                 .values_list("session_id", "role"))
+    derived = set(
+        Session.objects.filter(pk__in=pks, created_by__isnull=True, contact__isnull=True)
+        .filter((Q(agent__isnull=False) & _agent_admin_q(user)) | _box_owner_q(user))
+        .values_list("pk", flat=True)
+    )
+    out = set()
+    for s in rows:
+        if s.pk not in readable:
+            continue
+        if (s.created_by_id == user.pk or in_it.get(s.pk) in _WRITE_ROLES
+                or (s.pk in derived and (s.pk in in_it or not sensitivity.is_sensitive(s)))):
+            out.add(s.pk)
+    return out
+
+
 #: What a write into a session whose words were deleted is told.
 CONTENT_DELETED_REFUSAL = ("This session's content was permanently deleted, so it takes nothing "
                            "more. Start a new session to carry on.")
