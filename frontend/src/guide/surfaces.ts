@@ -171,8 +171,8 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/w/:workspace/connections/:id/share',
     home: '/w/:workspace/settings/connections',
-    title: 'Share this connection',
-    use: 'When you want agents or another computer to use a connection you made.',
+    title: 'Share this connector',
+    use: 'When you want agents or another computer to use a connector you set up.',
   },
   {
     path: '/w/:workspace/connections/:provider/allow',
@@ -312,7 +312,7 @@ export const SURFACES: SurfaceDescriptor[] = [
   },
   {
     path: '/w/:workspace/settings/connections',
-    title: 'Connections',
+    title: 'Connectors',
     use: 'When you set up how the workspace connects Salesforce and Google.',
   },
   {
@@ -557,8 +557,8 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/w/:workspace/projects/:handle/kb',
     home: '/w/:workspace/projects',
-    title: 'Knowledge base',
-    use: 'When you want to see where a project\'s knowledge base comes from and how it changed.',
+    title: 'Knowledge',
+    use: 'When you want to see where a project\'s knowledge comes from and how it changed.',
   },
   {
     path: '/w/:workspace/mcp',

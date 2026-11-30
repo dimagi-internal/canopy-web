@@ -15,7 +15,7 @@ export const SETTINGS_SECTIONS: { section: SettingsSection; label: string }[] = 
   { section: 'security', label: 'Security' },
   { section: 'agents', label: 'Agents acting for you' },
   { section: 'runners', label: 'Runners' },
-  { section: 'connections', label: 'Connections' },
+  { section: 'connections', label: 'Connectors' },
   { section: 'learning', label: 'Learning' },
 ]
 

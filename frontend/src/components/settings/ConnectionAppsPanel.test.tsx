@@ -211,7 +211,7 @@ describe('ConnectionAppsPanel', () => {
   it('a member who is not an admin reads one line, and nothing is fetched', async () => {
     m.role.current = 'editor'
     show()
-    expect(await screen.findByText('Only a workspace admin or owner can set up connections.')).toBeTruthy()
+    expect(await screen.findByText('Only a workspace admin or owner can set up connectors.')).toBeTruthy()
     expect(m.listConnectionApps).not.toHaveBeenCalled()
     expect(screen.queryByTestId('connection-app-salesforce')).toBeNull()
   })

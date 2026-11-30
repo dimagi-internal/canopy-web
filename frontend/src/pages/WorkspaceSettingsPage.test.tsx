@@ -51,12 +51,12 @@ describe('WorkspaceSettingsPage', () => {
   it('shows the Connections tab only to an admin or owner', () => {
     role.current = 'editor'
     renderSettings('/w/connect/settings/members')
-    expect(screen.queryByRole('link', { name: 'Connections' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Connectors' })).toBeNull()
     expect(screen.getByRole('link', { name: 'Members' })).toBeTruthy()
     cleanup()
     role.current = 'admin'
     renderSettings('/w/connect/settings/members')
-    expect(screen.getByRole('link', { name: 'Connections' }).getAttribute('href')).toBe('/w/connect/settings/connections')
+    expect(screen.getByRole('link', { name: 'Connectors' }).getAttribute('href')).toBe('/w/connect/settings/connections')
     role.current = 'owner'
   })
 

@@ -37,7 +37,7 @@ export function ConnectionsPanel() {
   const outcome = params.get('connection') ? params : null
 
   const load = useCallback(() => {
-    listMyConnections().then((d) => { setData(d); setError('') }).catch(() => setError('Could not read your connections.'))
+    listMyConnections().then((d) => { setData(d); setError('') }).catch(() => setError('Could not read your connectors.'))
   }, [])
   useEffect(load, [load, outcome?.get('status')])
 
@@ -80,7 +80,7 @@ export function ConnectionsPanel() {
   return (
     <div className="rounded-xl border border-border bg-card p-5 space-y-4" data-testid="connections-panel">
       <div>
-        <h2 className="text-sm font-semibold text-foreground">Connections</h2>
+        <h2 className="text-sm font-semibold text-foreground">Connectors</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Accounts you sign in to here are sealed to your vault key, so canopy cannot read them
           {data.connections.some((c) => c.server_use) ? ', except any with Used by canopy-web on.' : '.'} You choose which
