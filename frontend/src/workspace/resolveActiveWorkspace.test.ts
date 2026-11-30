@@ -25,6 +25,17 @@ describe('resolveActiveWorkspace', () => {
     expect(resolveActiveWorkspace(wss, null, 'left-it')).toBe('dimagi')
   })
 
+  it('with nothing remembered, falls back to the top of the tree, not a division listed first', () => {
+    const tree = [
+      { slug: 'commcare', parent: 'dimagi' },
+      { slug: 'connect', parent: 'dimagi' },
+      { slug: 'dimagi', parent: null },
+    ]
+    expect(resolveActiveWorkspace(tree, null)).toBe('dimagi')
+    // A division whose parent the caller is not in is the top of their tree.
+    expect(resolveActiveWorkspace([{ slug: 'connect', parent: 'dimagi' }], null)).toBe('connect')
+  })
+
   it('returns null with no memberships', () => {
     expect(resolveActiveWorkspace([], null)).toBeNull()
     expect(resolveActiveWorkspace([], 'anything')).toBeNull()

@@ -38,8 +38,11 @@ vi.mock('@/api/workspaces', async (orig) => ({
   ...(await orig<typeof import('@/api/workspaces')>()),
   listMyInvites: () => listMyInvites(),
 }))
+let memberships: { slug: string; display_name: string; parent: string | null }[] = [
+  { slug: 'connect', display_name: 'Connect', parent: null },
+]
 vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspace: () => ({ workspaces: [{ slug: 'connect', display_name: 'Connect', parent: null }], active: 'connect', loading: false }),
+  useWorkspace: () => ({ workspaces: memberships, active: 'connect', loading: false }),
 }))
 vi.mock('@/auth/AuthProvider', () => ({
   useAuth: () => ({ status: 'authenticated', user: { name: 'Jonathan', email: 'jj@dimagi.com' } }),
@@ -60,7 +63,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-const show = () => render(<MemoryRouter><HomePage /></MemoryRouter>)
+const show = (path = '/home') => render(<MemoryRouter initialEntries={[path]}><HomePage /></MemoryRouter>)
 
 /** A session row as `/api/me/sessions/` returns it — only the fields Home reads. */
 const session = (over: Partial<ChatSession>): ChatSession => ({
@@ -130,6 +133,24 @@ describe('HomePage', () => {
     show()
     expect(await screen.findByText(/3 waiting on you \(1 gone quiet, 1 hidden\)\./)).toBeTruthy()
     expect(screen.getByText('See the list →').getAttribute('href')).toBe('/w/connect/tasks?tab=waiting')
+  })
+
+  it("is scoped by the header switcher's ?workspace=, a workspace covering the ones below it", async () => {
+    memberships = [
+      { slug: 'dimagi', display_name: 'Dimagi', parent: null },
+      { slug: 'connect', display_name: 'Connect', parent: 'dimagi' },
+      { slug: 'marshellis', display_name: 'Marshellis', parent: null },
+    ]
+    loadAttention.mockResolvedValue({
+      ...empty,
+      now: [item({}), item({ key: 'task:x:T9', title: 'Home chore', workspace: 'marshellis' })],
+    })
+    show('/home?workspace=dimagi')
+    expect(await screen.findByText('Send EOI?')).toBeTruthy()
+    expect(screen.queryByText('Home chore')).toBeNull()
+    // No second scope control on the page.
+    expect(screen.queryByRole('group', { name: 'Workspace' })).toBeNull()
+    memberships = [{ slug: 'connect', display_name: 'Connect', parent: null }]
   })
 
   it('groups sessions by agent or project, newest group first', async () => {

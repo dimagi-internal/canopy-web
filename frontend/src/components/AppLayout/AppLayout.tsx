@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react'
-import { Outlet, Link, Navigate, matchPath, useLocation, useParams, useNavigate } from 'react-router-dom'
+import { Outlet, Link, Navigate, matchPath, useLocation, useNavigationType, useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { ChevronDown, CircleHelp } from 'lucide-react'
 import { PresenceBadge, pageKeyFor, usePresence } from 'canopy-ui/presence'
@@ -314,10 +314,19 @@ function HelpMenu() {
 // picker, even with only one in it: it is what says which workspace you are in
 // (a bare "+ Workspace" read as "you are in none"), and create is its last
 // option. With no workspace at all, create is the only control.
+/** Navigation state the switcher sets, so the move notice knows the person chose it. */
+export const SWITCHED = { workspaceSwitch: true } as const
+
 function WorkspaceSwitcher() {
-  const { workspaces, active } = useWorkspace()
+  const { workspaces, active, remember } = useWorkspace()
   const navigate = useNavigate()
   const { pathname } = useLocation()
+  const [params] = useSearchParams()
+  // Home spans every workspace, so here the switcher is Home's scope: "All
+  // workspaces" by default, and picking one filters Home (and moves the menus
+  // with it) instead of leaving for that workspace's Agents.
+  const onHome = pathname === '/home'
+  const homeScope = params.get('workspace') ?? ''
   // TWO independent decisions, which is the entire point of this component.
   // Whether to show the PICKER depends on being in a workspace at all.
   // Whether to offer CREATE does not depend on anything. Conflating them is what
@@ -333,11 +342,17 @@ function WorkspaceSwitcher() {
       <select
         aria-label="Workspace"
         className="min-h-11 max-w-40 rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground sm:min-h-0"
-        value={active ?? ''}
-        onChange={(e) =>
-          navigate(e.target.value === NEW_WORKSPACE ? '/new-workspace' : switchWorkspacePath(pathname, e.target.value))
-        }
+        value={onHome ? homeScope : (active ?? '')}
+        onChange={(e) => {
+          const v = e.target.value
+          if (v === NEW_WORKSPACE) navigate('/new-workspace')
+          else if (onHome) {
+            if (v) remember(v)
+            navigate(v ? `/home?workspace=${encodeURIComponent(v)}` : '/home', { state: SWITCHED })
+          } else navigate(switchWorkspacePath(pathname, v), { state: SWITCHED })
+        }}
       >
+        {onHome && <option value="">All workspaces</option>}
         {/* Plain names, tree ORDER only: a division follows its parent, but carries
             no glyph or indent — someone who is only in CommCare should just see
             "CommCare", not a branch marker pointing at an org they can't open. */}
@@ -351,6 +366,51 @@ function WorkspaceSwitcher() {
     )
   }
   return <NewWorkspaceLink />
+}
+
+// Opening something that lives in another workspace (a Connect session from
+// Dimagi's list) moves the switcher with it. Say so, once, with the way back,
+// rather than letting the header change under the person. A move the person
+// made with the switcher, or by going Back, needs no notice.
+function WorkspaceMoveNotice() {
+  const { workspaces, active } = useWorkspace()
+  const location = useLocation()
+  const navType = useNavigationType()
+  const navigate = useNavigate()
+  const prev = useRef<string | null>(null)
+  const [moved, setMoved] = useState<{ from: string; to: string } | null>(null)
+  const chosen = (location.state as { workspaceSwitch?: boolean } | null)?.workspaceSwitch === true || navType === 'POP'
+  useEffect(() => {
+    const before = prev.current
+    prev.current = active
+    if (!before || !active || before === active) return
+    setMoved(chosen ? null : { from: before, to: active })
+    // Only a change of workspace counts; `chosen` is read as of that change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active])
+  useEffect(() => {
+    if (!moved) return
+    const t = setTimeout(() => setMoved(null), 10_000)
+    return () => clearTimeout(t)
+  }, [moved])
+  if (!moved) return null
+  const name = (slug: string) => workspaces.find((w) => w.slug === slug)?.display_name ?? slug
+  return (
+    <div role="status" className="border-b border-border bg-primary/5 text-[13px]">
+      <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-1.5 sm:px-6">
+        <span className="min-w-0 flex-1 text-foreground-secondary">
+          Opened in <span className="font-medium text-foreground">{name(moved.to)}</span>: it lives in that workspace,
+          so the switcher moved from {name(moved.from)}.
+        </span>
+        <button type="button" onClick={() => navigate(-1)} className="shrink-0 font-medium text-primary hover:underline">
+          Back
+        </button>
+        <button type="button" onClick={() => setMoved(null)} aria-label="Dismiss" className="shrink-0 text-muted-foreground hover:text-foreground">
+          ×
+        </button>
+      </div>
+    </div>
+  )
 }
 
 // Workspaces nest (an org above its divisions), so the switcher lists them as a
@@ -673,6 +733,9 @@ function AppShell() {
           </>
         )}
       </header>
+      )}
+      {isAuthed && !appBarHidden && (
+        <WorkspaceMoveNotice />
       )}
       {fullBleed ? (
         // DDD (and the narrative editor at /review) is a full-bleed workspace:
