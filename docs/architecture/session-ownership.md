@@ -72,6 +72,9 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   (`ownership.reap`, `housekeeping.settle`, `housekeeping.nudge_stale_handoffs`), and `dry_run`
   (required on the API) decides and writes nothing. Each row says `{id, title, agent, action, why}`;
   the title only to someone who may read the session (`housekeeping.rows_out`).
+  A session NAMED in a reaper run that the sweep passes over still gets a `skipped` row saying
+  why (parent turn still running, not managed, already decided…; `housekeeping._why_not_orphan`) —
+  a by-hand run never answers with silence.
 * **Who may run them: `housekeeping.operator_slugs`** — `sessions.operate` (workspace admins), or
   whoever may start a runner's readiness drill (`harness.runners.can_administer_runner`) for the
   workspaces that box serves (`routing_orders.runner_tenant_slugs_of`); anyone else 403

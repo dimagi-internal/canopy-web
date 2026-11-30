@@ -166,8 +166,34 @@ def run_reaper(*, dry_run: bool, workspace_slugs, session_ids=None, ignore_ttl: 
                actor=None) -> list[ownership.Row]:
     """The manual trigger: `ownership.reap`, the tick's own function, narrowed."""
     require_on(REAPER, dry_run=dry_run)
-    return ownership.reap(dry_run=dry_run, session_ids=session_ids, ignore_ttl=ignore_ttl,
+    rows = ownership.reap(dry_run=dry_run, session_ids=session_ids, ignore_ttl=ignore_ttl,
                           workspace_slugs=workspace_slugs, actor=actor)
+    if session_ids is None:
+        return rows
+    # A session named by hand that the reaper passed over still gets a row saying why: a
+    # silent empty answer reads as "the reaper is broken" (it was the smoke's step g).
+    seen = {r.session.pk for r in rows}
+    named = Session.objects.filter(pk__in=list(session_ids)).exclude(pk__in=seen)
+    if workspace_slugs is not None:
+        named = named.filter(workspace_id__in=list(workspace_slugs))
+    for s in named.select_related("parent_turn", "agent", "owner_agent"):
+        rows.append(ownership.Row(s, SKIPPED, _why_not_orphan(s, ignore_ttl=ignore_ttl)))
+    return rows
+
+
+def _why_not_orphan(s: Session, *, ignore_ttl: bool) -> str:
+    """Why `ownership.reap` passed over `s`, in the order its filters apply."""
+    if s.ownership != ownership.MANAGED:
+        return f"not a managed child (ownership {s.ownership or 'none'}): the reaper only takes managed ones"
+    if s.status == Session.ARCHIVED:
+        return "already closed"
+    if s.reap_state:
+        return f"already decided by the reaper ({s.reap_state})"
+    if s.parent_turn_id and s.parent_turn.status not in Turn.TERMINAL:
+        return f"its parent turn is still {s.parent_turn.status}: it is the parent's to close, not an orphan yet"
+    if not ignore_ttl:
+        return "idle less than SESSION_ORPHAN_TTL (pass ignore_ttl to judge it now)"
+    return "not eligible (see ownership.orphaned_q)"
 
 
 def reaper_tick() -> list[ownership.Row]:

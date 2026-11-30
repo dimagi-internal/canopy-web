@@ -103,6 +103,21 @@ def test_ignore_ttl_takes_a_fresh_orphan(w, ada_operates):
     assert [r["id"] for r in now["rows"]] == [str(child.pk)]
 
 
+def test_a_named_session_the_reaper_passes_over_says_why(w, ada_operates):
+    # The smoke's step g: a dry run on a managed child whose parent turn is still running
+    # used to answer with no rows at all, which read as a broken reaper.
+    child = _managed_child(w)
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.RUNNING)
+    body = _post(ada_operates, "reaper/run",
+                 {"dry_run": True, "ignore_ttl": True, "session_ids": [str(child.pk)]}).json()
+    assert [(r["id"], r["action"]) for r in body["rows"]] == [(str(child.pk), "skipped")]
+    assert "parent turn is still" in body["rows"][0]["why"]
+    # Unnamed sessions are never listed as skipped: the plain sweep answer is unchanged.
+    assert _post(ada_operates, "reaper/run", {"dry_run": True, "ignore_ttl": True}).json()["rows"] == []
+    child.refresh_from_db()
+    assert (child.status, child.reap_state) == (Session.ACTIVE, "")
+
+
 def test_the_clock_logs_system_reaper(w):
     child = _orphan(w)
     sweeps.reap_orphan_sessions()
