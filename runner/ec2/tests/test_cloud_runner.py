@@ -2284,9 +2284,27 @@ def test_a_browser_minted_mailbox_is_read_under_canopy_web(cloud_runner, tmp_pat
 
 def test_every_turn_is_marked_one_shot(cloud_runner):
     """canopy's one_shot_turn_guard keys on this; a cloud turn can't be resumed."""
-    assert cloud_runner.ONE_SHOT_TURN_ENV == {"CANOPY_ONE_SHOT_TURN": "1"}
+    assert cloud_runner.ONE_SHOT_TURN_ENV["CANOPY_ONE_SHOT_TURN"] == "1"
     import inspect
-    assert "ONE_SHOT_TURN_ENV" in inspect.getsource(cloud_runner._run_turn)
+    src = inspect.getsource(cloud_runner._run_turn)
+    # Both the confined and the full branch carry it: no cloud turn is resumable.
+    assert src.count("**ONE_SHOT_TURN_ENV") == 2
+
+
+def test_claude_code_never_backgrounds_on_a_one_shot_turn(cloud_runner):
+    """Claude Code moves a foreground command past its Bash timeout to the background
+    on its own, and hints at run_in_background/Monitor; on a one-shot turn nothing
+    would wake the session. The env var it honours is on every turn."""
+    assert cloud_runner.ONE_SHOT_TURN_ENV["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
+
+
+def test_the_background_switch_reaches_a_confined_turn(cloud_runner, monkeypatch):
+    """A caller's turn is an allowlist env; the per-turn extras still pass through."""
+    monkeypatch.setattr(cloud_runner, "_child_safe_env", lambda: {"PATH": "/usr/bin"})
+    env = cloud_runner._confined_env("ace", {"tools": [], "bash": []},
+                                     dict(cloud_runner.ONE_SHOT_TURN_ENV))
+    assert env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
+    assert env["CANOPY_ONE_SHOT_TURN"] == "1"
 
 
 # ── memory headroom ───────

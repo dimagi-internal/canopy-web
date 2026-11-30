@@ -60,7 +60,10 @@ host metadata, reset), `transcript_read`, `transcript_ingest`, `placement`
   closes with the turn, so a task Claude Code moved to the background itself (a Bash call
   past its timeout, an async Agent) can never wake it: the session goes idle under "I'll pick
   it up when it finishes". The canopy plugin's `background_wait_guard.py` keeps such a turn
-  from stopping until the work is done, so it stays running (and shows so) meanwhile.
+  from stopping until the work is done, so it stays running (and shows so) meanwhile. A cloud
+  runner also starts every turn with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`
+  (`runner/ec2/cloud_runner.py::ONE_SHOT_TURN_ENV`), so Claude Code neither backgrounds a
+  long command on its own nor suggests it.
 - **Every channel reacts to the same three events:** enqueue
   (`harness.signals.turn_status_changed`; enqueue appends no `status` event and is the
   moment someone is watching), a `status` event row, and the throttled sweep on
