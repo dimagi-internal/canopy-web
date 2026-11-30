@@ -3,10 +3,10 @@ import { type ReactNode } from 'react'
 import { Segmented } from 'canopy-ui/ui'
 import { type RunnerOut } from '@/api/harness'
 import { SensitiveDataBadge, hasSensitiveData } from '@/components/agents/SensitiveDataBadge'
+import { ruleSourceLabel } from '@/lib/vocabulary'
 import {
   ACTORLESS_SOURCES,
   ROUTABLE_SOURCES,
-  SOURCE_LABEL,
   forEachKey,
   hasRule,
   nextRulesForActor,
@@ -51,7 +51,7 @@ export function RuleRowView({
   const each = (fn: (rows: RuleRow[], key: string) => RuleRow[]) => mutate((rows) => forEachKey(rows, m.keys, fn))
   const kinds = m.sources.join('+')
   const testId = m.actor ? `${kinds}-${m.actor}` : kinds
-  const source = m.sources.map((s) => SOURCE_LABEL[s] ?? s).join(', ')
+  const source = m.sources.map((s) => ruleSourceLabel(s)).join(', ')
   const unused = fleet.filter((f) => !m.runners.some((r) => r.runner_id === f.id))
   // A schedule has no sender: the sender field shows only when some kind here has one.
   const actorless = m.sources.every((s) => ACTORLESS_SOURCES.has(s))
@@ -66,10 +66,11 @@ export function RuleRowView({
         <Cell label="Work">
           <div className="flex flex-wrap items-center gap-1">
             {m.rules.map((r) => {
-              const label = SOURCE_LABEL[r.source] ?? r.source
+              const label = ruleSourceLabel(r.source)
               return (
                 <span
                   key={r.source}
+                  title={r.source}
                   className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] text-primary"
                 >
                   {label}
@@ -98,8 +99,8 @@ export function RuleRowView({
               >
                 <option value="">+</option>
                 {addable.map((s) => (
-                  <option key={s} value={s}>
-                    {SOURCE_LABEL[s] ?? s}
+                  <option key={s} value={s} title={s}>
+                    {ruleSourceLabel(s)}
                   </option>
                 ))}
               </select>

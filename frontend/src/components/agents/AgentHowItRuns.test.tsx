@@ -132,7 +132,7 @@ describe('AgentHowItRuns', () => {
     const rows = await within(own).findByTestId('routed-runners')
     await waitFor(() => expect(within(rows).getByText(/private/)).toBeTruthy())
     expect(rows.querySelector('[data-runner="cloud-1"]')?.textContent).toMatch(/shared · ready/)
-    expect(rows.querySelector('[data-runner="my-mac"]')?.textContent).toMatch(/email/)
+    expect(rows.querySelector('[data-runner="my-mac"]')?.textContent).toMatch(/Email/)
     expect((await within(own).findByTestId('vault-cloud-1')).textContent).toBe('grant pending')
     expect(within(own).getByTestId('grant-pending').textContent).toMatch(/1 runner cannot open its vault/)
     expect(within(own).getByTestId('schedule-count').textContent).toMatch(/2 schedules on/)

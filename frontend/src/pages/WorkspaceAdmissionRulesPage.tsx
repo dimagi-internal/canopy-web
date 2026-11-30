@@ -15,6 +15,7 @@ import {
 import { listAgents, type AgentOut } from '@/api/agents'
 import { ApiError } from '@/api/problem'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { ruleSourceLabel } from '@/lib/vocabulary'
 
 // Which turns this workspace refuses before any session starts (apps/admission).
 // Any member reads the rules; admins change them, and the
@@ -242,7 +243,7 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
                           : 'border-success/30 bg-success/10 text-success')}>
                       {r.action}
                     </span>
-                    {r.summary}
+                    <span title={r.origin ? `Channel: ${r.origin}` : undefined}>{r.summary}</span>
                     {r.seeded && <span className="ml-1 text-[11px] text-muted-foreground">(default)</span>}
                     {r.refusal && (
                       <span className="ml-1 text-[11px] text-muted-foreground" data-testid={`admission-refusal-${r.id}`}>
@@ -298,7 +299,9 @@ export function WorkspaceAdmissionRulesPage(): JSX.Element {
             <select aria-label="Channel" className={select} value={draft.origin}
               onChange={(e) => set({ origin: e.target.value as AdmissionRuleIn['origin'] })}>
               <option value="">Any channel</option>
-              {c.origins.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              {c.origins.map((o) => (
+                <option key={o.value} value={o.value} title={o.value}>{ruleSourceLabel(o.value)}</option>
+              ))}
             </select>
             <select aria-label="Asked by" className={select} value={draft.principal}
               onChange={(e) => set({ principal: e.target.value as AdmissionRuleIn['principal'] })}>

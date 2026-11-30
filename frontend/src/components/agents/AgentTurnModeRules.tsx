@@ -7,7 +7,8 @@ import {
   type TurnMode,
   type TurnModeRuleOut,
 } from '@/api/agents'
-import { ACTORLESS_SOURCES, ROUTABLE_SOURCES, SOURCE_LABEL } from '@/components/agents/RunnerSourceRules'
+import { ACTORLESS_SOURCES, ROUTABLE_SOURCES } from '@/components/agents/RunnerSourceRules'
+import { ruleSourceLabel } from '@/lib/vocabulary'
 import { TurnModeToggle } from '@/components/agents/TurnModeToggle'
 
 // ONE TABLE for "may this agent act without asking first?" — its turn mode, per
@@ -35,7 +36,7 @@ export function sortTurnModeRules(rules: readonly TurnModeRuleOut[]): TurnModeRu
 }
 
 function channel(source: string): string {
-  return source ? (SOURCE_LABEL[source] ?? source) : 'any channel'
+  return source ? (ruleSourceLabel(source)) : 'any channel'
 }
 
 export function AgentTurnModeRules({
@@ -105,7 +106,7 @@ export function AgentTurnModeRules({
           >
             <span className="min-w-0 flex-1 text-foreground">
               {r.actor ? <span className="font-mono">{r.actor}</span> : 'Anyone'}
-              <span className="text-muted-foreground"> on {channel(r.source)}</span>
+              <span className="text-muted-foreground" title={r.source || undefined}> on {channel(r.source)}</span>
             </span>
             <select
               value={r.turn_mode}
@@ -219,8 +220,8 @@ function AddTurnModeRule({
         >
           <option value="">any channel</option>
           {ROUTABLE_SOURCES.map((s) => (
-            <option key={s} value={s}>
-              {SOURCE_LABEL[s] ?? s}
+            <option key={s} value={s} title={s}>
+              {ruleSourceLabel(s)}
             </option>
           ))}
         </select>

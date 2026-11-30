@@ -33,15 +33,6 @@ export const ROUTABLE_SOURCES: readonly RoutableSource[] = [
   'api',
 ]
 
-export const SOURCE_LABEL: Record<string, string> = {
-  ace_web: 'ace-web',
-  email: 'email',
-  canopy_scheduler: 'scheduler',
-  canopy_web_chat: 'canopy chat',
-  slack: 'slack',
-  site_message: 'host site message',
-  api: 'other (API)',
-}
 
 // Sources whose turns have no human sender: a schedule fires on a clock, so a
 // rule for one can only ever be an anyone-rule (apps/harness/actors.py).

@@ -250,6 +250,15 @@ def test_origin_choices_track_the_turn_vocabulary():
     assert dict(AdmissionRule.ORIGIN_CHOICES).keys() == dict(Turn.ORIGIN_CHOICES).keys()
 
 
+def test_a_rule_summary_says_its_channel_in_the_trigger_words():
+    from apps.admission import rules
+    # Every channel has a word, so no summary falls back to the raw enum.
+    assert rules._ORIGIN.keys() == dict(AdmissionRule.ORIGIN_CHOICES).keys()
+    assert rules.summary(AdmissionRule(origin="canopy_web_chat")) == "Web"
+    assert rules.summary(AdmissionRule(origin="ace_web")) == "API (ace-web)"
+    assert rules.summary(AdmissionRule(origin="site_message")) == "Site"
+
+
 # --- sender-notice safety ------------------------------------------------------------
 
 def _reject_on_cloud(fleet, capture, **kw):

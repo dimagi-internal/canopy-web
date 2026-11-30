@@ -5,10 +5,10 @@ import { type RunnerOut } from '@/api/harness'
 import {
   ACTORLESS_SOURCES,
   ROUTABLE_SOURCES,
-  SOURCE_LABEL,
   hasRule,
   type GroupedRule,
   } from '@/components/agents/RunnerSourceRules'
+import { ruleSourceLabel } from '@/lib/vocabulary'
 
 import { GRID, Cell } from './AgentRoutingRules'
 
@@ -26,7 +26,7 @@ export function AddRuleRow({
   const actorless = ACTORLESS_SOURCES.has(source)
   const who = actorless ? '' : actor.trim()
   const duplicate = hasRule(rules, source, who)
-  const label = SOURCE_LABEL[source] ?? source
+  const label = ruleSourceLabel(source)
 
   const submit = () => {
     if (duplicate || !runnerId) return
@@ -50,8 +50,8 @@ export function AddRuleRow({
             className="w-full rounded border border-input bg-input px-1 py-0.5 font-mono text-[11px] text-foreground"
           >
             {ROUTABLE_SOURCES.map((s) => (
-              <option key={s} value={s}>
-                {SOURCE_LABEL[s] ?? s}
+              <option key={s} value={s} title={s}>
+                {ruleSourceLabel(s)}
               </option>
             ))}
           </select>

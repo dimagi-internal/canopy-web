@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { approvalModeHelp, approvalModeLabel, runsInLabel, triggerLabel } from './vocabulary'
+import { approvalModeHelp, approvalModeLabel, ruleSourceLabel, runsInLabel, triggerLabel } from './vocabulary'
 
 describe('triggerLabel', () => {
   it.each([
@@ -20,6 +20,19 @@ describe('triggerLabel', () => {
     expect(triggerLabel('new_source')).toBe('new_source')
     expect(triggerLabel('')).toBe('—')
     expect(triggerLabel(null)).toBe('—')
+  })
+})
+
+describe('ruleSourceLabel', () => {
+  it('says a rule source as its trigger word', () => {
+    expect(ruleSourceLabel('canopy_web_chat')).toBe('Web')
+    expect(ruleSourceLabel('canopy_scheduler')).toBe('Schedule')
+    expect(ruleSourceLabel('api')).toBe('API')
+  })
+
+  it('tells ace-web apart from other API callers, which a rule can', () => {
+    expect(ruleSourceLabel('ace_web')).toBe('API (ace-web)')
+    expect(triggerLabel('ace_web')).toBe('API')
   })
 })
 
