@@ -23,6 +23,7 @@ import { roleOptions } from '@/components/people/roles'
 import { WorkspaceAgentDefaults } from '@/components/agents/WorkspaceAgentDefaults'
 import { MemberLearningModeSection } from '@/components/people/MemberLearningMode'
 import { scopedPath } from '@/lib/scopedLinks'
+import { Td, Th, Tr } from '@/components/DataTable'
 import { grantableRoles, mayManageMember, roleAllows, ROLE_RANK, type Capability, type WorkspaceRole } from '@/lib/workspaceRoles'
 import { emailOutcomeText, inviteExpiryLabel, isInviteOutstanding, isInvitePending, type EmailStatus } from './workspaceInvites'
 import { ApiError } from '@/api/problem'
@@ -431,25 +432,25 @@ export function WorkspaceMembersPage(): JSX.Element | null {
         <h2 className="mb-2 text-sm font-semibold text-foreground">What each role can do</h2>
         <table className="w-full text-[12px] text-foreground-secondary">
           <thead>
-            <tr className="text-left text-[11px] uppercase tracking-wide text-muted-foreground">
-              <th className="py-1 pr-3 font-medium"><span className="sr-only">Permission</span></th>
+            <Tr head="label">
+              <Th srOnly>Permission</Th>
               {ROLE_COLUMNS.map((r) => (
-                <th key={r} className="px-2 py-1 text-center font-medium">{r.charAt(0).toUpperCase() + r.slice(1)}</th>
+                <Th key={r} align="center">{r.charAt(0).toUpperCase() + r.slice(1)}</Th>
               ))}
-            </tr>
+            </Tr>
           </thead>
           <tbody>
             {PERMISSION_ROWS.map((row) => (
-              <tr key={row.capability} className="border-t border-border">
-                <td className="py-1 pr-3">{row.label}</td>
+              <Tr key={row.capability} rule="top">
+                <Td>{row.label}</Td>
                 {ROLE_COLUMNS.map((r) => (
-                  <td key={r} className="px-2 py-1 text-center">
+                  <Td key={r} align="center">
                     {roleAllows(r, row.capability)
                       ? <span aria-label="yes" className="text-foreground">✓</span>
                       : <span aria-label="no" className="text-muted-foreground">·</span>}
-                  </td>
+                  </Td>
                 ))}
-              </tr>
+              </Tr>
             ))}
           </tbody>
         </table>
