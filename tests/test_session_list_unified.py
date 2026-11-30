@@ -176,3 +176,32 @@ def test_list_row_names_its_runner_login_and_emdash_project():
     unbound = rows[str(project_chat.id)]
     assert unbound["runner_id"] is None and unbound["runner_host"] == ""
     assert unbound["emdash_project"] == "ace-web"   # falls back to the session's own
+
+
+def test_list_row_says_whose_computer_it_runs_on():
+    """A member's "Runs in" reads `runner_owner_name`: the laptop owner's name, and
+    nothing for a cloud runner, which a member reads as "Canopy cloud"."""
+    user, ws, c = _ctx()
+    user.first_name, user.last_name = "Jo", "Jackson"
+    user.save()
+    laptop = Runner.objects.create(name="jj-air", workspace=ws, location=Runner.LOCAL,
+                                   status=Runner.ONLINE, last_heartbeat_at=timezone.now(), owner=user)
+    cloud = Runner.objects.create(name="cloud-ec2-live", workspace=ws, location=Runner.CLOUD,
+                                  status=Runner.ONLINE, last_heartbeat_at=timezone.now(), owner=user)
+    rows = {}
+    for runner in (laptop, cloud):
+        s = Session.objects.create(workspace=ws, origin=Session.ORIGIN_RUNNER, title=runner.name)
+        RunnerBinding.objects.create(session=s, runner=runner, session_key=runner.name,
+                                     last_interacted_at=timezone.now(), live_seen_at=timezone.now())
+        rows[runner.name] = str(s.id)
+    body = {r["id"]: r for r in c.get("/api/canopy-sessions/").json()}
+    assert body[rows["jj-air"]]["runner_owner_name"] == "Jo Jackson"
+    assert body[rows["cloud-ec2-live"]]["runner_owner_name"] == ""
+    assert body[rows["cloud-ec2-live"]]["runner_location"] == "cloud"
+
+
+def test_runner_owner_name_falls_back_to_the_email_name():
+    user, ws, _ = _ctx()
+    laptop = Runner.objects.create(name="jj-air", workspace=ws, location=Runner.LOCAL, owner=user)
+    assert laptop.owner_name() == "jj"
+    assert Runner(name="x", workspace=ws, location=Runner.LOCAL).owner_name() == ""

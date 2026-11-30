@@ -481,6 +481,9 @@ class SessionOut(Schema):
     #: The macOS user@host the live session belongs to ("" when unbound or unreported).
     runner_host: str = ""
     runner_location: str | None = None
+    #: Whose computer the bound runner is ("" for a cloud runner or none): what a
+    #: member's "Runs in" line names (`Runner.owner_name`).
+    runner_owner_name: str = ""
     #: The runner chosen when the chat was started, until its first turn binds it
     #: there (then `runner_name` says it). None once bound, or when none was chosen.
     requested_runner_name: str | None = None

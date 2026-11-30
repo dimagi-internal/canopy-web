@@ -75,6 +75,9 @@ def test_info_says_where_the_session_came_from(world):
     assert turn["id"] == str(world["turn"].pk)
     assert turn["enqueued_by_email"] == "sid@dimagi.com"
     assert turn["claimed_by_name"] == "haldimagi-mbp"
+    # A member's "Runs in": a laptop runner, owned by jj.
+    assert turn["claimed_by_location"] == "local"
+    assert turn["claimed_by_owner_name"] == "jj"
     assert turn["provenance"]["client"] == "canopy-cli/0.2.735"
 
 

@@ -34,6 +34,7 @@ import { MessageContextMenu } from '@/components/chat/MessageContextMenu'
 import { useSessionMemory } from '@/components/chat/SessionMemoryToggles'
 import { TitleInput } from '@/components/chat/TitleInput'
 import { SessionStatusChip } from '@/components/chat/SessionStatusChip'
+import { runsInLabel } from '@/lib/vocabulary'
 import { sessionTargetLabel } from '@/components/chat/sessionTargetLabel'
 import { menuBlocksComposer, restToKitMessage, sendBlockReason, shouldShowLoadFull } from './chatPageLogic'
 import { PRIVATE_NO_KEY, useAttachments, type PrivateFiles } from './chat/useAttachments'
@@ -435,6 +436,7 @@ function ChatPageInner({
           view={turn}
           boundRunner={meta?.runner_name}
           requestedRunner={meta?.requested_runner_name}
+          runsIn={runsInLabel(meta?.runner_location, meta?.runner_owner_name)}
         />
         {metaError && <span className="text-xs text-muted-foreground">· {metaError}</span>}
         <div className="ml-auto flex shrink-0 items-center gap-2">

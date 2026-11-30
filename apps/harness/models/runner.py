@@ -438,6 +438,16 @@ class Runner(models.Model):
         role = self.machine_id.rsplit("/", 1)[-1] if self.machine_id else ""
         return role.split("-RunnerRole", 1)[0]
 
+    def owner_name(self) -> str:
+        """Whose computer this is, as a member reads it ("Ada Lovelace's computer"):
+        the owner's full name, else their email's local part. "" for a cloud runner,
+        which is "Canopy cloud" to a member whoever owns it, and for an ownerless one.
+        Reads `owner`, so a list should `select_related` it."""
+        if self.location == self.CLOUD or not self.owner_id:
+            return ""
+        owner = self.owner
+        return (owner.get_full_name() or "").strip() or (owner.email or "").split("@", 1)[0]
+
     def serves(self) -> dict:
         """What this runner says it serves (`capabilities.serves`):
         `{"kind": "tree", "root": <slug>}` or `{"kind": "agent", "slug": <slug>}`;

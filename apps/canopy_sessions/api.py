@@ -84,7 +84,8 @@ def _session_or_404(request: HttpRequest, session_id: uuid.UUID, *, write: bool 
     # an owner/editor role; a viewer gets 403, since they can already see it.
     session = (
         readable_sessions(request, brain=brain and not write)
-        .select_related("agent", "created_by", "runner_binding", "runner_binding__runner")
+        .select_related("agent", "created_by", "runner_binding", "runner_binding__runner",
+                        "runner_binding__runner__owner")
         .annotate(_last_msg_at=transcript_read.last_message_at())
         .filter(pk=session_id)
         .first()
@@ -174,7 +175,7 @@ def _filtered_sessions(
         # (`session_row._brain_scrubbed`).
         _site_scoped(request, access.readable_sessions(request.user, workspace_slugs=slugs, brain=True))
         .select_related("agent", "created_by", "runner_binding", "runner_binding__runner",
-                        "owner_agent", "handoff_to")
+                        "owner_agent", "handoff_to", "runner_binding__runner__owner")
     )
     # Embedder filters: an embedder (e.g. ace-web) narrows the shared
     # session list to the sessions it cares about, keyed on the opaque

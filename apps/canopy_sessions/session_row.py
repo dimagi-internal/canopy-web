@@ -191,6 +191,7 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
         # two runners told apart by this, so it names WHICH login on a shared box.
         "runner_host": binding.host if binding else "",
         "runner_location": runner.location if runner else None,
+        "runner_owner_name": runner.owner_name() if runner else "",
         "requested_runner_name": None if runner else _requested_runner_name(session),
         # The emdash project its worktree lives under: the binding's reported one,
         # else the session's own (repo for a project chat, agent slug for an agent

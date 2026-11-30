@@ -459,6 +459,21 @@ describe('ChatSessionsPanel — status column', () => {
     renderPanel([agent()])
     expect(await screen.findByText('→ Laptop')).toBeTruthy()
   })
+
+  it('says where a session runs, with the runner name in the tooltip', async () => {
+    listRunners.mockResolvedValue([])
+    listSessions.mockResolvedValue([
+      chatSession('lap', { title: 'On a laptop', runner_location: 'local', runner_owner_name: 'Jo Jackson' }),
+      chatSession('sky', { title: 'In the cloud', runner_name: 'cloud-ec2-live', runner_location: 'cloud' }),
+    ])
+
+    renderPanel([agent()])
+    await screen.findByText('On a laptop')
+    const lap = screen.getByTestId('session-runs-in-lap')
+    expect(lap.textContent).toBe("Jo Jackson's computer")
+    expect(lap.getAttribute('title')).toBe('Runner: Laptop')
+    expect(screen.getByTestId('session-runs-in-sky').textContent).toBe('Canopy cloud')
+  })
 })
 
 describe('ChatSessionsPanel — close a session', () => {

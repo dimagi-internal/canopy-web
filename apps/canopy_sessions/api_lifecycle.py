@@ -229,7 +229,8 @@ def reset_sessions(request: HttpRequest, payload: ResetIn):
     readable = _site_scoped(
         request, access.readable_sessions(request.user, workspace_slugs=_visible_slugs(request, bulk_write=True)))
     rows = [
-        s for s in readable.select_related("created_by", "runner_binding", "runner_binding__runner")
+        s for s in readable.select_related("created_by", "runner_binding", "runner_binding__runner",
+                                                "runner_binding__runner__owner")
         .order_by("created_at")
         if access.can_write(request.user, s)
     ]
