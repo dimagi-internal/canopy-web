@@ -51263,6 +51263,16 @@ export interface components {
              * @default false
              */
             readonly running: boolean;
+            /**
+             * Queued Turns
+             * @default 0
+             */
+            readonly queued_turns: number;
+            /**
+             * Subagents Running
+             * @default 0
+             */
+            readonly subagents_running: number;
             /** Runner Name */
             readonly runner_name?: string | null;
             /** Runner Id */
@@ -52539,6 +52549,16 @@ export interface components {
              * @default false
              */
             readonly running: boolean;
+            /**
+             * Queued Turns
+             * @default 0
+             */
+            readonly queued_turns: number;
+            /**
+             * Subagents Running
+             * @default 0
+             */
+            readonly subagents_running: number;
             /** Runner Name */
             readonly runner_name?: string | null;
             /** Runner Id */

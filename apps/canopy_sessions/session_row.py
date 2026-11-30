@@ -185,6 +185,10 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
         # --- liveness: one shape, computed from the binding ---
         "origin": session.origin,
         "running": running,
+        # What kind of running (session_state's docstring): messages waiting behind
+        # it, and the subagents it has working.
+        "queued_turns": session_state.queued_turns(session),
+        "subagents_running": session_state.subagents_running(binding, running=running),
         "runner_name": runner.name if runner else None,
         "runner_id": runner.id if runner else None,
         # The macOS user@host the live session belongs to — two laptop logins are

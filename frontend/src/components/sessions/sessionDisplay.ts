@@ -17,6 +17,10 @@ export type SessionDisplayInput = SessionRunnerLiveness & {
   turn_runner_name?: string | null
   /** The runner it was asked to start on, before its first message binds it. */
   requested_runner_name?: string | null
+  /** Its subagents running now (the server counts them only while it runs). */
+  subagents_running?: number | null
+  /** Turns waiting behind it: messages sent while it works, or waiting for a runner. */
+  queued_turns?: number | null
 }
 
 export type SessionDisplay = {
@@ -28,7 +32,15 @@ export type SessionDisplay = {
   runner: string | null
   /** `runner` names the runner it will start on, not one it is on. */
   runnerRequested: boolean
+  /** Running subagents to show beside the running icon; 0 unless the tone is running. */
+  subagents: number
+  /** Messages queued behind it. */
+  queued: number
+  /** The status with its kind of running, in words: "running · 2 subagents · 1 message queued". */
+  detail: string
 }
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 /**
  * Status, in one precedence:
@@ -53,9 +65,21 @@ export function sessionDisplay(s: SessionDisplayInput): SessionDisplay {
         : { tone: 'idle', label: 'idle' }
   const bound = s.runner_name || s.turn_runner_name || null
   const requested = !bound && s.requested_runner_name ? s.requested_runner_name : null
+  const subagents = status.tone === 'running' ? Math.max(0, s.subagents_running ?? 0) : 0
+  const queued = Math.max(0, s.queued_turns ?? 0)
+  const detail = [
+    status.label,
+    subagents ? plural(subagents, 'subagent', 'subagents') : '',
+    queued ? `${plural(queued, 'message', 'messages')} queued` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
   return {
     ...status,
     runner: bound ?? (requested ? `→ ${requested}` : null),
     runnerRequested: requested !== null,
+    subagents,
+    queued,
+    detail,
   }
 }
