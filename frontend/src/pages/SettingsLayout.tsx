@@ -50,7 +50,7 @@ function SettingsLeftNav(): JSX.Element {
     strip.scrollLeft += a.left - s.left - (s.width - a.width) / 2
   }, [pathname, items.length])
 
-  // Who you are is Profile's to say, once (canopy-web#2991 §6): the rail only
+  // Who you are is Profile's to say, once: the rail only
   // names the page.
   const header = (
     <div className="px-4 py-4">

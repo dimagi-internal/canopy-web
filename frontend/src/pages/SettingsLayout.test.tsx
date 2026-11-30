@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // Profile says who you are, once: above your workspaces, not in the rail header too
-// (canopy-web#2991 §6).
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
