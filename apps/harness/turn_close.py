@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from django.db import transaction
 from django.utils import timezone
 
 from .ledger import append_events
@@ -123,6 +124,14 @@ def close_turn(
         # The box that held this turn's ACP ask open has let go of it (or is
         # gone, and nothing else would ever retract the dialog it left).
         end_turns_ask(turn)
+
+    # A session nobody attended settles once its turn is done: archived when clearly
+    # finished, handed to its person when it asks something, else left alone
+    # (apps/canopy_sessions/housekeeping.py). After commit, and it never raises.
+    if status == Turn.DONE and (turn.chat_session_id or turn.canopy_session_id):
+        from apps.canopy_sessions import housekeeping  # noqa: PLC0415 — canopy_sessions imports harness
+
+        transaction.on_commit(lambda pk=turn.pk: housekeeping.settle_after_turn(pk))
 
     # A finished scheduled occurrence discharges any open nag for its schedule —
     # you no longer owe attention to a slot that has since completed.

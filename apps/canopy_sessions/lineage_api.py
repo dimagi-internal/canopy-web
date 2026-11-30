@@ -27,10 +27,25 @@ from apps.workspaces import links
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
-from . import access, lineage, ownership, send_paths
+from apps.events import audit
+
+from . import access, housekeeping, lineage, ownership, send_paths
 from . import api as session_api
 from .models import Session
-from .schemas import LineageStatsOut, OwnershipIn, ReportBackIn, ReportBackOut, SessionOut
+from .schemas import (
+    DryRunIn,
+    LineageStatsOut,
+    OwnershipIn,
+    ReportBackIn,
+    ReportBackOut,
+    SessionOut,
+    SettleRunIn,
+    SweepRowOut,
+    SweepRunIn,
+    SweepRunOut,
+    SweepStateIn,
+    SweepStateOut,
+)
 from .session_row import session_out
 
 router = Router(auth=session_auth, tags=["chat"])
@@ -115,6 +130,130 @@ def lineage_stats(request: HttpRequest, since: dt.datetime | None = None):
     since = session_api._aware(since) or (timezone.now() - dt.timedelta(days=7))
     slugs = perms.slugs_with(request.user, perms.LOGS_READ, within=wsvc.request_workspace_slugs(request))
     return {"since": since, "agents": ownership.stats(slugs, since=since)}
+
+
+# ---- housekeeping by hand (apps/canopy_sessions/housekeeping.py) ----------------
+# Each runs the very function its clock runs. The gate: `sessions.operate` (workspace
+# admins), or whoever may start a runner's readiness drill (`runner-admin`) for the
+# workspaces that box serves (`housekeeping.operator_slugs`); anyone else 403 `not_operator`.
+
+def _run_out(rows, *, dry_run: bool, viewer, keys=()) -> dict:
+    return {"dry_run": dry_run, "counts": ownership.counts(rows, keys=keys),
+            "rows": [SweepRowOut(**r) for r in housekeeping.rows_out(rows, viewer)]}
+
+
+@router.post("/reaper/run", response={200: SweepRunOut, **declared_refusals(403, 409, 422)},
+             summary="Run the orphan reaper now, or see what it would do")
+@gate("sessions.operate", "runner-admin", kind="action")  # housekeeping.operator_slugs
+def run_session_reaper(request: HttpRequest, payload: SweepRunIn):
+    """The orphan reaper's own sweep, by hand: a managed child whose parent turn is over
+    and that has idled out `SESSION_ORPHAN_TTL` is archived (`reaped`) when clearly inert,
+    else marked `needs_judgment`. `dry_run: true` says, per session, what it would do and
+    changes nothing. `session_ids` narrows it; `ignore_ttl` takes an orphan however briefly
+    idle. Over the workspaces where you may run the housekeeping. A run that would act
+    while the reaper is paused is 409 `reaper_paused`."""
+    slugs = housekeeping.require_operator(request)
+    rows = housekeeping.run_reaper(dry_run=payload.dry_run, workspace_slugs=slugs,
+                                   session_ids=payload.session_ids, ignore_ttl=payload.ignore_ttl,
+                                   actor=request.user)
+    return _run_out(rows, dry_run=payload.dry_run, viewer=request.user,
+                    keys=(ownership.REAPED, ownership.NEEDS_JUDGMENT))
+
+
+def _get_state(request: HttpRequest, sweep: str) -> dict:
+    housekeeping.require_operator(request)
+    return housekeeping.state(sweep)
+
+
+def _set_state(request: HttpRequest, sweep: str, payload: SweepStateIn) -> dict:
+    housekeeping.require_operator(request)
+    before = housekeeping.state(sweep)
+    after = housekeeping.set_state(sweep, enabled=payload.enabled, reason=payload.reason, user=request.user)
+    audit.note_change(scope=f"session-sweep:{sweep}", before={"enabled": before["enabled"]},
+                      after={"enabled": after["enabled"], "reason": after["reason"]})
+    return after
+
+
+@router.get("/reaper/state", response={200: SweepStateOut, **declared_refusals(403, 422)},
+            summary="Is the orphan reaper on")
+@gate("sessions.operate", "runner-admin")
+def get_session_reaper_state(request: HttpRequest):
+    """The orphan reaper's kill switch: who turned it off or on, when and why."""
+    return _get_state(request, housekeeping.REAPER)
+
+
+@router.post("/reaper/state", response={200: SweepStateOut, **declared_refusals(403, 422)},
+             summary="Pause or resume the orphan reaper")
+@gate("sessions.operate", "runner-admin", setting=True)
+def set_session_reaper_state(request: HttpRequest, payload: SweepStateIn):
+    """Turn the orphan reaper off (`enabled: false`, with a `reason`) or back on. Off, its
+    clock does nothing and a run that would act is refused; a dry run still answers. One
+    switch for every workspace: it only ever stops housekeeping."""
+    return _set_state(request, housekeeping.REAPER, payload)
+
+
+@router.get("/settle/state", response={200: SweepStateOut, **declared_refusals(403, 422)},
+            summary="Is the turn-end settle on")
+@gate("sessions.operate", "runner-admin")
+def get_session_settle_state(request: HttpRequest):
+    """The turn-end settle's kill switch, and whether this deployment runs it at all
+    (`configured`, `SESSION_SETTLE_ENABLED`)."""
+    return _get_state(request, housekeeping.SETTLE)
+
+
+@router.post("/settle/state", response={200: SweepStateOut, **declared_refusals(403, 422)},
+             summary="Pause or resume the turn-end settle")
+@gate("sessions.operate", "runner-admin", setting=True)
+def set_session_settle_state(request: HttpRequest, payload: SweepStateIn):
+    """Turn the turn-end settle off (`enabled: false`, with a `reason`) or back on. Off,
+    neither a turn's end nor its clock settles anything and a run that would act is refused;
+    a dry run still answers."""
+    return _set_state(request, housekeeping.SETTLE, payload)
+
+
+@router.post("/settle/run", response={200: SweepRunOut, **declared_refusals(403, 409, 422)},
+             summary="Settle finished unattended sessions now, or see what it would do")
+@gate("sessions.operate", "runner-admin", kind="action")  # housekeeping.operator_slugs
+def run_session_settle(request: HttpRequest, payload: SettleRunIn):
+    """The turn-end settle over every top-level session that ran unattended (an agent's
+    own scheduled, triggered or inbound work in auto mode, not a person's conversation)
+    and was active since `since` (default 24h ago), optionally one `agent`'s: clearly done
+    → archived (`settled`); its last reply asks a person something → handed to the person
+    who set up its trigger, else its agent's owner (`handed_off`); anything else
+    `left_open`. Never a session bound to a Slack thread. `dry_run: true` changes nothing.
+    409 `settle_paused` while it is off."""
+    slugs = housekeeping.require_operator(request)
+    rows = housekeeping.settle(dry_run=payload.dry_run, since=session_api._aware(payload.since),
+                               agent=payload.agent, workspace_slugs=slugs, actor=request.user)
+    return _run_out(rows, dry_run=payload.dry_run, viewer=request.user)
+
+
+@router.post("/handoff-nudges/run", response={200: SweepRunOut, **declared_refusals(403, 422)},
+             summary="Nudge stale handoffs now, or see which would be")
+@gate("sessions.operate", "runner-admin", kind="action")  # housekeeping.operator_slugs
+def run_handoff_nudges(request: HttpRequest, payload: DryRunIn):
+    """Every handoff open longer than `SESSION_HANDOFF_STALE` with no turn on it since it
+    was handed gets ONE push to its person and rises on their attention list; never a
+    second for the same handoff. `dry_run: true` lists them and sends nothing."""
+    slugs = housekeeping.require_operator(request)
+    rows = housekeeping.nudge_stale_handoffs(dry_run=payload.dry_run, workspace_slugs=slugs,
+                                             actor=request.user)
+    return _run_out(rows, dry_run=payload.dry_run, viewer=request.user)
+
+
+@router.post("/{session_id}/settle", response={200: SweepRunOut, **declared_refusals(403, 404, 409, 422)},
+             summary="Settle one finished unattended session now, or see what it would do")
+@gate("sessions.operate", "runner-admin", kind="action")  # housekeeping.operator_slugs
+def settle_session(request: HttpRequest, session_id: uuid.UUID, payload: DryRunIn):
+    """The turn-end settle for one session (as `POST /settle/run`). One that is not a
+    candidate comes back `skipped`, saying why. 404 for a session outside the workspaces
+    where you may run the housekeeping."""
+    slugs = housekeeping.require_operator(request)
+    if not Session.objects.filter(pk=session_id, workspace_id__in=slugs).exists():
+        raise HttpError(404, "no session here that you may run the housekeeping on")
+    rows = housekeeping.settle(dry_run=payload.dry_run, session_ids=[session_id], workspace_slugs=slugs,
+                               actor=request.user)
+    return _run_out(rows, dry_run=payload.dry_run, viewer=request.user)
 
 
 def _session_by(request: HttpRequest, *, turn_id: str, session_id: str):

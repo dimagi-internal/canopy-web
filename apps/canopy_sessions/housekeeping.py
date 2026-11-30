@@ -1,0 +1,370 @@
+"""Session housekeeping: the sweeps that close or hand on what nobody is driving, each
+runnable by hand with a dry run, each with a kill switch.
+
+* **The orphan reaper** — `ownership.reap` (a managed child whose parent turn is over).
+* **The turn-end settle** — `settle`: a TOP-LEVEL session whose last turn ran unattended
+  (`staleness.unattended_q`) is archived when clearly done (`reap_state=settled`), handed
+  to the person accountable for the work when its last reply asks something (a
+  `handoff`, reason = the asking line), and left alone otherwise. Run when a turn ends
+  (`settle_after_turn`, from `harness.turn_close.close_turn`) and on the clock as the
+  backstop for a transcript that had not arrived yet (`settle_tick`). Never a session bound
+  to a Slack thread: a plain reply into a closed thread is not delivered
+  (`slack.services._closed_notice`), so closing one would break the conversation.
+* **Stale-handoff nudges** — `nudge_stale_handoffs`: a handoff open longer than
+  `SESSION_HANDOFF_STALE` and untouched (`ownership.stale_handoffs`) gets ONE push to its
+  person, and its attention row rises again (`attention.items` reads the nudge's time).
+
+The clock and the manual trigger call the SAME function (`reap`, `settle`,
+`nudge_stale_handoffs`); a dry run decides and writes nothing. A kill switch
+(`SessionSweepSwitch`, `REAPER` / `SETTLE`) stops the clock and refuses a manual run that
+would act (409 `reaper_paused` / `settle_paused`). Who may run them by hand and switch them:
+`operator_slugs` — `perms.SESSIONS_OPERATE` (workspace admins), or whoever administers a
+runner (`harness.runners.can_administer_runner`, the readiness-drill gate) for the workspaces
+that box serves. Every action is an ownership event naming the caller, or `system:<sweep>`.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Exists, OuterRef, Q, Subquery
+from django.utils import timezone
+
+from apps.api.errors import TYPE_CONFLICT, TYPE_FORBIDDEN, ProblemError
+from apps.harness import sensitivity
+from apps.harness.models import Runner, Turn
+from apps.workspaces import permissions as perms
+from apps.workspaces import services as wsvc
+from apps.workspaces.links import scoped_path
+
+from . import access, control, ownership, staleness, transcript_read
+from .models import Session, SessionOwnershipEvent, SessionSweepSwitch
+
+logger = logging.getLogger(__name__)
+
+REAPER, SETTLE = "reaper", "settle"
+SWEEPS = (REAPER, SETTLE)
+_PAUSED = {REAPER: ownership.REAPER_PAUSED, SETTLE: ownership.SETTLE_PAUSED}
+
+#: What a settle or nudge row says it did (beside the reaper's `reaped` / `needs_judgment`).
+HANDED_OFF, LEFT_OPEN, SKIPPED, NUDGED = "handed_off", "left_open", "skipped", "nudged"
+BATCH = 200
+SETTLE_WINDOW = timedelta(hours=24)
+
+
+class SweepPaused(ProblemError):
+    """A run that would act while its sweep's kill switch is off."""
+
+    def __init__(self, sweep: str) -> None:
+        code = _PAUSED[sweep]
+        super().__init__(409, "Session sweep paused", type_=TYPE_CONFLICT, members={"error": code},
+                         detail=f"the {sweep} is paused ({code}): a dry run still answers; "
+                         f"resume it with POST /api/canopy-sessions/{sweep}/state")
+        self.code = code
+
+
+class NotOperator(ProblemError):
+    def __init__(self) -> None:
+        super().__init__(403, "Not a session operator", type_=TYPE_FORBIDDEN,
+                         members={"error": ownership.NOT_OPERATOR},
+                         detail="running the session housekeeping needs a workspace admin "
+                         "(sessions.operate) or someone who may start a runner's readiness drill "
+                         "(its owner or a runner admin), for the workspaces that box serves")
+
+
+# -- the switches ----------------------------------------------------------------
+
+def is_on(sweep: str) -> bool:
+    """Whether `sweep` may act. On unless someone turned it off (no row is on)."""
+    return not SessionSweepSwitch.objects.filter(name=sweep, enabled=False).exists()
+
+
+def state(sweep: str) -> dict:
+    row = SessionSweepSwitch.objects.select_related("changed_by").filter(name=sweep).first()
+    return {"sweep": sweep, "enabled": row.enabled if row else True, "reason": row.reason if row else "",
+            "changed_by": row.changed_by.email if row and row.changed_by_id else None,
+            "changed_at": row.changed_at if row else None, "configured": configured(sweep)}
+
+
+def configured(sweep: str) -> bool:
+    """Whether the deployment runs this sweep at all (its setting), apart from the switch."""
+    if sweep == SETTLE:
+        return settle_enabled()
+    return float(getattr(settings, "SESSION_ORPHAN_REAP_TICK_S", 600) or 0) > 0
+
+
+def set_state(sweep: str, *, enabled: bool, reason: str, user) -> dict:
+    row, _ = SessionSweepSwitch.objects.get_or_create(name=sweep)
+    row.enabled, row.reason = bool(enabled), ownership.one_line(reason)
+    row.changed_by = user if getattr(user, "is_authenticated", False) else None
+    row.changed_at = timezone.now()
+    row.save()
+    logger.info("session sweep %s %s by %s: %s", sweep, "resumed" if enabled else "paused",
+                getattr(user, "pk", None), row.reason)
+    return state(sweep)
+
+
+def require_on(sweep: str, *, dry_run: bool) -> None:
+    if not dry_run and not is_on(sweep):
+        raise SweepPaused(sweep)
+
+
+def settle_enabled() -> bool:
+    return bool(getattr(settings, "SESSION_SETTLE_ENABLED", True))
+
+
+# -- who may run them -------------------------------------------------------------
+
+def operator_slugs(user, within: set[str] | None) -> set[str]:
+    """The workspaces (of `within`) where `user` may run the housekeeping by hand: where
+    they hold `sessions.operate`, and every workspace a runner they administer serves
+    (`can_administer_runner` — the readiness-drill gate — and `runner_tenant_slugs`)."""
+    from apps.harness import runners as harness_runners  # noqa: PLC0415 — harness.runners reaches canopy_sessions
+    from apps.harness.routing_orders import runner_tenant_slugs_of  # noqa: PLC0415 — routing reaches canopy_sessions
+
+    if not getattr(user, "is_authenticated", False):
+        return set()
+    slugs = perms.slugs_with(user, perms.SESSIONS_OPERATE, within=within)
+    boxes = list(Runner.objects.exclude(status=Runner.RETIRED).filter(Q(owner=user) | Q(admins__user=user))
+                 .distinct().select_related("owner").prefetch_related("enrollments"))
+    mine = harness_runners.administered_runner_ids(user, boxes)
+    for served in runner_tenant_slugs_of([b for b in boxes if b.pk in mine]).values():
+        slugs |= served if within is None else (served & within)
+    return slugs
+
+
+def require_operator(request) -> set[str]:
+    slugs = operator_slugs(request.user, wsvc.request_workspace_slugs(request))
+    if not slugs:
+        raise NotOperator()
+    return slugs
+
+
+def rows_out(rows: list[ownership.Row], viewer) -> list[dict]:
+    """What a run answers, per session. Its title only to someone who may read the session
+    (a private conversation is never titled): running the housekeeping is not reading."""
+    ids = [r.session.pk for r in rows]
+    readable = set(access.readable_sessions(viewer).filter(pk__in=ids).values_list("pk", flat=True)) if ids else set()
+    out = []
+    for r in rows:
+        s = r.session
+        title = ""
+        if sensitivity.is_sensitive(s):
+            title = "A private conversation"
+        elif s.pk in readable:
+            title = s.title or ""
+        agent = s.agent.slug if s.agent_id else (s.owner_agent.slug if s.owner_agent_id else "")
+        out.append({"id": s.pk, "title": title[:200], "agent": agent, "action": r.action, "why": r.why})
+    return out
+
+
+# -- the reaper, by hand ----------------------------------------------------------
+
+def run_reaper(*, dry_run: bool, workspace_slugs, session_ids=None, ignore_ttl: bool = False,
+               actor=None) -> list[ownership.Row]:
+    """The manual trigger: `ownership.reap`, the tick's own function, narrowed."""
+    require_on(REAPER, dry_run=dry_run)
+    return ownership.reap(dry_run=dry_run, session_ids=session_ids, ignore_ttl=ignore_ttl,
+                          workspace_slugs=workspace_slugs, actor=actor)
+
+
+def reaper_tick() -> list[ownership.Row]:
+    if not is_on(REAPER):
+        return []
+    return ownership.reap()
+
+
+# -- the turn-end settle ------------------------------------------------------------
+
+def candidates_q() -> Q:
+    """A top-level session nobody attended, open, not yet decided (or settled once and
+    reopened since), and not bound to a Slack thread."""
+    return (Q(parent_session__isnull=True) & Q(parent_turn__isnull=True) & Q(ownership="")
+            & ~Q(status=Session.ARCHIVED) & (Q(reap_state="") | Q(reap_state=ownership.SETTLED))
+            & ~Q(metadata__has_key="slack_thread") & staleness.unattended_q())
+
+
+def _why_not(session: Session) -> str:
+    """Why `session` is not a settle candidate, in a few words."""
+    if session.status == Session.ARCHIVED:
+        return "already closed"
+    if session.parent_session_id or session.parent_turn_id:
+        return "a child session: the reaper's, not settle's"
+    if session.ownership:
+        return f"already {session.ownership}"
+    if "slack_thread" in (session.metadata or {}):
+        return "bound to a Slack thread: a reply into a closed thread would not reach it"
+    if session.reap_state:
+        return f"already decided: {session.reap_state}"
+    return "not unattended: a person's conversation or work, or not run in auto mode"
+
+
+def handoff_person(session: Session):
+    """Who a settled session that asks something goes to: the person who set up the
+    trigger or schedule that started it, else its agent's owner — a member here, never an
+    agent's login. None when there is nobody."""
+    from apps.harness import triggers  # noqa: PLC0415 — triggers reaches harness services
+
+    first = staleness.driving_turns_of(session).order_by("created_at").first()
+    candidates = []
+    if first is not None:
+        trigger = triggers.of_turn(first)
+        if trigger is not None:
+            candidates.append(triggers.accountable(trigger))
+    agent = session.agent if session.agent_id else None
+    if agent is not None and agent.owner_id:
+        candidates.append(agent.owner)
+    for person in candidates:
+        if (person is not None and person.is_active and ownership.agent_of_login(person) is None
+                and wsvc.is_member(person, session.workspace_id)):
+            return person
+    return None
+
+
+def _settle_one(session: Session, *, dry_run: bool, actor, now) -> ownership.Row:
+    try:
+        verdict, why = ownership.classify(session, empty_is_inert=False)
+    except Exception:  # noqa: BLE001 — doubt leaves it open, never closes
+        logger.exception("settle could not classify %s", session.pk)
+        return ownership.Row(session, LEFT_OPEN, "could not be read: left open")
+    if verdict == ownership.UNSURE:
+        return ownership.Row(session, LEFT_OPEN, why)
+    if verdict == ownership.ASKS:
+        person = handoff_person(session)
+        if person is None:
+            return ownership.Row(session, LEFT_OPEN, "it asks something, but nobody here to hand it to")
+        if not dry_run:
+            with transaction.atomic():
+                session.ownership, session.handoff_to, session.handoff_reason = ownership.HANDOFF, person, why
+                if session.agent_id and not session.owner_agent_id:
+                    session.owner_agent = session.agent
+                session.reap_state, session.reaped_at = "", now
+                session.save(update_fields=["ownership", "handoff_to", "handoff_reason", "owner_agent",
+                                            "reap_state", "reaped_at", "updated_at"])
+                ownership._join(session, person)
+                ownership._log(session, SessionOwnershipEvent.HAND_OFF, before="", actor=actor,
+                               reason=why, system=ownership.SYS_SETTLE)
+        return ownership.Row(session, HANDED_OFF, f"to {person.email}: {why}")
+    if not dry_run:
+        with transaction.atomic():
+            control.archive_session(session, by=ownership.REAPER, user=actor)
+            session.reap_state, session.reaped_at = ownership.SETTLED, now
+            Session.objects.filter(pk=session.pk).update(reap_state=ownership.SETTLED, reaped_at=now)
+            ownership._log(session, SessionOwnershipEvent.SETTLED, before="", actor=actor,
+                           reason="unattended and done: archived", system=ownership.SYS_SETTLE)
+    return ownership.Row(session, ownership.SETTLED, why)
+
+
+def settle(*, dry_run: bool, session_ids=None, since=None, agent: str = "", workspace_slugs=None,
+           actor=None, now=None) -> list[ownership.Row]:
+    """Settle finished unattended top-level sessions (the module docstring). `session_ids`:
+    just those (one not a candidate comes back `skipped` with why); else every candidate
+    active since `since` (default `SETTLE_WINDOW` ago). Returns a row per session."""
+    require_on(SETTLE, dry_run=dry_run)
+    now = now or timezone.now()
+    base = Session.objects.all()
+    if workspace_slugs is not None:
+        base = base.filter(workspace_id__in=list(workspace_slugs))
+    if agent:
+        base = base.filter(agent__slug=agent)
+    rows = transcript_read.with_activity(base.filter(candidates_q()))
+    out: list[ownership.Row] = []
+    if session_ids is not None:
+        ids = list(session_ids)
+        rows = rows.filter(pk__in=ids)
+        found = {s.pk for s in rows}
+        for s in base.filter(pk__in=ids).exclude(pk__in=found).select_related("agent", "owner_agent"):
+            out.append(ownership.Row(s, SKIPPED, _why_not(s)))
+    else:
+        rows = rows.filter(_activity__gte=since or (now - SETTLE_WINDOW))
+    rows = rows.select_related("agent", "owner_agent", "runner_binding__runner").order_by("-_activity")[:BATCH]
+    for session in rows:
+        try:
+            out.append(_settle_one(session, dry_run=dry_run, actor=actor, now=now))
+        except Exception:  # noqa: BLE001 — one row must not stop the sweep
+            logger.exception("settle could not settle %s", session.pk)
+    return out
+
+
+def settle_after_turn(turn_id) -> None:
+    """A turn ended done: settle its session, if it is one nobody attended. Never raises."""
+    try:
+        if not settle_enabled() or not is_on(SETTLE):
+            return
+        turn = Turn.objects.filter(pk=turn_id).only("chat_session_id", "canopy_session_id", "status").first()
+        sid = turn and (turn.chat_session_id or turn.canopy_session_id)
+        if not sid or turn.status != Turn.DONE:
+            return
+        if Session.objects.filter(candidates_q(), pk=sid).exists():
+            settle(dry_run=False, session_ids=[sid])
+    except Exception:  # noqa: BLE001 — tidying a session is never worth a failed close
+        logger.exception("settle after turn %s failed", turn_id)
+
+
+def settle_tick() -> list[ownership.Row]:
+    if not settle_enabled() or not is_on(SETTLE):
+        return []
+    return [r for r in settle(dry_run=False) if r.action != LEFT_OPEN]
+
+
+# -- stale-handoff nudges -------------------------------------------------------------
+
+def _nudged_since_handed():
+    return SessionOwnershipEvent.objects.filter(session=OuterRef("pk"), kind=SessionOwnershipEvent.NUDGED,
+                                                at__gte=OuterRef("_handed"))
+
+
+def last_nudge():
+    """For a Session queryset: when it was last nudged (the attention row's time)."""
+    return Subquery(SessionOwnershipEvent.objects.filter(
+        session=OuterRef("pk"), kind=SessionOwnershipEvent.NUDGED).order_by("-at").values("at")[:1])
+
+
+def nudge_stale_handoffs(*, dry_run: bool, workspace_slugs=None, actor=None, now=None) -> list[ownership.Row]:
+    """One push per stale handoff to its person (`ownership.stale_handoffs`), never a
+    second for the same handoff; recorded as a `nudged` event, which lifts its attention
+    row again. Returns a row per session."""
+    now = now or timezone.now()
+    rows = Session.objects.all()
+    if workspace_slugs is not None:
+        rows = rows.filter(workspace_id__in=list(workspace_slugs))
+    rows = (ownership.stale_handoffs(rows, now).exclude(Exists(_nudged_since_handed()))
+            .select_related("agent", "owner_agent", "handoff_to").order_by("_handed")[:BATCH])
+    out = []
+    for s in rows:
+        person = s.handoff_to
+        if person is None:
+            continue
+        hours = int((now - s._handed).total_seconds() // 3600)
+        why = f"handed to {person.email} {hours}h ago and untouched"
+        if not dry_run:
+            try:
+                with transaction.atomic():
+                    ownership._log(s, SessionOwnershipEvent.NUDGED, before=s.ownership, actor=actor,
+                                   reason=why, system=ownership.SYS_NUDGE)
+                    transaction.on_commit(lambda s=s, person=person: _push(s, person))
+            except Exception:  # noqa: BLE001
+                logger.exception("could not nudge handoff %s", s.pk)
+                continue
+        out.append(ownership.Row(s, NUDGED, why))
+    return out
+
+
+def _push(session: Session, person) -> None:
+    """The nudge itself: the push a person already gets for what waits on them."""
+    from apps.push.services import send_to_user  # noqa: PLC0415 — push imports canopy_sessions
+
+    try:
+        private = sensitivity.is_sensitive(session)
+        title = "Still waiting on you"
+        body = ("A private conversation was handed to you" if private
+                else f"{(session.title or 'A session')[:80]}: {session.handoff_reason or 'handed to you'}")
+        send_to_user(person, title, body, scoped_path(session.workspace_id, f"/sessions/{session.pk}"))
+    except Exception:  # noqa: BLE001 — a push is never worth a failed sweep
+        logger.exception("could not push the nudge for %s", session.pk)
+
+
+def nudge_tick() -> list[ownership.Row]:
+    return nudge_stale_handoffs(dry_run=False)

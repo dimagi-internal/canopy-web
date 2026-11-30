@@ -34,7 +34,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Max, Q
+from django.db.models import Exists, F, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -51,12 +51,18 @@ logger = logging.getLogger(__name__)
 
 MANAGED, HANDOFF = "managed", "handoff"
 MODES = (MANAGED, HANDOFF)
-REAPED, NEEDS_JUDGMENT = "reaped", "needs_judgment"
-REAP_STATES = (REAPED, NEEDS_JUDGMENT)
+REAPED, NEEDS_JUDGMENT, SETTLED = "reaped", "needs_judgment", "settled"
+REAP_STATES = (REAPED, NEEDS_JUDGMENT, SETTLED)
 
-#: The refusal codes (problem+json `error`), the only two this rule returns.
+#: Every refusal code (problem+json `error`) of session ownership and its housekeeping, in
+#: one place: the two birth refusals, and the sweeps' (`housekeeping`).
 OWNERSHIP_REQUIRED = "ownership_required"
 SPAWN_CAP = "spawn_cap"
+#: A run that would act while that sweep's kill switch is off (409).
+REAPER_PAUSED = "reaper_paused"
+SETTLE_PAUSED = "settle_paused"
+#: A manual trigger by someone who may not run the housekeeping anywhere in scope (403).
+NOT_OPERATOR = "not_operator"
 #: What every `ownership_required` refusal names as the fix.
 FIX = "`canopy agent dispatch --managed` or `--handoff --handoff-reason ...`"
 REASON_MAX = 300
@@ -65,6 +71,8 @@ BORN_REASON = {lineage.BRANCH: "you branched this", lineage.FORK: "you forked th
 TAKE_OVER_REASON = "taken over"
 #: The actor name the reaper's events carry.
 REAPER = "canopy"
+#: Canopy's own sweeps, as an event's `system` (served `system:<name>`).
+SYS_REAPER, SYS_SETTLE, SYS_NUDGE = "reaper", "settle", "nudge"
 
 
 class OwnershipRefused(ProblemError):
@@ -328,13 +336,24 @@ def _join(session: Session, person) -> None:
         row.save(update_fields=["role"])
 
 
-def _log(session: Session, kind: str, *, before: str, actor=None, reason: str = "") -> None:
+def _log(session: Session, kind: str, *, before: str, actor=None, reason: str = "",
+         system: str = "") -> None:
+    person = actor if getattr(actor, "is_authenticated", False) else None
     SessionOwnershipEvent.objects.create(
         session=session, workspace_id=session.workspace_id, kind=kind,
         agent_slug=session.owner_agent.slug if session.owner_agent_id else "",
         from_ownership=before, to_ownership=session.ownership,
         handoff_to=session.handoff_to if session.ownership == HANDOFF else None,
-        reason=one_line(reason), actor=actor if getattr(actor, "is_authenticated", False) else None)
+        reason=one_line(reason), actor=person, system="" if person is not None else system)
+
+
+def actor_name(e) -> str:
+    """Who an event names: an agent's slug, a person's email, or `system:<sweep>` (an event
+    with neither was the reaper's, from before the sweeps were named)."""
+    if e.actor_id:
+        actor_agent = agent_of_login(e.actor)
+        return actor_agent.slug if actor_agent is not None else e.actor.email
+    return f"system:{e.system or SYS_REAPER}"
 
 
 def stamp(session: Session, declared: Declared) -> None:
@@ -444,11 +463,10 @@ def log_of(session: Session) -> list[dict]:
     """The session's ownership log, oldest first, as the API serves it."""
     out = []
     for e in session.ownership_events.select_related("actor", "handoff_to").order_by("at", "pk"):
-        actor_agent = agent_of_login(e.actor) if e.actor_id else None
         out.append({
             "kind": e.kind, "at": e.at, "from_ownership": e.from_ownership, "to_ownership": e.to_ownership,
             "handoff_to": e.handoff_to.email if e.handoff_to_id else None, "reason": e.reason,
-            "actor": (actor_agent.slug if actor_agent is not None else e.actor.email) if e.actor_id else REAPER,
+            "actor": actor_name(e),
         })
     return out
 
@@ -467,74 +485,151 @@ def orphaned_q() -> Q:
 REAP_BATCH = 200
 
 
+#: What `classify` says of a session: clearly done, done but its last reply asks a person
+#: something, or not sure (anything it cannot read for certain).
+INERT, ASKS, UNSURE = "inert", "asks", "unsure"
+
+
 def _asks_something(text: str) -> bool:
     tail = (text or "").strip()[-400:]
     return "?" in tail
 
 
-def inert(session: Session) -> bool:
-    """Whether a managed orphan is CLEARLY done: nothing running or queued, no dialog
-    waiting, its last turn finished cleanly, and its last reply asks nothing. Anything
-    this cannot read for certain (a sensitive conversation's words, an unreadable reply)
-    is not inert."""
+def asking_line(text: str) -> str:
+    """The line of a reply that asks: the last one with a question mark in its tail, as one
+    line of at most `REASON_MAX`."""
+    tail = (text or "").strip()[-400:]
+    lines = [ln for ln in tail.splitlines() if "?" in ln]
+    return one_line(lines[-1] if lines else tail) or "it asks you something"
 
 
+def classify(session: Session, *, empty_is_inert: bool = True) -> tuple[str, str]:
+    """`(verdict, why)` for a session nobody is driving. INERT: nothing running or queued,
+    no dialog waiting, its last turn finished cleanly, and its last reply (an agent's)
+    asks nothing. ASKS: all of that, but the last reply asks something (`why` is the asking
+    line). UNSURE: anything else, including what this cannot read for certain (a sensitive
+    conversation's words, an unreadable reply). A session with no turn and no message is
+    INERT unless `empty_is_inert` is off."""
     if sensitivity.is_sensitive(session):
-        return False
+        return UNSURE, "a private conversation: canopy does not judge its words"
     binding = getattr(session, "runner_binding", None)
-    if serializers.pending_menu(session) is not None or session_state.is_running(session, binding):
-        return False
+    if serializers.pending_menu(session) is not None:
+        return UNSURE, "a dialog is waiting"
+    if session_state.is_running(session, binding):
+        return UNSURE, "it is running"
     if binding is not None and (binding.pending_answer or binding.close_error):
-        return False
+        return UNSURE, "an answer or a close is pending on its box"
     turns = staleness.driving_turns_of(session)
     if turns.filter(status__in=list(Turn.NON_TERMINAL)).exists():
-        return False
+        return UNSURE, "a turn on it is queued or running"
     last = turns.order_by("-created_at").first()
     if last is None:
-        return not session.messages.exists()
+        if empty_is_inert and not session.messages.exists():
+            return INERT, "no turn and no message"
+        return UNSURE, "no turn of it to judge by"
     if last.status != Turn.DONE:
-        return False
+        return UNSURE, f"its last turn ended {last.status}"
     rows = transcript_read.with_last_reply(Session.objects.filter(pk=session.pk))
     text, agent_last = transcript_read.last_reply_of(rows.first() or session, binding)
     if not agent_last or not text:
-        return False
-    return not _asks_something(text)
+        return UNSURE, "its last reply is not an agent's, or could not be read"
+    if _asks_something(text):
+        return ASKS, asking_line(text)
+    return INERT, "its last turn is done and its last reply asks nothing"
 
 
-def reap(now=None) -> dict[str, int]:
+def inert(session: Session) -> bool:
+    """Whether a managed orphan is CLEARLY done (`classify` says INERT)."""
+    return classify(session)[0] == INERT
+
+
+@dataclass
+class Row:
+    """One session a sweep looked at, and what it did or (in a dry run) would do."""
+
+    session: Session
+    action: str
+    why: str
+
+
+def reap(now=None, *, dry_run: bool = False, session_ids=None, ignore_ttl: bool = False,
+         workspace_slugs=None, actor=None) -> list[Row]:
     """The orphan reaper: every managed child whose parent turn is over and that has been
-    idle at least `SESSION_ORPHAN_TTL`, not yet decided. Clearly inert → archived,
-    `reaped`; anything else (or anything that fails to read) → `needs_judgment`. Never
-    closes on doubt. Returns counts."""
+    idle at least `SESSION_ORPHAN_TTL` (`ignore_ttl`: any idle time), not yet decided.
+    Clearly inert → archived, `reaped`; anything else (or anything that fails to read) →
+    `needs_judgment`. Never closes on doubt. The clock (`harness.sweeps`) and the manual
+    trigger (`housekeeping.run_reaper`) both call this; `dry_run` decides and writes
+    nothing; `session_ids` / `workspace_slugs` narrow it; `actor` is who ran it by hand
+    (None: the reaper's own clock). Returns a row per session."""
 
     now = now or timezone.now()
-    cutoff = now - orphan_ttl()
-    rows = (transcript_read.with_activity(Session.objects.filter(orphaned_q(), reap_state=""))
-            .filter(_activity__lt=cutoff).select_related("owner_agent", "runner_binding__runner")
-            .order_by("_activity")[:REAP_BATCH])
-    counts = {REAPED: 0, NEEDS_JUDGMENT: 0}
+    rows = transcript_read.with_activity(Session.objects.filter(orphaned_q(), reap_state=""))
+    if not ignore_ttl:
+        rows = rows.filter(_activity__lt=now - orphan_ttl())
+    if session_ids is not None:
+        rows = rows.filter(pk__in=list(session_ids))
+    if workspace_slugs is not None:
+        rows = rows.filter(workspace_id__in=list(workspace_slugs))
+    rows = rows.select_related("owner_agent", "agent", "runner_binding__runner").order_by("_activity")[:REAP_BATCH]
+    out: list[Row] = []
     for session in rows:
         try:
             done = inert(session)
         except Exception:  # noqa: BLE001 — doubt is a judgment, never a close
             logger.exception("reaper could not classify %s", session.pk)
             done = False
+        state = REAPED if done else NEEDS_JUDGMENT
+        why = "inert orphan: archived" if done else "orphan needs a decision: close or hand off"
+        if dry_run:
+            out.append(Row(session, state, why))
+            continue
         try:
             with transaction.atomic():
                 if done:
-                    control.archive_session(session, by=REAPER)
-                    session.reap_state = REAPED
-                    kind = SessionOwnershipEvent.REAPED
-                else:
-                    session.reap_state = NEEDS_JUDGMENT
-                    kind = SessionOwnershipEvent.NEEDS_JUDGMENT
-                Session.objects.filter(pk=session.pk).update(reap_state=session.reap_state)
-                _log(session, kind, before=session.ownership,
-                     reason="inert orphan: archived" if done else "orphan needs a decision: close or hand off")
-            counts[session.reap_state] += 1
+                    control.archive_session(session, by=REAPER, user=actor)
+                session.reap_state, session.reaped_at = state, now
+                Session.objects.filter(pk=session.pk).update(reap_state=state, reaped_at=now)
+                _log(session, SessionOwnershipEvent.REAPED if done else SessionOwnershipEvent.NEEDS_JUDGMENT,
+                     before=session.ownership, actor=actor, reason=why, system=SYS_REAPER)
+            out.append(Row(session, state, why))
         except Exception:  # noqa: BLE001 — one row must not stop the sweep
             logger.exception("reaper could not settle %s", session.pk)
-    return counts
+    return out
+
+
+def counts(rows: list[Row], keys=(REAPED, NEEDS_JUDGMENT)) -> dict[str, int]:
+    """How many rows took each action (`keys` always present)."""
+    out: dict[str, int] = dict.fromkeys(keys, 0)
+    for r in rows:
+        out[r.action] = out.get(r.action, 0) + 1
+    return out
+
+
+# -- stale handoffs ------------------------------------------------------------
+
+#: A turn this soon after a handoff is still its birth's (the work it was handed with).
+HANDED_GRACE = timedelta(minutes=5)
+
+
+def with_handed_at(rows):
+    """Annotate `_handed`: when the session was last handed to its person."""
+    E = SessionOwnershipEvent
+    return rows.annotate(_handed=Subquery(
+        E.objects.filter(session=OuterRef("pk"), kind__in=[E.CREATED, E.HAND_OFF, E.TAKE_OVER])
+        .order_by("-at").values("at")[:1]))
+
+
+def stale_handoffs(rows, now=None):
+    """Of `rows`: open handoffs (not a person's own branch or fork) handed more than
+    `SESSION_HANDOFF_STALE` ago and untouched since: no turn on them after the handoff
+    (past `HANDED_GRACE`), and idle the whole window."""
+    now = now or timezone.now()
+    cutoff = now - handoff_stale()
+    touched = staleness.driving_turns().filter(created_at__gt=OuterRef("_handed") + HANDED_GRACE)
+    return (transcript_read.with_activity(with_handed_at(
+        rows.filter(ownership=HANDOFF).exclude(status=Session.ARCHIVED)
+        .exclude(relation__in=list(BORN_REASON), created_by=F("handoff_to"))))
+        .filter(_handed__lt=cutoff, _activity__lt=cutoff).exclude(Exists(touched)))
 
 
 # -- lineage stats -----------------------------------------------------------
@@ -550,11 +645,11 @@ def stats(workspace_slugs: set[str], *, since) -> list[dict]:
             "agent_slug": slug or "", "dispatched_managed": 0, "dispatched_handoff": 0,
             "closed_by_parent": 0, "orphaned": 0, "reaped": 0, "needs_judgment": 0,
             "handoffs_open_stale": 0, "take_overs": 0, "spawn_cap_refusals": 0,
-            "ownership_refusals": 0})
+            "ownership_refusals": 0, "settled": 0, "settle_handoffs": 0, "nudges": 0})
 
     events = E.objects.filter(workspace_id__in=workspace_slugs, at__gte=since)
     logins = dict(Agent.objects.filter(user__isnull=False).values_list("user_id", "slug"))
-    for e in events.only("kind", "agent_slug", "to_ownership", "actor_id", "code"):
+    for e in events.only("kind", "agent_slug", "to_ownership", "actor_id", "code", "system"):
         r = row(e.agent_slug)
         if e.kind == E.CREATED:
             r["dispatched_managed" if e.to_ownership == MANAGED else "dispatched_handoff"] += 1
@@ -562,6 +657,12 @@ def stats(workspace_slugs: set[str], *, since) -> list[dict]:
             r["closed_by_parent"] += 1
         elif e.kind == E.REAPED:
             r["reaped"] += 1
+        elif e.kind == E.SETTLED:
+            r["settled"] += 1
+        elif e.kind == E.HAND_OFF and e.system == SYS_SETTLE:
+            r["settle_handoffs"] += 1
+        elif e.kind == E.NUDGED:
+            r["nudges"] += 1
         elif e.kind == E.TAKE_OVER:
             r["take_overs"] += 1
         elif e.kind == E.REFUSED:
@@ -572,10 +673,6 @@ def stats(workspace_slugs: set[str], *, since) -> list[dict]:
     for slug in (live.filter(reap_state=NEEDS_JUDGMENT).exclude(status=Session.ARCHIVED)
                  .values_list("owner_agent__slug", flat=True)):
         row(slug)["needs_judgment"] += 1
-    stale_before = timezone.now() - handoff_stale()
-    handed = Max("ownership_events__at", filter=Q(ownership_events__kind__in=[E.CREATED, E.HAND_OFF, E.TAKE_OVER]))
-    for slug in (live.filter(ownership=HANDOFF).exclude(status=Session.ARCHIVED)
-                 .exclude(relation__in=list(BORN_REASON)).annotate(_handed=handed)
-                 .filter(_handed__lt=stale_before).values_list("owner_agent__slug", flat=True)):
+    for slug in stale_handoffs(live).values_list("owner_agent__slug", flat=True):
         row(slug)["handoffs_open_stale"] += 1
     return sorted(rows.values(), key=lambda r: r["agent_slug"])

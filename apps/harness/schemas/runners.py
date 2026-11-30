@@ -10,6 +10,7 @@ from canopy_sdk import contract
 from ninja import Schema
 from pydantic import Field
 
+from .. import canopy_release
 from .. import clis as cli_vocab
 from .. import runner_refresh
 from ..runner_requirements import is_sensitive_data_box
@@ -131,6 +132,8 @@ class RunnerHealthIn(Schema):
     # The box's canopy CLI version ("" = unknown), compared with the canopy
     # release to ask a stale box for a refresh (`canopy_release.refresh_owed`).
     canopy_version: str = Field(default="", max_length=32)
+    # The installed canopy plugin's version ("" = unknown), served on the runner row.
+    canopy_plugin_version: str = Field(default="", max_length=32)
     # The earliest the box will restart itself again (its floor between
     # self-restarts) — why a requested refresh is waiting when nothing is busy.
     refresh_floor_until: float = 0
@@ -387,6 +390,13 @@ class RunnerOut(Schema):
     # it runs, beside its code (`canopy_release`). The box compares its CLI with
     # it in its `canopy.cli` check. "" = unknown.
     expected_canopy_version: str = ""
+    # What the box last reported it runs (its heartbeat's `health`): the canopy CLI
+    # (`canopy --version`, `canopy_release.reported`) and the installed canopy plugin.
+    # Null = unknown (never reported, or a box from before the field).
+    canopy_version: str | None = None
+    canopy_plugin_version: str | None = None
+    # The CLI is strictly older than `expected_canopy_version`; null when either is unknown.
+    canopy_behind: bool | None = None
     # `v`: the runner's sync version (`runner_sync`). A box that reads `sync` asks
     # `GET /runners/{id}/sync` when this differs from the version it last synced.
     sync_version: int = 0
@@ -652,6 +662,22 @@ class RunnerOut(Schema):
     @staticmethod
     def resolve_expected_canopy_version(obj) -> str:
         return obj.expected_canopy_version()
+
+    @staticmethod
+    def resolve_canopy_version(obj) -> str | None:
+        return canopy_release.reported(obj.health) or None
+
+    @staticmethod
+    def resolve_canopy_plugin_version(obj) -> str | None:
+        v = str((obj.health or {}).get("canopy_plugin_version") or "").strip()
+        return v if canopy_release.parse(v) else None
+
+    @staticmethod
+    def resolve_canopy_behind(obj) -> bool | None:
+        have, want = canopy_release.reported(obj.health), obj.expected_canopy_version()
+        if not (canopy_release.parse(have) and canopy_release.parse(want)):
+            return None
+        return canopy_release.behind(have, want)
 
     @staticmethod
     def resolve_workspace(obj) -> str | None:

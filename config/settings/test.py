@@ -56,3 +56,7 @@ TICK_BASE_S = 0
 # tests: out of the way here; the tests of the budget set it per test.
 CONTACT_SEND_PER_MINUTE = 100_000
 CONTACT_SEND_PER_DAY = 100_000
+
+# The turn-end settle archives sessions whose turn ran unattended: off here so a test that
+# ends a turn keeps its session; the settle's own tests turn it on.
+SESSION_SETTLE_ENABLED = False

@@ -1,0 +1,333 @@
+"""Session housekeeping by hand (apps/canopy_sessions/housekeeping.py): the orphan reaper's
+manual trigger and kill switch, the turn-end settle of unattended sessions, stale-handoff
+nudges, and who may run them.
+
+Every trigger's dry run returns rows and changes nothing; a real run acts and logs who; a
+paused sweep's clock does nothing and a run that would act is 409; the settle closes only
+what is clearly done, hands a question to its person and leaves doubt open; a settled
+conversation still reopens when someone writes to it; a handoff is nudged once.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import timedelta
+
+import pytest
+from django.test import override_settings
+from django.utils import timezone
+
+from apps.canopy_sessions import housekeeping, ownership
+from apps.canopy_sessions.models import Message, Session, SessionOwnershipEvent
+from apps.harness import session_sync, sweeps
+from apps.harness.models import AgentSchedule, RunnerAdmin, RunnerEnrollment, Turn
+from apps.harness.turn_close import close_turn
+from tests.token_helpers import pat_client
+
+from .test_session_ownership import _as, _managed_child, _orphan, w  # noqa: F401 — the fixture
+
+pytestmark = pytest.mark.django_db
+
+
+def _post(client, path, body):
+    return client.post(f"/api/canopy-sessions/{path}", body, content_type="application/json")
+
+
+@pytest.fixture
+def ada_operates(w):  # noqa: F811
+    """Ada's login administers the box serving the workspace — the readiness-drill gate."""
+    RunnerAdmin.objects.create(runner=w["box"], user=w["ada_login"], granted_by=w["jj"])
+    RunnerEnrollment.objects.get_or_create(runner=w["box"], workspace=w["ws"])
+    return pat_client(w["ada_login"])
+
+
+# --- who may run them ------------------------------------------------------------
+
+@pytest.mark.parametrize("path,body", [
+    ("reaper/run", {"dry_run": True}), ("settle/run", {"dry_run": True}),
+    ("handoff-nudges/run", {"dry_run": True}), ("reaper/state", {"enabled": False, "reason": "x"}),
+    ("settle/state", {"enabled": False, "reason": "x"}),
+])
+def test_a_non_operator_is_refused(w, path, body):  # noqa: F811
+    r = _post(_as(w["mate"]), path, body)  # an editor, administering no runner
+    assert r.status_code == 403, r.content
+    assert r.json()["error"] == ownership.NOT_OPERATOR
+    assert _as(w["mate"]).get("/api/canopy-sessions/reaper/state").status_code == 403
+    assert housekeeping.is_on(housekeeping.REAPER)
+
+
+def test_a_runner_admin_and_a_workspace_admin_may(w, ada_operates):  # noqa: F811
+    assert _post(ada_operates, "reaper/run", {"dry_run": True}).status_code == 200
+    assert _post(_as(w["jj"]), "reaper/run", {"dry_run": True}).status_code == 200  # owner ⊇ admin
+
+
+def test_dry_run_is_required_on_the_api(w):  # noqa: F811
+    assert _post(_as(w["jj"]), "reaper/run", {}).status_code == 422
+
+
+# --- the reaper by hand ------------------------------------------------------------
+
+def test_reaper_dry_run_returns_rows_and_changes_nothing(w, ada_operates):  # noqa: F811
+    child = _orphan(w)
+    r = _post(ada_operates, "reaper/run", {"dry_run": True})
+    assert r.status_code == 200, r.content
+    body = r.json()
+    assert body["dry_run"] is True and body["counts"] == {"reaped": 1, "needs_judgment": 0}
+    row = body["rows"][0]
+    assert (row["id"], row["action"], row["agent"]) == (str(child.pk), "reaped", "hal")
+    assert set(row) == {"id", "title", "agent", "action", "why"}
+    child.refresh_from_db()
+    assert (child.status, child.reap_state, child.reaped_at) == (Session.ACTIVE, "", None)
+    assert not child.ownership_events.exclude(kind="created").exists()
+
+
+def test_reaper_apply_acts_and_logs_the_caller(w, ada_operates):  # noqa: F811
+    child = _orphan(w)
+    r = _post(ada_operates, "reaper/run", {"dry_run": False, "session_ids": [str(child.pk)]})
+    assert r.json()["counts"]["reaped"] == 1
+    child.refresh_from_db()
+    assert (child.status, child.reap_state) == (Session.ARCHIVED, "reaped") and child.reaped_at
+    assert ownership.log_of(child)[-1]["actor"] == "ada"
+    # The audit: ?reap_state=reaped windows on when it was reaped, not its (old) activity.
+    since = (timezone.now() - timedelta(minutes=5)).isoformat()
+    listed = _as(w["jj"]).get("/api/canopy-sessions/", {"reap_state": "reaped", "since": since, "state": "all"})
+    assert [s["id"] for s in listed.json()] == [str(child.pk)]
+
+
+def test_ignore_ttl_takes_a_fresh_orphan(w, ada_operates):  # noqa: F811
+    child = _managed_child(w)
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
+    plain = _post(ada_operates, "reaper/run", {"dry_run": True}).json()
+    assert plain["rows"] == []
+    now = _post(ada_operates, "reaper/run", {"dry_run": True, "ignore_ttl": True}).json()
+    assert [r["id"] for r in now["rows"]] == [str(child.pk)]
+
+
+def test_the_clock_logs_system_reaper(w):  # noqa: F811
+    child = _orphan(w)
+    sweeps.reap_orphan_sessions()
+    child.refresh_from_db()
+    assert child.reap_state == "reaped"
+    assert ownership.log_of(child)[-1]["actor"] == "system:reaper"
+
+
+def test_a_paused_reaper_blocks_the_tick_and_an_apply(w, ada_operates):  # noqa: F811
+    child = _orphan(w)
+    r = _post(ada_operates, "reaper/state", {"enabled": False, "reason": "first week: watching"})
+    assert r.status_code == 200 and r.json()["enabled"] is False
+    assert r.json()["changed_by"] == "ada@dimagi-ai.com" and r.json()["reason"] == "first week: watching"
+    sweeps.reap_orphan_sessions()
+    child.refresh_from_db()
+    assert child.reap_state == ""
+    refused = _post(ada_operates, "reaper/run", {"dry_run": False})
+    assert refused.status_code == 409 and refused.json()["error"] == ownership.REAPER_PAUSED
+    assert _post(ada_operates, "reaper/run", {"dry_run": True}).json()["counts"]["reaped"] == 1
+    _post(ada_operates, "reaper/state", {"enabled": True, "reason": "ok"})
+    sweeps.reap_orphan_sessions()
+    child.refresh_from_db()
+    assert child.reap_state == "reaped"
+
+
+# --- the turn-end settle ------------------------------------------------------------
+
+def _unattended(w, *, reply="Report filed; nothing else to do.", status=Turn.DONE, slack=False,  # noqa: F811
+                schedule_by=None, mode="auto", origin=Turn.ORIGIN_API):
+    meta = {"slack_thread": "T:C:1"} if slack else {}
+    s = Session.objects.create(workspace=w["ws"], agent=w["hal"], title="hal: nightly", metadata=meta)
+    ref = {}
+    if schedule_by is not None:
+        sched = AgentSchedule.objects.create(agent=w["hal"], name="nightly", prompt="go", cron="0 1 * * *",
+                                             created_by=schedule_by)
+        ref = {"schedule_id": sched.pk}
+    turn = Turn.objects.create(chat_session=s, origin=origin, prompt="go", status=status,
+                               turn_mode=mode, initiator_kind="system", origin_ref=ref,
+                               idempotency_key=uuid.uuid4().hex)
+    Message.objects.create(session=s, role=Message.USER, plaintext="go", typed=True, turn_index=0)
+    Message.objects.create(session=s, role=Message.ASSISTANT, plaintext=reply, turn_index=1)
+    return s, turn
+
+
+def test_settle_dry_run_changes_nothing_then_apply_archives(w):  # noqa: F811
+    s, _ = _unattended(w)
+    client = _as(w["jj"])
+    dry = _post(client, "settle/run", {"dry_run": True}).json()
+    assert [(r["id"], r["action"]) for r in dry["rows"]] == [(str(s.pk), "settled")]
+    s.refresh_from_db()
+    assert (s.status, s.reap_state) == (Session.ACTIVE, "")
+    done = _post(client, "settle/run", {"dry_run": False}).json()
+    assert done["counts"] == {"settled": 1}
+    s.refresh_from_db()
+    assert (s.status, s.reap_state) == (Session.ARCHIVED, "settled") and s.reaped_at
+    assert s.ownership_events.get(kind="settled").actor == w["jj"]
+
+
+def test_a_question_is_handed_to_who_set_up_its_trigger(w):  # noqa: F811
+    s, _ = _unattended(w, reply="Draft is ready.\nShould I send it to the partner?", schedule_by=w["mate"])
+    rows = housekeeping.settle(dry_run=False)
+    assert [r.action for r in rows] == ["handed_off"]
+    s.refresh_from_db()
+    assert (s.status, s.ownership, s.handoff_to) == (Session.ACTIVE, "handoff", w["mate"])
+    assert s.handoff_reason == "Should I send it to the partner?"
+    assert ownership.log_of(s)[-1]["actor"] == "system:settle"
+    # It is the person's attention row now.
+    att = _as(w["mate"]).get("/api/me/attention/").json()
+    assert any(row["key"] == f"session_handoff:{s.pk}" for row in att["now"] + att["quiet"])
+
+
+def test_a_question_with_no_trigger_goes_to_the_agents_owner(w):  # noqa: F811
+    s, _ = _unattended(w, reply="Which repo did you mean?")
+    housekeeping.settle(dry_run=False)
+    s.refresh_from_db()
+    assert (s.ownership, s.handoff_to) == ("handoff", w["jj"])
+
+
+@pytest.mark.parametrize("kw", [{"status": Turn.FAILED}, {"reply": ""}])
+def test_a_failed_or_unreadable_turn_is_left_open(w, kw):  # noqa: F811
+    s, _ = _unattended(w, **kw)
+    rows = housekeeping.settle(dry_run=False)
+    assert [r.action for r in rows] == ["left_open"]
+    s.refresh_from_db()
+    assert (s.status, s.reap_state, s.ownership) == (Session.ACTIVE, "", "")
+
+
+def test_a_classification_error_is_fail_safe(w, monkeypatch):  # noqa: F811
+    s, _ = _unattended(w)
+
+    def boom(*a, **kw):
+        raise RuntimeError("cannot read")
+
+    monkeypatch.setattr(ownership, "classify", boom)
+    assert [r.action for r in housekeeping.settle(dry_run=False)] == ["left_open"]
+    s.refresh_from_db()
+    assert s.status == Session.ACTIVE
+
+
+@pytest.mark.parametrize("kw,why", [({"mode": "manual"}, "not unattended"),
+                                    ({"origin": Turn.ORIGIN_CANOPY_WEB_CHAT}, "not unattended"),
+                                    ({"slack": True}, "Slack thread")])
+def test_a_persons_conversation_or_a_slack_thread_is_never_settled(w, kw, why):  # noqa: F811
+    s, _ = _unattended(w, **kw)
+    assert housekeeping.settle(dry_run=False) == []
+    r = _post(_as(w["jj"]), f"{s.pk}/settle", {"dry_run": False})
+    assert r.status_code == 200, r.content
+    [row] = r.json()["rows"]
+    assert row["action"] == "skipped" and why in row["why"]
+    s.refresh_from_db()
+    assert s.status == Session.ACTIVE
+
+
+@override_settings(SESSION_SETTLE_ENABLED=True)
+def test_a_turns_end_settles_its_session(w, django_capture_on_commit_callbacks):  # noqa: F811
+    s, turn = _unattended(w, status=Turn.RUNNING)
+    with django_capture_on_commit_callbacks(execute=True):
+        close_turn(turn, Turn.DONE, from_states=[Turn.RUNNING])
+    s.refresh_from_db()
+    assert (s.status, s.reap_state) == (Session.ARCHIVED, "settled")
+
+
+@pytest.mark.parametrize("paused,enabled", [(True, True), (False, False)])
+def test_the_kill_switch_and_the_setting_stop_the_turn_end_settle(w, django_capture_on_commit_callbacks,  # noqa: F811
+                                                                   paused, enabled):
+    if paused:
+        housekeeping.set_state(housekeeping.SETTLE, enabled=False, reason="hold", user=w["jj"])
+    s, turn = _unattended(w, status=Turn.RUNNING)
+    with override_settings(SESSION_SETTLE_ENABLED=enabled), django_capture_on_commit_callbacks(execute=True):
+        close_turn(turn, Turn.DONE, from_states=[Turn.RUNNING])
+        sweeps.settle_unattended_sessions()
+    s.refresh_from_db()
+    assert s.status == Session.ACTIVE
+    if paused:
+        r = _post(_as(w["jj"]), "settle/run", {"dry_run": False})
+        assert r.status_code == 409 and r.json()["error"] == ownership.SETTLE_PAUSED
+        assert _post(_as(w["jj"]), "settle/run", {"dry_run": True}).status_code == 200
+
+
+# --- continuity: a settled conversation still takes the next message ------------------
+
+def test_a_send_into_a_settled_session_reopens_it(w):  # noqa: F811
+    from apps.canopy_sessions import send
+
+    s, _ = _unattended(w)
+    housekeeping.settle(dry_run=False)
+    s.refresh_from_db()
+    assert s.status == Session.ARCHIVED
+    send.send_message(session=s, text="one more thing", user=w["jj"])
+    s.refresh_from_db()
+    assert s.status == Session.ACTIVE
+
+
+def test_new_mail_reopens_a_settled_work_session(w):  # noqa: F811
+    s, _ = _unattended(w, origin=Turn.ORIGIN_EMAIL)
+    housekeeping.settle(dry_run=False)
+    s.refresh_from_db()
+    assert s.status == Session.ARCHIVED
+    mail = Turn.objects.create(agent=w["hal"], origin=Turn.ORIGIN_EMAIL, prompt="re:", status=Turn.RUNNING,
+                               idempotency_key=uuid.uuid4().hex)
+    session_sync._reopen_for_mail(mail, s)
+    s.refresh_from_db()
+    assert s.status == Session.ACTIVE and Session.HAND_ARCHIVED_KEY not in (s.metadata or {})
+    # Reopened, it may settle again once its next turn is done.
+    assert Session.objects.filter(housekeeping.candidates_q(), pk=s.pk).exists()
+
+
+# --- stale handoffs --------------------------------------------------------------------
+
+def _stale_handoff(w):  # noqa: F811
+    r = pat_client(w["ada_login"]).post("/api/canopy-sessions/", {
+        "agent_slug": "hal", "title": "for mate", "ownership": "handoff", "handoff_to": "mate@dimagi.com",
+        "handoff_reason": "mate owns the partner call",
+        "parent": {"turn": str(w["turn"].pk), "session": str(w["parent"].pk)}}, content_type="application/json")
+    assert r.status_code == 200, r.content
+    s = Session.objects.get(pk=r.json()["id"])
+    old = timezone.now() - timedelta(days=3)
+    Session.objects.filter(pk=s.pk).update(created_at=old)
+    SessionOwnershipEvent.objects.filter(session=s).update(at=old)
+    return s
+
+
+def test_a_stale_handoff_is_nudged_once(w, monkeypatch, django_capture_on_commit_callbacks):  # noqa: F811
+    pushed = []
+    monkeypatch.setattr("apps.push.services.send_to_user", lambda user, *a, **kw: pushed.append(user) or 1)
+    s = _stale_handoff(w)
+    client = _as(w["jj"])
+    assert [x["id"] for x in client.get("/api/canopy-sessions/", {"handoff_stale": "true"}).json()] == [str(s.pk)]
+    dry = _post(client, "handoff-nudges/run", {"dry_run": True}).json()
+    assert [(r["id"], r["action"]) for r in dry["rows"]] == [(str(s.pk), "nudged")]
+    assert not s.ownership_events.filter(kind="nudged").exists() and pushed == []
+    with django_capture_on_commit_callbacks(execute=True):
+        assert len(_post(client, "handoff-nudges/run", {"dry_run": False}).json()["rows"]) == 1
+    assert pushed == [w["mate"]]
+    assert s.ownership_events.filter(kind="nudged").count() == 1
+    with django_capture_on_commit_callbacks(execute=True):
+        assert _post(client, "handoff-nudges/run", {"dry_run": False}).json()["rows"] == []
+        sweeps.nudge_stale_handoffs()
+    assert pushed == [w["mate"]]
+    # Its attention row rose to `now` with the nudge.
+    att = _as(w["mate"]).get("/api/me/attention/").json()
+    assert f"session_handoff:{s.pk}" in [r["key"] for r in att["now"]]
+
+
+def test_a_touched_handoff_is_not_stale(w):  # noqa: F811
+    s = _stale_handoff(w)
+    Turn.objects.create(chat_session=s, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="on it", status=Turn.DONE,
+                        idempotency_key=uuid.uuid4().hex)
+    Turn.objects.filter(chat_session=s).update(created_at=timezone.now() - timedelta(days=2))
+    assert housekeeping.nudge_stale_handoffs(dry_run=True) == []
+
+
+# --- runners say which canopy they run ---------------------------------------------------
+
+def test_the_runner_row_serves_its_canopy_version(w, monkeypatch):  # noqa: F811
+    from apps.harness import canopy_release
+
+    monkeypatch.setattr(canopy_release, "expected", lambda: "0.2.927")
+    box = w["box"]
+    box.health = {"checks": [], "canopy_version": "0.2.920", "canopy_plugin_version": "0.2.927"}
+    box.save(update_fields=["health"])
+    rows = _as(w["jj"]).get("/api/harness/runners/").json()
+    row = next(r for r in rows if r["id"] == str(box.pk))
+    assert (row["canopy_version"], row["canopy_plugin_version"], row["canopy_behind"]) == \
+        ("0.2.920", "0.2.927", True)
+    box.health = {"checks": []}
+    box.save(update_fields=["health"])
+    row = next(r for r in _as(w["jj"]).get("/api/harness/runners/").json() if r["id"] == str(box.pk))
+    assert (row["canopy_version"], row["canopy_behind"]) == (None, None)

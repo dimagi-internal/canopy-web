@@ -32,6 +32,7 @@ export type Capability =
   | 'projects.decide'
   | 'brain.manage'
   | 'learning.read'
+  | 'sessions.operate'
   | 'own'
   | 'control'
 
@@ -50,6 +51,7 @@ export const MINIMUM_ROLE: Record<Capability, WorkspaceRole> = {
   'projects.decide': 'admin',
   'brain.manage': 'admin',
   'learning.read': 'admin',
+  'sessions.operate': 'admin',
   own: 'owner',
   control: 'owner',
 }

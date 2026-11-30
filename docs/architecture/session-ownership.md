@@ -64,8 +64,55 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   turn `done`, an agent reply last that asks nothing, and not a sensitive conversation (whose
   words the server must not judge). Anything else, including an error while classifying, is
   `needs_judgment`, for a person or a conducting agent to close or hand off.
+* **Housekeeping is testable by hand, through the clock's own function**
+  (`apps/canopy_sessions/housekeeping.py`, module docstring). The reaper
+  (`POST /api/canopy-sessions/reaper/run`), the turn-end settle (`POST /api/canopy-sessions/settle/run`,
+  `POST /api/canopy-sessions/{session_id}/settle`) and the stale-handoff nudges
+  (`POST /api/canopy-sessions/handoff-nudges/run`) each run the very function their clock runs
+  (`ownership.reap`, `housekeeping.settle`, `housekeeping.nudge_stale_handoffs`), and `dry_run`
+  (required on the API) decides and writes nothing. Each row says `{id, title, agent, action, why}`;
+  the title only to someone who may read the session (`housekeeping.rows_out`).
+* **Who may run them: `housekeeping.operator_slugs`** — `sessions.operate` (workspace admins), or
+  whoever may start a runner's readiness drill (`harness.runners.can_administer_runner`) for the
+  workspaces that box serves (`routing_orders.runner_tenant_slugs_of`); anyone else 403
+  `not_operator`. Every refusal code of ownership and its housekeeping is declared once, at the top
+  of `ownership.py`.
+* **A kill switch in the DB, not the environment** (`SessionSweepSwitch`, `housekeeping.set_state`,
+  `GET`/`POST /api/canopy-sessions/reaper/state` and `/settle/state`, each change a settings-audit
+  row and on the row): off, the clock does nothing (`housekeeping.reaper_tick`, `settle_tick`) and a
+  run that would act is 409 `reaper_paused` / `settle_paused`; a dry run still answers. The settle
+  also needs `SESSION_SETTLE_ENABLED`.
+* **The turn-end settle closes only an unattended top-level session, and only when sure.** When a
+  turn ends done (`turn_close.close_turn` → `housekeeping.settle_after_turn`, after commit; and
+  `harness.sweeps.settle_unattended_sessions` as the backstop for a reply that arrived late), a
+  session with no parent, no ownership and no person attending it (`staleness.unattended_q`, the
+  same leg the cloud runner's sessions retire on) is judged by the reaper's classifier
+  (`ownership.classify`): clearly done → archived, `reap_state=settled`; its last reply asks
+  something → `handoff` to the person who set up its trigger, else its agent's owner
+  (`housekeeping.handoff_person`), reason = the asking line; anything else, a failed turn or an
+  error → left open, untouched.
+* **Settling never breaks a conversation.** A web send into an archived session reopens it
+  (`send.send_message` → `control.unarchive_session`); new mail reopens the thread's closed work
+  session (`session_sync._reopen_for_mail`) and anchor (`mail_anchor.revive_for_mail`); a reopened
+  settled session is a candidate again (`housekeeping.candidates_q`). A plain reply into a CLOSED
+  Slack thread is not delivered (`slack.services._closed_thread_session` → `_closed_notice`), so a
+  session bound to a Slack thread is never settled.
+* **A stale handoff is nudged once.** Open past `SESSION_HANDOFF_STALE` with no turn on it since it
+  was handed (`ownership.stale_handoffs`, also the list's `handoff_stale=true` and lineage-stats'
+  count) → one push to its person (`push.services.send_to_user`, the channel "waiting on you"
+  already uses) and a `nudged` event, which lifts its attention row (`attention.items`); never a
+  second for the same handoff (`housekeeping.nudge_stale_handoffs`).
+* **Every act names its actor**: the caller, or `system:reaper` / `system:settle` / `system:nudge`
+  (`SessionOwnershipEvent.system`, `ownership.actor_name`). `?reap_state=…&since=` windows on when it
+  was decided (`Session.reaped_at`, `api.LineageFilter.windows_decision`), so the reaps of a week
+  can be audited.
+* **Runners say which canopy they run**: the heartbeat's `health.canopy_version` (`canopy --version`)
+  and `canopy_plugin_version` (`runner/ec2/cloud_runner.py::health_report`,
+  `runner/canopy_runner/canopy_runner/cli_refresh.py::versions`), served on the runner row as
+  `canopy_version`, `canopy_plugin_version` and `canopy_behind` against `expected_canopy_version`
+  (`RunnerOut.resolve_canopy_behind`); unknown is null, never behind.
 * **Reads**: the list filters (`api.LineageFilter`: `parent_session`, `parent_turn`,
-  `ownership`, `handoff_to=me`, `reap_state`, `orphaned`) only narrow what the caller already
+  `ownership`, `handoff_to=me`, `reap_state`, `orphaned`, `handoff_stale`) only narrow what the caller already
   reads. `GET /api/canopy-sessions/lineage-stats` is counts only, over the workspaces where the
   caller holds `logs.read` (`ownership.stats`). `GET /{id}/info` serves the log and the children
   the caller can read.

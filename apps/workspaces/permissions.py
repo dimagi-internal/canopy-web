@@ -104,6 +104,12 @@ BRAIN_MANAGE = "brain.manage"
 #: already reads every turn's content here. Nobody's sessions are read without learning mode.
 LEARNING_READ = "learning.read"
 
+#: Run the session housekeeping by hand and switch it off or on: the orphan reaper, the
+#: turn-end settle and the stale-handoff nudges, each with a dry run
+#: (`canopy_sessions.housekeeping`). Admin: it is running the workspace. Whoever may start a
+#: runner's readiness drill (`can_administer_runner`) may too, for the workspaces that box serves.
+SESSIONS_OPERATE = "sessions.operate"
+
 # --- owner: the keys --------------------------------------------------------------
 
 #: Delete the workspace, nest or detach it, the shared vault, the Slack app
@@ -133,6 +139,7 @@ MINIMUM_ROLE: dict[str, str] = {
     PROJECTS_DECIDE: _M.ADMIN,
     BRAIN_MANAGE: _M.ADMIN,
     LEARNING_READ: _M.ADMIN,
+    SESSIONS_OPERATE: _M.ADMIN,
     OWN: _M.OWNER,
     CONTROL: _M.OWNER,
 }

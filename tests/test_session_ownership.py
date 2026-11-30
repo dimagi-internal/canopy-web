@@ -285,7 +285,7 @@ def _orphan(w, *, reply="All done, PR merged.", turn_status=Turn.DONE):
 
 def test_an_inert_orphan_is_reaped(w):
     child = _orphan(w)
-    assert ownership.reap() == {"reaped": 1, "needs_judgment": 0}
+    assert ownership.counts(ownership.reap()) == {"reaped": 1, "needs_judgment": 0}
     child.refresh_from_db()
     assert (child.status, child.reap_state) == (Session.ARCHIVED, "reaped")
     assert child.ownership_events.filter(kind="reaped").exists()
@@ -296,7 +296,7 @@ def test_an_inert_orphan_is_reaped(w):
                                 {"turn_status": Turn.RUNNING}])
 def test_anything_not_clearly_inert_needs_judgment(w, kw):
     child = _orphan(w, **kw)
-    ownership.reap()
+    ownership.counts(ownership.reap())
     child.refresh_from_db()
     assert (child.status, child.reap_state) == (Session.ACTIVE, "needs_judgment")
 
@@ -308,16 +308,16 @@ def test_a_classification_error_is_a_judgment_never_a_close(w, monkeypatch):
         raise RuntimeError("cannot read")
 
     monkeypatch.setattr(ownership, "inert", boom)
-    ownership.reap()
+    ownership.counts(ownership.reap())
     child.refresh_from_db()
     assert (child.status, child.reap_state) == (Session.ACTIVE, "needs_judgment")
 
 
 def test_a_fresh_or_parented_child_is_left_alone(w):
     child = _managed_child(w)
-    assert ownership.reap() == {"reaped": 0, "needs_judgment": 0}  # parent turn still running
+    assert ownership.counts(ownership.reap()) == {"reaped": 0, "needs_judgment": 0}  # parent turn still running
     Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
-    assert ownership.reap() == {"reaped": 0, "needs_judgment": 0}  # not idle long enough
+    assert ownership.counts(ownership.reap()) == {"reaped": 0, "needs_judgment": 0}  # not idle long enough
     child.refresh_from_db()
     assert child.reap_state == ""
 

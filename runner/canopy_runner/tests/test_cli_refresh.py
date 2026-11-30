@@ -105,3 +105,22 @@ def test_no_receipt_reinstalls_bare(box, monkeypatch):
     calls = []
     cli_refresh.check(home=box, run=_runner("0.2.685", calls))
     assert "--with" not in calls[-1]
+
+
+def test_versions_report_the_cli_and_the_installed_plugin(box, monkeypatch):
+    monkeypatch.setattr(cli_refresh, "_versions", {"at": 0.0, "v": {}})
+    installed = box / ".claude/plugins/installed_plugins.json"
+    installed.write_text(json.dumps({"plugins": {"canopy@canopy": [{"version": "0.2.926"}]}}))
+    calls = []
+    got = cli_refresh.versions(home=box, run=_runner("0.2.925", calls), now=1000.0)
+    assert got == {"canopy_version": "0.2.925", "canopy_plugin_version": "0.2.926"}
+    # Reused within the TTL: no second `canopy --version`.
+    cli_refresh.versions(home=box, run=_runner("0.2.999", calls), now=1100.0)
+    assert len(calls) == 1
+
+
+def test_versions_fail_open_to_unknown(box, monkeypatch):
+    monkeypatch.setattr(cli_refresh, "_versions", {"at": 0.0, "v": {}})
+    monkeypatch.setattr(cli_refresh, "canopy_cli", lambda home: None)
+    got = cli_refresh.versions(home=box / "nowhere", run=_runner("0.2.1", []), now=1.0)
+    assert got == {"canopy_version": "", "canopy_plugin_version": ""}

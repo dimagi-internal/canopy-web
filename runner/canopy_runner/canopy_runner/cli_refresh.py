@@ -91,6 +91,46 @@ def _version_of(cmd: list[str], run: Runner, env: dict) -> str:
     return (out.stdout or "") if out.returncode == 0 else ""
 
 
+#: How long a read of the installed versions is reused: the heartbeat reports them every
+#: beat, and `canopy --version` is a process.
+VERSIONS_TTL = 600
+_versions: dict = {"at": 0.0, "v": {}}
+
+
+def installed_plugin_version(home: Optional[Path] = None) -> str:
+    """The INSTALLED canopy plugin's version (Claude Code's `installed_plugins.json`), else
+    the marketplace clone's; "" when neither reads."""
+    path = (home or Path.home()) / ".claude" / "plugins" / "installed_plugins.json"
+    try:
+        entries = (json.loads(path.read_text()).get("plugins") or {}).get("canopy@canopy") or []
+        entry = entries[0] if isinstance(entries, list) and entries else {}
+        if isinstance(entry, dict) and entry.get("version"):
+            return str(entry["version"])
+    except (OSError, ValueError, AttributeError):
+        pass
+    return plugin_version(home)
+
+
+def versions(home: Optional[Path] = None, run: Runner = subprocess.run, *, now: Optional[float] = None) -> dict:
+    """`{"canopy_version", "canopy_plugin_version"}` for the heartbeat's `health` ("" =
+    unknown), read at most every VERSIONS_TTL. Never raises."""
+    now = time.time() if now is None else now
+    if _versions["v"] and now - _versions["at"] < VERSIONS_TTL:
+        return dict(_versions["v"])
+    out = {"canopy_version": "", "canopy_plugin_version": ""}
+    try:
+        home = home or Path.home()
+        cli = canopy_cli(home)
+        if cli is not None:
+            m = re.search(r"\d+\.\d+\.\d+", _version_of([str(cli), "--version"], run, _env(home)))
+            out["canopy_version"] = m.group(0) if m else ""
+        out["canopy_plugin_version"] = installed_plugin_version(home)
+    except Exception:  # noqa: BLE001 — a version is decoration on a heartbeat
+        logger.debug("could not read the canopy versions", exc_info=True)
+    _versions.update(at=now, v=out)
+    return dict(out)
+
+
 def check(home: Optional[Path] = None, run: Runner = subprocess.run) -> str:
     """One check; returns what it did ("current", "refreshed", or why it skipped)."""
     home = home or Path.home()

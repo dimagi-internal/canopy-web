@@ -144,8 +144,11 @@ class Session(models.Model):
     owner_agent = models.ForeignKey(
         "agents.Agent", on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
     )
-    #: What the orphan reaper decided (`ownership.reap`): "" | `reaped` | `needs_judgment`.
+    #: What the orphan reaper (`ownership.reap`) or the turn-end settle (`housekeeping.settle`)
+    #: decided: "" | `reaped` | `needs_judgment` | `settled`; and when (`reaped_at`, what the
+    #: list's `since`/`until` read while it filters on `reap_state`).
     reap_state = models.CharField(max_length=16, blank=True, default="", db_default="")
+    reaped_at = models.DateTimeField(null=True, blank=True)
     #: What the session DID — repos, cwd, branches, PRs, edited directories and MCP
     #: tools — folded from its transcript rows as they are ingested. Shape, sources
     #: and limits: apps/canopy_sessions/activity.py. Served on SessionOut and
@@ -1305,6 +1308,7 @@ class SessionOwnershipEvent(models.Model):
 
     CREATED, TAKE_OVER, HAND_OFF, HAND_BACK = "created", "take_over", "hand_off", "hand_back"
     CLOSED, REAPED, NEEDS_JUDGMENT, REFUSED = "closed", "reaped", "needs_judgment", "refused"
+    SETTLED, NUDGED = "settled", "nudged"
 
     session = models.ForeignKey(Session, on_delete=models.CASCADE, null=True, blank=True,
                                 related_name="ownership_events")
@@ -1322,6 +1326,9 @@ class SessionOwnershipEvent(models.Model):
                               blank=True, related_name="+")
     #: A refusal's code (`ownership.OWNERSHIP_REQUIRED` / `ownership.SPAWN_CAP`).
     code = models.CharField(max_length=32, blank=True, default="")
+    #: Canopy's own sweep that did it on its clock (`reaper`, `settle`, `nudge`), when no
+    #: person or agent did: served as `system:<name>` (`ownership.log_of`).
+    system = models.CharField(max_length=16, blank=True, default="", db_default="")
     at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:
@@ -1330,3 +1337,20 @@ class SessionOwnershipEvent(models.Model):
 
     def __str__(self) -> str:  # pragma: no cover
         return f"ownership:{self.kind}:{self.session_id}"
+
+
+class SessionSweepSwitch(models.Model):
+    """The runtime kill switch of one session sweep (`housekeeping.REAPER`, `.SETTLE`):
+    off, its clock does nothing and a manual run that would act is refused; a dry run still
+    answers. One row per sweep, made on first read, on unless someone turned it off. Who
+    changed it, when and why is on the row (and in the settings audit)."""
+
+    name = models.CharField(max_length=16, primary_key=True)
+    enabled = models.BooleanField(default=True)
+    reason = models.CharField(max_length=300, blank=True, default="")
+    changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
+                                   blank=True, related_name="+")
+    changed_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"sweep:{self.name}:{'on' if self.enabled else 'off'}"
