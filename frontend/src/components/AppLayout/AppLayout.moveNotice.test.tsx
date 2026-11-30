@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Opening something in another workspace moves the switcher; the shell says
-// so (#2991 §3), unless the person moved it themselves with the switcher.
+// so, unless the person moved it themselves with the switcher.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
