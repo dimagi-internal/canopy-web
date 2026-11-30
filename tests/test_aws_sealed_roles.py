@@ -333,3 +333,11 @@ def test_a_custodial_request_is_unchanged(w, monkeypatch):
     assert r.status_code == 201 and r.json()["delivery"] == "custodial"
     page = _browser(w.owner).get(f"/api/approvals/{AgentAwsRoleRequest.objects.get(pk=r.json()['id']).approval_id}")
     assert page.json()["client_step"] is None
+
+
+def test_a_sealed_session_is_asked_for_an_hour_at_most_whatever_the_grant(w):
+    _register(_browser(w.owner), "labs-readwrite", _seal_to_jj(w))
+    gid = _ask(w, minutes=480).json()["id"]
+    sealing = _browser(w.owner).get(f"/api/agents/ace/aws-role-requests/{gid}/sealing").json()
+    assert sealing["sts"]["duration_seconds"] == 3600
+    assert aws_sealed.sts_request(w.ace, "labs-readwrite", caller="x", seconds=60)["duration_seconds"] == 900

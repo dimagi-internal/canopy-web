@@ -177,11 +177,7 @@ done
 put_secret "$SEED_SECRET" "$TMPC/seed/manifest.json" "cloud_runner.py seed manifest — published by up.sh/fleet.sh"
 
 echo ">> rendering the fleet template (runner.cfn.yaml's own cloud-init)"
-# One Elastic IP per member the group can hold (in service + warm pool): each member claims a
-# free one at boot, so the labs roles can name every address an agent session is used from
-# (connect-labs RunnerEgressIps; the stack's EgressIps output). FLEET_EGRESS_ADDRESSES=0 opts out.
-EGRESS_ADDRESSES=${FLEET_EGRESS_ADDRESSES:-$((MAX + WARM))}
-python3 fleet_template.py fleet.cfn.yaml runner.cfn.yaml --egress-addresses "$EGRESS_ADDRESSES" > fleet.rendered.cfn.yaml
+python3 fleet_template.py fleet.cfn.yaml runner.cfn.yaml > fleet.rendered.cfn.yaml
 "${AWS[@]}" cloudformation validate-template --template-body file://fleet.rendered.cfn.yaml >/dev/null
 PARAMS=("FleetName=$NAME" "InstanceType=$INSTANCE_TYPE" "MaxMembers=$MAX")
 # Only the zones that offer the type: AWS otherwise tries one that does not (us-east-1e

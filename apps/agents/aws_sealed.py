@@ -44,9 +44,9 @@ from .models import AgentAwsRoleRequest, AwsSealedKey
 KEY_NAME = "AWS_ACCESS_KEY"
 SESSION_NAME = "AWS_SESSION"
 KV = 0
-#: How long a session a browser asks for at most: the longest grant (`MAX_MINUTES`). STS
-#: answers with no more than the role's MaxSessionDuration; the browser then asks for an hour.
-MAX_SESSION_SECONDS = AgentAwsRoleRequest.MAX_MINUTES * 60
+#: How long a session lasts at most: an hour, the labs roles' MaxSessionDuration, so keys taken off a
+#: runner stop working soon. A longer grant gets new keys from its approver ("Make new keys").
+MAX_SESSION_SECONDS = 3600
 _STS_NAME = re.compile(r"[^\w+=,.@-]")
 
 

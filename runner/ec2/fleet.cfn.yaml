@@ -155,26 +155,6 @@ Resources:
                   - !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:canopy/cloud-runner/*'
         # `cloud_runner.py --fleet-ready`: a member says it has bootstrapped. Its own
         # group only.
-        # A member takes one of its fleet's own Elastic IPs at boot (cloud_runner.py
-        # claim_egress_address): only an address tagged for this fleet, only onto a member of
-        # this fleet's group, and never one already in use (it asks --no-allow-reassociation).
-        - PolicyName: claim-a-fleet-egress-address
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              - Effect: Allow
-                Action: ec2:DescribeAddresses
-                Resource: '*'
-              - Effect: Allow
-                Action: ec2:AssociateAddress
-                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:elastic-ip/*'
-                Condition:
-                  StringEquals: { 'aws:ResourceTag/canopy-fleet-egress': !Ref FleetName }
-              - Effect: Allow
-                Action: ec2:AssociateAddress
-                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*'
-                Condition:
-                  StringEquals: { 'aws:ResourceTag/aws:autoscaling:groupName': !Sub 'canopy-fleet-${FleetName}' }
         - PolicyName: complete-own-lifecycle-hook
           PolicyDocument:
             Version: '2012-10-17'
@@ -280,12 +260,7 @@ Resources:
                       autoscaling:DescribeWarmPool, ec2:DescribeInstances ]
             Resource: '*'
 
-  # The members' Elastic IPs: `fleet_template.py --egress-addresses N` renders N here (fleet.sh:
-  # MaxMembers + WarmPoolSize), tagged canopy-fleet-egress; each member claims a free one at boot.
-  __EGRESS_ADDRESSES__
-
 Outputs:
-  __EGRESS_OUTPUT__
   RoleArn:
     Value: !GetAtt RunnerRole.Arn
   GroupName:
