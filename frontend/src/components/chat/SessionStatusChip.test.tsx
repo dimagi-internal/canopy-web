@@ -39,6 +39,14 @@ describe('SessionStatusChip', () => {
     expect(screen.getByTestId('turn-phase').textContent).toBe('idle · box-1')
   })
 
+  it('says where the bound runner is, keeping its name for the tooltip', () => {
+    const view = turnView({ state: state({ turn_status: status({ finished_at: '2026-10-31T10:05:00Z' }) }), runnerFallback: 'box-1' })
+    render(<SessionStatusChip view={view} boundRunner="box-1" runsIn="Canopy cloud" />)
+    const chip = screen.getByTestId('turn-phase')
+    expect(chip.textContent).toBe('idle · Canopy cloud')
+    expect(chip.getAttribute('title')).toBe('Runner: box-1')
+  })
+
   it('names the runner a new chat starts on', () => {
     render(<SessionStatusChip view={turnView({ state: state() })} requestedRunner="laptop" />)
     expect(screen.getByTestId('chat-requested-runner').textContent).toContain('starts on laptop')

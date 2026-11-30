@@ -23,6 +23,7 @@ import { ActorChip } from '@/components/people/ActorChip'
 import { StateDot } from '@/components/sessions/StateDot'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
 import { scopedPath } from '../../lib/scopedLinks'
+import { runsInLabel } from '@/lib/vocabulary'
 
 /** An independent on/off filter — deliberately shaped unlike the sort segments
  *  beside it, so the row does not read as four options where you pick one. */
@@ -499,13 +500,24 @@ export function ChatSessionsPanel({
                         <TurnModeBadge mode={s.turn_mode} testId={`session-mode-${s.id}`} />
                         {relativeAge(s.last_activity_at, now, { seconds: false })}
                       </span>
-                      {display.runner && (
+                      {/* "Runs in" a member's words (Canopy cloud / <owner>'s
+                          computer); the runner's own name is the tooltip. A
+                          session with no bound runner still names the one it
+                          ran on or will start on. */}
+                      {s.runner_name && s.runner_location ? (
+                        <span
+                          className="text-muted-foreground"
+                          data-testid={`session-runs-in-${s.id}`}
+                          title={`Runner: ${s.runner_name}`}
+                        >
+                          {runsInLabel(s.runner_location, s.runner_owner_name)}
+                        </span>
+                      ) : display.runner && (
                         <span
                           className="text-muted-foreground"
                           title={display.runnerRequested ? `Starts on ${s.requested_runner_name} with its first message` : undefined}
                         >
                           {display.runner}
-                          {s.runner_name && s.runner_location ? ` · ${s.runner_location}` : ''}
                         </span>
                       )}
                     </div>

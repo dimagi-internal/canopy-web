@@ -74,7 +74,7 @@ def visible_turns_qs(request: HttpRequest, *, slugs: set[str] | None = None, own
     if slugs is None:
         slugs = wsvc.request_workspace_slugs(request)
     qs = Turn.objects.select_related(
-        "agent", "claimed_by", "initiator_user", "initiator_contact",
+        "agent", "claimed_by", "claimed_by__owner", "initiator_user", "initiator_contact",
         "pinned_runner", "requested_turn_mode_by",
         # A chat turn's session and its agent are read per row by TurnOut.
         "chat_session", "chat_session__agent",

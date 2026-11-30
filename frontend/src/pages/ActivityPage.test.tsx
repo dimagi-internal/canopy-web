@@ -7,7 +7,7 @@ vi.mock('@/api/turns', () => ({
   listTurns: vi.fn(async () => [{
     id: 't1', agent_slug: 'hal', project: '', target: 'hal', workspace_slug: 'connect',
     origin: 'api', status: 'done', routing: 'any', prompt: '', origin_ref: {},
-    claimed_by_name: 'cloud', enqueued_by_email: null, initiator: {}, session_id: '',
+    claimed_by_name: 'cloud', claimed_by_location: 'cloud', claimed_by_owner_name: '', enqueued_by_email: null, initiator: {}, session_id: '',
     result_note: '', content_hidden: true, created_at: new Date().toISOString(),
   }]),
   listTurnEvents: vi.fn(async () => []),
@@ -42,6 +42,8 @@ describe('ActivityPage logs', () => {
 
   it('shows the turn log by default', async () => {
     at('/w/connect/activity')
-    expect(await screen.findByText('cloud')).toBeTruthy()
+    // A member reads where it ran; the runner's name is the cell's tooltip.
+    const cell = await screen.findByText('Canopy cloud')
+    expect(cell.getAttribute('title')).toBe('Runner: cloud')
   })
 })

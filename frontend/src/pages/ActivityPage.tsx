@@ -7,7 +7,7 @@ import { EventLedger } from "@/components/activity/EventLedger";
 import { JobLog } from "@/components/activity/JobLog";
 import { EventLogTable, McpCallsTable } from "@/components/activity/WorkspaceLogs";
 import { relativeAge } from "@/lib/relativeAge";
-import { triggerLabel } from "@/lib/vocabulary";
+import { runsInLabel, triggerLabel } from "@/lib/vocabulary";
 import { Td, Th, Tr } from '@/components/DataTable'
 import {
   type Turn,
@@ -128,7 +128,7 @@ export default function ActivityPage() {
                 <Th density="roomy">Time</Th>
                 <Th density="roomy">Agent</Th>
                 <Th density="roomy">Trigger</Th>
-                <Th density="roomy">Runner</Th>
+                <Th density="roomy" title="Where it ran (hover a row for the runner's name)">Runs in</Th>
                 <Th density="roomy">Status</Th>
               </Tr>
             </thead>
@@ -169,7 +169,9 @@ function TurnRow({ turn, now, open, onToggle }: {
             {launcherOf(turn) && <>· <ActorChip actor={{ kind: "person", email: launcherOf(turn)! }} /></>}
           </span>
         </Td>
-        <Td density="roomy" tone="secondary">{turn.claimed_by_name ?? "—"}</Td>
+        <Td density="roomy" tone="secondary" title={turn.claimed_by_name ? `Runner: ${turn.claimed_by_name}` : undefined}>
+          {runsInLabel(turn.claimed_by_location, turn.claimed_by_owner_name) || "—"}
+        </Td>
         <Td density="roomy">
           <span className={`inline-block rounded border px-1.5 py-0.5 text-xs ${statusToken(turn.status)}`}>
             {turn.status}

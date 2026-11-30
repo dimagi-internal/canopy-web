@@ -27131,6 +27131,13 @@ export interface components {
             };
             /** Claimed By Name */
             readonly claimed_by_name: string | null;
+            /** Claimed By Location */
+            readonly claimed_by_location?: string | null;
+            /**
+             * Claimed By Owner Name
+             * @default
+             */
+            readonly claimed_by_owner_name: string;
             /** Enqueued By Email */
             readonly enqueued_by_email: string | null;
             readonly initiator: components["schemas"]["InitiatorOut"];
@@ -47793,6 +47800,13 @@ export interface components {
             };
             /** Claimed By Name */
             readonly claimed_by_name: string | null;
+            /** Claimed By Location */
+            readonly claimed_by_location?: string | null;
+            /**
+             * Claimed By Owner Name
+             * @default
+             */
+            readonly claimed_by_owner_name: string;
             /** Enqueued By Email */
             readonly enqueued_by_email: string | null;
             readonly initiator: components["schemas"]["InitiatorOut"];
@@ -51209,6 +51223,11 @@ export interface components {
             readonly runner_host: string;
             /** Runner Location */
             readonly runner_location?: string | null;
+            /**
+             * Runner Owner Name
+             * @default
+             */
+            readonly runner_owner_name: string;
             /** Requested Runner Name */
             readonly requested_runner_name?: string | null;
             /**
@@ -52480,6 +52499,11 @@ export interface components {
             readonly runner_host: string;
             /** Runner Location */
             readonly runner_location?: string | null;
+            /**
+             * Runner Owner Name
+             * @default
+             */
+            readonly runner_owner_name: string;
             /** Requested Runner Name */
             readonly requested_runner_name?: string | null;
             /**
