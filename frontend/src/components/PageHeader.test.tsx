@@ -33,7 +33,7 @@ describe('PageHeader', () => {
   })
 
   it('is the only way the core screens draw their H1', () => {
-    // canopy-web#2991 §5: Home, Agents, an agent's page, Tasks, Projects, Apps, Sessions, Activity
+    // Home, Agents, an agent's page, Tasks, Projects, Apps, Sessions, Activity
     // and both Settings pages open with PageHeader. A hand-written <h1> or the rail-shell
     // WorkbenchSubHeader (which draws its own H1) brings back a second, differently-sized name.
     const raw = import.meta.glob(

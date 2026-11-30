@@ -2,7 +2,7 @@ import { createContext, useContext, type JSX, type ReactNode } from 'react'
 import { cn } from 'canopy-ui/lib'
 
 /**
- * The one page header (canopy-web#2991 §5): the page's name as its only H1, one line under it
+ * The one page header: the page's name as its only H1, one line under it
  * saying what the page is for, and the page's primary action on the right. Home, Agents, an
  * agent's page, Tasks, Projects, Apps, Sessions, Activity and both Settings pages all open with
  * it, so a page's name sits in the same place, at the same size, everywhere.
