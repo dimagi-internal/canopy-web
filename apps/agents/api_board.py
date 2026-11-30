@@ -78,7 +78,7 @@ router = Router(auth=session_auth, tags=["agents"])
 def list_projects(request: HttpRequest, slug: str, status: str = "") -> list[AgentProjectOut]:
     agent = agent_for_read(request, slug)
     projects = services.list_projects(agent, status=status, user=request.user)
-    work.annotate_projects(projects)
+    work.annotate_projects(projects, viewer=request.user)
     return [AgentProjectOut.model_validate(p) for p in projects]
 
 

@@ -613,6 +613,35 @@ def test_agent_roster_counts_are_the_lists_its_page_shows(c):
     assert row["waiting_tasks"] == 3
 
 
+def test_projects_list_counts_are_the_task_lists_they_link_to(c):
+    """Each count on the Projects page links to Tasks for that project: Open to
+    `?project=<address>&tab=all` (open categories), Waiting on you to
+    `&tab=waiting` (`waiting=me`). So each is the count of that list."""
+    client, agent, u = c
+    p = AgentProject.objects.create(workspace=agent.workspace, name="IDM talk", handle="idm-talk", status="active")
+    AgentProject.objects.create(workspace=agent.workspace, name="Quiet", handle="quiet", status="active")
+    AgentTask.objects.create(agent=agent, ext_id="T1", title="open", status="todo", project=p)
+    AgentTask.objects.create(agent=agent, ext_id="T2", title="on you", status="todo", project=p, waiting_on_user=u)
+    someone = User.objects.create_user("an", "an@dimagi.com", "pw")
+    AgentTask.objects.create(agent=agent, ext_id="T3", title="on them", status="todo", project=p,
+                             waiting_on_user=someone)
+    AgentTask.objects.create(agent=agent, ext_id="T4", title="done", status="done", project=p)
+
+    rows = {r["address"]: r for r in client.get("/api/projects/", {"status": "open"}).json()}
+    row = rows["connect/idm-talk"]
+    open_ = client.get("/api/tasks/count/", {"project": row["address"],
+                                              "category": "triage,backlog,unstarted,started"}).json()["count"]
+    assert row["open_task_count"] == open_ == 3
+    waiting = client.get("/api/tasks/count/", {"project": row["address"], "waiting": "me"}).json()["count"]
+    assert row["waiting_on_you"] == waiting == 1
+    assert row["waiting_task_count"] == 2  # on anyone: not what the page shows any more
+    assert rows["connect/quiet"]["waiting_on_you"] == 0
+    # The agent page's Projects tab draws the same table from its own list.
+    p.member_agents.add(agent)
+    on_agent = {r["address"]: r for r in client.get("/api/agents/eva/projects/").json()}
+    assert on_agent["connect/idm-talk"]["waiting_on_you"] == 1
+
+
 def _other_workspace_project():
     owner = User.objects.create_user("bee", "bee@dimagi.com", "pw")
     ws_b = Workspace.objects.create(slug="other-org", display_name="Other", created_by=owner)

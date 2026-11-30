@@ -436,6 +436,10 @@ class AgentProjectOut(StrictModel):
     open_task_count: int = 0
     #: Live tasks with an open ask or parked on a person (`services.waiting_q`).
     waiting_task_count: int = 0
+    #: Its tasks waiting on the reader (`waiting=me`): what Tasks lists at
+    #: `?project=<address>&tab=waiting`. Set by the project lists
+    #: (`annotate_projects(viewer=)`); 0 on a single project's read.
+    waiting_on_you: int = 0
     #: The task this project grew out of, if it did.
     spawned_from: SpawnedFromOut | None = Field(
         default=None, validation_alias=AliasChoices("spawned_from_ref", "spawned_from"))

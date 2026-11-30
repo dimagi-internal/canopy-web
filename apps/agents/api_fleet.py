@@ -240,7 +240,7 @@ def list_fleet_projects(request: HttpRequest, status: str = "active",
     # `scope` is accepted and ignored: every project is the workspace's now.
     if repo_slug:
         qs = qs.filter(repo_slug=repo_slug)
-    return _project_rows(qs, status=status)
+    return _project_rows(qs, status=status, viewer=request.user)
 
 
 @router.get("/me/projects/", response=list[AgentProjectOut],
@@ -257,17 +257,17 @@ def list_my_projects(request: HttpRequest, status: str = "active") -> list[Agent
         AgentProject.objects.filter(Q(owner_user=request.user) | Q(people__user=request.user),
                                     services.project_read_q(request.user),
                                     workspace_id__in=listed_agent_workspaces(request)).distinct(),
-        status=status,
+        status=status, viewer=request.user,
     ))
 
 
-def _project_rows(qs, *, status: str) -> list[AgentProjectOut]:
+def _project_rows(qs, *, status: str, viewer) -> list[AgentProjectOut]:
     if status == "open":
         qs = qs.filter(status__in=AgentProject.OPEN_STATUSES)
     elif status:
         qs = qs.filter(status__in=[st.strip() for st in status.split(",") if st.strip()])
     projects = list(qs.select_related("agent", "owner_user").prefetch_related("shares").order_by("workspace_id", "-updated_at"))
-    work.annotate_projects(projects)
+    work.annotate_projects(projects, viewer=viewer)
     return [AgentProjectOut.model_validate(p) for p in projects]
 
 
@@ -344,7 +344,7 @@ def list_workspace_projects(request: HttpRequest, status: str = "") -> list[Agen
     all."""
     listed = listed_agent_workspaces(request)
     projects = services.workspace_projects(listed, status=status, steward_workspaces=listed, user=request.user)
-    work.annotate_projects(projects)
+    work.annotate_projects(projects, viewer=request.user)
     return [AgentProjectOut.model_validate(p) for p in projects]
 
 

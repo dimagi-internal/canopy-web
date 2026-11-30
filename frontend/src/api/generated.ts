@@ -34830,6 +34830,11 @@ export interface components {
              * @default 0
              */
             readonly waiting_task_count: number;
+            /**
+             * Waiting On You
+             * @default 0
+             */
+            readonly waiting_on_you: number;
             readonly spawned_from?: components["schemas"]["SpawnedFromOut"] | null;
             /**
              * Created At
@@ -35046,6 +35051,11 @@ export interface components {
              * @default 0
              */
             readonly waiting_task_count: number;
+            /**
+             * Waiting On You
+             * @default 0
+             */
+            readonly waiting_on_you: number;
             readonly spawned_from?: components["schemas"]["SpawnedFromOut"] | null;
             /**
              * Created At

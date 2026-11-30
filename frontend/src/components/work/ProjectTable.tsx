@@ -1,6 +1,6 @@
 // THE project row — one dense table, the same on the workspace's Projects page
 // and an agent's Projects tab: name, status, health (or "Update missing"),
-// lead person and lead agent, the other agents, progress, open and waiting
+// lead person and lead agent, the other agents, progress, open and waiting-on-you
 // counts, target date, last change. A row's name opens the project's one page
 // (`url`). The filter bar beside it (status, text, sort) is shared too.
 import type { JSX, ReactNode } from 'react'
@@ -9,11 +9,31 @@ import { cn } from 'canopy-ui/lib'
 
 import type { Project } from '@/api/work'
 import { relativeAge } from '@/lib/relativeAge'
+import { scopedPath } from '@/lib/scopedLinks'
 
 import { PROJECT_STATUSES } from './meta'
 import { AgentList, AgentName, HealthBadge, PersonalBadge, PersonName, ProgressBar, ProjectStatusBadge } from './projectBits'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { WorkspaceBadge } from '@/components/WorkspaceBadge'
+
+/** Tasks filtered to one project: `all` (open tasks, its default categories) or
+ *  `waiting` (waiting on you). The counts in a project row are these lists'
+ *  (`open_task_count`, `waiting_on_you`), as an agent row's are its tabs.
+ *  null when the project has no address to filter by. */
+export function projectTasksPath(p: Pick<Project, 'address' | 'workspace'>, tab: 'all' | 'waiting'): string | null {
+  if (!p.address || !p.workspace) return null
+  return scopedPath(p.workspace, `/tasks?project=${encodeURIComponent(p.address)}&tab=${tab}`)
+}
+
+/** A count that opens the list it counts. */
+function TaskCount({ n, to, label }: { n: number; to: string | null; label: string }): JSX.Element {
+  if (!to) return <>{n}</>
+  return (
+    <Link to={to} aria-label={`${n} ${label}`} className="hover:underline">
+      {n}
+    </Link>
+  )
+}
 
 /** Still in play: what "Open" means on the Projects page (the server's `status=open`). */
 export const OPEN_PROJECT_STATUSES: readonly Project['status'][] = ['proposed', 'planned', 'active', 'paused']
@@ -161,8 +181,10 @@ export function ProjectTable({
             {showLeadAgent && <Th density="tight" align="left" label hideBelow="md">Lead agent</Th>}
             <Th density="tight" align="left" label hideBelow="lg">Agents</Th>
             <Th density="tight" align="left" label>Progress</Th>
-            <Th density="tight" align="right" label>Open</Th>
-            <Th density="tight" align="right" label>Waiting</Th>
+            <Th density="tight" align="right" label title="Open tasks: Tasks, filtered to the project">Open</Th>
+            <Th density="tight" align="right" label title="Its tasks waiting on you: Tasks, Waiting on you, filtered to the project">
+              Waiting on you
+            </Th>
             <Th density="tight" align="left" label hideBelow="sm">Target</Th>
             <Th density="tight" align="right" label hideBelow="md" className="pr-3">Updated</Th>
           </tr>
@@ -202,14 +224,16 @@ export function ProjectTable({
                 <Td density="tight">
                   <ProgressBar done={p.done_task_count} total={p.task_count} />
                 </Td>
-                <Td density="tight" numeric align="right">{p.open_task_count}</Td>
+                <Td density="tight" numeric align="right">
+                  <TaskCount n={p.open_task_count} to={projectTasksPath(p, 'all')} label="open tasks" />
+                </Td>
                 <Td
                   density="tight"
                   align="right"
                   numeric
-                  className={p.waiting_task_count ? 'font-medium text-warning' : 'text-muted-foreground'}
+                  className={p.waiting_on_you ? 'font-medium text-warning' : 'text-muted-foreground'}
                 >
-                  {p.waiting_task_count}
+                  <TaskCount n={p.waiting_on_you} to={projectTasksPath(p, 'waiting')} label="tasks waiting on you" />
                 </Td>
                 <Td density="tight" tone="secondary" nowrap hideBelow="sm" className="text-[12px]">
                   {shortDate(p.target_date) || <span className="text-foreground-subtle">—</span>}
