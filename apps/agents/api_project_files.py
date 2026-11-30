@@ -7,6 +7,8 @@ member agents' turns with the project's vault. Doc: `docs/architecture/project-f
 """
 from __future__ import annotations
 
+import logging
+
 from django.http import HttpRequest
 from ninja import Router
 from ninja.errors import HttpError
@@ -15,13 +17,16 @@ from apps.api.auth import session_auth
 from apps.api.errors import TYPE_CONFLICT, TYPE_FORBIDDEN, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError, refusals
 from apps.api.route_gates import gate
 from apps.events import audit
+from apps.events import services as events
 from apps.harness import act_as, acting_person
 from apps.passkeys import stepup
+from apps.tokens import kinds
+from apps.workspaces import links
 
 from . import project_files as pf
 from . import project_members
-from .gates import may_edit_project, project_ws_or_404
-from .models import ProjectFilesRevision
+from .gates import project_ws_or_404
+from .models import Agent, ProjectFilesRevision
 from .schemas import (
     ProjectFileOut,
     ProjectFilesDraftIn,
@@ -30,9 +35,11 @@ from .schemas import (
     ProjectFilesRevisionOut,
     ProjectFilesRevisionSummaryOut,
     ProjectFilesRollbackIn,
+    ProjectFilesSettingsIn,
 )
 
 router = Router(auth=session_auth, tags=["projects"])
+logger = logging.getLogger(__name__)
 
 _TYPES = {404: TYPE_NOT_FOUND, 403: TYPE_FORBIDDEN, 409: TYPE_CONFLICT, 422: TYPE_VALIDATION}
 _BASE = "/workspace-projects/{workspace}/{handle}/files"
@@ -45,34 +52,96 @@ def _problem(exc: pf.Refused) -> ProblemError:
     return ProblemError(exc.status, str(exc), type_=_TYPES.get(exc.status, TYPE_CONFLICT), members=members)
 
 
+# --- who writes a project's files: the people and agents its vault already opens to ----------------
+#
+# Drafting and publishing are both open to exactly the set the project's vault opens to: its people
+# (lead, members, admins, an owner of its workspace), acting as themselves or through an act-as-you
+# permission, and the logins of its lead agent and member agents, whose turns already receive the
+# vault. Nobody outside that set can write code that runs with secrets they could not already read.
+# Within it, `project_files.person_publishes` decides whether an agent may publish too.
+
+PERSON, AGENT = "person", "agent"
+
+
+def _writer(request: HttpRequest, project):
+    """`(PERSON, grant)`, `(AGENT, agent)`, or why the caller may not write the project's files (a str)."""
+    got = acting_person.person_or_act_as(request)
+    if not isinstance(got, str):
+        user, grant = got
+        if project_members.is_member(project, user) or project_members.may_manage(project, user):
+            return PERSON, grant
+        return "not_on_project"
+    cred = getattr(request, "auth_credential", None) or {}
+    user = request.user
+    if (got in ("agent_login", "turn_login", "turn", "on_behalf") and getattr(user, "is_authenticated", False)
+            and kinds.kind_of(cred) in (kinds.KINDS[kinds.PAT], kinds.KINDS[kinds.OAUTH])):
+        agent = Agent.objects.filter(user_id=user.pk).first()
+        if agent is not None:
+            return (AGENT, agent) if pf.is_working_agent(project, agent) else "agent_not_on_project"
+    return got
+
+
+def _may_write(request: HttpRequest, project) -> bool:
+    return not isinstance(_writer(request, project), str)
+
+
 def _may_publish(request: HttpRequest, project) -> bool:
-    return (not isinstance(acting_person.person_or_act_as(request), str)
-            and project_members.may_manage(project, request.user))
+    w = _writer(request, project)
+    return not isinstance(w, str) and (w[0] == PERSON or not pf.person_publishes(project))
 
 
 def _publisher(request: HttpRequest, workspace: str, handle: str):
-    """The project, when the caller is a person who may publish its files; else 403.
+    """`(project, kind, who)` when the caller may publish (or roll back) the project's files; else 403.
 
-    A person's own act, or an agent's acting AS that person under an act-as-you permission
-    they approved with their passkey (`acting_person.person_or_act_as`: live, `write`, naming
-    no other turn), exactly as for a stored agent's definition. Never an agent's own login, a
-    turn's token or a conversation's caller token. The audit row names the agent that acted."""
+    One of the project's people (as themselves, or an agent acting as them under an act-as-you
+    permission), or its lead or a member agent's own login unless only a person publishes here
+    (`project_files.person_publishes`). Never a conversation's caller token, a runner, or anyone
+    outside the set the project's vault opens to."""
     project = project_ws_or_404(request, workspace, handle)
-    got = acting_person.person_or_act_as(request)
-    if isinstance(got, str):
-        raise ProblemError(403, "publishing a project's files is a person's own act (or an agent's acting as them "
-                           "under an act-as-you permission), never an agent's login or a turn's token: what is "
-                           "published runs with the project's vault",
-                           type_=TYPE_FORBIDDEN, members={"error": "not_a_publisher", "reason": got})
-    if not project_members.may_manage(project, request.user):
-        raise ProblemError(403, "publishing a project's files takes its lead, an admin on it, or an owner of its "
-                           "workspace", type_=TYPE_FORBIDDEN, members={"error": "not_a_publisher",
-                                                                        "reason": "not_project_admin"})
-    grant = got[1]
-    if grant is not None:
-        audit.note_acting(request, {"agent": act_as.actor(grant), "act_as_grant": str(grant.pk),
-                                    "for_id": grant.person_id, "for": grant.person.email})
-    return project
+    w = _writer(request, project)
+    if isinstance(w, str):
+        raise ProblemError(403, "publishing a project's files takes one of the people or agents its vault opens to: "
+                           "its lead, members and admins, an owner of its workspace, or its lead and member agents",
+                           type_=TYPE_FORBIDDEN, members={"error": "not_a_publisher", "reason": w})
+    kind, who = w
+    if kind == AGENT and pf.person_publishes(project):
+        raise ProblemError(403, f"only a person publishes {project.address}'s files: other workspaces' agents run "
+                           "them, so its people review each change (they can change that on the project page)",
+                           type_=TYPE_FORBIDDEN, members={"error": "not_a_publisher", "reason": "person_publishes"})
+    if kind == PERSON and who is not None:
+        audit.note_acting(request, {"agent": act_as.actor(who), "act_as_grant": str(who.pk),
+                                    "for_id": who.person_id, "for": who.person.email})
+    return project, kind, who
+
+
+def _tell_the_people(project, rev, agent, *, what: str) -> None:
+    """An agent changed the code that runs with the project's vault: tell its people, with the
+    change a click away. An event on the workspace, and one email to each person on it. Never raises."""
+    from django.conf import settings  # noqa: PLC0415 — only an agent's publish pays
+    from django.core.mail import send_mail  # noqa: PLC0415 — only an agent's publish pays
+
+    url = links.scoped_url(project.workspace, f"/projects/{project.handle}") + "#files"
+    name = agent.name or agent.slug
+    summary = f"{name} {what} revision {rev.number} of {project.address}'s files"
+    try:
+        events.record([{"source": "agents.project_files", "kind": "project.files.published_by_agent",
+                        "level": "info", "key": f"{project.pk}:{rev.number}", "summary": summary,
+                        "payload": {"project": project.address, "revision": rev.number, "agent": agent.slug,
+                                    "message": rev.message[:500], "url": url}}], workspace=project.workspace)
+    except Exception:  # noqa: BLE001 — the notice must not undo the publish
+        logger.exception("project files: could not record %s", summary)
+    changes = "\n".join(f"  {c['change']}: {c['path']}" for c in pf.changes_between(rev.parent, rev)) or "  (none)"
+    for m in project_members.members(project).values():
+        email = getattr(m.user, "email", "")
+        if not email:
+            continue
+        try:
+            send_mail(subject=f"{name} published new files on {project.name}",
+                      message=(f"{summary}.\n\n{rev.message}\n\nFiles changed:\n{changes}\n\n"
+                               f"Review or roll it back: {url}\n"),
+                      from_email=settings.DEFAULT_FROM_EMAIL, recipient_list=[email], fail_silently=True)
+        except Exception:  # noqa: BLE001 — see docstring
+            logger.exception("project files: could not email %s", email)
 
 
 def _who(user) -> str:
@@ -101,13 +170,15 @@ def get_project_files(request: HttpRequest, workspace: str, handle: str) -> Proj
     project sees the live files."""
     project = project_ws_or_404(request, workspace, handle)
     live_rev = pf.live(project)
-    editor = may_edit_project(request, project)
+    editor = _may_write(request, project)
     pending = pf.draft(project) if editor else None
     return ProjectFilesOut(
         project=project.address, live=_revision_out(live_rev) if live_rev else None,
         draft=_revision_out(pending) if pending else None,
         skills=[{"name": n, **e} for n, e in sorted(pf.skills(live_rev).items())],
-        may_draft=editor, may_publish=_may_publish(request, project), policy=list(pf.EDITABLE_GLOBS))
+        may_draft=editor, may_publish=_may_publish(request, project), policy=list(pf.EDITABLE_GLOBS),
+        person_publishes=pf.person_publishes(project), person_publishes_set=project.files_person_publishes,
+        may_set_person_publishes=_may_set(request, project))
 
 
 @router.get(f"{_BASE}/revisions/", response=list[ProjectFilesRevisionSummaryOut],
@@ -117,7 +188,7 @@ def list_project_file_revisions(request: HttpRequest, workspace: str, handle: st
                                 ) -> list[ProjectFilesRevisionSummaryOut]:
     project = project_ws_or_404(request, workspace, handle)
     rows = ProjectFilesRevision.objects.filter(project=project).select_related("author_user", "published_by")
-    if not may_edit_project(request, project):
+    if not _may_write(request, project):
         rows = rows.exclude(status__in=(pf.DRAFT, pf.DISCARDED))
     return [ProjectFilesRevisionSummaryOut(
         number=r.number, status=r.status, message=r.message, author=_who(r.author_user),
@@ -135,7 +206,7 @@ def get_project_file(request: HttpRequest, workspace: str, handle: str, path: st
     by those who may change the project."""
     project = project_ws_or_404(request, workspace, handle)
     rev = pf.revision(project, revision) if revision is not None else pf.live(project)
-    if rev is not None and rev.status in (pf.DRAFT, pf.DISCARDED) and not may_edit_project(request, project):
+    if rev is not None and rev.status in (pf.DRAFT, pf.DISCARDED) and not _may_write(request, project):
         rev = None
     data = pf.read(rev, path) if rev is not None else None
     if data is None:
@@ -146,17 +217,22 @@ def get_project_file(request: HttpRequest, workspace: str, handle: str, path: st
 
 @router.put(f"{_BASE}/draft", response={200: ProjectFilesRevisionOut, **refusals(403, 409, 422)},
             summary="Make or replace a project's draft of its files")
-# an editor of its workspace or its lead agent's, a person on it, or a working agent's own login
-@gate("agent.work", "agent-login", "self", "project-member", kind="content")
+# the people and agents its vault opens to (`_writer`): a person on it, or its lead or a member agent's login
+@gate("agent-login", "self", "project-member", kind="content")
 def put_project_files_draft(request: HttpRequest, workspace: str, handle: str,
                             payload: ProjectFilesDraftIn) -> ProjectFilesRevisionOut:
     """`{base, changes: [{path, content | null}], message}`: the changes are made on the
-    live revision `base` (0 while nothing is live) and replace any earlier draft. Nothing
-    runs until a person who may publish it does. Every file is held to the policy
+    live revision `base` (0 while nothing is live) and replace any earlier draft. Written by
+    the people and agents the project's vault opens to: its lead, members and admins, an
+    owner of its workspace, and its lead and member agents. Nothing runs until it is
+    published. Every file is held to the policy
     (`policy` on `GET …/files/`): text only, no executable, nothing shaped like a secret."""
     project = project_ws_or_404(request, workspace, handle)
-    if not may_edit_project(request, project):
-        raise HttpError(403, "drafting a project's files requires the editor role, being on it, or being its agent")
+    why = _writer(request, project)
+    if isinstance(why, str):
+        raise ProblemError(403, "a project's files are written by the people and agents its vault opens to: its lead, "
+                           "members and admins, an owner of its workspace, and its lead and member agents",
+                           type_=TYPE_FORBIDDEN, members={"error": "not_a_writer", "reason": why})
     try:
         rev = pf.create_draft(project, base=payload.base, message=payload.message, by=request.user,
                               changes=[c.model_dump() for c in payload.changes])
@@ -168,13 +244,16 @@ def put_project_files_draft(request: HttpRequest, workspace: str, handle: str,
 @router.post(f"{_BASE}/draft/{{number}}/publish", response={200: ProjectFilesRevisionOut,
                                                              **refusals(403, 404, 409)},
              summary="Publish a project's draft of its files")
-# its lead, an admin on it or a workspace owner, as a person: never an agent login or a turn's token
-@gate("project-admin", "own", setting=True, step_up=True)  # browser: + step-up; a person's PAT allowed
+# the people and agents its vault opens to; an agent only where a person does not publish (`_publisher`)
+@gate("project-member", "agent-login", setting=True, step_up=True)  # browser: + step-up; a PAT allowed
 def publish_project_files(request: HttpRequest, workspace: str, handle: str, number: int,
                           payload: ProjectFilesPublishIn) -> ProjectFilesRevisionOut:
     """What is published runs in the project's member agents' turns, with every vault
-    attached to the project, so only the people those vaults open to publish it."""
-    project = _publisher(request, workspace, handle)
+    attached to the project, so it is published only by the people and agents those vaults
+    already open to: a person on it, or its lead or a member agent unless the project has
+    only a person publish (`person_publishes`, on by default when it is shared with other
+    workspaces). An agent's publish is told to the project's people."""
+    project, kind, who = _publisher(request, workspace, handle)
     if stepup.is_browser(request):
         stepup.require_recent_step_up(request)
     before = pf.live(project)
@@ -186,18 +265,20 @@ def publish_project_files(request: HttpRequest, workspace: str, handle: str, num
                       before={"revision": before.number, "root_sha256": before.root_sha256} if before else None,
                       after={"revision": rev.number, "root_sha256": rev.root_sha256}, workspace=project.workspace,
                       summary=f"published revision {rev.number} of {project.address}'s files")
+    if kind == AGENT:
+        _tell_the_people(project, rev, who, what="published")
     return _revision_out(rev)
 
 
 @router.delete(f"{_BASE}/draft/{{number}}", response={200: ProjectFilesRevisionOut, **refusals(403, 404, 409)},
                summary="Discard a project's draft of its files")
 # its author, or whoever may publish it
-@gate("agent.work", "agent-login", "self", "project-member", kind="content")
+@gate("agent-login", "self", "project-member", kind="content")
 def discard_project_files_draft(request: HttpRequest, workspace: str, handle: str,
                                 number: int) -> ProjectFilesRevisionOut:
     project = project_ws_or_404(request, workspace, handle)
     rev = pf.revision(project, number)
-    if rev is None or not may_edit_project(request, project):
+    if rev is None or not _may_write(request, project):
         raise HttpError(404, f"{project.address} has no draft {number}")
     if rev.author_user_id != getattr(request.user, "pk", None) and not _may_publish(request, project):
         raise HttpError(403, "a draft is discarded by whoever wrote it, or by someone who may publish it")
@@ -210,11 +291,11 @@ def discard_project_files_draft(request: HttpRequest, workspace: str, handle: st
 @router.post(f"{_BASE}/revisions/{{number}}/rollback", response={200: ProjectFilesRevisionOut,
                                                                   **refusals(403, 409)},
              summary="Publish an earlier revision of a project's files again, as a new revision")
-# its lead, an admin on it or a workspace owner, as a person: never an agent login or a turn's token
-@gate("project-admin", "own", setting=True, step_up=True)  # browser: + step-up; a person's PAT allowed
+# as publishing (`_publisher`): a rollback publishes an earlier revision again
+@gate("project-member", "agent-login", setting=True, step_up=True)  # browser: + step-up; a PAT allowed
 def rollback_project_files(request: HttpRequest, workspace: str, handle: str, number: int,
                            payload: ProjectFilesRollbackIn) -> ProjectFilesRevisionOut:
-    project = _publisher(request, workspace, handle)
+    project, kind, who = _publisher(request, workspace, handle)
     if stepup.is_browser(request):
         stepup.require_recent_step_up(request)
     before = pf.live(project)
@@ -226,4 +307,37 @@ def rollback_project_files(request: HttpRequest, workspace: str, handle: str, nu
                       before={"revision": before.number, "root_sha256": before.root_sha256} if before else None,
                       after={"revision": rev.number, "root_sha256": rev.root_sha256}, workspace=project.workspace,
                       summary=f"rolled {project.address}'s files back to revision {number} (now {rev.number})")
+    if kind == AGENT:
+        _tell_the_people(project, rev, who, what=f"rolled back to revision {number}, as")
     return _revision_out(rev)
+
+
+def _may_set(request: HttpRequest, project) -> bool:
+    """Who decides whether an agent may publish here: the people who decide who is on it."""
+    return acting_person.is_person(request) and project_members.may_manage(project, request.user)
+
+
+@router.put(f"{_BASE}/settings", response={200: ProjectFilesOut, **refusals(403)},
+            summary="Choose whether only a person may publish a project's files")
+# its lead, an admin on it or a workspace owner, as themselves: who may publish is theirs to decide
+@gate("project-admin", "own", setting=True, step_up=True)  # browser: + step-up
+def set_project_files_settings(request: HttpRequest, workspace: str, handle: str,
+                               payload: ProjectFilesSettingsIn) -> ProjectFilesOut:
+    """`person_publishes`: true has only a person publish this project's files; false lets its
+    lead and member agents publish too (each such publish is told to its people); null returns
+    it to the default, on exactly when the project is shared with other workspaces."""
+    project = project_ws_or_404(request, workspace, handle)
+    if not _may_set(request, project):
+        raise ProblemError(403, "who may publish a project's files is decided by its lead, an admin on it or an owner "
+                           "of its workspace, as themselves", type_=TYPE_FORBIDDEN,
+                           members={"error": "not_project_admin"})
+    if stepup.is_browser(request):
+        stepup.require_recent_step_up(request)
+    before = {"person_publishes": pf.person_publishes(project), "set": project.files_person_publishes}
+    project.files_person_publishes = payload.person_publishes
+    project.save(update_fields=["files_person_publishes"])
+    audit.note_change(scope=f"project:{project.address}/files", before=before,
+                      after={"person_publishes": pf.person_publishes(project), "set": project.files_person_publishes},
+                      workspace=project.workspace,
+                      summary=f"{project.address}: only a person publishes its files = {pf.person_publishes(project)}")
+    return get_project_files(request, workspace, handle)

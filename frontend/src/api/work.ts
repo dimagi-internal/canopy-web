@@ -404,6 +404,19 @@ export async function publishProjectFiles(
   return typed(unwrap(res, 'publishProjectFiles'))
 }
 
+/** Only a person publishes this project's files (true), its agents may too (false), or the default (null). */
+export async function setProjectFilesPersonPublishes(
+  workspace: string,
+  handle: string,
+  personPublishes: boolean | null,
+): Promise<ProjectFiles> {
+  const res = await apiV2.PUT('/api/workspace-projects/{workspace}/{handle}/files/settings', {
+    params: { path: { workspace, handle } },
+    body: { person_publishes: personPublishes },
+  })
+  return typed(unwrap(res, 'setProjectFilesPersonPublishes'))
+}
+
 export async function discardProjectFiles(workspace: string, handle: string, number: number): Promise<void> {
   ensureOk(
     await apiV2.DELETE('/api/workspace-projects/{workspace}/{handle}/files/draft/{number}', {

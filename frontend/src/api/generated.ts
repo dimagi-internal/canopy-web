@@ -11203,8 +11203,10 @@ export interface paths {
         /**
          * Make or replace a project's draft of its files
          * @description `{base, changes: [{path, content | null}], message}`: the changes are made on the
-         *     live revision `base` (0 while nothing is live) and replace any earlier draft. Nothing
-         *     runs until a person who may publish it does. Every file is held to the policy
+         *     live revision `base` (0 while nothing is live) and replace any earlier draft. Written by
+         *     the people and agents the project's vault opens to: its lead, members and admins, an
+         *     owner of its workspace, and its lead and member agents. Nothing runs until it is
+         *     published. Every file is held to the policy
          *     (`policy` on `GET …/files/`): text only, no executable, nothing shaped like a secret.
          */
         readonly put: operations["put_project_files_draft"];
@@ -11227,7 +11229,10 @@ export interface paths {
         /**
          * Publish a project's draft of its files
          * @description What is published runs in the project's member agents' turns, with every vault
-         *     attached to the project, so only the people those vaults open to publish it.
+         *     attached to the project, so it is published only by the people and agents those vaults
+         *     already open to: a person on it, or its lead or a member agent unless the project has
+         *     only a person publish (`person_publishes`, on by default when it is shared with other
+         *     workspaces). An agent's publish is told to the project's people.
          */
         readonly post: operations["publish_project_files"];
         readonly delete?: never;
@@ -11264,6 +11269,28 @@ export interface paths {
         readonly put?: never;
         /** Publish an earlier revision of a project's files again, as a new revision */
         readonly post: operations["rollback_project_files"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspace-projects/{workspace}/{handle}/files/settings": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Choose whether only a person may publish a project's files
+         * @description `person_publishes`: true has only a person publish this project's files; false lets its
+         *     lead and member agents publish too (each such publish is told to its people); null returns
+         *     it to the default, on exactly when the project is shared with other workspaces.
+         */
+        readonly put: operations["set_project_files_settings"];
+        readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -41657,6 +41684,18 @@ export interface components {
             readonly may_publish: boolean;
             /** Policy */
             readonly policy: readonly string[];
+            /**
+             * Person Publishes
+             * @default false
+             */
+            readonly person_publishes: boolean;
+            /** Person Publishes Set */
+            readonly person_publishes_set?: boolean | null;
+            /**
+             * May Set Person Publishes
+             * @default false
+             */
+            readonly may_set_person_publishes: boolean;
         };
         /** ProjectFilesRevisionOut */
         readonly ProjectFilesRevisionOut: {
@@ -41754,6 +41793,11 @@ export interface components {
              * @default
              */
             readonly message: string;
+        };
+        /** ProjectFilesSettingsIn */
+        readonly ProjectFilesSettingsIn: {
+            /** Person Publishes */
+            readonly person_publishes: boolean | null;
         };
         /** WorkspaceOut */
         readonly WorkspaceOut: {
@@ -73754,6 +73798,42 @@ export interface operations {
             };
             /** @description Conflict */
             readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly set_project_files_settings: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly handle: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProjectFilesSettingsIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProjectFilesOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

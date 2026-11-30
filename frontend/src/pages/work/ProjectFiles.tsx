@@ -1,8 +1,10 @@
 // A project's files: the git repository canopy hosts for the project
 // (`apps/agents/project_files.py`) — its skills, the scripts they run and their docs.
-// Agents and editors draft changes (`PUT …/files/draft`, an MCP tool like every route);
-// what is published runs in the project's member agents' turns with its vault, so only
-// its lead, an admin on it or a workspace owner publishes, here, after reading the draft.
+// What is published runs in the project's member agents' turns with its vault, so the files
+// are written (drafted and published) only by the people and agents that vault opens to: its
+// people, and its lead and member agents. Where only a person publishes (`person_publishes`,
+// on by default for a project shared with other workspaces), an agent drafts and a person
+// publishes here after reading the draft; an agent's publish is told to the project's people.
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { Button } from 'canopy-ui/ui'
 
@@ -11,6 +13,7 @@ import {
   getProjectFile,
   getProjectFiles,
   publishProjectFiles,
+  setProjectFilesPersonPublishes,
   type ProjectFiles as ProjectFilesData,
   type ProjectFilesRevision,
 } from '@/api/work'
@@ -118,7 +121,9 @@ export function ProjectFiles({ workspace, handle }: { workspace: string; handle:
               </Button>
             ) : (
               <span className="text-[12px] text-muted-foreground">
-                Waiting for the project&apos;s lead, an admin on it, or a workspace owner to publish it.
+                {data.person_publishes
+                  ? 'Waiting for one of the project’s people to publish it.'
+                  : 'Waiting for one of the project’s people or agents to publish it.'}
               </span>
             )}
             <Button size="sm" variant="ghost" disabled={busy}
@@ -151,10 +156,30 @@ export function ProjectFiles({ workspace, handle }: { workspace: string; handle:
         </div>
       ) : (
         <p className="text-[13px] text-muted-foreground">
-          Nothing published yet. An agent working on this project, or anyone who may change it, drafts files
+          Nothing published yet. Its people, or its lead and member agents, draft files
           ({data.policy.join(', ')}); they appear here to publish.
         </p>
       )}
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground" data-testid="project-files-publisher">
+        {data.may_set_person_publishes ? (
+          <label className="flex items-center gap-1.5 text-foreground">
+            <input
+              type="checkbox"
+              checked={data.person_publishes}
+              disabled={busy}
+              onChange={(e) => void act(() => setProjectFilesPersonPublishes(workspace, handle, e.target.checked))}
+            />
+            Only a person publishes these files
+          </label>
+        ) : (
+          <span>{data.person_publishes ? 'Only a person publishes these files.' : 'Its people or agents publish these files.'}</span>
+        )}
+        <span>
+          {data.person_publishes_set === null || data.person_publishes_set === undefined
+            ? (data.person_publishes ? '(on because the project is shared with other workspaces)' : '(the default for a project used by one workspace)')
+            : ''}
+        </span>
+      </div>
       {error && <div className="mt-2 text-[13px] text-destructive">{error}</div>}
     </Section>
   )

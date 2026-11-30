@@ -100,7 +100,9 @@ def test_the_policy_refuses_an_executable_a_secret_and_a_stray_path():
 
 # -- drafting and publishing ----------------------------------------------------------
 
-def test_a_member_agent_drafts_and_the_lead_publishes(w):
+def test_a_member_agent_drafts_and_publishes_and_the_people_are_told(w, mailoutbox):
+    """A member agent's turns already hold the project's vault, so it may publish its files
+    (unless only a person publishes here); its people are told, with the change."""
     hal = Client()
     resp = _draft(hal, headers=_pat(w.hal_login))
     assert resp.status_code == 200, resp.content
@@ -108,15 +110,13 @@ def test_a_member_agent_drafts_and_the_lead_publishes(w):
     assert body["status"] == "draft" and body["author_agent"] == "hal"
     assert {c["path"] for c in body["changes"]} == {"skills/intacct-login/SKILL.md", "skills/intacct-login/login.py"}
 
-    # The agent cannot publish what it wrote, however it signs in.
-    refused = hal.post(f"{BASE}/draft/{body['number']}/publish", data={}, content_type="application/json",
-                       **_pat(w.hal_login))
-    assert refused.status_code == 403 and refused.json()["reason"] == "agent_login"
-
-    published = _client(w.lead).post(f"{BASE}/draft/{body['number']}/publish",
-                                     data={"expect_root": body["root_sha256"]}, content_type="application/json")
+    published = hal.post(f"{BASE}/draft/{body['number']}/publish", data={"expect_root": body["root_sha256"]},
+                         content_type="application/json", **_pat(w.hal_login))
     assert published.status_code == 200, published.content
-    assert published.json()["status"] == "published" and published.json()["published_by"] == "lead@dimagi.com"
+    assert published.json()["status"] == "published" and published.json()["published_by"] == w.hal_login.email
+    told = [m for m in mailoutbox if "lead@dimagi.com" in m.to]
+    assert told and "Hal published new files on Intacct" == told[0].subject
+    assert "skills/intacct-login/login.py" in told[0].body
 
     listing = _client(w.viewer).get(f"{BASE}/").json()
     assert listing["live"]["number"] == body["number"] and listing["draft"] is None
@@ -127,11 +127,64 @@ def test_a_member_agent_drafts_and_the_lead_publishes(w):
     assert got.status_code == 200 and got.json()["content"] == SCRIPT
 
 
-def test_an_editor_drafts_but_does_not_publish(w):
+def test_a_workspace_editor_off_the_project_neither_drafts_nor_publishes(w):
+    """The side door: an editor the project's vault does not open to must not write code its
+    agents run with that vault."""
     editor = _client(w.editor)
-    rev = _draft(editor).json()
+    resp = _draft(editor)
+    assert resp.status_code == 403 and resp.json()["reason"] == "not_on_project"
+    rev = _draft(_client(w.lead)).json()
     resp = editor.post(f"{BASE}/draft/{rev['number']}/publish", data={}, content_type="application/json")
-    assert resp.status_code == 403 and resp.json()["reason"] == "not_project_admin"
+    assert resp.status_code == 403 and resp.json()["reason"] == "not_on_project"
+    assert editor.get(f"{BASE}/").json()["draft"] is None
+
+
+def test_an_agent_not_on_the_project_neither_drafts_nor_publishes(w):
+    eva_login = _user("eva-login")
+    WorkspaceMembership.objects.create(workspace=w.ws, user=eva_login, role=WorkspaceMembership.EDITOR)
+    Agent.objects.create(slug="eva", name="Eva", workspace=w.ws, owner=w.owner, user=eva_login)
+    resp = _draft(Client(), headers=_pat(eva_login))
+    assert resp.status_code == 403 and resp.json()["reason"] == "agent_not_on_project"
+
+
+def test_a_member_drafts_and_publishes(w):
+    ProjectMember.objects.create(project=w.project, user=w.editor, role="member", added_by=w.lead)
+    rev = _draft(_client(w.editor)).json()
+    assert _client(w.editor).post(f"{BASE}/draft/{rev['number']}/publish", data={},
+                                  content_type="application/json").status_code == 200
+
+
+def test_where_only_a_person_publishes_an_agent_drafts_and_a_person_publishes(w):
+    w.project.files_person_publishes = True
+    w.project.save(update_fields=["files_person_publishes"])
+    rev = _draft(Client(), headers=_pat(w.hal_login)).json()
+    refused = Client().post(f"{BASE}/draft/{rev['number']}/publish", data={}, content_type="application/json",
+                            **_pat(w.hal_login))
+    assert refused.status_code == 403 and refused.json()["reason"] == "person_publishes"
+    assert _client(w.lead).post(f"{BASE}/draft/{rev['number']}/publish", data={},
+                                content_type="application/json").status_code == 200
+
+
+def test_a_project_shared_with_other_workspaces_has_a_person_publish_by_default(w):
+    from apps.agents.models import ProjectShare
+
+    other = Workspace.objects.create(slug="connect", display_name="Connect", created_by=w.owner)
+    ProjectShare.objects.create(project=w.project, workspace=other)
+    assert pf.person_publishes(w.project) is True
+    w.project.files_person_publishes = False  # its people may still choose otherwise
+    assert pf.person_publishes(w.project) is False
+
+
+def test_only_the_projects_managers_set_who_publishes(w):
+    url = f"{BASE}/settings"
+    member_agent = Client().put(url, data={"person_publishes": True}, content_type="application/json",
+                                **_pat(w.hal_login))
+    assert member_agent.status_code == 403
+    resp = _client(w.lead).put(url, data={"person_publishes": True}, content_type="application/json")
+    assert resp.status_code == 200 and resp.json()["person_publishes"] is True
+    assert resp.json()["person_publishes_set"] is True
+    reset = _client(w.lead).put(url, data={"person_publishes": None}, content_type="application/json")
+    assert reset.json()["person_publishes_set"] is None and reset.json()["person_publishes"] is False
 
 
 def test_a_project_admin_and_a_workspace_owner_publish(w):
@@ -242,8 +295,8 @@ def test_the_repository_is_real_git(w):
 
 
 def test_only_its_author_or_a_publisher_discards_a_draft(w):
-    rev = _draft(_client(w.editor)).json()
+    rev = _draft(_client(w.lead)).json()
     other = _user("other")
     WorkspaceMembership.objects.create(workspace=w.ws, user=other, role=WorkspaceMembership.EDITOR)
-    assert _client(other).delete(f"{BASE}/draft/{rev['number']}").status_code == 403
+    assert _client(other).delete(f"{BASE}/draft/{rev['number']}").status_code == 404  # off the project: no draft
     assert _client(w.lead).delete(f"{BASE}/draft/{rev['number']}").json()["status"] == "discarded"
