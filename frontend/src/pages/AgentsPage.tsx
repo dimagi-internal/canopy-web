@@ -8,6 +8,7 @@ import { roleAllows } from '@/lib/workspaceRoles'
 import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { scopedPath } from '../lib/scopedLinks'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { ActorChip } from '@/components/people/ActorChip'
 
 // The workspace's agents, one row each: who it is, what it is for (About: its
 // description, shown whole, not clamped), and what it is doing — tasks
@@ -135,7 +136,9 @@ export function AgentsPage() {
                   <Td density="roomy" tone="secondary" nowrap title={approvalModeHelp(a.turn_mode) || undefined}>
                     {approvalModeLabel(a.turn_mode) || '—'}
                   </Td>
-                  <Td density="roomy" tone="secondary">{a.owner_email ?? '—'}</Td>
+                  <Td density="roomy" tone="secondary">
+                    {a.owner_email ? <ActorChip actor={{ kind: 'person', email: a.owner_email }} /> : '—'}
+                  </Td>
                 </Tr>
                 )
               })}

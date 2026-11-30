@@ -19,6 +19,7 @@ import { TurnModeBadge } from './TurnModeBadge'
 import { TransferSessionMenu } from './TransferSessionMenu'
 import type { TransferResult } from '@/api/chat'
 import { WorkspaceBadge } from '@/components/WorkspaceBadge'
+import { ActorChip } from '@/components/people/ActorChip'
 import { StateDot } from '@/components/sessions/StateDot'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
 import { scopedPath } from '../../lib/scopedLinks'
@@ -465,7 +466,9 @@ export function ChatSessionsPanel({
                       </div>
                       <div className="flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
                         <WorkspaceBadge workspace={s.workspace} />
-                        {label}
+                        {s.agent_slug
+                          ? <ActorChip actor={{ kind: 'agent', slug: s.agent_slug, name: agentName(s.agent_slug) }} />
+                          : label}
                         {s.origin === 'runner' ? ' · discovered' : ''}
                         {s.status !== 'active' ? ` · ${s.status}` : ''}
                       </div>

@@ -21,6 +21,7 @@ import { scopedPath } from '@/lib/scopedLinks'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { PrivateMark } from '@/components/chat/privateConversation'
 import { displayAgent } from '@/components/work/meta'
+import { ActorChip } from '@/components/people/ActorChip'
 
 // HOME — your sessions, and what is waiting on you, across every workspace you are in.
 //
@@ -503,8 +504,8 @@ function SessionRow({ s, workspaceName, showAgent = true }: {
         {state === 'input' && <span className="ml-2 text-[11px] text-warning">needs an answer</span>}
         {state === 'held' && <span className="ml-2 text-[11px] text-muted-foreground">{sessionDisplay(s).label}</span>}
       </Link>
-      <span className="hidden max-w-[140px] truncate rounded border border-border px-1 text-[11px] text-muted-foreground empty:border-0 sm:inline">
-        {showAgent ? (s.agent_slug ?? '') : ''}
+      <span className="hidden max-w-[160px] truncate text-[11px] sm:inline">
+        {showAgent && s.agent_slug ? <ActorChip actor={{ kind: 'agent', slug: s.agent_slug }} /> : ''}
       </span>
       <span className="hidden max-w-[120px] truncate text-[11px] text-muted-foreground sm:inline">{workspaceName ?? ''}</span>
       <span
@@ -527,7 +528,7 @@ function AttentionRow({ item, workspaceName, onAct, onHide }: {
   const [text, setText] = useState('')
   // A task is acted on by its key; a row without one (another kind) only opens.
   const canTask = item.kind === 'task' && Boolean(item.target.key)
-  const meta = [item.target.key, item.agent_slug, item.project, workspaceName].filter(Boolean).join(' · ')
+  const meta = [item.target.key, item.project, workspaceName].filter(Boolean).join(' · ')
   const starts = item.agent_slug ? `${displayAgent(item.agent_slug)} starts on it now` : 'it moves to In progress now'
 
   return (
@@ -542,6 +543,7 @@ function AttentionRow({ item, workspaceName, onAct, onHide }: {
           </div>
           {item.body && <p className="mt-0.5 line-clamp-2 text-[12px] text-foreground-secondary">{item.body}</p>}
           <div className="mt-0.5 text-[11px] text-muted-foreground">
+            {item.agent_slug && <><ActorChip actor={{ kind: 'agent', slug: item.agent_slug }} className="align-middle" /> · </>}
             {meta && <span>{meta} · </span>}
             <span title={new Date(item.last_activity_at).toLocaleString()}>{relativeAge(item.last_activity_at, new Date(), { seconds: false })}</span>
           </div>
@@ -617,7 +619,8 @@ function YourProjects(): JSX.Element | null {
           <li key={p.id} className="px-2.5 py-1.5">
             <Link to={p.url} className="block truncate text-[13px] text-foreground hover:text-primary">{p.name}</Link>
             <div className="text-[11px] text-muted-foreground">
-              {p.agent_slug} · {p.open_task_count} open
+              {p.agent_slug && <><ActorChip actor={{ kind: 'agent', slug: p.agent_slug }} className="align-middle" /> · </>}
+              {p.open_task_count} open
               {p.waiting_task_count > 0 && <span className="text-warning"> · {p.waiting_task_count} asking someone</span>}
             </div>
           </li>

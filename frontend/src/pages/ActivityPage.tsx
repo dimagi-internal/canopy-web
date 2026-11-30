@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { WorkspaceBadge } from "@/components/WorkspaceBadge";
+import { ActorChip } from "@/components/people/ActorChip";
 import { listTurns } from "@/api/turns";
 import { EventLedger } from "@/components/activity/EventLedger";
 import { JobLog } from "@/components/activity/JobLog";
@@ -13,6 +14,7 @@ import {
   type TurnFilters,
   agentLabel,
   originLabel,
+  launcherOf,
   matchesTurnFilters,
   statusToken,
 } from "@/components/activity/turnLog";
@@ -157,11 +159,16 @@ function TurnRow({ turn, now, open, onToggle }: {
         </Td>
         <Td density="roomy" tone="foreground">
           <span className="inline-flex items-center gap-1.5">
-            {agentLabel(turn)}
+            {turn.agent_slug ? <ActorChip actor={{ kind: "agent", slug: turn.agent_slug }} /> : agentLabel(turn)}
             <WorkspaceBadge workspace={turn.workspace_slug} />
           </span>
         </Td>
-        <Td density="roomy" tone="muted" title={turn.origin}>{originLabel(turn)}</Td>
+        <Td density="roomy" tone="muted">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <span title={turn.origin}>{originLabel(turn, { launcher: false })}</span>
+            {launcherOf(turn) && <>· <ActorChip actor={{ kind: "person", email: launcherOf(turn)! }} /></>}
+          </span>
+        </Td>
         <Td density="roomy" tone="secondary">{turn.claimed_by_name ?? "—"}</Td>
         <Td density="roomy">
           <span className={`inline-block rounded border px-1.5 py-0.5 text-xs ${statusToken(turn.status)}`}>

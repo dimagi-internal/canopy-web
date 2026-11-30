@@ -22,7 +22,7 @@ export function agentLabel(turn: Turn): string {
  *   scheduler work, so the distinction lives in origin_ref, not in origin)
  * - anything with a launcher → "<trigger> · <who enqueued it>"
  * - otherwise → the trigger alone */
-export function originLabel(turn: Turn): string {
+export function originLabel(turn: Turn, { launcher = true }: { launcher?: boolean } = {}): string {
   const word = triggerLabel(turn.origin);
   if (turn.origin === "canopy_scheduler") {
     const slot = turn.origin_ref?.slot;
@@ -30,10 +30,15 @@ export function originLabel(turn: Turn): string {
     if (turn.origin_ref?.manual) return `${word} · run now`;
     return word;
   }
-  if (turn.enqueued_by_email) {
+  if (turn.enqueued_by_email && launcher) {
     return `${word} · ${turn.enqueued_by_email}`;
   }
   return word;
+}
+
+/** Who enqueued it, when a person did (the Trigger column shows them as a chip). */
+export function launcherOf(turn: Turn): string | null {
+  return turn.origin === "canopy_scheduler" ? null : turn.enqueued_by_email ?? null;
 }
 
 /** AND across the set filters; a null filter matches everything. The agent
