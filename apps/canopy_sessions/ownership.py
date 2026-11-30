@@ -28,6 +28,7 @@ parent turn is over only when it is clearly inert, and otherwise marks it
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -490,17 +491,46 @@ REAP_BATCH = 200
 INERT, ASKS, UNSURE = "inert", "asks", "unsure"
 
 
+#: How much of a reply's end is read for an ask: a turn report's "waiting on you" section often
+#: sits above a short footer, so 400 characters missed it.
+ASK_TAIL = 1500
+
+#: A line that waits on a person WITHOUT a question mark — the fleet's own status line
+#: (agent-core/turn.md: "⏸ … waiting on you for: …") and the plain phrasings agents use for an
+#: approval, a decision or an unsent draft. Missing these closed sessions holding a decision.
+_ASK_PHRASES = re.compile(
+    r"waiting on you\b|waiting for you\b|⏸|needs? your\b|need you\b|awaiting your\b|your (?:call|go|ok|yes|pick|"
+    r"decision|approval|sign-?off|review)\b|\bapprov(?:e|al)\b|\bdecide\b|\bconfirm\b|"
+    r"(?:not|never) (?:yet )?sent\b|\bunsent\b|drafted but\b|"
+    r"\bfor (?:[\w-]+'s |your )?owner\b|\byou can choose\b|\bchoose between\b|\bif [^.\n]{0,40} should\b",
+    re.IGNORECASE,
+)
+#: …unless the line says there is nothing: "Waiting on you: nothing", "Decisions: none".
+_NOTHING = re.compile(r"[:—-]\s*(?:nothing|none|n/?a|no(?:thing)? (?:pending|needed|open))\b|"
+                      r"\bnothing (?:needs|is waiting on) you\b|\bno (?:decisions?|approvals?) (?:needed|pending)\b",
+                      re.IGNORECASE)
+
+
+def _asking_lines(text: str) -> list[str]:
+    tail = (text or "").strip()[-ASK_TAIL:]
+    out = []
+    for ln in tail.splitlines():
+        if not ln.strip() or _NOTHING.search(ln):
+            continue
+        if "?" in ln or _ASK_PHRASES.search(ln):
+            out.append(ln)
+    return out
+
+
 def _asks_something(text: str) -> bool:
-    tail = (text or "").strip()[-400:]
-    return "?" in tail
+    return bool(_asking_lines(text))
 
 
 def asking_line(text: str) -> str:
-    """The line of a reply that asks: the last one with a question mark in its tail, as one
-    line of at most `REASON_MAX`."""
-    tail = (text or "").strip()[-400:]
-    lines = [ln for ln in tail.splitlines() if "?" in ln]
-    return one_line(lines[-1] if lines else tail) or "it asks you something"
+    """The line of a reply that asks — the last one with a question mark or a waiting-on-you
+    phrase in its tail — as one line of at most `REASON_MAX`."""
+    lines = _asking_lines(text)
+    return one_line(lines[-1] if lines else (text or "")[-400:]) or "it asks you something"
 
 
 def classify(session: Session, *, empty_is_inert: bool = True) -> tuple[str, str]:
