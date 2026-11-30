@@ -30,6 +30,7 @@ import {
 import { cn, toneText } from 'canopy-ui/lib'
 
 import type { Label, Task, TaskStatus } from '@/api/work'
+import { ActorChip } from '@/components/people/ActorChip'
 
 import {
   CATEGORY_TONE,
@@ -38,7 +39,6 @@ import {
   STATUS_CATEGORY,
   STATUS_ORDER,
   displayAgent,
-  displayPerson,
   priorityLabel,
   statusName,
   type Category,
@@ -71,24 +71,10 @@ export function PriorityIcon({ priority, className }: { priority: number; classN
   )
 }
 
-/** Who has it: an agent (bot glyph) or a person (their name), or nobody. */
+/** Who has it: the one person/agent chip, or nobody. */
 export function Assignee({ task, compact = false }: { task: Pick<Task, 'agent_slug' | 'assignee_email' | 'assigned'>; compact?: boolean }): JSX.Element {
-  if (task.agent_slug) {
-    return (
-      <span className="inline-flex min-w-0 items-center gap-1 text-foreground-secondary" title={`Agent ${task.agent_slug}`}>
-        <Bot aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
-        {!compact && <span className="truncate">{displayAgent(task.agent_slug)}</span>}
-      </span>
-    )
-  }
-  if (task.assignee_email) {
-    return (
-      <span className="inline-flex min-w-0 items-center gap-1 text-foreground-secondary" title={task.assignee_email}>
-        <User aria-hidden="true" className="size-3.5 shrink-0 text-info" />
-        {!compact && <span className="truncate">{displayPerson(task.assignee_email)}</span>}
-      </span>
-    )
-  }
+  if (task.agent_slug) return <ActorChip actor={{ kind: 'agent', slug: task.agent_slug }} compact={compact} />
+  if (task.assignee_email) return <ActorChip actor={{ kind: 'person', email: task.assignee_email }} compact={compact} />
   // Before people could be assigned, a free-text name was all there was.
   return <span className="truncate text-foreground-subtle">{task.assigned?.trim() || (compact ? '' : 'Unassigned')}</span>
 }

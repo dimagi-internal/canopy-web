@@ -9,7 +9,9 @@ import { DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, StatusBadge
 import type { Project } from '@/api/work'
 
 import { Picker, Tick } from './bits'
-import { displayAgent, displayPerson, healthMeta, projectStatusMeta } from './meta'
+import { ActorChip } from '@/components/people/ActorChip'
+
+import { displayAgent, healthMeta, projectStatusMeta } from './meta'
 import type { Directory } from './useDirectory'
 
 export function ProjectStatusBadge({ status }: { status: string }): JSX.Element {
@@ -71,22 +73,14 @@ export function ProgressBar({ done, total, className = '' }: { done: number; tot
   )
 }
 
+/** A project's lead agent or another agent on it: the one person/agent chip. */
 export function AgentName({ slug }: { slug: string }): JSX.Element {
-  return (
-    <span className="inline-flex min-w-0 items-center gap-1 text-foreground-secondary" title={`Agent ${slug}`}>
-      <Bot aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
-      <span className="truncate">{displayAgent(slug)}</span>
-    </span>
-  )
+  return <ActorChip actor={{ kind: 'agent', slug }} />
 }
 
+/** A project's lead person: the one person/agent chip. */
 export function PersonName({ email }: { email: string }): JSX.Element {
-  return (
-    <span className="inline-flex min-w-0 items-center gap-1 text-foreground-secondary" title={email}>
-      <User aria-hidden="true" className="size-3.5 shrink-0 text-info" />
-      <span className="truncate">{displayPerson(email)}</span>
-    </span>
-  )
+  return <ActorChip actor={{ kind: 'person', email }} />
 }
 
 /** A project's lead: one of the workspace's people, or nobody (""). */
