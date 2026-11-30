@@ -13,6 +13,7 @@ import { relativeAge } from '@/lib/relativeAge'
 import { PROJECT_STATUSES } from './meta'
 import { AgentList, AgentName, HealthBadge, PersonalBadge, PersonName, ProgressBar, ProjectStatusBadge } from './projectBits'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { WorkspaceBadge } from '@/components/WorkspaceBadge'
 
 /** Still in play: what "Open" means on the Projects page (the server's `status=open`). */
 export const OPEN_PROJECT_STATUSES: readonly Project['status'][] = ['proposed', 'planned', 'active', 'paused']
@@ -177,6 +178,7 @@ export function ProjectTable({
                       {p.name}
                     </Link>
                     <PersonalBadge project={p} />
+                    <WorkspaceBadge workspace={p.workspace} />
                   </div>
                   {p.outcome && <div className="truncate text-[12px] text-muted-foreground">{p.outcome}</div>}
                 </Td>

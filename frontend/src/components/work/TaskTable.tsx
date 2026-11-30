@@ -14,6 +14,7 @@ import { relativeAge } from '@/lib/relativeAge'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { scopedPath } from '@/lib/scopedLinks'
 import { useWorkspaceList } from '@/workspace/WorkspaceProvider'
+import { WorkspaceBadge } from '@/components/WorkspaceBadge'
 
 import { AssigneePicker, DueInput, LabelChips, PriorityPicker, StatusIcon, StatusPicker } from './bits'
 import {
@@ -280,6 +281,7 @@ function TaskRow({
               {task.title}
             </Link>
           )}
+          <WorkspaceBadge workspace={task.workspace} />
           {kept && onUndo && (
             <button
               type="button"

@@ -28,7 +28,10 @@ vi.mock('./useDirectory', () => ({
 }))
 vi.mock('./TaskDetailView', () => ({ TaskDetailView: ({ taskKey }: { taskKey: string }) => <div>detail {taskKey}</div> }))
 vi.mock('@/widget/usePageState', () => ({ usePageState: () => {} }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({ useWorkspaceList: () => [{ slug: 'dim', role: 'owner' }] }))
+vi.mock('@/workspace/WorkspaceProvider', () => ({
+  useWorkspaceList: () => [{ slug: 'dim', role: 'owner' }],
+  useActiveWorkspace: () => 'dim',
+}))
 
 const { TasksView } = await import('./TasksView')
 const { placement } = await import('./TaskBoard')
