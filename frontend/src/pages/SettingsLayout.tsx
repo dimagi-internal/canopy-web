@@ -29,9 +29,7 @@ export function SettingsLayout(): JSX.Element {
 }
 
 function SettingsLeftNav(): JSX.Element {
-  const auth = useAuth()
   const memoryVisible = useMemoryVisible()
-  const me = auth.status === 'authenticated' ? auth.user : null
   const items = [
     ...SETTINGS_SECTIONS.map((s) => ({ to: `/settings/${s.section}`, label: s.label })),
     // Memory is shown only to the people it is on for (memoryRollout.ts).
@@ -52,13 +50,11 @@ function SettingsLeftNav(): JSX.Element {
     strip.scrollLeft += a.left - s.left - (s.width - a.width) / 2
   }, [pathname, items.length])
 
+  // Who you are is Profile's to say, once: the rail only
+  // names the page.
   const header = (
-    <div className="flex items-start gap-3 px-4 py-4">
-      <Avatar me={me} size="h-10 w-10 text-sm" />
-      <div className="min-w-0">
-        <h2 className="truncate text-sm font-semibold leading-snug text-foreground">{me?.name || 'You'}</h2>
-        {me?.email && <div className="truncate text-[11px] text-muted-foreground">{me.email}</div>}
-      </div>
+    <div className="px-4 py-4">
+      <h2 className="text-sm font-semibold leading-snug text-foreground">Settings</h2>
     </div>
   )
 
@@ -91,8 +87,10 @@ function Avatar({ me, size }: { me: { name: string; email: string; avatar_url?: 
   )
 }
 
-/** Profile: each workspace you are in, your role there, and the page other
- *  members there see for you. Who you are heads the rail beside it. */
+/** Profile: who you are (your name, picture and address, as your Google
+ *  sign-in gives them; canopy has no way to change them, so they are not
+ *  inputs), then each workspace you are in, your role there, and the page other
+ *  members there see for you. */
 export function ProfileSection(): JSX.Element | null {
   const auth = useAuth()
   const { workspaces } = useWorkspace()
@@ -101,6 +99,14 @@ export function ProfileSection(): JSX.Element | null {
 
   return (
     <section>
+        <div className="mb-6 flex items-center gap-4" data-testid="profile-identity">
+          <Avatar me={me} size="h-14 w-14 text-lg" />
+          <div className="min-w-0">
+            <div className="truncate text-base font-semibold text-foreground">{me.name || me.email}</div>
+            {me.name && <div className="truncate text-[13px] text-muted-foreground">{me.email}</div>}
+            <p className="mt-1 text-[12px] text-muted-foreground">Your name and picture come from your Google account.</p>
+          </div>
+        </div>
         <h2 className="mb-2 text-sm font-semibold text-foreground">Your workspaces</h2>
         {workspaces.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">You are not in a workspace yet.</p>
