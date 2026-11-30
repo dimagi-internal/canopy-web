@@ -506,7 +506,7 @@ _ASK_PHRASES = re.compile(
     re.IGNORECASE,
 )
 #: …unless the line says there is nothing: "Waiting on you: nothing", "Decisions: none".
-_NOTHING = re.compile(r"[:—-]\s*(?:nothing|none|n/?a|no(?:thing)? (?:pending|needed|open))\b|"
+_NOTHING = re.compile(r"[:—-]\**\s*(?:nothing|none|n/?a|no(?:thing)? (?:pending|needed|open))\b|"
                       r"\bnothing (?:needs|is waiting on) you\b|\bno (?:decisions?|approvals?) (?:needed|pending)\b",
                       re.IGNORECASE)
 

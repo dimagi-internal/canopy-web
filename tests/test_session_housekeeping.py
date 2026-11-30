@@ -371,6 +371,7 @@ def test_a_reply_that_waits_on_a_person_asks_something(reply):
     "Turn complete.\n\nWaiting on you: nothing.\nDecisions: none",
     "✅ Session complete — safe to close. Nothing needs you.",
     "Posted the digest to #ds. No approvals pending.",
+    "Working-hours turn done.\n\n**Needs your go:** nothing.",
 ])
 def test_a_finished_report_asks_nothing(reply):
     assert not ownership._asks_something(reply), reply
