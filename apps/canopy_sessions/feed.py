@@ -35,7 +35,7 @@ fired it (a dialog appeared; a turn finished) while the list has to read it:
 
 from __future__ import annotations
 
-from . import staleness
+from . import access, staleness
 
 WAITING = "waiting"
 NOT_YOURS = "not_yours"
@@ -141,8 +141,6 @@ def may_act(viewer, session) -> bool:
     marked = getattr(session, "_writable", None)
     if marked is not None:
         return marked
-    from . import access
-
     return getattr(viewer, "is_authenticated", False) and access.can_write(viewer, session)
 
 
