@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import ProtectedError
 from django.http import HttpRequest
@@ -135,13 +136,20 @@ def _target_role(slug: str, user_id: int) -> str | None:
     return services.member_role(target, slug, include_guests=True) if target is not None else None
 
 
-def _member_out(m: WorkspaceMembership) -> MemberOut:
+def _member_out(m: WorkspaceMembership, agent_slug: str = "") -> MemberOut:
     guest = m.role == WorkspaceMembership.GUEST
     return MemberOut(user_id=m.user_id, email=m.user.email, display_name=m.user.get_full_name().strip(),
                      role=m.role, joined_at=m.joined_at,
                      inherited=getattr(m, "inherited", False),
                      scope=(m.scope or {}) if guest else {},
-                     label=guests.describe(m.workspace_id, m.scope) if guest else "")
+                     label=guests.describe(m.workspace_id, m.scope) if guest else "",
+                     agent_slug=agent_slug)
+
+
+def _agent_slugs(user_ids: list[int]) -> dict[int, str]:
+    """user id -> the slug of the agent that account is the login of, in one query."""
+    return dict(get_user_model().objects.filter(pk__in=user_ids, agent_identity__isnull=False)
+                .values_list("pk", "agent_identity__slug"))
 
 
 def _invite_out(inv: WorkspaceInvite, email_status: str | None = None, *,
@@ -523,7 +531,9 @@ def list_members(request: HttpRequest, slug: str) -> list[MemberOut]:
     Guests are listed too (`role: "guest"`, `label` "Guest: Household (assistant)") — the
     relationship is explicit — though a guest cannot read this list."""
     m = _membership_or_404(request.user, slug)
-    return [_member_out(row) for row in services.effective_memberships(m.workspace, include_guests=True)]
+    rows = list(services.effective_memberships(m.workspace, include_guests=True))
+    agents = _agent_slugs([row.user_id for row in rows])
+    return [_member_out(row, agents.get(row.user_id, "")) for row in rows]
 
 
 @router.post("/{slug}/members/", response={201: MemberOut},
