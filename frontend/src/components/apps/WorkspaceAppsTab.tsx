@@ -68,7 +68,9 @@ export function WorkspaceAppsTab({ workspace }: { workspace: string }): JSX.Elem
             key={a.key}
             to={scoped(`/apps/${a.key}`)}
             name={a.name}
-            meta={`version ${a.live_version} · template ${a.template} ${a.template_version}`}
+            // One version a member reads; the template it came from is an internal
+            // name (docs/ui-vocabulary.md: template versions go behind Details).
+            meta={<span className="rounded bg-muted px-1.5 py-0.5">version {a.live_version}</span>}
             description={a.description}
             badges={
               <>
@@ -103,6 +105,10 @@ export function WorkspaceAppsTab({ workspace }: { workspace: string }): JSX.Elem
               </>
             )}
           >
+            <details className="mt-1 text-xs text-muted-foreground">
+              <summary className="cursor-pointer select-none hover:text-foreground">Details</summary>
+              From template {a.template} {a.template_version}
+            </details>
             {a.public && a.enabled && a.has_public_pages && (
               <p className="mt-1 text-xs">Public at <a className="text-primary hover:underline" href={publicUrl(a.key)} target="_blank" rel="noreferrer">{publicUrl(a.key)}</a></p>
             )}
@@ -111,8 +117,13 @@ export function WorkspaceAppsTab({ workspace }: { workspace: string }): JSX.Elem
       </InstalledAppList>
 
       <AppListHeading>App store</AppListHeading>
+      {/* An app this workspace already runs is in Installed above: listing it
+          again here made the store read like a second copy of the same list. */}
+      {store.length > 0 && store.every((a) => have.has(a.key)) && (
+        <p className="text-sm text-muted-foreground">Every app in the store is installed here.</p>
+      )}
       <StoreAppGrid>
-        {store.map((a) => (
+        {store.filter((a) => !have.has(a.key)).map((a) => (
           <StoreAppCard
             key={a.key}
             to={scoped(`/apps/store?template=${encodeURIComponent(a.key)}`)}
@@ -121,9 +132,7 @@ export function WorkspaceAppsTab({ workspace }: { workspace: string }): JSX.Elem
             summary={a.tagline || a.description}
             cover={a.cover ? appStoreScreenshotUrl(workspace, a.key, a.cover) : undefined}
             detailsLabel="Screenshots and details"
-            action={have.has(a.key) ? (
-              <span className="text-sm text-muted-foreground">Installed</span>
-            ) : manage ? (
+            action={manage ? (
               <button type="button" className={STORE_ACTION_CLASS}
                 disabled={busy === a.key} onClick={() => run(a.key, () => installApp(workspace, a.key))}>
                 Install
