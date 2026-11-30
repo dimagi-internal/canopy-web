@@ -191,6 +191,8 @@ export type FrameMessage =
   | { channel: typeof CHANNEL; type: 'ready' }
   | { channel: typeof CHANNEL; type: 'read'; id: number; request: ReadRequest }
   | { channel: typeof CHANNEL; type: 'refresh' }
+  // A bundle page asks to be drawn again from the start (its own reload would replace the frame's document).
+  | { channel: typeof CHANNEL; type: 'reload' }
   // `id` is the frame's request id; its answer is a `read-result` with the same id
   // (the task's result, or why it failed), after any number of `agent-task-status`.
   | { channel: typeof CHANNEL; type: 'agent-task'; id: number; request: unknown }

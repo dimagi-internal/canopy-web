@@ -2,7 +2,7 @@
 // The canopy page's answers to what a frame asks of it outside the sandbox: a new tab, its URL
 // parameters, the clipboard, a download, and the gestures that let a drop write (frameOut.ts, gestures.ts).
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { DynamicViewFrame, type BrowserHost } from './DynamicViewFrame'
 import { BrowserGate } from '@/ext/extensionBridge'
@@ -174,5 +174,38 @@ describe('canopy.browser in the extension panel', () => {
     click(frame, false)
     await send({ type: 'browser', id: 1, request: { op: 'open', url: 'https://example.org/' } })
     expect(answer(1)).toMatchObject({ ok: false, error: 'This needs a click.', code: 'needs_click' })
+  })
+})
+
+describe('a bundle page reloading itself', () => {
+  function bundle() {
+    const app = { context: CONTEXT, load: async () => ({}), call: async () => null, go: vi.fn(), setParams: vi.fn(), canopyReads: true, canConnect: true }
+    const view = render(<MemoryRouter><DynamicViewFrame view={{ code: '', sources: [], bundle: { src: '/apps/w/sales/bundle/motions.html' } } as never} scope={SCOPE} app={app} /></MemoryRouter>)
+    const frame = () => view.container.querySelector('iframe')!
+    const send = async (f: HTMLIFrameElement, data: Record<string, unknown>) => {
+      await act(async () => {
+        window.dispatchEvent(new MessageEvent('message', { data: { channel: CHANNEL, ...data }, source: f.contentWindow }))
+        await Promise.resolve()
+      })
+    }
+    return { view, frame, send }
+  }
+
+  it('its own second load still means it navigated away, and canopy stops answering it', async () => {
+    const { view, frame } = bundle()
+    fireEvent.load(frame())
+    fireEvent.load(frame())
+    expect(view.container.textContent).toContain('navigated its frame away')
+  })
+
+  it('canopy.reload() draws it again in a fresh frame instead', async () => {
+    const { view, frame, send } = bundle()
+    const first = frame()
+    fireEvent.load(first)
+    await send(first, { type: 'reload' })
+    const second = frame()
+    expect(second).not.toBe(first)
+    fireEvent.load(second)
+    expect(view.container.textContent).not.toContain('navigated its frame away')
   })
 })
