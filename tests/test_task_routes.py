@@ -583,6 +583,36 @@ def test_agent_roster_counts_what_the_agent_is_doing(c):
     assert client.get("/api/w/elsewhere/agent-roster/").status_code == 404
 
 
+def test_agent_roster_counts_are_the_lists_its_page_shows(c):
+    """The first-use review saw an agent at Projects 6 on Agents and 10 on its
+    own page: the roster counted active projects it leads, the page every open
+    one it leads or works on. Each roster number is now the list it links to."""
+    client, agent, u = c
+    other = Agent.objects.create(slug="hal", name="Hal", workspace=agent.workspace, owner=u)
+    AgentProject.objects.create(agent=agent, ext_id="P1", name="Leads", status="active")
+    AgentProject.objects.create(agent=agent, ext_id="P2", name="Planned", status="planned")
+    AgentProject.objects.create(agent=agent, ext_id="P3", name="Done", status="done")
+    works_on = AgentProject.objects.create(agent=other, ext_id="P1", name="Works on", status="active")
+    works_on.member_agents.add(agent)
+    # Its board: assigned to it, plus one it filed that no agent is assigned.
+    AgentTask.objects.create(agent=agent, ext_id="T1", title="mine", status="todo")
+    AgentTask.objects.create(created_by_agent=agent, workspace=agent.workspace, title="filed", status="todo",
+                             ask_kind="question")
+    AgentTask.objects.create(agent=agent, ext_id="T3", title="on you", status="todo", waiting_on_user=u)
+    someone = User.objects.create_user("an", "an@dimagi.com", "pw")
+    AgentTask.objects.create(agent=agent, ext_id="T4", title="on them", status="todo", waiting_on_user=someone)
+
+    row = next(r for r in client.get("/api/w/connect/agent-roster/").json() if r["slug"] == "eva")
+    projects = client.get("/api/agents/eva/projects/").json()
+    open_projects = [p for p in projects if p["status"] in ("active", "paused", "planned", "proposed")]
+    assert row["active_projects"] == len(open_projects) == 3
+    tasks = client.get("/api/tasks/count/", {"agent": "eva", "category": "triage,backlog,unstarted,started"})
+    assert row["open_tasks"] == tasks.json()["count"] == 4
+    waiting = client.get("/api/tasks/count/", {"agent": "eva", "waiting": "me"}).json()["count"]
+    assert row["waiting_on_you"] == waiting == len(client.get("/api/agents/eva/tasks/", {"waiting": "me"}).json()) == 2
+    assert row["waiting_tasks"] == 3
+
+
 def _other_workspace_project():
     owner = User.objects.create_user("bee", "bee@dimagi.com", "pw")
     ws_b = Workspace.objects.create(slug="other-org", display_name="Other", created_by=owner)

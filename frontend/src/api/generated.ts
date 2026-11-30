@@ -10314,9 +10314,10 @@ export interface paths {
         };
         /**
          * Every agent you can see, with what it is doing
-         * @description One row per agent: open tasks and those waiting on a person, active
-         *     projects, skills, schedules, and its turns — the last one and how it ended,
-         *     and how many ran and failed in the last 7 days.
+         * @description One row per agent: open tasks, those waiting on a person and those waiting
+         *     on you, open projects it leads or works on, skills, schedules, and its turns
+         *     — the last one and how it ended, and how many ran and failed in the last 7
+         *     days. Each count is the list its agent page shows at that tab.
          */
         readonly get: operations["agent_roster"];
         readonly put?: never;
@@ -40482,6 +40483,11 @@ export interface components {
              * @default 0
              */
             readonly waiting_tasks: number;
+            /**
+             * Waiting On You
+             * @default 0
+             */
+            readonly waiting_on_you: number;
             /** Last Turn At */
             readonly last_turn_at?: string | null;
             /**

@@ -99,28 +99,50 @@ def agent_row(agent: Agent, viewer, last_turns: dict, counts: dict, sessions: di
 
 
 def _counts(agents: list[Agent], viewer) -> dict[int, dict]:
-    """Per agent, in one query: skills, schedules, active projects, open tasks
+    """Per agent: skills, schedules, open projects, open tasks
     (`AgentTask.LIVE_STATUSES`) and open tasks waiting on a person
-    (`services.waiting_q`) — the definitions the agent's own pages count with,
-    over the projects `viewer` may read.
+    (`services.waiting_q`), over what `viewer` may read. Each is the set the
+    agent's own page lists, so a number here matches the tab it links to:
+
+    - projects: the open ones (`AgentProject.OPEN_STATUSES`) it leads or works
+      on (`services.agent_projects_q`), its Projects tab at its default filter;
+    - tasks: its board (`services.agent_tasks_q`), the ones it is assigned and
+      the ones it filed that no agent is assigned, its Tasks tab.
 
     One grouped count per kind: counting them all in one query joins every
     agent's skills × schedules × projects × tasks before counting, which took a
     second on labs with a dozen agents and grows with each of them."""
     ids = [a.pk for a in agents]
     out: dict[int, dict] = {i: {} for i in ids}
-    kinds = {
-        "skills": Agent.skills.rel.related_model.objects.all(),
-        # Cron triggers only: the column says "schedules" (an inbound-mail trigger is not one).
-        "schedules": Agent.schedules.rel.related_model.objects.filter(kind="cron"),
-        "projects": AgentProject.objects.filter(project_read_q(viewer), status=AgentProject.ACTIVE),
+
+    def tally(kind: str, rows, by: str = "agent_id") -> None:
+        for agent_id, n in (rows.filter(**{f"{by}__in": ids}).order_by().values(by)
+                            .annotate(n=Count("pk")).values_list(by, "n")):
+            out[agent_id][kind] = out[agent_id].get(kind, 0) + n
+
+    tally("skills", Agent.skills.rel.related_model.objects.all())
+    # Cron triggers only: the column says "schedules" (an inbound-mail trigger is not one).
+    tally("schedules", Agent.schedules.rel.related_model.objects.filter(kind="cron"))
+    for kind, rows in {
         "open_tasks": AgentTask.objects.filter(task_read_q(viewer), status__in=AgentTask.LIVE_STATUSES),
         "waiting_tasks": AgentTask.objects.filter(task_read_q(viewer), waiting_q()),
-    }
-    for kind, rows in kinds.items():
-        for agent_id, n in (rows.filter(agent_id__in=ids).order_by().values("agent_id")
-                            .annotate(n=Count("pk")).values_list("agent_id", "n")):
-            out[agent_id][kind] = n
+    }.items():
+        # Its board, in two disjoint halves: assigned to it, or filed by it and assigned to no agent.
+        tally(kind, rows)
+        tally(kind, rows.filter(agent__isnull=True), by="created_by_agent_id")
+
+    # Leads or works on, each project once: a lead is usually also a member.
+    readable = AgentProject.objects.filter(project_read_q(viewer), status__in=AgentProject.OPEN_STATUSES)
+    projects: dict[int, set[int]] = {i: set() for i in ids}
+    for pk, agent_id in readable.filter(agent_id__in=ids).values_list("pk", "agent_id"):
+        projects[agent_id].add(pk)
+    members = AgentProject.member_agents.through.objects.filter(
+        agent_id__in=ids, agentproject_id__in=readable.values("pk"))
+    for pk, agent_id in members.values_list("agentproject_id", "agent_id"):
+        projects[agent_id].add(pk)
+    for agent_id, pks in projects.items():
+        if pks:
+            out[agent_id]["projects"] = len(pks)
     return out
 
 
