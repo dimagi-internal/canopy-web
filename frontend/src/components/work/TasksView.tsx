@@ -7,9 +7,10 @@
 // makes a filtered list a link and a saved view a stored set of parameters.
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ChevronDown, ChevronRight, ListFilter, Plus, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, ListFilter, Search, X } from 'lucide-react'
 import { cn } from 'canopy-ui/lib'
-import { Button, Segmented } from 'canopy-ui/ui'
+import { Segmented } from 'canopy-ui/ui'
+import { CreateButton } from '@/components/CreateButton'
 
 import {
   countTasks,
@@ -550,10 +551,9 @@ export function TasksView({
         </button>
         {/* Last in the first row's order, so a phone has it beside Filter. */}
         {canCreate && (
-          <Button size="xs" className="order-last ml-auto" onClick={startCreate} title="New task (C)">
-            <Plus aria-hidden="true" />
+          <CreateButton className="order-last ml-auto" onClick={startCreate} title="New task (C)">
             New task
-          </Button>
+          </CreateButton>
         )}
         <div className={foldable} data-testid="filters-more">
         {show('assignee') && (

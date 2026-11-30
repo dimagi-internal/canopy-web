@@ -11,6 +11,7 @@ import { PhoneLine, Td, Th, Tr } from '@/components/DataTable'
 import { ActorChip } from '@/components/people/ActorChip'
 import { WorkspaceBadge } from '@/components/WorkspaceBadge'
 import { PageHeader } from '@/components/PageHeader'
+import { CreateButton } from '@/components/CreateButton'
 import { EmptyState, EmptyValue } from '@/components/EmptyState'
 
 // The workspace's agents, one row each: who it is, what it is for (About: its
@@ -85,12 +86,7 @@ export function AgentsPage() {
           <Link to="/get-started" className="text-primary hover:underline">Get started</Link>.
         </>}
         actions={canCreate && (
-          <Link
-            to={scopedPath(workspace, '/agents/new')}
-            className="shrink-0 rounded-md bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
-          >
-            New agent
-          </Link>
+          <CreateButton to={scopedPath(workspace, '/agents/new')}>New agent</CreateButton>
         )}
       />
 
@@ -217,12 +213,7 @@ export function AgentsPage() {
         <EmptyState
           title="No agents in this workspace"
           action={canCreate && (
-            <Link
-              to={scopedPath(workspace, '/agents/new')}
-              className="shrink-0 rounded-md bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
-            >
-              New agent
-            </Link>
+            <CreateButton to={scopedPath(workspace, '/agents/new')}>New agent</CreateButton>
           )}
         >
           An agent is a persona with its own git repo, and it needs a runner online to do its runs.{' '}
