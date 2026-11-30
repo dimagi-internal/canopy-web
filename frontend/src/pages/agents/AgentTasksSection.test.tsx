@@ -152,14 +152,14 @@ describe('old agent addresses', () => {
     return (await screen.findByTestId('where')).textContent ?? ''
   }
 
-  it('opens on Projects', async () => {
+  it('opens on Overview', async () => {
     const { routeTable } = await import('@/router')
     const flat = (rs: RouteObject[]): RouteObject[] => rs.flatMap((r) => [r, ...flat(r.children ?? [])])
     const agentRoute = flat(routeTable).find((r) => r.path === '/w/:workspace/agents/:slug')
     const index = agentRoute?.children?.find((c) => c.index)
     const el = index?.element as { type?: unknown; props?: { to?: string } } | undefined
     expect(el?.type).toBe(Navigate)
-    expect(el?.props?.to).toBe('projects')
+    expect(el?.props?.to).toBe('overview')
   })
 
   it.each([
