@@ -75,7 +75,7 @@ shares.
 ## The pages, by area
 
 - [pages-workspace-work.md](pages-workspace-work.md) — tenant pages for work: header, tasks, projects, views, apps, approvals.
-- [pages-workspace-agents.md](pages-workspace-agents.md) — tenant pages for agents: the table, creation and the agent workspace.
+- [pages-workspace-agents.md](pages-workspace-agents.md) — tenant pages for agents: the table, creation and the agent workspace (which opens on its Overview tab: purpose, owner, Ask \<agent\>, recent sessions, waiting on you).
 - [pages-workspace-settings-and-ops.md](pages-workspace-settings-and-ops.md) — workspace settings, sessions, health and the gated ops pages.
 - [pages-public-and-personal.md](pages-public-and-personal.md) — anonymous token-scoped viewers and the root (personal, global, pre-tenant) pages.
 

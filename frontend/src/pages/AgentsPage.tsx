@@ -72,8 +72,9 @@ export function AgentsPage() {
         <div>
           <h1 className="text-xl font-semibold text-foreground">Agents</h1>
           <p className="mt-1 text-[13px] text-muted-foreground">
-            Every agent in this workspace and what it is doing. To use one in your own Claude Code,{' '}
-            <Link to="/get-started" className="text-primary hover:underline">get started</Link>.
+            Every agent in this workspace and what it is doing. Ask one to start a session with it. New
+            here?{' '}
+            <Link to="/get-started" className="text-primary hover:underline">Get started</Link>.
           </p>
         </div>
         {canCreate && (
@@ -112,10 +113,23 @@ export function AgentsPage() {
                 return (
                 <Tr rule="top" top key={a.slug} className="hover:bg-card/60">
                   <Td density="roomy">
-                    <Link to={a.url} className="flex items-center gap-2.5">
-                      <Avatar agent={a} />
-                      <span className="font-medium text-foreground hover:text-primary">{a.name}</span>
-                    </Link>
+                    <div className="flex items-center justify-between gap-3">
+                      <Link to={a.url} className="flex min-w-0 items-center gap-2.5">
+                        <Avatar agent={a} />
+                        <span className="truncate font-medium text-foreground hover:text-primary">{a.name}</span>
+                      </Link>
+                      {/* The agent's Overview with the Ask box focused (`?ask=1`,
+                          the `?new=1` pattern Tasks and Projects use). `a.url` is the
+                          agent page the server addressed (`/w/<ws>/agents/<slug>`). */}
+                      <Link
+                        to={`${a.url}/overview?ask=1`}
+                        aria-label={`Ask ${a.name}`}
+                        title={`Ask ${a.name}`}
+                        className="shrink-0 rounded-md border border-border px-2 py-0.5 text-[12px] font-medium text-primary hover:bg-primary/10"
+                      >
+                        Ask
+                      </Link>
+                    </div>
                     <WorkspaceBadge workspace={a.workspace} className="ml-9 mt-0.5" />
                   </Td>
                   <Td density="roomy">

@@ -135,12 +135,14 @@ export type SessionState = "active" | "archived" | "all";
  */
 export function sessionsPath(
   state: SessionState = "active",
-  opts: { reply?: boolean; limit?: number; workspace?: string } = {},
+  opts: { reply?: boolean; limit?: number; workspace?: string; agent?: string } = {},
 ): string {
   const params = new URLSearchParams();
   if (state !== "active") params.set("state", state);
   if (opts.reply) params.set("reply", "true");
   if (opts.limit) params.set("limit", String(opts.limit));
+  // One agent's sessions (its slug) — the agent page's Overview.
+  if (opts.agent) params.set("agent", opts.agent);
   const q = params.toString();
   // A page under /w/:workspace (the chat home) lists that workspace's sessions
   // (and those of the workspaces below it): the tenant route, pinned.
@@ -155,7 +157,7 @@ export function sessionsPath(
 
 export function listSessions(
   state: SessionState = "active",
-  opts: { reply?: boolean; limit?: number; workspace?: string } = {},
+  opts: { reply?: boolean; limit?: number; workspace?: string; agent?: string } = {},
 ): Promise<ChatSession[]> {
   return request<ChatSession[]>(sessionsPath(state, opts));
 }

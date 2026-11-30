@@ -22,10 +22,12 @@ export function AgentLeftNav({ agent, waiting }: { agent: AgentDetailOut; waitin
   // does change a decision keeps its badge. It also shortens every pill, which
   // is real estate the phone strip needs.
   const items: NavItem[] = [
-    // Two nouns. Projects FIRST, and the landing page: the outcomes the agent
-    // is working toward. Tasks is every task, with "waiting on you" a filter
-    // on it (the badge) — it replaced Work and Inbox, which were the same rows
-    // rendered with two different cards.
+    // Overview FIRST, and the landing page: what the agent is for, who owns it,
+    // and an "Ask <agent>" box — the front door for someone new to it.
+    { to: 'overview', label: 'Overview' },
+    // Projects: the outcomes the agent is working toward. Tasks is every task,
+    // with "waiting on you" a filter on it (the badge) — it replaced Work and
+    // Inbox, which were the same rows rendered with two different cards.
     { to: 'projects', label: 'Projects' },
     { to: 'tasks', label: 'Tasks', count: waiting },
     // Turns also carries Status reports (what a "sync" actually is: a

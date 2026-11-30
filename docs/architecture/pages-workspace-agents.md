@@ -4,6 +4,8 @@ The tenant-scoped pages for agents: the agents table, creating an agent and the 
 
 ## Cross-cutting rules
 
+- **The agent workspace opens on Overview** (`agents/:slug` → `agents/:slug/overview`, `AgentOverviewSection.tsx`): the agent's description, its owner as a person chip, an **Ask \<agent\>** box (`components/agents/AskAgentBox.tsx`: `POST …/canopy-sessions/` then `POST /api/canopy-sessions/{id}/send`, then opens the session), its recent sessions (`GET /api/w/<ws>/canopy-sessions/?agent=<slug>&state=all`) and its tasks waiting on you (`?waiting=me`, the same query as the rail's Tasks badge). `?ask=1` focuses the box; the Agents table's Ask links there.
+
 - **Open alerts about the agent show above every rail section** (`AlertList scope="agent:<slug>"` in `AgentWorkspacePage.tsx`, nothing when there are none; [`alerts.md`](alerts.md)).
 - **Create (`/agents/new`, `NewAgentPage`)** drives `POST /api/agents/scaffold` then the ordinary upsert, then saves the same token as the agent's GitHub identity (`apps/agents/api.py::scaffold_agent`, which states what it adds and that it overwrites nothing). Delete (`DELETE /api/agents/{slug}/`) is the agent's owner or a workspace owner and closes its open sessions; its projects and tasks stay, led by nobody (`apps/agents/api.py::delete_agent`).
 - **The agent's Mail section and a person's own Mail (`/w/:ws/mail`) are one client** (`components/mail/MailClient`); they differ in source (`agent` vs `forwarded`) and in who the server lets send: an agent's mail needs FULL on that agent (`apps/mail/api.py`), a person's own forwarded mail needs no agent right. Message HTML renders only in the sandbox of `components/mail/MessageView` ([`mail.md`](mail.md) § Safety invariants).

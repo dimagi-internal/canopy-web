@@ -118,6 +118,9 @@ const LinkAppPage = lazySection(() => import('./pages/LinkAppPage'))
 const NewAgentPage = lazySection(() =>
   import('./pages/agents/NewAgentPage').then((m) => ({ default: m.NewAgentPage })),
 )
+const AgentOverviewSection = lazySection(() =>
+  import('./pages/agents/AgentOverviewSection').then((m) => ({ default: m.AgentOverviewSection })),
+)
 const AgentProjectsSection = lazySection(() =>
   import('./pages/agents/AgentProjectsSection').then((m) => ({ default: m.AgentProjectsSection })),
 )
@@ -530,8 +533,10 @@ export const routeTable: RouteObject[] = [
         path: '/w/:workspace/agents/:slug',
         element: <AgentWorkspacePage />,
         children: [
-          // Projects is where an agent opens: the outcomes it is working toward.
-          { index: true, element: <Navigate to="projects" replace /> },
+          // Overview is where an agent opens: what it is for, who owns it, a box to
+          // ask it something, its recent sessions and what is waiting on you.
+          { index: true, element: <Navigate to="overview" replace /> },
+          { path: 'overview', element: <LazySection><AgentOverviewSection /></LazySection> },
           { path: 'projects', element: <LazySection><AgentProjectsSection /></LazySection> },
           { path: 'projects/:ref', element: <LazySection><AgentProjectPage /></LazySection> },
           // One contributor's page on a project: their words, their ideas (hal T69).
@@ -543,7 +548,6 @@ export const routeTable: RouteObject[] = [
           { path: 'inbox', element: <KeepQueryRedirect to="../tasks" add={{ waiting: 'me' }} /> },
           { path: 'needs-you', element: <KeepQueryRedirect to="../tasks" add={{ waiting: 'me' }} /> },
           { path: 'items', element: <KeepQueryRedirect to="../tasks" /> },
-          { path: 'overview', element: <Navigate to="../projects" replace /> },
           { path: 'work-products', element: <Navigate to="../projects" replace /> },
           { path: 'syncs', element: <Navigate to="../turns#status-reports" replace /> },
           { path: 'turns', element: <LazySection><AgentTurnsSection /></LazySection> },
