@@ -67,9 +67,8 @@ class AgentProject(models.Model):
                               related_name="projects")
     #: The agents working on it. The lead agent is always one (`services`).
     member_agents = models.ManyToManyField(Agent, blank=True, related_name="member_projects")
-    #: Whether only a person may publish its files (`project_files.person_publishes`): None
-    #: takes the default (on when the project is shared with other workspaces, whose agents
-    #: then run its code), True or False is its people's explicit choice.
+    #: Whether only a person may publish its files (`project_files.person_publishes`): its
+    #: people's choice; None or False lets its lead and member agents publish too.
     files_person_publishes = models.BooleanField(null=True, blank=True)
     #: The agent whose `P<n>` alias `ext_id` is.
     created_by_agent = models.ForeignKey(Agent, null=True, blank=True, on_delete=models.SET_NULL,

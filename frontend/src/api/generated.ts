@@ -11231,8 +11231,8 @@ export interface paths {
          * @description What is published runs in the project's member agents' turns, with every vault
          *     attached to the project, so it is published only by the people and agents those vaults
          *     already open to: a person on it, or its lead or a member agent unless the project has
-         *     only a person publish (`person_publishes`, on by default when it is shared with other
-         *     workspaces). An agent's publish is told to the project's people.
+         *     only a person publish when its people turn that on
+         *     (`person_publishes`, off by default). An agent's publish is told to the project's people.
          */
         readonly post: operations["publish_project_files"];
         readonly delete?: never;
@@ -11287,7 +11287,7 @@ export interface paths {
          * Choose whether only a person may publish a project's files
          * @description `person_publishes`: true has only a person publish this project's files; false lets its
          *     lead and member agents publish too (each such publish is told to its people); null returns
-         *     it to the default, on exactly when the project is shared with other workspaces.
+         *     it to the default, off.
          */
         readonly put: operations["set_project_files_settings"];
         readonly post?: never;
