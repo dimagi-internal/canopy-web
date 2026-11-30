@@ -176,10 +176,12 @@ def task_rows(qs):
 WORK_Q = Q(recurrence__isnull=True)
 
 
-def annotate_projects(projects: list[AgentProject]) -> list[AgentProject]:
+def annotate_projects(projects: list[AgentProject], *, viewer=None) -> list[AgentProject]:
     """Cache every list figure on each project (`AgentProjectOut`) in a fixed
     number of queries: task counts, done count, health, update_missing and its
-    member agents."""
+    member agents. Given the `viewer`, also `waiting_on_you`: its tasks waiting
+    on them (`waiting=me`), the list Tasks shows at
+    `?project=<address>&tab=waiting`, which the Projects table links that count to."""
     from .services import LIVE_STATUSES, waiting_q  # noqa: PLC0415 — services imports work
 
     if not projects:
@@ -200,7 +202,9 @@ def annotate_projects(projects: list[AgentProject]) -> list[AgentProject]:
     through = AgentProject.member_agents.through
     for pid, slug in through.objects.filter(agentproject_id__in=ids).values_list("agentproject_id", "agent__slug"):
         members.setdefault(pid, []).append(slug)
+    on_you = _waiting_on_you(ids, viewer) if viewer is not None else {}
     for p in projects:
+        p.waiting_on_you = on_you.get(p.pk, 0)
         c = counts.get(p.pk, {})
         p._task_count, p._open_task_count = c.get("n", 0), c.get("live", 0)
         p._waiting_task_count, p._done_task_count = c.get("waiting", 0), c.get("done", 0)
@@ -209,6 +213,15 @@ def annotate_projects(projects: list[AgentProject]) -> list[AgentProject]:
         p._update_missing = update_missing(p, lu, cadence_days=cadence.get(p.workspace_id, 7))
         p._member_slugs = sorted(members.get(p.pk, []))
     return projects
+
+
+def _waiting_on_you(project_ids: list[int], viewer) -> dict[int, int]:
+    """Per project, the tasks `viewer` may read that wait on them (`waiting=me`), in one query."""
+    from .services import filter_tasks, task_read_q  # noqa: PLC0415 — services imports work
+
+    mine = filter_tasks(AgentTask.objects.filter(task_read_q(viewer)), user=viewer, waiting="me")
+    return dict(mine.filter(project_id__in=project_ids).order_by().values("project_id")
+                .annotate(n=Count("pk")).values_list("project_id", "n"))
 
 
 # ---- history ----------------------------------------------------------------

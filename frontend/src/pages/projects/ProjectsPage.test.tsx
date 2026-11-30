@@ -36,7 +36,7 @@ const project = (over: Record<string, unknown>) => ({
   id: 1, agent_slug: 'eva', workspace: 'dimagi', handle: 'idm-talk', steward_slug: 'eva', member_agents: ['eva', 'hal'],
   address: 'dimagi/idm-talk', url: '/w/dimagi/projects/idm-talk', ext_id: 'P1', name: 'IDM talk', outcome: 'A talk',
   status: 'active', owner_email: 'jj@dimagi.com', health: 'on_track', update_missing: false, target_date: '2026-11-15',
-  task_count: 4, done_task_count: 1, open_task_count: 2, waiting_task_count: 1, updated_at: new Date().toISOString(),
+  task_count: 4, done_task_count: 1, open_task_count: 2, waiting_task_count: 1, waiting_on_you: 0, updated_at: new Date().toISOString(),
   ...over,
 })
 
@@ -71,6 +71,18 @@ describe('ProjectsPage', () => {
     expect(within(kb).getByText('Update missing')).toBeTruthy()
   })
 
+  it('links each count to the Tasks list it counts, filtered to the project', async () => {
+    api.listProjects.mockResolvedValue([project({ open_task_count: 3, waiting_task_count: 2, waiting_on_you: 1 })])
+    show()
+    const row = (await screen.findByRole('link', { name: 'IDM talk' })).closest('tr')!
+    expect(within(row).getByRole('link', { name: '3 open tasks' }).getAttribute('href'))
+      .toBe('/w/dimagi/tasks?project=dimagi%2Fidm-talk&tab=all')
+    // Waiting on YOU, the count Tasks' tab shows, not waiting on anyone.
+    expect(within(row).getByRole('link', { name: '1 tasks waiting on you' }).getAttribute('href'))
+      .toBe('/w/dimagi/tasks?project=dimagi%2Fidm-talk&tab=waiting')
+    expect(screen.getByRole('columnheader', { name: 'Waiting on you' })).toBeTruthy()
+  })
+
   it('asks the server for All, and filters and sorts what it has', async () => {
     api.listProjects.mockResolvedValue([
       project({ id: 1, name: 'Beta', target_date: '2026-12-01' }),
@@ -82,7 +94,7 @@ describe('ProjectsPage', () => {
     await waitFor(() => expect(api.listProjects).toHaveBeenLastCalledWith('', 'dimagi'))
     await screen.findByText('Beta')
     fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'target' } })
-    const names = within(screen.getByRole('table')).getAllByRole('link').map((a) => a.textContent)
+    const names = within(screen.getByRole('table')).getAllByRole('link').filter((a) => a.getAttribute('href')?.includes('/projects/')).map((a) => a.textContent)
     expect(names).toEqual(['Alpha', 'Beta'])
     fireEvent.change(screen.getByLabelText('Filter projects'), { target: { value: 'bet' } })
     expect(screen.queryByText('Alpha')).toBeNull()
