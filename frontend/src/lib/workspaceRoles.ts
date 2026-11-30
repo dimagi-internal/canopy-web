@@ -67,7 +67,7 @@ export function roleAllows(role: string | null | undefined, capability: Capabili
  * up), as opposed to someone who works in it. Operator scaffolding — runner
  * names, fleet failure counts, approval-mode columns, an agent's triggers and
  * settings — is shown by this, so a member's everyday screens carry their work
- * and not the machinery under it (canopy-web#2991 §4). It is the same cut the
+ * and not the machinery under it. It is the same cut the
  * nav already makes for Runners and Health.
  */
 export const OPERATOR_CAPABILITY: Capability = 'logs.read'

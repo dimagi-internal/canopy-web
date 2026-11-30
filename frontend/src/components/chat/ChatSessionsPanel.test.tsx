@@ -21,7 +21,7 @@ vi.mock('@/api/chat', () => ({ createSession, listSessions, closeSession, transf
 const getAgentRoutePreview = vi.fn(() => Promise.resolve({ summary: '' }))
 vi.mock('@/api/agents', () => ({ getAgentPinnableRunners, getAgentRoutePreview, listAgents: vi.fn() }))
 vi.mock('@/api/harness', () => ({ listRunners, recentRunners: () => null }))
-// Runner names and transfer are operator controls (canopy-web#2991 §4). These
+// Runner names and transfer are operator controls. These
 // tests read them, so the viewer operates by default; the member case flips it.
 const operator = { current: true }
 vi.mock('@/workspace/useOperatorCheck', () => ({ useOperatorCheck: () => () => operator.current }))

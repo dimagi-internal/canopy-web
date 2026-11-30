@@ -148,7 +148,7 @@ export function ChatSessionsPanel({
   )
   const [sessions, setSessions] = useState<ChatSession[]>(() => listedBefore.get(listKey(false, workspace, agentFilter)) ?? [])
   // Which box a session is on, and moving it to another, are operator controls:
-  // shown per row to someone who runs that row's workspace (canopy-web#2991 §4).
+  // shown per row to someone who runs that row's workspace.
   const operatorIn = useOperatorCheck()
   const [agents, setAgents] = useState<AgentOut[]>(agentsProp ?? [])
   const [runners, setRunners] = useState<RunnerOut[] | null>(() => recentRunners(FLEET_REUSE_MS))

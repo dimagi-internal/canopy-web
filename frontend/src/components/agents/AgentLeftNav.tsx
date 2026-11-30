@@ -9,7 +9,7 @@ type NavItem = { to: string; label: string; count?: number; setup?: boolean }
 /**
  * Triggers, Capabilities and Settings configure the agent; the rest is its work.
  * Its admins and the workspace's operators get them in the rail as before. A
- * member gets them behind "Details" (canopy-web#2991 §4): hidden outright would
+ * member gets them behind "Details": hidden outright would
  * strand an editor, who may legitimately change a trigger, and in the rail they
  * are three tabs of machinery between a member and the agent's work. A deep link
  * to one still opens it, and shows them with it.

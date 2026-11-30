@@ -81,7 +81,7 @@ const empty: Attention = { now: [], quiet: [], hidden: [] }
 
 describe('HomePage', () => {
   it('gives Schedules and Runners to an operator and keeps them off a member\'s Home', async () => {
-    // canopy-web#2991 §4: they are how canopy is run, not the work. Activity is everyone's.
+    // they are how canopy is run, not the work. Activity is everyone's.
     loadAttention.mockResolvedValue(empty)
     show()
     expect(await screen.findByText('Activity — what agents ran')).toBeTruthy()

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Operator scaffolding is shown by role (canopy-web#2991 §4): someone who runs the
+// Operator scaffolding is shown by role: someone who runs the
 // workspace (admin and up) sees the machinery, a member (editor, viewer) sees the work.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'

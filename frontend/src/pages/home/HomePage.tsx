@@ -93,7 +93,7 @@ export function HomePage(): JSX.Element {
   const auth = useAuth()
   const { workspaces, active, loading: wsLoading } = useWorkspace()
   // Schedules and Runners are how canopy is RUN, not the work: only someone who
-  // operates a workspace gets them on Home (canopy-web#2991 §4).
+  // operates a workspace gets them on Home.
   const operatesSomewhere = workspaces.some((w) => operates(w.role))
   const [data, setData] = useState<Attention | null>(null)
   const [sessionList, setSessionList] = useState<ChatSession[] | null>(null)

@@ -54,8 +54,8 @@ export function AgentsPage() {
   const canCreate = roleAllows(role, 'agent.work')
   // Runs this week, failures and approval mode are fleet health: the questions of
   // someone who RUNS the agents. A member's question is who each agent is and
-  // what it is doing, and the Last turn cell still says when one failed
-  // (canopy-web#2991 §4). Hidden, not behind a toggle: a column you have to
+  // what it is doing, and the Last run cell still says when one failed.
+  // Hidden, not behind a toggle: a column you have to
   // reveal is one nobody scans.
   const ops = operates(role)
   const [agents, setAgents] = useState<AgentRosterRow[] | null>(null)
