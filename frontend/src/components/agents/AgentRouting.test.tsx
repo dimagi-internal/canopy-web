@@ -78,9 +78,10 @@ describe('AgentRouting', () => {
       rule({ source: 'email', ...jj }),
     ])
     const row = screen.getByTestId('runner-rule-api+canopy_web_chat+email-jj@dimagi.com')
-    expect(within(row).getByText('other (API)')).toBeTruthy()
-    expect(within(row).getByText('canopy chat')).toBeTruthy()
-    expect(within(row).getByText('email')).toBeTruthy()
+    // the trigger words, with the raw source on hover
+    expect(within(row).getByText('API').getAttribute('title')).toBe('api')
+    expect(within(row).getByText('Web').getAttribute('title')).toBe('canopy_web_chat')
+    expect(within(row).getByText('Email')).toBeTruthy()
 
     // an edit to the row is an edit to every rule under it
     fireEvent.click(within(row).getByRole('radio', { name: 'Wait' }))
@@ -95,7 +96,7 @@ describe('AgentRouting', () => {
     const jj = { actor: 'jj@dimagi.com', runner_id: 'r-mbp', runner_name: 'jj-mbp' }
     await mount([rule({ source: 'api', ...jj }), rule({ source: 'email', ...jj })])
     const row = screen.getByTestId('runner-rule-api+email-jj@dimagi.com')
-    fireEvent.click(within(row).getByRole('button', { name: 'Stop routing email by this rule' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Stop routing Email by this rule' }))
     await waitFor(() => expect(saveAgentRunnerRules).toHaveBeenCalledTimes(1))
     expect((saveAgentRunnerRules.mock.calls[0][2] as { source: string }[]).map((r) => r.source)).toEqual(['api'])
   })
@@ -131,7 +132,7 @@ describe('AgentRouting', () => {
     await mount([rule({ actor: '' })])
     fireEvent.click(screen.getByTestId('runner-rules-add-toggle'))
     expect((screen.getByTestId('routing-add-submit') as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByText(/email from anyone already has a row/)).toBeTruthy()
+    expect(screen.getByText(/Email from anyone already has a row/)).toBeTruthy()
   })
 
   it('offers no sender field for scheduled work, which has no sender', async () => {

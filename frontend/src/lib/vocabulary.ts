@@ -25,6 +25,16 @@ export function triggerLabel(origin: string | null | undefined): string {
   return TRIGGER[origin] ?? origin
 }
 
+/**
+ * A rule's source in admin settings (routing, turn-mode and admission rules): the
+ * same word as the trigger, except that a rule can tell ace-web apart from other
+ * API callers, so it has to say which. Screens put the raw source in a tooltip.
+ */
+export function ruleSourceLabel(source: string | null | undefined): string {
+  if (source === 'ace_web') return 'API (ace-web)'
+  return triggerLabel(source)
+}
+
 /** How independently an agent may act, keyed by `turn_mode`. */
 const APPROVAL_MODE: Record<string, { label: string; help: string }> = {
   manual: { label: 'Asks first', help: 'Waits for a person to approve before outbound actions' },

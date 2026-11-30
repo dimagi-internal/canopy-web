@@ -13,6 +13,7 @@ import { listSchedules } from '@/api/schedules'
 import { getZkState, type ZkStateOut } from '@/api/vault'
 import { useAuth } from '@/auth/AuthProvider'
 import { relativeAge } from '@/lib/relativeAge'
+import { ruleSourceLabel } from '@/lib/vocabulary'
 import { CopyCommand } from './CopyCommand'
 import { Td } from '@/components/DataTable'
 
@@ -184,7 +185,7 @@ export function AgentHowItRuns({
     if (!id || routes.some((x) => x.id === id)) continue
     const box = byId.get(id)
     routes.push({ id, name: rule.runner_name, online: box?.status === 'online', ready: Boolean(box?.ready),
-                  why: rule.actor ? `${rule.source}: ${rule.actor}` : rule.source || 'rule' })
+                  why: rule.actor ? `${ruleSourceLabel(rule.source)}: ${rule.actor}` : rule.source ? ruleSourceLabel(rule.source) : 'rule' })
   }
   const zkOn = Boolean(zk)
   const pendingGrants = zkOn ? routes.filter((r) => vaultReach(r.id, zk!, agentKeys ?? []) === 'grant-pending').length : 0
