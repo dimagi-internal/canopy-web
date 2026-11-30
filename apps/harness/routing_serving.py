@@ -17,6 +17,7 @@ from .routing_machine import _MACHINE_AGENT_RUNNERS, prime_machine_runners, serv
 from .routing_orders import (
     agents_following_runner,
     agents_following_runners,
+    cannot_serve,
     inherited_orders,
     runner_tenant_slugs,
     runner_tenant_slugs_of,
@@ -38,6 +39,37 @@ from .routing_orders import (
 # counted disabled rows, ignored enrollment or the hold check, or walked every agent
 # a token can list would make a box ask for the vault of an agent it can never claim,
 # and email its owner each refusal.
+
+def why_cannot_run(runner: Runner, agent, *, tenants: set | None = None, standings=None) -> str:
+    """Why `runner` can never run `agent`, with what would change it and who can do it — or ""
+    when nothing static stops it. The claim's gates in the claim's order, as one sentence a
+    routing write, a pin refusal and the agent's runner list all show (docs/architecture/runners.md
+    § How an agent comes to be served by a runner). The box's self-declared `capabilities.agents`
+    is not one of them: it routes nothing.
+
+    `tenants` is `runner_tenant_slugs(runner)` when the caller read it in bulk; `standings` is
+    passed to `runner_may_hold_agent` likewise."""
+    if runner.status == Runner.RETIRED:
+        return f"{runner.name} is retired"
+    if not runner.owner_id:
+        return f"{runner.name} has no owner, so it serves no workspace"
+    if tenants is None:
+        tenants = runner_tenant_slugs(runner)
+    ws = agent.workspace_id
+    if ws not in tenants:
+        return (f"{runner.name} does not serve '{ws}', {agent.slug}'s workspace: its owner "
+                f"must be an editor or above there, and the runner enrolled in '{ws}' or a workspace "
+                f"above it — the runner's owner or one of its admins enrolls it (the runner's page → "
+                f"Workspaces, POST /api/harness/runners/{runner.pk}/workspaces)")
+    if not runner_may_hold_agent(runner, agent, standings=standings):
+        return (f"{runner.name}'s owner is not an admin of {agent.slug}: the agent's owner or "
+                f"an owner of '{ws}' makes them one (the agent's settings → Admins, PUT "
+                f"/api/agents/{agent.slug}/admins/{{user_id}})")
+    said = cannot_serve(runner, agent)
+    if said:
+        return said
+    return ""
+
 
 def runner_routes_agent(runner: Runner, agent, facts: ServingFacts | None = None) -> bool:
     """Could `runner` ever claim a turn of `agent`? See the block above. `facts`

@@ -27,7 +27,6 @@ from apps.api.route_gates import gate
 from apps.harness import clis, routing, routing_audit, turn_asker
 from apps.harness import runners as harness_runners
 from apps.harness.actors import ACTORLESS_ORIGINS, actor_of, normalize_actor
-from apps.harness.runner_queries import runner_read_q
 from apps.harness.models import Runner, RunnerAssignment, Turn, agent_turns_q
 from apps.harness.routing import (
     agents_with_own_order,
@@ -37,7 +36,9 @@ from apps.harness.routing import (
     prime_machine_runners,
     runner_tenant_slugs_of,
     serves_refusal,
+    why_cannot_run,
 )
+from apps.harness.runner_queries import runner_read_q
 from apps.harness.schemas import RoutableSource
 
 from . import services
@@ -66,19 +67,17 @@ router = Router(auth=session_auth, tags=["agents"])
 
 
 def _refuse_runners_that_cannot_hold(agent, runners) -> None:
-    """403 naming every runner whose owner is not one of the agent's admins.
+    """403 naming every runner whose owner is not one of the agent's admins, and
+    who can change that (`routing.why_cannot_run`).
 
     Pointing an agent's work at a box hands that box the agent's whole identity
     (`services.runner_may_hold_agent`), and these writes are open to the editor
     tier — so the box, not just the caller, has to be trusted with the agent.
     """
-    refused = sorted({r.name for r in runners if not services.runner_may_hold_agent(r, agent)})
+    refused = sorted({r.name: r for r in runners if not services.runner_may_hold_agent(r, agent)}.items())
     if refused:
-        raise HttpError(
-            403,
-            f"runner(s) {', '.join(refused)} cannot run {agent.slug}: a runner's owner "
-            "must be the agent's owner, a workspace owner, or one of its admins",
-        )
+        raise HttpError(403, f"runner(s) {', '.join(n for n, _ in refused)} cannot run {agent.slug}: "
+                             + "; ".join(why_cannot_run(r, agent) for _, r in refused))
 
 
 def _runners_for_routing(request: HttpRequest, agent, ids, already) -> dict:
@@ -112,9 +111,16 @@ def _runners_for_routing(request: HttpRequest, agent, ids, already) -> dict:
 
     home = [agent.workspace_id, *(agent.workspace.ancestor_slugs() if agent.workspace_id else [])]
     # ...or, with no workspace at all, the caller's own (a box with no tenant is
-    # its owner's alone — the null leg `_runner_visibility_q` always allowed).
+    # its owner's alone — the null leg `_runner_visibility_q` always allowed)...
+    # ...or a box that SERVES the agent's workspace wherever it lives: a laptop paired
+    # in one tree and enrolled in another (`spans_trees`) is the claim's to send
+    # there (`runner_tenant_slugs`), so it is the routing write's too.
+    added_live = list(live.filter(id__in=added).select_related("owner").prefetch_related("enrollments"))
+    tenants = runner_tenant_slugs_of(added_live)
+    serving = {r.id for r in added_live if agent.workspace_id in tenants[r.pk]}
     candidates = list(live.filter(id__in=added).filter(
-        Q(workspace_id__in=home) | Q(workspace_id__isnull=True, owner=request.user)))
+        Q(workspace_id__in=home) | Q(workspace_id__isnull=True, owner=request.user) | Q(id__in=serving))
+        .select_related("owner"))
     seen = set(Runner.objects.filter(id__in=[r.id for r in candidates])
                .filter(runner_read_q(request)).values_list("id", flat=True))
     refused = []
@@ -123,6 +129,13 @@ def _runners_for_routing(request: HttpRequest, agent, ids, already) -> dict:
             by_id[r.id] = r
         elif r.id in seen:
             refused.append(r.name)
+    # A box the caller administers but that lives elsewhere and does not serve this
+    # agent's workspace: they know it exists, so say why it can't be used, and how to fix it.
+    elsewhere = sorted((r for r in added_live if r.id not in {c.id for c in candidates}
+                        and harness_runners.can_administer_runner(request.user, r)), key=lambda r: r.name)
+    if elsewhere:
+        raise HttpError(422, f"cannot route {agent.slug} there: " + "; ".join(
+            why_cannot_run(r, agent, tenants=tenants[r.pk]) for r in elsewhere))
     missing = [str(rid) for rid in ids if rid not in by_id and rid not in
                {r.id for r in candidates if r.name in refused}]
     if missing:
@@ -157,20 +170,27 @@ def _refuse_runners_serving_others(agent, runners) -> None:
 @gate("member")
 def list_agent_runners(request: HttpRequest, slug: str) -> list[AgentRunnerOut]:
     agent = agent_for_read(request, slug)
+    rows = list(agent.runner_assignments.filter(source="")
+                .select_related("runner", "runner__owner").prefetch_related("runner__enrollments"))
+    return _runner_rows(agent, [(a.runner, a.rank, a.enabled) for a in rows])
+
+
+def _runner_rows(agent, rows) -> list[AgentRunnerOut]:
+    """(runner, rank, enabled) rows as `AgentRunnerOut`, each saying why its box can never run
+    the agent (`why_cannot_run`), from one read of every box's tenant and its owner's standing."""
+    runners = [r for r, _, _ in rows]
+    tenants = runner_tenant_slugs_of(runners)
+    standings = Standings({r.owner for r in runners if r.owner_id}, [agent])
+    prime_machine_runners(runners)
     return [
         AgentRunnerOut(
-            runner_id=a.runner_id,
-            runner_name=a.runner.name,
-            kind=a.runner.kind,
-            rank=a.rank,
-            online=a.runner.live_status == a.runner.ONLINE,
-            ready=a.runner.ready,
-            enabled=a.enabled,
+            runner_id=r.pk, runner_name=r.name, kind=r.kind, rank=rank,
+            online=r.live_status == r.ONLINE, ready=r.ready, enabled=enabled,
+            cannot_run=why_cannot_run(r, agent, tenants=tenants[r.pk], standings=standings),
         )
-        # source="" ONLY: this endpoint is the DEFAULT ordered list. A source
-        # rule lives in the same table and would otherwise render as a phantom
-        # chip in the order row.
-        for a in agent.runner_assignments.filter(source="").select_related("runner")
+        # source="" ONLY (the caller's filter): this is the DEFAULT ordered list. A source
+        # rule lives in the same table and would otherwise render as a phantom chip.
+        for r, rank, enabled in rows
     ]
 
 
@@ -198,11 +218,7 @@ def get_agent_default_order(request: HttpRequest, slug: str) -> AgentDefaultOrde
     return AgentDefaultOrderOut(
         own=False,
         workspace=inh.workspace,
-        runners=[
-            AgentRunnerOut(runner_id=r.pk, runner_name=r.name, kind=r.kind, rank=i,
-                           online=r.live_status == r.ONLINE, ready=r.ready)
-            for i, r in enumerate(inh.runners)
-        ],
+        runners=_runner_rows(agent, [(r, i, True) for i, r in enumerate(inh.runners)]),
         missing_repo=[r.name for r in inh.missing_repo],
         missing_repo_ids=[r.pk for r in inh.missing_repo],
         cannot_hold=[r.name for r in inh.cannot_hold],

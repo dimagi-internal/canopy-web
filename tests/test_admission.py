@@ -717,7 +717,8 @@ def test_on_a_laptop_the_thread_that_started_manual_stays_manual(
     _thread_started_manual(turn)
     claimed = _claim(fleet["laptop"], django_capture_on_commit_callbacks)
     assert claimed.pk == turn.pk
-    assert (claimed.turn_mode, claimed.turn_mode_basis) == ("manual", "session started manual")
+    assert claimed.turn_mode == "manual"
+    assert claimed.turn_mode_basis.startswith("session started manual (agent)")
 
 
 def test_an_unverified_message_on_a_thread_that_started_manual_is_not_raised(

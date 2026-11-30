@@ -67,6 +67,7 @@ export function buildOptimisticRows(
       online: f?.status === 'online',
       ready: f?.ready ?? false,
       enabled: row.enabled,
+      cannot_run: '',
     }
   })
 }

@@ -38,6 +38,7 @@ function runner(id: string, overrides: Partial<AgentRunnerOut> = {}): AgentRunne
     online: true,
     ready: true,
     enabled: true,
+    cannot_run: '',
     ...overrides,
   }
 }
@@ -117,6 +118,17 @@ describe('RunnerAssignments', () => {
 
     expect(await screen.findByTestId('sensitive-data-badge-chip-a')).toBeTruthy()
     expect(screen.queryByTestId('sensitive-data-badge-chip-b')).toBeNull()
+  })
+
+  it('says why a runner in the order can never run the agent, and only for that one', async () => {
+    const why = "Runner b does not serve 'marshellis', bailey's workspace: its owner must be an editor"
+    getAgentRunners.mockResolvedValue([runner('a', { rank: 1 }), runner('b', { rank: 2, cannot_run: why })])
+    listRunners.mockResolvedValue([fleetRunner('a'), fleetRunner('b')])
+
+    render(<RunnerAssignments agentSlug="bailey" />)
+
+    expect((await screen.findByTestId('runner-cannot-run-b')).textContent).toContain(why)
+    expect(screen.queryByTestId('runner-cannot-run-a')).toBeNull()
   })
 
   it('renders chips in rank order', async () => {

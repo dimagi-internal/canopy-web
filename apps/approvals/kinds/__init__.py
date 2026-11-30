@@ -206,6 +206,7 @@ def _load() -> None:
     if _loaded:
         return
     from . import (  # noqa: F401, PLC0415 — registers the kinds
-        agent_act_as, agent_admin, agent_aws_role, agent_turns, vault_attach, workspace_members)
+        agent_act_as, agent_admin, agent_aws_role, agent_outbound, agent_turns, vault_attach,
+        workspace_members)
 
     _loaded = True

@@ -44,16 +44,23 @@ the person an admin while the turn is queued, takes effect. The same holds for a
 turn canopy starts on someone's behalf: a schedule's occurrence is bounded by its
 creator, so a schedule is not a way around the cap.
 
-**A session's mode is fixed when it starts**: the entire session is started in auto
-or manual, and it doesn't change because of something that happens in the session. A later turn in the same session — the owner's reply to a
-dispatch waiting for approval, say — takes the mode of the session's first claimed
-turn instead of being judged afresh. One-directional, so it can never raise
-autonomy: a session that started manual keeps every later turn manual, and one that
-started auto still runs each later turn through the rungs below, so an editor or an
-unverified sender posting into it stays manual (`session_started_manual`). The carried
-manual stays RAISABLE by an admission `auto` rule when the turn's own rungs give the
-standing posture, the message is verified and the caller is not confined (`_carried`):
-the session's posture is kept, but which box may answer it is the admission rule's.
+**A session keeps the mode it started in, judged under today's rules**: a later turn
+in the same session (the owner's reply to a dispatch waiting for approval, say) takes
+the mode of the session's first claimed turn instead of being judged afresh, so a
+"yes merge it" in a chat that started manual never turns the session auto. But the
+first turn's mode is re-judged on every later turn from the rules as they are NOW
+(`session_started_manual`): the session stays manual only while its first turn would
+still be manual. So an owner who changes a turn-mode rule, the agent's switch, a
+dispatch's trigger or an editor line's `manual_only` reaches every open session from
+its next turn, and the basis says which rule holds the session manual. A direct turn
+on a person's own machine (`local`) is the one exception: its manual is that person's
+choice for their own session (`local_turns.mode_for`), not a standing rule, so it
+carries as it was stamped. One-directional, so it can never raise autonomy: a session
+that started auto still runs each later turn through the rungs below, so an editor or
+an unverified sender posting into it stays manual. The carried manual stays RAISABLE
+by an admission `auto` rule when the turn's own rungs give the standing posture, the
+message is verified and the caller is not confined (`_carried`): the session's posture
+is kept, but which box may answer it is the admission rule's.
 
 `resolve` is pure given `load_rules`' answer: the claim loads the rules once for
 every agent it considers, and any other reader (the envelope) loads them itself.
@@ -206,13 +213,19 @@ def trigger_posture(turn, agent) -> Resolved | None:
     return Resolved(AUTO, f"{label}: auto, set up by {user.email}")
 
 
-def session_started_manual(turn) -> Resolved | None:
-    """MANUAL when an earlier claimed turn of `turn`'s session was manual, else None.
+STARTED_MANUAL = "session started manual"
 
-    The session's mode is its FIRST claimed turn's. Only manual carries forward: an
-    auto start never raises a later turn past what its own sender may have (module
-    note). A turn shares a session through `chat_session` (a reply) or through the
-    agent + Claude session id a runner recorded it under (a dispatch re-run)."""
+
+def session_started_manual(turn, agent=None, rules: dict | None = None) -> Resolved | None:
+    """MANUAL when the first claimed turn of `turn`'s session was manual AND would still be
+    manual under today's rules, else None.
+
+    Only manual carries forward: an auto start never raises a later turn past what its own
+    sender may have (module note). A turn shares a session through `chat_session` (a reply)
+    or through the agent + Claude session id a runner recorded it under (a dispatch re-run).
+    The first turn is re-judged by its own rungs (`_own_posture`) on every call, so an
+    owner's rule change reaches an open session from its next turn; a direct (`local`) first
+    turn carries its stamp, being its person's own choice."""
     from django.db.models import Q
 
     same = Q()
@@ -228,11 +241,20 @@ def session_started_manual(turn) -> Resolved | None:
         return None
     first = (
         Turn.objects.filter(same).exclude(pk=turn.pk).exclude(turn_mode="")
-        .order_by("created_at").values_list("turn_mode", flat=True).first()
+        .order_by("created_at").first()
     )
-    if first == MANUAL:
-        return Resolved(MANUAL, "session started manual")
-    return None
+    if first is None or first.turn_mode != MANUAL:
+        return None
+    if first.origin == Turn.ORIGIN_LOCAL:
+        return Resolved(MANUAL, f"{STARTED_MANUAL} (a direct turn: {first.turn_mode_basis or 'manual'})")
+    agent = agent or first.acting_agent
+    if agent is None:
+        return Resolved(MANUAL, STARTED_MANUAL)
+    today = _own_posture(first, agent, rules)
+    if today.mode != MANUAL:
+        return None  # an owner changed what held it manual: the session follows the rules now
+    return Resolved(MANUAL, f"{STARTED_MANUAL} ({today.basis}); a change to that rule "
+                            f"applies from the session's next turn")
 
 
 def for_turn(turn, rules: dict | None = None, *, fresh: bool = False) -> Resolved | None:
@@ -249,7 +271,9 @@ def for_turn(turn, rules: dict | None = None, *, fresh: bool = False) -> Resolve
     agent = turn.acting_agent
     if agent is None:
         return None
-    started = session_started_manual(turn)
+    if rules is None:
+        rules = load_rules([agent.id])
+    started = session_started_manual(turn, agent, rules)
     if started is not None:
         return _carried(started, turn, agent, rules)
     return _own_posture(turn, agent, rules)

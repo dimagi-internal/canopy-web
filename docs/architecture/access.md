@@ -245,13 +245,18 @@ drill results (`logs.read`), but not start one.
 agent on that turn. A verified asker holding `write` gives it for their own sends, publishing and deploys (their own
 yes in the conversation; a yes relayed from someone else is not one). Anyone else's outbound waits for the owner or an
 agent admin, and so does a `write` asker's whose every write line is `manual_only` (the owner choosing review for that
-person). The agent is told which in its caller context (the canopy plugin's caller-context hook). `auto`:
+person). The agent is told which in its caller context (the canopy plugin's caller-context hook); when the yes must
+come from the owner or an admin, the agent files an `agent.outbound` approval for that one act rather than asking the
+person to relay it ([approvals.md](approvals.md)). `auto`:
 the agent acts and reports. Decided at claim, top rung first, in `apps/harness/turn_mode.py` (its module docstring is
 the ladder), and carried on the Turn Context's `review`: a dispatch's requested mode (`auto` only from an agent
 admin), the `manual_only` cap of an editor line, then the turn-mode rules (`TurnModeRule`: a person on this channel, a
 person on any channel, this channel for anyone; an `auto` naming a person needs a verified message), then the agent's own
 switch (`Agent.turn_mode`). Turn-mode rules name no runner: which box runs the work is routing, a separate decision
-gated on the box. Anything that can turn `auto` on (setting it on any rung, removing a `manual` rule) is for the agent's
+gated on the box. A later turn in a session that started manual stays manual only while that first turn would still be
+manual under the rules as they are now (`turn_mode.session_started_manual`), so a "yes" inside the session never lifts
+it, but an owner's change to a rule, the switch or an editor line reaches every open session from its next turn; its
+basis names the rule holding it. Anything that can turn `auto` on (setting it on any rung, removing a `manual` rule) is for the agent's
 owner and agent admins.
 
 `auto` is a posture for outbound actions, not a claim that nobody is looking: a turn the person typed into the

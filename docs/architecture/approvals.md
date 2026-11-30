@@ -65,6 +65,14 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   the page make the session in the approver's browser on the approval's one passkey touch, which
   also opens their vault key (`frontend/src/aws/sealedSession.ts::approveSealedGrant`), and send it
   as the approval's attachment.
+- **An outbound act a manual turn cannot approve itself is filed, never relayed.** In manual mode a
+  verified `write` asker's own yes covers their sends, publishing and deploys; anyone else's waits for
+  the agent's owner or an admin ([access.md](access.md) § Turn mode). For that wait the agent files
+  `agent.outbound` (`kinds/agent_outbound.py`): the one act (`action` publish, deploy or send, `what`,
+  `target`) and who asked (`asked_by`, who never approves it). Its owner and admins get the card
+  (`may_approve` is `Agent.is_admin`); approving starts one turn of the agent as the approver, its
+  prompt rendered from the params, covering that act only. The agent reads a decline with
+  `GET /api/approvals/{id}`; it never asks the person in front of it to carry the question.
 - **What only the approver's browser can supply travels with the approval.** `Kind.attachment`
   checks it before anything runs (a refusal is a 422 and leaves the request waiting) and `execute`
   takes it in the same transaction (`services._extras`, which also passes a `choices` kind's pick),

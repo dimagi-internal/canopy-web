@@ -85,6 +85,30 @@ and `runner_may_hold_agent`, tenant-gated through `routing.agent_tenant_q` (no N
 always AND it with `agent__isnull=False`); repo turns through `Turn.workspace`, session turns through
 `chat_session.workspace`.
 
+## How an agent comes to be served by a runner
+
+A runner runs an agent's work when every one of these holds; `routing.why_cannot_run(runner, agent)`
+(`apps/harness/routing_serving.py`) names the first that does not, what changes it and who can, and the
+agent's runner list (`GET /api/agents/{slug}/runners`, `cannot_run`), the routing writes and a pin refusal
+all show that sentence:
+
+1. **It serves the agent's workspace** (the tenant gate above): its owner is an editor or above there, and the
+   runner is enrolled in that workspace or one above it. The runner's owner or one of its admins enrolls it
+   (`POST /api/harness/runners/{id}/workspaces`); a laptop may be enrolled in several trees, a cloud runner in
+   one. Where the runner was paired (`Runner.workspace`) plays no part, so a laptop paired in `dimagi` and
+   enrolled in a family root goes in that root's agents' orders (`apps/agents/api_routing.py::_runners_for_routing`).
+2. **Its owner may hold the agent** (below): the agent's owner, an owner of its workspace or one of its admins.
+   The agent's owner or a workspace owner adds an admin (`PUT /api/agents/{slug}/admins/{user_id}`).
+3. **Nothing it reports rules the agent out** (`routing.cannot_serve`): a dedicated runner or allowlist, a laptop
+   without the agent's emdash project, a box that could not set the agent up.
+4. **Work is routed to it**: its row in the agent's runner list or a rule, the workspace order the agent follows,
+   or a pin. Writing the agent's list needs `agent.work` on the agent and administering every runner it adds
+   ([runner-routing.md](runner-routing.md)).
+
+The list a box declares about itself (`capabilities.agents`) is none of these: it routes nothing and refuses
+nothing. A client that refuses a pin from it disagrees with the claim; ask the server instead
+(`GET /api/agents/{slug}/pinnable-runners` lists every box the caller may pin an agent's chat to).
+
 ## Several runners on one machine
 
 A cloud machine runs several runners, each serving a workspace tree or a single agent. The machine

@@ -284,7 +284,9 @@ class AgentRunnerOut(StrictModel):
     model). `online`/`ready` are computed per row from `Runner.live_status` /
     `Runner.ready` — not queryable columns, so the list stays tiny by design.
     `enabled=False` means the row is kept (rank preserved, shown greyed) but
-    never routes — a toggle, not a removal."""
+    never routes — a toggle, not a removal. `cannot_run` says why the box can
+    never take this agent's work and who can change that (`routing.why_cannot_run`),
+    "" when nothing stops it."""
 
     runner_id: uuid.UUID
     runner_name: str
@@ -293,6 +295,7 @@ class AgentRunnerOut(StrictModel):
     online: bool
     ready: bool
     enabled: bool = True
+    cannot_run: str = ""
 
 
 class AgentPinnableRunnerOut(StrictModel):

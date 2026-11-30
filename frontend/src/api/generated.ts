@@ -33535,7 +33535,9 @@ export interface components {
          *     model). `online`/`ready` are computed per row from `Runner.live_status` /
          *     `Runner.ready` — not queryable columns, so the list stays tiny by design.
          *     `enabled=False` means the row is kept (rank preserved, shown greyed) but
-         *     never routes — a toggle, not a removal.
+         *     never routes — a toggle, not a removal. `cannot_run` says why the box can
+         *     never take this agent's work and who can change that (`routing.why_cannot_run`),
+         *     "" when nothing stops it.
          */
         readonly AgentRunnerOut: {
             /**
@@ -33558,6 +33560,11 @@ export interface components {
              * @default true
              */
             readonly enabled: boolean;
+            /**
+             * Cannot Run
+             * @default
+             */
+            readonly cannot_run: string;
         };
         /**
          * AgentRunnerRowIn

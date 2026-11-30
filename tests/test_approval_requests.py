@@ -93,7 +93,7 @@ def pushes():
 def test_the_kinds_are_a_closed_catalog_with_typed_params(world):
     cat = {k["key"]: k for k in _client(world["alice"]).get("/api/approvals/kinds").json()}
     assert set(cat) == {"workspace.member.add", "workspace.member.set_role", "agent.admin.add", "agent.aws_role", "agent.run_turns",
-                        "local_app.release", "vault.attach_agent", "agent.definition.publish", "agent.act_as"}
+                        "agent.outbound", "local_app.release", "vault.attach_agent", "agent.definition.publish", "agent.act_as"}
     add = cat["workspace.member.add"]
     assert add["needs"] and add["does"]
     assert set(add["params_schema"]["properties"]) == {"workspace", "email", "role"}
@@ -252,6 +252,28 @@ def test_run_turns_is_the_one_kind_that_starts_an_agent_and_shows_the_prompt_in_
     assert done["status"] == "done" and len(done["result"]["turns"]) == 2
     turns = Turn.objects.filter(origin_ref__approval_request=card["id"])
     assert turns.count() == 2 and all(t.agent == world["hal"] for t in turns)
+
+
+def test_an_outbound_act_waits_for_the_agents_owner_and_approving_starts_one_turn_as_them(world):
+    """Manual mode: someone whose own yes is not enough asks the agent to publish or deploy. The agent
+    files the one act; its owner or an admin gets the card, never the person who asked."""
+    kid = a_user("kid@dimagi.com")
+    wsvc.ensure_member(world["ws"], kid, WorkspaceMembership.EDITOR)
+    body = {"kind": "agent.outbound", "params": {
+        "agent": "hal", "action": "deploy", "what": "the game space-cats, main at abc123",
+        "target": "https://games.example/space-cats", "asked_by": "kid@dimagi.com"}}
+    card = file(world, body)
+    assert card["title"] == "Let Hal deploy the game space-cats, main at abc123 to https://games.example/space-cats"
+    assert any("covers that one action only" in s for s in card["plan"])
+    assert _client(kid).get(f"/api/approvals/{card['id']}").json()["can_decide"] is False   # never their own
+    assert _client(world["viewer"]).get(f"/api/approvals/{card['id']}").status_code in (403, 404)
+    bad = file(world, {**body, "params": {**body["params"], "action": "delete"}}, expect=422)
+    assert "action" in bad["detail"]
+    done = _post(_client(world["alice"]), f"/api/approvals/{card['id']}/decide", {"decision": "approve"}).json()
+    assert done["status"] == "done" and done["result"]["action"] == "deploy"
+    turn = Turn.objects.get(origin_ref__approval_request=card["id"])
+    assert turn.agent == world["hal"] and turn.initiator_user == world["alice"]
+    assert "deploy the game space-cats" in turn.prompt and "tell kid@dimagi.com" in turn.prompt
 
 
 # ---- delivery ------------------------------------------------------------------------------------

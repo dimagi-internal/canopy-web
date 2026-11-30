@@ -264,6 +264,11 @@ export function RunnerAssignments({
 
         {error && <span className="text-[11px] text-destructive">{error}</span>}
       </div>
+      {rows.filter((r) => r.cannot_run).map((r) => (
+        <span key={r.runner_id} className="text-[11px] text-warning" data-testid={`runner-cannot-run-${r.runner_id}`}>
+          Can&rsquo;t run {agentName ?? agentSlug}: {r.cannot_run}
+        </span>
+      ))}
       {repoUrl !== undefined && (
         <RepoSetupDialog
           open={needsRepo !== null}
