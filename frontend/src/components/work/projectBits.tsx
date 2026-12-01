@@ -9,7 +9,7 @@ import { DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, StatusBadge
 import type { Project } from '@/api/work'
 
 import { Picker, Tick } from './bits'
-import { ActorChip } from '@/components/people/ActorChip'
+import { ActorChip, useAgentName } from '@/components/people/ActorChip'
 
 import { displayAgent, healthMeta, projectStatusMeta } from './meta'
 import type { Directory } from './useDirectory'
@@ -219,10 +219,12 @@ export function AgentsPicker({
 
 /** A few agents in a line: the first `max` by name, then "+n". */
 export function AgentList({ slugs, max = 3 }: { slugs: readonly string[]; max?: number }): JSX.Element {
+  // The same name the lead agent's chip beside it shows: its own, not its slug.
+  const nameOf = useAgentName()
   return (
     <span className="inline-flex min-w-0 items-center gap-1 text-foreground-secondary" title={slugs.join(', ')}>
       <Bot aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
-      <span className="truncate">{slugs.slice(0, max).map(displayAgent).join(', ')}</span>
+      <span className="truncate">{slugs.slice(0, max).map(nameOf).join(', ')}</span>
       {slugs.length > max && <span className="shrink-0 text-[11px] text-muted-foreground">+{slugs.length - max}</span>}
     </span>
   )

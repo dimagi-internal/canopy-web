@@ -103,8 +103,20 @@ export function assigneeValue(kind: 'agent' | 'person', id: string): string {
   return kind === 'agent' ? `agent:${id}` : id
 }
 
+/** An agent's name when all you have is its slug: the slug title-cased
+ *  ("connect-helper" → "Connect Helper"). Only the fallback — an agent's own
+ *  `name` wins wherever it is known (`agentName`, `ActorChip`, `useAgentName`). */
 export function displayAgent(slug: string): string {
-  return slug ? slug.charAt(0).toUpperCase() + slug.slice(1) : ''
+  return slug
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ')
+}
+
+/** The one rule for an agent's display name: its `name`, else its slug title-cased. */
+export function agentName(slug: string, agents?: readonly { slug: string; name?: string | null }[]): string {
+  return (agents?.find((a) => a.slug === slug)?.name ?? '').trim() || displayAgent(slug)
 }
 
 export function displayPerson(email: string): string {
