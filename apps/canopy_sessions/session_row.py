@@ -94,6 +94,16 @@ def mark_brain_only(rows, viewer) -> list:
     return rows
 
 
+def mark_transferable(rows, viewer) -> list:
+    """`rows`, each told whether `viewer` may move it to another runner
+    (`access.movable_ids`) — once per page, for the list's Transfer control."""
+    rows = list(rows)
+    mine = access.movable_ids(viewer, rows) if viewer is not None else set()
+    for s in rows:
+        s._can_transfer = s.pk in mine
+    return rows
+
+
 def mark_writable(rows, viewer) -> list:
     """`rows`, each told whether `viewer` may act in it (`access.writable_ids`) — once
     per page, for the feed's verdict (`feed.may_act`), not a role read per row."""
@@ -246,6 +256,11 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
         "you_are_in_it": ((session._you_are_in_it if hasattr(session, "_you_are_in_it")
                            else sensitivity.is_conversation_person(session, user=viewer))
                           if sensitive else None),
+        # May the viewer move it to another runner (`access.may_move`): anyone who may
+        # write in it, or an admin of its box. A list reads it once per page
+        # (`mark_movable`); without a viewer, nobody.
+        "can_transfer": (session._can_transfer if hasattr(session, "_can_transfer")
+                         else viewer is not None and access.may_move(viewer, session)),
         "started_by_name": _started_by_name(session),
         "started_by_you": (session._started_by_you if hasattr(session, "_started_by_you")
                            else viewer is not None and session.pk in access.started_by_you_among(viewer, [session])),

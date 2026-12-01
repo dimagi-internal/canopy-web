@@ -553,6 +553,10 @@ class SessionOut(Schema):
     #: Someone else who can list it sees that it exists, never what it says, and
     #: may ask to be added. Null for an ordinary conversation.
     you_are_in_it: bool | None = None
+    #: May you move it to another RUNNER (`access.may_move`): you may write in it,
+    #: or you administer the box it is on. What a list shows Transfer by. Not
+    #: `can_move` (the detail's: may you file it in another workspace or project).
+    can_transfer: bool = False
     #: Who started it, by name ("" when a runner or an agent did): a list shows a
     #: private conversation by this, since it keeps no title. Not content.
     started_by_name: str = ""

@@ -983,6 +983,30 @@ def may_move(user, session) -> bool:
     return runners.can_administer_runner(user, binding.runner)
 
 
+def movable_ids(user, sessions) -> set:
+    """`may_move` for many sessions at once: the pks of `sessions` `user` may move.
+
+    The same two legs, read once for the page: whoever may write in it
+    (`writable_ids`, which already requires reading it and skips a deleted one),
+    else an admin of the box it is bound to who may read it. A list shows Transfer
+    by this, so it must not disagree with the server's own rule
+    (`tests/test_session_transferable.py` holds the two to the same answer)."""
+    rows = list(sessions)
+    out = writable_ids(user, rows)
+    bound = {}
+    for s in rows:
+        if s.pk in out or is_content_deleted(s):
+            continue
+        b = _binding(s)
+        if b is not None and b.runner_id is not None:
+            bound[s.pk] = b.runner
+    if bound:
+        readable = readable_ids(user, list(bound))
+        admin = runners.administered_runner_ids(user, [r for pk, r in bound.items() if pk in readable])
+        out |= {pk for pk, r in bound.items() if pk in readable and r.pk in admin}
+    return out
+
+
 def own_turn_session(user, turn_id):
     """The ONE conversation an agent's own login may act on without reading it:
     the session of a live turn it is running. None otherwise.
