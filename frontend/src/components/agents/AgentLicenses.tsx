@@ -93,7 +93,7 @@ export function AgentLicenses({ agentSlug, canEdit }: { agentSlug: string; canEd
               <Th density="compact-gap">Why</Th>
               <Th density="compact-gap">Computers</Th>
               <Th density="compact-gap">Last used</Th>
-              <Th density="compact-gap" className="text-right">Turns</Th>
+              <Th density="compact-gap" className="text-right">Runs</Th>
               <Th density="compact-gap" className="text-right">Reads</Th>
               {canEdit && <Th weight="inherit" />}
             </tr>

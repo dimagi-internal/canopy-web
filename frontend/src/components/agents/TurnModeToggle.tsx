@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { setAgentTurnMode, type TurnMode } from '@/api/agents'
+import { approvalModeLabel } from '@/lib/vocabulary'
 
 const MODES: { mode: TurnMode; label: string; blurb: string }[] = [
-  { mode: 'manual', label: 'Manual', blurb: 'Outbound actions wait for your approval.' },
-  { mode: 'auto', label: 'Auto', blurb: 'Self-review-and-send; audit lands here on the board.' },
+  { mode: 'manual', label: approvalModeLabel('manual'), blurb: 'Outbound actions wait for your approval.' },
+  { mode: 'auto', label: approvalModeLabel('auto'), blurb: 'Self-review-and-send; audit lands here on the board.' },
 ]
 
 // The board-side autonomy switch. Turn mode is operational STATE, not repo

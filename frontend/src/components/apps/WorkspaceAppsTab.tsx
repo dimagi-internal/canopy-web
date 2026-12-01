@@ -117,8 +117,8 @@ export function WorkspaceAppsTab({ workspace }: { workspace: string }): JSX.Elem
       </InstalledAppList>
 
       <AppListHeading>App store</AppListHeading>
-      {/* An app this workspace already runs is in Installed above: listing it
-          again here made the store read like a second copy of the same list. */}
+      {/* The store lists only apps this workspace does not run yet; installed
+          ones are in Installed above. */}
       {store.length > 0 && store.every((a) => have.has(a.key)) && (
         <p className="text-sm text-muted-foreground">Every app in the store is installed here.</p>
       )}

@@ -16,8 +16,8 @@ from .models import AdmissionRule, AdmissionSettings
 logger = logging.getLogger(__name__)
 
 #: A rule's channel in a person's words: the run-trigger words of `docs/ui-vocabulary.md`,
-#: the same as the frontend's `ruleSourceLabel` (`frontend/src/lib/vocabulary.ts`). A rule
-#: can tell ace-web from other API callers, so it says which.
+#: the same as the frontend's `triggerLabel` (`frontend/src/lib/vocabulary.ts`);
+#: `tests/test_trigger_words.py` pins the two equal.
 _ORIGIN = {
     "api": "API", "ace_web": "API (ace-web)", "canopy_web_chat": "Web",
     "canopy_scheduler": "Schedule", "email": "Email", "slack": "Slack",

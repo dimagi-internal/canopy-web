@@ -30,7 +30,7 @@ export function ProjectKbLink({ project }: { project: ProjectOut }): JSX.Element
   return (
     <p className="text-[12px] mt-2" data-testid="project-kb-link">
       <Link to={scopedPath(ws, `/projects/${encodeURIComponent(handle)}/kb`)} className="text-primary hover:underline">
-        Knowledge base sources &amp; versions →
+        Knowledge sources &amp; versions →
       </Link>
     </p>
   )

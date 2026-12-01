@@ -89,7 +89,7 @@ class AgentRosterRowOut(StrictModel):
     skills: int = 0
     schedules: int = 0
     #: Open projects (active, paused, planned, proposed) it leads or works on:
-    #: its Projects tab at the default filter. The name predates the wider set.
+    #: its Projects tab at the default filter. "active" here means open, not only status=active.
     active_projects: int = 0
     open_tasks: int = 0
     #: Open tasks on its board waiting on any person.

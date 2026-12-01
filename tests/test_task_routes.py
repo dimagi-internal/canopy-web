@@ -584,9 +584,8 @@ def test_agent_roster_counts_what_the_agent_is_doing(c):
 
 
 def test_agent_roster_counts_are_the_lists_its_page_shows(c):
-    """The first-use review saw an agent at Projects 6 on Agents and 10 on its
-    own page: the roster counted active projects it leads, the page every open
-    one it leads or works on. Each roster number is now the list it links to."""
+    """Each roster number is the list it links to: Projects counts every open
+    project the agent leads or works on, as its own page does."""
     client, agent, u = c
     other = Agent.objects.create(slug="hal", name="Hal", workspace=agent.workspace, owner=u)
     AgentProject.objects.create(agent=agent, ext_id="P1", name="Leads", status="active")

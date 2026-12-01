@@ -3,15 +3,20 @@
 // concept, so every screen says the same word (`docs/ui-vocabulary.md`). The raw
 // value stays the API's; screens put it in a tooltip, never in the label.
 
-/** What a run was triggered by, keyed by `Turn.origin`. */
+/**
+ * What a run was triggered by, keyed by `Turn.origin`. The server says the same
+ * words for admission rules (`apps/admission/rules.py` `_ORIGIN`);
+ * `tests/test_trigger_words.py` pins the two maps equal.
+ */
 const TRIGGER: Record<string, string> = {
   canopy_web_chat: 'Web',
   canopy_scheduler: 'Schedule',
   email: 'Email',
   slack: 'Slack',
   api: 'API',
-  // ace-web posts runs through canopy's API like any other caller.
-  ace_web: 'API',
+  // ace-web posts runs through canopy's API, but it is its own source: Activity's
+  // Trigger filter and every rule list offer it beside plain API, so it says which.
+  ace_web: 'API (ace-web)',
   task: 'Task',
   // A person's own Claude Code session on their computer (`apps/harness/local_turns.py`).
   local: 'Local',
@@ -25,15 +30,8 @@ export function triggerLabel(origin: string | null | undefined): string {
   return TRIGGER[origin] ?? origin
 }
 
-/**
- * A rule's source in admin settings (routing, turn-mode and admission rules): the
- * same word as the trigger, except that a rule can tell ace-web apart from other
- * API callers, so it has to say which. Screens put the raw source in a tooltip.
- */
-export function ruleSourceLabel(source: string | null | undefined): string {
-  if (source === 'ace_web') return 'API (ace-web)'
-  return triggerLabel(source)
-}
+/** A rule's source in admin settings (routing, turn-mode and admission rules): its trigger word. */
+export const ruleSourceLabel = triggerLabel
 
 /** How independently an agent may act, keyed by `turn_mode`. */
 const APPROVAL_MODE: Record<string, { label: string; help: string }> = {

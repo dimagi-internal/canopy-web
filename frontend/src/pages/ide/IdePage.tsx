@@ -505,7 +505,7 @@ export function IdePage() {
               </DropdownMenuCheckboxItem>
             ))}
             <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">Mode</DropdownMenuLabel>
+            <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">Approval mode</DropdownMenuLabel>
             {(['manual', 'auto', 'none'] as IdeMode[]).map((k) => (
               <DropdownMenuCheckboxItem
                 key={k}

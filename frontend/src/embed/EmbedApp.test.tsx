@@ -910,12 +910,12 @@ describe('the agent and your earlier conversations', () => {
     expect(created()).toBeUndefined()
   })
 
-  it('starts a new chat from inside a conversation, in words not a chevron', async () => {
+  it('starts a new session from inside a conversation, in words not a chevron', async () => {
     withHistory()
     render(<EmbedApp link={hal()} app="connect-labs" />)
     fireEvent.click(await screen.findByText('Newer question'))
 
-    fireEvent.click(await screen.findByRole('button', { name: 'New chat' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'New session' }))
 
     expect(await screen.findByText(/Ask Hal something new below/)).toBeTruthy()
     expect(created()).toBeUndefined()

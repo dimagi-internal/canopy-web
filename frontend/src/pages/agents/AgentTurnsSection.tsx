@@ -42,7 +42,7 @@ export function AgentTurnsSection() {
 
   return (
     <div className="max-w-4xl px-6 py-8">
-      <PageHeader title="Turns" count={turns?.length} />
+      <PageHeader title="Activity" count={turns?.length} />
       {turns === null ? (
         <WorkbenchSkeleton />
       ) : turns.length === 0 ? (

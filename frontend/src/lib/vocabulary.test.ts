@@ -30,9 +30,9 @@ describe('ruleSourceLabel', () => {
     expect(ruleSourceLabel('api')).toBe('API')
   })
 
-  it('tells ace-web apart from other API callers, which a rule can', () => {
+  it('tells ace-web apart from other API callers, so no two sources share a word', () => {
     expect(ruleSourceLabel('ace_web')).toBe('API (ace-web)')
-    expect(triggerLabel('ace_web')).toBe('API')
+    expect(triggerLabel('ace_web')).toBe('API (ace-web)')
   })
 })
 

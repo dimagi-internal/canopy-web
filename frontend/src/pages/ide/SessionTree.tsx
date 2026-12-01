@@ -25,7 +25,8 @@ import {
 } from './ideTree'
 
 export const STATE_LABEL: Record<IdeState, string> = { running: 'running', input: 'input', held: 'held', idle: 'idle' }
-export const MODE_LABEL: Record<IdeMode, string> = { manual: 'manual', auto: 'auto', none: 'no turn' }
+/** Approval mode in the vocabulary's words (`docs/ui-vocabulary.md`); `none` = no run claimed yet. */
+export const MODE_LABEL: Record<IdeMode, string> = { manual: 'asks first', auto: 'acts on its own', none: 'no run yet' }
 
 export const sessionLabel = (s: ChatSession) =>
   listTitle(s, readableSessionTitle(s.title) || '(untitled)')

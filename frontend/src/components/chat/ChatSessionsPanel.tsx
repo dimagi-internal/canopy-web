@@ -86,7 +86,7 @@ function saveMineOnly(on: boolean) {
 const listedBefore = new Map<string, ChatSession[]>()
 
 // How old a fleet read another page made may be and still fill the
-// "+ New chat" menu, which only needs the runners' declared repos.
+// "New session" menu, which only needs the runners' declared repos.
 const FLEET_REUSE_MS = 60_000
 
 /** Tests only: start the next mount from nothing. */
@@ -112,8 +112,8 @@ function readList(archived: boolean, workspace?: string, agent?: string): Promis
 
 /**
  * Reusable chat session surface: a findable list of your chat
- * sessions (continue any from any device) + "New chat with <agent>". Each session
- * links to ITS OWN workspace's chat route, and a new chat is created in the chosen
+ * sessions (continue any from any device) + a "New session" menu of "Ask <agent>". Each session
+ * links to ITS OWN workspace's chat route, and a new session is created in the chosen
  * agent's workspace. Given a `workspace`, it lists that workspace's sessions —
  * the chat home (/w/:ws/sessions) is a page of one workspace; without one it spans
  * every workspace you are in, as the root-scoped supervisor Sessions tab does
@@ -187,7 +187,7 @@ export function ChatSessionsPanel({
 
 
   // The list, the fleet and the agents load on their own: the list is the page
-  // (~0.5s), while the fleet (1-3s) and the agents only feed the "+ New chat"
+  // (~0.5s), while the fleet (1-3s) and the agents only feed the "New session"
   // menu, so neither holds the rows back. A list read before paints at once.
   useEffect(() => {
     let live = true

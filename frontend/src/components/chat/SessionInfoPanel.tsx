@@ -250,9 +250,9 @@ export function SessionInfoPanel({ sessionId }: { sessionId: string }) {
             </Section>
           )}
 
-          <Section title={`Turns (${info.turn_count > info.turns.length ? `latest ${info.turns.length} of ${info.turn_count}` : info.turn_count})`}>
+          <Section title={`Runs (${info.turn_count > info.turns.length ? `latest ${info.turns.length} of ${info.turn_count}` : info.turn_count})`}>
             {info.turns.length === 0 ? (
-              <p className="text-muted-foreground">No turn has driven this session.</p>
+              <p className="text-muted-foreground">No run has driven this session yet.</p>
             ) : (
               <ul className="space-y-1">
                 {info.turns.map((t) => (

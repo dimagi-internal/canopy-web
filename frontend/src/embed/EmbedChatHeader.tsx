@@ -39,15 +39,14 @@ export function EmbedChatHeader({ agent, onBack, sessionId, sensitive, memorySou
         {contactMemory && (
           <ContactMemory hcp={contactMemory} sessionId={sessionId} agentName={agent.name} />
         )}
-        {/* The ‹ alone was the only way to a new question, and nobody read a
-            bare chevron as "new chat". Same destination — the start screen,
-            whose composer starts a fresh conversation — said in words. */}
+        {/* The way to a new question, said in words: back to the start screen,
+            whose composer starts a fresh session. */}
         <button
           type="button"
           onClick={onBack}
           className="rounded px-2 py-0.5 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground"
         >
-          New chat
+          New session
         </button>
         <SnapButton link={link} snappable={snappable} />
         <ExpandButton link={link} expandable={expandable} />
