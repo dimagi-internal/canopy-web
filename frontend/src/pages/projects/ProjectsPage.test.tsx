@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 //
 // The workspace's Projects table: open projects by default, each with its
-// health or "Update missing", and "New project" makes one and opens its page.
+// health when one is set, how many need an update counted once at the top, and
+// "New project" makes one and opens its page.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -67,8 +68,29 @@ describe('ProjectsPage', () => {
     expect(within(row).getByText('Eva')).toBeTruthy()
     expect(within(row).getByText('Hal')).toBeTruthy()
     expect(within(row).getByText('1/4')).toBeTruthy()
+    // A project due an update is counted once at the top, not flagged on its row; a row with
+    // no health set shows "—".
     const kb = screen.getByRole('link', { name: 'GiveWell KB' }).closest('tr')!
-    expect(within(kb).getByText('Update missing')).toBeTruthy()
+    expect(within(kb).queryByText('Update missing')).toBeNull()
+    expect(within(kb).getAllByText('—').length).toBeGreaterThan(0)
+    expect(screen.getByTestId('updates-due').textContent).toBe('1 needs an update')
+  })
+
+  it('shows no updates-due chip when every project is up to date, and "—" for no tasks', async () => {
+    api.listProjects.mockResolvedValue([project({ task_count: 0, done_task_count: 0 })])
+    show()
+    const row = (await screen.findByRole('link', { name: 'IDM talk' })).closest('tr')!
+    expect(screen.queryByTestId('updates-due')).toBeNull()
+    expect(within(row).queryByText('0/0')).toBeNull()
+    expect(within(row).getByTitle('No tasks yet').textContent).toBe('—')
+  })
+
+  it('says an empty list in one sentence, with New project beside it', async () => {
+    api.listProjects.mockResolvedValue([])
+    show()
+    const empty = await screen.findByTestId('empty-state')
+    expect(within(empty).getByText('No open projects.')).toBeTruthy()
+    expect(within(empty).getByRole('button', { name: 'New project' })).toBeTruthy()
   })
 
   it('links each count to the Tasks list it counts, filtered to the project', async () => {

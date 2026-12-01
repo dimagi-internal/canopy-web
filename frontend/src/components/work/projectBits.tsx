@@ -32,10 +32,14 @@ export function PersonalBadge({ project }: { project: Pick<Project, 'visibility'
 
 export function HealthBadge({
   project,
+  missing = true,
 }: {
   project: Pick<Project, 'health' | 'update_missing'>
+  /** Say "Update missing" when one is due. A list leaves it out and counts them once at the top
+   *  instead (`UpdatesDueChip`): on a row it read as noise, since nearly every project was due. */
+  missing?: boolean
 }): JSX.Element | null {
-  if (project.update_missing) {
+  if (missing && project.update_missing) {
     return (
       <StatusBadge tone="warning" dot>
         Update missing
@@ -48,6 +52,19 @@ export function HealthBadge({
     <StatusBadge tone={h.tone} dot>
       {h.label}
     </StatusBadge>
+  )
+}
+
+/** How many of a list's projects are due an update: "3 need an update". Nothing when none are. */
+export function UpdatesDueChip({ projects }: { projects: readonly Pick<Project, 'update_missing'>[] }): JSX.Element | null {
+  const n = projects.filter((p) => p.update_missing).length
+  if (n === 0) return null
+  return (
+    <span data-testid="updates-due" title="Projects with no update for longer than the workspace expects">
+      <StatusBadge tone="warning" dot>
+        {n} {n === 1 ? 'needs' : 'need'} an update
+      </StatusBadge>
+    </span>
   )
 }
 
