@@ -1591,8 +1591,29 @@ def test_a_member_who_holds_a_copy_but_cannot_grant_is_never_asked(fleet, mailou
     zk_notify.sweep(t0)
     assert zk_notify.sweep(t0 + zk_notify.GRACE) == 1        # the device, to jj only
     assert [m.to for m in mailoutbox] == [["jj@dimagi.com"]]
-    assert "jj@dimagi.com's machine box" in mailoutbox[0].subject
-    assert "You don't need to recognise the machine" in mailoutbox[0].body
+    # box is jj's own machine and jj holds the key: theirs to finish, nobody else's to vouch for.
+    assert "your machine box" in mailoutbox[0].subject
+    assert "hand it over yourself" in mailoutbox[0].body
+
+
+def test_a_machine_its_own_person_can_grant_is_told_to_them_alone(fleet, mailoutbox):
+    """mtheis approved their own laptop and holds sift's key: asking every other admin
+    'would you let them read it?' is noise — they already do. Tell only them."""
+    from apps.agents.credentials import zk_notify
+
+    assert _enable(fleet).status_code == 200
+    ed, priv, key, ecdh, c = _members_own_laptop(fleet, "mt")
+    assert fleet.client.post(f"{ZK}/wraps", data={"kv": 1, "wraps": [
+        member_wrap(fleet, user=ed, pub=priv.public_key())]}, content_type="application/json").status_code == 200
+    assert c.post(f"/api/runner-device-keys/{key.pk}/approve").status_code == 200
+    fleet.agent.refresh_from_db()
+    assert ("device", str(key.pk)) in {(t["kind"], t["target"]) for t in zk.pending_targets(fleet.agent)}
+    t0 = timezone.now()
+    zk_notify.sweep(t0)
+    assert zk_notify.sweep(t0 + zk_notify.GRACE) == 1
+    assert [m.to for m in mailoutbox] == [["mt@dimagi.com"]]      # not jj, the admin
+    assert "your machine mt-laptop" in mailoutbox[0].subject
+    assert "Nobody else has been asked" in mailoutbox[0].body
 
 
 def test_a_machine_whose_person_is_waiting_too_is_asked_about_as_the_person_only(fleet, mailoutbox):

@@ -18,6 +18,10 @@ where granting is one passkey touch.
   it was rotated. A machine is named as its person's ("Sunaina's machine
   DIM-SI-W021"), and is not mentioned at all while its person is waiting too:
   granting the person is the question, and one Grant pending covers both.
+  A machine whose person can grant it THEMSELVES (they hold a copy of the agent's
+  key — `wraps/mine` — or are a key-holding admin of a workspace vault) is theirs
+  alone to finish: only they are told, and the other admins are not asked to vouch
+  for someone who already reads the vault.
 
 * After a grace period (GRACE): approving a device usually grants it in the
   same click (`approveAndGrant`), and a keeper (a canopy runner that holds the
@@ -42,6 +46,7 @@ from dataclasses import dataclass
 from functools import partial
 from html import escape
 
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
@@ -81,6 +86,7 @@ class _Waiting:
     pending: Callable[[], list]
     holders: Callable[[], list]
     had_copy: Callable[[int], bool]    # did this person ever hold a copy (any kv)?
+    self_grant: Callable[[int], bool]  # may this person grant their own machine now?
 
 
 def _vaults():
@@ -88,12 +94,17 @@ def _vaults():
         yield _Waiting(agent.slug, agent.zk_kv, _link(agent), {"agent": agent},
                        partial(zk.pending_targets, agent), partial(holders, agent),
                        lambda uid, a=agent: AgentVaultWrap.objects.filter(
-                           agent=a, kind="member", user_id=uid).exists())
+                           agent=a, kind="member", user_id=uid).exists(),
+                       # `POST …/vault/zk/wraps/mine`: any member with a current copy.
+                       lambda uid, a=agent: AgentVaultWrap.objects.filter(
+                           agent=a, kv=a.zk_kv, kind="member", user_id=uid).exists())
     for v in Vault.objects.filter(kind=Vault.WORKSPACE, kv__gte=1).select_related("workspace"):
         yield _Waiting(f"the {v.name} vault", v.kv,
                        wslinks.scoped_url(v.workspace, f"/vaults/{v.pk}"), {"vault": v},
                        partial(workspace_vaults.pending_targets, v), partial(workspace_holders, v),
-                       lambda uid, v=v: VaultKeyWrap.objects.filter(vault=v, kind="member", user_id=uid).exists())
+                       lambda uid, v=v: VaultKeyWrap.objects.filter(vault=v, kind="member", user_id=uid).exists(),
+                       # No self-grant route for a workspace vault: only a key-holding admin.
+                       lambda uid, v=v: any(u.pk == uid for u in workspace_holders(v)))
 
 
 def sweep(now=None) -> int:
@@ -144,6 +155,15 @@ def sweep(now=None) -> int:
                     notice.save(update_fields=["notified", "notified_at"])
                     continue
                 why, machine = _MACHINE, t.get("runner_name") or notice.label
+                if person_id is not None and w.self_grant(person_id):
+                    # They can finish it themselves: tell them, and nobody else.
+                    why = _OWN_MACHINE
+                    notice.notified = _notify(w, notice, why=why, person=person, machine=machine,
+                                              to=[_user(person_id)])
+                    notice.notified_at = now
+                    notice.save(update_fields=["notified", "notified_at"])
+                    told += 1
+                    continue
             notice.notified = _notify(w, notice, why=why, person=person, machine=machine, new_key=new_key)
             notice.notified_at = now
             notice.save(update_fields=["notified", "notified_at"])
@@ -197,7 +217,12 @@ def _link(agent) -> str:
     return wslinks.scoped_url(agent.workspace, f"/agents/{agent.slug}/settings/security#cred-zk")
 
 
-_FIRST_TIME, _NEW_KEY, _ROTATED, _MACHINE = "first_time", "new_key", "rotated", "machine"
+_FIRST_TIME, _NEW_KEY, _ROTATED, _MACHINE, _OWN_MACHINE = (
+    "first_time", "new_key", "rotated", "machine", "own_machine")
+
+
+def _user(uid: int):
+    return get_user_model().objects.filter(pk=uid, is_active=True).first()
 
 
 def _message(w: _Waiting, why: str, person: str, machine: str, new_key) -> tuple[str, str]:
@@ -213,6 +238,11 @@ def _message(w: _Waiting, why: str, person: str, machine: str, new_key) -> tuple
                 f"swapped one would look like. Check with {who} directly (Slack or a call, not a reply "
                 f"to this email) that they did this, then grant it with one passkey touch; that also "
                 f"confirms the new key, so keepers trust it from then on. If they didn't, don't grant.")
+    if why == _OWN_MACHINE:
+        return (f"Canopy vault · your machine {machine} is waiting for {w.what}'s key",
+                f"You approved your machine {machine}, but it can't open {w.what}'s secrets yet. "
+                f"{keepers} You hold {w.what}'s key, so you can hand it over yourself: open the link "
+                f"and grant it with one passkey touch. Nobody else has been asked.")
     if why == _FIRST_TIME:
         return (f"Canopy vault · {who} is joining {w.what}'s vault for the first time",
                 f"{who} was given access to {w.what} and is waiting for its vault key for the first "
@@ -231,23 +261,29 @@ def _message(w: _Waiting, why: str, person: str, machine: str, new_key) -> tuple
             f"passkey touch.")
 
 
-def _notify(w: _Waiting, notice, *, why: str, person: str = "", machine: str = "", new_key=None) -> dict:
+def _notify(w: _Waiting, notice, *, why: str, person: str = "", machine: str = "", new_key=None,
+            to: list | None = None) -> dict:
     """Email + Web Push to each admin of the vault who holds its key. Never raises.
     `new_key`: when the person started over with a new vault key — the grant is then
-    also the confirmation that the new key is theirs."""
+    also the confirmation that the new key is theirs. `to`: just these people, in place
+    of every admin (a machine its own person can grant)."""
     from django.core.mail import EmailMultiAlternatives
 
     result: dict = {"emailed": [], "failed": [], "not_configured": False, "pushed": 0, "why": why}
     try:
         subject, detail = _message(w, why, person, machine, new_key)
-        footer = (f"You're getting this as an admin of {w.what}'s vault who holds its key — only an "
+        footer = ("You're getting this because the machine is yours and you hold the key. One notice "
+                  "per machine." if why == _OWN_MACHINE else
+                  f"You're getting this as an admin of {w.what}'s vault who holds its key — only an "
                   f"admin can let someone in. One notice per person or machine.")
         text = f"{detail}\n\n{w.link}\n\n{footer}\n"
         html = (f"<p>{escape(detail)}</p><p><a href=\"{escape(w.link)}\">Review and grant</a></p>"
                 f"<p style=\"color:#78716c;font-size:13px\">{escape(footer)}</p>")
         rel = w.link.split("://", 1)[-1]
         rel = rel[rel.find("/"):] if "/" in rel else "/"
-        for admin in w.holders():
+        for admin in (to if to is not None else w.holders()):
+            if admin is None:
+                continue
             if admin.email:
                 message = EmailMultiAlternatives(subject=subject, body=text, to=[admin.email])
                 message.attach_alternative(html, "text/html")
