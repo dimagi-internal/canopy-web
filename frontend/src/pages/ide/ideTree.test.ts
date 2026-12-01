@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_FILTERS,
   NO_RUNNER,
@@ -23,6 +23,16 @@ const s = (over: Partial<IdeSession>): IdeSession => ({
   status: 'active',
   last_activity_at: '2026-10-16T12:00:00Z',
   ...over,
+})
+
+// "Running" is checked against last activity (sessionDisplay.runningState), so the
+// clock sits at the fixtures' day.
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-10-16T09:10:00Z'))
+})
+afterAll(() => {
+  vi.useRealTimers()
 })
 
 // Every session, whoever's: the filters with "mine and handed to me" off.

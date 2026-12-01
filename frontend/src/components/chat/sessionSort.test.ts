@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { projectHeader, sortSessions } from "./sessionSort";
 
 const row = (
@@ -14,6 +14,16 @@ const T = {
   hr4: "2026-07-23T18:00:00Z",
   wk1: "2026-07-16T18:00:00Z",
 };
+
+// "Running" is checked against last activity (sessionDisplay.runningState), so the
+// clock sits at the fixtures' "now".
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(T.now));
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 describe("sortSessions — time", () => {
   it("orders by most recent activity, not creation", () => {
