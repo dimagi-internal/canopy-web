@@ -640,6 +640,10 @@ def test_projects_list_counts_are_the_task_lists_they_link_to(c):
     p.member_agents.add(agent)
     on_agent = {r["address"]: r for r in client.get("/api/agents/eva/projects/").json()}
     assert on_agent["connect/idm-talk"]["waiting_on_you"] == 1
+    # And the single-project read, which the project page heads with the same figure.
+    detail = client.get(f"/api/agents/eva/projects/{p.handle}/")
+    assert detail.status_code == 200, detail.content
+    assert detail.json()["waiting_on_you"] == 1
 
 
 def _other_workspace_project():

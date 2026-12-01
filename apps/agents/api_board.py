@@ -161,7 +161,7 @@ def project_detail(request: HttpRequest, project) -> AgentProjectDetailOut:
     turns = turn_access.redact(found, request.user)
     # Built from the plain project shape: `project.tasks` is a manager, not a list.
 
-    work.annotate_projects([project])
+    work.annotate_projects([project], viewer=request.user)
     editable = may_edit_project(request, project)
     return AgentProjectDetailOut(
         **AgentProjectOut.model_validate(project).model_dump(),
