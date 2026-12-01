@@ -48,8 +48,26 @@ export function sessionDisplayTitle(raw: string | null | undefined): string {
   return prefix + out.join('-')
 }
 
-/** A generated name's trailing disambiguator (`…-ade7`): four lowercase hex characters. */
-const DISC = /^[0-9a-f]{4}$/
+/** What a list shows for a session with no title at all — one wording everywhere. */
+export const UNTITLED_SESSION = 'Untitled session'
+
+/**
+ * Is `seg` a generated name's trailing disambiguator? The runner's
+ * `session_naming._disc` takes the last four [a-z0-9] characters of the thread key
+ * (a UUID's hex, mostly) — so it is four characters, but it need not carry a digit
+ * (`…-ffed`). The rule that strips it must not eat a real last word
+ * ("c-fix-the-feed" → "Fix the"), so it strips a four-character segment only when
+ * it has a digit, or is hex letters that spell no English word.
+ */
+const HEX_WORDS = new Set([
+  'abbe', 'abed', 'aced', 'babe', 'bade', 'bead', 'beef', 'cafe', 'cede', 'dace',
+  'dada', 'dead', 'deaf', 'deed', 'face', 'fade', 'feed',
+])
+function isDisc(seg: string): boolean {
+  if (!/^[a-z0-9]{4}$/.test(seg)) return false
+  if (/\d/.test(seg)) return true
+  return /^[a-f]{4}$/.test(seg) && !HEX_WORDS.has(seg)
+}
 
 /**
  * What a LIST shows for a session: a generated `c-<subject>-<disc>` name read as
@@ -62,7 +80,7 @@ export function readableSessionTitle(raw: string | null | undefined): string {
   const name = sessionDisplayTitle(raw)
   if (!name.startsWith('c-')) return name
   const words = name.slice(2).split('-').filter(Boolean)
-  if (words.length > 1 && DISC.test(words[words.length - 1])) words.pop()
+  if (words.length > 1 && isDisc(words[words.length - 1])) words.pop()
   const text = words.join(' ')
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : name
 }

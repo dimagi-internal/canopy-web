@@ -63,6 +63,15 @@ describe('readableSessionTitle', () => {
 
   it('keeps a last word that is not a disambiguator', () => {
     expect(readableSessionTitle('c-fix-the-login-page')).toBe('Fix the login page')
+    // Four hex letters that spell a word are the subject, not the runner's disc.
+    expect(readableSessionTitle('c-fix-the-feed')).toBe('Fix the feed')
+    expect(readableSessionTitle('c-new-cafe')).toBe('New cafe')
+  })
+
+  it('strips the runner\'s disc whether or not it has a digit', () => {
+    expect(readableSessionTitle('c-alarm-labs-jj-rds-connections-e6d2')).toBe('Alarm labs jj rds connections')
+    expect(readableSessionTitle('c-triage-2644')).toBe('Triage')
+    expect(readableSessionTitle('c-triage-ffed')).toBe('Triage')
   })
 
   it('leaves real titles and human-typed names alone', () => {

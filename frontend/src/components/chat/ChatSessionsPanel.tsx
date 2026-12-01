@@ -8,7 +8,7 @@ import { rememberListed } from '@/pages/chat/sessionCache'
 import { relativeAge } from '@/lib/relativeAge'
 import { usePolled } from '@/hooks/usePolled'
 import { sessionTargetLabel } from './sessionTargetLabel'
-import { readableSessionTitle } from './sessionDisplayTitle'
+import { readableSessionTitle, UNTITLED_SESSION } from './sessionDisplayTitle'
 import { ListTitle, listTitle } from './privateConversation'
 import { projectHeader, sortSessions, type SessionSort } from './sessionSort'
 import { closeFailure, closeIntent, closeResultMessage, settleClosing } from './closeAction'
@@ -536,7 +536,7 @@ export function ChatSessionsPanel({
                         className="truncate text-sm font-medium text-foreground"
                         title={s.sensitive ? undefined : s.title?.trim() || undefined}
                       >
-                        <ListTitle s={s} fallback={readableSessionTitle(s.title) || 'Untitled session'} />
+                        <ListTitle s={s} fallback={readableSessionTitle(s.title) || UNTITLED_SESSION} />
                       </div>
                       <div className="flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
                         <WorkspaceBadge workspace={s.workspace} />
@@ -601,7 +601,7 @@ export function ChatSessionsPanel({
                   <button
                     type="button"
                     data-testid={`close-session-${s.id}`}
-                    aria-label={`Close ${listTitle(s, s.title?.trim() || 'Untitled session')}`}
+                    aria-label={`Close ${listTitle(s, readableSessionTitle(s.title) || UNTITLED_SESSION)}`}
                     title={
                       intent.kind === 'blocked'
                         ? intent.why
