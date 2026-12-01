@@ -6,7 +6,8 @@ import { RunnerDownloads } from '@/components/runners/RunnerDownloads'
 import { listAgents } from '@/api/agents'
 import { scopedPath } from '@/lib/scopedLinks'
 import { pairingCommand } from '@/pages/topology/topologyMap'
-import { useActiveWorkspace } from '@/workspace/WorkspaceProvider'
+import { roleAllows } from '@/lib/workspaceRoles'
+import { useActiveWorkspace, useWorkspaceList } from '@/workspace/WorkspaceProvider'
 
 /**
  * /get-started — how a person starts using canopy agents. It LEADS with the web:
@@ -29,7 +30,10 @@ import { useActiveWorkspace } from '@/workspace/WorkspaceProvider'
  * create page, when one is known) and, at #runner, pairing a laptop runner — the
  * runner step of an agent's setup checklist links here. A runner is a download
  * (Canopy Runner for macOS or Windows) approved in the browser; the
- * install-runner.sh path for a canopy-web checkout is a collapsed note.
+ * install-runner.sh path for a canopy-web checkout is a collapsed note. The runner
+ * is a closed disclosure, shown only to someone who may pair one: this page is for
+ * newcomers, and the download's notes say how to get past the OS's warning about
+ * an unsigned build, which is not a first step to put in front of everyone.
  */
 
 /** Where a cloud runner is stood up from: it needs AWS rights canopy-web does not hold. */
@@ -89,6 +93,9 @@ export function GetStartedPage(): JSX.Element {
   const auth = useAuth()
   const authed = auth.status === 'authenticated'
   const workspace = useActiveWorkspace()
+  const workspaces = useWorkspaceList()
+  // Pairing a runner needs permission to run work in a workspace (api_runner_pairings.py).
+  const canPair = authed && workspaces.some((w) => roleAllows(w.role, 'agent.work'))
   // React Router does not scroll to a fragment, so `/get-started#runner` (linked from an
   // agent's setup checklist) would open at the top. The agent list loading below can
   // shift the section, so it scrolls again once that settles.
@@ -290,24 +297,6 @@ export function GetStartedPage(): JSX.Element {
               'Sign in and open a workspace to create one.'
             )}
           </Panel>
-          <Panel id="runner" title="Pair a runner">
-            A runner is the computer that runs an agent&apos;s turns when someone asks it for something through
-            canopy (a task, an email, Slack). You need one to run an agent for others, not to use one yourself.
-            <h4 className="mt-3 text-[13px] font-semibold text-foreground">Download Canopy Runner</h4>
-            <div className="mt-1">
-              <RunnerDownloads authed={authed} developerCommand={runnerCommand} />
-            </div>
-            <Notes>
-              <li>A runner takes an agent&apos;s turns only if you are one of that agent&apos;s admins.</li>
-              <li>
-                A cloud box is stood up from the{' '}
-                <a href={CLOUD_RUNNER_README} target="_blank" rel="noreferrer" className="text-primary hover:underline">
-                  cloud runner guide
-                </a>{' '}
-                and needs AWS access.
-              </li>
-            </Notes>
-          </Panel>
           <Panel title="Then just ask">
             Talk to Claude as usual and name the agent: &ldquo;Use ACE to explain how a Connect opportunity is
             set up.&rdquo; The agent&apos;s skills also appear as slash commands, such as{' '}
@@ -318,6 +307,32 @@ export function GetStartedPage(): JSX.Element {
             settings). It isn&apos;t how you use an agent. To use an agent, install it as above.
           </Panel>
         </div>
+
+        {canPair && (
+          <details id="runner" open={hash === '#runner'} className="group mt-4 scroll-mt-4 rounded-lg border border-border bg-card">
+            <summary className="cursor-pointer select-none p-4 text-sm font-semibold text-foreground">
+              Run agents on your own computer (advanced)
+            </summary>
+            <div className="-mt-1 px-4 pb-4 text-[13px] leading-relaxed text-foreground-secondary">
+              A runner is a computer that runs an agent&apos;s work when someone asks it for something through
+              canopy (a task, an email, Slack). You need one to run an agent for others, not to use one yourself.
+              <h4 className="mt-3 text-[13px] font-semibold text-foreground">Download Canopy Runner</h4>
+              <div className="mt-1">
+                <RunnerDownloads authed={authed} developerCommand={runnerCommand} />
+              </div>
+              <Notes>
+                <li>A runner takes an agent&apos;s runs only if you are one of that agent&apos;s admins.</li>
+                <li>
+                  A cloud box is stood up from the{' '}
+                  <a href={CLOUD_RUNNER_README} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                    cloud runner guide
+                  </a>{' '}
+                  and needs AWS access.
+                </li>
+              </Notes>
+            </div>
+          </details>
+        )}
       </section>
     </div>
   )
