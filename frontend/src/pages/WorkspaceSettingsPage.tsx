@@ -31,8 +31,9 @@ export interface SettingsSection {
   segment: string
   label: string
   /** Shown only to someone holding this capability (the page gates itself too):
-   *  the server refuses the section's data below it, so the tab would only ever
-   *  open on "only an admin can see this". */
+   *  either the server refuses the section's data below it, or the section is
+   *  configuration only an admin changes, so below it the tab would be a page of
+   *  disabled controls. A tab is offered to the people who can use it. */
   capability?: Capability
   /** What CHANGING anything here takes. Someone who can open the tab but not
    *  hold this gets a "View only" chip, so twelve read-only tabs no longer look
@@ -47,18 +48,21 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { segment: 'members', label: 'Members', edit: 'members.manage' },
   // The list itself is members.manage (apps/workspaces/api.py, access requests).
   { segment: 'access-requests', label: 'Access requests', capability: 'members.manage', edit: 'members.manage' },
-  { segment: 'slack', label: 'Slack', edit: 'integrations' },
-  { segment: 'inbound', label: 'Inbound email', edit: 'integrations' },
-  { segment: 'email', label: 'Email', edit: 'integrations' },
+  // Members and Tasks are the two an editor uses: who is here, and the task statuses
+  // and labels (an editor changes those). The rest is an admin's configuration.
+  { segment: 'slack', label: 'Slack', capability: 'integrations', edit: 'integrations' },
+  { segment: 'inbound', label: 'Inbound email', capability: 'integrations', edit: 'integrations' },
+  { segment: 'email', label: 'Email', capability: 'integrations', edit: 'integrations' },
   // Reading host sites is integrations; changing one is the owner's (host_sites_api.py).
   { segment: 'host-sites', label: 'Host sites', capability: 'integrations', edit: 'own' },
   { segment: 'connections', label: 'Connectors', capability: 'integrations', edit: 'integrations' },
-  // Anyone may list the vaults; making one is the owner's (api_vaults.py).
-  { segment: 'secrets', label: 'Secrets', edit: 'own' },
+  // Anyone may list the vaults, but only an admin has anything to do here; making
+  // one is the owner's (api_vaults.py).
+  { segment: 'secrets', label: 'Secrets', capability: 'integrations', edit: 'own' },
   { segment: 'tasks', label: 'Tasks', edit: 'agent.work' },
-  { segment: 'retention', label: 'Retention', edit: 'retention.manage' },
-  { segment: 'admission-rules', label: 'Admission rules', edit: 'admission.manage' },
-  { segment: 'roles', label: 'Agent roles', edit: 'members.manage' },
+  { segment: 'retention', label: 'Retention', capability: 'retention.manage', edit: 'retention.manage' },
+  { segment: 'admission-rules', label: 'Admission rules', capability: 'admission.manage', edit: 'admission.manage' },
+  { segment: 'roles', label: 'Agent roles', capability: 'members.manage', edit: 'members.manage' },
   // The map and its tables read the workspace's logs (api_workspace_routing.py).
   { segment: 'topology', label: 'Topology', capability: 'logs.read', edit: 'runners.route' },
 ]
@@ -76,7 +80,7 @@ export function WorkspaceSettingsPage(): JSX.Element {
   const name = here?.display_name
   const sections = SETTINGS_SECTIONS.filter((s) => !s.capability || roleAllows(here?.role, s.capability))
   const { pathname } = useLocation()
-  const open = sections.find((s) => new RegExp(`/settings/${s.segment}(/|$)`).test(pathname))
+  const open = SETTINGS_SECTIONS.find((s) => new RegExp(`/settings/${s.segment}(/|$)`).test(pathname))
   const viewOnly = !!here?.role && !!open && !roleAllows(here.role, open.edit)
 
   return (

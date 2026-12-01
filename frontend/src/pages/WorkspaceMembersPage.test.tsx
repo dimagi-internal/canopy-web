@@ -160,10 +160,13 @@ describe('WorkspaceMembersPage', () => {
     const table = within(await screen.findByTestId('workspace-role-help')).getByRole('table')
     const row = (label: RegExp) => within(table).getByText(label).closest('tr') as HTMLElement
     const marks = (tr: HTMLElement) => within(tr).getAllByLabelText(/yes|no/).map((c) => c.getAttribute('aria-label'))
-    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Permission', 'Viewer', 'Editor', 'Admin', 'Owner'])
-    expect(marks(row(/^Read the workspace/))).toEqual(['yes', 'yes', 'yes', 'yes'])
-    expect(marks(row(/^Every log/))).toEqual(['no', 'no', 'yes', 'yes'])
-    expect(marks(row(/^The shared vault/))).toEqual(['no', 'no', 'no', 'yes'])
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Permission', 'Viewer', 'Editor', 'Admin', 'Owner', 'Superuser'])
+    expect(marks(row(/^Read the workspace/))).toEqual(['yes', 'yes', 'yes', 'yes', 'yes'])
+    expect(marks(row(/^Every log/))).toEqual(['no', 'no', 'yes', 'yes', 'yes'])
+    expect(marks(row(/^The shared vault/))).toEqual(['no', 'no', 'no', 'yes', 'yes'])
+    // The key rule is a row, not a footnote.
+    const outbound = [...screen.getByTestId('role-outbound').querySelectorAll('td')].map((c) => c.textContent)
+    expect(outbound.slice(1)).toEqual(['Answers only', 'Wait for approval', 'Wait for approval', 'Run', 'Run'])
   })
 
   it('shows the default access for agents for this workspace; what the caller may change is the server\'s to say', async () => {
