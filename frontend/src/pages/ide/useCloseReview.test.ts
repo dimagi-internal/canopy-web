@@ -26,6 +26,6 @@ describe('what /ide hands the agent for a close review', () => {
   })
 
   it('names an untitled, unbound session plainly', () => {
-    expect(toCandidate({ ...base, title: '' } as ChatSession)).toMatchObject({ title: '(untitled)', runner: '', mode: '' })
+    expect(toCandidate({ ...base, title: '' } as ChatSession)).toMatchObject({ title: 'Untitled session', runner: '', mode: '' })
   })
 })

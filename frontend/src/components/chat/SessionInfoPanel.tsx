@@ -15,6 +15,7 @@ import { cliLabel } from "@/lib/clis";
 import { slackLabel } from "@/lib/slackLinks";
 import { Row, Section } from "./SessionInfoRows";
 import { SessionContextSection, TurnContextNowSection, TurnRanAsView, type Loaded } from "./TurnContextSections";
+import { readableSessionTitle, UNTITLED_SESSION } from './sessionDisplayTitle'
 
 /**
  * "Session info", opened from the chat's ⋯ menu and the /ide row menu:
@@ -129,7 +130,7 @@ export function SessionInfoPanel({ sessionId }: { sessionId: string }) {
       ) : (
         <>
           <Section title="Session">
-            <Row label="Title" value={s.title || "(untitled)"} />
+            <Row label="Title" value={s.title || UNTITLED_SESSION} />
             <Row label="Id" value={s.id} mono copy />
             <Row label="With" value={s.agent_slug ? `agent ${s.agent_slug}` : s.project ? `repo ${s.project}` : "—"} />
             <Row label="Workspace" value={s.workspace} />
@@ -186,7 +187,7 @@ export function SessionInfoPanel({ sessionId }: { sessionId: string }) {
               <ul className="space-y-0.5" data-testid="session-info-children">
                 {(info.children ?? []).map((c) => (
                   <li key={c.id} className="flex gap-2">
-                    <a href={`/ide/${c.id}`} className="truncate underline">{c.title || "(untitled)"}</a>
+                    <a href={`/ide/${c.id}`} className="truncate underline">{readableSessionTitle(c.title) || UNTITLED_SESSION}</a>
                     <span className="text-muted-foreground">
                       {[c.relation, c.ownership, c.status === "archived" ? "closed" : ""].filter(Boolean).join(" · ")}
                     </span>

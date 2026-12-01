@@ -6,6 +6,7 @@ import { closeIntent } from '@/components/chat/closeAction'
 import { onlineSessionCapableRunners, runnerOptionLabel } from '@/components/chat/runnerEligibility'
 import { deleteConsequence, handedToMe } from './ideTree'
 import { listTitle } from '@/components/chat/privateConversation'
+import { UNTITLED_SESSION } from '@/components/chat/sessionDisplayTitle'
 
 /**
  * The /ide row's right-click menu. Every action is an existing session route
@@ -178,7 +179,7 @@ export function SessionContextMenu({
       onContextMenu={(e) => e.preventDefault()}
     >
       <div className="truncate px-2 pb-1 pt-0.5 text-[11px] text-muted-foreground" title={session.title}>
-        {listTitle(session, session.title?.trim() || '(untitled)')}
+        {listTitle(session, session.title?.trim() || UNTITLED_SESSION)}
       </div>
       <Item onClick={() => onAction({ kind: 'open-tab' })}>Open in new tab</Item>
       <Item onClick={() => onAction({ kind: 'copy-link' })}>Copy link</Item>
