@@ -341,6 +341,7 @@ function chatSession(id: string, overrides: Partial<ChatSession> = {}): ChatSess
     project: '',
     title: `Chat ${id}`,
     status: 'active',
+    can_transfer: true,
     created_at: '2026-07-29T00:00:00Z',
     last_activity_at: '2026-07-29T00:00:00Z',
     origin: 'runner',
@@ -578,7 +579,7 @@ describe('ChatSessionsPanel — transfer a session', () => {
     operator.current = false
     try {
       listRunners.mockResolvedValue([])
-      listSessions.mockResolvedValue([chatSession('s1', { runner_name: 'cloud-ec2-9', origin: 'web' })])
+      listSessions.mockResolvedValue([chatSession('s1', { runner_name: 'cloud-ec2-9', origin: 'web', can_transfer: false })])
 
       renderPanel([agent()])
 
@@ -588,6 +589,30 @@ describe('ChatSessionsPanel — transfer a session', () => {
     } finally {
       operator.current = true
     }
+  })
+})
+
+describe('ChatSessionsPanel — who may transfer', () => {
+  afterEach(() => listSessions.mockReset())
+
+  it("offers Transfer to a writer who is not an operator (the server's may_move)", async () => {
+    operator.current = false
+    try {
+      listRunners.mockResolvedValue([])
+      listSessions.mockResolvedValue([chatSession('s1', { runner_name: 'Laptop', can_transfer: true })])
+      renderPanel([agent()])
+      expect(await screen.findByTestId('transfer-session-s1')).toBeTruthy()
+    } finally {
+      operator.current = true
+    }
+  })
+
+  it('hides Transfer from an operator the server says may not move it', async () => {
+    listRunners.mockResolvedValue([])
+    listSessions.mockResolvedValue([chatSession('s1', { runner_name: 'Laptop', can_transfer: false })])
+    renderPanel([agent()])
+    await screen.findByTestId('session-status-s1')
+    expect(screen.queryByTestId('transfer-session-s1')).toBeNull()
   })
 })
 

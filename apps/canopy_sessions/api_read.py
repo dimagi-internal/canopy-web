@@ -69,6 +69,7 @@ from .api import (
 from .session_row import (
     is_brain_only,
     mark_brain_only,
+    mark_transferable,
     mark_people_in,
     mark_started_by_you,
     mark_writable,
@@ -149,8 +150,8 @@ def list_sessions(
         # The feed's verdict asks, per row, whether you may act in it: read once here.
         rows = mark_writable(transcript_read.with_last_reply(rows), request.user)
     out = [session_out(s, reply=reply, viewer=request.user)
-           for s in mark_brain_only(mark_started_by_you(mark_people_in(rows, request.user), request.user),
-                                    request.user)]
+           for s in mark_transferable(mark_brain_only(mark_started_by_you(mark_people_in(rows, request.user), request.user),
+                                                 request.user), request.user)]
     # Waiting first, then running, then genuinely-most-recent: last_activity_at,
     # not created_at, under which a dead repo and a live one "created" in the
     # same report sweep interleave arbitrarily. The client can re-group by
@@ -271,8 +272,9 @@ def search_sessions(
     page = page[:limit]
     return {
         "sessions": [session_out(s, viewer=request.user)
-                     for s in mark_brain_only(mark_started_by_you(mark_people_in(page, request.user), request.user),
-                                              request.user)],
+                     for s in mark_transferable(mark_brain_only(mark_started_by_you(mark_people_in(page, request.user),
+                                                                                request.user), request.user),
+                                           request.user)],
         "next_cursor": _encode_cursor(page[-1]._activity, page[-1].id) if more else None,
     }
 

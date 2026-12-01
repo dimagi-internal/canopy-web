@@ -51529,6 +51529,11 @@ export interface components {
             /** You Are In It */
             readonly you_are_in_it?: boolean | null;
             /**
+             * Can Transfer
+             * @default false
+             */
+            readonly can_transfer: boolean;
+            /**
              * Started By Name
              * @default
              */
@@ -52950,6 +52955,11 @@ export interface components {
             readonly sensitive: boolean;
             /** You Are In It */
             readonly you_are_in_it?: boolean | null;
+            /**
+             * Can Transfer
+             * @default false
+             */
+            readonly can_transfer: boolean;
             /**
              * Started By Name
              * @default

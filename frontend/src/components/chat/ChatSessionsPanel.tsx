@@ -153,8 +153,8 @@ export function ChatSessionsPanel({
     [setSearchParams],
   )
   const [sessions, setSessions] = useState<ChatSession[]>(() => listedBefore.get(listKey(false, workspace, agentFilter)) ?? [])
-  // Which box a session is on, and moving it to another, are operator controls:
-  // shown per row to someone who runs that row's workspace.
+  // Which box a session is on is an operator control: shown per row to someone
+  // who runs that row's workspace. Moving it is the row's own `can_transfer`.
   const operatorIn = useOperatorCheck()
   const [agents, setAgents] = useState<AgentOut[]>(agentsProp ?? [])
   const [runners, setRunners] = useState<RunnerOut[] | null>(() => recentRunners(FLEET_REUSE_MS))
@@ -595,7 +595,9 @@ export function ChatSessionsPanel({
                       )}
                     </div>
                   </Link>
-                  {operatorIn(s.workspace) && <TransferSessionMenu session={s} onResult={onTransferred} />}
+                  {/* The server's own rule (`access.may_move`): anyone who may write in
+                      the session, or an admin of its box — not a workspace role. */}
+                  {s.can_transfer && <TransferSessionMenu session={s} onResult={onTransferred} />}
                   <button
                     type="button"
                     data-testid={`close-session-${s.id}`}
