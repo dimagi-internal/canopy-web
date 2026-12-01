@@ -160,6 +160,35 @@ describe('useSessionMeta', () => {
     rerender({ id: 's2' })
     await waitFor(() => expect(result.current.metaError).toBe('session not found'))
     expect(result.current.meta).toBeNull()
+    expect(result.current.metaUnavailable).toBe(false)
+  })
+
+  it('marks a 404 as unavailable, and retries a failed read on retryMeta', async () => {
+    chat.getSession.mockRejectedValueOnce(new ApiError(404, 'Not found'))
+    const { result } = renderHook(() => useSessionMeta('gone'))
+    await waitFor(() => expect(result.current.metaError).toBe('Not found'))
+    expect(result.current.metaUnavailable).toBe(true)
+
+    chat.getSession.mockRejectedValueOnce(new ApiError(500, 'Server error'))
+    act(() => result.current.retryMeta())
+    await waitFor(() => expect(result.current.metaError).toBe('Server error'))
+    expect(result.current.metaUnavailable).toBe(false)
+
+    chat.getSession.mockResolvedValueOnce(meta({ id: 'gone' } as Partial<ChatSessionDetail>))
+    act(() => result.current.retryMeta())
+    await waitFor(() => expect(result.current.meta?.id).toBe('gone'))
+    expect(result.current.metaError).toBeNull()
+  })
+
+  it("drops a previous session's late answer when the chat switches", async () => {
+    let resolveOld: (m: ChatSessionDetail) => void = () => {}
+    chat.getSession.mockReturnValueOnce(new Promise<ChatSessionDetail>((r) => { resolveOld = r }))
+    const { result, rerender } = renderHook(({ id }) => useSessionMeta(id), { initialProps: { id: 'old' } })
+    chat.getSession.mockResolvedValueOnce(meta({ id: 'new' } as Partial<ChatSessionDetail>))
+    rerender({ id: 'new' })
+    await waitFor(() => expect(result.current.meta?.id).toBe('new'))
+    await act(async () => resolveOld(meta({ id: 'old' } as Partial<ChatSessionDetail>)))
+    expect(result.current.meta?.id).toBe('new')
   })
 })
 

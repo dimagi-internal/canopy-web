@@ -60,7 +60,7 @@ import { useTranscriptPaging } from './chat/useTranscriptPaging'
 import { useTailCheck } from './chat/useTailCheck'
 import { COMPOSER_REFUSED, usePreviewRefusal } from './chat/usePreviewRefusal'
 import { RefusalNotice } from '@/components/chat/RefusalNotice'
-import { SessionUnavailable } from '@/components/chat/SessionUnavailable'
+import { SessionLoadFailed, SessionUnavailable } from '@/components/chat/SessionUnavailable'
 import { openInBrowser, passkeysWorkHere } from '@/auth/passkeyHere'
 import { useAuth } from '@/auth/AuthProvider'
 import { cachedMessages, rememberMessages } from './chat/sessionCache'
@@ -136,7 +136,7 @@ function ChatPageInner({
   // Session meta seeds the scroll-back cursor (the WS `session.state` snapshot
   // doesn't carry it — it's frozen to the tail page it was built from). Called
   // once the fetch lands, after `paging` below exists.
-  const { meta, setMeta, metaError, agentName } = useSessionMeta(id, (m) => paging.seed(m))
+  const { meta, setMeta, metaError, metaUnavailable, retryMeta, agentName } = useSessionMeta(id, (m) => paging.seed(m))
   // Who is asking to join this private conversation, as the socket last said.
   const [liveJoinRequests, setLiveJoinRequests] = useState<JoinRequest[] | null>(null)
 
@@ -388,9 +388,15 @@ function ChatPageInner({
   // "no agent" while the session is still loading.
   const targetLabel = meta ? sessionTargetLabel(agentName, meta.project) : null
 
-  // Nothing to show and the session could not be read: not found, or private to
-  // someone else. A final state, never a spinner over a live composer.
-  if (metaError && !meta) return <SessionUnavailable reason={metaError} />
+  // Nothing to show and the session could not be read. A 403/404 is final: not
+  // found, or private to someone else — never a spinner over a live composer.
+  // Any other failure (network, a 500, an expired login) may yet succeed, so it
+  // says the load failed and offers Retry instead of declaring the session gone.
+  if (metaError && !meta) {
+    return metaUnavailable
+      ? <SessionUnavailable reason={metaError} />
+      : <SessionLoadFailed reason={metaError} onRetry={retryMeta} />
+  }
 
   return (
     <div className="flex h-full flex-col">
