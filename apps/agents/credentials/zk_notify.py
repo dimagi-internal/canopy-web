@@ -46,6 +46,7 @@ from dataclasses import dataclass
 from functools import partial
 from html import escape
 
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
@@ -221,7 +222,6 @@ _FIRST_TIME, _NEW_KEY, _ROTATED, _MACHINE, _OWN_MACHINE = (
 
 
 def _user(uid: int):
-    from django.contrib.auth import get_user_model
     return get_user_model().objects.filter(pk=uid, is_active=True).first()
 
 
