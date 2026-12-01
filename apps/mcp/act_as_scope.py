@@ -37,9 +37,15 @@ def refusal(tool, claims: dict) -> str | None:
     if tool is None:
         return "no such tool"
     route = getattr(tool, "_route", None)
+    bound = claims.get("act_as_bound") or ()
     if route is not None:
+        # A bound permission's route is matched here by its template; its path parameters
+        # and body are checked by the in-process request (`_act_as_mcp_refusal`).
         return act_as.route_refusal(route.method, route.path, claims.get("act_as_scope") or "",
-                                    is_tool=True)
+                                    is_tool=True, bound=bound, precheck=True)
+    if bound:
+        return (f"{tool.name} is not one of canopy's REST routes, and this act-as-you permission is "
+                f"bound to: {act_as.describe_bound(bound)}")
     if tool.name in act_as.EXCLUDED_TOOLS:
         return f"an act-as-you permission never reaches {tool.name} ({act_as.EXCLUDED_TOOLS[tool.name]})"
     if not read_only(tool):

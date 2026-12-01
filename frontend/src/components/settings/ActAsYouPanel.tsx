@@ -88,6 +88,8 @@ export function ActAsYouPanel() {
                       <Link to={g.approval_url} className="text-primary hover:underline">
                         waiting for you
                       </Link>
+                    ) : g.bound_summary ? (
+                      <span data-testid="act-as-bound">only this: {g.bound_summary}</span>
                     ) : g.scope === 'write' ? (
                       'read + write'
                     ) : (

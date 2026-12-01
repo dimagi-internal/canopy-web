@@ -25,6 +25,8 @@ SLUG = "agent.act_as"
 _ASKED = {ActAsGrant.READ: "read-only", ActAsGrant.WRITE: "read + write",
           ActAsGrant.EITHER: "read-only or read + write (your choice)"}
 _LABEL = {ActAsGrant.READ: "Allow read-only (30 min)", ActAsGrant.WRITE: "Allow read + write (30 min)"}
+#: A bound request's one choice: its scope is what its actions need (`act_as._bound_scope`).
+_BOUND_LABEL = "Allow only this (30 min)"
 
 
 class Params(StrictModel):
@@ -52,7 +54,9 @@ class AgentActAs(Kind):
     needs = "the person it would act as, with a passkey touch made for this request"
     does = ("Lets the agent use canopy as you, within your own access, for 30 minutes from your passkey touch "
             "and only while its turn or conversation lasts; read-only or read + write, as you choose. It never "
-            "reaches your tokens, passkeys, vaults, memory settings or these permissions.")
+            "reaches your tokens, passkeys, vaults, memory settings or these permissions. A request bound to "
+            "named actions does only those; adding new credentials to the asking agent's own vault is the "
+            "one such action that reaches a vault, and it never changes an existing one.")
     step_up = True
     personal = True
 
@@ -60,6 +64,8 @@ class AgentActAs(Kind):
         grant = _grant(p.request)
         name = act_as.actor_name(grant)
         ws = act_as.workspace_of(grant)
+        if grant.bound_actions:
+            return self._describe_bound(grant, name, ws)
         return Described(
             workspace=ws.pk if ws is not None else None,
             title=f"Let {name} act as you on canopy",
@@ -68,6 +74,22 @@ class AgentActAs(Kind):
                   "For 30 minutes from your passkey touch, never extended, and only while its turn or "
                   "conversation with you lasts",
                   "It can never touch your tokens, passkeys, vaults, memory settings or these permissions",
+                  "Everything it does is recorded as " + act_as.attribution(grant),
+                  "You can stop it at any time (Settings → Act as you)"],
+            scopes=[f"agent:{grant.agent.slug}"] if grant.agent_id else [f"session:{grant.login_session_id}"])
+
+    @staticmethod
+    def _describe_bound(grant: ActAsGrant, name: str, ws) -> Described:
+        """A BOUND request: the page leads with exactly what it may do, and nothing else."""
+        only = act_as.describe_bound(grant.bound_actions)
+        return Described(
+            workspace=ws.pk if ws is not None else None,
+            title=f"Let {name} do one thing as you on canopy",
+            summary=f"Only this: {only}.",
+            plan=[f"Only this: {only}",
+                  f"{name} can do nothing else as you: every other request is refused",
+                  "For 30 minutes from your passkey touch, never extended, and only while its turn or "
+                  "conversation with you lasts",
                   "Everything it does is recorded as " + act_as.attribution(grant),
                   "You can stop it at any time (Settings → Act as you)"],
             scopes=[f"agent:{grant.agent.slug}"] if grant.agent_id else [f"session:{grant.login_session_id}"])
@@ -96,6 +118,8 @@ class AgentActAs(Kind):
             else [grant.requested_scope]
         offered = [s for s in offered
                    if s == ActAsGrant.READ or act_as.unreviewed_write_refusal(grant.turn, s, person=grant.person) is None]
+        if grant.bound_actions:
+            return [(s, _BOUND_LABEL) for s in offered]
         return [(s, _LABEL[s]) for s in offered]
 
     def lapsed(self, p: Params) -> str | None:
