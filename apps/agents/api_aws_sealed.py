@@ -25,6 +25,7 @@ from apps.api.auth import session_auth
 from apps.api.errors import ProblemError
 from apps.api.route_gates import gate
 from apps.passkeys import stepup
+from apps.tokens import kinds as token_kinds
 
 from . import aws_grants, aws_sealed
 from .gates import agent_for_work
@@ -95,6 +96,15 @@ def _key_out(row: AwsSealedKey) -> AwsSealedKeyOut:
                            updated_at=row.updated_at)
 
 
+def _act_as_write(request: HttpRequest) -> bool:
+    """An act-as-you WRITE permission (`harness.act_as`): the person approved it with a passkey touch
+    made for that one request, at most 30 minutes ago and only while its turn runs. It stands in for
+    their browser's step-up; a read permission, a PAT, a caller or agent token never does."""
+    grant = getattr(request, "act_as_grant", None)
+    return bool(grant is not None and getattr(request, "auth_method", "") == token_kinds.ACT_AS
+                and grant.scope == "write")
+
+
 def _role(role: str) -> str:
     if role not in aws_grants.roles():
         raise HttpError(404, f"canopy does not vend an AWS role named '{role}'")
@@ -149,11 +159,14 @@ def list_aws_sealed_key_machines(request: HttpRequest, slug: str) -> dict:
 @gate("superuser", setting=True, step_up=True)
 def put_aws_sealed_key(request: HttpRequest, role: str, payload: AwsSealedKeyIn) -> AwsSealedKeyOut:
     """Store the role's key as ciphertext: sealed to the approvers (superusers with a vault key),
-    or to the machines that run an agent standing for the role. A browser only, after a passkey
-    step-up; canopy-web checks who it is sealed to and never opens it. Replaces the one before."""
+    or to the machines that run an agent standing for the role. A superuser in their browser after a
+    passkey step-up, or an agent under their act-as-you write permission (approved with a passkey
+    touch made for that request); canopy-web checks who it is sealed to and never opens it. Replaces
+    the one before."""
     _superuser(request, "Registering a sealed AWS key")
-    stepup.require_browser(request, "registering a sealed AWS key")
-    stepup.require_recent_step_up(request)
+    if not _act_as_write(request):
+        stepup.require_browser(request, "registering a sealed AWS key")
+        stepup.require_recent_step_up(request)
     _role(role)
     agent = None
     if payload.agent:

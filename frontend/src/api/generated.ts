@@ -8823,8 +8823,10 @@ export interface paths {
         /**
          * Register a role's own AWS key, sealed in your browser
          * @description Store the role's key as ciphertext: sealed to the approvers (superusers with a vault key),
-         *     or to the machines that run an agent standing for the role. A browser only, after a passkey
-         *     step-up; canopy-web checks who it is sealed to and never opens it. Replaces the one before.
+         *     or to the machines that run an agent standing for the role. A superuser in their browser after a
+         *     passkey step-up, or an agent under their act-as-you write permission (approved with a passkey
+         *     touch made for that request); canopy-web checks who it is sealed to and never opens it. Replaces
+         *     the one before.
          */
         readonly put: operations["put_aws_sealed_key"];
         readonly post?: never;
