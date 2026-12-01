@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal, Union
 
 from django.http import HttpRequest
 from ninja import Field, Router, Schema
@@ -36,12 +36,42 @@ from .models import ApprovalRequest
 router = Router(auth=session_auth, tags=["act as you"])
 
 
+class BoundCredentialsAdd(Schema):
+    """Add NEW credentials to the asking agent's own vault: PUT `/api/agents/{agent}/credentials`
+    with `{"values": {...}}`, the keys a non-empty subset of `keys`, none of them already set.
+    The only bound action that reaches past what an act-as-you permission never reaches."""
+
+    model_config = {"extra": "forbid"}
+    kind: Literal["agent_credentials_add"]
+    #: The asking turn's own agent; any other is refused (422).
+    agent: str = Field(..., max_length=100)
+    #: Environment-variable names (A-Z, 0-9, _), never values.
+    keys: list[str] = Field(..., min_length=1, max_length=act_as.BOUND_KEYS_MAX)
+
+
+class BoundRoute(Schema):
+    """One exact route, by method and canopy API path. Unlocks nothing an act-as-you
+    permission never reaches."""
+
+    model_config = {"extra": "forbid"}
+    kind: Literal["route"]
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
+    path: str = Field(..., max_length=500)
+
+
+BoundAction = Annotated[Union[BoundCredentialsAdd, BoundRoute], Field(discriminator="kind")]
+
+
 class ActAsRequestIn(Schema):
     #: Why the agent needs to act as the person — shown to them verbatim.
     #: Not blank: at least one character that is not whitespace.
     reason: str = Field(..., max_length=act_as.REASON_MAX, pattern=r"[^\s\x1c-\x1f\x85]")
     #: `read`, `write`, or `either` (the person picks; read-only is offered first).
     scope: Literal["read", "write", "either"] = "either"
+    #: Bind the permission to just these actions: the approval page shows exactly them and the
+    #: token can do nothing else. Empty: a general permission. A bound action that writes makes
+    #: the scope `write`.
+    bound_actions: list[BoundAction] = Field(default_factory=list, max_length=act_as.BOUND_MAX)
 
 
 class ActAsCreatedOut(Schema):
@@ -52,6 +82,11 @@ class ActAsCreatedOut(Schema):
     approve_url: str
     #: When the request lapses if nobody acts on it (30 minutes).
     expires_at: datetime
+    #: What the permission is bound to, as stored (empty: a general permission). A client that
+    #: sent bound actions and reads none back is talking to a canopy that does not bind them.
+    bound_actions: list[BoundAction] = Field(default_factory=list)
+    #: The bound actions in the words the person reads on the approval page.
+    bound_summary: str = ""
 
 
 class ActAsRequestOut(Schema):
@@ -76,6 +111,9 @@ class ActAsRequestOut(Schema):
     approved_at: datetime | None = None
     #: The approval page where the person decides it (app-relative), while it waits.
     approval_url: str = ""
+    #: What the permission is bound to (empty: a general permission). Names, never values.
+    bound_actions: list[BoundAction] = Field(default_factory=list)
+    bound_summary: str = ""
 
 
 class ActAsStatusOut(ActAsRequestOut):
@@ -127,7 +165,8 @@ def _out(grant: ActAsGrant) -> ActAsRequestOut:
         agent_name=act_as.actor_name(grant), person=grant.person.email,
         reason=grant.reason, turn_id=str(grant.turn_id), session_url=_session_url(grant),
         created_at=grant.created_at, approved_at=grant.approved_at,
-        approval_url=cards.url(approval) if approval is not None and approval.is_pending else "")
+        approval_url=cards.url(approval) if approval is not None and approval.is_pending else "",
+        bound_actions=grant.bound_actions or [], bound_summary=act_as.describe_bound(grant.bound_actions))
 
 
 # --- the agent --------------------------------------------------------------------------------
@@ -142,7 +181,10 @@ def create_act_as_request(request: HttpRequest, payload: ActAsRequestIn):
     who started the turn (never from the request) and asks them — an approval addressed to them
     alone, sent like every approval (a push, Slack, email) and on their supervisor feed and
     Settings — to let you act as them for 30 minutes, read-only or read + write, with their
-    passkey. Give them `approve_url`. 403 says why when there is no one to ask (a confined turn, one
+    passkey. Give them `approve_url`. With `bound_actions` the permission is BOUND: the person
+    sees exactly those actions, and the token does them and nothing else; the one way past what
+    a permission never reaches is `agent_credentials_add`, adding new keys to your own agent's
+    vault (422 says what is wrong with a bound action). 403 says why when there is no one to ask (a confined turn, one
     canopy or an agent started, an unverified asker, a stored token). Poll
     `GET /api/me/act-as-requests/{id}` — from this turn or any later one of yours in the
     same conversation; the request waits 30 minutes, past the end of this turn while the
@@ -150,7 +192,8 @@ def create_act_as_request(request: HttpRequest, payload: ActAsRequestIn):
     try:
         with transaction.atomic():
             grant = act_as.ask(request.user, getattr(request, "auth_credential", None),
-                               reason=payload.reason, scope=payload.scope)
+                               reason=payload.reason, scope=payload.scope,
+                               bound_actions=[a.model_dump() for a in payload.bound_actions])
             approval, _ = services.create(
                 kind=agent_act_as.SLUG, params={"request": str(grant.pk)}, requested_by_agent=grant.agent,
                 reason=grant.reason, for_email=grant.person.email,
@@ -161,7 +204,8 @@ def create_act_as_request(request: HttpRequest, payload: ActAsRequestIn):
     except services.ApprovalError as exc:
         raise ProblemError(exc.status, "Could not ask", type_=TYPE_CONFLICT, detail=str(exc)) from exc
     return 201, ActAsCreatedOut(id=grant.pk, status=grant.status, approve_url=cards.page_url(approval),
-                                expires_at=grant.request_expires_at)
+                                expires_at=grant.request_expires_at, bound_actions=grant.bound_actions,
+                                bound_summary=act_as.describe_bound(grant.bound_actions))
 
 
 # Carries the token, which no browser ever steps up for: only the turn login that asked

@@ -17,7 +17,7 @@ from apps.api.errors import (
     ProblemError,
 )
 from apps.api.route_gates import gate
-from apps.harness import device_keys
+from apps.harness import acting_person, device_keys
 from apps.harness.device_key_out import agents_key_opens, key_out, zk_agents_waiting_on
 from apps.harness.runners import may_trust_device_keys
 from apps.harness.schemas import RunnerDeviceKeyOut
@@ -73,8 +73,12 @@ def set_agent_credentials(request: HttpRequest, slug: str, payload: AgentCredent
     if stepup.is_browser(request):
         stepup.require_recent_step_up(request)
 
+    # A BOUND act-as-you permission only ADDS (`harness.act_as.CREDENTIALS_ADD`, checked
+    # before the route too): enforced again here under the write's own lock.
+    grant = acting_person.act_as_grant(request)
+    add_only = bool(grant is not None and grant.bound_actions)
     try:
-        services.set_agent_credentials(agent, payload.values, user=request.user)
+        services.set_agent_credentials(agent, payload.values, user=request.user, add_only=add_only)
     except ZkError as exc:  # zero-knowledge, but nobody to seal to yet
         raise zk_problem(exc) from exc
     except ValueError as exc:

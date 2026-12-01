@@ -33,6 +33,11 @@ export function ActAsRequests(): JSX.Element | null {
         >
           <p className="text-[13px] font-semibold">{r.agent_name || r.agent} asks to act as you on canopy</p>
           <p className="mt-0.5 text-[13px] leading-snug text-foreground-secondary">{r.reason}</p>
+          {r.bound_summary && (
+            <p className="mt-0.5 text-[13px] leading-snug text-foreground" data-testid="act-as-bound">
+              Only this: {r.bound_summary}
+            </p>
+          )}
           <div className="mt-2">
             <Link
               to={r.approval_url}

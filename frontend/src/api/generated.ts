@@ -17290,7 +17290,10 @@ export interface paths {
          *     who started the turn (never from the request) and asks them — an approval addressed to them
          *     alone, sent like every approval (a push, Slack, email) and on their supervisor feed and
          *     Settings — to let you act as them for 30 minutes, read-only or read + write, with their
-         *     passkey. Give them `approve_url`. 403 says why when there is no one to ask (a confined turn, one
+         *     passkey. Give them `approve_url`. With `bound_actions` the permission is BOUND: the person
+         *     sees exactly those actions, and the token does them and nothing else; the one way past what
+         *     a permission never reaches is `agent_credentials_add`, adding new keys to your own agent's
+         *     vault (422 says what is wrong with a bound action). 403 says why when there is no one to ask (a confined turn, one
          *     canopy or an agent started, an unverified asker, a stored token). Poll
          *     `GET /api/me/act-as-requests/{id}` — from this turn or any later one of yours in the
          *     same conversation; the request waits 30 minutes, past the end of this turn while the
@@ -50226,6 +50229,49 @@ export interface components {
              * Format: date-time
              */
             readonly expires_at: string;
+            /** Bound Actions */
+            readonly bound_actions?: readonly (components["schemas"]["BoundCredentialsAdd"] | components["schemas"]["BoundRoute"])[];
+            /**
+             * Bound Summary
+             * @default
+             */
+            readonly bound_summary: string;
+        };
+        /**
+         * BoundCredentialsAdd
+         * @description Add NEW credentials to the asking agent's own vault: PUT `/api/agents/{agent}/credentials`
+         *     with `{"values": {...}}`, the keys a non-empty subset of `keys`, none of them already set.
+         *     The only bound action that reaches past what an act-as-you permission never reaches.
+         */
+        readonly BoundCredentialsAdd: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            readonly kind: "agent_credentials_add";
+            /** Agent */
+            readonly agent: string;
+            /** Keys */
+            readonly keys: readonly string[];
+        };
+        /**
+         * BoundRoute
+         * @description One exact route, by method and canopy API path. Unlocks nothing an act-as-you
+         *     permission never reaches.
+         */
+        readonly BoundRoute: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            readonly kind: "route";
+            /**
+             * Method
+             * @enum {string}
+             */
+            readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+            /** Path */
+            readonly path: string;
         };
         /** ActAsRequestIn */
         readonly ActAsRequestIn: {
@@ -50237,6 +50283,8 @@ export interface components {
              * @enum {string}
              */
             readonly scope: "read" | "write" | "either";
+            /** Bound Actions */
+            readonly bound_actions?: readonly (components["schemas"]["BoundCredentialsAdd"] | components["schemas"]["BoundRoute"])[];
         };
         /** ActAsRequestOut */
         readonly ActAsRequestOut: {
@@ -50298,6 +50346,13 @@ export interface components {
              * @default
              */
             readonly approval_url: string;
+            /** Bound Actions */
+            readonly bound_actions?: readonly (components["schemas"]["BoundCredentialsAdd"] | components["schemas"]["BoundRoute"])[];
+            /**
+             * Bound Summary
+             * @default
+             */
+            readonly bound_summary: string;
         };
         /** ActAsStatusOut */
         readonly ActAsStatusOut: {
@@ -50359,6 +50414,13 @@ export interface components {
              * @default
              */
             readonly approval_url: string;
+            /** Bound Actions */
+            readonly bound_actions?: readonly (components["schemas"]["BoundCredentialsAdd"] | components["schemas"]["BoundRoute"])[];
+            /**
+             * Bound Summary
+             * @default
+             */
+            readonly bound_summary: string;
             /** Token */
             readonly token?: string | null;
         };

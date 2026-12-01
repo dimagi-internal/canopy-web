@@ -16,7 +16,7 @@ SOURCE_CANOPY_WEB_ZK = "canopy-web-zk"
 SOURCE_UNSET = "unset"
 
 
-def set_agent_credentials(agent, values: dict[str, str], *, user=None) -> int:
+def set_agent_credentials(agent, values: dict[str, str], *, user=None, add_only: bool = False) -> int:
     """Upsert named secrets. NON-CLOBBERING: a ref absent from `values` is left
     alone, so a single-field edit can never wipe the rest (the same rule
     RunnerCredentialIn follows, for the same reason).
@@ -30,6 +30,10 @@ def set_agent_credentials(agent, values: dict[str, str], *, user=None) -> int:
     its rotation) is sealed to every reader of the
     agent (`zks1`, `zk_seal.py`) and the plaintext forgotten. Raises ZkError
     `zk_no_recipients` when nobody could read it yet; nothing is written then.
+
+    `add_only`: refuse (ValueError, nothing written) if any of `values` is already set —
+    checked under the same lock as the write. A bound act-as-you permission writes this way
+    (`harness.act_as.CREDENTIALS_ADD`), so it can never change an existing value.
     """
 
     blank = sorted(k for k, v in values.items() if not (v or "").strip())
@@ -50,6 +54,11 @@ def set_agent_credentials(agent, values: dict[str, str], *, user=None) -> int:
     # compare-and-swap (`expect`) must see this write or come after it.
     with transaction.atomic():
         agent = zk._locked(agent)
+        if add_only:
+            already = sorted(AgentCredential.objects.filter(
+                agent=agent, name__in=[n.strip() for n in values]).values_list("name", flat=True))
+            if already:
+                raise ValueError(f"already set, and this write only adds: {', '.join(already)}")
         sealed = {name.strip(): zk_seal.seal_for_agent(agent, name.strip(), value.strip())
                   for name, value in values.items()}
         for name, value_zk in sealed.items():

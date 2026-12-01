@@ -70,4 +70,21 @@ describe('ActAsYouPanel', () => {
     await waitFor(() => expect(stopCanopy).toHaveBeenCalledWith('g1'))
     expect(await screen.findByText(/No agent is asking or able/)).toBeTruthy()
   })
+
+  it('says what a bound permission may do, instead of read + write', async () => {
+    list.mockResolvedValue([])
+    listCanopy.mockResolvedValue([
+      {
+        id: 'g2', status: 'approved', scope: 'write', requested_scope: 'write', agent: 'ace',
+        agent_name: 'ACE', person: 'jj@dimagi.com', reason: 'Store my IHME account', turn_id: 't2',
+        session_url: '', expires_at: '2026-10-26T15:42:00Z',
+        bound_summary: "add new credentials IHME_GBD_EMAIL to ace's vault (cannot change existing ones)",
+      },
+    ])
+    renderPanel()
+    expect((await screen.findByTestId('act-as-bound')).textContent).toBe(
+      "only this: add new credentials IHME_GBD_EMAIL to ace's vault (cannot change existing ones)",
+    )
+    expect(screen.queryByText('read + write')).toBeNull()
+  })
 })

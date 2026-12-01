@@ -80,7 +80,9 @@ one turn really gets is `TurnContext.credentials`). Code asks `stance`; it never
   firing, loudly, when they lose it ("Triggers").
 * **An act-as-you permission** — time-limited, granted by the person asking, in the moment, with their passkey, in
   two forms: **a host site's page** and **canopy-web itself, in your own turn** ([access-confinement-and-act-as.md](access-confinement-and-act-as.md)).
-  An `auto` turn may ask to act as the person to read only (`act_as.unreviewed_write_refusal`). Nothing else lets an
+  An `auto` turn may ask to act as the person to read only (`act_as.unreviewed_write_refusal`). A canopy-web
+  permission may be bound to named actions and then does only those; adding new keys to the asking agent's own
+  vault is the one bound action past the exclusions (`act_as.bound_refusal`). Nothing else lets an
   agent act as a person. In particular:
   - **An agent's caller token only reads.** A whole-agent turn asked by someone who is not the agent's owner, an
     agent admin or canopy (an editor line, a writer in someone else's chat) reaches canopy as its asker so that it

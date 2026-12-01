@@ -56,6 +56,10 @@ by `tests/test_act_as_you_on_canopy.py`:
   types every value in their own browser: the vault is zero-knowledge. `route_refusal` is the one check both routes ask —
   REST (`tokens.middleware._authenticate_act_as_token`) and MCP (`mcp.act_as_scope`, and
   again inside the in-process request, `tokens.middleware._authenticate_mcp_call`).
+* **Or bound to named actions** (`bound_actions`, `bound_refusal`). A grant asked for exactly some
+  actions shows the person exactly those and does nothing else. Empty is a general grant, unchanged.
+  A `route` action unlocks no exclusion; `agent_credentials_add` is the one that does, and only to
+  ADD keys it names to the asking agent's own vault — never one already set, never a value kept.
 * **Attributed "<agent> as <person>".** Every request it makes is a row in the MCP call log
   (`MCPAuditLog.acting_agent` / `act_as_grant`), its credential's label names the agent,
   and each transition is an event (`act_as.requested|approved|declined|stopped|expired`)
@@ -195,20 +199,225 @@ def excluded(path: str) -> str | None:
     return None
 
 
-def route_refusal(method: str, path: str, scope: str, *, is_tool: bool) -> str | None:
+def route_refusal(method: str, path: str, scope: str, *, is_tool: bool, bound=(),
+                  body: bytes | None = None, precheck: bool = False) -> str | None:
     """Why a request under an act-as-you permission of `scope` may not make `method path`,
     or None when it may. `is_tool`: the route is one canopy's MCP server serves as a tool
-    (`mcp.api_tools.is_tool_route`) — the permission covers those and nothing else."""
+    (`mcp.api_tools.is_tool_route`) — the permission covers those and nothing else.
+
+    `bound`: the grant's `bound_actions`. Empty (a general grant), nothing below the
+    `is_tool` check changes. Otherwise the request must be one of them (`bound_refusal`),
+    which reads `body` for an action that depends on it; `precheck` is the MCP tool filter,
+    which sees a route's template and no body, and leaves those to the in-process request."""
     method = (method or "").upper()
     if not is_tool:
         return ("an act-as-you permission reaches only the routes canopy's MCP server serves "
                 "as tools, and this is not one")
+    if bound:
+        return bound_refusal(bound, method, path, scope, body=body, precheck=precheck)
     why = excluded(path)
     if why is not None:
         return f"an act-as-you permission never reaches this ({why})"
     if scope != ActAsGrant.WRITE and method not in _SAFE:
         return ("this act-as-you permission is read-only: the agent may read as the person but "
                 "change nothing. Ask them for read + write, or do it as the agent's own login.")
+    return None
+
+
+# --- bound grants -----------------------------------------------------------------------------
+# A grant may be BOUND to named actions: the approval page shows exactly those, and the grant
+# can do those and nothing else. Empty `bound_actions` is a general grant, unchanged. A bound
+# action unlocks NO exclusion, with one narrow exception: `agent_credentials_add` adds NEW keys
+# to the asking agent's OWN vault — never an existing key, never another agent's, never a value
+# canopy-web keeps anywhere but the sealed entry.
+
+#: Adds new named credentials to the asking agent's own vault: PUT `/api/agents/<agent>/credentials`
+#: with `{"values": {...}}`, the keys a non-empty subset of `keys`, none of them already set.
+CREDENTIALS_ADD = "agent_credentials_add"
+#: One exact route (method + flat path). Unlocks nothing an exclusion refuses.
+ROUTE = "route"
+BOUND_KINDS = (CREDENTIALS_ADD, ROUTE)
+BOUND_MAX = 10
+BOUND_KEYS_MAX = 20
+#: What a bound credential name looks like: an environment variable's (as `session-secrets`).
+KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
+_CREDENTIALS = re.compile(r"^/api/agents/(?P<slug>[^/]+)/credentials$")
+_CREDENTIALS_METHOD = "PUT"
+_PATH_OK = re.compile(r"^/api/[A-Za-z0-9._~/@:-]+$")
+
+
+def _refuse(msg: str):
+    raise Refused(msg, status=422)
+
+
+def normalize_bound(actions, *, agent) -> list[dict]:
+    """The bound actions an ask may carry, normalized, or Refused (422) saying what is wrong.
+    `agent`: the asking turn's agent (None for a chat with no agent)."""
+    if not actions:
+        return []
+    if not isinstance(actions, list | tuple):
+        _refuse("bound_actions is a list")
+    if len(actions) > BOUND_MAX:
+        _refuse(f"at most {BOUND_MAX} bound actions")
+    out: list[dict] = []
+    for raw in actions:
+        a = raw.model_dump() if hasattr(raw, "model_dump") else raw
+        if not isinstance(a, dict):
+            _refuse("each bound action is an object with a `kind`")
+        kind = a.get("kind")
+        if kind == CREDENTIALS_ADD:
+            out.append(_normalize_credentials_add(a, agent))
+        elif kind == ROUTE:
+            out.append(_normalize_route(a))
+        else:
+            _refuse(f"unknown bound action kind {kind!r}; one of {', '.join(BOUND_KINDS)}")
+    if len({repr(sorted(a.items())) for a in out}) != len(out):
+        _refuse("the same bound action twice")
+    return out
+
+
+def _normalize_credentials_add(a: dict, agent) -> dict:
+    if set(a) - {"kind", "agent", "keys"}:
+        _refuse(f"{CREDENTIALS_ADD} takes only agent and keys")
+    if agent is None:
+        _refuse(f"{CREDENTIALS_ADD}: a chat with no agent has no vault of its own to add to")
+    slug = a.get("agent")
+    if slug != agent.slug:
+        _refuse(f"{CREDENTIALS_ADD}: an agent adds credentials only to its OWN vault "
+                f"({agent.slug}), not {slug!r}")
+    keys = a.get("keys")
+    if not isinstance(keys, list | tuple) or not keys:
+        _refuse(f"{CREDENTIALS_ADD}: name the keys to add (keys, at least one)")
+    if len(keys) > BOUND_KEYS_MAX:
+        _refuse(f"{CREDENTIALS_ADD}: at most {BOUND_KEYS_MAX} keys")
+    bad = [k for k in keys if not isinstance(k, str) or not KEY_RE.match(k)]
+    if bad:
+        _refuse(f"{CREDENTIALS_ADD}: a key is an environment variable's name (A-Z, 0-9, _; starting "
+                f"with a letter; at most 64): {', '.join(map(repr, bad))}")
+    if len(set(keys)) != len(keys):
+        _refuse(f"{CREDENTIALS_ADD}: a key named twice")
+    return {"kind": CREDENTIALS_ADD, "agent": agent.slug, "keys": sorted(keys)}
+
+
+def _normalize_route(a: dict) -> dict:
+    if set(a) - {"kind", "method", "path"}:
+        _refuse("route takes only method and path")
+    method = str(a.get("method") or "").upper()
+    if method not in _METHODS:
+        _refuse(f"route: method is one of {', '.join(sorted(_METHODS))}")
+    path = a.get("path")
+    if not isinstance(path, str) or not _PATH_OK.match(path) or "//" in path \
+            or any(seg in (".", "..") for seg in path.split("/")):
+        _refuse("route: path is one exact canopy API path (/api/…), with no query, wildcard or '..'")
+    flat = flat_path(path).rstrip("/") or "/"
+    if (why := excluded(flat)) is not None or (why := excluded(flat + "/")) is not None:
+        _refuse(f"route: a bound route never reaches what an act-as-you permission never reaches ({why}); "
+                f"the only bound exception is {CREDENTIALS_ADD}")
+    from apps.tokens import middleware  # noqa: PLC0415 — the MCP app registers the tool routes there
+
+    routes = middleware.caller_token_routes
+    if routes is None or not (routes(method, flat) or routes(method, flat + "/")):
+        _refuse(f"route: {method} {path} is not a route canopy's MCP server serves as a tool")
+    return {"kind": ROUTE, "method": method, "path": flat}
+
+
+def bound_writes(actions) -> bool:
+    """Whether any bound action changes something (so the grant must be `write`)."""
+    return any(a.get("kind") == CREDENTIALS_ADD or (a.get("kind") == ROUTE and a.get("method") not in _SAFE)
+               for a in actions or ())
+
+
+def describe_action(a: dict) -> str:
+    """One bound action in plain words, for the person (names only, never a value)."""
+    if a.get("kind") == CREDENTIALS_ADD:
+        keys = ", ".join(a.get("keys") or ())
+        return f"add new credentials {keys} to {a.get('agent')}'s vault (cannot change existing ones)"
+    if a.get("kind") == ROUTE:
+        return f"{a.get('method')} {a.get('path')}"
+    return "an action canopy does not know (it is refused)"
+
+
+def describe_bound(actions) -> str:
+    return "; ".join(describe_action(a) for a in actions or ())
+
+
+def _template_match(template: str, flat: str) -> bool:
+    """`flat` matches a route TEMPLATE's segments, a `{param}` segment matching any one."""
+    t, f = template.split("/"), flat.split("/")
+    return len(t) == len(f) and all(
+        (ts.startswith("{") and ts.endswith("}") and fs) or ts == fs for ts, fs in zip(t, f, strict=True))
+
+
+def bound_refusal(bound, method: str, path: str, scope: str, *, body: bytes | None = None,
+                  precheck: bool = False) -> str | None:
+    """Why a BOUND grant may not make `method path` (with `body`), or None when it is one of its
+    actions. Fails closed: an unknown action, an unreadable body, a key not bound or already set
+    is refused."""
+    method = (method or "").upper()
+    flat = flat_path(path).rstrip("/") or "/"
+    for a in bound:
+        kind = a.get("kind") if isinstance(a, dict) else None
+        if kind == CREDENTIALS_ADD:
+            m = _CREDENTIALS.match(flat)
+            if method != _CREDENTIALS_METHOD or m is None:
+                continue
+            slug = m.group("slug")
+            if precheck and slug.startswith("{") and slug.endswith("}"):
+                pass  # the tool's template; the in-process request names the agent
+            elif slug != a.get("agent"):
+                continue
+            if scope != ActAsGrant.WRITE:
+                return "this act-as-you permission is read-only, so it adds no credentials"
+            if precheck:
+                return None
+            return _credentials_add_refusal(a, body)
+        if kind == ROUTE:
+            target = a.get("path") or ""
+            if method != a.get("method") or not (flat == target or (precheck and _template_match(flat, target))):
+                continue
+            if (why := excluded(path)) is not None:
+                return f"an act-as-you permission never reaches this ({why})"
+            if scope != ActAsGrant.WRITE and method not in _SAFE:
+                return "this act-as-you permission is read-only: it changes nothing"
+            return None
+        if kind not in BOUND_KINDS:
+            return "this act-as-you permission is bound to an action canopy does not know, so it does nothing"
+    return (f"this act-as-you permission is bound to: {describe_bound(bound)}. It may do only that, "
+            f"and {method} {flat} is not it")
+
+
+def _credentials_add_refusal(a: dict, body: bytes | None) -> str | None:
+    """The body of an `agent_credentials_add` request: `{"values": {...}}` whose keys are a
+    non-empty subset of the bound keys, none of them already set on the agent. Never echoes a
+    value."""
+    import json  # noqa: PLC0415 — only a bound credentials request pays
+
+    from apps.agents.models import AgentCredential  # noqa: PLC0415 — harness sits beside agents
+
+    if body is None:
+        return "could not read this request's body to check it against the permission, so it is refused"
+    try:
+        doc = json.loads(body or b"null")
+    except (ValueError, UnicodeDecodeError):
+        return "this request's body is not JSON, so it cannot be checked against the permission"
+    if not isinstance(doc, dict) or set(doc) != {"values"} or not isinstance(doc["values"], dict):
+        return 'a bound credentials permission takes exactly {"values": {...}}'
+    keys = list(doc["values"])
+    if not keys:
+        return "name at least one credential to add"
+    allowed = set(a.get("keys") or ())
+    if not all(isinstance(k, str) for k in keys):
+        return "a credential's name is a string"
+    extra = sorted(k for k in keys if k not in allowed)
+    if extra:
+        return (f"this act-as-you permission may add only {', '.join(sorted(allowed))}; "
+                f"not {', '.join(extra)}")
+    already = sorted(AgentCredential.objects.filter(agent__slug=a.get("agent"), name__in=keys)
+                     .values_list("name", flat=True))
+    if already:
+        return (f"{', '.join(already)} {'is' if len(already) == 1 else 'are'} already set on "
+                f"{a.get('agent')}'s vault; this permission only adds new credentials, never changes one")
     return None
 
 
@@ -391,8 +600,20 @@ def unreviewed_write_refusal(turn, scope: str, *, person=None, live: bool = Fals
     return None
 
 
-def ask(user, credential: dict | None, *, reason: str, scope: str) -> ActAsGrant:
-    """The agent's turn login asks to act as the person who started its turn. Raises Refused."""
+def _bound_scope(bound: list[dict], scope: str) -> str:
+    """The scope a bound ask holds: what its actions need, or Refused when it asked for less."""
+    if not bound:
+        return scope
+    if bound_writes(bound):
+        if scope == ActAsGrant.READ:
+            _refuse("these bound actions change something, so ask for write")
+        return ActAsGrant.WRITE
+    return ActAsGrant.READ if scope == ActAsGrant.EITHER else scope
+
+
+def ask(user, credential: dict | None, *, reason: str, scope: str, bound_actions=None) -> ActAsGrant:
+    """The agent's turn login asks to act as the person who started its turn. Raises Refused.
+    `bound_actions`: bind the grant to just these (`normalize_bound`); none, a general grant."""
     from apps.passkeys.models import Passkey  # noqa: PLC0415 — passkeys sits beside harness; only an ask pays
 
     reason = " ".join((reason or "").split())
@@ -403,11 +624,13 @@ def ask(user, credential: dict | None, *, reason: str, scope: str) -> ActAsGrant
     if scope not in ActAsGrant.REQUESTABLE:
         raise Refused(f"scope is one of {', '.join(ActAsGrant.REQUESTABLE)}", status=422)
     if kinds.kind_of(credential or {}) is kinds.KINDS[kinds.CALLER_TOKEN]:
-        return _chat_ask(user, credential, reason=reason, scope=scope)
+        return _chat_ask(user, credential, reason=reason, scope=scope, bound_actions=bound_actions)
     try:
         ob = turn_asker.check(user, credential, session_login_live=True)
     except turn_asker.Refused as exc:
         raise Refused(f"no one to act as: {exc}") from exc
+    bound = normalize_bound(bound_actions, agent=ob.agent)
+    scope = _bound_scope(bound, scope)
     if (why := unreviewed_write_refusal(ob.turn, scope, person=ob.user, live=True)):
         raise Refused(why)
     if not Passkey.objects.filter(user=ob.user).exists():
@@ -429,9 +652,16 @@ def ask(user, credential: dict | None, *, reason: str, scope: str) -> ActAsGrant
             person=ob.user, agent=ob.agent, turn=ob.turn, login_token_id=int(credential["id"]),
             login_session_id=session_id,
             login_runner_id=ob.login.runner_id if ob.login is not None and ob.login.session_id else None,
-            reason=reason, requested_scope=scope, request_expires_at=now + REQUEST_TTL)
-    _event(grant, "act_as.requested", requested_scope=scope)
+            reason=reason, requested_scope=scope, request_expires_at=now + REQUEST_TTL,
+            bound_actions=bound)
+    _requested(grant)
     return grant
+
+
+def _requested(grant: ActAsGrant) -> None:
+    """The `act_as.requested` event: a bound grant's actions by name (never a value)."""
+    extra = {"bound": describe_bound(grant.bound_actions)} if grant.bound_actions else {}
+    _event(grant, "act_as.requested", requested_scope=grant.requested_scope, **extra)
 
 
 def _chat_turn(user, credential: dict | None):
@@ -458,11 +688,13 @@ def _chat_turn(user, credential: dict | None):
     return turn
 
 
-def _chat_ask(user, credential: dict | None, *, reason: str, scope: str) -> ActAsGrant:
+def _chat_ask(user, credential: dict | None, *, reason: str, scope: str, bound_actions=None) -> ActAsGrant:
     """A chat with no agent asks, with its caller token, to act as the person attending it."""
     from apps.passkeys.models import Passkey  # noqa: PLC0415 — passkeys sits beside harness; only an ask pays
 
     turn = _chat_turn(user, credential)
+    bound = normalize_bound(bound_actions, agent=None)
+    scope = _bound_scope(bound, scope)
     if not Passkey.objects.filter(user=user).exists():
         raise Refused(f"{user.email} has no passkey, so they cannot approve an act-as-you "
                       "permission; they register one in canopy Settings → Passkeys")
@@ -479,8 +711,8 @@ def _chat_ask(user, credential: dict | None, *, reason: str, scope: str) -> ActA
         grant = ActAsGrant.objects.create(
             person=user, agent=None, turn=turn, login_token_id=int(credential["id"]),
             login_session_id=turn.chat_session_id, reason=reason, requested_scope=scope,
-            request_expires_at=now + REQUEST_TTL)
-    _event(grant, "act_as.requested", requested_scope=scope)
+            request_expires_at=now + REQUEST_TTL, bound_actions=bound)
+    _requested(grant)
     return grant
 
 

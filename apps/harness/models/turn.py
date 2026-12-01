@@ -830,6 +830,10 @@ class ActAsGrant(models.Model):
     requested_scope = models.CharField(max_length=8)
     #: What the person granted (`read` | `write`); blank until approved.
     scope = models.CharField(max_length=8, blank=True, default="")
+    #: The actions a BOUND grant may do, and nothing else (`act_as.bound_refusal`): each a
+    #: typed dict (`act_as.BOUND_KINDS`), validated when asked and shown on the approval page.
+    #: Names only, never a value. Empty: a general grant, exactly as before.
+    bound_actions = models.JSONField(default=list, blank=True)
     status = models.CharField(max_length=10, default=PENDING)
     created_at = models.DateTimeField(auto_now_add=True)
     #: A request nobody acted on lapses at this time.

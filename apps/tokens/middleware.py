@@ -346,11 +346,26 @@ def _act_as_mcp_refusal(request: HttpRequest, cred: dict) -> HttpResponse | None
         return problem_response(401, detail=f"this act-as-you permission no longer signs in: {why}")
     routes = caller_token_routes
     is_tool = routes is not None and routes(request.method, request.path_info)
-    refused = act_as.route_refusal(request.method, request.path_info, grant.scope, is_tool=is_tool)
+    refused = act_as.route_refusal(request.method, request.path_info, grant.scope, is_tool=is_tool,
+                                   bound=grant.bound_actions, body=_bound_body(request, grant))
     if refused is not None:
         return problem_response(403, detail=refused)
     request.act_as_grant = grant
     return None
+
+
+def _bound_body(request: HttpRequest, grant) -> bytes | None:
+    """A BOUND act-as permission's request body, for `act_as.route_refusal` to check against
+    what it is bound to; None (refused, fail closed) when it cannot be read — over Django's
+    `DATA_UPLOAD_MAX_MEMORY_SIZE`, say. Never read for a general grant. Django keeps what it
+    read (`request._body`), so the view parses the same bytes."""
+    if not grant.bound_actions:
+        return None
+    try:
+        return request.body
+    except Exception:  # noqa: BLE001 — unreadable is refused, never waved through
+        logger.warning("act-as: could not read a bound request's body for %s", grant.pk)
+        return None
 
 
 def _authenticate_act_as_token(request: HttpRequest, raw: str) -> HttpResponse | None:
@@ -368,7 +383,8 @@ def _authenticate_act_as_token(request: HttpRequest, raw: str) -> HttpResponse |
         return problem_response(401, detail=f"this act-as-you token does not sign in: {why}")
     routes = caller_token_routes
     is_tool = routes is not None and routes(request.method, request.path_info)
-    refused = act_as.route_refusal(request.method, request.path_info, grant.scope, is_tool=is_tool)
+    refused = act_as.route_refusal(request.method, request.path_info, grant.scope, is_tool=is_tool,
+                                   bound=grant.bound_actions, body=_bound_body(request, grant))
     if refused is not None:
         return problem_response(403, detail=refused)
     request.user = grant.person

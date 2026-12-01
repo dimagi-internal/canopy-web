@@ -111,7 +111,10 @@ class CanopyPATVerifier(TokenVerifier):
                         "credential_type": cred["type"], "token_id": cred["id"],
                         "token_label": cred["label"], "turn_id": cred["turn_id"],
                         "act_as_grant": cred["act_as_grant"], "acting_agent": cred["acting_agent"],
-                        "act_as_scope": cred["act_as_scope"]},
+                        "act_as_scope": cred["act_as_scope"],
+                        # A bound permission's actions (names, never values), for the tool
+                        # filter; the in-process request re-reads them from the grant.
+                        "act_as_bound": list(grant.bound_actions or [])},
             )
         if token.startswith("cct_"):
             grant = await database_sync_to_async(_lookup_turn_grant)(token)
