@@ -7,7 +7,7 @@ import type { CSSProperties, JSX } from 'react'
 import { useParams } from 'react-router-dom'
 import { cn } from 'canopy-ui/lib'
 
-import { displayAgent, displayPerson } from '@/components/work/meta'
+import { agentName, displayAgent, displayPerson } from '@/components/work/meta'
 import { useDirectory } from '@/components/work/useDirectory'
 
 /** Who to show: an agent by slug, or a person by email. Names and avatars are
@@ -108,14 +108,18 @@ export function ActorChip({
   compact = false,
   className,
   testId,
+  workspace,
 }: {
   actor: Actor
   /** Avatar only (the name and tag move into the tooltip). */
   compact?: boolean
   className?: string
   testId?: string
+  /** Whose directory names it on a page outside any workspace (Home): the
+   *  row's own workspace. Inside one, the page's workspace is used. */
+  workspace?: string
 }): JSX.Element {
-  const named = useNamed(actor)
+  const named = useNamed(actor, workspace)
   const v = actorView(named)
   return (
     <span
@@ -136,11 +140,20 @@ export function ActorChip({
 /** An actor with no name given takes its name (and an agent its avatar) from the
  *  current workspace's directory — read once per workspace and shared by every
  *  chip on the page. Outside a workspace, or before it loads, the fallback shows. */
-function useNamed(actor: Actor): Actor {
-  const { workspace = '' } = useParams<{ workspace: string }>()
+function useNamed(actor: Actor, fallback = ''): Actor {
+  const { workspace = fallback } = useParams<{ workspace: string }>()
   const named = Boolean(actor.name)
   const dir = useDirectory(named ? '' : workspace)
   if (named) return actor
   const found = actorOf(actor.kind === 'agent' ? { agent: actor.slug } : { email: actor.email }, dir)
   return found && found.name ? { ...found, avatarUrl: actor.avatarUrl || found.avatarUrl } : actor
+}
+
+/** An agent's display name by slug, in text (a sentence, a list): the same rule
+ *  as the chip — its `name` from the workspace's directory, else the slug
+ *  title-cased (`agentName`). `workspace` as for `ActorChip`. */
+export function useAgentName(workspace = ''): (slug: string) => string {
+  const { workspace: routed = workspace } = useParams<{ workspace: string }>()
+  const dir = useDirectory(routed)
+  return (slug: string) => agentName(slug, dir.agents)
 }
