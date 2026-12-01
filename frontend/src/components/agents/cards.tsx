@@ -143,7 +143,7 @@ export function TurnCard({ turn }: { turn: AgentTurnOut }) {
                 {turn.status}
               </span>
             )}
-            <span>{turnTrigger(turn)}</span>
+            <span title={turn.origin || undefined}>{turnTrigger(turn)}</span>
             {duration && <span>· {duration}</span>}
             {!turn.reported_at && !isJob && (
               <span title="The agent did not file a close-out report for this turn">· no report</span>

@@ -1,4 +1,5 @@
 import type { AgentTurnOut } from '@/api/agents'
+import { triggerLabel } from '@/lib/vocabulary'
 
 // One Turn row is both halves: what was DISPATCHED (prompt, origin, status,
 // result_note) and, if the agent closed the turn out, what it REPORTED (title,
@@ -19,7 +20,11 @@ export function turnHeadline(turn: AgentTurnOut): string {
     .map((l) => l.replace(/^\s*(#{1,6}|[-*>]|\d+\.)\s+/, '').trim())
     .find((l) => l.length > 0)
   if (line) return line.length > HEADLINE_MAX ? `${line.slice(0, HEADLINE_MAX - 1)}…` : line
-  return `${turnTrigger(turn)} turn`
+  // Nothing to quote: a scheduled run is its schedule's name, else "<trigger> run"
+  // ("Web run") — never the enum ("canopy_web_chat turn").
+  const schedule = scheduleName(turn)
+  if (schedule) return schedule
+  return turn.origin ? `${triggerLabel(turn.origin)} run` : 'Run'
 }
 
 /** "Job: {name} from {repo}" — what a plain job's turn is, in place of a prompt. */
@@ -36,17 +41,23 @@ export function turnBody(turn: AgentTurnOut): string {
   return text
 }
 
-/** What fired the turn, in the words the schedule/routing UI uses. */
-export function turnTrigger(turn: AgentTurnOut): string {
+/** The schedule's NAME for a scheduled run, not its slot: the slot is the fire
+ *  time as an ISO timestamp, which the card already shows as its date. */
+function scheduleName(turn: AgentTurnOut): string {
+  if (turn.origin !== 'canopy_scheduler') return ''
   const ref = (turn.origin_ref ?? {}) as Record<string, unknown>
-  if (turn.origin === 'canopy_scheduler') {
-    // The schedule's NAME, not its slot: the slot is the fire time as an ISO
-    // timestamp, which the card already shows as its date.
-    if (typeof ref.schedule_name === 'string' && ref.schedule_name) return `schedule · ${ref.schedule_name}`
-    if (ref.manual) return 'schedule · run now'
-    return 'schedule'
-  }
-  return turn.origin || 'turn'
+  return typeof ref.schedule_name === 'string' ? ref.schedule_name : ''
+}
+
+/** What fired the run, in a person's word (`triggerLabel`, docs/ui-vocabulary.md):
+ *  "Web", "Email", "Schedule · Daily turn". The raw origin belongs in a tooltip. */
+export function turnTrigger(turn: AgentTurnOut): string {
+  const label = triggerLabel(turn.origin)
+  if (turn.origin !== 'canopy_scheduler') return label
+  const name = scheduleName(turn)
+  if (name) return `${label} · ${name}`
+  if ((turn.origin_ref as Record<string, unknown> | null)?.manual) return `${label} · run now`
+  return label
 }
 
 /** Wall time from start to finish, or '' when either end is missing. */
