@@ -3,9 +3,9 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Loader2, Lock, Mic, Send, Square, Trash2 } from 'lucide-react'
 import { Button } from 'canopy-ui/ui'
 import { listMyAgents } from '@/api/agents'
-import { createSession, sendMessage } from '@/api/chat'
 import { CanopyWordmark } from '@/brand/CanopyWordmark'
 import { scopedPath } from '@/lib/scopedLinks'
+import { startSessionWith } from '@/lib/startSession'
 import type { ListenDeps } from '@/listen/controller'
 import type { Pairing } from '@/listen/store'
 import { VoiceNote, type NoteView } from '@/listen/voiceNote'
@@ -18,12 +18,8 @@ export interface NoteSender {
 }
 
 export const browserSender: NoteSender = {
-  async send(agent, text) {
-    const title = `Voice note: ${text.split(/\s+/).slice(0, 8).join(' ')}`.slice(0, 80)
-    const session = await createSession({ agentSlug: agent.slug, workspace: agent.workspace, title, metadata: { source: 'voice_note' } })
-    await sendMessage(session.id, text)
-    return { id: session.id, workspace: session.workspace }
-  },
+  send: (agent, text) =>
+    startSessionWith({ agent, text, titlePrefix: 'Voice note: ', titleWords: 8, metadata: { source: 'voice_note' } }),
   async agentName(agent) {
     const page = await listMyAgents({ limit: 200 })
     const found = page.items.find((a) => a.slug === agent.slug && a.workspace === agent.workspace)

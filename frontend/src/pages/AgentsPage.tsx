@@ -10,7 +10,7 @@ import { useOperatorCheck } from '@/workspace/useOperatorCheck'
 import { Input } from 'canopy-ui/ui'
 import { scopedPath } from '../lib/scopedLinks'
 import { PhoneLine, Td, Th, Tr } from '@/components/DataTable'
-import { ActorChip } from '@/components/people/ActorChip'
+import { ActorAvatar, ActorChip } from '@/components/people/ActorChip'
 import { WorkspaceBadge } from '@/components/WorkspaceBadge'
 import { PageHeader } from '@/components/PageHeader'
 import { CreateButton } from '@/components/CreateButton'
@@ -43,16 +43,6 @@ function LastRun({ a, now, ops, title }: { a: AgentRosterRow; now: Date; ops: bo
     >
       {relativeAge(a.last_turn_at, now, { seconds: false })}
       {failed && ' · failed'}
-    </span>
-  )
-}
-
-function Avatar({ agent }: { agent: AgentRosterRow }) {
-  return agent.avatar_url ? (
-    <img src={agent.avatar_url} alt="" className="h-7 w-7 shrink-0 rounded-full border border-border object-cover" />
-  ) : (
-    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/90 text-[12px] font-semibold text-primary-foreground">
-      {(agent.name || agent.slug).slice(0, 1).toUpperCase()}
     </span>
   )
 }
@@ -165,7 +155,7 @@ export function AgentsPage() {
                   <Td density="roomy">
                     <div className="flex items-center justify-between gap-3">
                       <Link to={a.url} className="flex min-w-0 items-center gap-2.5">
-                        <Avatar agent={a} />
+                        <ActorAvatar actor={{ kind: 'agent', slug: a.slug, name: a.name, avatarUrl: a.avatar_url }} size="md" />
                         <span className="truncate font-medium text-foreground hover:text-primary">{a.name}</span>
                       </Link>
                       {/* The agent's Overview with the Ask box focused (`?ask=1`,
