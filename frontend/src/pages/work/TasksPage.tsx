@@ -10,8 +10,15 @@ export function TasksPage(): JSX.Element {
   const { workspace = '' } = useParams()
   return (
     <div className="mx-auto max-w-6xl">
-      <PageHeader title="Tasks" subtitle="Every task in this workspace, people's and agents' alike." />
-      <TasksView key={workspace} workspace={workspace} tabs storageKey={`canopy.tasks.${workspace}`} />
+      <TasksView
+        key={workspace}
+        workspace={workspace}
+        tabs
+        storageKey={`canopy.tasks.${workspace}`}
+        header={(create) => (
+          <PageHeader title="Tasks" subtitle="Every task in this workspace, people's and agents' alike." actions={create} />
+        )}
+      />
     </div>
   )
 }

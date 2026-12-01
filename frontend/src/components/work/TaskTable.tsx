@@ -18,6 +18,7 @@ import { WorkspaceBadge } from '@/components/WorkspaceBadge'
 
 import { AssigneePicker, DueInput, LabelChips, PriorityPicker, StatusIcon, StatusPicker } from './bits'
 import {
+  PRIORITIES,
   STATUS_CATEGORY,
   STATUS_ORDER,
   asksSomething,
@@ -35,6 +36,12 @@ export type GroupBy = '' | 'status' | 'project' | 'assignee' | 'priority'
 export type Column = 'project' | 'assignee' | 'labels' | 'due' | 'updated'
 
 export const ALL_COLUMNS: Column[] = ['project', 'labels', 'assignee', 'due', 'updated']
+
+/** The icon columns' scale, for their header's hover. */
+const PRIORITY_LEGEND = `Priority: ${PRIORITIES.filter((p) => p.value > 0).map((p) => p.label).join(', ')}, or none`
+function statusLegend(names?: Record<string, string> | null): string {
+  return `Status: ${STATUS_ORDER.map((s) => statusName(s, names)).join(', ')}`
+}
 
 /** May the signed-in person change a task's fields? An editor of its workspace,
  *  or its assignee. A display hint: the server decides. */
@@ -165,6 +172,24 @@ export function TaskTable({
           {show.has('due') && <col className="hidden w-[8rem] sm:table-column" />}
           {show.has('updated') && <col className="hidden w-14 md:table-column" />}
         </colgroup>
+        {/* What each column is. A phone row is one cell (status, title, a line under it),
+            so the header starts at sm. The two icon columns say their scale on hover. */}
+        <thead className="hidden border-b border-border sm:table-header-group" data-testid="task-table-head">
+          <tr>
+            {onToggle && <Th density="tight" hideBelow="sm"><span className="sr-only">Select</span></Th>}
+            <Th density="tight" align="left" label hideBelow="sm" title={PRIORITY_LEGEND}>
+              <span className="sr-only">Priority</span>
+              <span aria-hidden="true">Pri</span>
+            </Th>
+            <Th density="tight" align="left" label colSpan={2} title={statusLegend(names)}>Status</Th>
+            <Th density="tight" align="left" label className="pl-3">Task</Th>
+            {show.has('labels') && <Th density="tight" align="left" label hideBelow="md">Labels</Th>}
+            {show.has('project') && <Th density="tight" align="left" label hideBelow="lg">Project</Th>}
+            {show.has('assignee') && <Th density="tight" align="left" label hideBelow="sm">Assignee</Th>}
+            {show.has('due') && <Th density="tight" align="left" label hideBelow="sm">Due</Th>}
+            {show.has('updated') && <Th density="tight" align="right" label hideBelow="md" className="pr-3">Updated</Th>}
+          </tr>
+        </thead>
         {groups.map((g) => (
           <tbody key={g.key || 'all'}>
             {groupBy && (

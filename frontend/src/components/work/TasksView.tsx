@@ -5,7 +5,7 @@
 // this pinned to the project, so the three can never drift apart.
 // Everything the list shows lives in the URL (viewState.ts), which is what
 // makes a filtered list a link and a saved view a stored set of parameters.
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ChevronDown, ChevronRight, ListFilter, Search, X } from 'lucide-react'
 import { cn } from 'canopy-ui/lib'
@@ -83,6 +83,9 @@ export interface TasksViewProps {
   /** Show the recurring templates in their own collapsible "Repeating" group under the
    *  list (pin `recurring: 'false'` in `fixed` so the list itself is the work). */
   repeating?: boolean
+  /** The page's header, given New task for its action slot (the Tasks page). Without it,
+   *  New task sits at the end of the filter row (an agent's or a project's list). */
+  header?: (create: ReactNode) => ReactNode
 }
 
 /** A task finished in this list, kept where it was until the list is reloaded or left. */
@@ -127,6 +130,7 @@ export function TasksView({
   nest = false,
   canCreate = true,
   repeating = false,
+  header,
 }: TasksViewProps): JSX.Element {
   const [params, setParams] = useSearchParams()
   const tabList = useMemo<TabId[]>(() => (tabs === true ? ALL_TABS : Array.isArray(tabs) ? [...tabs] : []), [tabs])
@@ -209,19 +213,19 @@ export function TasksView({
     [kept],
   )
 
-  // My tasks is the default, but an empty one on a first visit is a dead end:
-  // show everything instead, once.
-  const fellBack = useRef(false)
-  useEffect(() => {
-    if (fellBack.current || list.tasks === null) return
-    fellBack.current = true
-    if (state.tab === 'mine' && !state.tabExplicit && tabList.includes('all') && list.tasks.length === 0) {
-      update((next) => next.set('tab', 'all'))
-    }
-  }, [list.tasks, state.tab, state.tabExplicit, tabList, update])
-
   // ---- counts in the tab labels ----
   const [counts, setCounts] = useState<Partial<Record<TabId, number>>>({})
+
+  // A list opened without a tab starts where the reader has something to do:
+  // Waiting on you when anything is, else My tasks (never the whole workspace).
+  const defaulted = useRef(false)
+  useEffect(() => {
+    if (defaulted.current || state.tabExplicit || state.tab !== 'mine' || !tabList.includes('waiting')) return
+    if (counts.waiting === undefined) return
+    defaulted.current = true
+    if (counts.waiting > 0) update((next) => next.set('tab', 'waiting'))
+  }, [counts.waiting, state.tab, state.tabExplicit, tabList, update])
+
   const [tick, setTick] = useState(0)
   const countTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const bumpCounts = useCallback(() => {
@@ -482,8 +486,15 @@ export function TasksView({
   ].filter(Boolean).length
   const foldable = filtersOpen ? 'flex basis-full flex-wrap items-center gap-1.5 sm:contents' : 'hidden sm:contents'
 
+  const createButton = canCreate ? (
+    <CreateButton className={header ? undefined : 'order-last ml-auto'} onClick={startCreate} title="New task (C)">
+      New task
+    </CreateButton>
+  ) : null
+
   return (
     <div className="min-w-0" data-testid="tasks-view">
+      {header?.(createButton)}
       {tabList.length > 0 && (
         <div role="tablist" aria-label="Tasks" className="mb-3 flex flex-wrap gap-1 border-b border-border">
           {tabList.map((id) => {
@@ -549,12 +560,8 @@ export function TasksView({
           <ListFilter className="size-3.5" aria-hidden="true" />
           Filter{activeFilters ? ` · ${activeFilters}` : ''}
         </button>
-        {/* Last in the first row's order, so a phone has it beside Filter. */}
-        {canCreate && (
-          <CreateButton className="order-last ml-auto" onClick={startCreate} title="New task (C)">
-            New task
-          </CreateButton>
-        )}
+        {/* With no page header: last in the first row's order, so a phone has it beside Filter. */}
+        {!header && createButton}
         <div className={foldable} data-testid="filters-more">
         {show('assignee') && (
           <select aria-label="Assignee" value={state.assignee} onChange={(e) => setParam('assignee', e.target.value)} className={SELECT}>
