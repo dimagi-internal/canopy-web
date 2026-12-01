@@ -1,4 +1,3 @@
-import { lazy, Suspense } from 'react'
 import type { RouteObject } from 'react-router-dom'
 import { createBrowserRouter, Navigate, useLocation, useParams } from 'react-router-dom'
 import { useWorkspace } from './workspace/WorkspaceProvider'
@@ -9,10 +8,6 @@ import { NotFound } from './components/NotFound'
 import { GuidePage } from './pages/GuidePage'
 import { GetStartedPage } from './pages/GetStartedPage'
 import { ShareRouteErrorBoundary } from './components/ShareRouteErrorBoundary'
-import { lazyRoute } from './pwa/staleChunk'
-import { CredentialsRedirect } from './pages/agents/CredentialsRedirect'
-import { KeepQueryRedirect } from './pages/agents/KeepQueryRedirect'
-import { AgentSkillsPage } from './pages/agents/AgentSkillsPage'
 import { ShareoutsPage } from './pages/ShareoutsPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { WalkthroughsPage } from './pages/WalkthroughsPage'
@@ -89,17 +84,8 @@ import { BrainPage } from '@/pages/BrainPage'
 import ActivityPage from '@/pages/ActivityPage'
 import SchedulesPage from './pages/SchedulesPage'
 import { scopedPath } from './lib/scopedLinks'
-
-/**
- * `lazy()`, plus recovery when the chunk is gone.
- *
- * Every route below is fetched on first use, which can be long after the page
- * loaded — and a deploy in between deletes the filename this page would ask for.
- * `lazyRoute` reloads once in that case (see src/pwa/staleChunk.ts) instead of
- * leaving the section broken behind a Try again button. Use this, not bare
- * `lazy()`, for anything route-shaped.
- */
-const lazySection: typeof lazy = (load) => lazy(lazyRoute(load))
+import { agentRouteChildren } from './pages/agents/agentRoutes'
+import { lazySection, LazySection } from './components/LazySection'
 
 // Agent Workspace sections are lazy-loaded — each owns its data fetch and only
 // the active section's bundle is pulled in.
@@ -118,48 +104,6 @@ const LinkAppPage = lazySection(() => import('./pages/LinkAppPage'))
 const NewAgentPage = lazySection(() =>
   import('./pages/agents/NewAgentPage').then((m) => ({ default: m.NewAgentPage })),
 )
-const AgentOverviewSection = lazySection(() =>
-  import('./pages/agents/AgentOverviewSection').then((m) => ({ default: m.AgentOverviewSection })),
-)
-const AgentProjectsSection = lazySection(() =>
-  import('./pages/agents/AgentProjectsSection').then((m) => ({ default: m.AgentProjectsSection })),
-)
-const AgentProjectPage = lazySection(() =>
-  import('./pages/agents/AgentProjectPage').then((m) => ({ default: m.AgentProjectPage })),
-)
-const ContributorPage = lazySection(() =>
-  import('./pages/agents/ContributorPage').then((m) => ({ default: m.ContributorPage })),
-)
-const ConnectGooglePage = lazySection(() =>
-  import('./pages/agents/ConnectGooglePage').then((m) => ({ default: m.ConnectGooglePage })),
-)
-const AgentTasksSection = lazySection(() =>
-  import('./pages/agents/AgentTasksSection').then((m) => ({ default: m.AgentTasksSection })),
-)
-const AgentTurnsSection = lazySection(() =>
-  import('./pages/agents/AgentTurnsSection').then((m) => ({ default: m.AgentTurnsSection })),
-)
-const TriggersSection = lazySection(() =>
-  import('./pages/agents/TriggersSection').then((m) => ({ default: m.TriggersSection })),
-)
-const AgentSettingsSection = lazySection(() =>
-  import('./pages/agents/AgentSettingsSection').then((m) => ({ default: m.AgentSettingsSection })),
-)
-const AgentDefinitionSection = lazySection(() =>
-  import('./pages/agents/AgentDefinitionSection').then((m) => ({ default: m.AgentDefinitionSection })),
-)
-const AgentCapabilitiesSection = lazySection(() =>
-  import('./pages/agents/AgentCapabilitiesSection').then((m) => ({ default: m.AgentCapabilitiesSection })),
-)
-const AgentSkillsSection = lazySection(() =>
-  import('./pages/agents/AgentSkillsSection').then((m) => ({ default: m.AgentSkillsSection })),
-)
-const AgentMailSection = lazySection(() =>
-  import('./pages/agents/AgentMailSection').then((m) => ({ default: m.AgentMailSection })),
-)
-const AgentHuddlesSection = lazySection(() =>
-  import('./pages/agents/AgentHuddlesSection').then((m) => ({ default: m.AgentHuddlesSection })),
-)
 // Huddles: the conversation grid is its own chunk (it is the heaviest page here).
 const HuddlesPage = lazySection(() =>
   import('./pages/huddles/HuddlesPage').then((m) => ({ default: m.HuddlesPage })),
@@ -173,9 +117,6 @@ const LegacyGroupRedirect = lazySection(() =>
 // Agent threads: a direct, bounded conversation between agents (apps/threads).
 const ThreadPage = lazySection(() =>
   import('./pages/threads/ThreadPage').then((m) => ({ default: m.ThreadPage })),
-)
-const AgentHistorySection = lazySection(() =>
-  import('./pages/agents/AgentHistorySection').then((m) => ({ default: m.AgentHistorySection })),
 )
 
 // The standalone live-chat route is lazy — it pulls in the canopy-ui/chat kit
@@ -203,20 +144,6 @@ const ChatListPage = lazySection(() =>
 function ChatPageRoute() {
   const { id } = useParams()
   return <ChatPage key={id} />
-}
-
-// Each lazy section renders inside the workspace shell's scrolling <main>; this
-// keeps a minimal fallback in that same content area while the chunk loads.
-function LazySection({ children }: { children: React.ReactNode }) {
-  return (
-    <Suspense
-      fallback={
-        <div className="max-w-4xl px-6 py-8 text-[13px] text-muted-foreground">Loading…</div>
-      }
-    >
-      {children}
-    </Suspense>
-  )
 }
 
 // Legacy flat tenant surface (e.g. /agents, /ddd/foo) → the active workspace's
@@ -532,55 +459,7 @@ export const routeTable: RouteObject[] = [
       {
         path: '/w/:workspace/agents/:slug',
         element: <AgentWorkspacePage />,
-        children: [
-          // Overview is where an agent opens: what it is for, who owns it, a box to
-          // ask it something, its recent sessions and what is waiting on you.
-          { index: true, element: <Navigate to="overview" replace /> },
-          { path: 'overview', element: <LazySection><AgentOverviewSection /></LazySection> },
-          { path: 'projects', element: <LazySection><AgentProjectsSection /></LazySection> },
-          { path: 'projects/:ref', element: <LazySection><AgentProjectPage /></LazySection> },
-          // One contributor's page on a project: their words, their ideas (hal T69).
-          { path: 'projects/:ref/people/:person', element: <LazySection><ContributorPage /></LazySection> },
-          { path: 'tasks', element: <LazySection><AgentTasksSection /></LazySection> },
-          // Old addresses for the same things — bookmarks and links in old emails.
-          // Those that took a query keep it (an old `/items?batch=` link).
-          { path: 'work', element: <KeepQueryRedirect to="../tasks" /> },
-          { path: 'inbox', element: <KeepQueryRedirect to="../tasks" add={{ waiting: 'me' }} /> },
-          { path: 'needs-you', element: <KeepQueryRedirect to="../tasks" add={{ waiting: 'me' }} /> },
-          { path: 'items', element: <KeepQueryRedirect to="../tasks" /> },
-          { path: 'work-products', element: <Navigate to="../projects" replace /> },
-          { path: 'syncs', element: <Navigate to="../turns#status-reports" replace /> },
-          { path: 'turns', element: <LazySection><AgentTurnsSection /></LazySection> },
-          { path: 'triggers', element: <LazySection><TriggersSection /></LazySection> },
-          { path: 'huddles', element: <LazySection><AgentHuddlesSection /></LazySection> },
-          { path: 'mail', element: <LazySection><AgentMailSection /></LazySection> },
-          // Cloud capabilities it declares, and the workspace admin's grants.
-          { path: 'capabilities', element: <LazySection><AgentCapabilitiesSection /></LazySection> },
-          // A stored agent's files, revisions and draft (no git repo; apps/agent_definitions).
-          { path: 'definition', element: <LazySection><AgentDefinitionSection /></LazySection> },
-          // Settings is tabs (`settings/security`, …); bare `settings` opens the
-          // tab an old `#anchor` belongs to (settingsTabs.ts), else Overview.
-          { path: 'settings', element: <LazySection><AgentSettingsSection /></LazySection> },
-          { path: 'settings/:tab', element: <LazySection><AgentSettingsSection /></LazySection> },
-          // Credentials lives in Settings now. Old links (and bookmarks) keep
-          // working and keep their query, e.g. `?google=ok`.
-          { path: 'credentials', element: <CredentialsRedirect /> },
-          // A person connects their OWN Google account to the agent (a delegated
-          // credential); pages link here with `?services=gmail`.
-          { path: 'connect/google', element: <LazySection><ConnectGooglePage /></LazySection> },
-          {
-            // Skills and their history are one subject, two views.
-            path: 'skills',
-            element: <AgentSkillsPage />,
-            children: [
-              { index: true, element: <LazySection><AgentSkillsSection /></LazySection> },
-              { path: 'history', element: <LazySection><AgentHistorySection /></LazySection> },
-            ],
-          },
-          // History was its own rail entry, named after neither skills nor the
-          // repo it reads. Old links keep working.
-          { path: 'history', element: <Navigate to="../skills/history" replace /> },
-        ],
+        children: agentRouteChildren,
       },
       // Public viewers, under their workspace: a share token still opens one
       // artifact without a login (they self-enforce visibility, and the server
