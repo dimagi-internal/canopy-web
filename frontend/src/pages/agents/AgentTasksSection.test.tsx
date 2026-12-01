@@ -42,8 +42,6 @@ vi.mock('@/workspace/WorkspaceProvider', () => ({
   useWorkspaceList: () => [{ slug: 'connect', role: 'owner' }],
   useActiveWorkspace: () => 'connect',
 }))
-// The router test imports the whole route table; the fleet page is not under test here.
-vi.mock('@/pages/SupervisorPage', () => ({ default: () => null }))
 vi.mock('react-router-dom', async (orig) => ({
   ...(await orig<typeof import('react-router-dom')>()),
   useOutletContext: () => ({
@@ -56,6 +54,8 @@ vi.mock('react-router-dom', async (orig) => ({
 
 const { AgentTasksSection } = await import('./AgentTasksSection')
 const { KeepQueryRedirect } = await import('./KeepQueryRedirect')
+// The agent's own routes, not the app's whole route table (~90 pages).
+const { agentRouteChildren } = await import('./agentRoutes')
 
 function task(over: Record<string, unknown> = {}) {
   return {
@@ -129,17 +129,7 @@ describe('old agent addresses', () => {
   // redirect is kept; every real page is replaced by a probe that prints where
   // the router landed.
   async function land(path: string): Promise<string> {
-    const { routeTable } = await import('@/router')
-    const find = (rs: RouteObject[]): RouteObject | undefined => {
-      for (const r of rs) {
-        if (r.path === '/w/:workspace/agents/:slug') return r
-        const hit = r.children && find(r.children)
-        if (hit) return hit
-      }
-    }
-    const agentRoute = find(routeTable)
-    if (!agentRoute?.children) throw new Error('agent route not found')
-    const children = agentRoute.children.map((c): RouteObject => {
+    const children = agentRouteChildren.map((c): RouteObject => {
       const el = c.element as { type?: unknown } | undefined
       if (el?.type === Navigate || el?.type === KeepQueryRedirect) return c
       return c.index ? { index: true, element: <Where /> } : { path: c.path, element: <Where /> }
@@ -153,10 +143,7 @@ describe('old agent addresses', () => {
   }
 
   it('opens on Overview', async () => {
-    const { routeTable } = await import('@/router')
-    const flat = (rs: RouteObject[]): RouteObject[] => rs.flatMap((r) => [r, ...flat(r.children ?? [])])
-    const agentRoute = flat(routeTable).find((r) => r.path === '/w/:workspace/agents/:slug')
-    const index = agentRoute?.children?.find((c) => c.index)
+    const index = agentRouteChildren.find((c) => c.index)
     const el = index?.element as { type?: unknown; props?: { to?: string } } | undefined
     expect(el?.type).toBe(Navigate)
     expect(el?.props?.to).toBe('overview')
