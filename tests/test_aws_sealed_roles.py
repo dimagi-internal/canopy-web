@@ -341,3 +341,42 @@ def test_a_sealed_session_is_asked_for_an_hour_at_most_whatever_the_grant(w):
     sealing = _browser(w.owner).get(f"/api/agents/ace/aws-role-requests/{gid}/sealing").json()
     assert sealing["sts"]["duration_seconds"] == 3600
     assert aws_sealed.sts_request(w.ace, "labs-readwrite", caller="x", seconds=60)["duration_seconds"] == 900
+
+
+# --- registering under an act-as-you permission ---------------------------------------------------
+
+
+def _act_as_token(w, scope):
+    """An act-as-you token for jj, approved with his passkey (`harness.act_as`), in a running turn."""
+    import uuid
+
+    from apps.harness import act_as
+    from apps.harness.models import ActAsGrant, Turn
+
+    turn = Turn.objects.create(agent=w.hal, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="seal the keys",
+                               idempotency_key=uuid.uuid4().hex, initiator_kind="user", initiator_via="chat",
+                               initiator_assurance="session", initiator_user=w.owner, status=Turn.RUNNING)
+    now = timezone.now()
+    grant = ActAsGrant.objects.create(person=w.owner, agent=w.hal, turn=turn, login_token_id=1, reason="seal",
+                                      requested_scope=scope, scope=scope, status=ActAsGrant.APPROVED,
+                                      request_expires_at=now + dt.timedelta(minutes=30), approved_at=now,
+                                      decided_at=now, expires_at=now + dt.timedelta(minutes=30))
+    return act_as.collect_token(grant)
+
+
+def test_a_superuser_registers_a_key_through_their_act_as_write_permission_but_never_read_or_a_pat(w):
+    value = _seal_to_jj(w)
+    for scope in ("read",):
+        token = _act_as_token(w, scope)
+        r = Client().put("/api/aws/sealed-keys/labs-readwrite", json.dumps(
+            {"access_key_id": "AKIAEXAMPLEEXAMPLE12", "value_zk": value, "agent": ""}),
+            content_type=J, HTTP_AUTHORIZATION=f"Bearer {token}")
+        assert r.status_code == 403, r.content
+    assert _register(pat_client(w.owner), "labs-readwrite", value).status_code == 403
+    assert not AwsSealedKey.objects.exists()
+    token = _act_as_token(w, "write")
+    r = Client().put("/api/aws/sealed-keys/labs-readwrite", json.dumps(
+        {"access_key_id": "AKIAEXAMPLEEXAMPLE12", "value_zk": value, "agent": ""}),
+        content_type=J, HTTP_AUTHORIZATION=f"Bearer {token}")
+    assert r.status_code == 200, r.content
+    assert AwsSealedKey.objects.get(role="labs-readwrite", agent=None).value_zk == value

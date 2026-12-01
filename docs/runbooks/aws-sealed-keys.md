@@ -41,6 +41,12 @@ aws iam create-access-key --user-name canopy-sealed-labs-readwrite --profile lab
 
 Do not keep the secret anywhere else: the terminal output is the only other copy. Clear it.
 
+An agent may do this step for you under your act-as-you WRITE permission (`canopy act-as request`,
+one passkey touch): it creates the key with an admin session, seals it on its box to the same
+public keys and registers it as you (`api_aws_sealed.put_aws_sealed_key` accepts that permission in
+place of your browser's step-up). The secret then briefly exists in that box's memory, never
+printed and never sent unsealed.
+
 ## 3. Migrate
 
 - The canopy CLI asks `canopy aws request --delivery auto` by default: sealed when the role has an
