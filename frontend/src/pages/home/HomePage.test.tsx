@@ -48,6 +48,8 @@ vi.mock('@/workspace/WorkspaceProvider', () => ({
     active: 'connect',
     loading: false,
   }),
+  // The "Ask an agent" menu asks it whether to show "Run on" (useOperatorCheck).
+  useWorkspaceList: () => memberships.map((m) => ({ ...m, role: m.role ?? wsRole.current })),
 }))
 vi.mock('@/auth/AuthProvider', () => ({
   useAuth: () => ({ status: 'authenticated', user: { name: 'Jonathan', email: 'jj@dimagi.com' } }),

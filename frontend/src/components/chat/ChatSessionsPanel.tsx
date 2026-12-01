@@ -598,11 +598,14 @@ export function ChatSessionsPanel({
                         <TurnModeBadge mode={s.turn_mode} testId={`session-mode-${s.id}`} />
                         {relativeAge(s.last_activity_at, now, { seconds: false })}
                       </span>
-                      {/* "Runs in" a member's words (Canopy cloud / <owner>'s
-                          computer); the runner's own name is the tooltip. A
-                          session with no bound runner still names the one it
-                          ran on or will start on. */}
-                      {s.runner_name && s.runner_location ? (
+                      {/* "Runs in" (Canopy cloud / <owner>'s computer), for
+                          operators only (docs/ui-vocabulary.md, "Where a session runs"):
+                          shown to every member, "Jonathan Jackson's computer" on
+                          every row read as "Jonathan does the work" or "my data
+                          runs on his laptop". The runner's own name is the
+                          tooltip. A session with no bound runner still names the
+                          one it ran on or will start on. */}
+                      {!operatorIn(s.workspace) ? null : s.runner_name && s.runner_location ? (
                         <span
                           className="text-muted-foreground"
                           data-testid={`session-runs-in-${s.id}`}
@@ -610,7 +613,7 @@ export function ChatSessionsPanel({
                         >
                           {runsInLabel(s.runner_location, s.runner_owner_name)}
                         </span>
-                      ) : display.runner && operatorIn(s.workspace) && (
+                      ) : display.runner && (
                         <span
                           className="text-muted-foreground"
                           title={display.runnerRequested ? `Starts on ${s.requested_runner_name} with its first message` : undefined}

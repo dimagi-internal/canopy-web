@@ -14,6 +14,9 @@ const getAgentRoutePreview = vi.fn(() => Promise.resolve({ summary: 'Goes to clo
 vi.mock('@/api/chat', () => ({ createSession }))
 vi.mock('@/api/agents', () => ({ getAgentPinnableRunners, getAgentRoutePreview }))
 vi.mock('@/api/harness', () => ({ listRunners: vi.fn(() => Promise.resolve([])) }))
+// Which runner an agent runs on is an operator control.
+const operator = { current: true }
+vi.mock('@/workspace/useOperatorCheck', () => ({ useOperatorCheck: () => () => operator.current }))
 
 const { NewChatMenu } = await import('./NewChatMenu')
 
@@ -23,6 +26,25 @@ const hal = { slug: 'hal', name: 'Hal', workspace: 'dimagi' } as AgentOut
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  operator.current = true
+})
+
+describe('NewChatMenu — Run on is for operators', () => {
+  it("does not list runner names to a member asking an agent: Auto, with the Ask button", async () => {
+    operator.current = false
+    createSession.mockResolvedValue({ id: 'new', workspace: 'dimagi' } as ChatSession)
+    render(
+      <MemoryRouter>
+        <NewChatMenu agents={[ace]} runners={[]} target={{ kind: 'agent', agent: ace }} label="" title="New" onError={vi.fn()} onCreated={vi.fn()} />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByTitle('New'))
+    await screen.findByTestId('run-on-picker')
+    expect(screen.queryByTestId('run-on-select')).toBeNull()
+    expect(screen.queryByTestId('run-on-auto')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Ask ACE' }))
+    await waitFor(() => expect(createSession).toHaveBeenCalled())
+  })
 })
 
 describe('NewChatMenu with a target (/ide per-project +)', () => {

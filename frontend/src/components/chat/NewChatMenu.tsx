@@ -17,6 +17,7 @@ import { onlineSessionCapableRunners, repoChoices, runnerOptionLabel, type RepoC
 import { scopedPath } from '../../lib/scopedLinks'
 import { cliLabel } from '../../lib/clis'
 import { CREATE_BUTTON, CreatePlus } from '@/components/CreateButton'
+import { useOperatorCheck } from '@/workspace/useOperatorCheck'
 
 // The "Run on" picker's pending target — set when the user picks an agent or
 // project from the menu, before they've confirmed a runner + Start.
@@ -78,6 +79,12 @@ export function NewChatMenu({
   const [runnersLoading, setRunnersLoading] = useState(false)
   // What "Auto" does for this chat right now, in one line (null until read).
   const [autoSummary, setAutoSummary] = useState<string | null>(null)
+  // Which box an agent runs on is operator machinery (the
+  // "Where a session runs" row of docs/ui-vocabulary.md): a member asking an agent
+  // gets Auto without a list of other people's runner names. A repo chat's
+  // choices are the boxes the viewer administers themselves, so it keeps its picker.
+  const operatorIn = useOperatorCheck()
+  const showRunOn = pending?.kind === 'project' || (pending?.kind === 'agent' && operatorIn(pending.agent.workspace))
   const [selectedRunnerId, setSelectedRunnerId] = useState('')
   // "" = the agent's default CLI; offered only when it is set up for more than one.
   const [selectedCli, setSelectedCli] = useState('')
@@ -259,6 +266,7 @@ export function NewChatMenu({
             <div className="text-sm text-foreground">
               {pending.kind === 'agent' ? pending.agent.name : pending.project.slug}
             </div>
+            {showRunOn && (
             <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
               Run on
               <select
@@ -278,7 +286,8 @@ export function NewChatMenu({
                     ))}
               </select>
             </label>
-            {pending.kind === 'agent' && selectedRunnerId === '' && autoSummary && (
+            )}
+            {showRunOn && pending.kind === 'agent' && selectedRunnerId === '' && autoSummary && (
               <div className="text-[11px] text-muted-foreground" data-testid="run-on-auto">
                 Auto: {autoSummary}
               </div>
