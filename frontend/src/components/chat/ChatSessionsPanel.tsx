@@ -8,7 +8,7 @@ import { rememberListed } from '@/pages/chat/sessionCache'
 import { relativeAge } from '@/lib/relativeAge'
 import { usePolled } from '@/hooks/usePolled'
 import { sessionTargetLabel } from './sessionTargetLabel'
-import { sessionDisplayTitle } from './sessionDisplayTitle'
+import { readableSessionTitle } from './sessionDisplayTitle'
 import { ListTitle, listTitle } from './privateConversation'
 import { projectHeader, sortSessions, type SessionSort } from './sessionSort'
 import { closeFailure, closeIntent, closeResultMessage, settleClosing } from './closeAction'
@@ -538,7 +538,7 @@ export function ChatSessionsPanel({
                         className="truncate text-sm font-medium text-foreground"
                         title={s.sensitive ? undefined : s.title?.trim() || undefined}
                       >
-                        <ListTitle s={s} fallback={sessionDisplayTitle(s.title) || 'Untitled session'} />
+                        <ListTitle s={s} fallback={readableSessionTitle(s.title) || 'Untitled session'} />
                       </div>
                       <div className="flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
                         <WorkspaceBadge workspace={s.workspace} />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sessionDisplayTitle } from './sessionDisplayTitle'
+import { readableSessionTitle, sessionDisplayTitle } from './sessionDisplayTitle'
 
 describe('sessionDisplayTitle', () => {
   it('collapses the doubled resume marker seen in the live list', () => {
@@ -48,5 +48,27 @@ describe('sessionDisplayTitle', () => {
     expect(sessionDisplayTitle('')).toBe('')
     expect(sessionDisplayTitle(null)).toBe('')
     expect(sessionDisplayTitle(undefined)).toBe('')
+  })
+})
+
+describe('readableSessionTitle', () => {
+  it('reads a generated name as words, without the prefix or the disambiguator', () => {
+    expect(readableSessionTitle('c-alarm-labs-jj-canopy-web-target-ade7')).toBe('Alarm labs jj canopy web target')
+    expect(readableSessionTitle('c-workstream-5-retry-one-page-ffed')).toBe('Workstream 5 retry one page')
+  })
+
+  it('collapses a stacked resume first', () => {
+    expect(readableSessionTitle('c-resume-c-resume-spark-ec06')).toBe('Resume spark')
+  })
+
+  it('keeps a last word that is not a disambiguator', () => {
+    expect(readableSessionTitle('c-fix-the-login-page')).toBe('Fix the login page')
+  })
+
+  it('leaves real titles and human-typed names alone', () => {
+    expect(readableSessionTitle('Review the Q3 plan')).toBe('Review the Q3 plan')
+    expect(readableSessionTitle('bednet')).toBe('bednet')
+    expect(readableSessionTitle('')).toBe('')
+    expect(readableSessionTitle(null)).toBe('')
   })
 })

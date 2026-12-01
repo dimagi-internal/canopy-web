@@ -47,3 +47,22 @@ export function sessionDisplayTitle(raw: string | null | undefined): string {
   }
   return prefix + out.join('-')
 }
+
+/** A generated name's trailing disambiguator (`…-ade7`): four lowercase hex characters. */
+const DISC = /^[0-9a-f]{4}$/
+
+/**
+ * What a LIST shows for a session: a generated `c-<subject>-<disc>` name read as
+ * words ("c-alarm-labs-jj-canopy-web-target-ade7" → "Alarm labs jj canopy web
+ * target"), anything else as it is. The raw name is an internal key
+ * (docs/ui-vocabulary.md: internal names go behind Details), so callers keep it in
+ * the row's `title` for whoever needs it.
+ */
+export function readableSessionTitle(raw: string | null | undefined): string {
+  const name = sessionDisplayTitle(raw)
+  if (!name.startsWith('c-')) return name
+  const words = name.slice(2).split('-').filter(Boolean)
+  if (words.length > 1 && DISC.test(words[words.length - 1])) words.pop()
+  const text = words.join(' ')
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : name
+}

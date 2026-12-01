@@ -44,9 +44,9 @@ export function AgentLeftNav({ agent, waiting }: { agent: AgentDetailOut; waitin
     // Inbox, which were the same rows rendered with two different cards.
     { to: 'projects', label: 'Projects' },
     { to: 'tasks', label: 'Tasks', count: waiting },
-    // Turns also carries Status reports (what a "sync" actually is: a
-    // periodic self-review of the work).
-    { to: 'turns', label: 'Turns' },
+    // Its runs (docs/ui-vocabulary.md: a list of runs is Activity); it also
+    // carries Status reports (what a "sync" actually is: a periodic self-review).
+    { to: 'turns', label: 'Activity' },
     { to: 'triggers', label: 'Triggers', setup: true },
     // The huddles it led or joined — the tasks they produced are on Tasks.
     { to: 'huddles', label: 'Huddles' },
