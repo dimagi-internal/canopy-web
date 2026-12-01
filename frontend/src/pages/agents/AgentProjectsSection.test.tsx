@@ -1,27 +1,35 @@
 // @vitest-environment jsdom
 //
 // An agent's Projects tab is the workspace's Projects table narrowed to the
-// projects it leads or works on; "Add project" still creates through the agent.
+// projects it leads or works on; "New project" is the Projects page's dialog
+// with the agent as its lead.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
-const { agentProjects, workProjects, createProject, ctx } = vi.hoisted(() => ({
+const { agentProjects, workProjects, createWorkspaceProject, ctx } = vi.hoisted(() => ({
   agentProjects: vi.fn(async () => [] as unknown[]),
   workProjects: vi.fn(async () => [] as unknown[]),
-  createProject: vi.fn(async () => ({})),
+  createWorkspaceProject: vi.fn(async () => ({ url: '/w/connect/projects/launch' })),
   ctx: { canEdit: true, waiting: 0, refreshWaiting: () => {} },
 }))
 
 vi.mock('@/api/agents', async (orig) => ({
   ...(await orig<typeof import('@/api/agents')>()),
   listProjects: agentProjects,
-  createProject,
 }))
-vi.mock('@/api/work', async (orig) => ({ ...(await orig<typeof import('@/api/work')>()), listProjects: workProjects }))
+vi.mock('@/api/work', async (orig) => ({
+  ...(await orig<typeof import('@/api/work')>()),
+  listProjects: workProjects,
+  createWorkspaceProject,
+}))
+vi.mock('@/components/work/useDirectory', () => ({
+  useDirectory: () => ({ people: [], agents: [{ slug: 'eva', name: 'Eva' }], labels: [], projects: [] }),
+  invalidateDirectory: () => {},
+}))
 vi.mock('react-router-dom', async (orig) => ({
   ...(await orig<typeof import('react-router-dom')>()),
-  useOutletContext: () => ({ agent: { slug: 'eva', name: 'Eva' }, ...ctx }),
+  useOutletContext: () => ({ agent: { slug: 'eva', name: 'Eva', workspace: 'connect' }, ...ctx }),
 }))
 
 const { AgentProjectsSection } = await import('./AgentProjectsSection')
@@ -80,12 +88,25 @@ describe('AgentProjectsSection', () => {
     expect(await screen.findByText(/Eva has no projects yet/)).toBeTruthy()
   })
 
-  it('adds a project through the agent, so it carries its P-number', async () => {
+  it('makes a project with New project, the agent as its lead', async () => {
     show()
     await screen.findByText(/Eva has no projects yet/)
-    fireEvent.change(screen.getByLabelText('New project name'), { target: { value: 'Launch' } })
-    fireEvent.change(screen.getByLabelText('New project outcome'), { target: { value: 'It is live' } })
-    fireEvent.submit(screen.getByLabelText('New project name').closest('form')!)
-    await waitFor(() => expect(createProject).toHaveBeenCalledWith('eva', { name: 'Launch', outcome: 'It is live' }))
+    // One in the header, one in the empty state: the same button.
+    fireEvent.click(screen.getAllByRole('button', { name: 'New project' })[0])
+    const dialog = await screen.findByTestId('new-project-dialog')
+    expect((within(dialog).getByLabelText('Lead agent') as HTMLSelectElement).value).toBe('eva')
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Launch' } })
+    fireEvent.change(within(dialog).getByLabelText('Outcome'), { target: { value: 'It is live' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create project' }))
+    await waitFor(() => expect(createWorkspaceProject).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Launch', outcome: 'It is live', workspace: 'connect', steward: 'eva' }),
+    ))
+  })
+
+  it('offers no New project to someone who cannot edit the agent', async () => {
+    ctx.canEdit = false
+    show()
+    await screen.findByText(/Eva has no projects yet/)
+    expect(screen.queryByRole('button', { name: 'New project' })).toBeNull()
   })
 })

@@ -27,7 +27,7 @@ import {
   statusName,
 } from './meta'
 import type { Directory } from './useDirectory'
-import { Td, Th, Tr } from '@/components/DataTable'
+import { PhoneLine as PhoneRow, Td, Th, Tr } from '@/components/DataTable'
 import { dueLabel, isOverdue, rhythmLabel } from './recurring'
 
 export type GroupBy = '' | 'status' | 'project' | 'assignee' | 'priority'
@@ -400,7 +400,7 @@ function PhoneLine({ task, done }: { task: Task; done: boolean }): JSX.Element {
   const late = !done && task.due && isOverdue(task.due)
   const who = task.agent_slug ? displayAgent(task.agent_slug) : task.assignee_email ? displayPerson(task.assignee_email) : ''
   return (
-    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-muted-foreground sm:hidden" data-testid={`phone-line-${task.key}`}>
+    <PhoneRow data-testid={`phone-line-${task.key}`}>
       {task.due && <span className={late ? 'text-destructive' : undefined}>{dueLabel(task.due)}</span>}
       <RecurringChips task={task} className="inline-flex" />
       {task.recurrence && task.last_done && (
@@ -408,7 +408,7 @@ function PhoneLine({ task, done }: { task: Task; done: boolean }): JSX.Element {
       )}
       {who && <span>{who}</span>}
       <span className="font-mono text-[10.5px] text-foreground-subtle">{task.key}</span>
-    </div>
+    </PhoneRow>
   )
 }
 

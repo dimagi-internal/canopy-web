@@ -16,6 +16,7 @@ import { listRunners, type RunnerOut } from '@/api/harness'
 import { onlineSessionCapableRunners, repoChoices, runnerOptionLabel, type RepoChoice } from './runnerEligibility'
 import { scopedPath } from '../../lib/scopedLinks'
 import { cliLabel } from '../../lib/clis'
+import { CREATE_BUTTON, CreatePlus } from '@/components/CreateButton'
 
 // The "Run on" picker's pending target — set when the user picks an agent or
 // project from the menu, before they've confirmed a runner + Start.
@@ -208,8 +209,8 @@ export function NewChatMenu({
       <DropdownMenuTrigger
         render={
           <Button
-            size="sm"
-            variant={label ? 'default' : 'ghost'}
+            size={CREATE_BUTTON.size}
+            variant={label ? CREATE_BUTTON.variant : 'ghost'}
             disabled={creating || (!target && agents.length === 0 && projects.length === 0)}
             data-testid="new-chat"
             title={title}
@@ -218,7 +219,7 @@ export function NewChatMenu({
           />
         }
       >
-        <Plus className={label ? 'mr-1 h-4 w-4' : 'h-3.5 w-3.5'} />
+        {label ? <CreatePlus /> : <Plus className="h-3.5 w-3.5" />}
         {label}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">

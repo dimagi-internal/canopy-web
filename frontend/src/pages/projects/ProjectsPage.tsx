@@ -20,6 +20,7 @@ import {
 import { displayAgent } from '@/components/work/meta'
 import { UpdatesDueChip } from '@/components/work/projectBits'
 import { PageHeader } from '@/components/PageHeader'
+import { CreateButton } from '@/components/CreateButton'
 import { roleAllows } from '@/lib/workspaceRoles'
 import { scopedPath } from '@/lib/scopedLinks'
 import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
@@ -64,9 +65,7 @@ export function ProjectsPage(): JSX.Element {
           <Link className="underline hover:text-foreground" to={scopedPath(workspace, '/mcp')}>MCP servers</Link>.
         </>}
         actions={roleAllows(role, 'agent.work') && (
-          <Button size="sm" onClick={() => setCreating(true)}>
-            New project
-          </Button>
+          <CreateButton onClick={() => setCreating(true)}>New project</CreateButton>
         )}
       />
       <ProjectFilters status={status} onStatus={setStatus} q={q} onQ={setQ} sort={sort} onSort={setSort} />
@@ -83,9 +82,7 @@ export function ProjectsPage(): JSX.Element {
               : 'No project matches.'
           }
           emptyAction={fresh.rows.length === 0 && roleAllows(role, 'agent.work') && (
-            <Button size="sm" onClick={() => setCreating(true)}>
-              New project
-            </Button>
+            <CreateButton onClick={() => setCreating(true)}>New project</CreateButton>
           )}
         />
       )}
@@ -99,16 +96,19 @@ export function NewProjectDialog({
   workspace,
   open,
   onClose,
+  leadAgent = '',
 }: {
   workspace: string
   open: boolean
   onClose: () => void
+  /** The lead agent it starts with: an agent's Projects tab makes the agent's own projects. */
+  leadAgent?: string
 }): JSX.Element {
   const navigate = useNavigate()
   const directory = useDirectory(workspace)
   const [name, setName] = useState('')
   const [outcome, setOutcome] = useState('')
-  const [steward, setSteward] = useState('')
+  const [steward, setSteward] = useState(leadAgent)
   const [owner, setOwner] = useState('')
   const [target, setTarget] = useState('')
   const [visibility, setVisibility] = useState<'workspace' | 'personal'>('workspace')

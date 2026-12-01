@@ -7,10 +7,11 @@ import { approvalModeHelp, approvalModeLabel } from '@/lib/vocabulary'
 import { operates, roleAllows } from '@/lib/workspaceRoles'
 import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { scopedPath } from '../lib/scopedLinks'
-import { Td, Th, Tr } from '@/components/DataTable'
+import { PhoneLine, Td, Th, Tr } from '@/components/DataTable'
 import { ActorChip } from '@/components/people/ActorChip'
 import { WorkspaceBadge } from '@/components/WorkspaceBadge'
 import { PageHeader } from '@/components/PageHeader'
+import { CreateButton } from '@/components/CreateButton'
 import { EmptyState, EmptyValue } from '@/components/EmptyState'
 
 // The workspace's agents, one row each: who it is, what it is for (About: its
@@ -85,12 +86,7 @@ export function AgentsPage() {
           <Link to="/get-started" className="text-primary hover:underline">Get started</Link>.
         </>}
         actions={canCreate && (
-          <Link
-            to={scopedPath(workspace, '/agents/new')}
-            className="shrink-0 rounded-md bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
-          >
-            New agent
-          </Link>
+          <CreateButton to={scopedPath(workspace, '/agents/new')}>New agent</CreateButton>
         )}
       />
 
@@ -99,19 +95,21 @@ export function AgentsPage() {
 
       {agents && agents.length > 0 && (
         <div className="overflow-x-auto rounded border border-border">
-          <table className="w-full text-[13px]">
+          {/* Fixed on a phone, so the one visible column (the agent and its phone line)
+              is the table's width instead of widening it. */}
+          <table className="w-full table-fixed text-[13px] sm:table-auto">
             <thead className="bg-card text-left text-[11px] uppercase tracking-wide text-muted-foreground">
               <tr>
                 <Th density="roomy">Agent</Th>
-                <Th density="roomy" title="What the agent is for (hover for its full description)">About</Th>
-                <Th density="roomy">Last run</Th>
-                {ops && <Th density="roomy" className="text-right" title="Runs in the last 7 days">Runs (7 days)</Th>}
-                {ops && <Th density="roomy" className="text-right" title="Failed or lost in the last 7 days">Failed</Th>}
-                <Th density="roomy" className="text-right" title="Open tasks on its board: its Tasks tab">Open</Th>
-                <Th density="roomy" className="text-right" title="Its open tasks waiting on you: its Tasks tab, Waiting on you">Waiting on you</Th>
-                <Th density="roomy" className="text-right" title="Open projects it leads or works on: its Projects tab">Projects</Th>
-                {ops && <Th density="roomy" title="Approval mode: whether the agent asks a person before outbound actions">Approval mode</Th>}
-                <Th density="roomy">Owner</Th>
+                <Th density="roomy" hideBelow="sm" title="What the agent is for (hover for its full description)">About</Th>
+                <Th density="roomy" hideBelow="sm">Last run</Th>
+                {ops && <Th density="roomy" hideBelow="sm" className="text-right" title="Runs in the last 7 days">Runs (7 days)</Th>}
+                {ops && <Th density="roomy" hideBelow="sm" className="text-right" title="Failed or lost in the last 7 days">Failed</Th>}
+                <Th density="roomy" hideBelow="sm" className="text-right" title="Open tasks on its board: its Tasks tab">Open</Th>
+                <Th density="roomy" hideBelow="sm" className="text-right" title="Its open tasks waiting on you: its Tasks tab, Waiting on you">Waiting on you</Th>
+                <Th density="roomy" hideBelow="sm" className="text-right" title="Open projects it leads or works on: its Projects tab">Projects</Th>
+                {ops && <Th density="roomy" hideBelow="sm" title="Approval mode: whether the agent asks a person before outbound actions">Approval mode</Th>}
+                <Th density="roomy" hideBelow="sm">Owner</Th>
               </tr>
             </thead>
             <tbody>
@@ -138,18 +136,38 @@ export function AgentsPage() {
                       </Link>
                     </div>
                     <WorkspaceBadge workspace={a.workspace} className="ml-9 mt-0.5" />
+                    {/* A phone's card: what it is for, then when it last ran and what
+                        is open and waiting on you — the columns hidden below sm. */}
+                    <PhoneLine className="ml-9" data-testid={`phone-line-${a.slug}`}>
+                      {about && <span className="basis-full text-foreground-secondary">{about}</span>}
+                      <span>
+                        Last run{' '}
+                        {a.last_turn_at ? (
+                          <span className={FAILED.has(a.last_turn_status) ? 'text-destructive' : undefined}>
+                            {relativeAge(a.last_turn_at, now, { seconds: false })}
+                            {FAILED.has(a.last_turn_status) && ' · failed'}
+                          </span>
+                        ) : <EmptyValue />}
+                      </span>
+                      <Link to={`${a.url}/tasks?tab=all`} className="hover:underline">{a.open_tasks} open</Link>
+                      {a.waiting_on_you > 0 && (
+                        <Link to={`${a.url}/tasks?tab=waiting`} className="font-medium text-warning hover:underline">
+                          {a.waiting_on_you} waiting on you
+                        </Link>
+                      )}
+                    </PhoneLine>
                   </Td>
-                  <Td density="roomy">
+                  <Td density="roomy" hideBelow="sm">
                     {about ? (
                       <span className="block max-w-md whitespace-normal text-[12px] leading-snug text-foreground-secondary md:min-w-[16rem]"
                         title={a.description}>
                         {about}
                       </span>
                     ) : (
-                      <span className="text-muted-foreground" title={a.description || undefined}>—</span>
+                      <EmptyValue title={a.description || undefined} />
                     )}
                   </Td>
-                  <Td density="roomy" nowrap>
+                  <Td density="roomy" nowrap hideBelow="sm">
                     {a.last_turn_at ? (
                       <span className={FAILED.has(a.last_turn_status) ? 'text-destructive' : 'text-foreground-secondary'}
                         title={`${a.last_turn_status} · ${new Date(a.last_turn_at).toLocaleString()}`}>
@@ -160,28 +178,28 @@ export function AgentsPage() {
                       <EmptyValue title="No runs yet" />
                     )}
                   </Td>
-                  {ops && <Td density="roomy" align="right"><Num n={a.turns_7d} /></Td>}
+                  {ops && <Td density="roomy" align="right" hideBelow="sm"><Num n={a.turns_7d} /></Td>}
                   {ops && (
-                    <Td density="roomy" align="right">
+                    <Td density="roomy" align="right" hideBelow="sm">
                       {a.failed_7d ? <span className="tabular-nums font-medium text-destructive">{a.failed_7d}</span> : <Num n={0} />}
                     </Td>
                   )}
-                  <Td density="roomy" align="right">
+                  <Td density="roomy" align="right" hideBelow="sm">
                     <CountLink n={a.open_tasks} to={`${a.url}/tasks?tab=all`} label="open tasks" />
                   </Td>
-                  <Td density="roomy" align="right">
+                  <Td density="roomy" align="right" hideBelow="sm">
                     <CountLink n={a.waiting_on_you} to={`${a.url}/tasks?tab=waiting`} label="tasks waiting on you" warn />
                   </Td>
-                  <Td density="roomy" align="right">
+                  <Td density="roomy" align="right" hideBelow="sm">
                     <CountLink n={a.active_projects} to={`${a.url}/projects`} label="open projects" />
                   </Td>
                   {ops && (
-                    <Td density="roomy" tone="secondary" nowrap title={approvalModeHelp(a.turn_mode) || undefined}>
-                      {approvalModeLabel(a.turn_mode) || '—'}
+                    <Td density="roomy" tone="secondary" nowrap hideBelow="sm" title={approvalModeHelp(a.turn_mode) || undefined}>
+                      {approvalModeLabel(a.turn_mode) || <EmptyValue />}
                     </Td>
                   )}
-                  <Td density="roomy" tone="secondary">
-                    {a.owner_email ? <ActorChip actor={{ kind: 'person', email: a.owner_email }} /> : '—'}
+                  <Td density="roomy" tone="secondary" hideBelow="sm">
+                    {a.owner_email ? <ActorChip actor={{ kind: 'person', email: a.owner_email }} /> : <EmptyValue />}
                   </Td>
                 </Tr>
                 )
@@ -195,12 +213,7 @@ export function AgentsPage() {
         <EmptyState
           title="No agents in this workspace"
           action={canCreate && (
-            <Link
-              to={scopedPath(workspace, '/agents/new')}
-              className="shrink-0 rounded-md bg-primary px-3 py-1.5 text-[13px] font-medium text-primary-foreground hover:bg-primary/90"
-            >
-              New agent
-            </Link>
+            <CreateButton to={scopedPath(workspace, '/agents/new')}>New agent</CreateButton>
           )}
         >
           An agent is a persona with its own git repo, and it needs a runner online to do its runs.{' '}

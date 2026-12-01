@@ -1,8 +1,9 @@
 // THE AGENT'S PROJECTS — its landing tab: the workspace's Projects table,
 // narrowed to the projects this agent leads or works on. Two reads joined by
 // id: the agent's own list (every project it leads, wherever it lives) and the
-// workspace's list (the projects it is a member agent of). "Add project"
-// creates through the agent, so the project carries its `P<n>` alias.
+// workspace's list (the projects it is a member agent of). "New project" is
+// the Projects page's dialog with this agent as its lead, so the project
+// carries the agent's `P<n>` alias.
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { useOutletContext, useParams } from 'react-router-dom'
 import { WorkbenchSkeleton } from 'canopy-ui'
@@ -17,7 +18,8 @@ import {
   type ProjectStatusFilter,
 } from '@/components/work/ProjectTable'
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
-import { NewProject } from '@/pages/agents/projectParts'
+import { NewProjectDialog } from '@/pages/projects/ProjectsPage'
+import { CreateButton } from '@/components/CreateButton'
 import { PageHeader } from '@/components/PageHeader'
 import { UpdatesDueChip } from '@/components/work/projectBits'
 
@@ -27,6 +29,8 @@ export function AgentProjectsSection(): JSX.Element {
   const [status, setStatus] = useState<ProjectStatusFilter>('open')
   const [q, setQ] = useState('')
   const [sort, setSort] = useState<ProjectSort>('updated')
+  const [creating, setCreating] = useState(false)
+  const newProject = <CreateButton onClick={() => setCreating(true)}>New project</CreateButton>
   // Stamped with the slug it belongs to, so switching agents never shows the
   // previous agent's rows while the next list loads.
   const [data, setData] = useState<{ slug: string; projects: Project[]; error: string | null } | null>(null)
@@ -61,10 +65,12 @@ export function AgentProjectsSection(): JSX.Element {
 
   return (
     <div className="px-6 py-8">
-      <PageHeader title="Projects" count={fresh ? rows.length : undefined} status={<UpdatesDueChip projects={rows} />} />
-      <div className="mb-4">
-        <NewProject slug={agent.slug} canEdit={canEdit} onCreated={() => void reload()} />
-      </div>
+      <PageHeader
+        title="Projects"
+        count={fresh ? rows.length : undefined}
+        status={<UpdatesDueChip projects={rows} />}
+        actions={canEdit && newProject}
+      />
       <ProjectFilters status={status} onStatus={setStatus} q={q} onQ={setQ} sort={sort} onSort={setSort} />
       {!fresh ? (
         <WorkbenchSkeleton />
@@ -75,11 +81,18 @@ export function AgentProjectsSection(): JSX.Element {
           projects={rows}
           empty={
             fresh.projects.length === 0
-              ? `${agent.name || agent.slug} has no projects yet. A project is a piece of work with an end — add one above.`
+              ? `${agent.name || agent.slug} has no projects yet.`
               : 'No project matches.'
           }
+          emptyAction={fresh.projects.length === 0 && canEdit && newProject}
         />
       )}
+      <NewProjectDialog
+        workspace={agent.workspace || workspace}
+        leadAgent={agent.slug}
+        open={creating}
+        onClose={() => setCreating(false)}
+      />
     </div>
   )
 }

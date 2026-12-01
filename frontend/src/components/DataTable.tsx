@@ -166,3 +166,19 @@ export function Tr({ rule, head, top, className, ...props }: TrProps) {
   const cls = join(rule && RULE_CLASS[rule], head && HEAD_CLASS[head], top && 'align-top', className)
   return <tr className={cls || undefined} {...props} />
 }
+
+/**
+ * A row's phone line: on a phone a list row is a card, its first cell and this line under it
+ * saying what the columns hidden below `sm` (`hideBelow="sm"`) say from `sm` up. Tasks set the
+ * pattern; Agents, Projects and Activity's runs use it too, so on a phone no list is a table cut
+ * down to its first column, and none scrolls sideways. Hidden from `sm` up, where the columns
+ * say it.
+ */
+export function PhoneLine({ className, ...props }: ComponentProps<'div'>) {
+  return (
+    <div
+      className={join('mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-muted-foreground sm:hidden', className)}
+      {...props}
+    />
+  )
+}

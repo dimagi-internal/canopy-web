@@ -43,7 +43,12 @@ describe('ActivityPage logs', () => {
   it('shows the turn log by default', async () => {
     at('/w/connect/activity')
     // A member reads where it ran; the runner's name is the cell's tooltip.
-    const cell = await screen.findByText('Canopy cloud')
+    // It says so twice: the Runs in column, and a phone's line under the agent.
+    const both = await screen.findAllByText('Canopy cloud')
+    expect(both).toHaveLength(2)
+    const phone = both.find((el) => el.closest('[data-testid^="phone-line-"]'))
+    const cell = both.find((el) => el !== phone)!
+    expect(phone).toBeTruthy()
     expect(cell.getAttribute('title')).toBe('Runner: cloud')
   })
 })
