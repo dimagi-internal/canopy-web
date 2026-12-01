@@ -29,7 +29,7 @@ from . import published_profiles as profiles_mod
 from .credentials.vault_health import vault_health
 from . import grants as grants_mod
 from .models import Agent, AgentProject, AgentTask
-from .services import project_read_q, task_read_q, waiting_q
+from .services import board_counts, filter_tasks, home_scopes, project_read_q, task_read_q, waiting_q
 from .setup import DONE, OPTIONAL, setup_steps
 from .tree import agents_in_tree
 
@@ -98,7 +98,7 @@ def agent_row(agent: Agent, viewer, last_turns: dict, counts: dict, sessions: di
     }
 
 
-def _counts(agents: list[Agent], viewer) -> dict[int, dict]:
+def _counts(agents: list[Agent], viewer, within: set[str]) -> dict[int, dict]:
     """Per agent: skills, schedules, open projects, open tasks
     (`AgentTask.LIVE_STATUSES`) and open tasks waiting on a person
     (`services.waiting_q`), over what `viewer` may read. Each is the set the
@@ -106,8 +106,9 @@ def _counts(agents: list[Agent], viewer) -> dict[int, dict]:
 
     - projects: the open ones (`AgentProject.OPEN_STATUSES`) it leads or works
       on (`services.agent_projects_q`), its Projects tab at its default filter;
-    - tasks: its board (`services.agent_tasks_q`), the ones it is assigned and
-      the ones it filed that no agent is assigned, its Tasks tab.
+    - tasks: its board (`services.board_counts`), in its home workspace and the
+      ones of `within` below it (`services.home_scopes`) — its Tasks tab, at
+      the agent's one address.
 
     One grouped count per kind: counting them all in one query joins every
     agent's skills × schedules × projects × tasks before counting, which took a
@@ -123,13 +124,15 @@ def _counts(agents: list[Agent], viewer) -> dict[int, dict]:
     tally("skills", Agent.skills.rel.related_model.objects.all())
     # Cron triggers only: the column says "schedules" (an inbound-mail trigger is not one).
     tally("schedules", Agent.schedules.rel.related_model.objects.filter(kind="cron"))
+    scopes = home_scopes(agents, within)
+    readable = AgentTask.objects.filter(task_read_q(viewer))
     for kind, rows in {
-        "open_tasks": AgentTask.objects.filter(task_read_q(viewer), status__in=AgentTask.LIVE_STATUSES),
-        "waiting_tasks": AgentTask.objects.filter(task_read_q(viewer), waiting_q()),
+        "open_tasks": readable.filter(status__in=AgentTask.LIVE_STATUSES),
+        "waiting_tasks": readable.filter(waiting_q()),
+        "waiting_on_you": filter_tasks(readable, user=viewer, waiting="me"),
     }.items():
-        # Its board, in two disjoint halves: assigned to it, or filed by it and assigned to no agent.
-        tally(kind, rows)
-        tally(kind, rows.filter(agent__isnull=True), by="created_by_agent_id")
+        for agent_id, n in board_counts(rows, agents, scopes=scopes).items():
+            out[agent_id][kind] = n
 
     # Leads or works on, each project once: a lead is usually also a member.
     readable = AgentProject.objects.filter(project_read_q(viewer), status__in=AgentProject.OPEN_STATUSES)
@@ -187,7 +190,8 @@ def build(root: Workspace, viewer, visible: Callable[[str], bool] = lambda _s: T
     tree = wsvc.subtree(root, visible)
     agents = agents_in_tree(tree, "owner", "workspace")
 
-    last_turns, counts = analytics.agent_turns([a.slug for a in agents], days=30), _counts(agents, viewer)
+    last_turns, counts = analytics.agent_turns([a.slug for a in agents], days=30), _counts(
+        agents, viewer, {ws.slug for ws, _ in tree})
     sessions = _sessions(agents, viewer)
     standings = access_rule.Standings([viewer], agents)
     setups = {r["slug"]: r for r in setup_rows(agents, viewer, standings)} if setup else {}
