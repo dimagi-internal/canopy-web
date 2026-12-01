@@ -1,11 +1,12 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { AlertTriangle, BookOpen, ChevronDown, Download, Eye, X } from 'lucide-react'
+import { AlertTriangle, ChevronDown, Download, Eye, X } from 'lucide-react'
 
 import { useParams } from 'react-router-dom'
 import { IconButton, Segmented } from 'canopy-ui/ui'
 
 import { MY_CATEGORIES, exportMine, listPersonPageSearches } from '../api/people'
 import type { MemoryViewers, PersonFactDetail } from '../api/people'
+import { ActorAvatar } from '@/components/people/ActorChip'
 import type { WorkspaceOut } from '../api/workspaces'
 import { AgentReadsPicker, CollectionsPanel } from './memory/Collections'
 import { FactRow, sourceOf, type FactEdit } from './memory/FactRow'
@@ -320,7 +321,7 @@ export function PeopleMePage({ viewing }: { viewing?: number } = {}) {
                   className={`flex flex-col gap-3 rounded-xl border bg-card p-4 transition-colors ${lens?.key === a.key ? 'border-primary/50' : 'border-border'}`}
                 >
                   <div className="flex items-start gap-3">
-                    <Avatar name={a.name} />
+                    <ActorAvatar actor={{ kind: 'agent', slug: a.key, name: a.name }} size="lg" />
                     <div className="min-w-0 flex-1">
                       <div className="font-medium text-foreground">{a.name}</div>
                       <div className="text-xs text-muted-foreground">
@@ -529,14 +530,6 @@ function Switch({ on, label, busy, disabled, onClick }: { on: boolean; label: st
         className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-background shadow transition-transform ${on ? 'translate-x-5' : ''}`}
       />
     </button>
-  )
-}
-
-function Avatar({ name }: { name: string }) {
-  return (
-    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-semibold text-primary">
-      {name.charAt(0).toUpperCase() || <BookOpen className="h-4 w-4" />}
-    </span>
   )
 }
 

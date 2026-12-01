@@ -1,37 +1,19 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button } from 'canopy-ui/ui'
-import { createSession, sendMessage } from '@/api/chat'
 import { scopedPath } from '@/lib/scopedLinks'
+import { SentButUndelivered, startSessionWith } from '@/lib/startSession'
+
+export { SentButUndelivered }
 
 /** What starting a session from the box does — injectable for tests. */
 export interface AskStarter {
   start(agent: { slug: string; workspace?: string | null }, text: string): Promise<{ id: string; workspace: string }>
 }
 
-/** A new session with the agent, the words its first message — the same two calls
- *  a voice note makes (VoiceNotePage's `browserSender`). Where it runs is the
- *  agent's own runner order ("Auto"), as NewChatMenu starts it by default. */
+/** A new session with the agent, the words its first message (`startSessionWith`). */
 export const browserStarter: AskStarter = {
-  async start(agent, text) {
-    const title = text.split(/\s+/).slice(0, 10).join(' ').slice(0, 80)
-    const session = await createSession({ agentSlug: agent.slug, workspace: agent.workspace ?? undefined, title })
-    try {
-      await sendMessage(session.id, text)
-    } catch (err) {
-      throw new SentButUndelivered(session, err)
-    }
-    return { id: session.id, workspace: session.workspace }
-  },
-}
-
-/** The session was made but the first message did not go; the person can open it and resend. */
-export class SentButUndelivered extends Error {
-  readonly session: { id: string; workspace: string }
-  constructor(session: { id: string; workspace: string }, cause: unknown) {
-    super(cause instanceof Error ? cause.message : 'could not send')
-    this.session = session
-  }
+  start: (agent, text) => startSessionWith({ agent, text }),
 }
 
 /**

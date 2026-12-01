@@ -13,7 +13,7 @@ import {
   type ProposedProjectOut,
   type ProposedTaskOut,
 } from '@/api/agents'
-import { StatusChip } from '@/pages/agents/projectParts'
+import { ProjectStatusBadge } from '@/components/work/projectBits'
 
 import { BackingControl } from './BackingControl'
 import { BackingList } from './BackingList'
@@ -288,7 +288,7 @@ export function ProposalCard({
               v.name
             )}
           </h3>
-          <StatusChip status={v.status} />
+          <ProjectStatusBadge status={v.status} />
           <span className="text-[11px] text-muted-foreground">
             {v.agent} · {v.ref}
             {task?.project_name ? ` · in ${task.project_name}` : ''}

@@ -8,6 +8,7 @@ import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { scopedPath } from '@/lib/scopedLinks'
 import { SETTINGS_SECTIONS } from '@/pages/settingsSections'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { ActorAvatar } from '@/components/people/ActorChip'
 
 /**
  * Settings: one frame over everything about YOU, the same in every workspace —
@@ -79,15 +80,6 @@ function SettingsLeftNav(): JSX.Element {
   )
 }
 
-function Avatar({ me, size }: { me: { name: string; email: string; avatar_url?: string | null } | null; size: string }) {
-  if (me?.avatar_url) return <img src={me.avatar_url} alt="" className={`${size} shrink-0 rounded-full`} />
-  return (
-    <span className={`flex ${size} shrink-0 items-center justify-center rounded-full bg-primary/10 font-semibold text-primary`}>
-      {(me?.name || me?.email || '?').charAt(0).toUpperCase()}
-    </span>
-  )
-}
-
 /** Profile: who you are (your name, picture and address, as your Google
  *  sign-in gives them; canopy has no way to change them, so they are not
  *  inputs), then each workspace you are in, your role there, and the page other
@@ -101,7 +93,7 @@ export function ProfileSection(): JSX.Element | null {
   return (
     <section>
         <div className="mb-6 flex items-center gap-4" data-testid="profile-identity">
-          <Avatar me={me} size="h-14 w-14 text-lg" />
+          <ActorAvatar actor={{ kind: 'person', email: me.email, name: me.name, avatarUrl: me.avatar_url }} size="xl" />
           <div className="min-w-0">
             <div className="truncate text-base font-semibold text-foreground">{me.name || me.email}</div>
             {me.name && <div className="truncate text-[13px] text-muted-foreground">{me.email}</div>}

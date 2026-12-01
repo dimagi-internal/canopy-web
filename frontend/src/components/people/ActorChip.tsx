@@ -3,7 +3,7 @@
 // "Agent" tag for an agent. Hover shows the email (a person) or the handle (an
 // agent). Emails stay as text only where an address is the point — members and
 // invites — never in an owner, lead, assignee or trigger column.
-import type { JSX } from 'react'
+import type { CSSProperties, JSX } from 'react'
 import { useParams } from 'react-router-dom'
 import { cn } from 'canopy-ui/lib'
 
@@ -58,6 +58,51 @@ export function actorOf(ref: { agent?: string | null; email?: string | null }, n
   return null
 }
 
+const AVATAR_SIZE = {
+  xs: 'size-4 text-[9px]',
+  sm: 'size-6 text-[11px]',
+  md: 'size-7 text-[12px]',
+  lg: 'size-9 text-sm',
+  xl: 'size-14 text-lg',
+} as const
+
+/** THE avatar of a person or an agent: their picture, else their initial on the
+ *  agent or person colour. The chip uses it at `xs`; a roster, a profile or a
+ *  conversation at a larger size. `hue` colours it per participant (a huddle). */
+export function ActorAvatar({ actor, size = 'xs', hue, className }: {
+  actor: Actor
+  size?: keyof typeof AVATAR_SIZE
+  hue?: string
+  className?: string
+}): JSX.Element {
+  const v = actorView(actor)
+  if (v.avatarUrl) {
+    return <img src={v.avatarUrl} alt="" className={cn(AVATAR_SIZE[size], 'shrink-0 rounded-full border border-border object-cover', className)} />
+  }
+  const tinted: CSSProperties | undefined = hue
+    ? {
+        color: hue,
+        background: `color-mix(in oklch, ${hue} 16%, transparent)`,
+        // The ring's colour, through the CSS variable Tailwind's ring utility reads.
+        ['--tw-ring-color' as string]: `color-mix(in oklch, ${hue} 45%, transparent)`,
+      }
+    : undefined
+  return (
+    <span
+      aria-hidden="true"
+      style={tinted}
+      className={cn(
+        AVATAR_SIZE[size],
+        'flex shrink-0 items-center justify-center rounded-full font-semibold',
+        hue ? 'ring-1 ring-inset' : v.isAgent ? 'bg-primary/90 text-primary-foreground' : 'bg-info/15 text-info',
+        className,
+      )}
+    >
+      {v.initial}
+    </span>
+  )
+}
+
 export function ActorChip({
   actor,
   compact = false,
@@ -70,7 +115,8 @@ export function ActorChip({
   className?: string
   testId?: string
 }): JSX.Element {
-  const v = actorView(useNamed(actor))
+  const named = useNamed(actor)
+  const v = actorView(named)
   return (
     <span
       data-testid={testId}
@@ -78,19 +124,7 @@ export function ActorChip({
       title={compact ? `${v.name} · ${v.hover}` : v.hover}
       className={cn('inline-flex min-w-0 max-w-full items-center gap-1.5 text-foreground-secondary', className)}
     >
-      {v.avatarUrl ? (
-        <img src={v.avatarUrl} alt="" className="size-4 shrink-0 rounded-full border border-border object-cover" />
-      ) : (
-        <span
-          aria-hidden="true"
-          className={cn(
-            'flex size-4 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold',
-            v.isAgent ? 'bg-primary/90 text-primary-foreground' : 'bg-info/15 text-info',
-          )}
-        >
-          {v.initial}
-        </span>
-      )}
+      <ActorAvatar actor={named} />
       {!compact && <span className="truncate">{v.name}</span>}
       {!compact && v.isAgent && (
         <span className="shrink-0 rounded border border-border px-1 text-[10px] leading-4 text-muted-foreground">Agent</span>
