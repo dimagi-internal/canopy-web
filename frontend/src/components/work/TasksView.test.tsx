@@ -70,6 +70,7 @@ afterEach(() => {
   cleanup()
   vi.clearAllMocks()
   api.listTasks.mockImplementation(async () => [])
+  api.countTasks.mockImplementation(async () => 0)
 })
 
 describe('TasksView tabs', () => {
@@ -86,10 +87,26 @@ describe('TasksView tabs', () => {
     expect(where().get('tab')).toBe('all')
   })
 
-  it('an empty My tasks on a first visit falls back to All, once', async () => {
+  it('opens on Waiting on you when something is waiting on you', async () => {
+    api.countTasks.mockImplementation(async (q?: Record<string, string>) => (q?.waiting === 'me' ? 2 : 0))
     show()
-    await waitFor(() => expect(where().get('tab')).toBe('all'))
-    expect(screen.getByTestId('tab-all').getAttribute('aria-selected')).toBe('true')
+    await waitFor(() => expect(where().get('tab')).toBe('waiting'))
+    expect(screen.getByTestId('tab-waiting').getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('otherwise opens on My tasks, even an empty one, never All', async () => {
+    show()
+    await waitFor(() => expect(api.countTasks).toHaveBeenCalledWith(expect.objectContaining({ waiting: 'me' }), 'dim'))
+    await act(async () => {})
+    expect(where().get('tab')).toBeNull()
+    expect(screen.getByTestId('tab-mine').getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('a tab named in the address is kept', async () => {
+    api.countTasks.mockImplementation(async (q?: Record<string, string>) => (q?.waiting === 'me' ? 2 : 0))
+    show('?tab=all')
+    await waitFor(() => expect(screen.getByTestId('tab-waiting').textContent).toContain('2'))
+    expect(where().get('tab')).toBe('all')
   })
 
   it('an old ?waiting=me link opens Waiting on you', async () => {
@@ -104,6 +121,22 @@ describe('TasksView tabs', () => {
     await waitFor(() => expect(screen.getByTestId('tab-mine').textContent).toContain('4'))
     expect(api.countTasks).toHaveBeenCalledWith(
       { assignee: 'me', category: 'triage,backlog,unstarted,started' }, 'dim')
+  })
+
+  it('the table says what each column is', async () => {
+    api.listTasks.mockResolvedValue([task()])
+    show('?tab=all')
+    const head = await screen.findByTestId('task-table-head')
+    for (const word of ['Priority', 'Status', 'Task', 'Labels', 'Project', 'Assignee', 'Due', 'Updated']) {
+      expect(head.textContent).toContain(word)
+    }
+    expect(within(head).getByText('Status').closest('th')?.getAttribute('title')).toMatch(/^Status: .*In progress/)
+  })
+
+  it('New task goes in the page header when the page gives one', async () => {
+    show('?tab=all', { header: (create) => <header data-testid="page-header">{create}</header> })
+    expect(within(await screen.findByTestId('page-header')).getByRole('button', { name: /New task/ })).toBeTruthy()
+    expect(within(screen.getByRole('group', { name: 'Filters' })).queryByRole('button', { name: /New task/ })).toBeNull()
   })
 
   it('pinned filters win over the URL', async () => {
