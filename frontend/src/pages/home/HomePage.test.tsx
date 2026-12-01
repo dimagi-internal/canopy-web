@@ -158,6 +158,76 @@ describe('HomePage', () => {
     expect(screen.getByText('See the list →').getAttribute('href')).toBe('/w/connect/tasks?tab=waiting')
   })
 
+  it('counts only tasks as waiting on you; a request to join and a sign-off are their own count and section', async () => {
+    // The count links to Tasks' Waiting on you, which holds tasks only: a request
+    // to join counted in it made the number bigger than the list it opens.
+    loadAttention.mockResolvedValue({
+      ...empty,
+      now: [
+        item({}),
+        item({ key: 'access_request:7', kind: 'access_request', state: 'asking', reason: 'Approve or decline',
+               title: 'ann@dimagi.com asks to join Connect', url: '/w/connect/settings/members', actions: [], target: {} }),
+        item({ key: 'sign_off:3', kind: 'sign_off', title: 'Use Salesforce as you', actions: [], target: {} }),
+      ],
+    })
+    show()
+    expect(await screen.findByText(/1 waiting on you\./)).toBeTruthy()
+    expect(screen.getByText(/Also 1 request to join and 1 sign-off\./)).toBeTruthy()
+    const requests = screen.getByText('Requests').closest('section') as HTMLElement
+    expect(requests.textContent).toContain('ann@dimagi.com asks to join Connect')
+    expect(requests.textContent).toContain('Use Salesforce as you')
+    const waiting = screen.getByText('Waiting on you').closest('section') as HTMLElement
+    expect(waiting.textContent).not.toContain('asks to join')
+  })
+
+  it('says nothing waits on you when only a request does, and names the request', async () => {
+    loadAttention.mockResolvedValue({
+      ...empty,
+      quiet: [item({ key: 'access_request:7', kind: 'access_request', title: 'ann asks to join', actions: [], target: {} })],
+    })
+    show()
+    expect(await screen.findByText(/Nothing is waiting on you, Jonathan\. Also 1 request to join\./)).toBeTruthy()
+    expect(screen.queryByText('Gone quiet')).toBeNull()
+  })
+
+  it('lists and counts a session handed to you in Sessions, not as waiting on you or gone quiet', async () => {
+    // A quiet hand-off read as "1 waiting on you (1 gone quiet)" beside
+    // "Sessions 0 — You have no open sessions".
+    loadAttention.mockResolvedValue({
+      ...empty,
+      quiet: [item({ key: 'session_handoff:s9', kind: 'session_handoff', state: 'your_move', reason: 'Handed to you',
+                     title: 'Finish the deploy', url: '/w/connect/sessions/s9', actions: [], target: {},
+                     last_activity_at: new Date(Date.now() - 10 * 864e5).toISOString() })],
+    })
+    listSessions.mockResolvedValue([])
+    show()
+    const handed = await screen.findByTestId('handed-to-you')
+    expect(handed.textContent).toContain('Finish the deploy')
+    expect(screen.getByText('Sessions').closest('h2')?.textContent).toContain('1')
+    expect(screen.queryByText('You have no open sessions.')).toBeNull()
+    expect(screen.queryByText('Gone quiet')).toBeNull()
+    expect(screen.getByText(/Nothing is waiting on you/)).toBeTruthy()
+  })
+
+  it('under All workspaces, links the count to a list that spans them all', async () => {
+    memberships = [
+      { slug: 'connect', display_name: 'Connect', parent: null },
+      { slug: 'marshellis', display_name: 'Marshellis', parent: null },
+    ]
+    try {
+      loadAttention.mockResolvedValue({ ...empty, now: [item({}), item({ key: 'task:x:T9', workspace: 'marshellis' })] })
+      show()
+      expect(await screen.findByText(/2 waiting on you\./)).toBeTruthy()
+      expect(screen.getByText('See the list →').getAttribute('href')).toBe('/supervisor?tab=waiting')
+      cleanup()
+      show('/home?workspace=marshellis')
+      expect(await screen.findByText(/1 waiting on you\./)).toBeTruthy()
+      expect(screen.getByText('See the list →').getAttribute('href')).toBe('/w/marshellis/tasks?tab=waiting')
+    } finally {
+      memberships = [{ slug: 'connect', display_name: 'Connect', parent: null }]
+    }
+  })
+
   it("is scoped by the header switcher's ?workspace=, a workspace covering the ones below it", async () => {
     memberships = [
       { slug: 'dimagi', display_name: 'Dimagi', parent: null },
