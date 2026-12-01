@@ -52,8 +52,8 @@ export const IDLE_AFTER_MS = 24 * 60 * 60 * 1000
 
 /**
  * The server's `running` is the engine's own flag (`agent_status`), and nothing
- * clears it when a turn dies without its Stop hook: sessions on a live runner read
- * "running · 1w ago" for weeks (#2991 audit). So a `running` claim is checked
+ * clears it when a turn dies without its Stop hook, so a session on a live runner
+ * can read "running · 1w ago" for weeks. So a `running` claim is checked
  * against the session's last activity: quiet past STALLED_AFTER_MS it is
  * "stalled", past IDLE_AFTER_MS it is "idle".
  */
