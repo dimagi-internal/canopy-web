@@ -599,7 +599,7 @@ export function ChatSessionsPanel({
                         {relativeAge(s.last_activity_at, now, { seconds: false })}
                       </span>
                       {/* "Runs in" (Canopy cloud / <owner>'s computer), for
-                          operators only (#3000's rule; docs/ui-vocabulary.md):
+                          operators only (docs/ui-vocabulary.md, "Where a session runs"):
                           shown to every member, "Jonathan Jackson's computer" on
                           every row read as "Jonathan does the work" or "my data
                           runs on his laptop". The runner's own name is the

@@ -36,7 +36,7 @@ const TABS = [
 
 export default function ActivityPage() {
   // The Event log and MCP calls tabs, and where each run ran, are operator
-  // machinery (#3000's rule; docs/ui-vocabulary.md "Where a session runs"). A
+  // machinery (docs/ui-vocabulary.md, "Where a session runs"). A
   // display hint: the server gates the logs themselves.
   const operatorIn = useOperatorCheck();
   const operator = operatorIn();

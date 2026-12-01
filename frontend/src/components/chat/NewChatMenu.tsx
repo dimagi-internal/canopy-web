@@ -79,7 +79,7 @@ export function NewChatMenu({
   const [runnersLoading, setRunnersLoading] = useState(false)
   // What "Auto" does for this chat right now, in one line (null until read).
   const [autoSummary, setAutoSummary] = useState<string | null>(null)
-  // Which box an agent runs on is operator machinery (#3000's rule, and the
+  // Which box an agent runs on is operator machinery (the
   // "Where a session runs" row of docs/ui-vocabulary.md): a member asking an agent
   // gets Auto without a list of other people's runner names. A repo chat's
   // choices are the boxes the viewer administers themselves, so it keeps its picker.
