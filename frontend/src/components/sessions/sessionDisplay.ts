@@ -21,11 +21,13 @@ export type SessionDisplayInput = SessionRunnerLiveness & {
   subagents_running?: number | null
   /** Turns waiting behind it: messages sent while it works, or waiting for a runner. */
   queued_turns?: number | null
+  /** When it last did something (ISO). Checks a `running` claim against what it wrote. */
+  last_activity_at?: string | null
 }
 
 export type SessionDisplay = {
   tone: DotTone
-  /** "runner offline", "runner paused", "waiting on you", "running" or "idle". */
+  /** "runner offline", "runner paused", "waiting on you", "running", "stalled" or "idle". */
   label: string
   /** The runner to name for it; a requested-but-unbound runner reads "→ name".
    *  Null when it has no runner at all (an unbound web chat). */
@@ -42,27 +44,57 @@ export type SessionDisplay = {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
+/** A session that says it is running but has written nothing for this long reads
+ *  "stalled": a turn inside one long tool call is quiet for minutes, not half an hour. */
+export const STALLED_AFTER_MS = 30 * 60 * 1000
+/** …and after this long it is simply not running ("idle"). */
+export const IDLE_AFTER_MS = 24 * 60 * 60 * 1000
+
+/**
+ * The server's `running` is the engine's own flag (`agent_status`), and nothing
+ * clears it when a turn dies without its Stop hook, so a session on a live runner
+ * can read "running · 1w ago" for weeks. So a `running` claim is checked
+ * against the session's last activity: quiet past STALLED_AFTER_MS it is
+ * "stalled", past IDLE_AFTER_MS it is "idle".
+ */
+export function runningState(
+  s: Pick<SessionDisplayInput, 'running' | 'last_activity_at'>,
+  now: number = Date.now(),
+): 'running' | 'stalled' | 'idle' {
+  if (!s.running) return 'idle'
+  const last = s.last_activity_at ? Date.parse(s.last_activity_at) : NaN
+  if (Number.isNaN(last)) return 'running'
+  const quiet = now - last
+  if (quiet >= IDLE_AFTER_MS) return 'idle'
+  if (quiet >= STALLED_AFTER_MS) return 'stalled'
+  return 'running'
+}
+
 /**
  * Status, in one precedence:
  * 1. held — its bound runner is offline or paused, so nothing it shows can move
  *    until that box is back (a pending question or a stale `running` included);
  * 2. asking — an agent is blocked on a question to a person; it outranks
  *    `running` because the engine is parked on it;
- * 3. running;
+ * 3. running — unless its last activity says otherwise (`runningState`):
+ *    "stalled" after half an hour's quiet, "idle" after a day;
  * 4. idle.
  *
  * Runner: the bound runner, else the one its latest turn ran on, else the one
  * it was asked to start on.
  */
-export function sessionDisplay(s: SessionDisplayInput): SessionDisplay {
+export function sessionDisplay(s: SessionDisplayInput, now: number = Date.now()): SessionDisplay {
   const parked = parkedReason(s)
+  const run = runningState(s, now)
   const status: Pick<SessionDisplay, 'tone' | 'label'> = parked
     ? { tone: 'held', label: `runner ${parked}` }
     : s.waiting_on_you
       ? { tone: 'asking', label: 'waiting on you' }
-      : s.running
+      : run === 'running'
         ? { tone: 'running', label: 'running' }
-        : { tone: 'idle', label: 'idle' }
+        : run === 'stalled'
+          ? { tone: 'held', label: 'stalled' }
+          : { tone: 'idle', label: 'idle' }
   const bound = s.runner_name || s.turn_runner_name || null
   const requested = !bound && s.requested_runner_name ? s.requested_runner_name : null
   const subagents = status.tone === 'running' ? Math.max(0, s.subagents_running ?? 0) : 0

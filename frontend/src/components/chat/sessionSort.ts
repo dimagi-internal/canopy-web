@@ -6,6 +6,8 @@
  * first noticed it and is therefore identical across every session in that
  * sweep (a dead repo and a live one both read "4h ago").
  */
+import { runningState } from "@/components/sessions/sessionDisplay";
+
 export type SessionSort = "time" | "project";
 
 type Sortable = {
@@ -41,7 +43,8 @@ export function sortSessions<T extends Sortable>(
       (a, b) =>
         projectKey(a).localeCompare(projectKey(b)) ||
         waitingFirst(a, b) ||
-        Number(Boolean(b.running)) - Number(Boolean(a.running)) ||
+        // Running as the row shows it: a stale engine flag is not running.
+        Number(runningState(b) === "running") - Number(runningState(a) === "running") ||
         activityDesc(a, b),
     );
   }

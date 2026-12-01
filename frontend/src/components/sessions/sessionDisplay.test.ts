@@ -24,6 +24,19 @@ describe('sessionDisplay — status', () => {
     expect(sessionDisplay({})).toMatchObject({ tone: 'idle', label: 'idle' })
   })
 
+  it('checks a running claim against its last activity: stalled after 30m quiet, idle after a day', () => {
+    const now = Date.parse('2026-12-01T12:00:00Z')
+    const at = (iso: string) => sessionDisplay({ running: true, runner_online: true, last_activity_at: iso }, now)
+    expect(at('2026-12-01T11:50:00Z')).toMatchObject({ tone: 'running', label: 'running' })
+    expect(at('2026-12-01T11:00:00Z')).toMatchObject({ tone: 'held', label: 'stalled' })
+    // The audit's case: a session last active a week ago on a live runner.
+    expect(at('2026-11-24T13:49:12Z')).toMatchObject({ tone: 'idle', label: 'idle' })
+    // No subagents claimed once it is not running.
+    expect(sessionDisplay({ running: true, subagents_running: 2, last_activity_at: '2026-11-24T00:00:00Z' }, now).subagents).toBe(0)
+    // A question still outranks the staleness check.
+    expect(sessionDisplay({ running: true, waiting_on_you: true, last_activity_at: '2026-11-24T00:00:00Z' }, now).tone).toBe('asking')
+  })
+
   it('does not hold an unbound session: it has no runner to be offline', () => {
     expect(sessionDisplay({ running: true, runner_online: null }).tone).toBe('running')
   })

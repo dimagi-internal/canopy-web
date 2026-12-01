@@ -434,7 +434,7 @@ describe('ChatSessionsPanel — status column', () => {
     listRunners.mockResolvedValue([])
     listSessions.mockResolvedValue([
       chatSession('ask', { title: 'Asking', running: true, waiting_on_you: true }),
-      chatSession('run', { title: 'Running', running: true }),
+      chatSession('run', { title: 'Running', running: true, last_activity_at: new Date().toISOString() }),
       chatSession('quiet', { title: 'Quiet' }),
     ])
 
