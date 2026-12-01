@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { closeSession, listSessions, type ChatSession, type SessionState } from '@/api/chat'
@@ -243,8 +243,27 @@ export function ChatSessionsPanel({
   // A slow REST refresh keeps the unified list current (the live push into the
   // list is a deferred follow-up; per-row liveness is live inside ChatPanel).
   // A failed refresh keeps last-good; the mount fetch owns first-error surfacing.
+  //
+  // Every list read writes the rows itself, so each one checks it still answers
+  // the list on screen: a read started under the old filter that lands after the
+  // filter changed would otherwise paint the previous filter's rows. A poll's
+  // signal aborts on a deps change; a click's refresh checks the key.
+  const shownKey = useRef('')
+  shownKey.current = listKey(showArchived, workspace, agentFilter)
+  const refreshList = useCallback(() => {
+    const key = listKey(showArchived, workspace, agentFilter)
+    return readList(showArchived, workspace, agentFilter).then((rows) => {
+      if (shownKey.current === key) setSessions(rows)
+      return rows
+    })
+  }, [showArchived, workspace, agentFilter])
   usePolled(
-    () => readList(showArchived, workspace, agentFilter).then(setSessions).catch(() => {}),
+    (signal) =>
+      readList(showArchived, workspace, agentFilter)
+        .then((rows) => {
+          if (!signal.aborted) setSessions(rows)
+        })
+        .catch(() => {}),
     { ms: 20_000, deps: [showArchived, workspace, agentFilter], immediate: false },
   )
 
@@ -277,14 +296,14 @@ export function ChatSessionsPanel({
         const message = closeResultMessage(result, s)
         if (message) setCloseError(message)
         else if (result.closing) setPendingClose((prev) => ({ ...prev, [s.id]: Date.now() }))
-        else setSessions(await readList(showArchived, workspace, agentFilter))
+        else await refreshList()
       } catch {
         setCloseError('Couldn’t close this session')
       } finally {
         setClosingId(null)
       }
     },
-    [showArchived, workspace, agentFilter],
+    [refreshList],
   )
 
   // `result` is null on failure (the message is the error instead). A "moved"
@@ -305,18 +324,19 @@ export function ChatSessionsPanel({
         return
       }
       setTransferNote({ text: `Moved to ${result?.runner}.${handoffNote(result)}`, error: false })
-      void readList(showArchived, workspace, agentFilter).then(setSessions)
+      void refreshList()
     },
-    [showArchived, workspace, agentFilter],
+    [refreshList],
   )
 
   // Watch the relayed closes through to the end, quickly, rather than leaving
   // them to the 20s refresh.
   const waitingOnCloses = Object.keys(pendingClose).length > 0
   usePolled(
-    () =>
+    (signal) =>
       readList(showArchived, workspace, agentFilter)
         .then((listed) => {
+          if (signal.aborted) return
           setSessions(listed)
           setPendingClose((prev) => {
             const { pending, stuck } = settleClosing(prev, listed, Date.now())
@@ -527,27 +547,32 @@ export function ChatSessionsPanel({
                   <Link
                     to={scopedPath(s.workspace, `/sessions/${s.id}`)}
                     data-testid={parked ? `session-parked-${s.id}` : undefined}
-                    className={`flex min-w-0 flex-1 items-center justify-between gap-3 px-3 py-2.5 hover:bg-muted${
+                    className={`flex min-w-0 flex-1 flex-col gap-1 px-3 py-2.5 hover:bg-muted sm:flex-row sm:items-center sm:justify-between sm:gap-3${
                       parked || s.id in pendingClose ? ' opacity-60' : ''
                     }`}
                   >
+                    {/* On a phone the status stacks UNDER the title: side by side,
+                        the status column took the width and cut the title to a
+                        few letters, and the meta line ran over itself. */}
                     <div className="min-w-0">
                       <div
-                        className="truncate text-sm font-medium text-foreground"
+                        className="line-clamp-2 break-words text-sm font-medium text-foreground sm:line-clamp-1"
                         title={s.sensitive ? undefined : s.title?.trim() || undefined}
                       >
                         <ListTitle s={s} fallback={readableSessionTitle(s.title) || 'Untitled session'} />
                       </div>
-                      <div className="flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
                         <WorkspaceBadge workspace={s.workspace} />
                         {s.agent_slug
                           ? <ActorChip actor={{ kind: 'agent', slug: s.agent_slug, name: agentName(s.agent_slug) }} />
                           : label}
-                        {s.origin === 'runner' ? ' · discovered' : ''}
-                        {s.status !== 'active' ? ` · ${s.status}` : ''}
+                        {/* "Discovered" (found on a runner, not started here) is runner
+                            machinery, for operators like the runner itself. */}
+                        {s.origin === 'runner' && operatorIn(s.workspace) ? <span>· discovered</span> : null}
+                        {s.status !== 'active' ? <span>· {s.status}</span> : null}
                       </div>
                     </div>
-                    <div className="flex shrink-0 flex-col items-end gap-0.5 text-xs">
+                    <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:flex-col sm:flex-nowrap sm:items-end sm:gap-0.5">
                       {/* One status in the shared precedence (sessionDisplay):
                           a parked runner first — it says why the row is dimmed —
                           then a question waiting on you, then running, then idle. */}

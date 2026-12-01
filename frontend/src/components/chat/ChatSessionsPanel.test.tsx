@@ -479,6 +479,24 @@ describe('ChatSessionsPanel — status column', () => {
     expect(lap.getAttribute('title')).toBe('Runner: Laptop')
     expect(screen.getByTestId('session-runs-in-sky').textContent).toBe('Canopy cloud')
   })
+
+  it('marks a discovered session for an operator only', async () => {
+    listRunners.mockResolvedValue([])
+    listSessions.mockResolvedValue([chatSession('d', { title: 'Found on a runner', origin: 'runner' })])
+    renderPanel([agent()])
+    await screen.findByText('Found on a runner')
+    expect(screen.getByText('· discovered')).toBeTruthy()
+    cleanup()
+    forgetListed()
+    operator.current = false
+    try {
+      renderPanel([agent()])
+      await screen.findByText('Found on a runner')
+      expect(screen.queryByText(/discovered/)).toBeNull()
+    } finally {
+      operator.current = true
+    }
+  })
 })
 
 describe('ChatSessionsPanel — close a session', () => {
@@ -791,6 +809,37 @@ describe('ChatSessionsPanel — agent filter', () => {
 
     fireEvent.change(screen.getByTestId('sessions-agent-filter'), { target: { value: '' } })
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(''))
+  })
+
+  it("does not paint a poll's rows after the filter changed under it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      listRunners.mockResolvedValue([])
+      listSessions.mockResolvedValue([chatSession('a', { title: 'A chat' })])
+      renderAt('/sessions', [agent(), agent({ slug: 'hal', name: 'Hal' })])
+      await screen.findByText('A chat')
+
+      // The 20s poll starts under "All agents" and is still out…
+      const poll = deferred<ChatSession[]>()
+      listSessions.mockImplementationOnce(() => poll.promise)
+      await act(async () => {
+        vi.advanceTimersByTime(20_000)
+      })
+      await waitFor(() => expect(calls().at(-1)?.[1].agent).toBeUndefined())
+
+      // …when the reader picks Hal, whose list lands first.
+      listSessions.mockResolvedValue([chatSession('h', { title: 'Hal chat', agent_slug: 'hal' })])
+      fireEvent.change(screen.getByTestId('sessions-agent-filter'), { target: { value: 'hal' } })
+      expect(await screen.findByText('Hal chat')).toBeTruthy()
+
+      await act(async () => {
+        poll.resolve([chatSession('a', { title: 'A chat' })])
+      })
+      expect(screen.queryByText('A chat')).toBeNull()
+      expect(screen.getByText('Hal chat')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('says when the agent has no sessions, with a way back', async () => {
