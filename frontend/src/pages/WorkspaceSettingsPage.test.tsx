@@ -64,10 +64,11 @@ describe('WorkspaceSettingsPage', () => {
     role.current = 'editor'
     try {
       renderSettings('/w/connect/settings/slack')
-      for (const gone of ['Access requests', 'Host sites', 'Connectors', 'Topology']) {
-        expect(screen.queryByRole('link', { name: gone })).toBeNull()
-      }
-      expect(screen.getAllByRole('link').filter((a) => a.getAttribute('href')?.startsWith('/w/connect/settings/'))).toHaveLength(9)
+      // Only what an editor can use: who is here, and the task statuses they change.
+      // An admin's configuration (Slack, email, secrets, rules, roles) is not offered.
+      const tabs = screen.getAllByRole('link').filter((a) => a.getAttribute('href')?.startsWith('/w/connect/settings/'))
+      expect(tabs.map((a) => a.textContent)).toEqual(['Members', 'Tasks'])
+      // An old link to an admin's tab still opens, and says it is view only.
       expect(screen.getByTestId('settings-view-only').textContent).toBe('View only: you’re an Editor')
       cleanup()
       // Tasks is the one an editor changes: no chip.
@@ -91,6 +92,22 @@ describe('WorkspaceSettingsPage', () => {
       renderSettings(`/w/connect/settings/${s.segment}`)
       expect(screen.queryByTestId('settings-view-only')).toBeNull()
       cleanup()
+    }
+  })
+
+  it('is a select on a phone, naming the open tab, when there are more tabs than fit', () => {
+    renderSettings('/w/connect/settings/retention')
+    const select = screen.getByRole('combobox', { name: 'Workspace settings' }) as HTMLSelectElement
+    expect(select.value).toBe('/w/connect/settings/retention')
+    expect([...select.options].map((o) => o.textContent)).toEqual(SETTINGS_SECTIONS.map((s) => s.label))
+    cleanup()
+    // An editor's two tabs fit: no select.
+    role.current = 'editor'
+    try {
+      renderSettings('/w/connect/settings/members')
+      expect(screen.queryByRole('combobox', { name: 'Workspace settings' })).toBeNull()
+    } finally {
+      role.current = 'owner'
     }
   })
 

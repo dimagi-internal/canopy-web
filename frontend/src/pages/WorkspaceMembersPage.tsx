@@ -41,7 +41,7 @@ function inviteLink(token: string): string {
 // of apps/workspaces/permissions.py), so it cannot drift from what the server
 // enforces. Workspace roles are not agent roles: a workspace ADMIN runs the
 // workspace but holds no agent's keys; a workspace OWNER is every agent's admin.
-const ROLE_COLUMNS: WorkspaceRole[] = ['viewer', 'editor', 'admin', 'owner']
+const ROLE_COLUMNS: WorkspaceRole[] = ['viewer', 'editor', 'admin', 'owner', 'superuser']
 const PERMISSION_ROWS: { label: string; capability: Capability }[] = [
   { label: 'Read the workspace, ask its agents', capability: 'read' },
   { label: 'Create and change content, send agents work', capability: 'agent.work' },
@@ -51,6 +51,19 @@ const PERMISSION_ROWS: { label: string; capability: Capability }[] = [
   { label: 'Retention and admission rules', capability: 'retention.manage' },
   { label: 'The shared vault, host sites, deleting the workspace', capability: 'own' },
 ]
+
+/** What happens to an agent's outbound actions (email, a post, anything that leaves canopy)
+ *  in a run someone in each role starts. Not a capability: it is the turn-mode ladder
+ *  (apps/harness/turn_mode.py). By default a viewer is answered in read mode; everyone
+ *  from editor is on the workspace's editor line, which is manual only, so their runs
+ *  wait for an agent admin; an owner is every agent's admin. */
+const OUTBOUND: Record<WorkspaceRole, string> = {
+  viewer: 'Answers only',
+  editor: 'Wait for approval',
+  admin: 'Wait for approval',
+  owner: 'Run',
+  superuser: 'Run',
+}
 
 /** A guest (or any role this build does not know) sorts below a viewer. */
 function roleRank(role: string): number {
@@ -433,12 +446,15 @@ export function WorkspaceMembersPage(): JSX.Element | null {
 
       <div className="rounded-lg border border-border bg-card p-5" data-testid="workspace-role-help">
         <h2 className="mb-2 text-sm font-semibold text-foreground">What each role can do</h2>
-        <table className="w-full text-[12px] text-foreground-secondary">
+        {/* Five roles do not fit a phone beside the labels: the table scrolls, and each
+            role heading has its own padding so the row never reads as one word. */}
+        <div className="-mx-1 overflow-x-auto px-1">
+        <table className="w-full min-w-[34rem] text-[12px] text-foreground-secondary">
           <thead>
             <Tr head="label">
               <Th srOnly>Permission</Th>
               {ROLE_COLUMNS.map((r) => (
-                <Th key={r} align="center">{r.charAt(0).toUpperCase() + r.slice(1)}</Th>
+                <Th key={r} density="dense" align="center">{r.charAt(0).toUpperCase() + r.slice(1)}</Th>
               ))}
             </Tr>
           </thead>
@@ -447,7 +463,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
               <Tr key={row.capability} rule="top">
                 <Td>{row.label}</Td>
                 {ROLE_COLUMNS.map((r) => (
-                  <Td key={r} align="center">
+                  <Td key={r} density="dense" align="center">
                     {roleAllows(r, row.capability)
                       ? <span aria-label="yes" className="text-foreground">✓</span>
                       : <span aria-label="no" className="text-muted-foreground">·</span>}
@@ -455,11 +471,21 @@ export function WorkspaceMembersPage(): JSX.Element | null {
                 ))}
               </Tr>
             ))}
+            <Tr rule="top" data-testid="role-outbound">
+              <Td>Outbound actions in a run they start (email, posts)</Td>
+              {ROLE_COLUMNS.map((r) => (
+                <Td key={r} density="dense" align="center"
+                  className={OUTBOUND[r] === 'Run' ? 'text-foreground' : 'text-muted-foreground'}>
+                  {OUTBOUND[r]}
+                </Td>
+              ))}
+            </Tr>
           </tbody>
         </table>
+        </div>
         <p className="m-0 mt-2 text-[11px] text-muted-foreground">
-          An editor&rsquo;s turns always run manual: anything outbound waits for an agent admin. An admin
-          holds no agent&rsquo;s keys unless made one. An owner is every agent&rsquo;s admin and gets the
+          &ldquo;Wait for approval&rdquo; means an admin of that agent approves first. An admin holds no
+          agent&rsquo;s keys unless made one. An owner is every agent&rsquo;s admin and gets the
           workspace&rsquo;s alert and access-request email. A superuser can do everything an owner can,
           here and in every workspace below, without the email.
         </p>
