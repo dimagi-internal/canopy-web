@@ -10,7 +10,11 @@ vi.mock('@/api/agents', () => ({ listAgents }))
 const getRunnerDownloads = vi.hoisted(() => vi.fn())
 vi.mock('@/api/runnerPairings', () => ({ getRunnerDownloads, RunnerPairingError: class extends Error {} }))
 const active = vi.hoisted(() => ({ value: null as string | null }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({ useActiveWorkspace: () => active.value }))
+const memberships = vi.hoisted(() => ({ value: [] as { slug: string; role: string }[] }))
+vi.mock('@/workspace/WorkspaceProvider', () => ({
+  useActiveWorkspace: () => active.value,
+  useWorkspaceList: () => memberships.value,
+}))
 
 const { GetStartedPage } = await import('./GetStartedPage')
 
@@ -36,6 +40,7 @@ function agent(slug: string, workspace: string, description = '', plugin: string
 beforeEach(() => {
   authState.value = { status: 'anonymous', user: null }
   active.value = null
+  memberships.value = []
   listAgents.mockReset()
   getRunnerDownloads.mockReset()
   getRunnerDownloads.mockResolvedValue({ sha: '', downloads: [] })
@@ -178,13 +183,18 @@ describe('GetStartedPage', () => {
     expect(screen.getByText(/Sign in and open a workspace to create one/)).toBeTruthy()
   })
 
-  it('has a #runner section: download Canopy Runner, with the developer command kept aside', async () => {
+  it('has a #runner section, closed and marked advanced: download Canopy Runner, with the developer command kept aside', async () => {
     authState.value = { status: 'authenticated', user: { email: 'a@dimagi.com' } }
     active.value = 'marshellis'
+    memberships.value = [{ slug: 'marshellis', role: 'editor' }]
     listAgents.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 200 })
     const { container } = renderPage()
-    const runner = container.querySelector('#runner')
-    expect(runner?.textContent).toContain('Pair a runner')
+    const runner = container.querySelector('#runner') as HTMLDetailsElement
+    expect(runner.tagName).toBe('DETAILS')
+    expect(runner.open).toBe(false)
+    expect(runner.querySelector('summary')?.textContent?.trim()).toBe('Run agents on your own computer (advanced)')
+    // It sits under Use from Claude Code.
+    expect(container.querySelector('section[aria-labelledby="use-from-claude-code"]')?.contains(runner)).toBe(true)
     expect(runner?.textContent).toContain('Download Canopy Runner')
     await waitFor(() => expect(getRunnerDownloads).toHaveBeenCalled())
     expect(runner?.querySelector('details')?.textContent).toContain('Developers')
@@ -197,22 +207,32 @@ describe('GetStartedPage', () => {
     await waitFor(() => expect(listAgents).toHaveBeenCalled())
   })
 
-  it('signed out, the runner section offers sign-in to download', () => {
-    const { container } = renderPage()
-    const runner = container.querySelector('#runner') as HTMLElement
-    expect(within(runner).getByRole('link', { name: 'Sign in to download' })).toBeTruthy()
+  it('is not shown to someone who cannot pair a runner: signed out, or only a viewer', () => {
+    const { container, unmount } = renderPage()
+    expect(container.querySelector('#runner')).toBeNull()
+    expect(screen.queryByText(/Unsigned build/)).toBeNull()
+    unmount()
+    authState.value = { status: 'authenticated', user: { email: 'a@dimagi.com' } }
+    memberships.value = [{ slug: 'marshellis', role: 'viewer' }]
+    listAgents.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 200 })
+    expect(renderPage().container.querySelector('#runner')).toBeNull()
     expect(getRunnerDownloads).not.toHaveBeenCalled()
   })
 
-  it('opened at #runner, scrolls to the runner section', () => {
+  it('opened at #runner, scrolls to the runner section and opens it', () => {
     const scrolled: string[] = []
     const spy = vi.fn(function (this: HTMLElement) {
       scrolled.push(this.id)
     })
     Element.prototype.scrollIntoView = spy as unknown as Element['scrollIntoView']
     try {
-      renderPage('/get-started#runner')
+      authState.value = { status: 'authenticated', user: { email: 'a@dimagi.com' } }
+      memberships.value = [{ slug: 'marshellis', role: 'editor' }]
+      listAgents.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 200 })
+      const { container } = renderPage('/get-started#runner')
       expect(scrolled).toContain('runner')
+      // A link to #runner (an agent's setup checklist) opens it.
+      expect((container.querySelector('#runner') as HTMLDetailsElement).open).toBe(true)
     } finally {
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
     }
