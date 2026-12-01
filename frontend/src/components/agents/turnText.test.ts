@@ -51,7 +51,10 @@ describe('turnHeadline', () => {
   })
   it('names the trigger when there is no prompt either', () => {
     expect(turnHeadline(unreported({ origin: 'canopy_scheduler', origin_ref: { schedule_name: 'Daily turn' } })))
-      .toBe('schedule · Daily turn turn')
+      .toBe('Daily turn')
+  })
+  it('says a person\'s word for the trigger, never the enum', () => {
+    expect(turnHeadline(unreported({ origin: 'canopy_web_chat' }))).toBe('Web run')
   })
 })
 
@@ -68,14 +71,16 @@ describe('turnTrigger', () => {
     expect(turnTrigger(unreported({
       origin: 'canopy_scheduler',
       origin_ref: { slot: '2026-10-01T16:00:00+00:00', schedule_id: 7, schedule_name: 'Daily turn' },
-    }))).toBe('schedule · Daily turn')
+    }))).toBe('Schedule · Daily turn')
   })
   it('labels a manual scheduler fire', () => {
     expect(turnTrigger(unreported({ origin: 'canopy_scheduler', origin_ref: { manual: true } })))
-      .toBe('schedule · run now')
+      .toBe('Schedule · run now')
   })
-  it('passes other origins through', () => {
-    expect(turnTrigger(unreported({ origin: 'email' }))).toBe('email')
+  it('reads other origins through triggerLabel', () => {
+    expect(turnTrigger(unreported({ origin: 'email' }))).toBe('Email')
+    expect(turnTrigger(unreported({ origin: 'canopy_web_chat' }))).toBe('Web')
+    expect(turnTrigger(unreported({ origin: 'some_new_origin' }))).toBe('some_new_origin')
   })
 })
 
