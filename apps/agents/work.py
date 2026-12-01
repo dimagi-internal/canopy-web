@@ -186,7 +186,9 @@ def annotate_projects(projects: list[AgentProject], *, viewer=None) -> list[Agen
 
     if not projects:
         return projects
-    prefetch_related_objects(projects, "served")
+    # `shares` too: every row reads them (`AgentProjectOut.shared_with`), so no
+    # list pays a query per project for them.
+    prefetch_related_objects(projects, "served", "shares")
     ids = [p.pk for p in projects]
     counts = {r["project_id"]: r for r in AgentTask.objects.filter(project_id__in=ids).values("project_id")
               .annotate(n=Count("id", filter=WORK_Q), live=Count("id", filter=WORK_Q & Q(status__in=LIVE_STATUSES)),
@@ -202,7 +204,7 @@ def annotate_projects(projects: list[AgentProject], *, viewer=None) -> list[Agen
     through = AgentProject.member_agents.through
     for pid, slug in through.objects.filter(agentproject_id__in=ids).values_list("agentproject_id", "agent__slug"):
         members.setdefault(pid, []).append(slug)
-    on_you = _waiting_on_you(ids, viewer) if viewer is not None else {}
+    on_you = waiting_on_you_by_project(ids, viewer) if viewer is not None else {}
     for p in projects:
         p.waiting_on_you = on_you.get(p.pk, 0)
         c = counts.get(p.pk, {})
@@ -215,8 +217,9 @@ def annotate_projects(projects: list[AgentProject], *, viewer=None) -> list[Agen
     return projects
 
 
-def _waiting_on_you(project_ids: list[int], viewer) -> dict[int, int]:
-    """Per project, the tasks `viewer` may read that wait on them (`waiting=me`), in one query."""
+def waiting_on_you_by_project(project_ids: list[int], viewer) -> dict[int, int]:
+    """Per PROJECT, the tasks `viewer` may read that wait on them (`waiting=me`), in one
+    query. Per agent it is `services.board_counts`."""
     from .services import filter_tasks, task_read_q  # noqa: PLC0415 — services imports work
 
     mine = filter_tasks(AgentTask.objects.filter(task_read_q(viewer)), user=viewer, waiting="me")

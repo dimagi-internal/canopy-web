@@ -3,12 +3,14 @@ from __future__ import annotations
 import re
 
 from django.db import IntegrityError, transaction
-from django.db.models import F, Q
+from django.db.models import Count, F, Q
+from django.db.models.functions import Coalesce
 
 from apps.contacts import people
 from apps.contacts.models import Person
 from apps.harness.models import Turn
 from apps.workspaces import permissions as perms
+from apps.workspaces import services as wsvc
 
 from .. import work
 from ..models import MAX_TASK_DEPTH, Agent, AgentProject, AgentTask, AgentTaskHumanWhy
@@ -69,6 +71,39 @@ def agent_tasks_q(agent: Agent, prefix: str = ""):
     it filed that no agent is assigned (a suggestion for a person, say)."""
     p = prefix
     return Q(**{f"{p}agent": agent}) | Q(**{f"{p}created_by_agent": agent, f"{p}agent__isnull": True})
+
+
+#: Whose board a task is on (`agent_tasks_q`): its agent, else the agent that filed it.
+BOARD_AGENT = Coalesce("agent_id", "created_by_agent_id")
+
+
+def board_counts(rows, agents: list[Agent], *, scopes: dict[int, set[str]] | None = None) -> dict[int, int]:
+    """Per agent id, how many of `rows` are on its board (`agent_tasks_q`), in
+    one grouped query. Every per-agent task count (the Agents table, Fleet
+    health) goes through here, so none of them restates the board rule.
+
+    `scopes` ({agent id: workspace slugs}) counts only the tasks in those
+    workspaces: an agent's numbers are the lists its own page shows, and that
+    page lives in its home workspace (`home_scopes`)."""
+    ids = [a.pk for a in agents]
+    if not ids:
+        return {}
+    mine = rows.filter(Q(agent_id__in=ids) | Q(agent__isnull=True, created_by_agent_id__in=ids))
+    out: dict[int, int] = {}
+    for agent_id, ws, n in (mine.order_by().annotate(_board=BOARD_AGENT).values("_board", "workspace_id")
+                            .annotate(n=Count("pk", distinct=True)).values_list("_board", "workspace_id", "n")):
+        if scopes is None or ws in scopes.get(agent_id, ()):
+            out[agent_id] = out.get(agent_id, 0) + n
+    return out
+
+
+def home_scopes(agents: list[Agent], within: set[str]) -> dict[int, set[str]]:
+    """Per agent id, the workspaces its own page lists tasks from: its home
+    workspace and those below it, of `within` (what the caller may list). An
+    agent's page is at its home workspace, so a number counted anywhere wider
+    would not be the list it links to."""
+    below = wsvc.descendant_map({a.workspace_id for a in agents})
+    return {a.pk: {a.workspace_id} | (below.get(a.workspace_id, set()) & within) for a in agents}
 
 
 class TaskTreeError(ValueError):
