@@ -480,6 +480,22 @@ describe('ChatSessionsPanel — status column', () => {
     expect(screen.getByTestId('session-runs-in-sky').textContent).toBe('Canopy cloud')
   })
 
+  it("does not say where it runs to a member: \"Jo's computer\" on every row reads as Jo doing the work", async () => {
+    operator.current = false
+    try {
+      listRunners.mockResolvedValue([])
+      listSessions.mockResolvedValue([
+        chatSession('lap', { title: 'On a laptop', runner_location: 'local', runner_owner_name: 'Jo Jackson' }),
+      ])
+      renderPanel([agent()])
+      await screen.findByText('On a laptop')
+      expect(screen.queryByTestId('session-runs-in-lap')).toBeNull()
+      expect(screen.queryByText("Jo Jackson's computer")).toBeNull()
+    } finally {
+      operator.current = true
+    }
+  })
+
   it('marks a discovered session for an operator only', async () => {
     listRunners.mockResolvedValue([])
     listSessions.mockResolvedValue([chatSession('d', { title: 'Found on a runner', origin: 'runner' })])

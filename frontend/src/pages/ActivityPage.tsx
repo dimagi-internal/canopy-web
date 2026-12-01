@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { WorkspaceBadge } from "@/components/WorkspaceBadge";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState, EmptyValue } from "@/components/EmptyState";
@@ -11,6 +11,7 @@ import { EventLogTable, McpCallsTable } from "@/components/activity/WorkspaceLog
 import { relativeAge } from "@/lib/relativeAge";
 import { runsInLabel, triggerLabel } from "@/lib/vocabulary";
 import { PhoneLine, Td, Th, Tr } from '@/components/DataTable'
+import { useOperatorCheck } from "@/workspace/useOperatorCheck";
 import {
   type Turn,
   type TurnFilters,
@@ -28,15 +29,21 @@ const LIMIT = 20;
  * URL. Read-only log of the last 20 fired turns. Sibling of the Schedule page:
  * schedules are what WILL fire, this is what DID. */
 const TABS = [
-  { id: "turns", label: "Runs" },
-  { id: "events", label: "Event log" },
-  { id: "mcp", label: "MCP calls" },
+  { id: "turns", label: "Runs", operatorOnly: false },
+  { id: "events", label: "Event log", operatorOnly: true },
+  { id: "mcp", label: "MCP calls", operatorOnly: true },
 ] as const;
 
 export default function ActivityPage() {
+  // The Event log and MCP calls tabs, and where each run ran, are operator
+  // machinery (#3000's rule; docs/ui-vocabulary.md "Where a session runs"). A
+  // display hint: the server gates the logs themselves.
+  const operatorIn = useOperatorCheck();
+  const operator = operatorIn();
+  const tabs = TABS.filter((t) => operator || !t.operatorOnly);
   // ?log= picks the log, so a link can open the one you mean.
   const [params, setParams] = useSearchParams();
-  const log = TABS.some((t) => t.id === params.get("log")) ? params.get("log")! : "turns";
+  const log = tabs.some((t) => t.id === params.get("log")) ? params.get("log")! : "turns";
   const [turns, setTurns] = useState<Turn[] | null>(null);
   const [error, setError] = useState("");
   // ?agent= and ?status= seed the filters, so an alert's "See failed turns" opens on them.
@@ -91,8 +98,9 @@ export default function ActivityPage() {
         }
       />
 
+      {tabs.length > 1 && (
       <nav className="mb-3 flex gap-1 border-b border-border text-sm" aria-label="Logs">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button key={t.id} type="button"
             onClick={() => setParams((p) => { const n = new URLSearchParams(p); if (t.id === "turns") n.delete("log"); else n.set("log", t.id); return n; })}
             aria-current={log === t.id ? "page" : undefined}
@@ -101,6 +109,7 @@ export default function ActivityPage() {
           </button>
         ))}
       </nav>
+      )}
 
       {log === "events" && <EventLogTable />}
       {log === "mcp" && <McpCallsTable />}
@@ -128,13 +137,14 @@ export default function ActivityPage() {
                 <Th density="roomy" hideBelow="sm">Time</Th>
                 <Th density="roomy">Agent</Th>
                 <Th density="roomy" hideBelow="sm">Trigger</Th>
-                <Th density="roomy" hideBelow="sm" title="Where it ran (hover a row for the runner's name)">Runs in</Th>
+                {operator && <Th density="roomy" hideBelow="sm" title="Where it ran (hover a row for the runner's name)">Runs in</Th>}
                 <Th density="roomy">Status</Th>
               </Tr>
             </thead>
             <tbody>
               {shown.map((t) => (
-                <TurnRow key={t.id} turn={t} now={now}
+                <TurnRow key={t.id} turn={t} now={now} showRunsIn={operator && operatorIn(t.workspace_slug)}
+                  columns={operator ? 5 : 4}
                   open={expanded === t.id}
                   onToggle={() => setExpanded((cur) => (cur === t.id ? null : t.id))} />
               ))}
@@ -147,9 +157,16 @@ export default function ActivityPage() {
   );
 }
 
-function TurnRow({ turn, now, open, onToggle }: {
+function TurnRow({ turn, now, open, onToggle, showRunsIn, columns }: {
   turn: Turn; now: Date; open: boolean; onToggle: () => void;
+  /** The viewer operates this run's workspace: "Runs in" and the runner's name. */
+  showRunsIn: boolean;
+  columns: number;
 }) {
+  // A run links to the session it ran in, so a reader can get from what
+  // happened to what it did. Not when its details are hidden from this viewer:
+  // the session would only say it is unavailable.
+  const sessionHref = !turn.content_hidden ? sessionPath(turn.canopy_session_url) : null;
   return (
     <>
       <Tr rule="bottom-last" onClick={onToggle}
@@ -166,7 +183,7 @@ function TurnRow({ turn, now, open, onToggle }: {
           <PhoneLine data-testid={`phone-line-${turn.id}`}>
             <span>{relativeAge(turn.created_at, now, { seconds: false })}</span>
             <span>{originLabel(turn, { launcher: false })}</span>
-            {runsInLabel(turn.claimed_by_location, turn.claimed_by_owner_name) && (
+            {showRunsIn && runsInLabel(turn.claimed_by_location, turn.claimed_by_owner_name) && (
               <span>{runsInLabel(turn.claimed_by_location, turn.claimed_by_owner_name)}</span>
             )}
           </PhoneLine>
@@ -177,18 +194,29 @@ function TurnRow({ turn, now, open, onToggle }: {
             {launcherOf(turn) && <>· <ActorChip actor={{ kind: "person", email: launcherOf(turn)! }} /></>}
           </span>
         </Td>
-        <Td density="roomy" tone="secondary" hideBelow="sm" title={turn.claimed_by_name ? `Runner: ${turn.claimed_by_name}` : undefined}>
-          {runsInLabel(turn.claimed_by_location, turn.claimed_by_owner_name) || <EmptyValue />}
-        </Td>
+        {columns === 5 && (
+          <Td density="roomy" tone="secondary" hideBelow="sm" title={showRunsIn && turn.claimed_by_name ? `Runner: ${turn.claimed_by_name}` : undefined}>
+            {(showRunsIn && runsInLabel(turn.claimed_by_location, turn.claimed_by_owner_name)) || <EmptyValue />}
+          </Td>
+        )}
         <Td density="roomy">
-          <span className={`inline-block rounded border px-1.5 py-0.5 text-xs ${statusToken(turn.status)}`}>
-            {turn.status}
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <span className={`inline-block rounded border px-1.5 py-0.5 text-xs ${statusToken(turn.status)}`}>
+              {turn.status}
+            </span>
+            {sessionHref && (
+              <Link to={sessionHref} onClick={(e) => e.stopPropagation()}
+                data-testid={`run-session-${turn.id}`}
+                className="text-xs text-primary hover:underline">
+                Open session
+              </Link>
+            )}
           </span>
         </Td>
       </Tr>
       {open && (
         <Tr rule="bottom" className="bg-card">
-          <Td density="roomy" colSpan={5}>
+          <Td density="roomy" colSpan={columns}>
             {turn.content_hidden ? (
               <p className="text-xs text-muted-foreground">
                 This run's details are visible to whoever started it, the agent's admins, and workspace admins.
@@ -206,6 +234,17 @@ function TurnRow({ turn, now, open, onToggle }: {
       )}
     </>
   );
+}
+
+/** The in-app path of the server's `canopy_session_url` (built in the session's own
+ *  workspace), or null when the run has no session yet. */
+function sessionPath(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url, window.location.origin).pathname;
+  } catch {
+    return null;
+  }
 }
 
 function FilterRow({ label, value, options, onChange, display = (o) => o }: {
