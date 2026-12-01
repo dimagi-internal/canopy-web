@@ -83,6 +83,17 @@ const SHOWN = 15
 const KIND_LABEL: Record<string, string> = {
   task: 'Task',
   access_request: 'Access',
+  sign_off: 'Sign-off',
+  session_handoff: 'Session',
+}
+
+/** Home's three kinds of attention row. Tasks are "Waiting on you" — the
+ *  count in the header and the list it links to (`waiting=me`). Requests (to
+ *  join a workspace you manage, sign-offs) are their own section and count. A
+ *  session handed to you is a session: it is listed, and counted, in Sessions. */
+type Group = 'task' | 'request' | 'session'
+export function groupOf(i: Pick<AttentionRow, 'kind'>): Group {
+  return i.kind === 'task' ? 'task' : i.kind === 'session_handoff' ? 'session' : 'request'
 }
 
 /** /ide's "Started by me", with its other filters at their defaults. */
@@ -92,7 +103,7 @@ const activity = (s: ChatSession) => Date.parse(s.last_activity_at) || 0
 
 export function HomePage(): JSX.Element {
   const auth = useAuth()
-  const { workspaces, active, loading: wsLoading } = useWorkspace()
+  const { workspaces, loading: wsLoading } = useWorkspace()
   // Schedules and Runners are how canopy is RUN, not the work: only someone who
   // operates a workspace gets them on Home.
   const operatesSomewhere = workspaces.some((w) => operates(w.role))
@@ -127,9 +138,13 @@ export function HomePage(): JSX.Element {
   const scope = useMemo(() => (filter ? subtree(filter, workspaces) : null), [filter, workspaces])
   const inScope = (ws: string) => !scope || scope.has(ws)
   const inFilter = (i: AttentionRow) => inScope(i.workspace)
-  const now = (data?.now ?? []).filter(inFilter)
-  const quiet = (data?.quiet ?? []).filter(inFilter)
+  const inGroup = (g: Group) => (i: AttentionRow) => inFilter(i) && groupOf(i) === g
+  const now = (data?.now ?? []).filter(inGroup('task'))
+  const quiet = (data?.quiet ?? []).filter(inGroup('task'))
+  const requests = [...(data?.now ?? []), ...(data?.quiet ?? [])].filter(inGroup('request'))
+  const handedToYou = [...(data?.now ?? []), ...(data?.quiet ?? [])].filter(inGroup('session'))
   const hidden = (data?.hidden ?? []).filter(inFilter)
+  const hiddenTasks = hidden.filter((i) => groupOf(i) === 'task').length
   const mine = useMemo(
     () => (sessionList ?? []).filter((s) => matches(s, STARTED_BY_ME)).sort((a, b) => activity(b) - activity(a)),
     [sessionList],
@@ -190,8 +205,9 @@ export function HomePage(): JSX.Element {
   // One count, the same set as Tasks' "Waiting on you" (`waiting=me`, which the
   // task rows here are built from): what is new, plus what has gone quiet or
   // you hid. Only the new ones are listed open; the rest stay folded below.
-  const waitingTotal = now.length + quiet.length + hidden.length
-  const listWorkspace = filter || active
+  // Requests and sessions handed to you are not tasks, so not in it.
+  const waitingTotal = now.length + quiet.length + hiddenTasks
+  const waitingList = waitingListPath(filter, workspaces)
   const firstName = auth.status === 'authenticated' ? (auth.user.name || auth.user.email).split(/[ @]/)[0] : ''
   const shown = showAll ? live : live.slice(0, SHOWN)
 
@@ -204,15 +220,17 @@ export function HomePage(): JSX.Element {
             data == null ? (
               'Your sessions, and what is waiting on you, across every workspace you are in.'
             ) : waitingTotal === 0 ? (
-              `Nothing is waiting on you${firstName ? `, ${firstName}` : ''}.`
+              <>
+                {`Nothing is waiting on you${firstName ? `, ${firstName}` : ''}.`}
+                {requests.length > 0 && ` ${requestSummary(requests)}`}
+              </>
             ) : (
               <>
-                {waitingSummary(now.length, quiet.length, hidden.length)}{' '}
-                {listWorkspace && (
-                  <Link to={scopedPath(listWorkspace, '/tasks?tab=waiting')} className="text-primary hover:underline">
-                    See the list →
-                  </Link>
-                )}
+                {waitingSummary(now.length, quiet.length, hiddenTasks)}{' '}
+                <Link to={waitingList} className="text-primary hover:underline">
+                  See the list →
+                </Link>
+                {requests.length > 0 && ` ${requestSummary(requests)}`}
               </>
             )
           }
@@ -241,7 +259,7 @@ export function HomePage(): JSX.Element {
 
         <Section
           title="Sessions"
-          count={live.length}
+          count={live.length + handedToYou.length}
           hint="Every open session you started — the IDE's “Started by me”."
           action={
             <div className="flex shrink-0 items-center gap-3">
@@ -252,7 +270,16 @@ export function HomePage(): JSX.Element {
             </div>
           }
         >
-          {sessionList && live.length === 0 && (
+          {handedToYou.length > 0 && (
+            <div className="border-t border-border first:border-t-0" data-testid="handed-to-you">
+              <div className="bg-card/60 px-3 py-1 text-[12px] font-semibold text-foreground-secondary">Handed to you</div>
+              {handedToYou.map((item) => (
+                <AttentionRow key={item.key} item={item} workspaceName={multi ? names.get(item.workspace) : undefined}
+                  onAct={onAct} onHide={onHide} />
+              ))}
+            </div>
+          )}
+          {sessionList && live.length === 0 && handedToYou.length === 0 && (
             <p className="px-3 py-4 text-[13px] text-muted-foreground">You have no open sessions.</p>
           )}
           {groupSessions(shown).map((g) => {
@@ -314,11 +341,24 @@ export function HomePage(): JSX.Element {
           </Section>
         )}
 
+        {requests.length > 0 && (
+          <Section
+            title="Requests"
+            count={requests.length}
+            hint="People asking to join a workspace you manage, and sign-offs."
+          >
+            {requests.map((item) => (
+              <AttentionRow key={item.key} item={item} workspaceName={multi ? names.get(item.workspace) : undefined}
+                onAct={onAct} onHide={onHide} />
+            ))}
+          </Section>
+        )}
+
         {quiet.length > 0 && (
           <Section
             title="Gone quiet"
             count={quiet.length}
-            hint="Still open, but nothing has happened on these for 3+ days."
+            hint="Tasks still open, but nothing has happened on these for 3+ days."
             open={showQuiet}
             onToggle={() => setShowQuiet((v) => !v)}
             action={
@@ -392,6 +432,32 @@ export function subtree(root: string, workspaces: readonly { slug: string; paren
     }
   }
   return out
+}
+
+/** Where "See the list →" goes: Tasks' Waiting on you in the workspace Home is
+ *  scoped to (a list pinned to a workspace covers the ones below it). Across
+ *  all your workspaces it is that list in the one tree they all sit in, or —
+ *  when they span more than one — the cross-workspace list on /supervisor
+ *  (`GET /api/me/tasks/?waiting=me`), so the link never shows less than the count. */
+export function waitingListPath(
+  filter: string,
+  workspaces: readonly { slug: string; parent?: string | null }[],
+): string {
+  if (filter) return scopedPath(filter, '/tasks?tab=waiting')
+  const mine = new Set(workspaces.map((w) => w.slug))
+  const roots = workspaces.filter((w) => !w.parent || !mine.has(w.parent))
+  return roots.length === 1 ? scopedPath(roots[0].slug, '/tasks?tab=waiting') : '/supervisor?tab=waiting'
+}
+
+/** "Also 1 request to join and 2 sign-offs." — the requests, each kind by name. */
+export function requestSummary(items: readonly Pick<AttentionRow, 'kind'>[]): string {
+  const join = items.filter((i) => i.kind === 'access_request').length
+  const signOff = items.length - join
+  const parts = [
+    join && `${join} ${join === 1 ? 'request' : 'requests'} to join`,
+    signOff && `${signOff} ${signOff === 1 ? 'sign-off' : 'sign-offs'}`,
+  ].filter(Boolean)
+  return parts.length ? `Also ${parts.join(' and ')}.` : ''
 }
 
 /** "3 waiting on you (1 gone quiet, 1 hidden)." — the whole set, and how much

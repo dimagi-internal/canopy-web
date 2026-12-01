@@ -1,6 +1,6 @@
 import { useEffect, useState, type JSX, type ReactNode } from 'react'
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
-import { listTasks, type TaskOut } from '@/api/agents'
+import { listTasks, type Task } from '@/api/work'
 import { listSessions, type ChatSession } from '@/api/chat'
 import { AskAgentBox } from '@/components/agents/AskAgentBox'
 import { PageHeader } from '@/components/PageHeader'
@@ -22,7 +22,7 @@ const SHOWN = 5
  * does and how to reach it before any of its operator tabs.
  */
 export function AgentOverviewSection(): JSX.Element {
-  const { agent } = useOutletContext<AgentOutletContext>()
+  const { agent, waiting: waitingCount } = useOutletContext<AgentOutletContext>()
   const [params, setParams] = useSearchParams()
   // `?ask=1` (the Agents list's Ask) opens with the cursor in the box; the param is
   // dropped once read, as `?new=1` is on Tasks and Projects.
@@ -33,7 +33,7 @@ export function AgentOverviewSection(): JSX.Element {
   }, [params, setParams])
 
   const [sessions, setSessions] = useState<{ slug: string; rows: ChatSession[] } | null>(null)
-  const [waiting, setWaiting] = useState<{ slug: string; rows: TaskOut[] } | null>(null)
+  const [waiting, setWaiting] = useState<{ slug: string; rows: Task[] } | null>(null)
   useEffect(() => {
     let live = true
     const slug = agent.slug
@@ -41,8 +41,9 @@ export function AgentOverviewSection(): JSX.Element {
     listSessions('all', { workspace: agent.workspace ?? undefined, agent: slug, limit: SHOWN })
       .then((rows) => { if (live) setSessions({ slug, rows }) })
       .catch(() => { if (live) setSessions({ slug, rows: [] }) })
-    // The same query as the rail's Tasks badge, so the two numbers agree.
-    listTasks(slug, { waiting: 'me' })
+    // The first few of the list the rail's Tasks badge counts (its `waiting`,
+    // the number shown here): the same filter, pinned to the agent's workspace.
+    listTasks({ agent: slug, waiting: 'me', limit: SHOWN }, agent.workspace ?? undefined)
       .then((rows) => { if (live) setWaiting({ slug, rows }) })
       .catch(() => { if (live) setWaiting({ slug, rows: [] }) })
     return () => {
@@ -75,7 +76,13 @@ export function AgentOverviewSection(): JSX.Element {
         <AskAgentBox agent={agent} autoFocus={focusAsk} />
       </div>
 
-      <Block title="Waiting on you" count={waitingRows?.length} more={{ to: 'tasks?waiting=me', label: 'Open in Tasks' }}>
+      <Block
+        title="Waiting on you"
+        count={waitingCount}
+        more={agent.workspace
+          ? { to: scopedPath(agent.workspace, `/agents/${encodeURIComponent(agent.slug)}/tasks?tab=waiting`), label: 'Open in Tasks' }
+          : undefined}
+      >
         {waitingRows == null ? (
           <Loading />
         ) : waitingRows.length === 0 ? (

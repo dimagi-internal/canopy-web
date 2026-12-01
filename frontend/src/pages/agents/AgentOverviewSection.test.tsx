@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
-const { listTasks, listSessions, createSession, sendMessage, agent } = vi.hoisted(() => ({
+const { listTasks, listSessions, createSession, sendMessage, agent, waiting } = vi.hoisted(() => ({
   listTasks: vi.fn(),
   listSessions: vi.fn(),
   createSession: vi.fn(),
@@ -15,13 +15,15 @@ const { listTasks, listSessions, createSession, sendMessage, agent } = vi.hoiste
       owner: { user_id: 1, name: 'Jonathan Jackson', email: 'jj@example.com' },
     } as Record<string, unknown>,
   },
+  waiting: { current: undefined as number | undefined },
 }))
-vi.mock('@/api/agents', () => ({ listTasks }))
+vi.mock('@/api/agents', () => ({}))
+vi.mock('@/api/work', () => ({ listTasks }))
 vi.mock('@/api/chat', () => ({ listSessions, createSession, sendMessage }))
 vi.mock('@/components/work/useDirectory', () => ({ useDirectory: () => ({ people: [], agents: [] }) }))
 vi.mock('react-router-dom', async (orig) => ({
   ...(await orig<typeof import('react-router-dom')>()),
-  useOutletContext: () => ({ agent: agent.current }),
+  useOutletContext: () => ({ agent: agent.current, waiting: waiting.current }),
 }))
 
 const { AgentOverviewSection } = await import('./AgentOverviewSection')
@@ -29,6 +31,7 @@ const { AgentOverviewSection } = await import('./AgentOverviewSection')
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  waiting.current = undefined
 })
 
 const now = new Date().toISOString()
@@ -63,13 +66,21 @@ describe('AgentOverviewSection', () => {
   })
 
   it('lists the agent’s recent sessions and what waits on you, with the same query as the rail', async () => {
+    // The number is the rail's own count (the outlet's `waiting`); the rows are
+    // the first few of that list, pinned to the agent's workspace.
+    waiting.current = 7
     listTasks.mockResolvedValue([{ key: 'T7', title: 'Approve the deploy', workspace: 'dimagi' }])
     listSessions.mockResolvedValue([
       { id: 's1', workspace: 'dimagi', title: 'Fix the agents page', last_activity_at: now, agent_slug: 'hal' },
     ])
     renderPage()
     await waitFor(() => expect(screen.getByRole('link', { name: 'Approve the deploy' })).toBeTruthy())
-    expect(listTasks).toHaveBeenCalledWith('hal', { waiting: 'me' })
+    expect(listTasks).toHaveBeenCalledWith({ agent: 'hal', waiting: 'me', limit: 5 }, 'dimagi')
+    expect(screen.getByRole('region', { name: 'Waiting on you' }).querySelector('h2')?.textContent).toBe('Waiting on you7')
+    // An absolute link to the agent's Tasks tab, at "Waiting on you" — not a
+    // path relative to /overview, which landed on /overview/tasks.
+    expect(screen.getByRole('link', { name: 'Open in Tasks →' }).getAttribute('href'))
+      .toBe('/w/dimagi/agents/hal/tasks?tab=waiting')
     expect(listSessions).toHaveBeenCalledWith('all', { workspace: 'dimagi', agent: 'hal', limit: 5 })
     expect(screen.getByRole('link', { name: 'Approve the deploy' }).getAttribute('href')).toBe('/w/dimagi/tasks/T7')
     expect(screen.getByRole('link', { name: 'Fix the agents page' }).getAttribute('href')).toBe('/w/dimagi/sessions/s1')

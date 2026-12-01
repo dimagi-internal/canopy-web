@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, Outlet, useParams } from 'react-router-dom'
-import { getAgent, getAgentHold, listTasks, type AgentDetailOut, type AgentHold } from '@/api/agents'
+import { Link, Navigate, Outlet, useLocation, useParams } from 'react-router-dom'
+import { getAgent, getAgentHold, type AgentDetailOut, type AgentHold } from '@/api/agents'
+import { countTasks } from '@/api/work'
 import { AgentHoldBanner } from '@/components/agents/AgentHold'
 import { AgentLeftNav } from '@/components/agents/AgentLeftNav'
 import { AlertList } from '@/components/alerts/AlertList'
 import { roleAllows } from '@/lib/workspaceRoles'
+import { scopedPath } from '@/lib/scopedLinks'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { WorkbenchShell, WorkbenchMain } from 'canopy-ui'
 
@@ -33,21 +35,25 @@ export interface AgentOutletContext {
  * own list data. Mirrors the DDD shell (DddShell + DddLeftNav).
  */
 export function AgentWorkspacePage() {
-  const { slug } = useParams<{ slug: string }>()
+  const { slug, workspace: routeWorkspace } = useParams<{ slug: string; workspace: string }>()
+  const location = useLocation()
   const [agent, setAgent] = useState<AgentDetailOut | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const { workspaces } = useWorkspace()
 
   // ONE source for "waiting on you", stamped with the slug it counts so a
-  // switch of agent never shows the previous agent's number.
+  // switch of agent never shows the previous agent's number. A count, pinned
+  // to the agent's home workspace: the list its Tasks tab shows, and the scope
+  // the Agents table counts it in (`services.home_scopes`).
   const [waitingFor, setWaitingFor] = useState<{ slug: string; n: number } | null>(null)
+  const home = agent?.slug === slug ? agent?.workspace ?? undefined : undefined
   const refreshWaiting = useCallback(() => {
-    if (!slug) return
-    listTasks(slug, { waiting: 'me' })
-      .then((rows) => setWaitingFor({ slug, n: rows.length }))
+    if (!slug || !home) return
+    countTasks({ agent: slug, waiting: 'me' }, home)
+      .then((n) => setWaitingFor({ slug, n }))
       .catch(() => setWaitingFor(null))
-  }, [slug])
+  }, [slug, home])
   useEffect(() => refreshWaiting(), [refreshWaiting])
   const waiting = waitingFor && waitingFor.slug === slug ? waitingFor.n : undefined
 
@@ -117,6 +123,15 @@ export function AgentWorkspacePage() {
         </div>
       </div>
     )
+  }
+
+  // An agent has ONE address, in its home workspace: reached under another
+  // (a parent's pin, an old link), the page moves there, tab and query kept,
+  // so its counts and every link on it are the ones the Agents table shows.
+  const prefix = routeWorkspace ? scopedPath(routeWorkspace, '/') : ''
+  if (prefix && agent.workspace && routeWorkspace !== agent.workspace && location.pathname.startsWith(prefix)) {
+    const rest = location.pathname.slice(prefix.length - 1)
+    return <Navigate to={`${scopedPath(agent.workspace, rest)}${location.search}${location.hash}`} replace />
   }
 
   const canEdit = roleAllows(workspaces.find((w) => w.slug === agent.workspace)?.role, 'agent.work')
