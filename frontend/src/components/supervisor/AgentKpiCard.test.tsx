@@ -54,10 +54,10 @@ afterEach(() => {
 describe('AgentKpiCard turn-mode chip', () => {
   it('reads out the current mode on each card', () => {
     renderCard(agent({ turn_mode: 'auto' }))
-    expect(screen.getByTestId('agent-mode-echo').textContent).toBe('Auto')
+    expect(screen.getByTestId('agent-mode-echo').textContent).toBe('Acts on its own')
     cleanup()
     renderCard(agent({ turn_mode: 'manual' }))
-    expect(screen.getByTestId('agent-mode-echo').textContent).toBe('Manual')
+    expect(screen.getByTestId('agent-mode-echo').textContent).toBe('Asks first')
   })
 
   it('turning auto ON asks first, then flips', async () => {
@@ -65,7 +65,7 @@ describe('AgentKpiCard turn-mode chip', () => {
     fireEvent.click(screen.getByTestId('agent-mode-echo'))
     expect(window.confirm).toHaveBeenCalledOnce()
     await waitFor(() => expect(setAgentTurnMode).toHaveBeenCalledWith('echo', 'auto'))
-    expect(screen.getByTestId('agent-mode-echo').textContent).toBe('Auto')
+    expect(screen.getByTestId('agent-mode-echo').textContent).toBe('Acts on its own')
   })
 
   it('declining the confirm leaves the agent manual and calls nothing', () => {
@@ -73,7 +73,7 @@ describe('AgentKpiCard turn-mode chip', () => {
     renderCard(agent({ turn_mode: 'manual' }))
     fireEvent.click(screen.getByTestId('agent-mode-echo'))
     expect(setAgentTurnMode).not.toHaveBeenCalled()
-    expect(screen.getByTestId('agent-mode-echo').textContent).toBe('Manual')
+    expect(screen.getByTestId('agent-mode-echo').textContent).toBe('Asks first')
   })
 
   it('turning auto OFF needs no confirm — the safe direction is one tap', async () => {

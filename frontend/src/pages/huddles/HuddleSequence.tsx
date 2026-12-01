@@ -137,7 +137,7 @@ function ThreadDetail({ m }: { m: Message }) {
         {m.kind === 'settled'
           ? <p>{m.label}.{why && <> {deJargon(why)}</>}</p>
           : <p className="text-muted-foreground">{m.pending === 'hidden'
-            ? "You can see that it was sent, not what it said — a turn's content is for the people who run the agent."
+            ? "You can see that it was sent, not what it said — a run's content is for the people who run the agent."
             : m.pending === 'waiting' ? `${who(m.from)} is still writing.` : 'No message came back that the page could read.'}</p>}
         {msg?.reply_error && <p className="font-mono text-[11px] text-warning">{msg.reply_error}</p>}
         <p>{link}</p>

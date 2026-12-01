@@ -445,7 +445,7 @@ function TurnStrip({ task }: { task: TaskDetail }): JSX.Element {
       <span className="text-muted-foreground">{relativeAge(turn.created_at, new Date(), { seconds: false })}</span>
       {turn.url && (
         <Link to={turn.url} className="ml-auto text-primary hover:underline">
-          Turn log
+          Activity
         </Link>
       )}
     </div>

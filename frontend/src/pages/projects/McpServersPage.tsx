@@ -45,7 +45,7 @@ export function McpServersPage(): JSX.Element {
       {!servers && !error && <p className="mt-4 text-sm text-muted-foreground">Loading…</p>}
       {servers && servers.length === 0 && (
         <p className="mt-4 rounded border border-border bg-card p-4 text-[13px] text-foreground-secondary">
-          No project here serves an MCP server yet. A knowledge base gets one when its steward publishes it.
+          No project here serves an MCP server yet. A project's knowledge gets one when its steward publishes it.
         </p>
       )}
 
@@ -62,7 +62,7 @@ export function McpServersPage(): JSX.Element {
                   <span className="rounded bg-muted px-1 py-px text-[10px] text-muted-foreground">{s.workspace_name}</span>
                 )}
                 <span className="rounded bg-muted px-1 py-px text-[10px] text-muted-foreground">
-                  {s.kind === 'kb' ? 'knowledge base' : s.kind}
+                  {s.kind === 'kb' ? 'knowledge' : s.kind}
                 </span>
               </div>
               {s.description && <p className="mt-1 text-[13px] text-foreground-secondary">{s.description}</p>}

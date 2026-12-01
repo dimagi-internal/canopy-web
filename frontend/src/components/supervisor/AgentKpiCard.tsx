@@ -2,6 +2,7 @@ import { useState, type JSX, type MouseEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { setAgentTurnMode, type AgentOut, type TurnMode } from '@/api/agents'
 import { scopedPath } from '../../lib/scopedLinks'
+import { approvalModeLabel } from '@/lib/vocabulary'
 
 // The turn-mode chip — readable at a glance, tappable to flip. This is the
 // phone-reachable control: the installed PWA opens at /supervisor, so the
@@ -28,7 +29,7 @@ function TurnModeChip({ slug, mode }: { slug: string; mode: TurnMode }): JSX.Ele
     if (
       next === 'auto' &&
       !window.confirm(
-        `Put ${slug} in auto mode? It will reply and take outbound actions without waiting for your approval.`,
+        `Let ${slug} act on its own? It will reply and take outbound actions without waiting for your approval.`,
       )
     ) {
       return
@@ -56,11 +57,11 @@ function TurnModeChip({ slug, mode }: { slug: string; mode: TurnMode }): JSX.Ele
       onClick={(e) => void onTap(e)}
       disabled={busy}
       data-testid={`agent-mode-${slug}`}
-      aria-label={`${slug} turn mode: ${current}. Activate to switch to ${auto ? 'manual' : 'auto'}.`}
+      aria-label={`${slug} approval mode: ${approvalModeLabel(current)}. Activate to switch to ${approvalModeLabel(auto ? 'manual' : 'auto')}.`}
       title={
         auto
-          ? 'Auto — sends without waiting for you. Tap to require approval again.'
-          : 'Manual — outbound waits for your approval. Tap to allow unattended sending.'
+          ? 'Acts on its own — sends without waiting for you. Tap to require approval again.'
+          : 'Asks first — outbound waits for your approval. Tap to allow unattended sending.'
       }
       className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.06em] transition-colors disabled:opacity-50 ${
         auto
@@ -68,7 +69,7 @@ function TurnModeChip({ slug, mode }: { slug: string; mode: TurnMode }): JSX.Ele
           : 'border-border bg-muted/40 text-muted-foreground'
       }`}
     >
-      {failed ? 'Retry' : auto ? 'Auto' : 'Manual'}
+      {failed ? 'Retry' : approvalModeLabel(current)}
     </button>
   )
 }

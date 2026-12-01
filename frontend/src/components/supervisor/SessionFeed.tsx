@@ -169,7 +169,7 @@ export function SessionFeed({
             className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 text-[12px] sm:min-h-0 ${
               showAuto ? 'text-foreground' : 'text-muted-foreground hover:text-foreground-secondary'
             }`}
-            title="Sessions an agent ran on its own, in auto mode — from a schedule, an email, Slack or a dispatch"
+            title="Sessions an agent ran on its own, acting without asking first — from a schedule, an email, Slack or a dispatch"
           >
             <input
               type="checkbox"

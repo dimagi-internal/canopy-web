@@ -19,10 +19,9 @@ export interface WorkspaceLike {
  *   4. null (no memberships yet).
  * An `urlSlug` that isn't a membership is ignored (the caller 404s / redirects).
  *
- * Without (2), a root page (/supervisor, /sessions) — whose URL carries no
- * workspace — snapped the header back to the first membership the moment you
- * left a tenant page, so picking Dimagi and then opening Sessions showed
- * marshellis again.
+ * (2) keeps a root page (/supervisor, /sessions), whose URL carries no
+ * workspace, on the workspace the person last picked rather than their first
+ * membership.
  */
 export function resolveActiveWorkspace(
   workspaces: WorkspaceLike[],
@@ -31,9 +30,8 @@ export function resolveActiveWorkspace(
 ): string | null {
   if (urlSlug && workspaces.some((w) => w.slug === urlSlug)) return urlSlug
   if (remembered && workspaces.some((w) => w.slug === remembered)) return remembered
-  // Not `workspaces[0]`: the server lists them in its own order, which put a
-  // division first (CommCare, under Dimagi), so a fresh browser's Home said
-  // "CommCare" while every tenant page said "Dimagi".
+  // Not `workspaces[0]`: the server's order can put a division before its
+  // organisation, and the default is the organisation.
   const slugs = new Set(workspaces.map((w) => w.slug))
   const root = workspaces.find((w) => !w.parent || !slugs.has(w.parent))
   return (root ?? workspaces[0])?.slug ?? null

@@ -8,7 +8,7 @@ import {
   type TurnModeRuleOut,
 } from '@/api/agents'
 import { ACTORLESS_SOURCES, ROUTABLE_SOURCES } from '@/components/agents/RunnerSourceRules'
-import { ruleSourceLabel } from '@/lib/vocabulary'
+import { approvalModeLabel, ruleSourceLabel } from '@/lib/vocabulary'
 import { TurnModeToggle } from '@/components/agents/TurnModeToggle'
 
 // ONE TABLE for "may this agent act without asking first?" — its turn mode, per
@@ -18,7 +18,7 @@ import { TurnModeToggle } from '@/components/agents/TurnModeToggle'
 // table and needs rights over the box; this needs rights over the agent only, and
 // names no runner (apps/harness/turn_mode.py, apps/agents/api_turn_mode.py).
 
-const MODE_LABEL: Record<TurnMode, string> = { manual: 'Manual', auto: 'Auto' }
+const MODE_LABEL: Record<TurnMode, string> = { manual: approvalModeLabel('manual'), auto: approvalModeLabel('auto') }
 
 // The order the server reads them in (`turn_mode.resolve`): person on a channel,
 // person on any channel, channel for anyone. Drawn in that order, the table reads
@@ -116,8 +116,8 @@ export function AgentTurnModeRules({
                 r.turn_mode === 'auto' ? 'font-medium text-primary' : 'text-foreground'
               }`}
             >
-              <option value="manual">Manual</option>
-              <option value="auto">Auto</option>
+              <option value="manual">{MODE_LABEL.manual}</option>
+              <option value="auto">{MODE_LABEL.auto}</option>
             </select>
             <button
               type="button"
@@ -164,13 +164,13 @@ export function AgentTurnModeRules({
       </div>
 
       <p className="text-[11px] text-muted-foreground" data-testid="turn-mode-footer">
-        <span className="text-foreground-secondary">Manual</span>: outbound actions wait for approval.{' '}
-        <span className="text-foreground-secondary">Auto</span>: the agent reviews its own work and sends it. The first
-        row that matches a turn decides. Setting Auto, or removing a Manual rule, is for the agent&apos;s owner and
-        admins; no runner is involved.
+        <span className="text-foreground-secondary">{MODE_LABEL.manual}</span>: outbound actions wait for approval.{' '}
+        <span className="text-foreground-secondary">{MODE_LABEL.auto}</span>: the agent reviews its own work and sends it. The first
+        row that matches a run decides. Letting it act on its own, or removing an Asks first rule, is for the
+        agent&apos;s owner and admins; no runner is involved.
         {namedAuto && (
           <span data-testid="turn-mode-verified-note">
-            {' '}Auto for a named person holds only when the message is verified as theirs; anything else runs Manual.
+            {' '}Acting on its own for a named person holds only when the message is verified as theirs; anything else asks first.
           </span>
         )}
       </p>

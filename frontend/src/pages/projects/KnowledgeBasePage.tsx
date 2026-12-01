@@ -39,7 +39,7 @@ export function KnowledgeBasePage(): JSX.Element {
         if (cancelled) return
         setLoadError(
           err instanceof ApiError && err.status === 404
-            ? `No knowledge base ${key} that you can see.`
+            ? `No knowledge ${key} that you can see.`
             : errorText(err, 'Could not load the knowledge'),
         )
       })
