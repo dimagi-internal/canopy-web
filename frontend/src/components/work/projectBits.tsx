@@ -11,7 +11,7 @@ import type { Project } from '@/api/work'
 import { Picker, Tick } from './bits'
 import { ActorChip, useAgentName } from '@/components/people/ActorChip'
 
-import { displayAgent, healthMeta, projectStatusMeta } from './meta'
+import { agentName, healthMeta, projectStatusMeta } from './meta'
 import type { Directory } from './useDirectory'
 
 export function ProjectStatusBadge({ status }: { status: string }): JSX.Element {
@@ -168,7 +168,7 @@ export function AgentPicker({
       {directory.agents.map((a) => (
         <DropdownMenuItem key={a.slug} onClick={() => a.slug !== current && onChange(a.slug)}>
           <Bot aria-hidden="true" className="size-3.5 text-primary" />
-          <span>{a.name || displayAgent(a.slug)}</span>
+          <span>{agentName(a.slug, [a])}</span>
           <Tick on={a.slug === current} />
         </DropdownMenuItem>
       ))}
@@ -209,7 +209,7 @@ export function AgentsPicker({
             onClick={() => onChange(on.has(a.slug) ? slugs.filter((s) => s !== a.slug) : [...slugs, a.slug])}
           >
             <Bot aria-hidden="true" className="size-3.5 text-primary" />
-            <span>{a.name || displayAgent(a.slug)}</span>
+            <span>{agentName(a.slug, [a])}</span>
             <Tick on={on.has(a.slug)} />
           </DropdownMenuItem>
         ))}

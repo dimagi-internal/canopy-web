@@ -103,9 +103,9 @@ export function assigneeValue(kind: 'agent' | 'person', id: string): string {
   return kind === 'agent' ? `agent:${id}` : id
 }
 
-/** An agent's name when all you have is its slug: the slug title-cased
- *  ("connect-helper" → "Connect Helper"). Only the fallback — an agent's own
- *  `name` wins wherever it is known (`agentName`, `ActorChip`, `useAgentName`). */
+/** The slug title-cased ("connect-helper" → "Connect Helper"): `agentName`'s
+ *  fallback, not a name to show by itself. Show an agent through `agentName`
+ *  (or `useAgentName`, `ActorChip`), so its own `name` wins wherever it is known. */
 export function displayAgent(slug: string): string {
   return slug
     .split(/[-_\s]+/)
@@ -114,7 +114,9 @@ export function displayAgent(slug: string): string {
     .join(' ')
 }
 
-/** The one rule for an agent's display name: its `name`, else its slug title-cased. */
+/** The one rule for an agent's display name: its `name`, else its slug title-cased.
+ *  The server's `Agent.display_name` is the same rule (`tests/test_agent_display_name.py`).
+ *  An agent you hold: `agentName(a.slug, [a])`. */
 export function agentName(slug: string, agents?: readonly { slug: string; name?: string | null }[]): string {
   return (agents?.find((a) => a.slug === slug)?.name ?? '').trim() || displayAgent(slug)
 }

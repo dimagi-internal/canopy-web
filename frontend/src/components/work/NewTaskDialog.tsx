@@ -7,7 +7,7 @@ import { Button, Dialog, DialogContent, DialogFooter, DialogTitle, Input } from 
 
 import { createTask, type Task, type TaskStatus } from '@/api/work'
 
-import { PRIORITIES, STATUS_ORDER, displayAgent, statusName } from './meta'
+import { PRIORITIES, STATUS_ORDER, agentName, statusName } from './meta'
 import type { Directory } from './useDirectory'
 
 const FIELD = 'h-8 w-full rounded border border-input bg-input px-2 text-[13px] text-foreground'
@@ -103,7 +103,7 @@ export function NewTaskDialog({
                 <option value="">Nobody</option>
                 {directory.agents.map((a) => (
                   <option key={a.slug} value={`agent:${a.slug}`}>
-                    {a.name || displayAgent(a.slug)}
+                    {agentName(a.slug, [a])}
                   </option>
                 ))}
                 {directory.people.map((m) => (

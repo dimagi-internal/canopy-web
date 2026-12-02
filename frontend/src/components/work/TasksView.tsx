@@ -28,7 +28,7 @@ import { usePageState } from '@/widget/usePageState'
 import { TASK_RESOURCE, useResource } from '@/widget/useResource'
 
 import { BulkBar } from './BulkBar'
-import { DEFAULT_CATEGORY_NAMES, PRIORITIES, STATUS_CATEGORY, STATUS_ORDER, displayAgent, type Category } from './meta'
+import { DEFAULT_CATEGORY_NAMES, PRIORITIES, STATUS_CATEGORY, STATUS_ORDER, agentName, type Category } from './meta'
 import { NewTaskDialog } from './NewTaskDialog'
 import { SavedViews } from './SavedViews'
 import { TaskBoard, movePatch } from './TaskBoard'
@@ -312,8 +312,8 @@ export function TasksView({
       return STATUS_ORDER.flatMap((s) => rows.filter((t) => t.status === s).map((t) => t.key))
     }
     if (state.layout === 'calendar') return rows.map((t) => t.key)
-    return groupTasks(rows, state.group, names).flatMap((g) => g.tasks.map((t) => t.key))
-  }, [shown, state.layout, state.group, names])
+    return groupTasks(rows, state.group, names, directory.agents).flatMap((g) => g.tasks.map((t) => t.key))
+  }, [shown, state.layout, state.group, names, directory.agents])
 
   // ---- selection ----
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
@@ -570,7 +570,7 @@ export function TasksView({
             <option value="none">Unassigned</option>
             {directory.agents.map((a) => (
               <option key={a.slug} value={`agent:${a.slug}`}>
-                {a.name || displayAgent(a.slug)}
+                {agentName(a.slug, [a])}
               </option>
             ))}
             {directory.people.map((m) => (

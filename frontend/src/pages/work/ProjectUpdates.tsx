@@ -4,19 +4,23 @@ import { Button, StatusBadge } from 'canopy-ui/ui'
 import { postUpdate, publishUpdate, setUpdateSettings, type Health, type ProjectDetail, type ProjectUpdate } from '@/api/work'
 import { Markdown } from '@/components/Markdown'
 import { Section } from '@/components/objectPage/settingsLayout'
-import { HEALTHS, displayAgent, displayPerson, healthMeta } from '@/components/work/meta'
+import { useAgentName } from '@/components/people/ActorChip'
+import { HEALTHS, displayPerson, healthMeta } from '@/components/work/meta'
 import { relativeAge } from '@/lib/relativeAge'
 
-function authorOf(u: ProjectUpdate): string {
-  if (u.author_agent) return displayAgent(u.author_agent)
+/** An agent's display name by slug (`useAgentName`). */
+type NameOf = (slug: string) => string
+
+function authorOf(u: ProjectUpdate, nameOf: NameOf): string {
+  if (u.author_agent) return nameOf(u.author_agent)
   if (u.author_email) return displayPerson(u.author_email)
   return 'someone'
 }
 
 /** ", published by …" for an agent's update — the person, or the lead agent itself. */
-function publishedBy(u: ProjectUpdate): string {
+function publishedBy(u: ProjectUpdate, nameOf: NameOf): string {
   if (!u.author_agent) return ''
-  if (u.published_by_agent) return `, published by ${displayAgent(u.published_by_agent)}`
+  if (u.published_by_agent) return `, published by ${nameOf(u.published_by_agent)}`
   if (u.published_by_email) return `, published by ${displayPerson(u.published_by_email)}`
   return ''
 }
@@ -56,6 +60,7 @@ export function UpdatesSection({
   handle: string
   onChanged: () => void
 }): JSX.Element {
+  const nameOf = useAgentName(workspace)
   const latest = detail.latest_update ?? null
   const drafts = detail.draft_updates ?? []
   const diff = diffSummary(latest?.diff)
@@ -72,8 +77,8 @@ export function UpdatesSection({
           <div className="mb-2 flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
             <HealthChip health={latest.health} />
             <span>
-              {authorOf(latest)}
-              {publishedBy(latest)}
+              {authorOf(latest, nameOf)}
+              {publishedBy(latest, nameOf)}
             </span>
             <span title={latest.published_at ?? latest.created_at}>
               {relativeAge(latest.published_at ?? latest.created_at, new Date(), { seconds: false })}
@@ -121,10 +126,11 @@ function LeadAgentPublishes({
 }): JSX.Element | null {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const nameOf = useAgentName(workspace)
   const lead = detail.agent_slug
   if (!lead) return null
   const on = Boolean(detail.lead_agent_may_publish)
-  const name = displayAgent(lead)
+  const name = nameOf(lead)
   if (!detail.may_decide) {
     return on ? (
       <p className="mt-3 text-[12px] text-muted-foreground" data-testid="lead-agent-publishes">
@@ -228,10 +234,11 @@ function DraftRow({
   const [health, setHealth] = useState<Health>(HEALTHS.find((h) => h.value === draft.health)?.value ?? 'on_track')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const nameOf = useAgentName(workspace)
   return (
     <li className="px-3 py-2 text-[13px]" data-testid={`draft-${draft.id}`}>
       <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
-        <span>Draft by {authorOf(draft)}</span>
+        <span>Draft by {authorOf(draft, nameOf)}</span>
         <span>{relativeAge(draft.created_at, new Date(), { seconds: false })}</span>
       </div>
       {draft.body && <Markdown className="text-[13px]">{draft.body}</Markdown>}

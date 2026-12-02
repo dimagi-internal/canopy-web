@@ -4,7 +4,7 @@ import { Button } from 'canopy-ui/ui'
 import { scopedPath } from '@/lib/scopedLinks'
 import { type ProjectDetail, type ProjectPatch } from '@/api/work'
 import { PriorityPicker } from '@/components/work/bits'
-import { PROJECT_STATUSES, displayAgent, priorityLabel } from '@/components/work/meta'
+import { PROJECT_STATUSES, agentName, priorityLabel } from '@/components/work/meta'
 import {
   PersonalBadge,
   AgentPicker,
@@ -139,7 +139,7 @@ export function PropertyHeader({
         <span className="font-mono">{detail.address}</span>
         {detail.ext_id && lead && (
           <span>
-            {displayAgent(lead)}’s {detail.ext_id}
+            {agentName(lead, directory.agents)}’s {detail.ext_id}
           </span>
         )}
         {detail.drive_folder_url && (

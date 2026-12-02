@@ -9,7 +9,7 @@ import { Button } from 'canopy-ui/ui'
 
 import { bulkTasks, type BulkResult, type Task, type TaskActionName, type TaskPatch } from '@/api/work'
 
-import { PRIORITIES, STATUS_ORDER, displayAgent, statusName } from './meta'
+import { PRIORITIES, STATUS_ORDER, agentName, statusName } from './meta'
 import type { Directory } from './useDirectory'
 
 const SELECT =
@@ -93,7 +93,7 @@ export function BulkBar({
           <option value="-">Nobody</option>
           {directory.agents.map((a) => (
             <option key={a.slug} value={`agent:${a.slug}`}>
-              {a.name || displayAgent(a.slug)}
+              {agentName(a.slug, [a])}
             </option>
           ))}
           {directory.people.map((m) => (

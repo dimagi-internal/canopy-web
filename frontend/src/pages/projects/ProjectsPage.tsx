@@ -17,7 +17,7 @@ import {
   type ProjectSort,
   type ProjectStatusFilter,
 } from '@/components/work/ProjectTable'
-import { displayAgent } from '@/components/work/meta'
+import { agentName } from '@/components/work/meta'
 import { UpdatesDueChip } from '@/components/work/projectBits'
 import { PageHeader } from '@/components/PageHeader'
 import { CreateButton } from '@/components/CreateButton'
@@ -177,7 +177,7 @@ export function NewProjectDialog({
                 <option value="">None</option>
                 {directory.agents.map((a) => (
                   <option key={a.slug} value={a.slug}>
-                    {a.name || displayAgent(a.slug)}
+                    {agentName(a.slug, [a])}
                   </option>
                 ))}
               </select>

@@ -7,7 +7,7 @@ import type { CSSProperties, JSX } from 'react'
 import { useParams } from 'react-router-dom'
 import { cn } from 'canopy-ui/lib'
 
-import { agentName, displayAgent, displayPerson } from '@/components/work/meta'
+import { agentName, displayPerson } from '@/components/work/meta'
 import { useDirectory } from '@/components/work/useDirectory'
 
 /** Who to show: an agent by slug, or a person by email. Names and avatars are
@@ -28,7 +28,7 @@ export interface ActorView {
 /** The words and picture for one actor. */
 export function actorView(actor: Actor): ActorView {
   const isAgent = actor.kind === 'agent'
-  const name = (actor.name ?? '').trim() || (isAgent ? displayAgent(actor.slug) : displayPerson(actor.email))
+  const name = isAgent ? agentName(actor.slug, [actor]) : (actor.name ?? '').trim() || displayPerson(actor.email)
   const hover = isAgent ? `@${actor.slug} · Agent` : actor.email
   return {
     name,
