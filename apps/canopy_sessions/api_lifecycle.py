@@ -79,7 +79,7 @@ def _set_status(request: HttpRequest, session_id: uuid.UUID, status: str) -> dic
             ownership.note_closed(session, request.user)
     else:
         control.unarchive_session(session, user=request.user)
-    return session_out(session)
+    return session_out(session, viewer=request.user)
 
 
 @router.post("/", response={200: SessionOut, **refusals(422)}, summary="Create a chat session")
@@ -186,7 +186,7 @@ def create_session(request: HttpRequest, payload: SessionCreateIn):
         ownership=declared,
     )
     _ring_prepare(session)
-    return session_out(session)
+    return session_out(session, viewer=request.user)
 
 
 def _guest_app(request: HttpRequest):
@@ -330,7 +330,7 @@ def set_session_notify(request: HttpRequest, session_id: uuid.UUID, payload: Ses
     if session.notify_every_completion != payload.every_completion:
         session.notify_every_completion = payload.every_completion
         session.save(update_fields=["notify_every_completion", "updated_at"])
-    return session_out(session)
+    return session_out(session, viewer=request.user)
 
 
 @router.put("/{session_id}/title", response=SessionOut, summary="Rename a session")
@@ -353,7 +353,7 @@ def set_session_title(request: HttpRequest, session_id: uuid.UUID, payload: Sess
             groups.session_group(session.pk),
             {"type": "session.title_updated", "title": title},
         )
-    return session_out(session)
+    return session_out(session, viewer=request.user)
 
 
 @router.post("/{session_id}/move", response=SessionOut, summary="Move a session to another workspace")
@@ -377,7 +377,7 @@ def move_session(request: HttpRequest, session_id: uuid.UUID, payload: SessionMo
         filing.move(session, payload.workspace, by=request.user)
     except filing.FilingError as exc:
         raise HttpError(exc.status, str(exc)) from exc
-    return session_out(session)
+    return session_out(session, viewer=request.user)
 
 
 @router.post("/{session_id}/send", response=SendOut, summary="Send a message")
@@ -450,7 +450,7 @@ def fork_session(request: HttpRequest, session_id: uuid.UUID, payload: ForkIn):
         raise HttpError(409, str(exc))
     except ValueError as exc:
         raise HttpError(422, str(exc))
-    return session_out(fork)
+    return session_out(fork, viewer=request.user)
 
 
 @router.post(

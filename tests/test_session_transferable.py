@@ -72,8 +72,7 @@ def test_a_writer_who_is_not_an_operator_may_move_their_session():
     c = Client()
     c.force_login(editor)
     rows = {r["id"]: r for r in c.get("/api/canopy-sessions/").json()}
-    # An EDITOR of the workspace — not an admin, so the old `operatorIn` gate hid
-    # Transfer from them — may move the session they started.
+    # An EDITOR of the workspace, not an admin of it, may move the session they started.
     assert rows[str(sessions[0].pk)]["can_transfer"] is True
     # The detail read says the same.
     assert c.get(f"/api/canopy-sessions/{sessions[0].pk}").json()["can_transfer"] is True
@@ -82,3 +81,60 @@ def test_a_writer_who_is_not_an_operator_may_move_their_session():
     c.force_login(reader)
     rows = {r["id"]: r for r in c.get("/api/canopy-sessions/").json()}
     assert rows[str(sessions[2].pk)]["can_transfer"] is False
+
+
+def test_a_lifecycle_response_says_who_may_move_it():
+    """A write that answers with the session (create, rename, notify, archive)
+    answers for its caller, as the detail read does: the editor who just
+    started or renamed a chat sees it is theirs to move."""
+    (_owner, editor, _boxadmin, _reader), sessions = _world()
+    c = Client()
+    c.force_login(editor)
+    created = c.post("/api/canopy-sessions/", {"agent_slug": "hal"}, content_type="application/json")
+    assert created.status_code == 200, created.content
+    assert created.json()["can_transfer"] is True
+    assert created.json()["started_by_you"] is True
+    own = sessions[0]
+    renamed = c.put(f"/api/canopy-sessions/{own.pk}/title", {"title": "mine"},
+                    content_type="application/json")
+    assert renamed.status_code == 200, renamed.content
+    assert renamed.json()["can_transfer"] is True
+    notify = c.put(f"/api/canopy-sessions/{own.pk}/notify", {"every_completion": True},
+                   content_type="application/json")
+    assert notify.json()["can_transfer"] is True
+    assert c.post(f"/api/canopy-sessions/{own.pk}/archive").json()["can_transfer"] is True
+
+
+def test_the_list_reads_who_may_move_once_per_page():
+    """`can_transfer` on a list page is read once for the page (`mark_transferable`):
+    more sessions, on more boxes the viewer administers, add no query."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    (owner, _editor, boxadmin, _reader), sessions = _world()
+    ws, agent = sessions[0].workspace, sessions[0].agent
+
+    def add(i):
+        box = Runner.objects.create(name=f"box-{i}", kind=Runner.CLOUD, host=f"c-{i}", owner=owner,
+                                    workspace=ws, status=Runner.ONLINE, last_heartbeat_at=timezone.now())
+        RunnerAdmin.objects.create(runner=box, user=boxadmin)
+        s = Session.objects.create(workspace=ws, agent=agent, created_by=boxadmin,
+                                   origin=Session.ORIGIN_WEB, title=f"s{i}")
+        RunnerBinding.objects.create(session=s, runner=box, host=box.host, session_key=str(s.pk),
+                                     live_seen_at=timezone.now())
+
+    c = Client()
+    c.force_login(boxadmin)
+    url = "/api/canopy-sessions/?state=all"
+    add(0)
+    assert c.get(url).status_code == 200  # warm the login session
+    with CaptureQueriesContext(connection) as few:
+        rows = c.get(url).json()
+    for i in range(1, 8):
+        add(i)
+    with CaptureQueriesContext(connection) as many:
+        more = c.get(url).json()
+    assert len(more) == len(rows) + 7
+    assert all(r["can_transfer"] for r in more if r["title"].startswith("s"))
+    assert len(many.captured_queries) == len(few.captured_queries), (
+        len(few.captured_queries), len(many.captured_queries))
