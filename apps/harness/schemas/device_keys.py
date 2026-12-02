@@ -125,6 +125,10 @@ class RunnerDeviceKeyOut(Schema):
     #: that this key, the caller's own machine, waits on: approving it signs for it,
     #: and a keeper passes the vault key on.
     zk_vouch_agents: list[DeviceKeyVouchOut] = []
+    #: On an agent's list: the agent, when this key already holds its vault key but a
+    #: credential a person delegated still waits for someone to sign for the machine. Any
+    #: manager of the agent's vault may, whoever owns the runner.
+    zk_sign_agents: list[DeviceKeyVouchOut] = []
     #: Where the box says its ECDH private key lives (see RunnerDeviceKeyIn).
     ecdh_store: str = ""
     #: On the list: agents the caller administers whose secrets this key can

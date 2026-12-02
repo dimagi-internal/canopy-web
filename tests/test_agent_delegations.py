@@ -32,7 +32,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.credentials import accounts, delegations, vault_engine
-from apps.agents.models import Agent, AgentAdmin, AgentCredential
+from apps.agents.models import Agent, AgentAdmin, AgentCredential, AgentVaultEndorsement, AgentVaultWrap
 from apps.harness import drills, services
 from apps.harness.models import Runner, RunnerAssignment, Turn
 from apps.passkeys.testing import grant_step_up
@@ -449,6 +449,32 @@ def test_a_machine_that_holds_it_reseals_it_for_a_new_one(agent, owner, github, 
     r = c.put(work["reseal_path"], {"value_zk": value, "expect": work["expect"]},
               content_type="application/json")
     assert r.status_code == 409 and r.json()["error"] == "zk_value_changed"
+
+
+def _sign_offers(agent, user) -> dict:
+    rows = _client(user).get(f"/api/agents/{agent.slug}/device-keys").json()
+    return {r["ecdh_jkt"]: [a["slug"] for a in r["zk_sign_agents"]] for r in rows}
+
+
+def test_a_machine_holding_the_vault_key_but_unsigned_is_offered_to_the_vaults_manager(
+        agent, owner, github, machine, runner):
+    """A copy of the vault key granted without a signature (the CLI's grant) left the
+    machine waiting for the delegated token with nothing for anyone to click."""
+    key, _, _ = machine
+    _lend(agent, owner, github)
+    assert _sign_offers(agent, owner) == {key.ecdh_jkt: []}   # it holds the token: nothing to sign
+
+    new, _, _ = a_machine(runner, runner.owner)
+    agent.zk_kv = 1
+    agent.save(update_fields=["zk_kv"])
+    for k in (key, new):
+        AgentVaultWrap.objects.create(agent=agent, kv=1, kind="device", device_key=k, wrap={})
+    # The owner does not own the runner, and is offered it all the same.
+    assert _sign_offers(agent, owner) == {key.ecdh_jkt: [], new.ecdh_jkt: ["echo"]}
+
+    AgentVaultEndorsement.objects.create(agent=agent, kind="device", target=new.ecdh_jkt, key_jkt=new.ecdh_jkt,
+                                         endorser=owner, endorser_jkt="x", sig="x")
+    assert _sign_offers(agent, owner)[new.ecdh_jkt] == []     # signed: a keeper passes it on
 
 
 def test_a_reseal_to_anyone_else_or_dropping_a_holder_is_refused(agent, owner, github, machine, runner):
