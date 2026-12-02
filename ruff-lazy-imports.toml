@@ -238,7 +238,6 @@
 "apps/realtime/groups.py" = ["PLC0415"]  # 1
 "apps/realtime/origin.py" = ["PLC0415"]  # 1
 "apps/realtime/signals.py" = ["PLC0415"]  # 3
-"apps/realtime/snapshot.py" = ["PLC0415"]  # 1
 "apps/retention/apps.py" = ["PLC0415"]  # 2
 "apps/retention/policy.py" = ["PLC0415"]  # 1
 "apps/retention/rules.py" = ["PLC0415"]  # 2

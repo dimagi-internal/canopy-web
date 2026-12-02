@@ -220,9 +220,9 @@ def annotate_projects(projects: list[AgentProject], *, viewer=None) -> list[Agen
 def waiting_on_you_by_project(project_ids: list[int], viewer) -> dict[int, int]:
     """Per PROJECT, the tasks `viewer` may read that wait on them (`waiting=me`), in one
     query. Per agent it is `services.board_counts`."""
-    from .services import filter_tasks, task_read_q  # noqa: PLC0415 — services imports work
+    from .services import waiting_on_you  # noqa: PLC0415 — services imports work
 
-    mine = filter_tasks(AgentTask.objects.filter(task_read_q(viewer)), user=viewer, waiting="me")
+    mine = waiting_on_you(viewer)
     return dict(mine.filter(project_id__in=project_ids).order_by().values("project_id")
                 .annotate(n=Count("pk")).values_list("project_id", "n"))
 

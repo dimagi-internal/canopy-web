@@ -29,7 +29,7 @@ from . import published_profiles as profiles_mod
 from .credentials.vault_health import vault_health
 from . import grants as grants_mod
 from .models import Agent, AgentProject, AgentTask
-from .services import board_counts, filter_tasks, home_scopes, project_read_q, task_read_q, waiting_q
+from .services import board_counts, home_scopes, project_read_q, task_read_q, waiting_on_you, waiting_q
 from .setup import DONE, OPTIONAL, setup_steps
 from .tree import agents_in_tree
 
@@ -129,7 +129,7 @@ def _counts(agents: list[Agent], viewer, within: set[str]) -> dict[int, dict]:
     for kind, rows in {
         "open_tasks": readable.filter(status__in=AgentTask.LIVE_STATUSES),
         "waiting_tasks": readable.filter(waiting_q()),
-        "waiting_on_you": filter_tasks(readable, user=viewer, waiting="me"),
+        "waiting_on_you": waiting_on_you(viewer, readable),
     }.items():
         for agent_id, n in board_counts(rows, agents, scopes=scopes).items():
             out[agent_id][kind] = n

@@ -31,7 +31,7 @@ import { QueuedTurns } from '@/components/supervisor/QueuedTurns'
 import { AlertList } from '@/components/alerts/AlertList'
 import { loadAlerts } from '@/api/alerts'
 import { AgentKpiCard } from '@/components/supervisor/AgentKpiCard'
-import { WaitingOnYou, loadWaitingOnYou } from '@/components/supervisor/WaitingOnYou'
+import { WaitingOnYou, loadWaitingOnYou, waitingOnBoard } from '@/components/supervisor/WaitingOnYou'
 import { ChatSessionsPanel } from '@/components/chat/ChatSessionsPanel'
 import { InstallPrompt } from '@/pwa/InstallPrompt'
 import { PushToggle } from '@/pwa/PushToggle'
@@ -50,6 +50,9 @@ function BandError({ message }: { message: string }): JSX.Element {
 }
 
 // The supervisor's screens. The feed is home; the rest live behind the menu.
+// How long a burst of live waiting deltas settles before the list is re-read.
+const WAITING_RELOAD_MS = 400
+
 const SCREENS = [
   { id: 'feed', label: 'Feed' },
   { id: 'waiting', label: 'Waiting on you' },
@@ -130,6 +133,15 @@ export default function SupervisorPage(): JSX.Element {
   // to the mount fetch above until the socket delivers a snapshot.
   const live = useLiveSupervisor()
 
+  // A waiting delta (or a reconnect's snapshot) says the set may have moved, not
+  // what moved for YOU: re-read the list, lightly debounced so a burst of
+  // deltas (one per agent touched) is one read.
+  useEffect(() => {
+    if (live.waitingRev === 0) return
+    const t = setTimeout(reloadWaiting, WAITING_RELOAD_MS)
+    return () => clearTimeout(t)
+  }, [live.waitingRev, reloadWaiting])
+
   // Re-poll runners so the table's facts (code, branch, readiness) follow without
   // a reload — they ride the REST runner, not the live socket overlay. The fleet
   // list is the costliest read canopy-web serves, so with the socket carrying
@@ -149,14 +161,13 @@ export default function SupervisorPage(): JSX.Element {
       const lr = liveById[r.id]
       return lr ? { ...r, status: lr.status, last_heartbeat_at: lr.last_heartbeat_at } : r
     }) ?? null
-  // Waiting count per agent + total: prefer the live value once a snapshot lands,
-  // else derive from the fetched waiting tasks.
-  const waitingCountFor = (slug: string): number =>
-    (waiting ?? []).filter((t) => t.agent_slug === slug).length
+  // Waiting on you, per agent and in total: the list the Waiting tab shows is
+  // the number (`GET /api/me/tasks/?waiting=me`), so the headline, the badge and
+  // the tab never disagree. The snapshot's own waiting-on-you counts stand in
+  // only until the list has loaded.
   const waitingFor = (slug: string): number =>
-    live.hasSnapshot && slug in live.waiting ? live.waiting[slug] : waitingCountFor(slug)
-  const liveTotalWaiting = Object.values(live.waiting).reduce((a, b) => a + b, 0)
-  const totalWaiting = live.hasSnapshot ? liveTotalWaiting : (waiting?.length ?? 0)
+    waiting ? waitingOnBoard(waiting, slug) : (live.waiting[slug] ?? 0)
+  const totalWaiting = waiting ? waiting.length : live.hasSnapshot ? live.totalWaiting : 0
 
   // The app-icon count. Android honours this; elsewhere it no-ops.
   useEffect(() => {
