@@ -411,7 +411,7 @@ def get_session_info(request: HttpRequest, session_id: uuid.UUID):
     session._turn_runner_name = newest_claimed.claimed_by.name if newest_claimed else None
     turns = list(
         turns_qs.select_related(
-            "agent", "chat_session", "claimed_by__owner", "enqueued_by", "pinned_runner",
+            "agent", "chat_session", "canopy_session", "claimed_by__owner", "enqueued_by", "pinned_runner",
             "requested_turn_mode_by", "raised_from_task", "initiator_user", "initiator_contact",
             "parent_turn__claimed_by",
         ).order_by("-created_at")[:SESSION_INFO_TURNS]

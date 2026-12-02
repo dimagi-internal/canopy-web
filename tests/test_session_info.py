@@ -101,33 +101,37 @@ def test_a_web_chat_with_no_runner_has_no_binding(world):
     assert body["session"]["created_by"] == "jj@dimagi.com"
 
 
-def test_turn_rows_cost_no_query_per_runner_owner(world):
-    """Each turn's "Runs in" names its runner's owner (`claimed_by_owner_name`):
-    `claimed_by__owner` is joined, so more turns on more laptops add no query."""
+def _new_turn(world, i, **kw):
+    who = User.objects.create_user(f"p{i}", f"p{i}@dimagi.com", "pw")
+    box = Runner.objects.create(name=f"box-{i}", kind=Runner.EMDASH, host=f"h{i}", owner=who,
+                                workspace=world["session"].workspace, status=Runner.ONLINE,
+                                last_heartbeat_at=timezone.now())
+    return Turn.objects.create(agent=world["session"].agent, origin=Turn.ORIGIN_API,
+                               idempotency_key=f"n{i}", prompt="x", status=Turn.DONE,
+                               claimed_by=box, **kw)
+
+
+def test_turn_rows_cost_no_query_per_turn(world):
+    """Each turn row names its runner's owner (`claimed_by_owner_name`) and links
+    the session it drove (`canopy_session_url`, from `chat_session` or
+    `canopy_session`): all joined, so the panel costs the same with one turn as
+    with many, whichever way each turn names its session."""
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
     c = Client()
     c.force_login(world["owner"])
     url = f"/api/canopy-sessions/{world['session'].pk}/info"
+    _new_turn(world, 0, canopy_session=world["session"])
     assert c.get(url).status_code == 200  # warm the login session
-    with CaptureQueriesContext(connection) as one:
+    with CaptureQueriesContext(connection) as few:
         assert c.get(url).status_code == 200
-    ace = world["session"].agent
-    for i in range(4):
-        who = User.objects.create_user(f"p{i}", f"p{i}@dimagi.com", "pw")
-        box = Runner.objects.create(name=f"box-{i}", kind=Runner.EMDASH, host=f"h{i}", owner=who,
-                                    workspace=world["session"].workspace, status=Runner.ONLINE,
-                                    last_heartbeat_at=timezone.now())
-        Turn.objects.create(agent=ace, origin=Turn.ORIGIN_API, idempotency_key=f"n{i}", prompt="x",
-                            status=Turn.DONE, claimed_by=box, session_key="c-cc-ace-task-d4bf")
-    with CaptureQueriesContext(connection) as five:
+    for i in range(1, 7):
+        _new_turn(world, i, **({"canopy_session": world["session"]} if i % 2
+                               else {"session_key": "c-cc-ace-task-d4bf"}))
+    with CaptureQueriesContext(connection) as many:
         body = c.get(url).json()
-    assert len(body["turns"]) == 5
-    assert {t["claimed_by_owner_name"] for t in body["turns"]} >= {"p0", "p3"}
-    # Login/session middleware varies by a query or two per request; what must
-    # not grow is a user lookup per turn (each runner's owner).
-    def users(ctx):
-        return sum('FROM "auth_user"' in q["sql"] for q in ctx.captured_queries)
-    assert users(five) == users(one)
-    assert len(five) <= len(one) + 3
+    assert len(body["turns"]) == 8
+    assert {t["claimed_by_owner_name"] for t in body["turns"]} >= {"p0", "p6"}
+    assert sum(bool(t["canopy_session_url"]) for t in body["turns"]) == 4
+    assert len(many) == len(few), [q["sql"] for q in many.captured_queries]

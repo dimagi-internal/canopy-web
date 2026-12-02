@@ -258,7 +258,7 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
                           if sensitive else None),
         # May the viewer move it to another runner (`access.may_move`): anyone who may
         # write in it, or an admin of its box. A list reads it once per page
-        # (`mark_movable`); without a viewer, nobody.
+        # (`mark_transferable`); without a viewer, nobody.
         "can_transfer": (session._can_transfer if hasattr(session, "_can_transfer")
                          else viewer is not None and access.may_move(viewer, session)),
         "started_by_name": _started_by_name(session),
