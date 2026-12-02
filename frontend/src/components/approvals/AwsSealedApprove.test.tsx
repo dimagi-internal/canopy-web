@@ -7,6 +7,7 @@ const machinesToSealTo = vi.fn()
 const makeSealedSession = vi.fn()
 const putSealedSession = vi.fn()
 const unlock = vi.fn()
+const getAwsGrant = vi.fn()
 vi.mock('@/aws/sealedSession', () => ({
   approveSealedGrant: (...a: unknown[]) => approveSealedGrant(...a),
   machinesToSealTo: (...a: unknown[]) => machinesToSealTo(...a),
@@ -14,6 +15,7 @@ vi.mock('@/aws/sealedSession', () => ({
   SealedSessionError: class extends Error {},
 }))
 vi.mock('@/api/awsSealed', () => ({
+  getAwsGrant: (...a: unknown[]) => getAwsGrant(...a),
   getSealing: async () => ({ grant: 5, machines: {} }),
   putSealedSession: (...a: unknown[]) => putSealedSession(...a),
 }))
@@ -28,6 +30,11 @@ import { AwsSealedApprove } from './AwsSealedApprove'
 const CARD = { id: 9, can_decide: true, status: 'pending' } as unknown as ApprovalCard
 const STEP = { agent: 'ace', request: 5 }
 const SESSION = { valueZk: 'zks1:x', expiresAt: '2030-01-01T01:00:00Z' }
+
+const inMinutes = (m: number) => new Date(Date.now() + m * 60_000).toISOString()
+const grant = (ends: number, keysEnd: number) => ({
+  id: 5, status: 'approved', expires_at: inMinutes(ends), sealed_session_expires_at: inMinutes(keysEnd),
+})
 
 afterEach(() => {
   cleanup()
@@ -69,16 +76,33 @@ describe('AwsSealedApprove', () => {
   })
 
   it('renewing makes new keys with one touch and hands them over, never approving again', async () => {
+    getAwsGrant.mockResolvedValue(grant(120, 20))
     unlock.mockResolvedValue({ userId: '7', publicJwk: {} })
     machinesToSealTo.mockResolvedValue({ to: [{ kind: 'device', target: 't', publicJwk: {} }] })
     makeSealedSession.mockResolvedValue(SESSION)
     putSealedSession.mockResolvedValue({})
     render(<AwsSealedApprove card={{ ...CARD, status: 'done', can_decide: false }} step={STEP} comment="" renew
                              onCard={() => undefined} />)
-    fireEvent.click(screen.getByTestId('aws-sealed-run'))
+    fireEvent.click(await screen.findByTestId('aws-sealed-run'))
     await waitFor(() => expect(screen.getByTestId('aws-sealed-done')).toBeTruthy())
     expect(unlock).toHaveBeenCalledTimes(1)
     expect(approveSealedGrant).not.toHaveBeenCalled()
     expect(putSealedSession).toHaveBeenCalledWith('ace', 5, { value_zk: 'zks1:x', expires_at: '2030-01-01T01:00:00Z' })
+  })
+
+  it('an approved grant whose keys last as long as it does says so, with no button to press', async () => {
+    getAwsGrant.mockResolvedValue(grant(15, 15))
+    render(<AwsSealedApprove card={{ ...CARD, status: 'done', can_decide: false }} step={STEP} comment="" renew
+                             onCard={() => undefined} />)
+    expect((await screen.findByTestId('aws-sealed-held')).textContent).toContain('nothing more to do')
+    expect(screen.queryByTestId('aws-sealed-run')).toBeNull()
+  })
+
+  it('never offers new keys when too little of the grant is left for AWS to make them', async () => {
+    getAwsGrant.mockResolvedValue(grant(8, 2))
+    render(<AwsSealedApprove card={{ ...CARD, status: 'done', can_decide: false }} step={STEP} comment="" renew
+                             onCard={() => undefined} />)
+    await screen.findByTestId('aws-sealed-held')
+    expect(screen.queryByTestId('aws-sealed-run')).toBeNull()
   })
 })

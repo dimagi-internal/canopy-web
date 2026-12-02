@@ -10,6 +10,7 @@ type S = components['schemas']
 export type AwsSealedRole = S['AwsSealedRoleOut']
 export type AwsSealedHolder = S['AwsSealedHolderOut']
 export type AwsSealing = S['AwsSealingOut']
+export type AwsRoleRequest = S['AwsRoleRequestOut']
 export type ZkRecipients = S['ZkRecipientsOut']
 
 export async function listSealedRoles(): Promise<AwsSealedRole[]> {
@@ -33,6 +34,12 @@ export async function putSealedKey(role: string, body: { access_key_id: string; 
 export async function deleteSealedKey(role: string, agent = '') {
   const res = await apiV2.DELETE('/api/aws/sealed-keys/{role}', { params: { path: { role }, query: { agent } } })
   return unwrap(res, 'deleteSealedKey')
+}
+
+/** One of the agent's grants, with when it ends and when the keys its machines hold end. */
+export async function getAwsGrant(slug: string, requestId: number): Promise<AwsRoleRequest | undefined> {
+  const res = await apiV2.GET('/api/agents/{slug}/aws-role-requests', { params: { path: { slug } } })
+  return (Array.from(unwrap(res, 'getAwsGrant')) as AwsRoleRequest[]).find((r) => r.id === requestId)
 }
 
 export async function getSealing(slug: string, requestId: number): Promise<AwsSealing> {
