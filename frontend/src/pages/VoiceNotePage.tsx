@@ -5,21 +5,30 @@ import { Button } from 'canopy-ui/ui'
 import { listMyAgents } from '@/api/agents'
 import { CanopyWordmark } from '@/brand/CanopyWordmark'
 import { scopedPath } from '@/lib/scopedLinks'
-import { startSessionWith } from '@/lib/startSession'
+import { sendMessage } from '@/api/chat'
+import { SentButUndelivered, startSessionWith, type StartedSession } from '@/lib/startSession'
 import type { ListenDeps } from '@/listen/controller'
 import type { Pairing } from '@/listen/store'
 import { VoiceNote, type NoteView } from '@/listen/voiceNote'
 import { Centered, defaultDeps, Meter, MicBlocked, Problem, SlowLaptop, useClock, useMicPermission, useWakeLock } from './ListenPage'
 
-/** Sends the words to the agent, as this person: a new chat, the note its first message. */
+/**
+ * Sends the words to the agent, as this person: a new session, the note its first message.
+ * `send` throws `SentButUndelivered` when the session was made but the words did not go;
+ * `resend` then puts them into that same session, so a retry never makes a second one.
+ */
 export interface NoteSender {
-  send(agent: { slug: string; workspace: string }, text: string): Promise<{ id: string; workspace: string }>
+  send(agent: { slug: string; workspace: string }, text: string): Promise<StartedSession>
+  resend(session: StartedSession, text: string): Promise<void>
   agentName(agent: { slug: string; workspace: string }): Promise<string | null>
 }
 
 export const browserSender: NoteSender = {
   send: (agent, text) =>
     startSessionWith({ agent, text, titlePrefix: 'Voice note: ', titleWords: 8, metadata: { source: 'voice_note' } }),
+  async resend(session, text) {
+    await sendMessage(session.id, text)
+  },
   async agentName(agent) {
     const page = await listMyAgents({ limit: 200 })
     const found = page.items.find((a) => a.slug === agent.slug && a.workspace === agent.workspace)
@@ -37,7 +46,7 @@ type Screen =
  * /listen/voice?agent=<slug>&workspace=<slug> — a voice note to an agent, from the account
  * menu (Voice assistant adds it there when its person turns it on). Record here, the paired
  * laptop reads it with its own speech model (voiceNote.ts), the words come back to edit, and
- * Send opens a chat with the agent with them as the first message. Mounted outside the app
+ * Send opens a session with the agent with them as the first message. Mounted outside the app
  * shell, like /listen.
  */
 export function VoiceNotePage({ deps: given, sender = browserSender }: { deps?: ListenDeps; sender?: NoteSender } = {}): JSX.Element {
@@ -172,7 +181,8 @@ function useNoteView(note: VoiceNote): NoteView {
   return view
 }
 
-function NoteScreen({
+/** The note once recording starts; exported for its tests. */
+export function NoteScreen({
   note, agent, agentName, sender, onAgain, onRepair,
 }: {
   note: VoiceNote
@@ -191,6 +201,8 @@ function NoteScreen({
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState('')
+  // The session a send made before its words failed to go: a retry sends into it.
+  const [undelivered, setUndelivered] = useState<StartedSession | null>(null)
 
   useEffect(() => {
     if (view.status === 'done') setText(view.text)
@@ -202,9 +214,16 @@ function NoteScreen({
     setSending(true)
     setSendError('')
     try {
-      const chat = await sender.send(agent, words)
-      navigate(scopedPath(chat.workspace, `/sessions/${chat.id}`))
+      let session: StartedSession
+      if (undelivered) {
+        await sender.resend(undelivered, words)
+        session = undelivered
+      } else {
+        session = await sender.send(agent, words)
+      }
+      navigate(scopedPath(session.workspace, `/sessions/${session.id}`))
     } catch (e) {
+      if (e instanceof SentButUndelivered) setUndelivered(e.session)
       setSendError(e instanceof Error && e.message ? e.message : `Couldn’t send it to ${agentName}. Try again.`)
       setSending(false)
     }
@@ -253,6 +272,15 @@ function NoteScreen({
           className="w-full rounded-xl border border-input bg-card px-3 py-2.5 text-base leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
         {sendError && <Problem>{sendError}</Problem>}
+        {undelivered && (
+          <p className="text-sm text-muted-foreground">
+            The session with {agentName} was started, but the words didn’t reach it. Send tries again in the same session, or{' '}
+            <Link to={scopedPath(undelivered.workspace, `/sessions/${undelivered.id}`)} className="underline underline-offset-4">
+              Open the session
+            </Link>
+            .
+          </p>
+        )}
         <Button className="h-12 rounded-xl gap-2 text-base" disabled={!text.trim() || sending} onClick={() => void send()}>
           {sending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Send className="size-4" aria-hidden />}
           Send to {agentName}
