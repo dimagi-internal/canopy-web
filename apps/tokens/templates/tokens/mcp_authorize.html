@@ -60,7 +60,7 @@
       </div>
     </form>
   </div>
-  {{ stepped_up|yesno:"true,false"|json_script:"stepped-up" }}
+  {{ stepped_up|json_script:"stepped-up" }}
   {{ api_base|json_script:"api-base" }}
   <script>
   // Allow runs a passkey step-up first (`/api/passkeys/step-up/*`, the same
