@@ -198,7 +198,7 @@ def _me_payload(person: Person) -> dict:
         d["asserted_by"] = (f.asserted_by_agent.slug if f.asserted_by_agent_id
                             else (f.asserted_by_user.email if f.asserted_by_user_id else ""))
         d["source_turn_id"] = str(f.source_turn_id) if f.source_turn_id else None
-        d["learned_by"] = (f.asserted_by_agent.name or f.asserted_by_agent.slug
+        d["learned_by"] = (f.asserted_by_agent.display_name
                            if f.asserted_by_agent_id else "")
         d["provenance_site"] = dict(f.provenance_site or {})
         facts.append(d)
@@ -358,7 +358,7 @@ def session_memory_payload(person: Person, session) -> dict:
                               "reach": hcp.reach_label(hcp.grant_sources(g))}
                              if g is not None else None)
     return {"session_id": str(session.pk), **state,
-            "agent": ({"slug": agent.slug, "name": agent.name or agent.slug}
+            "agent": ({"slug": agent.slug, "name": agent.display_name}
                       if agent is not None else None),
             "categories": list(hcp.HELD_CATEGORIES),
             # HCP v2 6.1.5.2: what a grant is for, in words, shown before the act.
@@ -968,10 +968,10 @@ def _viewers(person: Person, user) -> dict:
 
     live = viewers.live(person)
     taken = {v.agent_id for v in live}
-    return {"viewers": [{"agent": v.agent.slug, "name": v.agent.name or v.agent.slug,
+    return {"viewers": [{"agent": v.agent.slug, "name": v.agent.display_name,
                          "granted_at": v.granted_at, "last_viewed_at": v.last_viewed_at}
                         for v in live],
-            "agents": [{"slug": a.slug, "name": a.name or a.slug}
+            "agents": [{"slug": a.slug, "name": a.display_name}
                        for a in _pickable_agents(user) if a.pk not in taken]}
 
 

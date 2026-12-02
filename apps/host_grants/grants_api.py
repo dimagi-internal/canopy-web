@@ -135,7 +135,7 @@ def _out(grant, words: dict | None = None) -> HostGrantOut:
         **words,
         id=grant.pk, site=grant.app.name,
         agent=grant.agent.slug if grant.agent_id else "",
-        agent_name=(grant.agent.name or grant.agent.slug) if grant.agent_id else "",
+        agent_name=grant.agent.display_name if grant.agent_id else "",
         scope=grant.scope, granted_at=grant.created_at, expires_at=grant.expires_at,
         confirmed=grant.confirmed_at is not None,
         requested=grant.requested_at is not None,

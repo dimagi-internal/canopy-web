@@ -105,5 +105,5 @@ def agents_key_opens(key: RunnerDeviceKey, agents: list, facts=None) -> list[Dev
         return []
     from apps.agents.credentials import zk
 
-    return [DeviceKeyAgentOut(slug=a.slug, name=a.name or a.slug) for a in agents
+    return [DeviceKeyAgentOut(slug=a.slug, name=a.display_name) for a in agents
             if device_keys.runner_serves_agent(key.runner, a, facts) and not zk.device_waits(a, key)]

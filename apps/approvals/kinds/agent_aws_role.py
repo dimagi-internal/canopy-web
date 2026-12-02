@@ -70,7 +70,7 @@ class AgentAwsRole(Kind):
     def describe(self, p: Params) -> Described:
         row = _row(p.request)
         agent = row.agent
-        name = agent.name or agent.slug
+        name = agent.display_name
         arn = aws_grants.roles().get(row.role, "")
         what = aws_grants.summary(row.role) or "(canopy has no summary for this role)"
         lasts = duration_words(row.minutes)

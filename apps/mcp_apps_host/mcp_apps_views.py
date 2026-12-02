@@ -425,7 +425,7 @@ def resolve_for_viewer(session, viewer: Viewer, row: ViewRow) -> host_gateway.Si
     grant = found.grant
     if grant is None:
         raise ViewRefusal(GATES[6], host_gateway.no_grant_message(
-            app.name, found.reason, (session.agent.name or session.agent.slug) if session.agent_id else "the agent"))
+            app.name, found.reason, session.agent.display_name if session.agent_id else "the agent"))
     try:
         return host_gateway.context_for_grant(
             app, grant, turn_id="", agent_slug=(session.agent.slug if session.agent_id else "canopy"),

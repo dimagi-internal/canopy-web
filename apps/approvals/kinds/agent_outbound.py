@@ -64,7 +64,7 @@ class AgentOutbound(Kind):
 
     def describe(self, p: Params) -> Described:
         agent = _agent(p.agent)
-        name = agent.name or agent.slug
+        name = agent.display_name
         asked_by = _email(p.asked_by) if p.asked_by.strip() else ""
         act = _act(p)
         plan = [f"{name} may {act}", "This yes covers that one action only"]

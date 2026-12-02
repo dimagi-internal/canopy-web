@@ -1,5 +1,7 @@
 """Agent models: agent."""
 
+import re
+
 from django.conf import settings
 from django.db import models
 
@@ -11,6 +13,15 @@ from ..read_mode import default_interface
 #: An argument not passed, so read from the database. `None` is an answer (not
 #: a member), so it cannot also mean "not given".
 UNREAD = object()
+
+
+def slug_title(slug: str) -> str:
+    """An agent's name when all you have is its slug: "connect-helper" → "Connect Helper".
+
+    Split on `-`, `_` and whitespace, capitalise each word's first letter, leave the
+    rest as written — the same as the frontend's `displayAgent`. Use `Agent.display_name`
+    when you hold the agent: its own `name` wins."""
+    return " ".join(w[:1].upper() + w[1:] for w in re.split(r"[-_\s]+", slug or "") if w)
 
 
 class Agent(models.Model):
@@ -220,6 +231,14 @@ class Agent(models.Model):
         from .. import mailbox
 
         return self.email.strip().lower() if mailbox.describe(self)["kind"] == "google" else ""
+
+    @property
+    def display_name(self) -> str:
+        """The one rule for an agent's display name: its `name`, else its slug title-cased.
+
+        The frontend's `agentName` (`frontend/src/components/work/meta.ts`) is the
+        same rule; keep them identical (`tests/test_agent_display_name.py`)."""
+        return (self.name or "").strip() or slug_title(self.slug)
 
     @property
     def is_stored(self) -> bool:

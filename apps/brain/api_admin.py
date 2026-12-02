@@ -275,7 +275,7 @@ def _outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "breadth": findings.breadth_label(o, reach[o.pk]["sessions"]),
              "sightings": findings.sighting_times(o),
              "may_set_status": may_set(o),
-             "fixer": ({"slug": f.slug, "name": f.name or f.slug} if (f := fixer[o.pk]) is not None else None),
+             "fixer": ({"slug": f.slug, "name": f.display_name} if (f := fixer[o.pk]) is not None else None),
              "fix_session": fixing.get(o.pk),
              "may_request_fix": as_person and acting is None and fixer[o.pk] is not None and may_set(o),
              "sessions": [named[s] for s in cited.get(str(o.pk), []) if s in named],

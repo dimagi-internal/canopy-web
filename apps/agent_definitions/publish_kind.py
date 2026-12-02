@@ -57,7 +57,7 @@ class AgentDefinitionPublish(Kind):
         from . import services  # noqa: PLC0415 — services imports this module
 
         agent, rev = self._target(p)
-        name = agent.name or agent.slug
+        name = agent.display_name
         writer = rev.author_user and Agent.objects.filter(user_id=rev.author_user_id).exclude(pk=agent.pk).first()
         changed = services.diff(rev, agent.live_revision) if agent.live_revision_id else []
         plan = [f"{c['status']}: {c['path']}" for c in changed[:40]]

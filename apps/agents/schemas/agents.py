@@ -555,6 +555,8 @@ class AgentOut(StrictModel):
     id: int
     slug: str
     name: str
+    #: The name to show: `name`, else the slug title-cased (`Agent.display_name`).
+    display_name: str
     description: str
     persona: str
     email: str

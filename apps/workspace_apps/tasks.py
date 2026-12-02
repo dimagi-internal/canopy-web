@@ -112,7 +112,7 @@ def _name(user=None, agent=None, fallback: str = "") -> str | None:
     if user is not None:
         return (user.get_full_name() or "").strip() or user.email or user.get_username()
     if agent is not None:
-        return agent.name or agent.slug
+        return agent.display_name
     return fallback or None
 
 

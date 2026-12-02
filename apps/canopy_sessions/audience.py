@@ -119,7 +119,7 @@ def _coaches(session) -> dict[int, str]:
         if not WorkspaceMembership.objects.filter(user_id=person, workspace_id__in=scope).exists():
             continue                      # the rule reads only people in a workspace the coach covers
         if r.agent.user_id:
-            out[r.agent.user_id] = r.agent.name or r.agent.slug
+            out[r.agent.user_id] = r.agent.display_name
     return out
 
 
@@ -139,7 +139,7 @@ def _asked_reviewers(session) -> dict[int, str]:
             .filter(session=session, user_id=person, revoked_at__isnull=True, expires_at__gt=timezone.now(),
                     review_session__isnull=False)
             .select_related("agent"))
-    return {a.agent_id: (a.agent.name or a.agent.slug) for a in asks}
+    return {a.agent_id: a.agent.display_name for a in asks}
 
 
 def _learning_readers(session) -> set[int]:
@@ -226,7 +226,7 @@ def summary(session, viewer) -> dict:
     extras: list[str] = []
 
     if session.contact_id:
-        agent = (session.agent.name or session.agent.slug) if session.agent_id else ""
+        agent = session.agent.display_name if session.agent_id else ""
         label = (f"The visitor who started it, and {agent}'s admins (read-only)" if agent
                  else "The visitor who started it")
     elif meta.get(EMAIL_THREAD_KEY) or meta.get("source") == "email":
@@ -243,7 +243,7 @@ def summary(session, viewer) -> dict:
             owner = Runner.objects.filter(owner_id__in=owners).select_related("owner").first()
             label = f"{_name(owner.owner if owner else None)}'s machine" + _added(len(others - owners), False)
     elif session.origin == Session.ORIGIN_RUNNER and session.agent_id and session.created_by_id is None:
-        agent = session.agent.name or session.agent.slug
+        agent = session.agent.display_name
         label = f"{agent}'s admins (the agent's own work)"
         if others:
             label += _added(len(others), False).replace(" they added", " added")

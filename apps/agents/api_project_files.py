@@ -121,7 +121,7 @@ def _tell_the_people(project, rev, agent, *, what: str) -> None:
     from django.core.mail import send_mail  # noqa: PLC0415 — only an agent's publish pays
 
     url = links.scoped_url(project.workspace, f"/projects/{project.handle}") + "#files"
-    name = agent.name or agent.slug
+    name = agent.display_name
     summary = f"{name} {what} revision {rev.number} of {project.address}'s files"
     try:
         events.record([{"source": "agents.project_files", "kind": "project.files.published_by_agent",

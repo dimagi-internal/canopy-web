@@ -122,7 +122,7 @@ class CoachingRoleOut(Schema):
 
 
 def _coach_out(role) -> dict:
-    return {"id": role.pk, "kind": "agent", "slug": role.agent.slug, "name": role.agent.name or role.agent.slug,
+    return {"id": role.pk, "kind": "agent", "slug": role.agent.slug, "name": role.agent.display_name,
             "workspace": role.workspace_id, "created_at": role.created_at}
 
 

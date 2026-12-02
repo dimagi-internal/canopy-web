@@ -87,7 +87,7 @@ def readers(user) -> dict:
         ids |= perms.user_ids_with(agent.workspace_id, perms.OWN)
         people = _people(ids - {user.pk})
         if people:
-            agent_admins.append({"agent": agent.slug, "name": agent.name or agent.slug, "people": people})
+            agent_admins.append({"agent": agent.slug, "name": agent.display_name, "people": people})
     return {"coaches": coaches, "workspace_admins": ws_admins, "agent_admins": agent_admins}
 
 

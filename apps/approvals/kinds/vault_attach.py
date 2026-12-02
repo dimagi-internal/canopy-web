@@ -53,7 +53,7 @@ class VaultAttachAgent(Kind):
 
     def describe(self, p: Params) -> Described:
         v, agent = _vault(p.vault_id), _agent(p.agent)
-        name = agent.name or agent.slug
+        name = agent.display_name
         return Described(
             workspace=v.workspace_id,
             title=f"Give {name} the vault \"{v.name}\"",

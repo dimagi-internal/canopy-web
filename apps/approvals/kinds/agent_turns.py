@@ -44,7 +44,7 @@ class AgentRunTurns(Kind):
 
     def describe(self, p: Params) -> Described:
         agent = self._agent(p.agent)
-        name = agent.name or agent.slug
+        name = agent.display_name
         prompts = [s.strip() for s in p.prompts if s.strip()]
         if not prompts:
             raise KindError("prompts must not be empty")

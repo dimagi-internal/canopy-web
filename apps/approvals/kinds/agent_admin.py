@@ -46,7 +46,7 @@ class AgentAdminAdd(Kind):
     def describe(self, p: Params) -> Described:
         agent = _agent(p.agent)
         email = _email(p.email)
-        name = agent.name or agent.slug
+        name = agent.display_name
         return Described(
             workspace=agent.workspace_id,
             title=f"Make {email} an admin of {name}",

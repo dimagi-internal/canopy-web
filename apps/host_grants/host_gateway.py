@@ -304,12 +304,12 @@ def resolve(turn_id: str, *, reason: str = "", ask_person: bool = True) -> SiteC
         if ask_person:
             ask(found.waiting, reason)
             _push_ask(session, found.waiting)
-        raise GatewayRefusal("unconfirmed", page_grant_asked(agent.name or agent.slug),
+        raise GatewayRefusal("unconfirmed", page_grant_asked(agent.display_name),
                              waiting=True)
     if grant is None:
         code = {EXPIRED: "expired", REVOKED: "revoked",
                 UNCONFIRMED: "unconfirmed"}.get(found.reason, "no_grant")
-        raise GatewayRefusal(code, no_grant_message(site, found.reason, agent.name or agent.slug))
+        raise GatewayRefusal(code, no_grant_message(site, found.reason, agent.display_name))
 
     # The grant is per arrival, not per conversation: a visitor who
     # arrived under `sensitive_data` can reach it from an OLDER conversation that no
