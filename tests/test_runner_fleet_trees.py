@@ -817,7 +817,7 @@ def test_work_only_a_held_tree_could_take_grows_nothing(two_trees, aws):
 
 
 def test_a_machine_whose_leaving_runner_still_owes_work_is_never_parked(two_trees, aws, monkeypatch):
-    """A leaving runner that still owes a handoff keeps its whole machine up (#3091),
+    """A leaving runner that still owes a handoff keeps its whole machine up (`RunnerLeave`),
     whichever tree it serves, while its other runner sits idle or held."""
     from apps.canopy_sessions import runner_leave
     from apps.harness.models import RunnerLeave
