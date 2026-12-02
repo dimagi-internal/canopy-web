@@ -96,8 +96,8 @@ export function SessionContextSection({
 export function TurnContextNowSection({ loaded }: { loaded: Loaded<SessionContexts> }) {
   return (
     <Section
-      title="Turn context: for you, now"
-      note="What would happen if you sent a message now, and why. Rules that check a turn when a runner picks it up are not predicted here."
+      title="Run context: for you, now"
+      note="What would happen if you sent a message now, and why. Rules that check a run when a runner picks it up are not predicted here."
       testId="turn-context-now"
     >
       {loaded.state === "loading" ? (
@@ -117,7 +117,7 @@ function Withheld({ why }: { why: string }) {
   return (
     <div className="rounded border border-border bg-muted p-2" data-testid="turn-context-withheld">
       <p className="font-medium text-foreground">Withheld</p>
-      <p className="text-muted-foreground">{why || "You may not see what a turn here may do."}</p>
+      <p className="text-muted-foreground">{why || "You may not see what a run here may do."}</p>
     </div>
   );
 }
@@ -148,7 +148,7 @@ export function TurnContextDetails({ ctx, who }: { ctx: TurnContextView; who: "y
         {/* A refused turn never runs: no approval to speak of, and nothing it gets, said once. */}
         <Row label="Approval" value={refused ? "" : reviewText(ctx.review)} />
         <Row label="Also" value={refused ? "" : reviewFlags(ctx.review)} />
-        <Row label="What it gets" value={refused ? "nothing: a refused turn does not run" : ""} />
+        <Row label="What it gets" value={refused ? "nothing: a refused run does not start" : ""} />
       </dl>
       {!refused && ctx.credentials.length > 0 && (
         <div>
@@ -238,8 +238,8 @@ export function TurnRanAsView({ loaded }: { loaded: Loaded<TurnRanAs> | undefine
             label="Ran as"
             value={
               r.status === "unavailable"
-                ? `not recorded: ${r.note || "canopy could not record what this turn ran as"}`
-                : "not recorded (canopy did not keep this for this turn)"
+                ? `not recorded: ${r.note || "canopy could not record what this run ran as"}`
+                : "not recorded (canopy did not keep this for this run)"
             }
             testId="turn-ran-as-not-recorded"
           />
@@ -258,7 +258,7 @@ function Recorded({ r, ranAs, today }: { r: TurnRanAs; ranAs: NonNullable<TurnRa
     <>
       {r.differs ? (
         <p className="rounded border border-warning/30 bg-warning/10 p-2 text-foreground" data-testid="turn-ran-as-differs">
-          This turn ran as <strong>{ran}</strong>; today it would be <strong>{today}</strong>.
+          This run ran as <strong>{ran}</strong>; today it would be <strong>{today}</strong>.
         </p>
       ) : (
         <dl className="space-y-0.5">

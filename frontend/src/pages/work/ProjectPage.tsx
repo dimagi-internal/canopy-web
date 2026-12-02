@@ -36,6 +36,7 @@ import { ProjectShares } from '@/pages/work/ProjectShares'
 import { TASK_RESOURCE, useResource } from '@/widget/useResource'
 import { CanopyAIButton } from '@/widget/CanopyAIButton'
 import { useInlineLauncher } from '@/widget/assistant'
+import { StatusChip } from '@/components/StatusChip'
 
 /** How long a burst of task changes waits before the page's counts re-read. */
 const REFRESH_DEBOUNCE_MS = 600
@@ -280,7 +281,7 @@ export function ProjectPage(): JSX.Element {
       </Section>
     ),
     turns: (
-      <Section id="project-activity" title="Recent turns" description="Agent work on this project's tasks, newest first.">
+      <Section id="project-activity" title="Recent runs" description="Agent work on this project's tasks, newest first.">
         <ul className="divide-y divide-border rounded-lg border border-border bg-card">
           {turns.map((turn) => (
             <li key={turn.id}>
@@ -289,7 +290,7 @@ export function ProjectPage(): JSX.Element {
                 data-testid={`turn-${turn.id}`}
                 className="flex items-baseline gap-2 px-3 py-1.5 text-[13px] hover:bg-muted/50"
               >
-                <span className="w-20 shrink-0 text-[11.5px] text-muted-foreground">{turn.status}</span>
+                <span className="w-24 shrink-0"><StatusChip kind="run" status={turn.status} /></span>
                 <span className="min-w-0 flex-1 truncate text-foreground">{turn.prompt_preview || '(no prompt)'}</span>
                 <span className="shrink-0 text-[11.5px] text-muted-foreground">
                   {relativeAge(turn.created_at, new Date(), { seconds: false })}

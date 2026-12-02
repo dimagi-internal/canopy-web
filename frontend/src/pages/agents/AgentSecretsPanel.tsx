@@ -272,7 +272,7 @@ export function AgentSecretsPanel({
           body: (
             <>
               <p className="mb-3 text-[12px] text-muted-foreground" data-testid="agent-vault-log-note">
-                Each secret&rsquo;s own read history (who read it, from which machine and turn) opens from its row
+                Each secret&rsquo;s own read history (who read it, from which machine and run) opens from its row
                 under Secrets. Below: reads that looked wrong.
               </p>
               {alerts && alerts.length > 0

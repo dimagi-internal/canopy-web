@@ -144,7 +144,7 @@ export function TriggerEditor({
     // RunPackage gate deletes the same way).
     if (
       !window.confirm(
-        `Delete the trigger "${schedule.name}"?\n\nIt will stop starting turns. This cannot be undone.`,
+        `Delete the trigger "${schedule.name}"?\n\nIt will stop starting runs. This cannot be undone.`,
       )
     )
       return
@@ -285,7 +285,7 @@ export function TriggerEditor({
         ) : (
           <>
             <label className="mb-1 block text-[11px] text-muted-foreground">
-              {mail ? 'Prompt (optional — leads the mail turn’s own)' : 'Prompt'}
+              {mail ? 'Prompt (optional — leads the mail run’s own)' : 'Prompt'}
             </label>
             <input
               value={prompt}

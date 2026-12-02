@@ -178,7 +178,7 @@ export function ChatPeoplePanel({ sessionId, myRole, canAddPeople = false }: {
       editable: isOwner && !isChatOwner,
       why: [
         // Reading is not taking a turn. A viewer's role already says so; anyone else is told here.
-        p.turn_refusal && p.turn_refusal.code !== "cannot_write" ? "can read it, can't take a turn" : null,
+        p.turn_refusal && p.turn_refusal.code !== "cannot_write" ? "can read it, can't send messages" : null,
         p.needs_key
           ? (isChatOwner ? "owns the chat · needs a fresh copy of its key" : "needs the key to read it")
           : isChatOwner ? "owns the chat" : null,
@@ -291,7 +291,7 @@ export function CannotTakeATurn({
   if (fixed && !refusal) {
     return (
       <p className="rounded-md border border-success/40 bg-success/10 px-3 py-2 text-foreground" data-testid="turn-fixed">
-        {name} can take a turn here now.{" "}
+        {name} can send messages here now.{" "}
         <button type="button" className="text-primary underline" onClick={onDismiss}>Dismiss</button>
       </p>
     );
@@ -300,7 +300,7 @@ export function CannotTakeATurn({
   const agent = person.access_list_agent;
   const listHref = agent && workspace ? scopedPath(workspace, `/agents/${agent}/settings/roles`) : null;
   return (
-    <RefusalNotice title={`${name} can read this but can't take a turn.`} refusal={refusal} testId="added-cannot-take-a-turn">
+    <RefusalNotice title={`${name} can read this but can't send messages.`} refusal={refusal} testId="added-cannot-take-a-turn">
       {agent && refusal.code === "not_on_access_list" && (
         <button
           type="button"

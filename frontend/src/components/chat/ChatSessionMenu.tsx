@@ -221,7 +221,7 @@ export function ChatSessionMenu({
               <DropdownMenuSeparator />
             </>
           )}
-          <MenuSection>Conversation</MenuSection>
+          <MenuSection>Session</MenuSection>
           <DropdownMenuItem inset onClick={() => setPanel("people")}>People…</DropdownMenuItem>
           {joinUrl && (
             <DropdownMenuItem

@@ -47,7 +47,7 @@ export function AgentTurnsSection() {
         <WorkbenchSkeleton />
       ) : turns.length === 0 ? (
         <p className="text-[13px] text-muted-foreground">
-          No turns yet. A packaged turn records the request it advanced, what the agent did, the
+          No runs yet. A packaged run records the request it advanced, what the agent did, the
           deliverables — and, optionally, a link to the session transcript.
         </p>
       ) : (

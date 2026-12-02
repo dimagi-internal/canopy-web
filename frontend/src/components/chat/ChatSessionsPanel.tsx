@@ -570,7 +570,7 @@ export function ChatSessionsPanel({
                         {/* "Discovered" (found on a runner, not started here) is runner
                             machinery, for operators like the runner itself. */}
                         {s.origin === 'runner' && operatorIn(s.workspace) ? <span>· discovered</span> : null}
-                        {s.status !== 'active' ? <span>· {s.status}</span> : null}
+                        {s.status !== 'active' ? <span>· {statusWord('session', s.status).label}</span> : null}
                       </div>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:flex-col sm:flex-nowrap sm:items-end sm:gap-0.5">

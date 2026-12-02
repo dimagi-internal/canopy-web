@@ -259,7 +259,7 @@ describe('AgentAccessList', () => {
     expect(rows).toHaveLength(3)
     const ed = rows.find((r) => r.textContent?.includes('ed@dimagi.com')) as HTMLElement
     expect(ed.textContent).toContain('Editor')
-    expect(ed.textContent).toContain('A workspace editor: every turn needs approval')
+    expect(ed.textContent).toContain('A workspace editor: every run needs approval')
     const no = rows.find((r) => r.textContent?.includes('no@partner.org')) as HTMLElement
     expect(no.textContent).toContain('No access')
     expect(screen.queryAllByRole('combobox', { name: /Change role/ })).toHaveLength(0)

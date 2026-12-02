@@ -174,7 +174,7 @@ function SearchDetail({ s, hybrid, canPreview }: { s: SearchRecord; hybrid: bool
   return (
     <div className="space-y-3 px-4 pb-4 pl-11">
       <div className="text-xs text-muted-foreground">
-        <span>{s.purpose === TURN_START ? 'Looked you up at the start of a turn, using its prompt as the question.' : `Searched to ${s.purpose.replace(/^to\s+/i, '')}.`}</span>{' '}
+        <span>{s.purpose === TURN_START ? 'Looked you up at the start of a run, using its prompt as the question.' : `Searched to ${s.purpose.replace(/^to\s+/i, '')}.`}</span>{' '}
         {s.session_href && (
           <Link to={s.session_href} className="inline-flex items-center gap-1 text-primary hover:underline">
             Open the session{s.session_title ? ` “${s.session_title}”` : ''} <ExternalLink className="h-3 w-3" />

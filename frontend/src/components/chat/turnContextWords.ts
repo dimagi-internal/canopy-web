@@ -242,7 +242,7 @@ const STEP: Record<string, string> = {
   review_chat: "Review chat",
   sensitive: "Sensitive data",
   no_agent: "No agent",
-  stamp: "What the turn was let in as",
+  stamp: "What the run was let in as",
   blocked_sender: "Blocked sender",
 };
 

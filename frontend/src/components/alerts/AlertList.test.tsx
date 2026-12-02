@@ -102,7 +102,7 @@ describe('AlertList', () => {
     expect(first.queryByRole('button', { name: /^Dismiss$/ })).toBeNull()
     expect(first.getByRole('button', { name: 'Dismiss for everyone' })).toBeTruthy()
 
-    expect(within(rows[1]).getByText('Failed turns')).toBeTruthy()
+    expect(within(rows[1]).getByText('Failed runs')).toBeTruthy()
     expect(within(rows[1]).queryByRole('button', { name: 'Dismiss for everyone' })).toBeNull()
   })
 

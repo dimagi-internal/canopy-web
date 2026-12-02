@@ -57,8 +57,8 @@ export function ActAsYouPanel() {
         <h2 className="text-sm font-semibold text-foreground">Act-as-you permissions</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           An agent can act as you only after you confirm it with your passkey, for 30 minutes:
-          on canopy, when an agent in a turn you started asks and you approve (read-only or
-          read + write, only while that turn runs); on a host site, when you send from its
+          on canopy, when an agent in a run you started asks and you approve (read-only or
+          read + write, only while that run lasts); on a host site, when you send from its
           agent panel. Stop ends it now.
         </p>
       </div>

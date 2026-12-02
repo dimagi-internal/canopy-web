@@ -48,7 +48,7 @@ export function AgentMailboxControl({ slug, workspace, canEdit }: {
     if (box.kind === 'google') {
       return <span className="text-muted-foreground">Google mailbox — connect it under <a className="text-primary hover:underline" href="#cred-mailbox">External accounts</a>.</span>
     }
-    if (box.live) return <span className="text-success" data-testid="mailbox-hosted-live">Canopy-hosted ✓ — nothing to sign in; mail to it is this agent&rsquo;s turn.</span>
+    if (box.live) return <span className="text-success" data-testid="mailbox-hosted-live">Canopy-hosted ✓ — nothing to sign in; mail to it starts a run of this agent.</span>
     const why = box.route === 'taken' ? 'that address already goes somewhere else'
       : !box.verified ? `${box.domain} is waiting for its DNS records`
         : box.can_route ? 'not routed yet — save it again to route it'

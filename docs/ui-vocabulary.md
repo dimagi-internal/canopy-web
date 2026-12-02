@@ -55,7 +55,10 @@ at the bottom.
 5. **Internal names go behind Details**: ids, enums, runner names, template versions.
 
 `frontend/src/uiVocabulary.test.ts` fails when a retired word from the table reaches a member's
-screen; admin-only files it lets keep one are listed there with the reason.
+screen: in JSX text, in a prose string of any `.ts`/`.tsx` file ("turn" included, "Chat" as a
+heading), or as a raw `{x.status}` / `{x.origin}` child. A screen where this doc keeps a word gets
+an exemption for that one rule, on that one line, with the reason (`EXEMPT`); the screens not yet
+reworded are counted in `NOT_YET`, a list that only shrinks.
 
 ## Evidence
 

@@ -93,7 +93,7 @@ export function ProjectFiles({ workspace, handle }: { workspace: string; handle:
     <Section
       id="project-files"
       title="Files"
-      description="Skills, the scripts they run, and their docs, kept in a git repository canopy hosts for this project. What is published runs in its agents' turns, with its vault."
+      description="Skills, the scripts they run, and their docs, kept in a git repository canopy hosts for this project. What is published is used in its agents' runs, with its vault."
     >
       {draft && (
         <div className="mb-3 rounded-lg border border-warning bg-card px-3 py-2 text-[13px]" data-testid="project-files-draft">

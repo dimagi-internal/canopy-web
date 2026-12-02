@@ -152,7 +152,7 @@ export function useRunnerPlacement(
       setPlaceError(err.message)
       return
     }
-    setPlaceError(err instanceof Error ? err.message : 'Could not place the turn.')
+    setPlaceError(err instanceof Error ? err.message : 'Could not place the run.')
   }, [])
 
   const begin = useCallback(() => {

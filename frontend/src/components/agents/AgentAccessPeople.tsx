@@ -43,7 +43,7 @@ export function AgentAccessPeople({ members, roles }: { members: readonly AgentA
                 <span
                   key="why"
                   className={`text-[12px] ${r.role ? 'text-foreground-secondary' : 'text-warning'}`}
-                  title={r.manual_only ? 'Every turn needs approval before anything goes out' : undefined}
+                  title={r.manual_only ? 'Every run needs approval before anything goes out' : undefined}
                 >
                   {sourceWords(r)}
                   {r.manual_only ? ' · needs approval' : ''}

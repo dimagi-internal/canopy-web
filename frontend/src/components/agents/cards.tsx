@@ -144,7 +144,7 @@ export function TurnCard({ turn }: { turn: AgentTurnOut }) {
             <span title={turn.origin || undefined}>{turnTrigger(turn)}</span>
             {duration && <span>· {duration}</span>}
             {!turn.reported_at && !isJob && (
-              <span title="The agent did not file a close-out report for this turn">· no report</span>
+              <span title="The agent did not file a close-out report for this run">· no report</span>
             )}
           </div>
           <h3 className="text-[15px] font-semibold text-foreground mt-1 leading-snug">

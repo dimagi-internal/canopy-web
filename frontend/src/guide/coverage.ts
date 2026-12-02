@@ -81,7 +81,7 @@ export const NOT_PAGES: Record<string, string> = {
   '/w/:workspace/agents/:slug/overview': 'redirect: → Projects',
   '/w/:workspace/agents/:slug/work-products': 'redirect: → Projects',
   // Syncs are Status reports (a section of Turns); History is a view of Skills.
-  '/w/:workspace/agents/:slug/syncs': 'redirect: → Turns',
+  '/w/:workspace/agents/:slug/syncs': 'redirect: → Runs',
   '/w/:workspace/agents/:slug/history': 'redirect: → Skills history',
 }
 

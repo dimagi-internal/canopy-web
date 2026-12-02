@@ -197,7 +197,7 @@ export function AgentHowItRuns({
         <CopyCommand command={`canopy agent use ${slug}`} testId="agent-use-command" />
         <p className="text-[12px] text-muted-foreground">
           It installs {name}&rsquo;s plugin, lets this computer read its secrets, and records your sessions as
-          direct turns here. Who may: the editors, agent admins and owner on its access list.
+          direct runs here. Who may: the editors, agent admins and owner on its access list.
         </p>
         {readiness && (
           <p className="flex items-center gap-2 text-[12px] text-foreground" data-testid="viewer-readiness"
@@ -235,7 +235,7 @@ export function AgentHowItRuns({
       </Card>
 
       <Card title="Let it run on its own"
-            lede="Needs a runner: your own Mac with the runner app (set Private, it does only your work) or a fleet cloud box. Schedules, mail and dispatches start these turns.">
+            lede="Needs a runner: your own Mac with the runner app (set Private, it does only your work) or a fleet cloud box. Schedules, mail and dispatches start these runs.">
         <div>
           <Label>Runners it routes to</Label>
           {order === null && rules === null ? (
@@ -289,7 +289,7 @@ export function AgentHowItRuns({
         <p className="text-[12px] text-muted-foreground" data-testid="schedule-count">
           {schedules === null
             ? 'Schedules: …'
-            : `${enabledSchedules} schedule${enabledSchedules === 1 ? '' : 's'} on. They fire from canopy itself; a runner takes the turn.`}{' '}
+            : `${enabledSchedules} schedule${enabledSchedules === 1 ? '' : 's'} on. They fire from canopy itself; a runner takes the run.`}{' '}
           <Link to="../triggers" relative="path" className="text-primary hover:underline">Triggers</Link>
           {' · '}
           <a href="#routing" className="text-primary hover:underline">Routing</a>

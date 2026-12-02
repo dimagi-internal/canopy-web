@@ -127,12 +127,12 @@ describe('someone added who can read this but could not take a turn', () => {
     await pickPerson('new', 'New')
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     const notice = await screen.findByTestId('added-cannot-take-a-turn')
-    expect(notice.textContent).toContain("New can read this but can't take a turn.")
+    expect(notice.textContent).toContain("New can read this but can't send messages.")
     expect(screen.getByTestId('added-cannot-take-a-turn-why').textContent).toBe("New is not on ada's access list.")
     expect(screen.getByTestId('added-cannot-take-a-turn-fix').textContent).toBe(REFUSED.how_to_fix)
     expect(screen.getByTestId('add-to-access-list').textContent).toBe("Add New to ada's access list as read only")
     // The row says it too.
-    expect(screen.getByText("can read it, can't take a turn")).toBeTruthy()
+    expect(screen.getByText("can read it, can't send messages")).toBeTruthy()
   })
 
   it('adding the line adds read only for that person and says they can take a turn now', async () => {

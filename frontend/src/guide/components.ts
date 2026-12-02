@@ -12,7 +12,7 @@ export interface SystemComponent {
 export const COMPONENTS: SystemComponent[] = [
   {
     name: 'canopy-web',
-    what: 'The system of record and every human surface. Owns workspaces, agents, turns, items, schedules, sessions and published artifacts.',
+    what: 'The system of record and every human surface. Owns workspaces, agents, runs, items, schedules, sessions and published artifacts.',
   },
   {
     name: 'The canopy plugin',
@@ -20,7 +20,7 @@ export const COMPONENTS: SystemComponent[] = [
   },
   {
     name: 'Runners',
-    what: 'The execution substrate. A paired laptop or a cloud box. Claims turns and runs Claude Code.',
+    what: 'The execution substrate. A paired laptop or a cloud box. Claims runs and executes them with Claude Code.',
   },
   {
     name: 'Agents',
@@ -28,9 +28,9 @@ export const COMPONENTS: SystemComponent[] = [
   },
   {
     name: 'The harness',
-    what: 'The control plane joining them: turn lifecycle, claim and lease, the event ledger, routing.',
+    what: 'The control plane joining them: run lifecycle, claim and lease, the event ledger, routing.',
   },
 ]
 
 export const ONE_SENTENCE =
-  'A turn is the unit of work: canopy-web owns the record of turns, runners execute them wherever your compute happens to live, and the plugin is the library of what an agent knows how to do.'
+  'A run is the unit of work: canopy-web owns the record of runs, runners execute them wherever your compute happens to live, and the plugin is the library of what an agent knows how to do.'

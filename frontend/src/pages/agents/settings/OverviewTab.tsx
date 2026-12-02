@@ -83,7 +83,7 @@ export function OverviewTab({ agent, isAdmin, canRoute, admins, hold, setHold, c
               title="Hold"
               who="workspace editors and above"
               canEdit={canRoute}
-              description="Stop every runner from starting its turns; they wait queued until you release it."
+              description="Stop every runner from starting its runs; they wait queued until you release it."
             >
               <AgentHoldControl slug={agent.slug} hold={hold} canEdit={canRoute} onChange={setHold} />
             </Setting>
