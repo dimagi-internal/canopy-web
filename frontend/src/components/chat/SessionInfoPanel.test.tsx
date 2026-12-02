@@ -199,7 +199,7 @@ describe('originText', () => {
 
 describe('githubIdentityText', () => {
   it('says whose token it is and why', () => {
-    expect(githubIdentityText({ agent: 'hal', source: 'agent', repo: '' })).toBe("hal — this chat's own agent")
+    expect(githubIdentityText({ agent: 'hal', source: 'agent', repo: '' })).toBe("hal — this session's own agent")
     expect(githubIdentityText({ agent: 'hal', source: 'repo_default', repo: 'canopy-web' }))
       .toBe('hal — the default agent for the canopy-web repo')
     expect(githubIdentityText({ agent: '', source: 'none', repo: 'canopy-web' }))

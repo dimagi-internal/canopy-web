@@ -179,7 +179,7 @@ function Detail({ m, huddle }: { m: Message; huddle: Huddle }) {
     return <p className="text-[12px] text-foreground-secondary">Each idea, who does what and where it stands is under <a className="text-primary underline-offset-2 hover:underline" href="#huddle-outcome">What was decided</a> at the top of the page.</p>
   }
   if (m.cell?.block) return <BlockView block={m.cell.block as Block} member={m.from} arcs={arcsFor(huddle)} />
-  if (m.pending === 'hidden') return <p className="text-[12px] text-muted-foreground">You can see that it ran, not what it said — a turn&apos;s content is for the people who run the agent.</p>
+  if (m.pending === 'hidden') return <p className="text-[12px] text-muted-foreground">You can see that it ran, not what it said — a run&apos;s content is for the people who run the agent.</p>
   if (m.pending === 'waiting') return <p className="text-[12px] text-muted-foreground">{who(m.from)} is still working on its answer.</p>
   return (
     <div className="space-y-1 text-[12px]">

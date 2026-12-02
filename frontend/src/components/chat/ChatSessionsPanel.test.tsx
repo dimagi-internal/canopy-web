@@ -389,10 +389,10 @@ describe('ChatSessionsPanel — sessions on a parked runner', () => {
     expect(await screen.findByText('Parked one')).toBeTruthy()
     const row = screen.getByTestId('session-parked-parked')
     expect(row.className).toContain('opacity-60')
-    expect(row.textContent).toContain('runner paused')
+    expect(row.textContent).toContain('Computer paused')
     const status = screen.getByTestId('session-status-parked')
     expect(status.getAttribute('data-tone')).toBe('held')
-    expect(status.textContent).toBe('runner paused')
+    expect(status.textContent).toBe('Computer paused')
   })
 
   it('still offers the reveal toggle when EVERY session is parked', async () => {
@@ -443,7 +443,7 @@ describe('ChatSessionsPanel — status column', () => {
 
     const tone = (id: string) => screen.getByTestId(`session-status-${id}`).getAttribute('data-tone')
     expect(tone('ask')).toBe('asking')
-    expect(screen.getByTestId('session-status-ask').textContent).toBe('waiting on you')
+    expect(screen.getByTestId('session-status-ask').textContent).toBe('Waiting on you')
     expect(tone('run')).toBe('running')
     expect(tone('quiet')).toBe('idle')
   })

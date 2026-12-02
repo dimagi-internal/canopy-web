@@ -1,5 +1,4 @@
 import type { components } from "@/api/generated";
-import { toneClasses } from "canopy-ui/lib";
 import { triggerLabel } from "@/lib/vocabulary";
 
 export type Turn = components["schemas"]["TurnOut"];
@@ -49,19 +48,4 @@ export function matchesTurnFilters(turn: Turn, filters: TurnFilters): boolean {
   if (filters.origin && turn.origin !== filters.origin) return false;
   if (filters.status && turn.status !== filters.status) return false;
   return true;
-}
-
-/** Status → tinted-badge className, built only from semantic tokens. Unknown
- * statuses fall back to the muted style. */
-export const STATUS_TOKEN: Record<string, string> = {
-  done: toneClasses("success"),
-  failed: toneClasses("destructive"),
-  missed: toneClasses("warning"),
-  running: toneClasses("info"),
-  claimed: toneClasses("neutral"),
-  queued: toneClasses("neutral"),
-};
-
-export function statusToken(status: string): string {
-  return STATUS_TOKEN[status] ?? toneClasses("neutral");
 }

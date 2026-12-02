@@ -13,6 +13,7 @@ import { listTitle, PrivateMark } from '@/components/chat/privateConversation'
 import { StateDot as SharedStateDot } from '@/components/sessions/StateDot'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
 import { SessionActivity } from '@/components/sessions/SessionActivity'
+import { statusWord } from '@/lib/statusWords'
 import {
   linkKind,
   sessionMode,
@@ -315,7 +316,7 @@ export function IdeTree({
                           </span>
                           <span className="flex items-center gap-1 text-[11px]">
                             <StateDot state={kst} />
-                            {sessionDisplay(k).label}
+                            {statusWord('session', sessionDisplay(k).label).label}
                           </span>
                           <SessionActivity session={k} age={shortAge(k.last_activity_at, now)} />
                         </Link>

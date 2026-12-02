@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { WorkspaceBadge } from "@/components/WorkspaceBadge";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState, EmptyValue } from "@/components/EmptyState";
@@ -11,6 +11,8 @@ import { EventLogTable, McpCallsTable } from "@/components/activity/WorkspaceLog
 import { relativeAge } from "@/lib/relativeAge";
 import { runsInLabel, triggerLabel } from "@/lib/vocabulary";
 import { PhoneLine, Td, Th, Tr } from '@/components/DataTable'
+import { StatusChip } from "@/components/StatusChip";
+import { statusWord } from "@/lib/statusWords";
 import { useOperatorCheck } from "@/workspace/useOperatorCheck";
 import {
   type Turn,
@@ -19,7 +21,6 @@ import {
   originLabel,
   launcherOf,
   matchesTurnFilters,
-  statusToken,
 } from "@/components/activity/turnLog";
 
 const LIMIT = 20;
@@ -38,8 +39,11 @@ export default function ActivityPage() {
   // The Event log and MCP calls tabs, and where each run ran, are operator
   // machinery (docs/ui-vocabulary.md, "Where a session runs"). A
   // display hint: the server gates the logs themselves.
+  // Under /w/:workspace/activity that is the workspace's operators; only the
+  // unscoped /activity (every workspace) asks whether you operate any of them.
+  const { workspace } = useParams<{ workspace?: string }>();
   const operatorIn = useOperatorCheck();
-  const operator = operatorIn();
+  const operator = operatorIn(workspace);
   const tabs = TABS.filter((t) => operator || !t.operatorOnly);
   // ?log= picks the log, so a link can open the one you mean.
   const [params, setParams] = useSearchParams();
@@ -119,7 +123,7 @@ export default function ActivityPage() {
           onChange={(v) => setFilters((f) => ({ ...f, agent: v }))} />
         <FilterRow label="Trigger" value={filters.origin} options={origins} display={triggerLabel}
           onChange={(v) => setFilters((f) => ({ ...f, origin: v }))} />
-        <FilterRow label="Status" value={filters.status} options={statuses}
+        <FilterRow label="Status" value={filters.status} options={statuses} display={(s) => statusWord("run", s).label}
           onChange={(v) => setFilters((f) => ({ ...f, status: v }))} />
       </div>
 
@@ -201,9 +205,7 @@ function TurnRow({ turn, now, open, onToggle, showRunsIn, columns }: {
         )}
         <Td density="roomy">
           <span className="inline-flex flex-wrap items-center gap-2">
-            <span className={`inline-block rounded border px-1.5 py-0.5 text-xs ${statusToken(turn.status)}`}>
-              {turn.status}
-            </span>
+            <StatusChip kind="run" status={turn.status} />
             {sessionHref && (
               <Link to={sessionHref} onClick={(e) => e.stopPropagation()}
                 data-testid={`run-session-${turn.id}`}

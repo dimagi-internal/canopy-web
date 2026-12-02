@@ -42,7 +42,15 @@ at the bottom.
 1. **One concept, one word, on every screen.** A rename happens everywhere at once, or not at all.
 2. **Counts with the same label run the same query**, and every count links to the list it counts.
 3. **A status is a chip with a person's word** ("Running", "Waiting on you", "Done", "Failed"),
-   the same set on Sessions, Activity and Tasks.
+   the same set on Sessions, Activity and Tasks. One map holds the words for all three,
+   `frontend/src/lib/statusWords.ts::statusWord`, drawn by `frontend/src/components/StatusChip.tsx`:
+   - a **run**: Queued, Starting, Running, Waiting on you, Done, Failed, Missed (a schedule slot
+     that never ran), Interrupted (its computer stopped answering mid-run), Cancelled;
+   - a **session**: Running, Waiting on you, **Stalled** (it says it is running but has written
+     nothing for half an hour; `sessionDisplay.ts` decides when), Idle, Computer offline,
+     Computer paused;
+   - a **task**: its status category's name (Triage, Backlog, Todo, In progress, Done, Canceled),
+     or the workspace's own name for it.
 4. **An empty value is "—"**; an absent thing is a sentence ("No projects yet").
 5. **Internal names go behind Details**: ids, enums, runner names, template versions.
 
