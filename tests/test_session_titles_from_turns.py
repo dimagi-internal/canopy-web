@@ -27,6 +27,11 @@ pytestmark = pytest.mark.django_db
      "Catch-up brief from Jonathan (owner), 2026-10-03"),
     ("/echo:turn", ""),
     ("\nFix brief from Ada\nmore", "Fix brief from Ada"),
+    ("# Audit fixes: canopy-web (core screens)\n\nbody", "Audit fixes: canopy-web (core screens)"),
+    ("## **Ship the** `walker`", "Ship the walker"),
+    ("> quoted ask", "Quoted ask"),
+    ("- [ ] a checklist item", "A checklist item"),
+    ("#hashtag stays", "#hashtag stays"),
     ("Review the " + "very " * 30 + "long thing", None),
 ])
 def test_readable_title(prompt, title):
