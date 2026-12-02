@@ -57,7 +57,7 @@ export function AgentHoldBanner({
     >
       <div className="flex items-start justify-between gap-4">
         <div className="text-[13px] text-foreground">
-          <p className="font-medium">{name} is on hold — no runner starts its turns.</p>
+          <p className="font-medium">{name} is on hold — no runner starts its runs.</p>
           <p className="mt-0.5 text-[12px] text-muted-foreground">
             {hold.note && <>“{hold.note}” · </>}
             {hold.held_by_email && <>by {hold.held_by_email} · </>}

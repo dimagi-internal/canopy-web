@@ -46,18 +46,18 @@ import { invalidateDirectory, useDirectory } from './useDirectory'
 const STUCK_STATES = new Set(['waiting_runner', 'signed_out', 'unrouted', 'blocked', 'paused'])
 const TURN_WORDS: Record<string, string> = {
   picking_up: 'Picking it up',
-  queued_behind: 'Queued behind another turn',
+  queued_behind: 'Queued behind another run',
   waiting_runner: 'Waiting for its runner to come online',
   signed_out: 'Its runner is signed out of Claude',
   unrouted: 'No runner can take it',
   working: 'Working on it',
   blocked: 'Stopped to ask a question',
-  paused: 'Its runner went quiet mid-turn',
-  done: 'Last turn finished',
-  cancelled: 'Last turn cancelled',
-  missed: 'Last turn was missed',
-  failed: 'Last turn failed',
-  lost: 'Last turn was lost',
+  paused: 'Its computer went quiet mid-run',
+  done: 'Last run finished',
+  cancelled: 'Last run cancelled',
+  missed: 'Last run was missed',
+  failed: 'Last run failed',
+  lost: 'Last run was interrupted',
 }
 
 export function TaskDetailView({

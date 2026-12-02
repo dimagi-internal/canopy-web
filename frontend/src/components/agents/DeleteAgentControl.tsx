@@ -27,7 +27,7 @@ export function DeleteAgentControl({ slug, name, workspace }: { slug: string; na
   return (
     <div className="flex flex-col gap-2">
       <p className="text-[12px] text-muted-foreground">
-        Removes {name} and its tasks, turns, schedules and settings from canopy. Its GitHub repository is not
+        Removes {name} and its tasks, runs, schedules and settings from canopy. Its GitHub repository is not
         touched. Type <span className="font-mono text-foreground">{slug}</span> to confirm.
       </p>
       <div className="flex flex-wrap items-center gap-2">

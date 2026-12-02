@@ -117,7 +117,7 @@ export function ProjectMembers({
       {missing.length > 0 && (
         <div className="mb-3 rounded-lg border border-border bg-card px-3 py-2 text-[13px]" data-testid="box-owners-missing">
           <p className="text-[12px] text-muted-foreground">
-            These agents run on machines whose owners are not on this project, so turns there can&apos;t read its vaults:
+            These agents run on machines whose owners are not on this project, so runs there can&apos;t read its vaults:
           </p>
           <ul className="mt-1">
             {missing.map((o) => (

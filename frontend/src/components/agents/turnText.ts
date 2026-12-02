@@ -37,7 +37,7 @@ export function turnBody(turn: AgentTurnOut): string {
   const text = turn.summary.trim() || (turn.result_note ?? '').trim()
   // A turn's prompt and result are a log: below admin you read only the turns
   // you started (apps/harness/turn_access.py). Say so rather than show nothing.
-  if (!text && turn.content_hidden) return 'Details are visible to whoever started this turn, the agent’s admins, and workspace admins.'
+  if (!text && turn.content_hidden) return 'Details are visible to whoever started this run, the agent’s admins, and workspace admins.'
   return text
 }
 

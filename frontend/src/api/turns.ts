@@ -26,7 +26,7 @@ export async function listTurnEvents(turnId: string, after = 0): Promise<TurnEve
   const res = await apiV2.GET("/api/harness/turns/{turn_id}/events", {
     params: { path: { turn_id: turnId }, query: { after } },
   });
-  const data = unwrap(res, "Failed to load turn events");
+  const data = unwrap(res, "Failed to load run events");
   return data.events as TurnEvent[];
 }
 

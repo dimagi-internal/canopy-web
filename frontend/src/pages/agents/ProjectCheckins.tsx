@@ -73,7 +73,7 @@ export function CheckinsPanel({
               r.status === 'awaiting_confirm'
                 ? `Announced in #${c.channel_name}. Nothing is read until ${c.lead_email || 'the lead'} confirms there.`
                 : r.status === 'running'
-                  ? `${c.agent}'s turn is queued.`
+                  ? `${c.agent}'s run is queued.`
                   : `The run ${RUN_STATUS[r.status] ?? r.status}${r.note ? `: ${r.note}` : ''}.`,
             ),
           )

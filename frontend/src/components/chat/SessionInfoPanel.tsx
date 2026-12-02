@@ -61,7 +61,7 @@ export function SessionInfoPanel({ sessionId }: { sessionId: string }) {
       .catch(
         (e) =>
           !cancelled &&
-          setContexts({ state: "error", message: e instanceof Error ? e.message : "Could not load what a turn here may do." }),
+          setContexts({ state: "error", message: e instanceof Error ? e.message : "Could not load what a run here may do." }),
       );
     return () => {
       cancelled = true;
@@ -82,7 +82,7 @@ export function SessionInfoPanel({ sessionId }: { sessionId: string }) {
           asked.current.delete(turnId);
           setTurnContexts((m) => ({
             ...m,
-            [turnId]: { state: "error", message: e instanceof Error ? e.message : "Could not load what this turn ran as." },
+            [turnId]: { state: "error", message: e instanceof Error ? e.message : "Could not load what this run ran as." },
           }));
         });
     },

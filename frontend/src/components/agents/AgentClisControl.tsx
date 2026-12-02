@@ -111,7 +111,7 @@ export function AgentClisControl({ slug, initialClis, initialModels, canEdit }: 
                 className="min-h-8 rounded-md border border-border px-3 text-[13px] text-foreground disabled:opacity-50">
           {busy ? 'Saving…' : 'Save'}
         </button>
-        {done && <span className="text-[12px] text-success">Saved. New turns follow it; a conversation keeps the CLI it runs on.</span>}
+        {done && <span className="text-[12px] text-success">Saved. New runs follow it; a session keeps the CLI it runs on.</span>}
         {error && <span className="text-[12px] text-destructive" data-testid="agent-clis-error">{error}</span>}
       </div>
       <p className="mt-2 text-[12px] text-muted-foreground" data-testid="agent-clis-model-note">

@@ -161,7 +161,7 @@ describe('Turn context: for you, now', () => {
     expect(screen.getByTestId('turn-context-who-can-fix').textContent).toContain('owner@dimagi.com or an admin of agent')
     expect(screen.getByTestId('turn-context-now').querySelector('[data-deciding]')?.textContent).toContain('holds nothing')
     expect(screen.queryByTestId('turn-context-credentials')).toBeNull()
-    expect(screen.getByTestId('turn-context-now').textContent).toContain('nothing: a refused turn does not run')
+    expect(screen.getByTestId('turn-context-now').textContent).toContain('nothing: a refused run does not start')
   })
 
   it('a refusal recorded before refusals said how to fix them: no empty "how to fix" label', async () => {
@@ -247,7 +247,7 @@ describe('Turn context: one turn', () => {
     const row = screen.getAllByTestId('session-info-turn')[0]
     fireEvent.click(within(row).getAllByRole('button')[0])
     expect((await within(row).findByTestId('turn-ran-as-differs')).textContent)
-      .toBe('This turn ran as read mode; today it would be the whole agent.')
+      .toBe('This run ran as read mode; today it would be the whole agent.')
     expect(within(row).getByTestId('turn-ran-as').textContent).not.toMatch(BANNED)
   })
 

@@ -86,7 +86,7 @@ export function claudeDesktopLink(
   const key = session.session_key ?? ''
   if (!CLAUDE_SESSION_ID.test(key)) return null
   if (engine === 'claude-cli' && session.running) {
-    return { blocked: 'Its turn is running on the runner. Open it once the turn ends.' }
+    return { blocked: 'It is running on its computer now. Open it once the run ends.' }
   }
   return { href: `claude://resume?session=${key}` }
 }
@@ -222,7 +222,7 @@ export function SessionContextMenu({
       <Item
         onClick={() => onAction({ kind: 'stop' })}
         disabled={!busy || archived}
-        title={busy ? 'Cancel its open turn, or interrupt the agent' : 'Nothing is running'}
+        title={busy ? 'Cancel its open run, or interrupt the agent' : 'Nothing is running'}
         testId="ide-menu-stop"
       >
         Stop

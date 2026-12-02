@@ -90,8 +90,8 @@ export function SessionReviewPanel({
         already read.
       </p>
       <p>
-        It does not turn coaching on, reads no other session of yours, and sends no email. The chat and {name}'s
-        working log are yours in canopy, and the machine that runs the turn holds a copy while it works.
+        It does not turn coaching on, reads no other session of yours, and sends no email. The session and {name}'s
+        working log are yours in canopy, and the computer that does the run holds a copy while it works.
       </p>
       {offer.note && <p data-testid="session-review-note">{offer.note}</p>}
       <button

@@ -48,7 +48,7 @@ export function StateDot({ state, testId }: { state: IdeState; testId?: string }
 function ModeTag({ mode }: { mode: IdeMode }) {
   return (
     <span
-      title={mode === 'none' ? 'No canopy turn has been claimed for this session' : `${mode} mode`}
+      title={mode === 'none' ? 'No run has started for this session yet' : `${mode} mode`}
       className={clsx(
         'w-4 shrink-0 rounded text-center text-[11px] font-semibold leading-4',
         mode === 'manual' && 'bg-muted text-foreground',

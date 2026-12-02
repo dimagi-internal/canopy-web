@@ -213,7 +213,7 @@ export function ReplyPushEditor({
             onChange={(e) => setMode(e.target.value === 'stream' ? 'stream' : 'final')}
             className="rounded border border-input bg-input px-2 py-2 text-xs text-foreground"
           >
-            <option value="final">final: one post when a turn ends</option>
+            <option value="final">final: one post when a run ends</option>
             <option value="stream">stream: each reply as it lands</option>
           </select>
         </label>

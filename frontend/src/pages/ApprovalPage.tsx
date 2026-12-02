@@ -121,7 +121,7 @@ export function ApprovalPage(): JSX.Element | null {
           </ol>
           <p className="mt-2 text-[12px] text-muted-foreground">
             This is exactly what runs — canopy does it as you, with no agent involved
-            {card.kind === 'agent.run_turns' ? ', except this kind, which starts the turns listed' : ''}.
+            {card.kind === 'agent.run_turns' ? ', except this kind, which starts the runs listed' : ''}.
           </p>
         </div>
 

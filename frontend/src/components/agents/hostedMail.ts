@@ -29,7 +29,7 @@ export function hostedDomainOf(address: string, hosted: readonly string[]): stri
 
 /** What the mailbox field says under itself, given what is typed. */
 export function mailboxHint(address: string, hosted: readonly string[]): string {
-  if (hostedDomainOf(address, hosted)) return 'Canopy-hosted email — nothing to sign in. Mail to it becomes this agent’s turn.'
+  if (hostedDomainOf(address, hosted)) return 'Canopy-hosted email — nothing to sign in. Mail to it starts a run of this agent.'
   if (address.trim()) return 'An address it sends and reads mail as. You sign it in with Google later.'
   return hosted.length
     ? `An address it sends and reads mail as. One @${hosted[0]} is canopy-hosted: nothing to sign in.`

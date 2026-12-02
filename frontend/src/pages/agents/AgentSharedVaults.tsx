@@ -36,7 +36,7 @@ export function AgentSharedVaults({ slug, onLoaded }: {
     <div className="mt-5" data-testid="agent-shared-vaults">
       <h4 className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Also from shared vaults</h4>
       <p className="mb-2 text-[12px] text-muted-foreground">
-        Its turns also read these. A name here is overridden by the same name above.
+        Its runs also read these. A name here is overridden by the same name above.
       </p>
       <table className="w-full text-[12px]">
         <tbody className="divide-y divide-border">

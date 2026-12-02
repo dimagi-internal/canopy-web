@@ -129,9 +129,9 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/activity',
     home: '/home',
-    flat: 'personal/global: the fleet turn log across your workspaces (tenant twin: /w/:workspace/activity)',
+    flat: 'personal/global: every run across your workspaces (tenant twin: /w/:workspace/activity)',
     title: 'Activity (all workspaces)',
-    use: 'When you want to check whether a triggered turn actually ran, across your workspaces.',
+    use: 'When you want to check whether a triggered run actually happened, across your workspaces.',
   },
   {
     path: '/settings',
@@ -248,7 +248,7 @@ export const SURFACES: SurfaceDescriptor[] = [
     group: 'Letting an agent act as you',
     flat: 'personal/global: a request addressed to YOU alone (an agent asking to act as you), from any workspace, yours or not',
     title: 'Approval request for you',
-    use: 'When an agent in a turn you started asks to use canopy as you.',
+    use: 'When an agent in a run you started asks to use canopy as you.',
   },
   {
     path: '/confirm/page-permission/:grantId',
@@ -333,7 +333,7 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/w/:workspace/settings/admission-rules',
     title: 'Admission rules',
-    use: 'When you decide which turns are refused before they run.',
+    use: 'When you decide which runs are refused before they start.',
   },
   {
     path: '/w/:workspace/settings/roles',
@@ -381,7 +381,7 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/w/:workspace/settings/topology/runners',
     title: 'Runner topology',
-    use: 'When you want to know which runner each agent\'s turns land on.',
+    use: 'When you want to know which runner each agent\'s runs land on.',
   },
   {
     path: '/w/:workspace/runners/:runnerId',
@@ -589,7 +589,7 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/w/:workspace/activity',
     title: 'Activity',
-    use: 'When you want to check whether a triggered turn in this workspace ran.',
+    use: 'When you want to check whether a triggered run in this workspace happened.',
   },
   {
     path: '/w/:workspace/huddles',
@@ -634,7 +634,7 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/w/:workspace/agents/:slug/turns',
     group: 'Agent workspace',
-    title: 'Agent turns',
+    title: 'Agent runs',
     use: 'When you want to know what this agent has done.',
   },
   {

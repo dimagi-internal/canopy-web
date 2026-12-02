@@ -23,7 +23,7 @@ export function AboutPage() {
     ['agents', stats?.agents],
     ['skills', stats?.skills],
     ['runners online', stats?.runners_online],
-    ['turns executed', stats?.turns_executed],
+    ['runs executed', stats?.turns_executed],
     ['demos published', stats?.demos_published],
   ]
 

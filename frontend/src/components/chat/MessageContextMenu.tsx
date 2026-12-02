@@ -117,7 +117,7 @@ export function MessageContextMenu({
           role="menuitem"
           data-testid="message-menu-fork"
           disabled={busy}
-          title="A new session with the conversation up to the end of this turn, listed under this one. It runs in the same worktree, so both sessions see and edit the same files."
+          title="A new session with the conversation up to the end of this reply, listed under this one. It runs in the same worktree, so both sessions see and edit the same files."
           onClick={onFork}
           className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[13px] text-foreground enabled:hover:bg-muted disabled:cursor-default disabled:opacity-40"
         >

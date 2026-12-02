@@ -151,7 +151,7 @@ export function EmbedStart({
                         {PRIVATE_LABEL}
                       </span>
                     ) : (
-                      s.opening || 'Conversation'
+                      s.opening || 'Session'
                     )}
                   </span>
                   {/* What tells one apart from the next: when and where it

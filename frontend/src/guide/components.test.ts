@@ -12,6 +12,6 @@ describe('COMPONENTS', () => {
   })
 
   it('has a connecting sentence', () => {
-    expect(ONE_SENTENCE).toContain('turn')
+    expect(ONE_SENTENCE).toContain('A run is the unit of work')
   })
 })

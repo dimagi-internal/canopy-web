@@ -165,7 +165,7 @@ export function AllowedForAWhile({
         {rows.map((t) => {
           const title = titleOf(t.provider)
           const forWhat = t.agent
-            ? `Lent to ${t.agent} for turns you start, in ${t.workspace}`
+            ? `Lent to ${t.agent} for runs you start, in ${t.workspace}`
             : t.for_app
               ? `For the ${t.for_app_title ?? t.for_app} app, in ${t.workspace}`
               : `For your pages in ${t.workspace} that are not part of an app`

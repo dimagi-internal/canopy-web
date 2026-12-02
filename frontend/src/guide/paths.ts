@@ -71,7 +71,7 @@ export const USER_ROLES: UserRole[] = [
     note:
       'Chat, answer a question an agent is blocked on, approve or decline a task, read the board. ' +
       'Then choose where it runs: a cloud runner needs nothing from you, or pair your own ' +
-      'laptop so you can jump into the terminal mid-turn. Or skip agents entirely — mint a ' +
+      'laptop so you can jump into the terminal mid-run. Or skip agents entirely — mint a ' +
       'token in Settings and install the canopy plugin to use the plugin catalog in ' +
       'your own Claude Code sessions, with no fleet to run.',
   },
@@ -80,14 +80,14 @@ export const USER_ROLES: UserRole[] = [
     title: 'Author — you build and run',
     who: 'Someone shaping what an agent is, not just what it is doing today.',
     enforcement:
-      'Editor. Enforced on agents, schedules, turns and on every product surface — ' +
+      'Editor. Enforced on agents, schedules, runs and on every product surface — ' +
       'walkthroughs, shareouts, reviews, storyboards.',
     startHere: 'Open Agents → New agent (or run /canopy:create-agent in Claude Code), then follow its setup checklist.',
     surfaces: ['/w/:workspace/agents', '/w/:workspace/schedules', '/system'],
     note:
-      'Create and edit agents, run turns, record project links, edit schedules, assign ' +
+      'Create and edit agents, start runs, record project links, edit schedules, assign ' +
       'runners. The scaffold is a skeleton — persona and domain skills are yours to write. ' +
-      'You read the turns you started; the full turn log is an administrator\'s.',
+      'You read the runs you started; all of Activity is an administrator\'s.',
   },
   {
     id: 'administrator',
@@ -96,11 +96,11 @@ export const USER_ROLES: UserRole[] = [
     enforcement:
       'Admin. Reads every log; manages members and invites below admin; runs the ' +
       'integrations. Holds no keys.',
-    startHere: 'Open Activity to read the turn log, or Settings → Members to invite someone.',
+    startHere: 'Open Activity to read every run, or Settings → Members to invite someone.',
     surfaces: ['/w/:workspace/activity', '/w/:workspace/settings',
       '/w/:workspace/settings/members'],
     note:
-      'The event log, every turn\'s prompt and transcript, runner drills, host-site ' +
+      'The event log, every run\'s prompt and transcript, runner drills, host-site ' +
       'health; inviting, re-roling and removing viewers and editors; inbound mailboxes, ' +
       'Slack sync. Not the shared vault, an agent\'s credentials, the Slack app itself, or ' +
       'deleting the workspace — those are the owner\'s.',
