@@ -152,6 +152,17 @@ export function AgentAccountsPanel({
             {error && <p className="text-destructive">{error}</p>}
           </AccountRow>
         )}
+        {hosted && !googleLogin && rows !== null && (
+          // A hosted email has no Google login of its own; the agent may still own a
+          // Google account (Calendar, Drive). Say where to name it, or it never gets one.
+          <AccountRow
+            testId="credential-status-google-account"
+            name="Google account"
+            pill={{ label: 'None named', tone: 'neutral' }}
+            detail="Its email is canopy-hosted. If it has a Google account (Calendar, Drive), name it in Channels, then connect it here."
+            action={<a href="#reach" className="text-[12px] text-primary hover:underline">Name one</a>}
+          />
+        )}
         {isAdmin && rows !== null && <ConnectionRows agent={agent} conns={conns} mailboxShown={hasMailbox} />}
         {hosted && (
           <AccountRow

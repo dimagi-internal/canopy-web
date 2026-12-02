@@ -126,6 +126,10 @@ describe('External accounts list', () => {
     show()
     await screen.findByTestId('credential-status-email')
     expect(screen.queryByTestId('credential-status-mailbox')).toBeNull()
+    // ...but says where to name its Google account, so one can be connected
+    const pointer = screen.getByTestId('credential-status-google-account')
+    expect(pointer.textContent).toContain('None named')
+    expect(within(pointer).getByRole('link', { name: 'Name one' }).getAttribute('href')).toBe('#reach')
   })
 
   it('a canopy-hosted mailbox with its own Google account offers Connect Google for that account', async () => {
@@ -137,6 +141,7 @@ describe('External accounts list', () => {
     show({ googleAccount: 'eva@family.example' })
     await screen.findByTestId('credential-status-email')
     const row = await screen.findByTestId('credential-status-mailbox')
+    expect(screen.queryByTestId('credential-status-google-account')).toBeNull()
     expect(row.textContent).toContain('eva@family.example')
     expect(row.textContent).toContain('Not connected')
     fireEvent.click(within(row).getByRole('button', { name: 'Connect Google' }))
