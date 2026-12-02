@@ -211,6 +211,83 @@ class RunnerFleet(models.Model):
         return f"fleet:{self.name}"
 
 
+class RunnerFleetTree(models.Model):
+    """One MORE workspace tree a fleet's members run a runner for (a multi-tree fleet,
+    `apps/harness/fleets.py`). The fleet's own tree is the fleet itself (`RunnerFleet`
+    holds its approval, key, copies and routing); each row here is another, with ALL
+    of those of its own, so a member of a fleet with two trees is a machine running
+    two runners, each isolated as on a single box of several runners.
+
+    Who decides. The fleet's owner offers its machines to the tree, and must be able to
+    run work at the tree's ROOT (its runners serve the whole tree, and the owner holds
+    root on every member). An ADMIN of the tree's root workspace approves it, from a
+    browser behind a passkey, and owns its runners. That may be the fleet's owner, but
+    only if they are such an admin: one person may run a fleet for trees they
+    administer; an editor who can only offer it cannot also approve it. Nothing of the
+    tree joins before that. If either loses their right (`fleets.tree_lost`, asked at
+    every join and every scaler tick), the tree's runners are HELD at once (they claim
+    nothing and are given no vault copy) and the tree is retired only if the right is
+    still missing after a grace (`RUNNER_FLEET_TREE_GRACE_S`, 24 h); restored if it
+    comes back.
+    """
+
+    PENDING, ACTIVE, RETIRED = "pending", "active", "retired"
+    STATUS_CHOICES = [(PENDING, "Waiting for approval"), (ACTIVE, "Active"), (RETIRED, "Retired")]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    fleet = models.ForeignKey(RunnerFleet, on_delete=models.CASCADE, related_name="trees")
+    #: The workspace this tree's runners are paired into. Its slug is also the
+    #: runner's id on a member (`tree:<slug>` in the stack's `Runners`, Unix user
+    #: `cu-<slug>`, KMS key slot) and the suffix of its runner's name
+    #: (`<fleet>-<instance id>-<slug>`).
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="+")
+    #: The fleet's owner, who offered its machines to this tree.
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    #: The tree's OWN ECDH public key: a KMS key of the fleet's `-ecdh` stack that the
+    #: member's root-only broker derives with for this tree's runner only. Never the
+    #: fleet's key or another tree's (`fleets.request_tree`), so a vault copy for this
+    #: tree opens for no other tree's runner on the same machine.
+    ecdh_public_jwk = models.JSONField(default=dict, blank=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=PENDING)
+    #: The person of THIS tree who approved it: the owner of its runners, as a
+    #: fleet's creator is of its own tree's.
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                              related_name="+")
+    approved_at = models.DateTimeField(null=True, blank=True)
+    #: The list its runners read: one of the tree owner's sets (its vault for this
+    #: tree, `credential_sets.vault_in_tree`). Set on approval.
+    credential_set = models.ForeignKey(RunnerCredentialSet, on_delete=models.PROTECT, null=True, blank=True,
+                                       related_name="fleet_trees")
+    #: As `RunnerFleet.vault_wraps`, wrapped to THIS tree's key.
+    vault_wraps = models.JSONField(default=dict, blank=True)
+    #: As `RunnerFleet.routing`, for this tree's runners only.
+    routing = models.JSONField(default=dict, blank=True)
+    #: Since when the tree has lost a right it runs on (`fleets.tree_lost`), and why:
+    #: its runners are held (claim nothing, are given no vault copy) meanwhile; the
+    #: tree is retired once this is older than `RUNNER_FLEET_TREE_GRACE_S`, and
+    #: restored, nothing lost, if the right comes back first. NULL while all is well.
+    lost_since = models.DateTimeField(null=True, blank=True)
+    lost_reason = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        constraints = [models.UniqueConstraint(fields=["fleet", "workspace"], name="uniq_fleet_tree_workspace")]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"fleet-tree:{self.fleet_id}:{self.workspace_id}:{self.status}"
+
+    @property
+    def approved_by(self):
+        """Who approved it: its owner (the same person, as for a fleet's own tree)."""
+        return self.owner
+
+    @property
+    def approved_by_id(self):
+        return self.owner_id
+
+
 class RunnerPairing(models.Model):
     """A laptop box asks to be paired, and a person approves it in their browser
     (`apps/harness/api_runner_pairings.py`).

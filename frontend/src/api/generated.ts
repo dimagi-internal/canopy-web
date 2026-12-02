@@ -13018,6 +13018,74 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runner-fleets/trees/{tree_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * A workspace tree a runner fleet serves
+         * @description The tree, who offered it and who runs the machines, whether a person of the tree
+         *     approved it, and its runners.
+         */
+        readonly get: operations["get_runner_fleet_tree"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runner-fleets/trees/{tree_id}/approve": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Approve a runner fleet serving your workspace tree (browser session + passkey step-up)
+         * @description Let the fleet's members each run a runner for this workspace tree: yours, in this
+         *     workspace, reading `credential_set` (one of yours; omitted, the fleet's when you
+         *     own it, else a new one). The machines are the fleet owner's: they hold root on
+         *     every member, as on any machine of several runners. Only a person who may run
+         *     work in this tree; approving twice is a no-op.
+         */
+        readonly post: operations["approve_runner_fleet_tree"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runner-fleets/trees/{tree_id}/retire": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Stop a runner fleet serving a workspace tree
+         * @description The fleet's machines stop running this tree's work: every runner of it is
+         *     retired now (what it was running is queued again) and none joins again until
+         *     the tree is asked for and approved anew. The fleet's owner, the tree's owner, or
+         *     any admin of the tree's root workspace.
+         */
+        readonly post: operations["retire_runner_fleet_tree"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runner-fleets/{fleet_id}": {
         readonly parameters: {
             readonly query?: never;
@@ -13032,6 +13100,30 @@ export interface paths {
         readonly get: operations["get_runner_fleet"];
         readonly put?: never;
         readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runner-fleets/{fleet_id}/trees": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Offer a runner fleet to another workspace tree (approved by an admin of that tree)
+         * @description Every member of the fleet will also run a runner for `workspace`'s tree, once an
+         *     admin of that tree's root approves it at `approve_url` with a passkey. You need to
+         *     be able to run work at the tree's root. `ecdh_public_jwk` is the tree's own KMS
+         *     key, never one the fleet ever used for itself or another tree.
+         *     Asking again before approval replaces the key; an approved tree is returned as is.
+         */
+        readonly post: operations["request_runner_fleet_tree"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -45018,6 +45110,85 @@ export interface components {
              * @default []
              */
             readonly members: readonly components["schemas"]["RunnerFleetMemberOut"][];
+            /**
+             * Trees
+             * @default []
+             */
+            readonly trees: readonly components["schemas"]["RunnerFleetTreeOut"][];
+        };
+        /**
+         * RunnerFleetTreeOut
+         * @description One more workspace tree a fleet's members run a runner for: offered by the
+         *     fleet's owner, approved by an admin of that tree's root workspace, who owns its
+         *     runners.
+         */
+        readonly RunnerFleetTreeOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /**
+             * Fleet Id
+             * Format: uuid
+             */
+            readonly fleet_id: string;
+            /** Fleet Name */
+            readonly fleet_name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Status */
+            readonly status: string;
+            /**
+             * Fleet Owner Email
+             * @default
+             */
+            readonly fleet_owner_email: string;
+            /** Role Arn */
+            readonly role_arn: string;
+            /** Region */
+            readonly region: string;
+            /** Group Name */
+            readonly group_name: string;
+            /** Member Turns */
+            readonly member_turns: number;
+            /**
+             * Has Ecdh Key
+             * @default false
+             */
+            readonly has_ecdh_key: boolean;
+            /**
+             * Owner Email
+             * @default
+             */
+            readonly owner_email: string;
+            /** Approved At */
+            readonly approved_at?: string | null;
+            /** Held Since */
+            readonly held_since?: string | null;
+            /** Held Until */
+            readonly held_until?: string | null;
+            /**
+             * Held Reason
+             * @default
+             */
+            readonly held_reason: string;
+            /** Credential Set Id */
+            readonly credential_set_id?: string | null;
+            /** Credential Vault Id */
+            readonly credential_vault_id?: string | null;
+            /** Approve Url */
+            readonly approve_url: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /**
+             * Members
+             * @default []
+             */
+            readonly members: readonly components["schemas"]["RunnerFleetMemberOut"][];
         };
         /**
          * RunnerInvitationOut
@@ -45175,6 +45346,28 @@ export interface components {
             readonly member_turns: number;
             /** Credential Set */
             readonly credential_set?: string | null;
+        };
+        /**
+         * RunnerFleetTreeApproveIn
+         * @description Optional: one of your credential sets for the tree's runners to read. Omitted,
+         *     they read the fleet's when you own the fleet, else a new set of yours.
+         */
+        readonly RunnerFleetTreeApproveIn: {
+            /** Credential Set */
+            readonly credential_set?: string | null;
+        };
+        /**
+         * RunnerFleetTreeIn
+         * @description `fleet.sh up --runners`: offer the fleet's machines to one more workspace tree.
+         *     `ecdh_public_jwk` is that tree's own KMS key (its slot in the fleet's -ecdh stack).
+         */
+        readonly RunnerFleetTreeIn: {
+            /** Workspace */
+            readonly workspace: string;
+            /** Ecdh Public Jwk */
+            readonly ecdh_public_jwk: {
+                readonly [key: string]: unknown;
+            };
         };
         /** RunnerFleetSizeIn */
         readonly RunnerFleetSizeIn: {
@@ -45484,6 +45677,11 @@ export interface components {
             readonly device_keys: {
                 readonly [key: string]: string;
             };
+            /**
+             * Waiting
+             * @default []
+             */
+            readonly waiting: readonly string[];
         };
         /**
          * PairingRunnerIn
@@ -76942,6 +77140,76 @@ export interface operations {
             };
         };
     };
+    readonly get_runner_fleet_tree: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly tree_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerFleetTreeOut"];
+                };
+            };
+        };
+    };
+    readonly approve_runner_fleet_tree: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly tree_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RunnerFleetTreeApproveIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerFleetTreeOut"];
+                };
+            };
+        };
+    };
+    readonly retire_runner_fleet_tree: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly tree_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerFleetTreeOut"];
+                };
+            };
+        };
+    };
     readonly get_runner_fleet: {
         readonly parameters: {
             readonly query?: never;
@@ -76960,6 +77228,32 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["RunnerFleetOut"];
+                };
+            };
+        };
+    };
+    readonly request_runner_fleet_tree: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RunnerFleetTreeIn"];
+            };
+        };
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerFleetTreeOut"];
                 };
             };
         };

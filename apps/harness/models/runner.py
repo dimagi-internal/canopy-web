@@ -177,6 +177,12 @@ class Runner(models.Model):
                               related_name="members")
     #: A member's EC2 instance id (`i-…`): its identity, with the fleet's role.
     instance_id = models.CharField(max_length=32, blank=True, default="")
+    #: The fleet tree this member runner serves, when it is not its fleet's own
+    #: (`RunnerFleetTree`, a multi-tree fleet): NULL for the fleet's own tree and for
+    #: every runner that is no fleet's. PROTECT: a tree row is retired, never deleted
+    #: from under its runners, which would make them read as the fleet's own tree.
+    fleet_tree = models.ForeignKey("RunnerFleetTree", on_delete=models.PROTECT, null=True, blank=True,
+                                   related_name="members")
     #: The one credential list this runner reads instead of its own
     #: (`RunnerCredentialSet`): every member of a fleet reads its fleet's, and any
     #: other cloud runner of the set's owner may join one (`credential_sets.join`).
@@ -187,8 +193,12 @@ class Runner(models.Model):
     # in on the next tick if still idle), STOPPED (in the group's warm pool),
     # WAKING (coming into service). Always ON for a runner that is not a member.
     POWER_ON, POWER_DRAINING, POWER_STOPPED, POWER_WAKING = "on", "draining", "stopped", "waking"
+    #: A fleet tree's runner while its tree has lost a right (`fleets.tree_lost`): up,
+    #: but it claims nothing (the claim takes only `on`) until the right returns or the
+    #: grace runs out and the tree is retired.
+    POWER_HELD = "held"
     POWER_CHOICES = [(POWER_ON, "On"), (POWER_DRAINING, "Draining"),
-                     (POWER_STOPPED, "Stopped"), (POWER_WAKING, "Waking")]
+                     (POWER_STOPPED, "Stopped"), (POWER_WAKING, "Waking"), (POWER_HELD, "Held")]
     power = models.CharField(max_length=10, choices=POWER_CHOICES, default=POWER_ON)
     power_changed_at = models.DateTimeField(null=True, blank=True)
     # When this runner last posted a WHOLESALE open-session report. OBSERVED, never
@@ -644,6 +654,9 @@ class Runner(models.Model):
         if not any(r.signed_in for r in clis.reported(self).values()):
             return False
         if self.fleet.status != type(self.fleet).ACTIVE:
+            return False
+        if self.fleet_tree_id is not None and (self.fleet_tree.status != type(self.fleet_tree).ACTIVE
+                                               or self.fleet_tree.lost_since is not None):
             return False
         return self.power != self.POWER_ON or self.live_status != self.ONLINE
 

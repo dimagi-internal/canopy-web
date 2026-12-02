@@ -54,3 +54,19 @@ def test_the_warm_pool_holds_exactly_its_size(rendered):
     # Uncapped, AWS prepares MaxSize - desired: a new, empty group's pool would launch
     # instances the stack waits on before the fleet even exists.
     assert "MaxGroupPreparedCapacity: !Ref WarmPoolSize" in rendered
+
+
+def test_a_member_runs_tree_runners_only_and_is_never_a_sensitive_data_box():
+    """A multi-tree fleet's members run one runner per tree (`Runners`), never an
+    agent's own runner, and `RunnerDataMode` stays fixed empty."""
+    import re
+
+    text = (HERE / "fleet.cfn.yaml").read_text()
+    block = text[text.index("  Runners:"):text.index("  RunnerDataMode:")]
+    pattern = re.search(r"AllowedPattern: '(.+)'", block).group(1)
+    for ok in ("", "tree:dimagi", "tree:dimagi,tree:marshellis"):
+        assert re.fullmatch(pattern, ok), ok
+    for bad in ("agent:eva", "tree:dimagi,agent:eva", "tree:Bad", "tree:a,tree:b,tree:c,tree:d,tree:e,tree:f"):
+        assert not re.fullmatch(pattern, bad), bad
+    mode = text[text.index("  RunnerDataMode:"):text.index("  RunnerSeedSecret:")]
+    assert "AllowedValues: ['']" in mode

@@ -134,6 +134,9 @@ class RunnerPairByRoleOut(Schema):
     #: Each runner's device key id, by runner name — what the box records so its
     #: proofs are sent (`canopy vault device --registered`).
     device_keys: dict[str, uuid.UUID] = {}
+    #: A fleet member's runners that do not join yet (their workspace tree is not
+    #: approved, or may no longer be served): the box asks again later.
+    waiting: list[str] = []
 
 
 # ---- laptop pairing by browser (apps/harness/api_runner_pairings.py) ------------------

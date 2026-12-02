@@ -482,3 +482,53 @@ def test_install_runners_moves_a_legacy_box_in_place(cloud_runner, monkeypatch, 
     assert sorted(p.name for p in systemd.iterdir()) == sorted(cloud_runner.SYSTEMD_UNITS)
     enable = next(c for c in calls if c[:3] == ["systemctl", "enable", "--now"] and "canopy-pair.service" in c)
     assert "canopy-runner@agent-eva.service" in enable and "canopy-kms-broker.service" in enable
+
+
+# ---- a fleet member serving several trees (multi-tree fleets) -------------------------
+
+def test_a_fleet_member_pairs_what_is_approved_and_asks_again_for_a_tree_that_waits(cloud_runner, paired_box,
+                                                                                    monkeypatch):
+    """canopy-web pairs the runners whose workspace tree is approved and names the rest
+    `waiting` (`fleets.join_runners`): their states are written, the rest are asked for
+    again until a person of their tree approves it."""
+    monkeypatch.setattr(cloud_runner, "TREE_WAIT_SECONDS", 7)
+    names = {u["name"]: u for u in paired_box.runners}
+    first, *rest = list(names)
+    sent, slept = [], []
+    replies = [
+        (201, {"status": "paired", "runners": {first: "rid-1"}, "device_keys": {first: "k-1"}, "waiting": rest}),
+        (200, {"status": "reattached", "runners": {n: f"rid-{i}" for i, n in enumerate(names, 1)},
+               "device_keys": {}, "waiting": []}),
+    ]
+    assert cloud_runner.pair_runners_main(run=paired_box.run, post=lambda u, b: (sent.append(b), replies.pop(0))[1],
+                                        sleep=slept.append, chown=paired_box.host.chown) == 0
+    assert len(sent) == 2 and slept == [7]
+    for i, name in enumerate(names, 1):
+        state = json.loads((pathlib.Path(names[name]["home"]) / ".canopy-cloud-runner.json").read_text())
+        assert state["runner_id"] == f"rid-{i}"
+
+
+def test_fleet_ready_waits_only_for_the_runners_canopy_web_paired(cloud_runner, paired_box, monkeypatch, tmp_path):
+    (paired_box.host.etc / "box.env").write_text("RUNNER_FLEET_GROUP=canopy-fleet-x\nRUNNER_FLEET_HOOK=canopy-ready\n")
+    monkeypatch.setattr(cloud_runner, "BOX_ENV_FILE", paired_box.host.etc / "box.env")
+    monkeypatch.setattr(cloud_runner, "FLEET_READY_DONE", tmp_path / "done")
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def imds(path, **kw):
+        return {"/latest/api/token": "t", "/latest/meta-data/instance-id": "i-1",
+                "/latest/meta-data/placement/region": "us-east-1"}[path]
+
+    home, *others = paired_box.runners
+    # Nothing paired yet: not ready.
+    assert cloud_runner.fleet_ready_main(run=run, imds=imds, boot_time=100.0) == 0 and calls == []
+    # Only the fleet's own tree's runner is paired (the others' trees wait for a person):
+    # it alone has to have bootstrapped.
+    (pathlib.Path(home["home"]) / ".canopy-cloud-runner.json").write_text(json.dumps({"runner_id": "r"}))
+    assert cloud_runner.fleet_ready_main(run=run, imds=imds, boot_time=100.0) == 0 and calls == []
+    (pathlib.Path(home["home"]) / ".canopy-bootstrapped-at").write_text("200")
+    assert cloud_runner.fleet_ready_main(run=run, imds=imds, boot_time=100.0) == 0
+    assert len(calls) == 1 and "complete-lifecycle-action" in calls[0]

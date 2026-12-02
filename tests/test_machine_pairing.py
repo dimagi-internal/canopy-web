@@ -273,7 +273,7 @@ def test_the_live_single_runner_box_is_adopted_keeping_its_id_bindings_and_wraps
     assert [m.to for m in mail.outbox] == [["jj@dimagi.com"]] and "new key" in mail.outbox[0].subject
     assert res.json() == {"status": "reattached", "runner_id": str(live_box["runner"].pk),
                           "runners": {"cloud-ec2-2": str(live_box["runner"].pk)},
-                          "device_keys": {"cloud-ec2-2": str(live_box["key"].pk)}}
+                          "device_keys": {"cloud-ec2-2": str(live_box["key"].pk)}, "waiting": []}
     key = RunnerDeviceKey.objects.get()
     assert key.pk == live_box["key"].pk and key.runner_id == live_box["runner"].pk
     assert key.kind == RunnerDeviceKey.SOFTWARE and key.role_arn == ""
