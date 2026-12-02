@@ -120,7 +120,7 @@ def _gap_gate(world, run_id="supply-phones-every-adult-2026-10-15-001"):
 
 
 def test_a_gap_gate_in_the_same_run_keeps_the_open_narrative_review_row(world):
-    # canopy-web#3071: the gap gate must not hide the narrative review's question.
+    # The gap gate must not hide the narrative review's question.
     narrative = _create(world)
     gaps = _gap_gate(world)
     board = Storyboard.objects.get()

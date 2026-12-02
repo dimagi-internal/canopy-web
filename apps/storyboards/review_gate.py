@@ -118,7 +118,7 @@ def live_reviews(workspace_id: str, narrative_slug: str) -> list[ReviewRequest]:
     The newest pending review always. An older pending review stays alongside
     it only when it belongs to the same run and asks none of the same decision
     ids: a run that posts its gap decisions while its narrative review is still
-    open must not hide that review's question (canopy-web#3071). A newer review
+    open must not hide that review's question. A newer review
     asking the same question, or any review from another run, replaces it."""
     pending = list(
         ReviewRequest.objects.filter(
