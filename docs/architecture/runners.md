@@ -1,7 +1,7 @@
 # Runners: how an agent runs, the tenant gate and what a box may hold
 
 How an agent runs, which workspaces a runner serves, setting up a machine's runners,
-opted-in projects and which agents a box may hold. The rest of the runner story is split by
+opted-in projects, a runner leaving and which agents a box may hold. The rest of the runner story is split by
 subject: [runner-routing.md](runner-routing.md) (the ordered runner lists and rules that pick the box,
 the CLI, the claim, turn mode), [runner-flags-and-schedules.md](runner-flags-and-schedules.md)
 (host-required runner flags, scheduled turns), [runner-credentials.md](runner-credentials.md) (the
@@ -282,6 +282,26 @@ read returns everyone's records); a stored token of the agent's login, a session
 finished or confined turn and a caller token are always refused; everyone else gets the 404 of a missing
 agent. MCP serves it like any route and the call log records argument names, never the document; an agent
 keeping people's records should deny-rail the tools for its model so only its script reads the document.
+
+## A runner leaving (rotating a machine)
+
+To terminate a box without interrupting anyone, mark it leaving (`POST /api/harness/runners/{id}/leave`,
+`RunnerLeave`; the flow is the docstring of `apps/canopy_sessions/runner_leave.py`). What an agent must
+not break:
+
+- **A leaving box claims nothing new** (`claim_next_turn`, above the pin like the pause): only turns of the
+  sessions it keeps, and it finishes the turns it holds. No placement chooses it
+  (`placement._placeable_runner`), and `turn_reach` reads a turn of a session on it as waiting for a
+  transfer to the leave's target. It is not the fleet's `power`, which the scaler owns.
+- **A session moves only when no turn drives it** (`placement.busy_reason`): idle ones when the leave
+  starts, a busy one when its turn ends (`turn_close.close_turn` → `runner_leave.after_turn`) or on the
+  clock's `canopy_sessions.runner_leave` job. Each move is an ordinary transfer under the leave's
+  starter, so the handoff carries the work and a message sent meanwhile runs on the target after it.
+- **Closing is the housekeeping's call, never the leave's**: a session the orphan reaper or the turn-end
+  settle would close now is closed by them; one with a message waiting is always moved.
+- **A session that cannot move is refused once and kept**, with the reason, and the box keeps serving it;
+  starting the leave again retries it. `done` (nothing remains, runs, is owed by a handoff, or was left on
+  the box by one) is the only signal that the box can go.
 
 ## Which agents a box may hold
 

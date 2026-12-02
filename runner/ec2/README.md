@@ -51,6 +51,12 @@ aws sso login --profile labs      # you, once per session
                                   # onto the new box, drill it (non-zero exit unless all PASS)
 ```
 
+**Before terminating a box that holds sessions**, mark it leaving
+(`POST /api/harness/runners/<id>/leave` with `{"to_runner": "<new box>"}`, or the
+`leave_runner` MCP tool) and wait until `GET …/leave` says `done`: its sessions move
+to the new box as their turns end, carrying their work, and nothing is interrupted
+(`docs/architecture/runners.md` § A runner leaving).
+
 **A new box pairs by invitation and holds no PAT.** Creating a stack needs
 `--workspace <slug>` (the workspace it pairs into; up.sh lists yours when it is
 missing). Once the stack's instance role exists, `up.sh` uses YOUR workbench token

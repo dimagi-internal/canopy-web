@@ -796,6 +796,52 @@ class PauseIn(Schema):
     until: dt.datetime | None = None
 
 
+class RunnerLeaveIn(Schema):
+    # Where its sessions go: a runner's id or name, or "" for any runner you
+    # administer that can take each session (another member of its fleet first,
+    # then the session's agent's runner order).
+    to_runner: str = ""
+    note: str = ""
+
+
+class RunnerLeaveSessionOut(Schema):
+    session_id: str
+    # waiting (still to move), moved, closed, refused (stays on the box).
+    state: str
+    why: str = ""
+    to: str = ""
+
+
+class RunnerLeaveWorkOut(Schema):
+    session_id: str
+    why: str = ""
+
+
+class RunnerLeaveOut(Schema):
+    runner: str
+    leaving: bool
+    to_runner: str = ""
+    to_any: bool = False
+    started_by: str = ""
+    started_at: dt.datetime | None = None
+    note: str = ""
+    last_drained_at: dt.datetime | None = None
+    remaining: int = 0
+    moved: int = 0
+    closed: int = 0
+    refused: int = 0
+    executing: int = 0
+    handoffs_owed: int = 0
+    # Tasks on the box whose work no move carried (a sensitive conversation's is
+    # never packed; a pack or restore that failed): terminating the box loses it.
+    work_left: list[RunnerLeaveWorkOut] = []
+    pinned_turns: int = 0
+    # Nothing remains, runs, is owed or was left behind: the box can be terminated.
+    done: bool = False
+    summary: str = ""
+    sessions: list[RunnerLeaveSessionOut] = []
+
+
 class HeartbeatIn(Schema):
     active_turn_ids: list[str] = []
     degraded: bool = False

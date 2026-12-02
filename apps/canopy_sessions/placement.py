@@ -12,7 +12,7 @@ from django.db.models import Max
 from django.utils import timezone
 
 from apps.harness import clis, routing, runner_sync, sensitivity
-from apps.harness.models import Runner, Turn
+from apps.harness.models import Runner, RunnerLeave, Turn
 
 from . import activity as session_activity
 from . import conversation_keys, handoff, services, staleness, transcript_read
@@ -28,6 +28,10 @@ def _placeable_runner(session: Session, runner_id, *, cli: str = ""):
 
     runner = _eligible_runner(session, runner_id)
     if runner is None:
+        return None
+    # A box that is leaving (`RunnerLeave`) takes no new session: one moved onto it
+    # would only have to move again, and its claim would not run the turn.
+    if is_leaving(runner):
         return None
     # A box the conversation's host does not allow is no placement at all: a pin
     # to it would sit unclaimable forever (claim_next_turn refuses it above pins).
@@ -65,6 +69,8 @@ def _placement_refused(session: Session, runner_id, default: str, *, cli: str = 
 
     runner = _eligible_runner(session, runner_id)
     if runner is not None:
+        if is_leaving(runner):
+            return ValueError(f"{runner.name} is leaving: it takes no new sessions")
         held = cli or session.cli
         if held and held not in clis.reported(runner):
             other = [c for c in clis.offered(session.agent) if c in clis.reported(runner)]
@@ -79,6 +85,11 @@ def _placement_refused(session: Session, runner_id, default: str, *, cli: str = 
         reqs = rr.requirements_of_session(session)
         return ValueError(f"this conversation requires a {rr.describe(reqs)} runner")
     return ValueError(default)
+
+
+def is_leaving(runner) -> bool:
+    """Whether `runner` is on its way out (`RunnerLeave`, `runner_leave.py`)."""
+    return RunnerLeave.objects.filter(runner_id=runner.pk).exists()
 
 
 def _eligible_runner(session: Session, runner_id):

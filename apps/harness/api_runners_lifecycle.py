@@ -1,4 +1,4 @@
-"""/api/harness runner routes: retire, unretire, pause and unpause.
+"""/api/harness runner routes: retire, unretire, pause, unpause and leave.
 """
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import uuid
 
 from django.db import transaction
 from django.http import HttpRequest
+from ninja.errors import HttpError
 
 from apps.api.route_gates import gate
 
@@ -20,12 +21,15 @@ from .api_runners import _with_roots
 from .models import (
     Runner,
     RunnerAssignment,
+    RunnerLeave,
     Turn,
     WorkspaceRunnerOrder,
 )
 from .schemas import (
     PauseIn,
     RetireOut,
+    RunnerLeaveIn,
+    RunnerLeaveOut,
     RunnerOut,
 )
 
@@ -175,3 +179,72 @@ def unpause_runner(request: HttpRequest, runner_id: uuid.UUID):
     runner = runner_or_404(request, runner_id)
     services.unpause(runner)
     return _with_roots(request, runner)
+
+
+@router.post("/runners/{runner_id}/leave", response=RunnerLeaveOut)
+@gate("runner", setting=True)
+def leave_runner(request: HttpRequest, runner_id: uuid.UUID, payload: RunnerLeaveIn):
+    """Empty this runner without interrupting anyone, so its machine can be
+    terminated: mark it leaving for `to_runner` (a runner's id or name; "" for any
+    runner you administer that can take each session).
+
+    From now on it claims no new work — only turns of the sessions it keeps — and
+    finishes the turns it holds. Each open session on it moves as soon as no turn
+    drives it, carrying its work (the transfer's handoff): idle ones now, a busy one
+    the moment its turn ends. A message sent to one meanwhile runs on the target
+    after the move. A session the session housekeeping would close (the orphan
+    reaper, the turn-end settle) is closed instead. One that cannot move (the
+    target lacks its agent CLI or its sensitive-data requirement, you may not move
+    it) is refused with the reason and stays on the box, which keeps serving it.
+
+    The answer is the box's state (also `GET …/leave`): `done` says nothing
+    remains, runs, is owed or was left behind, and the box can be terminated.
+    Calling it again re-tries what it refused; `POST …/leave/cancel` stops it.
+    403 for a target you do not administer (each move would wait for its
+    administrators); 422 for one that cannot take sessions."""
+    from apps.canopy_sessions import runner_leave, transfer_requests  # noqa: PLC0415 — canopy_sessions imports harness
+
+    runner = runner_or_404(request, runner_id)
+    target = None
+    if payload.to_runner.strip():
+        target = transfer_requests.resolve_runner(payload.to_runner)
+        if target is None:
+            raise HttpError(404, f"no runner {payload.to_runner!r}")
+    try:
+        runner_leave.start(runner=runner, to_runner=target, user=request.user, note=payload.note)
+    except PermissionError as exc:
+        raise HttpError(403, str(exc))
+    except ValueError as exc:
+        raise HttpError(422, str(exc))
+    out = runner_leave.drain(runner.pk)
+    if out is None:  # a drain already running holds it; it answers on the next read
+        out = runner_leave.report(runner.leave)
+    return out
+
+
+@router.get("/runners/{runner_id}/leave", response=RunnerLeaveOut)
+@gate("runner")
+def get_runner_leave(request: HttpRequest, runner_id: uuid.UUID):
+    """Where emptying this runner stands: what remains, what moved, was closed or
+    refused and why, what it still owes, and `done` once it can be terminated.
+    `leaving: false` when it is not leaving."""
+    from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
+
+    runner = runner_or_404(request, runner_id)
+    leave = RunnerLeave.objects.select_related("runner", "to_runner", "started_by").filter(
+        runner=runner).first()
+    if leave is None:
+        return {"runner": runner.name, "leaving": False}
+    return runner_leave.report(leave)
+
+
+@router.post("/runners/{runner_id}/leave/cancel", response=RunnerLeaveOut)
+@gate("runner", setting=True)
+def cancel_runner_leave(request: HttpRequest, runner_id: uuid.UUID):
+    """Stop emptying this runner: it claims work again. Sessions already moved or
+    closed stay where they are. Idempotent."""
+    from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
+
+    runner = runner_or_404(request, runner_id)
+    runner_leave.cancel(runner)
+    return {"runner": runner.name, "leaving": False}

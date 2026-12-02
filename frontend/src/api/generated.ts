@@ -15640,6 +15640,70 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runners/{runner_id}/leave": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Get Runner Leave
+         * @description Where emptying this runner stands: what remains, what moved, was closed or
+         *     refused and why, what it still owes, and `done` once it can be terminated.
+         *     `leaving: false` when it is not leaving.
+         */
+        readonly get: operations["get_runner_leave"];
+        readonly put?: never;
+        /**
+         * Leave Runner
+         * @description Empty this runner without interrupting anyone, so its machine can be
+         *     terminated: mark it leaving for `to_runner` (a runner's id or name; "" for any
+         *     runner you administer that can take each session).
+         *
+         *     From now on it claims no new work — only turns of the sessions it keeps — and
+         *     finishes the turns it holds. Each open session on it moves as soon as no turn
+         *     drives it, carrying its work (the transfer's handoff): idle ones now, a busy one
+         *     the moment its turn ends. A message sent to one meanwhile runs on the target
+         *     after the move. A session the session housekeeping would close (the orphan
+         *     reaper, the turn-end settle) is closed instead. One that cannot move (the
+         *     target lacks its agent CLI or its sensitive-data requirement, you may not move
+         *     it) is refused with the reason and stays on the box, which keeps serving it.
+         *
+         *     The answer is the box's state (also `GET …/leave`): `done` says nothing
+         *     remains, runs, is owed or was left behind, and the box can be terminated.
+         *     Calling it again re-tries what it refused; `POST …/leave/cancel` stops it.
+         *     403 for a target you do not administer (each move would wait for its
+         *     administrators); 422 for one that cannot take sessions.
+         */
+        readonly post: operations["leave_runner"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runners/{runner_id}/leave/cancel": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Cancel Runner Leave
+         * @description Stop emptying this runner: it claims work again. Sessions already moved or
+         *     closed stay where they are. Idempotent.
+         */
+        readonly post: operations["cancel_runner_leave"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/fleet-hold": {
         readonly parameters: {
             readonly query?: never;
@@ -47944,6 +48008,132 @@ export interface components {
             /** Until */
             readonly until?: string | null;
         };
+        /** RunnerLeaveOut */
+        readonly RunnerLeaveOut: {
+            /** Runner */
+            readonly runner: string;
+            /** Leaving */
+            readonly leaving: boolean;
+            /**
+             * To Runner
+             * @default
+             */
+            readonly to_runner: string;
+            /**
+             * To Any
+             * @default false
+             */
+            readonly to_any: boolean;
+            /**
+             * Started By
+             * @default
+             */
+            readonly started_by: string;
+            /** Started At */
+            readonly started_at?: string | null;
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
+            /** Last Drained At */
+            readonly last_drained_at?: string | null;
+            /**
+             * Remaining
+             * @default 0
+             */
+            readonly remaining: number;
+            /**
+             * Moved
+             * @default 0
+             */
+            readonly moved: number;
+            /**
+             * Closed
+             * @default 0
+             */
+            readonly closed: number;
+            /**
+             * Refused
+             * @default 0
+             */
+            readonly refused: number;
+            /**
+             * Executing
+             * @default 0
+             */
+            readonly executing: number;
+            /**
+             * Handoffs Owed
+             * @default 0
+             */
+            readonly handoffs_owed: number;
+            /**
+             * Work Left
+             * @default []
+             */
+            readonly work_left: readonly components["schemas"]["RunnerLeaveWorkOut"][];
+            /**
+             * Pinned Turns
+             * @default 0
+             */
+            readonly pinned_turns: number;
+            /**
+             * Done
+             * @default false
+             */
+            readonly done: boolean;
+            /**
+             * Summary
+             * @default
+             */
+            readonly summary: string;
+            /**
+             * Sessions
+             * @default []
+             */
+            readonly sessions: readonly components["schemas"]["RunnerLeaveSessionOut"][];
+        };
+        /** RunnerLeaveSessionOut */
+        readonly RunnerLeaveSessionOut: {
+            /** Session Id */
+            readonly session_id: string;
+            /** State */
+            readonly state: string;
+            /**
+             * Why
+             * @default
+             */
+            readonly why: string;
+            /**
+             * To
+             * @default
+             */
+            readonly to: string;
+        };
+        /** RunnerLeaveWorkOut */
+        readonly RunnerLeaveWorkOut: {
+            /** Session Id */
+            readonly session_id: string;
+            /**
+             * Why
+             * @default
+             */
+            readonly why: string;
+        };
+        /** RunnerLeaveIn */
+        readonly RunnerLeaveIn: {
+            /**
+             * To Runner
+             * @default
+             */
+            readonly to_runner: string;
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
+        };
         /** FleetHoldOut */
         readonly FleetHoldOut: {
             /** Held */
@@ -79651,6 +79841,76 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["RunnerOut"];
+                };
+            };
+        };
+    };
+    readonly get_runner_leave: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerLeaveOut"];
+                };
+            };
+        };
+    };
+    readonly leave_runner: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RunnerLeaveIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerLeaveOut"];
+                };
+            };
+        };
+    };
+    readonly cancel_runner_leave: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerLeaveOut"];
                 };
             };
         };

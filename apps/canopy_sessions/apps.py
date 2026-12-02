@@ -21,6 +21,9 @@ class CanopySessionsConfig(AppConfig):
         ticks.register("canopy_sessions.purge_expired_secrets", _purge_expired_secrets, 60)
         # A transfer whose source never answers goes on without its snapshot.
         ticks.register("canopy_sessions.settle_handoffs", _settle_handoffs, 30)
+        # A leaving runner's sessions move once no turn drives them (`runner_leave`);
+        # the backstop for a turn whose end its box reported late.
+        ticks.register("canopy_sessions.runner_leave", _drain_leaving_runners, 30)
         # A private conversation's page no turn ever ends for is forgotten after a while.
         ticks.register("canopy_sessions.forget_idle_sensitive_pages", _forget_idle_sensitive_pages, 60)
         # A private conversation's file is held for its agent no longer than its turn's words.
@@ -39,6 +42,12 @@ def _settle_handoffs() -> None:
     from .handoff import settle_overdue  # noqa: PLC0415 — models: the app registry is not ready at module load
 
     settle_overdue()
+
+
+def _drain_leaving_runners() -> None:
+    from .runner_leave import tick  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    tick()
 
 
 def _forget_idle_sensitive_pages() -> None:

@@ -937,6 +937,43 @@ class RunnerEnrollment(models.Model):
         ]
 
 
+class RunnerLeave(models.Model):
+    """A runner on its way out, so its machine can be rotated without interrupting
+    work (`apps/canopy_sessions/runner_leave.py`). While the row exists the box claims
+    nothing new — only turns of the sessions it keeps (`staying_session_ids`) — and
+    each open session on it moves to `to_runner` (or, with `to_any`, to a runner the
+    leave picks) as soon as no turn drives it, or is closed when the session reaper
+    or the turn-end settle would close it. Cancelling deletes the row.
+
+    Not `power`: that is the fleet scaler's own state for a member (it rewrites it
+    from AWS every tick and undrains a member with work), and is always ON for a
+    runner that is not a member."""
+
+    MOVED, CLOSED, REFUSED = "moved", "closed", "refused"
+
+    runner = models.OneToOneField(Runner, on_delete=models.CASCADE, related_name="leave")
+    #: Where its sessions go; NULL with `to_any` for "a runner the leave picks".
+    to_runner = models.ForeignKey(Runner, on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name="+")
+    to_any = models.BooleanField(default=False)
+    #: Whose authority the moves run under: a runner they administer, onto ones they do.
+    started_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                   null=True, blank=True, related_name="+")
+    started_at = models.DateTimeField(default=timezone.now)
+    note = models.CharField(max_length=300, blank=True, default="")
+    #: {session id: {"outcome": moved|closed|refused, "why": str, "to": runner name,
+    #: "at": iso time}} — what the leave did with each session. A refused session
+    #: stays on the box (and keeps being served by it) until the leave is started again.
+    outcomes = models.JSONField(default=dict, blank=True)
+    last_drained_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "runner_leaves"
+
+    def staying_session_ids(self) -> list[str]:
+        return [sid for sid, o in (self.outcomes or {}).items() if o.get("outcome") == self.REFUSED]
+
+
 class RunnerDrill(models.Model):
     """Latest readiness-drill outcome for one (runner, agent) pair. Reset to
     pending on each fan-out; resolved by the agent's report callback or by the

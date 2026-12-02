@@ -22,6 +22,7 @@ from apps.workspaces import services as wsvc
 from .models import (
     FleetHold,
     Runner,
+    RunnerLeave,
     Turn,
 )
 from .routing import (
@@ -304,6 +305,11 @@ def turn_reach(turn: Turn) -> Reach:
     prime_machine_runners(runners)
     defaults, priorities = _assignment_rows_for_turns([turn])
     covering = [r for r, pks in _coverage({turn.pk}, runners, defaults, priorities).items() if pks]
+    covering, moving = _leaving(turn, covering)
+    if moving is not None:
+        # Its session is on a box that is leaving: it runs where the session moves,
+        # once the turn ahead (if any) ends — said like a transfer in progress.
+        return Reach(LIVE, [moving], behind=blocking_turn(turn), transfer=True)
     online = [r for r in covering if r.live_status == Runner.ONLINE]
     # Signed in to a CLI this turn may run on (`clis.choose`, which coverage asked
     # without the sign-in): an online box whose Codex login is gone does not pick
@@ -356,6 +362,27 @@ def _cli_may_block(queued, unserved: set, runners) -> bool:
     if any(clis.CLAUDE_CODE not in clis.reported(r) for r in runners):
         return True
     return any(clis.allowed(t) != [clis.CLAUDE_CODE] for t in queued if t.pk in unserved)
+
+
+def _leaving(turn: Turn, covering: list) -> tuple[list, Runner | None]:
+    """The claim's rule for a LEAVING box (`RunnerLeave`): it takes only turns of the
+    sessions it keeps. (covering without the leaving boxes that will not take this
+    turn, the runner it waits to move to — or the leaving box, for a leave to any
+    runner — when its session is on one and will move.)"""
+    leaves = {lv.runner_id: lv for lv in RunnerLeave.objects.filter(
+        runner__in=covering).select_related("to_runner")} if covering else {}
+    if not leaves:
+        return covering, None
+    sid = str(turn.chat_session_id) if turn.chat_session_id else ""
+    binding = getattr(turn.chat_session, "runner_binding", None) if sid else None
+    kept = []
+    for r in covering:
+        leave = leaves.get(r.pk)
+        if leave is None or sid in leave.staying_session_ids():
+            kept.append(r)
+        elif binding is not None and binding.runner_id == r.pk:
+            return kept, (leave.to_runner or r)
+    return kept, None
 
 
 def _when(at: dt.datetime | None) -> str:

@@ -43,6 +43,7 @@ from .runner import (  # noqa: F401
     RunnerDrill,
     RunnerEnrollment,
     RunnerFlag,
+    RunnerLeave,
     RunnerProjectRequest,
     RunnerSlashCommands,
     WorkspaceRunnerOrder,
