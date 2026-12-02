@@ -1,7 +1,7 @@
-import { useState, type JSX } from 'react'
+import { useEffect, useState, type JSX } from 'react'
 import { Button } from 'canopy-ui/ui'
 import type { ApprovalCard } from '@/api/approvals'
-import { getSealing, putSealedSession } from '@/api/awsSealed'
+import { getAwsGrant, getSealing, putSealedSession, type AwsRoleRequest } from '@/api/awsSealed'
 import { getKeyset } from '@/api/vault'
 import { approveSealedGrant, machinesToSealTo, makeSealedSession, SealedSessionError, type SealedSession } from '@/aws/sealedSession'
 import type { ZkRecipientsOut } from '@/api/vault'
@@ -15,12 +15,25 @@ type Step = { agent: string; request: number }
 
 const until = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
+const MINUTE = 60_000
+/** STS makes keys for 15 minutes at least, and canopy-web takes keys that outlast the grant by at
+ *  most 5 (`apps/agents/aws_sealed.py::store_session`), so a grant with less left than this cannot renew. */
+const RENEWABLE_MS = 10 * MINUTE
+
+/** Can new keys give this grant more time than the ones its machines hold? */
+function renewable(grant: AwsRoleRequest, now: number): boolean {
+  const ends = Date.parse(grant.expires_at ?? '')
+  const keysEnd = Date.parse(grant.sealed_session_expires_at ?? '') || now
+  return grant.status === 'approved' && ends - now > RENEWABLE_MS && ends - keysEnd > MINUTE
+}
+
 /**
  * Approve a SEALED AWS grant (`agent.aws_role`, delivery sealed) with ONE passkey touch: the touch
  * that approves also opens your vault key, this browser makes the agent's AWS session with the
  * role's sealed key, and the approval carries it sealed to the agent's machines
  * (`aws/sealedSession.ts::approveSealedGrant`). canopy-web sees only ciphertext. Once approved, the
- * same button makes new keys for the grant (`renew`: one touch, `PUT …/sealed-session`).
+ * panel (`renew`) says the keys are in place, and offers new ones (one touch, `PUT …/sealed-session`)
+ * only while the grant outlasts them.
  */
 export function AwsSealedApprove({ card, step, comment, renew = false, onCard }: {
   card: ApprovalCard
@@ -36,6 +49,16 @@ export function AwsSealedApprove({ card, step, comment, renew = false, onCard }:
   const [people, setPeople] = useState<Endorser[] | null>(null)
   const [accept, setAccept] = useState<Set<string>>(new Set())
   const [done, setDone] = useState<SealedSession | null>(null)
+
+  const [grant, setGrant] = useState<AwsRoleRequest | null>(null)
+
+  useEffect(() => {
+    if (!renew) return
+    let live = true
+    getAwsGrant(step.agent, step.request).then((g) => { if (live) setGrant(g ?? null) })
+      .catch((e: unknown) => { if (live) setError(e instanceof Error ? e.message : 'Could not read this grant') })
+    return () => { live = false }
+  }, [renew, step.agent, step.request])
 
   const approve = async (trusted: Set<string>) => {
     const out = await approveSealedGrant(card.id, comment, trusted, {
@@ -73,9 +96,21 @@ export function AwsSealedApprove({ card, step, comment, renew = false, onCard }:
     }
   }
 
+  const now = Date.now()
+  const keysEnd = grant?.sealed_session_expires_at
+  const held = renew && !done && grant?.status === 'approved' && !!keysEnd && Date.parse(keysEnd) > now
+  const canRun = !renew || (!!grant && renewable(grant, now))
+
   return (
     <div className="space-y-2" data-testid="aws-sealed-approve">
-      {!done && (
+      {held && (
+        <p className="text-[13px] text-foreground" data-testid="aws-sealed-held">
+          {step.agent} has its AWS keys until {until(keysEnd)}.{' '}
+          {canRun ? `The grant runs until ${until(grant.expires_at ?? '')}: make new keys here if it needs them for longer.`
+            : 'There is nothing more to do.'}
+        </p>
+      )}
+      {!done && canRun && (
         <p className="text-[12px] text-muted-foreground">
           Your browser makes {step.agent}&rsquo;s AWS keys with this role&rsquo;s sealed key and seals them to its
           machines: canopy-web never holds a usable key. One passkey touch {renew ? 'opens your vault key' : 'approves and opens your vault key'}.
@@ -93,8 +128,8 @@ export function AwsSealedApprove({ card, step, comment, renew = false, onCard }:
         <p className="text-[13px] text-foreground" data-testid="aws-sealed-done">
           Keys made in this browser and sealed to {step.agent}&rsquo;s machines, until {until(done.expiresAt)}.
         </p>
-      ) : (
-        <Button disabled={busy || (!card.can_decide && !renew)} onClick={() => void run()} data-testid="aws-sealed-run">
+      ) : canRun && (
+        <Button variant={renew ? 'outline' : 'default'} disabled={busy || (!card.can_decide && !renew)} onClick={() => void run()} data-testid="aws-sealed-run">
           {renew ? 'Make new keys for this grant' : 'Approve and make the keys'}
         </Button>
       )}
