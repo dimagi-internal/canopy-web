@@ -475,6 +475,10 @@ class SessionOut(Schema):
     # binding is origin="web", running=False, runner_name=None.
     origin: str = "web"
     running: bool = False
+    #: A turn that drives it is claimed or running on a reachable runner
+    #: (`session_state.turn_in_flight`): a run is in flight, however long it has
+    #: been quiet. `running` without it is only the engine's own flag.
+    turn_in_flight: bool = False
     #: Turns that drive it still waiting to be claimed: a message sent while it works,
     #: or one waiting for a runner (`session_state.queued_turns`).
     queued_turns: int = 0

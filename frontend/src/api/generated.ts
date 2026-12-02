@@ -51647,6 +51647,11 @@ export interface components {
              */
             readonly running: boolean;
             /**
+             * Turn In Flight
+             * @default false
+             */
+            readonly turn_in_flight: boolean;
+            /**
              * Queued Turns
              * @default 0
              */
@@ -53073,6 +53078,11 @@ export interface components {
              * @default false
              */
             readonly running: boolean;
+            /**
+             * Turn In Flight
+             * @default false
+             */
+            readonly turn_in_flight: boolean;
             /**
              * Queued Turns
              * @default 0
