@@ -298,6 +298,10 @@ not break:
 - **No turn stays pinned to it**: every drain releases each queued pin to the box except the kept
   sessions' (`runner_leave.unpin`) — a chat turn follows its session's binding, any other turn goes
   back to its routing. That also closes the race of a send that read the binding before a move committed.
+  Two kinds are cancelled instead (`runner_leave.cancel_stale`): a readiness drill of the box (and no new
+  one starts, `drills.start_drill`), whose run elsewhere would report this box ready; and the turn of a
+  transfer still on its way ONTO the box, which would otherwise follow the session to the next box with a
+  snapshot meant for this one (the handoff keeps it for `restore_late`).
 - **A session moves only when no turn drives it** (`placement.busy_reason`): idle ones when the leave
   starts, a busy one when its turn ends (`turn_close.close_turn` → `runner_leave.after_turn`) or on the
   clock's `canopy_sessions.runner_leave` job. Each move is an ordinary transfer under the leave's
@@ -310,7 +314,9 @@ not break:
   right now waits rather than refuses.
 - **`done` is the only signal that the box can go**: nothing remains or runs, no queued turn is pinned to
   it, and it owes no handoff — counted over every transfer off it, whenever it began
-  (`runner_leave.owes`): a pack or close still due, or a task that kept the only copy of its work.
+  (`runner_leave.owes`): a pack or close still due, or a task that kept the only copy of its work. So an
+  old `KEPT` or close-pending handoff off the box keeps `done` false until it is resolved from its
+  `transfer_left_open` alert — on purpose: terminating the box would lose that work.
 
 ## Which agents a box may hold
 

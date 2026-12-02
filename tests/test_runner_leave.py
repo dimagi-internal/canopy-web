@@ -296,6 +296,51 @@ def test_wait_on_a_leaving_box_follows_the_session_and_every_drain_releases_pins
     assert out["pinned_turns"] == 0
 
 
+# --- drills, and a transfer that was on its way here -----------------------------------------
+
+def test_a_leaving_box_is_not_drilled_and_a_waiting_drill_is_cancelled_not_rerouted(ctx):
+    from apps.agents.models import Agent
+    from apps.harness import drills
+    from apps.harness.models import RunnerAssignment, RunnerDrill
+
+    agent = Agent.objects.create(slug="echo", name="Echo", workspace=ctx.ws, owner=ctx.user)
+    RunnerAssignment.objects.create(agent=agent, runner=ctx.old, rank=0)
+    (drill,) = drills.start_drill(ctx.old, [agent], started_by=ctx.user)  # before the leave
+    RunnerLeave.objects.create(runner=ctx.old, to_runner=ctx.new, started_by=ctx.user)
+
+    with pytest.raises(ValueError, match="leaving"):
+        drills.start_drill(ctx.old, [agent], started_by=ctx.user)
+    r = ctx.c.post(f"/api/harness/runners/{ctx.old.id}/drill", data={},
+                   content_type="application/json")
+    assert r.status_code == 422 and "leaving" in r.content.decode()
+
+    runner_leave.drain(ctx.old.pk)
+    turn = Turn.objects.get(pk=drill.turn_id)
+    assert turn.status == Turn.CANCELLED and turn.pinned_runner_id == ctx.old.id
+    drill.refresh_from_db()
+    assert drill.outcome == RunnerDrill.OUTCOME_FAIL and "leaving" in drill.summary
+
+
+def test_a_transfer_turn_bound_for_the_leaving_box_is_cancelled_not_carried_on(ctx):
+    elsewhere = _runner("cloud-a", ctx.user, ctx.ws)
+    s = _session(ctx, "inbound", runner=elsewhere)
+    # A→L began just before the leave: the binding is on L, the transfer turn queued for L.
+    placement.transfer_session(session=s, placement=str(ctx.old.id), user=ctx.user)
+    h = SessionHandoff.objects.get(session=s, target_runner=ctx.old)
+    handoff.settle(h)
+    stale = SessionHandoff.objects.get(pk=h.pk).turn
+    assert stale.pinned_runner_id == ctx.old.id and stale.status == Turn.QUEUED
+
+    out = _leave(ctx)
+    assert out["moved"] == 1 and _bound_to(s) == ctx.new.id
+    stale.refresh_from_db()
+    assert stale.status == Turn.CANCELLED, "it must not follow the session to the next box"
+    onward = SessionHandoff.objects.get(session=s, source_runner=ctx.old, target_runner=ctx.new)
+    handoff.settle(onward)
+    first = claim.claim_next_turn(ctx.new)
+    assert first is not None and first.pk == SessionHandoff.objects.get(pk=onward.pk).turn_id
+
+
 # --- sessions the box no longer reports ------------------------------------------------------
 
 def test_a_session_no_longer_reported_but_with_a_message_waiting_is_moved(ctx):

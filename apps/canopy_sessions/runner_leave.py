@@ -54,6 +54,7 @@ from apps.harness import initiator as who
 from apps.harness import runners as harness_runners
 from apps.harness.models import Runner, RunnerAssignment, RunnerLeave, Turn
 from apps.harness.routing import EXECUTING
+from apps.harness.turn_close import close_turn
 
 from . import access, housekeeping, ownership, placement, staleness, transfer_requests
 from .models import Session, SessionHandoff
@@ -163,13 +164,42 @@ def unpin(leave: RunnerLeave) -> int:
     keep = leave.staying_session_ids()
     pinned = (Turn.objects.filter(status=Turn.QUEUED, pinned_runner=runner)
               .exclude(chat_session_id__in=keep).select_related("chat_session__runner_binding"))
-    n = 0
+    n = cancel_stale(runner, pinned)
+    pinned = pinned.filter(status=Turn.QUEUED)
     for turn in pinned:
         binding = getattr(turn.chat_session, "runner_binding", None) if turn.chat_session_id else None
         to = (binding.runner_id if binding is not None and binding.runner_id
               and binding.runner_id != runner.pk else None)
         n += Turn.objects.filter(pk=turn.pk, status=Turn.QUEUED, pinned_runner=runner).update(
             pinned_runner_id=to)
+    return n
+
+
+def cancel_stale(runner: Runner, turns) -> int:
+    """Of `turns` (queued, pinned to the leaving `runner`), cancel the ones that
+    mean nothing anywhere else rather than release them:
+
+    * a readiness drill of this box (`drills.cancel_for_leaving`): run on another
+      box, it would report this one ready;
+    * the turn of a transfer ONTO this box (`origin_ref.transfer_from`, its handoff's
+      target is this box): the leave moves the session on, and that turn would
+      follow it and tell the next box it is this one, restoring a snapshot meant for
+      here. The handoff keeps the snapshot (`restore_late` puts it in on demand), and
+      its source keeps its task open until then."""
+    from apps.harness import drills  # noqa: PLC0415 — drills reaches harness services
+
+    n = 0
+    queued = turns.filter(status=Turn.QUEUED, pinned_runner=runner)
+    for turn in drills.drill_turns().filter(pk__in=queued.values("pk")):
+        drills.cancel_for_leaving(turn, runner)
+        n += 1
+    inbound = SessionHandoff.objects.filter(target_runner=runner, turn__isnull=False).values("turn_id")
+    for turn in queued.filter(pk__in=inbound, origin_ref__has_key="transfer_from"):
+        if close_turn(turn, Turn.CANCELLED,
+                      f"cancelled: the session was moving onto {runner.name}, which is leaving; "
+                      "it moves on from there with its own transfer",
+                      from_states=[Turn.QUEUED]):
+            n += 1
     return n
 
 
@@ -191,6 +221,8 @@ def drain_one(leave: RunnerLeave, session: Session) -> dict | None:
     if target is None:
         return {"outcome": WAITING, "why": why, "to": ""} if later else _refused(why)
     source = leave.runner
+    # A transfer turn still waiting to bring it HERE must not follow it on.
+    cancel_stale(source, Turn.objects.filter(chat_session=session))
     try:
         _req, moved = transfer_requests.request(
             session=session, runner_value=str(target.pk), brief=BRIEF.format(source=source.name),

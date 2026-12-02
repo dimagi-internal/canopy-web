@@ -16,6 +16,7 @@ from django.utils import timezone
 from .models import (
     Runner,
     RunnerDrill,
+    RunnerLeave,
     Turn,
 )
 
@@ -151,6 +152,10 @@ def start_drill(runner: Runner, agents: list, *, started_by=None) -> list[Runner
     which agent (`api.start_runner_drill`)."""
     from .services import enqueue_turn  # services.py imports this module
 
+    if RunnerLeave.objects.filter(runner=runner).exists():
+        # A leaving box claims nothing new, and its leave would send the drill to
+        # another box — whose run would then report into this box's drill row.
+        raise ValueError(f"{runner.name} is leaving: a readiness check of it would never run there")
     drills: list[RunnerDrill] = []
     for agent in agents:
         _supersede(runner, agent)
@@ -205,6 +210,15 @@ def _supersede(runner: Runner, agent) -> None:
     for turn in drill_turns().filter(status=Turn.QUEUED, pinned_runner=runner, agent=agent,
                                      idempotency_key__startswith=f"{DRILL_KEY_PREFIX}{runner.id}:"):
         _cancel(turn, "cancelled: a newer readiness check of this runner replaced it")
+
+
+def cancel_for_leaving(turn: Turn, runner: Runner) -> None:
+    """A drill of a runner that is leaving: failed and cancelled, never run elsewhere
+    (its report would mark this box ready from another machine's run)."""
+    summary = f"cancelled: {runner.name} is leaving, so it was never checked"
+    RunnerDrill.objects.filter(turn=turn, outcome=RunnerDrill.OUTCOME_PENDING).update(
+        outcome=RunnerDrill.OUTCOME_FAIL, summary=summary, finished_at=timezone.now())
+    _cancel(turn, summary)
 
 
 def expire_stale_drills() -> int:
