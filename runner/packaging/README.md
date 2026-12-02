@@ -123,6 +123,12 @@ Leave any of them out and that platform builds unsigned. The manifest then says
 Signing needs the first three secrets. Notarization needs the last three and a
 signed build.
 
+The fast way: export the certificate with its key as `.p12` and download the API key
+(keep Apple's `AuthKey_<KEYID>.p8` name), then on that Mac run
+`runner/packaging/macos/set_signing_secrets.sh CERT.p12 AuthKey_<KEYID>.p8 <ISSUER_ID>`.
+It checks the `.p12` opens and holds a Developer ID Application identity, reads the
+identity and Key ID itself, asks for the password, and sets all six secrets with `gh`.
+
 ### Windows: Azure Trusted Signing (Artifact Signing)
 
 An OV/EV certificate in a PFX can no longer be issued: since 2023 the key must
