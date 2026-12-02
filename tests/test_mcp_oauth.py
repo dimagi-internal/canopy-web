@@ -445,6 +445,22 @@ def test_an_expired_step_up_does_not_count(user):
     assert resp.status_code == 403
 
 
+def test_the_page_tells_its_allow_button_whether_a_step_up_is_in_force(user):
+    """The Allow button skips its passkey ceremony when `stepped-up` parses truthy,
+    so it must be a JSON boolean: the string "false" is truthy in JavaScript and
+    would submit without a passkey, which `views.authorize` then refuses."""
+    client_id = _client_id()
+    _, challenge = _pkce()
+    c = Client()
+    c.force_login(user)
+    flag = '<script id="stepped-up" type="application/json">{}</script>'
+    body = c.get("/oauth/authorize", _authorize_params(client_id, challenge)).content.decode()
+    assert flag.format("false") in body
+    grant_step_up(c)
+    body = c.get("/oauth/authorize", _authorize_params(client_id, challenge)).content.decode()
+    assert flag.format("true") in body
+
+
 def test_denying_needs_no_passkey(user):
     c = Client()
     c.force_login(user)
