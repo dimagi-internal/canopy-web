@@ -323,6 +323,8 @@ def _aware(value: dt.datetime | None) -> dt.datetime | None:
 
 _COMMAND = re.compile(r"^/[\w:.-]+")          # "/ace:turn", "/eva:turn"
 _FLAG = re.compile(r"^--?[\w-]+(?:[ =](?!--)\S+)?")  # "--thread 1a0f…", "--x=y"
+_MD_LEAD = re.compile(r"^(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s+)?)+")  # heading, quote, bullet
+_MD_INLINE = re.compile(r"\*\*|__|`")
 TITLE_CAP = 80
 
 
@@ -340,6 +342,10 @@ def readable_title(text: str) -> str:
                 break
             rest = rest[m.end():].strip()
         line = rest.lstrip("—–-:· ").strip()
+    # A brief that opens with markdown ("# Audit fixes", "> ask", "- [ ] item",
+    # "**bold**") is titled by its words, not its markup.
+    line = _MD_LEAD.sub("", line)
+    line = _MD_INLINE.sub("", line).strip()
     if not line:
         return ""
     # One sentence, cut at a word: a title, not the brief.
