@@ -125,7 +125,7 @@ def _json(value) -> bytes:
 def _email_shim(agent: Agent) -> bytes:
     """`bin/<slug>-email` exactly as the agent factory writes it."""
     with contextlib.redirect_stderr(io.StringIO()):  # the factory warns when there is no mailbox
-        rendered = render(AgentSpec(slug=agent.slug, display_name=agent.name or agent.slug,
+        rendered = render(AgentSpec(slug=agent.slug, display_name=agent.display_name,
                                     mandate=agent.description or agent.name or agent.slug,
                                     mailbox=agent.email or "", author_name=CANOPY_NAME,
                                     author_email=CANOPY_EMAIL))

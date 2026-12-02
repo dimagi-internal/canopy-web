@@ -43,7 +43,7 @@ def who(user) -> str:
 
 def requested_by(req: ApprovalRequest) -> str:
     if req.requested_by_agent_id:
-        return req.requested_by_agent.name or req.requested_by_agent.slug
+        return req.requested_by_agent.display_name
     return who(req.requested_by_user) if req.requested_by_user_id else ""
 
 

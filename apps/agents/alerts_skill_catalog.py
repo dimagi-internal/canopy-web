@@ -37,7 +37,7 @@ def reconcile(now) -> list[Raise]:
         out.append(Raise(
             subject_key=f"agent:{agent.slug}:skill-catalog",
             workspace=agent.workspace_id,
-            title=f"{agent.name or agent.slug} has no skill catalog",
+            title=f"{agent.display_name} has no skill catalog",
             url=agent_path(agent.workspace_id, agent.slug),
             scopes=(f"agent:{agent.slug}", f"workspace:{agent.workspace_id}"),
             body=("No runner that may hold this agent reports its plugin's skills, and the agent has "

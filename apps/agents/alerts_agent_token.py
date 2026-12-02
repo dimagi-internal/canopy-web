@@ -60,7 +60,7 @@ def reconcile(now) -> list[Raise]:
         out.append(Raise(
             subject_key=f"agent:{agent.slug}:canopy-token",
             workspace=agent.workspace_id,
-            title=f"{agent.name or agent.slug}'s canopy login expires {when:%Y-%m-%d}",
+            title=f"{agent.display_name}'s canopy login expires {when:%Y-%m-%d}",
             url=settings_path(agent.workspace_id, agent.slug),
             scopes=(f"agent:{agent.slug}", f"workspace:{agent.workspace_id}"),
             body=("Nothing rotates it. Turn on automatic rotation under Settings → Security → Canopy login, "

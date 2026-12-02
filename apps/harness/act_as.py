@@ -724,7 +724,7 @@ def actor(grant: ActAsGrant) -> str:
 def actor_name(grant: ActAsGrant) -> str:
     """Who acts, for the person to read."""
     if grant.agent_id:
-        return grant.agent.name or grant.agent.slug
+        return grant.agent.display_name
     return "this canopy chat (no agent)"
 
 

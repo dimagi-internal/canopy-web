@@ -86,7 +86,7 @@ def _usable_agents(user, only: set[tuple[str, str]] | None = None) -> list[dict[
     rows = list(qs.order_by("name", "slug"))
     standings = agent_access.Standings([user], rows)
     return [
-        {"slug": a.slug, "name": a.name or a.slug, "workspace": a.workspace_id}
+        {"slug": a.slug, "name": a.display_name, "workspace": a.workspace_id}
         for a in rows
         if not turn_context.for_asker(a, user, verified=False, standing=standings.of(user, a)).refused
     ]
@@ -510,7 +510,7 @@ def _agent_name(inst: LocalAppInstallation, version: LocalAppSubmission) -> str 
     if not slug:
         return None
     agent = Agent.objects.filter(slug=slug).first()
-    return (agent.name or agent.slug) if agent else slug
+    return agent.display_name if agent else slug
 
 
 def _runner_installations(runner):

@@ -139,7 +139,7 @@ def _client_of(grant: PersonGrant) -> dict:
         return {"id": client.client_id, "name": client.name,
                 "operator": {"id": rules.operator_of(grant)[0], "name": client.operator}}
     slug = grant.agent.slug if grant.agent_id else grant.client_key
-    return {"id": f"agent:{slug}", "name": (grant.agent.name or slug) if grant.agent_id else grant.client_name,
+    return {"id": f"agent:{slug}", "name": grant.agent.display_name if grant.agent_id else grant.client_name,
             "operator": {"id": rules.PROVIDER_OPERATOR, "name": "canopy"}}
 
 

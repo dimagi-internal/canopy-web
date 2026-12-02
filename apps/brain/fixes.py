@@ -81,7 +81,7 @@ def plan(out: BrainOutput, user) -> dict:
     if agent is None:
         return {"agent": None, "label": "", "what_happens": "Its learner has no operator agent to ask.", "brief": "",
                 "continues": False}
-    name = agent.name or agent.slug
+    name = agent.display_name
     where = _where(out)
     there = f" in {where}" if where else " where it belongs"
     continues = session_for(out, user) is not None

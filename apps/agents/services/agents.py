@@ -279,6 +279,7 @@ def agent_detail(agent: Agent) -> dict:
         "id": agent.id,
         "slug": agent.slug,
         "name": agent.name,
+        "display_name": agent.display_name,
         "description": agent.description,
         "persona": agent.persona,
         "email": agent.email,

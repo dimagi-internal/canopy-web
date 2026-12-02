@@ -32520,6 +32520,8 @@ export interface components {
             readonly slug: string;
             /** Name */
             readonly name: string;
+            /** Display Name */
+            readonly display_name: string;
             /** Description */
             readonly description: string;
             /** Persona */
@@ -32868,6 +32870,8 @@ export interface components {
             readonly slug: string;
             /** Name */
             readonly name: string;
+            /** Display Name */
+            readonly display_name: string;
             /** Description */
             readonly description: string;
             /** Persona */

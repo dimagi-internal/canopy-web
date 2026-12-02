@@ -53,7 +53,7 @@ def coaches_for(user) -> list[dict]:
     roles = (CoachingRole.objects.filter(revoked_at__isnull=True, workspace_id__in=wsvc.with_ancestors(mine))
              .select_related("agent", "workspace").order_by("created_at"))
     for r in roles:
-        out.append({"kind": "agent", "slug": r.agent.slug, "name": r.agent.name or r.agent.slug,
+        out.append({"kind": "agent", "slug": r.agent.slug, "name": r.agent.display_name,
                     "workspace": r.workspace_id})
     return out
 
@@ -143,5 +143,5 @@ def coach_offer(user, member_slugs) -> dict | None:
         requestable = {ws.slug for ws, _domain, _pending in access_requests.requestable_workspaces(user)}
         if agent.workspace_id not in requestable:
             return None
-    return {"agent": agent.slug, "name": agent.name or agent.slug, "workspace": agent.workspace_id,
+    return {"agent": agent.slug, "name": agent.display_name, "workspace": agent.workspace_id,
             "member": member, "on": member and live(user).exists()}

@@ -42,7 +42,7 @@ VIA = "session-review"
 
 
 def _name(agent) -> str:
-    return agent.name or agent.slug
+    return agent.display_name
 
 
 def prompt(session) -> str:

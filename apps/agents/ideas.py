@@ -189,7 +189,7 @@ def notify(task: AgentTask, *, by_user) -> list[str]:
                 origin_ref={"project": project.address, "task": task.key, "trigger": "idea_added"},
                 initiator=who.for_user(by_user, via=f"idea:{task.key}", assurance=who.SESSION),
             )
-            told.append(agent.name or agent.slug)
+            told.append(agent.display_name)
         except Exception:  # noqa: BLE001 — see docstring
             logger.exception("ideas: could not tell %s about idea %s", agent.slug, task.pk)
     owner = project.owner_user
@@ -310,7 +310,7 @@ def team(project: AgentProject, user) -> dict:
     agent = project.agent
     me = contacts.person_for(user=user) if getattr(user, "is_authenticated", False) else None
     return {
-        "agent": agent.slug if agent else "", "agent_name": (agent.name or agent.slug) if agent else "",
+        "agent": agent.slug if agent else "", "agent_name": agent.display_name if agent else "",
         "project": project.ext_id or project.handle, "name": project.name, "outcome": project.outcome,
         "status": project.status, "owner_name": owner_name(project),
         "links": [link for link in (project.links or []) if isinstance(link, dict) and link.get("url")],
