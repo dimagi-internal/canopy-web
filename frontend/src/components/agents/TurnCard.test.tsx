@@ -45,7 +45,7 @@ describe('TurnCard', () => {
   it('shows an unreported turn by its prompt, status and result', () => {
     renderCard(base)
     expect(screen.getByText('Fix the brief from Ada')).toBeTruthy()
-    expect(screen.getByText('done')).toBeTruthy()
+    expect(screen.getByText('Done')).toBeTruthy()
     expect(screen.getByText('Opened PR #12')).toBeTruthy()
     expect(screen.getByText(/no report/)).toBeTruthy()
   })

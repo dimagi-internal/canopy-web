@@ -15,13 +15,14 @@ import { usePolled } from '@/hooks/usePolled'
 import { relativeAge } from '@/lib/relativeAge'
 import { StateDot } from '@/components/sessions/StateDot'
 import { sessionDisplay } from '@/components/sessions/sessionDisplay'
+import { statusWord } from '@/lib/statusWords'
 import { SessionActivity } from '@/components/sessions/SessionActivity'
 import { DEFAULT_FILTERS, folderKey, matches, sessionState, shortAge, type IdeFilters } from '@/pages/ide/ideTree'
 import { sessionLabel } from '@/pages/ide/SessionTree'
 import { LIST_LIMIT } from '@/pages/ide/useIdeData'
 import { scopedPath } from '@/lib/scopedLinks'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
-import { operates } from '@/lib/workspaceRoles'
+import { useOperatorCheck } from '@/workspace/useOperatorCheck'
 import { PrivateMark } from '@/components/chat/privateConversation'
 import { ActorChip, useAgentName } from '@/components/people/ActorChip'
 
@@ -105,7 +106,7 @@ export function HomePage(): JSX.Element {
   const { workspaces, loading: wsLoading } = useWorkspace()
   // Schedules and Runners are how canopy is RUN, not the work: only someone who
   // operates a workspace gets them on Home.
-  const operatesSomewhere = workspaces.some((w) => operates(w.role))
+  const operatesSomewhere = useOperatorCheck()()
   const [data, setData] = useState<Attention | null>(null)
   const [sessionList, setSessionList] = useState<ChatSession[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -259,7 +260,7 @@ export function HomePage(): JSX.Element {
         <Section
           title="Sessions"
           count={live.length + handedToYou.length}
-          hint="Every open session you started — the IDE's “Started by me”."
+          hint="Your open sessions: the ones you started, and the ones handed to you."
           action={
             <div className="flex shrink-0 items-center gap-3">
               <Link to="/ide" className="text-[12px] text-muted-foreground hover:text-primary">
@@ -574,7 +575,7 @@ function SessionRow({ s, workspaceName, showAgent = true }: {
         {s.sensitive && <PrivateMark className="mr-1" />}
         {label}
         {state === 'input' && <span className="ml-2 text-[11px] text-warning">needs an answer</span>}
-        {state === 'held' && <span className="ml-2 text-[11px] text-muted-foreground">{sessionDisplay(s).label}</span>}
+        {state === 'held' && <span className="ml-2 text-[11px] text-muted-foreground">{statusWord('session', sessionDisplay(s).label).label}</span>}
       </Link>
       <span className="hidden max-w-[160px] truncate text-[11px] sm:inline">
         {showAgent && s.agent_slug ? <ActorChip actor={{ kind: 'agent', slug: s.agent_slug }} workspace={s.workspace} /> : ''}

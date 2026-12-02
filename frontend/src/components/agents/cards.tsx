@@ -14,7 +14,7 @@ import { Markdown } from '@/components/Markdown'
 import { EventLedger } from '@/components/activity/EventLedger'
 import { JobLog } from '@/components/activity/JobLog'
 import { TurnTranscript } from '@/components/activity/TurnTranscript'
-import { statusToken } from '@/components/activity/turnLog'
+import { StatusChip } from '@/components/StatusChip'
 import { promptHasMore, turnBody, turnDuration, turnHeadline, turnTrigger } from './turnText'
 import { scopedPath } from '../../lib/scopedLinks'
 import { fmtDate } from '../../lib/format'
@@ -139,9 +139,7 @@ export function TurnCard({ turn }: { turn: AgentTurnOut }) {
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
             <span title={new Date(turn.created_at).toLocaleString()}>{formatDateTime(turn.created_at)}</span>
             {turn.status && (
-              <span className={`rounded border px-1.5 py-px text-[10px] ${statusToken(turn.status)}`}>
-                {turn.status}
-              </span>
+              <StatusChip kind="run" status={turn.status} />
             )}
             <span title={turn.origin || undefined}>{turnTrigger(turn)}</span>
             {duration && <span>· {duration}</span>}

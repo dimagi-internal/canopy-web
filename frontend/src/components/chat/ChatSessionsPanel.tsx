@@ -27,6 +27,7 @@ import { runsInLabel } from '@/lib/vocabulary'
 import { useOperatorCheck } from '@/workspace/useOperatorCheck'
 import { PageHeader } from '@/components/PageHeader'
 import { EmptyState } from '@/components/EmptyState'
+import { statusWord } from '@/lib/statusWords'
 
 /** An independent on/off filter — deliberately shaped unlike the sort segments
  *  beside it, so the row does not read as four options where you pick one. */
@@ -587,7 +588,7 @@ export function ChatSessionsPanel({
                         )}
                       >
                         <StateDot tone={display.tone} />
-                        {display.label}
+                        {statusWord('session', display.label).label}
                       </span>
                       {/* The age used to REPLACE the status, so one slot held two
                           different kinds of fact — five rows read "running" and

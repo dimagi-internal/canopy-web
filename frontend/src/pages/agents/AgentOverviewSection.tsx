@@ -10,6 +10,7 @@ import { sessionDisplay } from '@/components/sessions/sessionDisplay'
 import { scopedPath } from '@/lib/scopedLinks'
 import { shortAge } from '@/pages/ide/ideTree'
 import { sessionLabel } from '@/pages/ide/SessionTree'
+import { statusWord } from '@/lib/statusWords'
 import type { AgentOutletContext } from '../AgentWorkspacePage'
 
 /** How many of each list the Overview shows; the full list is one link away. */
@@ -115,7 +116,7 @@ export function AgentOverviewSection(): JSX.Element {
             return (
               <Row key={s.id}>
                 <span className="flex min-w-0 items-center gap-2">
-                  <StateDot tone={shown.tone} title={shown.label} />
+                  <StateDot tone={shown.tone} title={statusWord('session', shown.label).label} />
                   <Link to={scopedPath(s.workspace, `/sessions/${s.id}`)} className="truncate text-foreground hover:text-primary">
                     {sessionLabel(s)}
                   </Link>

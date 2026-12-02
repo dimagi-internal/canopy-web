@@ -10,6 +10,8 @@ import {
 } from "@/api/chat";
 import { useAuth } from "@/auth/AuthProvider";
 import { relativeAge } from "@/lib/relativeAge";
+import { triggerLabel } from "@/lib/vocabulary";
+import { StatusChip } from "@/components/StatusChip";
 import { CopyButton } from "canopy-ui/ui";
 import { cliLabel } from "@/lib/clis";
 import { slackLabel } from "@/lib/slackLinks";
@@ -169,7 +171,7 @@ export function SessionInfoPanel({ sessionId }: { sessionId: string }) {
             <Row label="Request id" value={str(prov.request_id ?? first?.provenance?.request_id)} mono copy />
             <Row label="MCP tool" value={str(prov.mcp_tool ?? first?.provenance?.mcp_tool)} />
             <Row label="Parent session" value={s.parent_session_id ?? ""} mono copy href={s.parent_session_id ? `/ide/${s.parent_session_id}` : undefined} />
-            <Row label="Parent turn" value={s.parent_turn_id ?? ""} mono copy />
+            <Row label="Parent run" value={s.parent_turn_id ?? ""} mono copy />
             <Row label="Parent task" value={s.parent_task} mono copy />
             <Row label="Parent Claude session" value={s.parent_claude_session} mono copy />
             {prov.parent != null && <Row label="Parent (as sent)" value={JSON.stringify(prov.parent)} mono />}
@@ -281,13 +283,13 @@ export function ownershipText(s: {
   return "";
 }
 
-/** Whose GitHub token this session's turns borrow, and why — the answer to "which agent's token is this?" */
+/** Whose GitHub token this session's runs borrow, and why — the answer to "which agent's token is this?" */
 export function githubIdentityText(g: { agent: string; source: string; repo: string }): string {
-  if (g.source === "agent") return `${g.agent} — this chat's own agent`
+  if (g.source === "agent") return `${g.agent} — this session's own agent`
   if (g.source === "repo_default") return `${g.agent} — the default agent for the ${g.repo} repo`
   return g.repo
-    ? `none — ${g.repo} has no default agent, so its turns get no GitHub token`
-    : "none — no agent, so its turns get no GitHub token"
+    ? `none — ${g.repo} has no default agent, so its runs get no GitHub token`
+    : "none — no agent, so its runs get no GitHub token"
 }
 
 function TurnRow({
@@ -313,17 +315,17 @@ function TurnRow({
       >
         <span className="text-muted-foreground">{open ? "▾" : "▸"}</span>
         <span className="shrink-0 tabular-nums text-muted-foreground" title={t.created_at}>{relativeAge(t.created_at)}</span>
-        <span className="shrink-0">{t.origin}</span>
-        <span className="shrink-0 text-muted-foreground">{t.status}</span>
+        <span className="shrink-0" title={t.origin}>{triggerLabel(t.origin)}</span>
+        <StatusChip kind="run" status={t.status} />
         <span className="truncate">{initiatorText(t)}</span>
       </button>
       {open && (
         <dl className="space-y-0.5 border-t border-border px-2 py-1">
           <div className="pb-1">
-            <p className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Turn context</p>
+            <p className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Run context</p>
             <TurnRanAsView loaded={ranAs} />
           </div>
-          <Row label="Turn id" value={t.id} mono copy />
+          <Row label="Run id" value={t.id} mono copy />
           <Row label="Asked by" value={initiatorText(t)} />
           <Row label="Sent as" value={t.enqueued_by_email ?? ""} />
           <Row label="Verified" value={t.initiator.assurance} />
@@ -336,10 +338,10 @@ function TurnRow({
           <Row label="Claimed" value={when(t.claimed_at)} />
           <Row label="Finished" value={when(t.finished_at)} />
           <Row label="Parent session" value={t.parent_session_id ?? ""} mono copy href={t.parent_session_id ? `/ide/${t.parent_session_id}` : undefined} />
-          <Row label="Parent turn" value={t.parent_turn_id ?? ""} mono copy />
+          <Row label="Parent run" value={t.parent_turn_id ?? ""} mono copy />
           <Row label="Parent Claude session" value={t.parent_claude_session} mono copy />
           {t.content_hidden ? (
-            <p className="text-muted-foreground">Its content is hidden: you may not read this turn's prompt.</p>
+            <p className="text-muted-foreground">Its content is hidden: you may not read this run's prompt.</p>
           ) : (
             <>
               <Row label="Prompt" value={t.prompt} />

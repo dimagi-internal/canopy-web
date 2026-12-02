@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 const turn = (over: Record<string, unknown> = {}) => ({
   id: 't1', agent_slug: 'hal', project: '', target: 'hal', workspace_slug: 'connect',
@@ -13,7 +13,11 @@ const turn = (over: Record<string, unknown> = {}) => ({
 const turns = { current: [turn()] }
 // Event log, MCP calls and where a run ran are operator machinery.
 const operator = { current: true }
-vi.mock('@/workspace/useOperatorCheck', () => ({ useOperatorCheck: () => () => operator.current }))
+// Every workspace the page asked about (undefined: "any of mine").
+const asked: (string | null | undefined)[] = []
+vi.mock('@/workspace/useOperatorCheck', () => ({
+  useOperatorCheck: () => (slug?: string | null) => { asked.push(slug); return operator.current },
+}))
 vi.mock('@/api/turns', () => ({
   listTurns: vi.fn(async () => turns.current),
   listTurnEvents: vi.fn(async () => []),
@@ -33,6 +37,7 @@ afterEach(() => {
   cleanup()
   operator.current = true
   turns.current = [turn()]
+  asked.length = 0
 })
 
 function at(url: string) {
@@ -98,5 +103,40 @@ describe('ActivityPage — a run links to its session', () => {
     await screen.findAllByText('Canopy cloud')
     expect(screen.queryByTestId('run-session-t1')).toBeNull()
     expect(screen.queryByTestId('run-session-t2')).toBeNull()
+  })
+})
+
+describe('ActivityPage — whose operator view', () => {
+  function mounted(url: string) {
+    render(
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route path="/activity" element={<ActivityPage />} />
+          <Route path="/w/:workspace/activity" element={<ActivityPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  it("asks about the page's own workspace under /w/:workspace", async () => {
+    mounted('/w/connect/activity')
+    await screen.findAllByText('Canopy cloud')
+    expect(asked).toContain('connect')
+    expect(asked).not.toContain(undefined)
+  })
+
+  it('asks about any of your workspaces only on the unscoped /activity', async () => {
+    mounted('/activity')
+    await screen.findAllByText('Canopy cloud')
+    expect(asked[0]).toBeUndefined()
+  })
+
+  it("shows a run's status in a person's word", async () => {
+    turns.current = [turn({ status: 'lost' })]
+    mounted('/w/connect/activity')
+    // The chip, and the Status filter's option, both say it in words.
+    const shown = await screen.findAllByText('Interrupted')
+    expect(shown.some((el) => el.getAttribute('data-status') === 'lost')).toBe(true)
+    expect(screen.queryByText('lost')).toBeNull()
   })
 })
