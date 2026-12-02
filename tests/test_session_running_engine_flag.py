@@ -99,3 +99,23 @@ def test_the_api_row_reflects_the_dissent():
                           interacted=timezone.now() - dt.timedelta(seconds=600))
     row = next(r for r in c.get("/api/canopy-sessions/").json() if r["id"] == str(session.id))
     assert row["running"] is True
+
+
+def test_a_row_says_whether_a_run_is_in_flight():
+    """`turn_in_flight` tells a run (a claimed turn on a reachable runner), which a
+    list never ages, from the engine's flag alone, which it may read as stalled."""
+    from apps.harness.models import Turn
+
+    user, ws, c = _ctx()
+    quiet = timezone.now() - dt.timedelta(hours=2)
+    session, binding = _binding(user, ws, agent_status="working", interacted=quiet)
+    row = c.get(f"/api/canopy-sessions/{session.pk}").json()
+    assert row["running"] is True and row["turn_in_flight"] is False
+
+    Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, idempotency_key="t1",
+                        prompt="go", status=Turn.RUNNING, claimed_by=binding.runner,
+                        claimed_at=timezone.now())
+    row = c.get(f"/api/canopy-sessions/{session.pk}").json()
+    assert row["running"] is True and row["turn_in_flight"] is True
+    listed = {r["id"]: r for r in c.get("/api/canopy-sessions/?state=all").json()}
+    assert listed[str(session.pk)]["turn_in_flight"] is True

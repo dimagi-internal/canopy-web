@@ -86,11 +86,16 @@ def turn_in_flight(session, binding=_UNSET) -> bool:
     return runner is not None and runner.is_reachable
 
 
+def engine_running(binding) -> bool:
+    """Its engine reports it working (the module docstring's second leg)."""
+    return transcript_read.is_session_running(binding)
+
+
 def is_running(session, binding=_UNSET) -> bool:
     """Is this session working right now (the module docstring)."""
     if binding is _UNSET:
         binding = getattr(session, "runner_binding", None)
-    return turn_in_flight(session, binding) or transcript_read.is_session_running(binding)
+    return turn_in_flight(session, binding) or engine_running(binding)
 
 
 def turn_open(session) -> bool:

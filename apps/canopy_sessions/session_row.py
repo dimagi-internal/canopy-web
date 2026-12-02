@@ -152,7 +152,8 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
     runner = binding.runner if (binding and binding.runner_id) else None
     # What it is doing right now — the one resolver (`session_state`), which a
     # cloud session's in-flight turn answers as well as a laptop's engine flag.
-    running = session_state.is_running(session, binding)
+    in_flight = session_state.turn_in_flight(session, binding)
+    running = in_flight or session_state.engine_running(binding)
     turn_mode = getattr(session, "_turn_mode", None) or ""
     turn_origin = getattr(session, "_turn_origin", None) or ""
     # The supervisor feed's verdict for THIS caller — the one rule, which the
@@ -205,6 +206,10 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
         # --- liveness: one shape, computed from the binding ---
         "origin": session.origin,
         "running": running,
+        # A turn that drives it is claimed or running on a reachable runner: a run is in
+        # flight however quiet it is (one long tool call), so a list never reads it as
+        # stalled. `running` without it is the engine's flag alone.
+        "turn_in_flight": in_flight,
         # What kind of running (session_state's docstring): messages waiting behind
         # it, and the subagents it has working.
         "queued_turns": session_state.queued_turns(session),

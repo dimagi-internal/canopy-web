@@ -10,6 +10,8 @@ import type { DotTone } from './StateDot'
  *  and any session payload (SessionOut, an /ide row) fits. */
 export type SessionDisplayInput = SessionRunnerLiveness & {
   running?: boolean | null
+  /** A turn that drives it is claimed or running on a reachable runner: a run is in flight. */
+  turn_in_flight?: boolean | null
   waiting_on_you?: boolean | null
   /** The runner the session is bound to. */
   runner_name?: string | null
@@ -44,24 +46,26 @@ export type SessionDisplay = {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-/** A session that says it is running but has written nothing for this long reads
- *  "stalled": a turn inside one long tool call is quiet for minutes, not half an hour. */
+/** A session whose engine says it is running, with no run in flight, that has
+ *  written nothing for this long reads "stalled". */
 export const STALLED_AFTER_MS = 30 * 60 * 1000
 /** …and after this long it is simply not running ("idle"). */
 export const IDLE_AFTER_MS = 24 * 60 * 60 * 1000
 
 /**
- * The server's `running` is the engine's own flag (`agent_status`), and nothing
- * clears it when a turn dies without its Stop hook, so a session on a live runner
- * can read "running · 1w ago" for weeks. So a `running` claim is checked
- * against the session's last activity: quiet past STALLED_AFTER_MS it is
+ * A run in flight (`turn_in_flight`: a turn claimed or running on a reachable
+ * runner) is running however quiet it is: one long tool call writes nothing.
+ * Without one, the server's `running` is the engine's own flag (`agent_status`),
+ * which nothing clears when a turn dies without its Stop hook, so that claim is
+ * checked against the session's last activity: quiet past STALLED_AFTER_MS it is
  * "stalled", past IDLE_AFTER_MS it is "idle".
  */
 export function runningState(
-  s: Pick<SessionDisplayInput, 'running' | 'last_activity_at'>,
+  s: Pick<SessionDisplayInput, 'running' | 'turn_in_flight' | 'last_activity_at'>,
   now: number = Date.now(),
 ): 'running' | 'stalled' | 'idle' {
   if (!s.running) return 'idle'
+  if (s.turn_in_flight) return 'running'
   const last = s.last_activity_at ? Date.parse(s.last_activity_at) : NaN
   if (Number.isNaN(last)) return 'running'
   const quiet = now - last
@@ -76,8 +80,9 @@ export function runningState(
  *    until that box is back (a pending question or a stale `running` included);
  * 2. asking — an agent is blocked on a question to a person; it outranks
  *    `running` because the engine is parked on it;
- * 3. running — unless its last activity says otherwise (`runningState`):
- *    "stalled" after half an hour's quiet, "idle" after a day;
+ * 3. running — a run in flight always; the engine's flag alone unless its last
+ *    activity says otherwise (`runningState`): "stalled" after half an hour's
+ *    quiet, "idle" after a day;
  * 4. idle.
  *
  * Runner: the bound runner, else the one its latest turn ran on, else the one
