@@ -118,12 +118,27 @@ def get_google_delegation(request: HttpRequest, slug: str, mint_id: uuid.UUID) -
 oauth_router = Router(auth=session_auth, tags=["agents"])
 
 
-@oauth_router.get("/google/callback", summary="Google returns here; a runner finishes the sign-in")
-@gate("signed-link", "agent-admin")  # signed state must name the caller
+def _plain_page(text: str, status: int = 200) -> HttpResponse:
+    return HttpResponse(
+        f"<!doctype html><meta charset=utf-8><title>Google sign-in</title>"
+        f"<body style='font:16px system-ui;padding:2rem'><p>{text}</p></body>",
+        content_type="text/html; charset=utf-8", status=status)
+
+
+# auth=None: Google may return the person to a browser profile that is not signed in to
+# canopy — Chrome finishes a sign-in for an account another of its profiles holds IN that
+# profile, which is the usual way to sign in as an agent's own Google account. The signed
+# state is the capability: it names the sign-in and the person who started it, expires
+# (`STATE_MAX_AGE`), and is honoured only while that sign-in is waiting for its code and
+# that person is still an admin of the agent. The code alone is useless without the PKCE
+# verifier, which only the runner holds, and `finish` stores no token for an account other
+# than the one the sign-in expects. A canopy session for someone else is still refused.
+@oauth_router.get("/google/callback", auth=None, summary="Google returns here; a runner finishes the sign-in")
+@gate("signed-link")  # the signed state names the sign-in and its starter, who must still be an admin
 def google_callback(request: HttpRequest, code: str = "", state: str = "", error: str = ""):
     from django.core import signing
 
-    from ..models import AgentGoogleMint
+    from ..models import Agent, AgentGoogleMint
 
     def back(agent, status: str, mint=None):
         # The deployment's public base (it may carry a path prefix): the same base the
@@ -132,16 +147,20 @@ def google_callback(request: HttpRequest, code: str = "", state: str = "", error
         query = urlencode({"google": status, **({"mint": str(mint.id)} if mint else {})})
         if agent is None:
             return HttpResponseRedirect(f"{root}/?{query}")
+        done = status in ("pending", "ok")
         if mint is not None and mint.delegated_by_id and mint.session_minutes:
             # A session is started from a page, in a window of its own that the page closes
             # once the runner finishes: say so plainly in case it is left open.
-            done = status in ("pending", "ok")
             text = ("Signed in. You can close this window and go back to the page."
                     if done else "The sign-in did not finish. Close this window and try again from the page.")
-            return HttpResponse(
-                f"<!doctype html><meta charset=utf-8><title>Google sign-in</title>"
-                f"<body style='font:16px system-ui;padding:2rem'><p>{text}</p></body>",
-                content_type="text/html; charset=utf-8")
+            return _plain_page(text)
+        if not request.user.is_authenticated:
+            # Another browser profile: the agent's page would only ask it to log in to
+            # canopy. Say where the result shows instead.
+            text = (f"Signed in. {agent.name} is being connected — go back to the canopy page you started "
+                    "from; it shows the result in a few seconds. You can close this window."
+                    if done else "The sign-in did not finish. Close this window and try again from the canopy page.")
+            return _plain_page(text)
         if mint is not None and mint.delegated_by_id:
             # A person's own account: back to the page they connected it from.
             return HttpResponseRedirect(
@@ -157,12 +176,23 @@ def google_callback(request: HttpRequest, code: str = "", state: str = "", error
         # Tampering or expiry: a code redeemed under a state we cannot vouch for could
         # attach someone else's mailbox to this agent.
         raise HttpError(400, "the sign-in link expired or was altered — start again") from exc
-    if str(claims.get("user")) != str(request.user.pk):
+    if request.user.is_authenticated and str(claims.get("user")) != str(request.user.pk):
         raise HttpError(403, "this sign-in was started by a different user")
 
-    agent = agent_for_admin(request, claims["agent"])
+    if request.user.is_authenticated:
+        agent = agent_for_admin(request, claims["agent"])
+    else:
+        agent = Agent.objects.filter(slug=claims.get("agent") or "").first()
+        if agent is None:
+            raise HttpError(404, "no such agent")
     mint = AgentGoogleMint.objects.filter(pk=claims.get("mint") or None, agent=agent).first() \
         if claims.get("mint") else None
+    if mint is not None and str(mint.requested_by_id) != str(claims.get("user")):
+        raise HttpError(403, "this sign-in was started by a different user")
+    if mint is not None and not request.user.is_authenticated:
+        starter = mint.delegated_by or mint.requested_by
+        if starter is None or not agent.is_admin(starter):
+            raise HttpError(403, "whoever started this sign-in is no longer an admin of this agent")
     if mint is None:
         return back(agent, "expired")
     mint = google_mint.receive_code(mint, code=code, error=error)
