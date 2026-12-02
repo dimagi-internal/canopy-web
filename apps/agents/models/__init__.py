@@ -50,6 +50,7 @@ from .vault import (
     VaultLink,
     VaultMember,
     VaultSecret,
+    VaultKeeperRefusal,
     ZkGrantNotice,
 )
 from .work import (
@@ -134,5 +135,6 @@ __all__ = [
     "VaultLink",
     "VaultMember",
     "VaultSecret",
+    "VaultKeeperRefusal",
     "ZkGrantNotice",
 ]

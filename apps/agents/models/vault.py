@@ -666,6 +666,40 @@ class ZkGrantNotice(models.Model):
         return f"{self.agent_id or self.vault_id}:kv{self.kv}:{self.kind}:{self.target}"
 
 
+class VaultKeeperRefusal(models.Model):
+    """A keeper refused to pass a vault's key on to a PERSON, as that keeper last reported
+    (`credentials/keeper_refusals.py`): their vault key is not the one the keepers' record
+    pinned for them (`key_changed`), or the record itself disagrees (`pin_conflict`).
+
+    One row per (runner, vault, person); each report REPLACES the runner's whole set. It
+    is for display only — it tells the person and the vault's admins that a person, not a
+    keeper, must let them in — and never decides who may hold a copy. A row stops counting
+    the moment the person holds a copy, or their vault key is no longer `current_jkt`."""
+
+    KEY_CHANGED, PIN_CONFLICT = "key_changed", "pin_conflict"
+    REASONS = (KEY_CHANGED, PIN_CONFLICT)
+
+    runner = models.ForeignKey("harness.Runner", on_delete=models.CASCADE, related_name="+")
+    #: An agent's vault or a workspace vault: each agent has its `Vault` row.
+    vault = models.ForeignKey("Vault", on_delete=models.CASCADE, related_name="keeper_refusals")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    reason = models.CharField(max_length=20)
+    #: Thumbprints (RFC 7638): the key the record pinned (may be empty) and the key now.
+    pinned_jkt = models.CharField(max_length=100, blank=True, default="")
+    current_jkt = models.CharField(max_length=100)
+    first_seen_at = models.DateTimeField()
+    last_seen_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["runner", "vault", "user"], name="one_keeper_refusal_per_person"),
+        ]
+        indexes = [models.Index(fields=["user", "vault"], name="keeper_refusal_user_vault")]
+
+    def __str__(self) -> str:  # pragma: no cover - admin/debug only
+        return f"{self.runner_id}:{self.vault_id}:{self.user_id}:{self.reason}"
+
+
 class AgentPatRotation(models.Model):
     """One automatic (or on-demand) rotation of an agent's `canopy-pat`
     (`apps/agents/credentials/pat_rotation.py`).

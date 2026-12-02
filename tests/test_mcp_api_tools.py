@@ -127,6 +127,8 @@ CREDENTIAL_ROUTES_ON_MCP: dict[str, str] = {
                               "only (`stepup.require_browser`): a token's call is refused, and the answer "
                               "is a WebAuthn challenge, never a credential",
     "create_capability_uploads": "upload URLs for the caller's own lease, the same as over REST",
+    "put_vault_keeper_refusals": "a keeper's report of whom it refused, display only: it hands out nothing, "
+                                 "and a person's token reaches only its own runners' vaults",
     "request_runner_device_key": "anonymous: lands a PENDING device key its owner or a runner admin must "
                                  "still approve; returns the key's id and approve link, no credential",
     **dict.fromkeys((

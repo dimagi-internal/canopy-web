@@ -16,7 +16,7 @@ from apps.api.auth import session_auth
 from apps.api.route_gates import gate
 from apps.harness.runner_queries import runner_or_404
 
-from .credentials import accounts, delegations, licenses, vault_keeper, vault_members, zk
+from .credentials import accounts, delegations, keeper_refusals, licenses, vault_keeper, vault_members, zk
 from .models import Agent, Vault
 from .route_refusals import zk_problem
 from .schemas import (
@@ -28,6 +28,8 @@ from .schemas import (
     VaultKeeperOut,
     VaultKeeperPinsIn,
     VaultKeeperPinsOut,
+    VaultKeeperRefusalsIn,
+    VaultKeeperRefusalsOut,
     ZkWrapsIn,
 )
 
@@ -48,6 +50,25 @@ def get_vault_keeper_work(request: HttpRequest, runner_id: uuid.UUID) -> VaultKe
     # each vault's members from several rules.
     with licenses.read_once(), vault_members.read_once():
         return VaultKeeperOut(agents=vault_keeper.work(runner), delegated=accounts.keeper_work(runner))
+
+
+@router.put("/runners/{runner_id}/vault-keeper/refusals", response=VaultKeeperRefusalsOut,
+            summary="The people this keeper would not pass a vault's key on to, and why")
+# the box's runner token, or its owner; a report that only changes what pages say
+@gate("runner", kind="runner-protocol")
+def put_vault_keeper_refusals(request: HttpRequest, runner_id: uuid.UUID,
+                              payload: VaultKeeperRefusalsIn) -> VaultKeeperRefusalsOut:
+    """`{refusals: [{vault, user_id, reason, pinned_jkt, current_jkt}]}`: this runner's
+    WHOLE current set of people it refused (an empty list clears it). `vault` is how its
+    work names the vault: an agent's slug, or a workspace vault's `vault:<uuid>`. `reason`
+    is `key_changed` or `pin_conflict`. Kept only for vaults this box keeps now and people
+    that exist; anything else is dropped silently. For display only: the vault's pages, the
+    person's settings and the holders' email then say an admin must confirm the new key.
+    Never changes who may hold a copy."""
+
+    runner = runner_or_404(request, runner_id)
+    n = keeper_refusals.store(runner, [r.model_dump() for r in payload.refusals])
+    return VaultKeeperRefusalsOut(stored=n)
 
 
 @router.put("/runners/{runner_id}/vault-keeper/{slug}/delegated/{name}", response=DelegatedResealOut,

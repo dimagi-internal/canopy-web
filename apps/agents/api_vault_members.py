@@ -17,6 +17,7 @@ from apps.api.route_gates import gate
 from apps.passkeys.models import UserVaultKeyset
 
 from .credentials import (
+    keeper_refusals,
     vault_members,
     zk,
 )
@@ -41,11 +42,14 @@ def _vault_out(vault, user) -> VaultMembersOut:
     rank = {"owner": 0, "admin": 1, "member": 2}
     rows = sorted(ms.values(), key=lambda m: (rank[m.role], (m.user.email or "").lower()))
     held, keepers = zk.copies(vault.agent)
+    # Why someone waits for a person, not a keeper (display only).
+    why = keeper_refusals.member_fields(vault, ms, held, has_key=bool(vault.agent.zk_kv))
     return VaultMembersOut(
         vault_id=str(vault.pk), kind=vault.kind, name=vault.name,
         agent_link={"linked": link is not None, "role": link.role if link else "member"},
         members=[{"user_id": m.user.pk, "email": m.user.email or "", "role": m.role, "sources": m.sources,
-                  "has_vault_key": m.user.pk in keyed, "has_copy": m.user.pk in held} for m in rows],
+                  "has_vault_key": m.user.pk in keyed, "has_copy": m.user.pk in held,
+                  **why.get(m.user.pk, {})} for m in rows],
         you=(ms[user.pk].role if user.is_authenticated and user.pk in ms else None),
         holders={"has_key": bool(vault.agent.zk_kv),
                  "people": vault_members.granters(ms, held), "keepers": keepers})

@@ -17,6 +17,7 @@ import { passphraseProblem } from '@/vault/zk'
 import { defaultLabel, webauthnSupported } from '@/auth/webauthn'
 import { useHash } from '@/lib/useHash'
 import { NewVaultKey } from './NewVaultKey'
+import { MyVaultWaits } from './MyVaultWaits'
 import { Td, Th, Tr } from '@/components/DataTable'
 
 
@@ -276,6 +277,7 @@ export function VaultKeyPanel({ email = '', onlyWhenLinked = false, embedded = f
               Create a new vault key
             </Button>
           </div>}
+          {!ks.test_key && <MyVaultWaits refresh={ks.updated_at} />}
           {mode === 'passphrase' && passphraseForm}
           {creatingKey && (
             <NewVaultKey userId={ks.user_id} passkeyOk={passkeyOk} prompt={prompt}
