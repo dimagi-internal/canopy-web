@@ -38659,8 +38659,8 @@ export interface components {
              */
             readonly expires_at: string;
         };
-        /** CredentialChangeItemOut */
-        readonly CredentialChangeItemOut: {
+        /** CredentialChangeEntryOut */
+        readonly CredentialChangeEntryOut: {
             /** Name */
             readonly name: string;
             /** Change */
@@ -38689,7 +38689,7 @@ export interface components {
              */
             readonly status: string;
             /** Changes */
-            readonly changes: readonly components["schemas"]["CredentialChangeItemOut"][];
+            readonly changes: readonly components["schemas"]["CredentialChangeEntryOut"][];
             /** Approval Id */
             readonly approval_id?: number | null;
             /**

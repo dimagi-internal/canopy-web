@@ -92,7 +92,7 @@ class AgentCredentialChangeKind(Kind):
         return cc.lapsed(row)
 
     def execute(self, user, p: Params, request) -> dict:
-        row = AgentCredentialChange.objects.select_for_update().select_related("agent").filter(pk=p.request).first()
+        row = AgentCredentialChange.objects.select_for_update(of=("self",)).select_related("agent").filter(pk=p.request).first()
         if row is None or row.approval_id != request.pk:
             raise ExecError("This approval is not the one filed for that credential change.")
         if row.status != AgentCredentialChange.PENDING:

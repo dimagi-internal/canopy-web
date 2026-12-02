@@ -49,7 +49,7 @@ class CredentialChangeIn(StrictModel):
                         description="Why the agent needs this now, in your own words. Shown to the approver as yours.")
 
 
-class CredentialChangeItemOut(StrictModel):
+class CredentialChangeEntryOut(StrictModel):
     name: str
     #: `new`, `changed` or `deleted`, as it was when filed.
     change: str
@@ -65,7 +65,7 @@ class CredentialChangeOut(StrictModel):
     agent: str
     reason: str
     status: str = Field(description="pending | applied | failed | declined | cancelled | expired")
-    changes: list[CredentialChangeItemOut]
+    changes: list[CredentialChangeEntryOut]
     approval_id: int | None = None
     #: The approval's page, where someone who manages the agent's vault approves it with a passkey.
     approval_url: str = ""
@@ -92,7 +92,7 @@ def _settle(row: AgentCredentialChange) -> AgentCredentialChange:
 
 def _out(row: AgentCredentialChange) -> CredentialChangeOut:
     _settle(row)
-    items = [CredentialChangeItemOut(name=c["name"], change=cc.word(c), length=c.get("length"),
+    items = [CredentialChangeEntryOut(name=c["name"], change=cc.word(c), length=c.get("length"),
                                      fingerprint=c.get("fingerprint", ""), value=c.get("value"))
              for c in row.changes]
     approval = row.approval if row.approval_id else None
