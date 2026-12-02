@@ -272,6 +272,42 @@ def test_the_callback_refuses_a_state_signed_for_someone_else(fleet):
 
 
 @pytest.mark.django_db
+def test_the_callback_finishes_in_a_browser_profile_not_signed_in_to_canopy(fleet):
+    # Chrome finishes a sign-in for an account another of its profiles holds IN that
+    # profile, which has no canopy session: the signed state carries the sign-in instead.
+    mint_id, url = _to_consent(fleet)
+    state = parse_qs(urlparse(url).query)["state"][0]
+    res = Client().get(CALLBACK, {"state": state, "code": "4/code"})
+    assert res.status_code == 200 and b"go back to the canopy page" in res.content
+    work = _claim(fleet)
+    assert work["id"] == mint_id and work["status"] == "completing" and work["code"] == "4/code"
+
+
+@pytest.mark.django_db
+def test_an_anonymous_callback_still_refuses_unsigned_or_mismatched_state(fleet):
+    mint_id, _ = _to_consent(fleet)
+    anon = Client()
+    assert anon.get(CALLBACK, {"code": "c", "state": "ace"}).status_code == 400
+    other = get_user_model().objects.create_user(username="m", email="m@dimagi.com")
+    forged = g.sign_state(agent_slug="ace", user_pk=other.pk, mint=mint_id)
+    assert anon.get(CALLBACK, {"code": "c", "state": forged}).status_code == 403
+    assert AgentGoogleMint.objects.get(pk=mint_id).status == AgentGoogleMint.AWAITING, \
+        "a refused return trip leaves the sign-in waiting"
+
+
+@pytest.mark.django_db
+def test_an_anonymous_callback_refuses_once_its_starter_is_no_longer_an_admin(fleet):
+    mint_id, url = _to_consent(fleet)
+    state = parse_qs(urlparse(url).query)["state"][0]
+    agent = fleet["agent"]
+    stranger = get_user_model().objects.create_user(username="s", email="s@dimagi.com")
+    agent.owner = stranger
+    agent.save(update_fields=["owner"])
+    WorkspaceMembership.objects.filter(user=fleet["user"]).delete()
+    assert Client().get(CALLBACK, {"state": state, "code": "4/code"}).status_code == 403
+
+
+@pytest.mark.django_db
 def test_the_callback_refuses_unsigned_state(fleet):
     assert fleet["client"].get(CALLBACK, {"code": "c", "state": "ace"}).status_code == 400
 
