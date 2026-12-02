@@ -160,6 +160,22 @@ and ignored files never travel.
   work still travels as a snapshot.
 - **Batch.** `POST /transfer-all` moves every open session on one runner; see
   `apps/canopy_sessions/api_transfer.py`.
+- **How transfers went, across many sessions.** `GET /handoff-report`
+  (`apps/canopy_sessions/api_handoffs.py`, counting in `apps/canopy_sessions/handoff_report.py`) reads every
+  `SessionHandoff` in a window (default 7 days), optionally off one source runner and/or
+  onto one target: each step counted on its own (capture, restore, close, each adding up to
+  `total`), NO SNAPSHOT by why (`handoff_report.no_snapshot_reason`), median and p90 from the
+  ask to settled and to a verified restore, and the PROBLEMS (`handoff_report.problems_of`)
+  with the rows' own reason. A sensitive conversation's or an empty source's NO SNAPSHOT is by
+  design, not a problem; a task left open on the old box is, as its `transfer_left_open`
+  alert says. It counts only the sessions the caller may read (`access.readable_sessions`
+  under the list's tenant rule), so it never says more than each session's own `/handoffs`;
+  a runner admin sees a discovered session only while it is still bound to their box. A
+  sensitive or deleted session's title is blank, as in the session list. `not_asked`
+  keeps only its sentence, so its three causes are told apart by what the row says: keep
+  `handoff.why_not_capture`'s wording and the report in step. The runner page's
+  Transfers section is this report for sessions moved off that box
+  (`frontend/src/components/supervisor/RunnerTransfers.tsx`).
 
 ## Secrets shared with a chat: sealed to the machine running it
 

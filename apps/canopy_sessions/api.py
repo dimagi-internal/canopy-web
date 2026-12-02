@@ -331,6 +331,7 @@ from . import (  # noqa: E402,F401
     api_lifecycle,
     api_people,
     api_transfer,
+    api_handoffs,
     api_read,
     api_attachments,
     api_page,

@@ -19325,6 +19325,38 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/canopy-sessions/handoff-report": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * How session transfers went, over a window
+         * @description Every transfer of a session you may read, started in [`since`, `until`)
+         *     (default the last 7 days; at most 92), optionally only those off
+         *     `source_runner` and/or onto `target_runner` (an id or a name): counts by what
+         *     the source packed (or why there was NO SNAPSHOT), whether the target restored
+         *     it and `git status` matched, and whether the source's task was closed; the
+         *     median and p90 time from the ask to the transfer turn being queued and to a
+         *     verified restore; and the transfers that lost or risked their work, newest
+         *     first (at most `problem_limit`, ≤ 500), each with the rows' own reason.
+         *
+         *     The same sessions the session list shows you, and no others: a runner's admin
+         *     sees the runner-discovered sessions still bound to their box, not one that has
+         *     moved off it. A window that ends before it starts, or is longer than 92 days,
+         *     is 422.
+         */
+        readonly get: operations["handoff_report"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/canopy-sessions/asked-review/messages": {
         readonly parameters: {
             readonly query?: never;
@@ -53106,6 +53138,131 @@ export interface components {
             readonly cli?: ("claude-code" | "codex") | null;
         };
         /**
+         * HandoffLatencyOut
+         * @description Seconds from a transfer's start (`created_at`), over the transfers that got that far.
+         */
+        readonly HandoffLatencyOut: {
+            /** Count */
+            readonly count: number;
+            /** Median Seconds */
+            readonly median_seconds?: number | null;
+            /** P90 Seconds */
+            readonly p90_seconds?: number | null;
+        };
+        /**
+         * HandoffProblemOut
+         * @description One transfer that lost or risked its work (`handoff_report.problems_of`).
+         */
+        readonly HandoffProblemOut: {
+            /** Handoff Id */
+            readonly handoff_id: string;
+            /** Session Id */
+            readonly session_id: string;
+            /** Workspace */
+            readonly workspace: string;
+            /**
+             * Session Title
+             * @default
+             */
+            readonly session_title: string;
+            /**
+             * Source Runner
+             * @default
+             */
+            readonly source_runner: string;
+            /**
+             * Target Runner
+             * @default
+             */
+            readonly target_runner: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /** Problems */
+            readonly problems: readonly string[];
+            /** Capture Status */
+            readonly capture_status: string;
+            /**
+             * Restore Status
+             * @default
+             */
+            readonly restore_status: string;
+            /**
+             * Close Status
+             * @default
+             */
+            readonly close_status: string;
+            /**
+             * Reason
+             * @default
+             */
+            readonly reason: string;
+        };
+        /**
+         * HandoffReportOut
+         * @description How transfers went over a window, across the sessions the caller may read.
+         *
+         *     `capture`, `restore` and `close` each count every transfer once, so each adds
+         *     up to `total`. Keys: `handoff_report.build`.
+         */
+        readonly HandoffReportOut: {
+            /**
+             * Since
+             * Format: date-time
+             */
+            readonly since: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            readonly until: string;
+            /**
+             * Source Runner
+             * @default
+             */
+            readonly source_runner: string;
+            /**
+             * Target Runner
+             * @default
+             */
+            readonly target_runner: string;
+            /** Total */
+            readonly total: number;
+            /** Capture */
+            readonly capture: {
+                readonly [key: string]: number;
+            };
+            /** No Snapshot Reasons */
+            readonly no_snapshot_reasons: {
+                readonly [key: string]: number;
+            };
+            /** Restore */
+            readonly restore: {
+                readonly [key: string]: number;
+            };
+            /** Close */
+            readonly close: {
+                readonly [key: string]: number;
+            };
+            readonly time_to_settle: components["schemas"]["HandoffLatencyOut"];
+            readonly time_to_restore: components["schemas"]["HandoffLatencyOut"];
+            /** Problem Total */
+            readonly problem_total: number;
+            /** Problem Counts */
+            readonly problem_counts: {
+                readonly [key: string]: number;
+            };
+            /** Problems */
+            readonly problems: readonly components["schemas"]["HandoffProblemOut"][];
+            /**
+             * Problems Truncated
+             * @default false
+             */
+            readonly problems_truncated: boolean;
+        };
+        /**
          * AskedSessionPageOut
          * @description One backward page of the one session a review chat was asked about.
          */
@@ -83843,6 +84000,41 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["HandoffOut"];
+                };
+            };
+        };
+    };
+    readonly handoff_report: {
+        readonly parameters: {
+            readonly query?: {
+                readonly since?: string | null;
+                readonly until?: string | null;
+                readonly source_runner?: string;
+                readonly target_runner?: string;
+                readonly problem_limit?: number;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HandoffReportOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

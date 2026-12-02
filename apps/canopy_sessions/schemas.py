@@ -160,6 +160,60 @@ class HandoffOut(Schema):
     settled_at: dt.datetime | None = None
 
 
+class HandoffLatencyOut(Schema):
+    """Seconds from a transfer's start (`created_at`), over the transfers that got that far."""
+    count: int
+    median_seconds: float | None = None
+    p90_seconds: float | None = None
+
+
+class HandoffProblemOut(Schema):
+    """One transfer that lost or risked its work (`handoff_report.problems_of`)."""
+    handoff_id: str
+    session_id: str
+    # The session's workspace (slug), for a link to it.
+    workspace: str
+    # "" for a sensitive conversation or one whose words its person deleted.
+    session_title: str = ""
+    source_runner: str = ""
+    target_runner: str = ""
+    created_at: dt.datetime
+    # `handoff_report.PROBLEM_KINDS`, in step order.
+    problems: list[str]
+    capture_status: str
+    restore_status: str = ""
+    close_status: str = ""
+    # The rows' own words: the capture note, the restore report's error or
+    # mismatch, the close error.
+    reason: str = ""
+
+
+class HandoffReportOut(Schema):
+    """How transfers went over a window, across the sessions the caller may read.
+
+    `capture`, `restore` and `close` each count every transfer once, so each adds
+    up to `total`. Keys: `handoff_report.build`."""
+    since: dt.datetime
+    until: dt.datetime
+    source_runner: str = ""
+    target_runner: str = ""
+    total: int
+    # packed | packing | no_snapshot | superseded
+    capture: dict[str, int]
+    # The no_snapshot transfers by why: `handoff_report.NO_SNAPSHOT_REASONS`.
+    no_snapshot_reasons: dict[str, int]
+    # verified | mismatch | failed | pending | none (nothing to restore)
+    restore: dict[str, int]
+    # closed | pending | failed | kept | none (nothing to close)
+    close: dict[str, int]
+    time_to_settle: HandoffLatencyOut
+    time_to_restore: HandoffLatencyOut
+    problem_total: int
+    problem_counts: dict[str, int]
+    problems: list[HandoffProblemOut]
+    problems_truncated: bool = False
+
+
 class TransferAllIn(Schema):
     """Body for POST /transfer-all — move every open session on one runner to another."""
     # Runner ids or names.
