@@ -12,6 +12,7 @@ const m = vi.hoisted(() => ({
   getAgentCredentialStatus: vi.fn(),
   getAgentGitHub: vi.fn(),
   startGoogleMint: vi.fn(),
+  getGoogleMint: vi.fn(),
   getAgentMailbox: vi.fn(),
   listAgentConnections: vi.fn(),
   role: { current: null as string | null },
@@ -23,7 +24,7 @@ vi.mock('@/api/agents', () => ({
   checkAgentGitHub: vi.fn(),
   deleteAgentGitHub: vi.fn(),
   startGoogleMint: m.startGoogleMint,
-  getGoogleMint: vi.fn(),
+  getGoogleMint: m.getGoogleMint,
   listAgents: vi.fn().mockResolvedValue({ items: [] }),
   listProjects: vi.fn().mockResolvedValue([]),
 }))
@@ -146,6 +147,27 @@ describe('External accounts list', () => {
     expect(row.textContent).toContain('Not connected')
     fireEvent.click(within(row).getByRole('button', { name: 'Connect Google' }))
     await waitFor(() => expect(m.startGoogleMint).toHaveBeenCalledWith('eva'))
+  })
+
+  it('offers a sign-in link to open in another browser, and does not leave the page', async () => {
+    // Signing in as the agent's own Google account usually happens in another browser;
+    // Google's mid-sign-in address cannot move between browsers, the starting link can.
+    const url = 'https://accounts.google.com/o/oauth2/v2/auth?state=s'
+    m.startGoogleMint.mockResolvedValue({ id: 'm1', runner: 'cloud-1', status: 'requested', authorize_url: '' })
+    m.getGoogleMint.mockResolvedValue({ id: 'm1', status: 'awaiting', authorize_url: url })
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    m.getAgentCredentialStatus.mockResolvedValue([])
+    show()
+    const row = await screen.findByTestId('credential-status-mailbox')
+    fireEvent.click(within(row).getByTestId('google-mint-another-browser'))
+    const box = await screen.findByTestId('google-mint-elsewhere')
+    expect((within(box).getByLabelText('Sign-in link') as HTMLInputElement).value).toBe(url)
+    expect(within(box).getByRole('link', { name: 'Copy link' })).toBeTruthy()
+    expect(screen.getByTestId('google-mint-progress').textContent).toContain('eva@dimagi-ai.com')
+    expect(m.startGoogleMint).toHaveBeenCalledWith('eva')
+    expect(assign).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
   })
 
   it('connected Google says Reconnect, not Connect', async () => {

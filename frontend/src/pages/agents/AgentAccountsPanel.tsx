@@ -50,6 +50,10 @@ export function AgentAccountsPanel({
   })
   const [progress, setProgress] = useState<string | null>(null)
   const [mailBox, setMailBox] = useState<AgentMailboxOut | null>(null)
+  // A sign-in to finish in ANOTHER browser (the one signed in to the agent's Google
+  // account): the consent link to copy there. Google's own mid-sign-in address is tied
+  // to the browser it is in, so only this starting link can move between browsers.
+  const [elsewhere, setElsewhere] = useState<{ url: string; copied: boolean } | null>(null)
   const conns = useAgentConnections(agent, isAdmin)
 
   useEffect(() => {
@@ -78,9 +82,10 @@ export function AgentAccountsPanel({
     }
   }, [agent.slug, returnedMint, params])
 
-  const connectMailbox = async () => {
+  const connectMailbox = async (inAnotherBrowser = false) => {
     setBusy(true)
     setError(null)
+    setElsewhere(null)
     try {
       const mint = await startGoogleMint(agent.slug)
       setProgress(`Asking ${mint.runner || 'the agent’s runner'} to prepare the Google sign-in…`)
@@ -88,6 +93,23 @@ export function AgentAccountsPanel({
       if (!ready || !ready.authorize_url) {
         setProgress(null)
         setError(ready?.detail || `${mint.runner || 'The runner'} did not prepare the sign-in in time — it may be busy or offline. Try again.`)
+        setBusy(false)
+        return
+      }
+      if (inAnotherBrowser) {
+        setElsewhere({ url: ready.authorize_url, copied: false })
+        setProgress(`Open this link in the browser signed in to ${googleLogin || 'the agent’s Google account'}. `
+          + 'This page shows the result when the sign-in finishes.')
+        const end = await followMint(() => getGoogleMint(agent.slug, mint.id),
+          (m) => m.status === 'done' || m.status === 'failed', { intervalMs: 3000, timeoutMs: 15 * 60_000 })
+        setElsewhere(null)
+        setProgress(null)
+        if (end) {
+          setFinished(end)
+          if (end.status === 'done') getAgentCredentialStatus(agent.slug).then(setRows, () => undefined)
+        } else {
+          setError('The sign-in did not finish within 15 minutes — start it again.')
+        }
         setBusy(false)
         return
       }
@@ -143,12 +165,36 @@ export function AgentAccountsPanel({
             pill={connected ? { label: 'Connected', tone: 'success' } : { label: 'Not connected', tone: 'neutral' }}
             detail={googleLogin}
             action={
-              <Button size="sm" variant={connected ? 'outline' : 'default'} disabled={busy} onClick={() => void connectMailbox()}>
+              <Button size="sm" variant={connected ? 'outline' : 'default'} disabled={busy} onClick={() => void connectMailbox(false)}>
                 {connected ? 'Reconnect' : 'Connect Google'}
               </Button>
             }
           >
             {progress && !error && <p data-testid="google-mint-progress">{progress}</p>}
+            {elsewhere && (
+              <div className="mt-1 flex flex-wrap items-center gap-2" data-testid="google-mint-elsewhere">
+                <input readOnly value={elsewhere.url} aria-label="Sign-in link"
+                       className="w-full min-w-0 flex-1 rounded border border-border bg-muted px-2 py-1 font-mono text-[11px]"
+                       onFocus={(e) => e.currentTarget.select()} />
+                <a href="#copy" className="text-[12px] font-medium text-primary hover:underline"
+                   onClick={(e) => {
+                     e.preventDefault()
+                     void navigator.clipboard?.writeText(elsewhere.url).then(
+                       () => setElsewhere((cur) => (cur ? { ...cur, copied: true } : cur)), () => undefined)
+                   }}>
+                  {elsewhere.copied ? 'Copied' : 'Copy link'}
+                </a>
+              </div>
+            )}
+            {!busy && (
+              <p className="text-[12px] text-muted-foreground">
+                Signed in to {googleLogin || 'that Google account'} in a different browser?{' '}
+                <a href="#another-browser" className="text-primary hover:underline" data-testid="google-mint-another-browser"
+                   onClick={(e) => { e.preventDefault(); void connectMailbox(true) }}>
+                  Get a link to open there
+                </a>
+              </p>
+            )}
             {error && <p className="text-destructive">{error}</p>}
           </AccountRow>
         )}
