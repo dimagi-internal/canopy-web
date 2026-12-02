@@ -1216,7 +1216,28 @@ def _scratch_candidates(now: float) -> list[tuple[pathlib.Path, float]]:
                 out.append((entry, SESSION_DIR_MAX_AGE_SECONDS))
     for entry in _work_dir_entries(protected):
         out.append((entry, SESSION_DIR_MAX_AGE_SECONDS))
+    for parent in _subagent_worktree_parents():
+        with contextlib.suppress(OSError):
+            for entry in sorted(parent.iterdir()):
+                if entry.is_dir() and not entry.is_symlink() and not entry.name.startswith("."):
+                    out.append((entry, SESSION_DIR_MAX_AGE_SECONDS))
     return out
+
+
+def _subagent_worktree_parents() -> list[pathlib.Path]:
+    """Where Claude Code puts a subagent's `isolation: "worktree"` checkout:
+    <repo>/.claude/worktrees/agent-<id>, <repo> being the shared clone a session
+    worktree came from (WORK_DIR/repos/.clones/<repo>.git) or an agent's clone
+    (AGENT_ROOT/<slug>). It removes one only if the subagent changed nothing, and
+    each carries its own install (0.4-0.9 GB) — on cloud-ec2-1, 35 of them held
+    11 GB under .clones, which no sweep looked inside."""
+    clones: list[pathlib.Path] = []
+    with contextlib.suppress(OSError):
+        clones += [c for c in (_repos_root() / ".clones").iterdir()
+                   if c.is_dir() and c.name.endswith(".git")]
+    with contextlib.suppress(OSError):
+        clones += [c for c in pathlib.Path(AGENT_ROOT).iterdir() if c.is_dir() and not c.is_symlink()]
+    return [c / ".claude" / "worktrees" for c in clones if (c / ".claude" / "worktrees").is_dir()]
 
 
 def _work_dir_parents() -> list[pathlib.Path]:
@@ -1239,6 +1260,13 @@ def _work_dir_entries(protected: set[pathlib.Path]) -> list[pathlib.Path]:
             entries = sorted(parent.iterdir())
         except OSError:
             continue
+        # A repos/<repo> (or scratch/) that is itself a git checkout — someone cloned
+        # straight into it — holds the keyed worktrees beside its own tracked files.
+        # Its src/, pyproject.toml, ... are not abandoned checkouts: judged one by one
+        # they hold no repo, so each was reaped and the checkout gutted (seen on
+        # cloud-ec2-1: repos/canopy, repos/ada-mail, repos/canopy-docs). Only a child
+        # that is a repo of its own is a candidate there.
+        checkout = parent != work and (parent / ".git").exists()
         for entry in entries:
             if entry.name.startswith(".") or entry.is_symlink():
                 continue
@@ -1246,6 +1274,8 @@ def _work_dir_entries(protected: set[pathlib.Path]) -> list[pathlib.Path]:
                 continue
             if not (entry.is_dir() or entry.is_file()):
                 continue
+            if checkout and not (entry / ".git").exists():
+                continue  # the checkout's own file or dir, not a checkout of its own
             try:
                 resolved = entry.resolve()
             except OSError:
@@ -1298,15 +1328,23 @@ def _remove_dependency_dirs(path: pathlib.Path, now: float) -> tuple[int, list[s
     cutoff = now - DEPS_MAX_AGE_SECONDS
     if not path.is_dir() or path.is_symlink():
         return 0, []
-    # .git is skipped: this sweep's own `git status` has just refreshed the index.
-    if _touched_since(path, cutoff, skip=frozenset(_DEP_DIRS) | {"__pycache__", ".git"}):
-        return 0, []
     if _session_transcript_fresh(path, cutoff):
         return 0, []
+    # .git is skipped: this sweep's own `git status` has just refreshed the index.
+    skip = frozenset(_DEP_DIRS) | {"__pycache__", ".git"}
+    touched: dict[pathlib.Path, bool] = {}
     freed, removed = 0, []
     for dep in _dependency_dirs(path):
         if _in_flight_ids():
             break
+        # Idle is asked of the checkout the dir belongs to, not all of `path`: a
+        # scratch dir holding six checkouts kept every one's .venv (1.2 GB each)
+        # while any one of them was in use.
+        owner = _dep_owner(dep, path)
+        if owner not in touched:
+            touched[owner] = _touched_since(owner, cutoff, skip=skip)
+        if touched[owner]:
+            continue
         if _dep_dir_fresh(dep, cutoff):
             continue
         parent = dep.parent
@@ -1322,6 +1360,16 @@ def _remove_dependency_dirs(path: pathlib.Path, now: float) -> tuple[int, list[s
             removed.append(str(dep))
             _log(f"disk sweep: removed dependency dir {dep} ({size / 2**20:.0f} MB)")
     return freed, removed
+
+
+def _dep_owner(dep: pathlib.Path, root: pathlib.Path) -> pathlib.Path:
+    """The nearest repo at or above `dep`'s dir, within `root`; else `root` itself."""
+    p = dep.parent
+    while p != root and root in p.parents:
+        if (p / ".git").exists():
+            return p
+        p = p.parent
+    return root
 
 
 def _session_transcript_fresh(path: pathlib.Path, cutoff: float) -> bool:
@@ -1343,7 +1391,8 @@ def sweep_scratch(*, now: float | None = None) -> dict:
     deps_freed, deps_removed = 0, []
     sessions = pathlib.Path(WORK_DIR) / "sessions"
     try:
-        for root in (pathlib.Path(SCRATCH_ROOT), sessions, *_work_dir_parents()):
+        for root in (pathlib.Path(SCRATCH_ROOT), sessions, *_work_dir_parents(),
+                     *_subagent_worktree_parents()):
             with contextlib.suppress(OSError):
                 for tomb in root.glob(f"{_TOMBSTONE}*"):
                     _remove_tree(tomb)

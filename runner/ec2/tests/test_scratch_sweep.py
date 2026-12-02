@@ -615,3 +615,81 @@ def test_no_dependency_dir_is_removed_while_a_turn_runs(box, monkeypatch):
     monkeypatch.setattr(cr, "_in_flight_ids", lambda: {"t1"})
     cr.sweep_scratch()
     assert nm.exists()
+
+
+def test_a_checkout_cloned_straight_into_repos_is_not_gutted(box):
+    """repos/<repo> is normally a dir of keyed worktrees; when it is itself a
+    checkout, its tracked files are not candidates — only the nested worktrees are.
+    Judged one by one, src/ and pyproject.toml hold no repo, so each was reaped."""
+    cr, _scratch, work, origin, _ = box
+    (work / "repos").mkdir(exist_ok=True)
+    checkout = _clone(origin, work / "repos" / "canopy")
+    (checkout / "src").mkdir()
+    (checkout / "src" / "mod.py").write_text("x = 1\n")
+    _commit(checkout, "src")
+    _git("push", "-q", "origin", "HEAD:main", cwd=checkout)
+    keyed = _clone(origin, checkout / "a3c5ba2a")
+    _age(checkout)
+    cr.sweep_scratch()
+    assert (checkout / "README").exists() and (checkout / "src" / "mod.py").exists()
+    assert not keyed.exists()
+
+
+def _subagent_worktree(clone: pathlib.Path, name: str) -> pathlib.Path:
+    wt = clone / ".claude" / "worktrees" / name
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    _git("worktree", "add", "-q", "--detach", str(wt), "HEAD", cwd=clone)
+    return wt
+
+
+def test_an_idle_clean_subagent_worktree_in_a_shared_clone_is_removed(box):
+    cr, _scratch, work, origin, _ = box
+    clones = work / "repos" / ".clones"
+    clones.mkdir(parents=True)
+    bare = clones / "canopy-web.git"
+    subprocess.run(["git", "clone", "-q", "--bare", str(origin), str(bare)], check=True)
+    # As the runner sets its shared clones up: remote-tracking refs, so a worktree
+    # at origin's tip is pushed work.
+    _git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*", cwd=bare)
+    _git("fetch", "-q", "origin", cwd=bare)
+    wt = _subagent_worktree(bare, "agent-ae0e382192a16dd40")
+    _age(wt)
+    cr.sweep_scratch()
+    assert not wt.exists() and bare.exists()
+    assert "agent-ae0e" not in _git("worktree", "list", cwd=bare)
+
+
+def test_a_subagent_worktree_in_an_agent_clone_with_changes_keeps_but_loses_deps(box):
+    cr, _scratch, _work, _origin, agents = box
+    wt = _subagent_worktree(agents / "hal", "agent-a87a15d033e7c1295")
+    (wt / "README").write_text("uncommitted\n")
+    nm = _with_deps(wt)
+    _age(wt)
+    report = cr.sweep_scratch()
+    assert wt.exists() and (wt / "README").read_text() == "uncommitted\n"
+    assert not nm.exists()
+    assert any("agent-a87a" in k["path"] for k in report["kept"])
+
+
+def test_a_recent_subagent_worktree_is_kept(box):
+    cr, _scratch, _work, _origin, agents = box
+    wt = _subagent_worktree(agents / "hal", "agent-busy")
+    cr.sweep_scratch()
+    assert wt.exists()
+
+
+def test_each_checkout_in_a_scratch_dir_is_judged_idle_on_its_own(box):
+    """scratch/webconnect held six checkouts; one in use kept all six .venvs."""
+    cr, _scratch, work, origin, _ = box
+    parent = work / "scratch" / "webconnect"
+    parent.mkdir(parents=True)
+    idle = _clone(origin, parent / "labs-fp")
+    busy = _clone(origin, parent / "wsOps")
+    (idle / "README").write_text("dirty\n")  # keeps the whole dir as a candidate
+    idle_nm, busy_nm = _with_deps(idle), _with_deps(busy)
+    _age(parent)
+    (busy / "README").write_text("edited just now\n")
+    cr.sweep_scratch()
+    assert parent.exists() and (idle / "README").exists()
+    assert not idle_nm.exists()
+    assert busy_nm.exists()
