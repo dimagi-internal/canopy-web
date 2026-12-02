@@ -1,7 +1,7 @@
 # Runners: how an agent runs, the tenant gate and what a box may hold
 
 How an agent runs, which workspaces a runner serves, setting up a machine's runners,
-opted-in projects and which agents a box may hold. The rest of the runner story is split by
+opted-in projects, a runner leaving and which agents a box may hold. The rest of the runner story is split by
 subject: [runner-routing.md](runner-routing.md) (the ordered runner lists and rules that pick the box,
 the CLI, the claim, turn mode), [runner-flags-and-schedules.md](runner-flags-and-schedules.md)
 (host-required runner flags, scheduled turns), [runner-credentials.md](runner-credentials.md) (the
@@ -282,6 +282,41 @@ read returns everyone's records); a stored token of the agent's login, a session
 finished or confined turn and a caller token are always refused; everyone else gets the 404 of a missing
 agent. MCP serves it like any route and the call log records argument names, never the document; an agent
 keeping people's records should deny-rail the tools for its model so only its script reads the document.
+
+## A runner leaving (rotating a machine)
+
+To terminate a box without interrupting anyone, mark it leaving (`POST /api/harness/runners/{id}/leave`,
+`RunnerLeave`; the flow is the docstring of `apps/canopy_sessions/runner_leave.py`). What an agent must
+not break:
+
+- **A leaving box claims nothing new** (`claim_next_turn`, above the pin like the pause): only turns of the
+  sessions it keeps, and it finishes the turns it holds. No placement or pin chooses it
+  (`placement._placeable_runner`, `turn_gates.resolve_pin`; `placement="wait"` on a session there
+  pins nothing, so the turn follows the session), and `turn_reach` reads a turn of a session on it as
+  waiting behind that session's running turn, then behind the transfer. It is not the fleet's `power`,
+  which the scaler owns.
+- **No turn stays pinned to it**: every drain releases each queued pin to the box except the kept
+  sessions' (`runner_leave.unpin`) — a chat turn follows its session's binding, any other turn goes
+  back to its routing. That also closes the race of a send that read the binding before a move committed.
+  Two kinds are cancelled instead (`runner_leave.cancel_stale`): a readiness drill of the box (and no new
+  one starts, `drills.start_drill`), whose run elsewhere would report this box ready; and the turn of a
+  transfer still on its way ONTO the box, which would otherwise follow the session to the next box with a
+  snapshot meant for this one (the handoff keeps it for `restore_late`).
+- **A session moves only when no turn drives it** (`placement.busy_reason`): idle ones when the leave
+  starts, a busy one when its turn ends (`turn_close.close_turn` → `runner_leave.after_turn`) or on the
+  clock's `canopy_sessions.runner_leave` job. Each move is an ordinary transfer under the leave's
+  starter, so the handoff carries the work and a message sent meanwhile runs on the target after it.
+  A session the box no longer reports is the leave's too when a message waits on it.
+- **Closing is the housekeeping's call, never the leave's**: a session the orphan reaper or the turn-end
+  settle would close now is closed by them; one with a message waiting is always moved.
+- **A session that cannot move is refused once and kept**, with the reason, and the box keeps serving it;
+  starting the leave again retries it (and keeps `started_at`). A leave to any runner with none online
+  right now waits rather than refuses.
+- **`done` is the only signal that the box can go**: nothing remains or runs, no queued turn is pinned to
+  it, and it owes no handoff — counted over every transfer off it, whenever it began
+  (`runner_leave.owes`): a pack or close still due, or a task that kept the only copy of its work. So an
+  old `KEPT` or close-pending handoff off the box keeps `done` false until it is resolved from its
+  `transfer_left_open` alert — on purpose: terminating the box would lose that work.
 
 ## Which agents a box may hold
 

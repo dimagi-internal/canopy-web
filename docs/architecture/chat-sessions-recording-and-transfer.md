@@ -158,7 +158,7 @@ and ignored files never travel.
   sensitive conversation moves only to a CLI in `clis.SENSITIVE_CLIS`. A switch never resumes
   (`SessionHandoff.to_cli`): the conversation is held to the new CLI at settle, and the
   work still travels as a snapshot.
-- **Batch.** `POST /transfer-all` moves every open session on one runner; see
+- **Batch.** `POST /transfer-all` moves every open session on one runner that is idle now; see
   `apps/canopy_sessions/api_transfer.py`.
 - **How transfers went, across many sessions.** `GET /handoff-report`
   (`apps/canopy_sessions/api_handoffs.py`, counting in `apps/canopy_sessions/handoff_report.py`) reads every
@@ -176,6 +176,9 @@ and ignored files never travel.
   `handoff.why_not_capture`'s wording and the report in step. The runner page's
   Transfers section is this report for sessions moved off that box
   (`frontend/src/components/supervisor/RunnerTransfers.tsx`).
+- **A box that is leaving** moves each session the moment it is idle, closes what the session
+  housekeeping would close, and says what it could not move (`runner_leave.py`,
+  [runners.md § A runner leaving](runners.md#a-runner-leaving-rotating-a-machine)).
 
 ## Secrets shared with a chat: sealed to the machine running it
 

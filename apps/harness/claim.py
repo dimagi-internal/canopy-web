@@ -48,6 +48,7 @@ from .models import (
     FleetHold,
     Runner,
     RunnerAssignment,
+    RunnerLeave,
     Turn,
     TurnEvent,
     WorkspaceRunnerOrder,
@@ -242,6 +243,15 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
     # going into the warm pool would be stopped under the turn.
     if runner.fleet_id is not None and runner.power != Runner.POWER_ON:
         return None
+    # A LEAVING box (`RunnerLeave`, `canopy_sessions.runner_leave`) takes nothing new:
+    # its sessions move off it as their turns end, and a message sent to one meanwhile
+    # waits for the move and runs on the target. Only a session the leave could not
+    # move stays here, and the box keeps serving it, so nobody's message is stranded.
+    # Above the pin like the pause: a pin must not hold a box that is going away.
+    leave = RunnerLeave.objects.filter(runner=runner).first()
+    staying = leave.staying_session_ids() if leave is not None else None
+    if staying is not None and not staying:
+        return None
     # A box whose Claude login is gone runs nothing: every turn it took would come
     # back as the CLI's "Not logged in". Not every not-ready note means that — a box with
     # no Claude desktop CLI still runs turns in emdash — so only this one gates.
@@ -354,6 +364,7 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
         .filter(match_q)
         .filter(profile_q(runner))
         .filter(~Q(job="") if jobs_only else Q())
+        .filter(Q(chat_session_id__in=staying) if staying is not None else Q())
         .exclude(chat_session_id__in=busy_sessions)
         # A session mid-transfer runs its transfer turn first (`transfer_held_q`).
         .exclude(transfer_held_q())

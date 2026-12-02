@@ -456,7 +456,10 @@ def start_runner_drill(request: HttpRequest, runner_id: uuid.UUID, payload: Dril
     if not agents:
         raise HttpError(422, "no assigned agents to drill — assign this runner to an agent first"
                              " (a runner admin drills only agents they administer)")
-    return drills.start_drill(runner, agents, started_by=request.user)
+    try:
+        return drills.start_drill(runner, agents, started_by=request.user)
+    except ValueError as exc:  # a leaving runner
+        raise HttpError(422, str(exc))
 
 
 @router.get("/runners/{runner_id}/drills", response=list[RunnerDrillOut])

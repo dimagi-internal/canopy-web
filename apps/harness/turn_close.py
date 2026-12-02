@@ -133,6 +133,13 @@ def close_turn(
 
         transaction.on_commit(lambda pk=turn.pk: housekeeping.settle_after_turn(pk))
 
+    # A session on a LEAVING box moves the moment its turn ends (after the settle
+    # above, which may close it instead). After commit, and it never raises.
+    if turn.claimed_by_id and (turn.chat_session_id or turn.canopy_session_id):
+        from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
+
+        transaction.on_commit(lambda pk=turn.pk: runner_leave.after_turn(pk))
+
     # A finished scheduled occurrence discharges any open nag for its schedule —
     # you no longer owe attention to a slot that has since completed.
     if status == Turn.DONE:

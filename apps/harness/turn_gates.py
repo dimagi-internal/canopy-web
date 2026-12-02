@@ -20,7 +20,7 @@ from apps.workspaces import services as wsvc
 from . import initiator as who
 from . import turn_asker
 from . import turn_mode as turn_modes
-from .models import Runner, Turn
+from .models import Runner, RunnerLeave, Turn
 from .runner_queries import runner_read_q
 from .schemas import TurnIn
 
@@ -141,6 +141,11 @@ def resolve_pin(request: HttpRequest, payload: TurnIn, agent, workspace=None):
         )
         if pinned is None:
             raise HttpError(422, f"unknown or retired runner id: {payload.runner_id}")
+        if RunnerLeave.objects.filter(runner=pinned).exists():
+            # A leaving box claims nothing new (`claim_next_turn`): a pin to it would wait
+            # for a box that is going away.
+            raise HttpError(422, f"runner {pinned.name} is leaving and takes no new work; "
+                                 "pin another runner, or dispatch without a runner")
         if agent is None and not pinned.offers_project_in(payload.project, getattr(workspace, "slug", None)):
             # claim_next_turn's pin arm skips target matching, so without this a
             # pinned repo prompt lands on a box that never declared the repo —

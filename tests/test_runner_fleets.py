@@ -537,6 +537,49 @@ def test_a_chat_on_a_gone_member_moves_to_a_live_one(world, aws):
     assert routing.blocking_turn(queued).pk == transfer.pk
 
 
+def test_fail_over_never_picks_a_leaving_member(world, aws):
+    from apps.harness.models import RunnerLeave
+
+    aws.add(I2)
+    aws.add(I3)
+    aws.desired = 3
+    two, three = _member(world["fleet"], I2), _member(world["fleet"], I3)
+    RunnerLeave.objects.create(runner=three, to_runner=two, started_by=world["org"]["user"])
+    # `three` would be the least loaded, and placement refuses it.
+    Turn.objects.create(agent=world["agent"], origin=Turn.ORIGIN_API, idempotency_key="busy",
+                        status=Turn.RUNNING, claimed_by=two)
+    org = world["org"]
+    session = Session.objects.create(workspace=org["ws"], created_by=org["user"], agent=world["agent"])
+    RunnerBinding.objects.create(session=session, runner=world["one"], session_key="abc", host="h")
+    Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_API, idempotency_key="chat-1",
+                        prompt="hello", enqueued_by=org["user"])
+    aws.instances[I1]["lifecycle"] = "Warmed:Stopped"
+    Runner.objects.filter(pk=world["one"].pk).update(
+        status=Runner.DISCONNECTED, last_heartbeat_at=timezone.now() - dt.timedelta(minutes=5))
+    fleets.tick()
+    session.runner_binding.refresh_from_db()
+    assert session.runner_binding.runner_id == two.pk
+
+
+def test_a_leaving_member_that_still_holds_work_is_not_parked(world, aws):
+    from apps.canopy_sessions.models import SessionHandoff
+    from apps.harness.models import RunnerLeave
+
+    aws.add(I2)
+    aws.desired = 2
+    two = _member(world["fleet"], I2)
+    Runner.objects.filter(pk=two.pk).update(power_changed_at=timezone.now() - dt.timedelta(hours=5))
+    RunnerLeave.objects.create(runner=two, to_runner=world["one"], started_by=world["org"]["user"])
+    org = world["org"]
+    s = Session.objects.create(workspace=org["ws"], created_by=org["user"])
+    SessionHandoff.objects.create(session=s, source_runner=two, target_runner=world["one"],
+                                  source_session_key="k", close_status=SessionHandoff.KEPT,
+                                  settled_at=timezone.now())
+    fleets.tick()
+    fleets.tick()
+    assert Runner.objects.get(pk=two.pk).power == Runner.POWER_ON
+
+
 def test_a_chat_on_a_member_that_still_answers_is_left_where_it_is(world, aws):
     aws.add(I2)
     aws.desired = 2
