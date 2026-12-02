@@ -52,6 +52,8 @@ A delegated entry is sealed (`zks1`, zk-v1 §6) to the machines that run the age
 - **A person** (`zk.eligible_members`): a member of the vault who has a vault key of their own.
 - **A machine** (`zk.eligible_device_keys`): an active device key with an approved ECDH key, on a runner that serves the agent (`device_keys.runner_serves_agent`), **and** whose person is a member of the vault. The person is the runner's owner, else whoever approved the key (`vault_members.person_of_device`). The machine layer never grants on its own.
 
+A copy of the vault key is not a signature. A delegated credential reaches a new machine only once a vault member has signed for it (zk-v1 §7), and a copy granted from the CLI carries none, so a machine can hold the key and still wait for the credential: `accounts.unsigned_waiting`, offered to the vault's managers as "Give access" (`zk_sign_agents`), whoever owns the runner.
+
 `pending` (`zk.pending_targets`), every wrap write and every `zks1` seal read these two functions, so nothing else decides who may hold the key (workspace vaults: the same names in `workspace_vaults.py`). A keeper's grant is checked again under the vault's lock and refused (`zk_not_pending`) for a target that already holds a copy, so two keepers make one grant. Replacing a person's vault key, or a machine's ECDH key, drops their copies in agent and workspace vaults alike.
 
 ## Removal: membership is checked on every access, never swept

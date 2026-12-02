@@ -36617,6 +36617,11 @@ export interface components {
              */
             readonly zk_vouch_agents: readonly components["schemas"]["DeviceKeyVouchOut"][];
             /**
+             * Zk Sign Agents
+             * @default []
+             */
+            readonly zk_sign_agents: readonly components["schemas"]["DeviceKeyVouchOut"][];
+            /**
              * Ecdh Store
              * @default
              */

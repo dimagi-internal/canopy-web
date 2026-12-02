@@ -76,6 +76,25 @@ export function DeviceKeysTable({
     }
   }
 
+  // A machine that already holds an agent's vault key, but that nobody signed for: a
+  // credential a person delegated (their GitHub token) waits on that signature. Any
+  // manager of the agent's vault may sign, whoever owns the runner.
+  const sign = async (k: RunnerDeviceKeyOut) => {
+    const agents = k.zk_sign_agents ?? []
+    setBusy(k.id)
+    setError(null)
+    try {
+      const me = await unlockVaultKey(unlocker.prompt)
+      const done = await vouchForMyMachine(k, agents, me)
+      onChange({ ...k, zk_sign_agents: agents.filter((a) => !done.includes(a.slug)) })
+      if (done.length < agents.length) setError('Could not give this machine access')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not give this machine access')
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const act = async (id: string, fn: (id: string) => Promise<RunnerDeviceKeyOut>) => {
     setBusy(id)
     setError(null)
@@ -186,6 +205,18 @@ export function DeviceKeysTable({
                     className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0"
                   >
                     Confirm access
+                  </button>
+                )}
+                {k.status === 'active' && !k.ecdh_waiting && (k.zk_sign_agents ?? []).length > 0 && (
+                  <button
+                    type="button"
+                    data-testid={`device-key-sign-${k.id}`}
+                    title="A credential someone lent this agent has not reached this machine yet"
+                    onClick={() => void sign(k)}
+                    disabled={busy !== null}
+                    className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0"
+                  >
+                    Give access
                   </button>
                 )}
                 {k.can_manage && (k.status === 'pending' || k.ecdh_waiting) && (

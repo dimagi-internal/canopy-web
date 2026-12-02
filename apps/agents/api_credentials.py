@@ -20,7 +20,7 @@ from apps.api.route_gates import gate
 from apps.harness import acting_person, device_keys
 from apps.harness.device_key_out import agents_key_opens, key_out, zk_agents_waiting_on
 from apps.harness.runners import may_trust_device_keys
-from apps.harness.schemas import RunnerDeviceKeyOut
+from apps.harness.schemas import DeviceKeyVouchOut, RunnerDeviceKeyOut
 from apps.passkeys import stepup
 
 from . import services
@@ -28,7 +28,9 @@ from .credentials import (
     accounts,
     credential_resolve,
     vault_alerts,
+    vault_members,
     workspace_vaults,
+    zk,
 )
 from .credentials.zk import ZkError
 from .gates import (
@@ -264,6 +266,11 @@ def agent_device_keys(request: HttpRequest, slug: str):
 
     agent = agent_for_admin(request, slug)
     vault = [agent]
+    # The vault's managers may sign for a machine whoever owns its runner, so this does
+    # not depend on `can_manage`.
+    manages = vault_members.is_admin(
+        vault_members.role_of(vault_members.vault_for_agent(agent), request.user))
+    unsigned = accounts.unsigned_waiting(agent) if manages else set()
     out = []
     for k in device_keys.keys_for_agent(agent):
         row = key_out(k, can_manage=may_trust_device_keys(request.user, k.runner))
@@ -272,6 +279,9 @@ def agent_device_keys(request: HttpRequest, slug: str):
             # Approving it will also wrap these (one passkey touch);
             # an approved key lists what it still waits on ("Give access").
             row.zk_pending_agents = zk_agents_waiting_on(request.user, k, assume_active=not k.ecdh_ready)
+        # One that still waits for the vault key is signed for by the grant itself.
+        if k.ecdh_jkt in unsigned and not zk.device_waits(agent, k):
+            row.zk_sign_agents = [DeviceKeyVouchOut(slug=agent.slug, agent_id=str(agent.pk), kv=agent.zk_kv)]
         out.append(row)
     return out
 

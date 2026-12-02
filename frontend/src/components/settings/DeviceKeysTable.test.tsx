@@ -24,6 +24,7 @@ const KEY = {
   ecdh_jkt: '', ecdh_public_jwk: {}, zk_pending_agents: [] as string[], reapproval: false, ecdh_waiting: false,
   runner_host: '', runner_kind: 'emdash', ecdh_store: '', can_open: [] as { slug: string; name: string }[],
   zk_vouch_agents: [] as { slug: string; agent_id: string; kv: number }[],
+  zk_sign_agents: [] as { slug: string; agent_id: string; kv: number }[],
 }
 
 afterEach(() => {
@@ -50,6 +51,17 @@ describe('DeviceKeysTable', () => {
     fireEvent.click(screen.getByTestId('device-key-vouch-k1'))
     await waitFor(() => expect(onChange).toHaveBeenCalledWith({ ...k, zk_vouch_agents: [] }))
     expect(vouchForMyMachine).toHaveBeenCalledWith(k, mine, undefined)
+  })
+
+  it("offers a vault manager the signature a lent credential waits on, on someone else's runner", async () => {
+    const waits = [{ slug: 'fizzy', agent_id: '7', kv: 1 }]
+    const k = { ...KEY, status: 'active' as const, can_manage: false, zk_sign_agents: waits }
+    vouchForMyMachine.mockResolvedValue(['fizzy'])
+    const onChange = vi.fn()
+    render(<DeviceKeysTable keys={[k]} onChange={onChange} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Give access' }))
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ ...k, zk_sign_agents: [] }))
+    expect(vouchForMyMachine).toHaveBeenCalledWith(k, waits, undefined)
   })
 
   it('shows an online machine whose new key waits, and approves it in one touch', async () => {

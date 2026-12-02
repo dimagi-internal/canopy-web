@@ -195,6 +195,19 @@ def waiting_machines(entry, agent) -> list:
     return [k for k in entry_devices(entry, agent) if k.ecdh_jkt not in have]
 
 
+def unsigned_waiting(agent) -> set[str]:
+    """The ECDH thumbprints of machines a delegated entry waits for that no current member
+    of the vault has signed for. A keeper re-seals only to a signed machine, so these wait
+    until a person signs — including one that already holds the vault key, which the
+    vault-key offers (`zk.device_waits`) therefore never name: a copy granted from the CLI
+    carries no signature."""
+    waiting = {k.ecdh_jkt for e in delegated_entries(agent) if serves(e, agent)
+               for k in waiting_machines(e, agent)}
+    if not waiting:
+        return set()
+    return waiting - {e["target"] for e in zk_endorse.endorsements(agent) if e["kind"] == "device"}
+
+
 def resolve_payload(agent, device_key) -> dict:
     """The `delegated` field of a runner's resolve, for the machine `device_key` proved:
     every delegated entry in force that was sealed to it, with what it needs beside the
