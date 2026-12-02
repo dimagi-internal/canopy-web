@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('agents', '0149_project_files_person_publishes'),
+        ('agents', '0150_credential_change_requests'),
     ]
 
     operations = [
