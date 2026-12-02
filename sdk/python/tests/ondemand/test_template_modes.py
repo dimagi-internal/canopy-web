@@ -190,7 +190,9 @@ def test_broker_policy_is_exactly_the_contract(ephemeral):
     assert run["Condition"]["ArnLike"] == {"ec2:LaunchTemplate": lt_arn}
     assert run["Condition"]["StringEquals"] == {
         "aws:RequestTag/canopy:capability": {"Ref": "Capability"},
-        "aws:RequestTag/canopy:owner": {"Ref": "Owner"}}
+        "aws:RequestTag/canopy:owner": {"Ref": "Owner"},
+        # The launch template's type only: an override cannot buy a bigger box.
+        "ec2:InstanceType": {"Ref": "InstanceType"}}
     others = st["RunFromThisLaunchTemplate"]
     assert others["Condition"] == {"ArnLike": {"ec2:LaunchTemplate": lt_arn}}
     assert "instance/*" not in str(others["Resource"])

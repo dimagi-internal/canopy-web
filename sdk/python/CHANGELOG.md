@@ -2,6 +2,16 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.41.1 — 2026-12-02
+
+**An on-demand capability's broker can launch only the stack's instance type.**
+
+- `ondemand-capability.cfn.yaml`: `RunTaggedInstancesFromThisLaunchTemplate` now also requires
+  `ec2:InstanceType` to equal the stack's `InstanceType`. `RunInstances` may override a launch
+  template's type, so before this a compromised consumer could launch any size (a GPU box) from
+  the template. The SDK never overrides the type, so launches are unchanged. Redeploy a
+  capability stack to pick it up.
+
 ## 0.41.0 — 2026-11-25
 
 **A relay says when its site received the message.**

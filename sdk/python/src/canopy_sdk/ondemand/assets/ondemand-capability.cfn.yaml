@@ -729,6 +729,10 @@ Resources:
               StringEquals:
                 "aws:RequestTag/canopy:capability": !Ref Capability
                 "aws:RequestTag/canopy:owner": !Ref Owner
+                # Only the stack's own type: RunInstances may override the launch
+                # template's InstanceType, so without this the consumer could ask
+                # this template for any size (a GPU box) at the account's expense.
+                "ec2:InstanceType": !Ref InstanceType
           # The launch template's ImageId is `resolve:ssm:` — EC2 resolves it AS
           # THE CALLER of RunInstances, so the broker needs read on that one
           # parameter or every launch fails with SsmAccessDenied.
