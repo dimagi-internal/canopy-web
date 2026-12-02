@@ -5,6 +5,7 @@ import { Section } from '@/components/objectPage/settingsLayout'
 import { RunnerDrills } from '@/components/supervisor/RunnerDrills'
 import { RunnerHealth } from '@/components/supervisor/RunnerHealth'
 import { RunnerRefreshStatus } from '@/components/supervisor/RunnerRefresh'
+import { RunnerTransfers } from '@/components/supervisor/RunnerTransfers'
 import type { RunnerOutletContext } from './RunnerPage'
 import { Td, Th, Tr } from '@/components/DataTable'
 
@@ -92,6 +93,9 @@ export function RunnerOverview({ runner, agents }: RunnerOutletContext): JSX.Ele
           agentWorkspace={(slug) => agents?.find((a) => a.slug === slug)?.workspace ?? undefined}
         />
       </Section>
+      {/* Sessions moved off this box this week, and the ones that lost or risked their
+          work. Nothing when none moved. */}
+      <RunnerTransfers runnerId={runner.id} />
       {/* Readiness checks are runner-ADMIN: the owner, or anyone they granted it. */}
       {(runner.can_administer || runner.can_manage) && (
         <Section id="readiness" title="Readiness">
