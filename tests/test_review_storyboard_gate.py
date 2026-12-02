@@ -109,6 +109,40 @@ def test_a_new_version_replaces_the_unruled_gate_row(world):
     assert first.pk != second.pk
 
 
+def _gap_gate(world, run_id="supply-phones-every-adult-2026-10-15-001"):
+    rj = _request_json(run_id=run_id)
+    rj["decisions"] = [{"id": "gap-ledger-export", "prompt": "Build the ledger export now, or defer it?",
+                        "options": ["build", "defer"], "recommended": "build"}]
+    resp = world["owner"].post("/api/w/connect/reviews/", {"request_json": rj, "visibility": "link"},
+                               content_type="application/json")
+    assert resp.status_code == 201, resp.content
+    return ReviewRequest.objects.get(pk=resp.json()["id"])
+
+
+def test_a_gap_gate_in_the_same_run_keeps_the_open_narrative_review_row(world):
+    # The gap gate must not hide the narrative review's question.
+    narrative = _create(world)
+    gaps = _gap_gate(world)
+    board = Storyboard.objects.get()
+    assert set(board.decisions.values_list("review_id", flat=True)) == {narrative.pk, gaps.pk}
+    # Ruling the narrative row still resolves the narrative review, and the gap row stays.
+    row = board.decisions.get(review=narrative)
+    resp = world["owner"].post(f"/api/w/connect/storyboards/{board.slug}/decisions/{row.key}/edit",
+                               {"action": "confirm"}, content_type="application/json")
+    assert resp.status_code == 200, resp.content
+    narrative.refresh_from_db()
+    gaps.refresh_from_db()
+    assert (narrative.status, gaps.status) == ("resolved", "pending")
+    assert board.decisions.filter(review=gaps).exists()
+
+
+def test_a_gap_gate_from_another_run_still_replaces_an_abandoned_review(world):
+    _create(world, run_id="supply-phones-every-adult-2026-10-14-001")
+    gaps = _gap_gate(world)
+    board = Storyboard.objects.get()
+    assert list(board.decisions.values_list("review_id", flat=True)) == [gaps.pk]
+
+
 def test_findings_review_gets_no_board(world):
     resp = world["owner"].post(
         "/api/w/connect/reviews/",

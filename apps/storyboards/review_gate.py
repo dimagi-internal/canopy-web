@@ -8,8 +8,9 @@ until it resolves and reads its ``response_json``. This module is the bridge:
 - every narrative review has a board (``board_for``): the first board in its
   workspace that carries the narrative, else a one-narrative board made for it;
 - the review's gate decisions (``request_json.decisions``) are decision rows on
-  that board (``sync_gate_rows``) — one set, for the narrative's newest pending
-  review; and
+  that board (``sync_gate_rows``) — for the narrative's newest pending review,
+  plus any older pending review of the SAME run that asks different questions
+  (a run's gap decisions posted while its narrative review is still open); and
 - once a person has ruled every gate row of a pending review — directly, or by
   a round closing with the edit applied — the review resolves server-side with
   the same ``response_json`` shape the review page's submit wrote
@@ -111,16 +112,33 @@ def board_for(review: ReviewRequest, *, create: bool = True) -> tuple[Storyboard
     return board, True
 
 
-def current_review(workspace_id: str, narrative_slug: str) -> ReviewRequest | None:
-    """The narrative's newest PENDING review — the one whose gate is open."""
-    return (
+def live_reviews(workspace_id: str, narrative_slug: str) -> list[ReviewRequest]:
+    """The pending reviews whose gate rows the board shows, newest first.
+
+    The newest pending review always. An older pending review stays alongside
+    it only when it belongs to the same run and asks none of the same decision
+    ids: a run that posts its gap decisions while its narrative review is still
+    open must not hide that review's question. A newer review
+    asking the same question, or any review from another run, replaces it."""
+    pending = list(
         ReviewRequest.objects.filter(
             workspace_id=workspace_id, narrative_slug=narrative_slug, status=ReviewRequest.STATUS_PENDING
         )
         .exclude(gate__in=_run_child_gates())
         .order_by("-version", "-created_at")
-        .first()
     )
+    if not pending:
+        return []
+    newest = pending[0]
+    live, asked = [newest], set(_decision_ids(newest).values())
+    for review in pending[1:]:
+        if not newest.run_id or review.run_id != newest.run_id:
+            continue
+        ids = set(_decision_ids(review).values())
+        if ids and not ids & asked:
+            live.append(review)
+            asked |= ids
+    return live
 
 
 def _run_child_gates():
@@ -169,30 +187,29 @@ def _gate_specs(review: ReviewRequest) -> list[dict]:
 
 
 def sync_gate_rows(board: Storyboard, narrative_slug: str) -> list[StoryboardDecision]:
-    """Make the board's gate rows for ``narrative_slug`` match its newest
-    pending review: create that review's rows if missing, and drop UNRULED gate
-    rows left by older reviews of the same narrative. A ruled row is a person's
-    record and stays. Idempotent."""
-    review = current_review(board.workspace_id, narrative_slug)
+    """Make the board's gate rows for ``narrative_slug`` match its live
+    pending reviews (``live_reviews``): create their rows if missing, and drop
+    UNRULED gate rows left by any other review of the same narrative. A ruled
+    row is a person's record and stays. Idempotent."""
+    live = live_reviews(board.workspace_id, narrative_slug)
     with transaction.atomic():
-        stale = board.decisions.filter(review__isnull=False, scope=narrative_slug)
-        if review is not None:
-            stale = stale.exclude(review=review)
+        stale = board.decisions.filter(review__isnull=False, scope=narrative_slug).exclude(
+            review__in=[r.pk for r in live]
+        )
         for row in stale:
             if not decision_rows.is_ruled(row):
                 row.delete()
-        if review is None:
-            return []
         rows = []
-        for i, spec in enumerate(_gate_specs(review)):
-            spec.pop("decision_id")
-            key = spec.pop("id")
-            row = board.decisions.filter(key=key).first()
-            if row is None:
-                row = StoryboardDecision.objects.create(
-                    storyboard=board, key=key, review=review, position=_GATE_POSITION + i, **spec
-                )
-            rows.append(row)
+        for review in live:
+            for spec in _gate_specs(review):
+                spec.pop("decision_id")
+                key = spec.pop("id")
+                row = board.decisions.filter(key=key).first()
+                if row is None:
+                    row = StoryboardDecision.objects.create(
+                        storyboard=board, key=key, review=review, position=_GATE_POSITION + len(rows), **spec
+                    )
+                rows.append(row)
         return rows
 
 
