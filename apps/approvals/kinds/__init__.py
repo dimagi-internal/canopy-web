@@ -105,8 +105,9 @@ class Kind:
         return None
 
     def closed(self, p, request) -> None:
-        """Called once a request closes without its handler running (declined, withdrawn, expired), in
-        the same transaction, for a kind that keeps its own record of the ask."""
+        """Called once a request closes without its handler's work standing (declined, withdrawn, expired,
+        or failed: the handler refused and its writes were rolled back), in the same transaction, for a
+        kind that keeps its own record of the ask."""
 
     def recipients(self, p, d: Described) -> list:
         """Who is TOLD: the people accountable for this, not everyone who could approve it.
@@ -206,7 +207,7 @@ def _load() -> None:
     if _loaded:
         return
     from . import (  # noqa: F401, PLC0415 — registers the kinds
-        agent_act_as, agent_admin, agent_aws_role, agent_outbound, agent_turns, vault_attach,
-        workspace_members)
+        agent_act_as, agent_admin, agent_aws_role, agent_credential_change, agent_outbound, agent_turns,
+        vault_attach, workspace_members)
 
     _loaded = True
