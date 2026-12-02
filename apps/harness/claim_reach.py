@@ -26,6 +26,7 @@ from .models import (
     Turn,
 )
 from .routing import (
+    EXECUTING,
     agent_tenant_q,
     assignment_rows_for,
     blocking_turn,
@@ -307,8 +308,13 @@ def turn_reach(turn: Turn) -> Reach:
     covering = [r for r, pks in _coverage({turn.pk}, runners, defaults, priorities).items() if pks]
     covering, moving = _leaving(turn, covering)
     if moving is not None:
-        # Its session is on a box that is leaving: it runs where the session moves,
-        # once the turn ahead (if any) ends — said like a transfer in progress.
+        # Its session is on a box that is leaving: it runs where the session moves.
+        # While a turn still runs there it waits behind that turn (the leaving box
+        # takes no follow-up into it); once none does, behind the move itself.
+        held = (Turn.objects.filter(chat_session_id=turn.chat_session_id, status__in=list(EXECUTING))
+                .select_related("claimed_by").order_by("created_at").first())
+        if held is not None:
+            return Reach(LIVE, [moving], behind=held)
         return Reach(LIVE, [moving], behind=blocking_turn(turn), transfer=True)
     online = [r for r in covering if r.live_status == Runner.ONLINE]
     # Signed in to a CLI this turn may run on (`clis.choose`, which coverage asked

@@ -77,6 +77,7 @@ from .models import (
     RunnerDeviceKey,
     RunnerFleet,
     RunnerInvitation,
+    RunnerLeave,
     Turn,
     WorkspaceRunnerOrder,
 )
@@ -767,11 +768,18 @@ def _idle(fx: Facts, now: dt.datetime) -> bool:
 
 def _shrink(fleet: RunnerFleet, aws: Aws, in_service: list[Runner], f: dict, desired: int,
             now: dt.datetime) -> list[str]:
+    from apps.canopy_sessions.runner_leave import holds_work  # noqa: PLC0415 — canopy_sessions imports harness
+
     did: list[str] = []
+    # A leaving member that still owes a handoff (or holds work no move carried) is
+    # not parked: the warm pool would stop it under that work.
+    leaving = set(RunnerLeave.objects.filter(runner__in=in_service).values_list("runner_id", flat=True))
+    holding = {m.pk for m in in_service if m.pk in leaving and holds_work(m)}
     draining = [m for m in in_service if m.power == Runner.POWER_DRAINING]
     for m in draining:
         fx = f[m.pk]
-        if fx.executing or fx.queued or len(in_service) <= fleet.min_members or desired <= fleet.min_members:
+        if (fx.executing or fx.queued or m.pk in holding or len(in_service) <= fleet.min_members
+                or desired <= fleet.min_members):
             _set_power(m, Runner.POWER_ON, now)
             did.append(f"undrained {m.name}")
             continue
@@ -791,7 +799,7 @@ def _shrink(fleet: RunnerFleet, aws: Aws, in_service: list[Runner], f: dict, des
     if draining or len(in_service) <= fleet.min_members:
         return did
     idle = [m for m in in_service if m.power == Runner.POWER_ON and m.live_status == Runner.ONLINE
-            and _idle(f[m.pk], now)]
+            and _idle(f[m.pk], now) and m.pk not in holding]
     if idle:
         m = min(idle, key=lambda r: f[r.pk].idle_since or now)
         _set_power(m, Runner.POWER_DRAINING, now)
@@ -879,8 +887,11 @@ def fail_over(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
                             session__turns__status=Turn.QUEUED).distinct())
     if not bindings:
         return []
+    # Never onto a leaving member (`RunnerLeave`): placement refuses it.
+    leaving = set(RunnerLeave.objects.filter(runner__in=members).values_list("runner_id", flat=True))
     targets = [m for m in members if m.pk not in gone and m.power == Runner.POWER_ON
-               and m.status != Runner.RETIRED and m.live_status == Runner.ONLINE and not m.paused]
+               and m.status != Runner.RETIRED and m.live_status == Runner.ONLINE and not m.paused
+               and m.pk not in leaving]
     if not targets:
         return []  # the grow step is already bringing one in for these turns
     load = {m.pk: Turn.objects.filter(claimed_by=m, status__in=list(EXECUTING)).count() for m in targets}

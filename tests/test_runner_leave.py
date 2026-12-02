@@ -19,7 +19,7 @@ from django.utils import timezone
 
 from apps.canopy_sessions import handoff, housekeeping, ownership, placement, runner_leave
 from apps.canopy_sessions.models import RunnerBinding, Session, SessionHandoff
-from apps.harness import claim, claim_reach
+from apps.harness import claim, claim_reach, turn_status
 from apps.harness import runner_requirements as rr
 from apps.harness.models import Runner, RunnerFlag, RunnerLeave, Turn
 from apps.harness.testing import enrolled
@@ -127,7 +127,12 @@ def test_a_busy_session_moves_when_its_turn_ends_and_a_queued_message_runs_on_th
     # A message sent now, pinned to the box ("wait"): the leaving box does not take it.
     msg = _turn(s, pinned_runner=ctx.old)
     reach = claim_reach.turn_reach(msg)
-    assert reach.kind == claim_reach.LIVE and reach.transfer and reach.runners == [ctx.new]
+    # Waiting behind the turn still running on the old box, not "moving now".
+    assert reach.kind == claim_reach.LIVE and reach.runners == [ctx.new]
+    assert reach.behind is not None and reach.behind.pk == running.pk and not reach.transfer
+    status = turn_status.derive(msg, reach=reach)
+    assert status.state == turn_status.QUEUED_BEHIND and status.behind == "session"
+    assert status.runners == ("cloud-old",)  # where the turn it waits for runs
 
     with django_capture_on_commit_callbacks(execute=True):
         close_turn(running, Turn.DONE, from_states=[Turn.RUNNING])
@@ -231,6 +236,86 @@ def test_an_orphan_the_reaper_would_close_is_closed_by_it(w):
     assert not SessionHandoff.objects.exists()
 
 
+# --- what the box still owes keeps it from being done --------------------------------------
+
+def test_work_owed_from_before_the_leave_keeps_the_box_and_a_retry_keeps_started_at(ctx):
+    earlier = _session(ctx, "earlier", runner=ctx.new)
+    SessionHandoff.objects.create(session=earlier, source_runner=ctx.old, target_runner=ctx.new,
+                                  source_session_key="earlier", close_status=SessionHandoff.KEPT,
+                                  close_error="left open: sensitive", settled_at=timezone.now())
+    other = _session(ctx, "other", runner=ctx.new)
+    SessionHandoff.objects.create(session=other, source_runner=ctx.old, target_runner=ctx.new,
+                                  source_session_key="other", close_status=SessionHandoff.PENDING,
+                                  settled_at=timezone.now())
+    first = _leave(ctx)
+    assert not first["done"] and first["handoffs_owed"] == 1 and len(first["work_left"]) == 1
+    started = RunnerLeave.objects.get(runner=ctx.old).started_at
+    again = _leave(ctx)  # the documented retry
+    assert RunnerLeave.objects.get(runner=ctx.old).started_at == started
+    assert not again["done"] and again["handoffs_owed"] == 1 and len(again["work_left"]) == 1
+
+
+# --- pins to a leaving box ------------------------------------------------------------------
+
+def test_a_pin_to_a_leaving_box_is_refused_at_dispatch(ctx):
+    from apps.agents.models import Agent
+
+    Agent.objects.create(slug="echo", name="Echo", workspace=ctx.ws, owner=ctx.user)
+    RunnerLeave.objects.create(runner=ctx.old, to_runner=ctx.new, started_by=ctx.user)
+    r = ctx.c.post("/api/harness/turns/", data={"agent_slug": "echo", "prompt": "x", "origin": "api", "idempotency_key": "pin-1",
+                                                "runner_id": str(ctx.old.id)},
+                   content_type="application/json")
+    assert r.status_code == 422 and "leaving" in r.content.decode()
+
+
+def test_wait_on_a_leaving_box_follows_the_session_and_every_drain_releases_pins(ctx):
+    from apps.agents.models import Agent
+
+    on_old = _session(ctx, "on-old")
+    _turn(on_old, status=Turn.RUNNING, claimed_by=ctx.old)
+    RunnerLeave.objects.create(runner=ctx.old, to_runner=ctx.new, started_by=ctx.user)
+    assert placement._resolve_placement(on_old, "wait") is None
+
+    # A send that read the binding before its move committed: pinned to the old box
+    # for a session that is already on the new one; and an agent turn pinned there.
+    moved = _session(ctx, "moved", runner=ctx.new)
+    raced = _turn(moved, pinned_runner=ctx.old)
+    agent = Agent.objects.create(slug="echo", name="Echo", workspace=ctx.ws, owner=ctx.user)
+    work = Turn.objects.create(agent=agent, origin=Turn.ORIGIN_API, prompt="x",
+                               idempotency_key="agent-1", pinned_runner=ctx.old)
+    waiting = _turn(on_old, pinned_runner=ctx.old)
+    state = runner_leave.report(RunnerLeave.objects.get(runner=ctx.old))
+    assert state["pinned_turns"] == 3 and not state["done"]
+
+    out = runner_leave.drain(ctx.old.pk)
+    for t in (raced, work, waiting):
+        t.refresh_from_db()
+    assert raced.pinned_runner_id == ctx.new.id       # follows its session
+    assert work.pinned_runner_id is None              # back to its routing
+    assert waiting.pinned_runner_id is None           # held by its binding until it moves
+    assert out["pinned_turns"] == 0
+
+
+# --- sessions the box no longer reports ------------------------------------------------------
+
+def test_a_session_no_longer_reported_but_with_a_message_waiting_is_moved(ctx):
+    from apps.canopy_sessions import staleness
+
+    Runner.objects.filter(pk=ctx.old.pk).update(sessions_reported_at=timezone.now())
+    ctx.old.refresh_from_db()
+    quiet = _session(ctx, "quiet")
+    gone = _session(ctx, "gone")
+    RunnerBinding.objects.filter(session__in=[quiet, gone]).update(
+        live_seen_at=timezone.now() - staleness.SESSION_LIVE_WINDOW * 10)
+    assert not staleness.active(Session.objects.filter(pk__in=[quiet.pk, gone.pk])).exists()
+    msg = _turn(quiet)
+    out = _leave(ctx)
+    assert out["moved"] == 1 and _bound_to(quiet) == ctx.new.id
+    assert _bound_to(gone) == ctx.old.id  # not open and nobody waiting: not the leave's
+    msg.refresh_from_db()
+    assert msg.status == Turn.QUEUED
+
+
 # --- a leave to any runner ---------------------------------------------------------------
 
 def test_a_leave_to_any_runner_picks_one_its_starter_administers(ctx):
@@ -243,6 +328,18 @@ def test_a_leave_to_any_runner_picks_one_its_starter_administers(ctx):
     assert r.status_code == 200, r.content
     out = r.json()
     assert out["to_any"] and out["sessions"][0]["to"] == "cloud-new"
+    assert _bound_to(s) == ctx.new.id
+
+
+def test_a_leave_to_any_runner_waits_while_no_runner_is_online(ctx):
+    Runner.objects.filter(pk=ctx.new.pk).update(last_heartbeat_at=timezone.now() - timezone.timedelta(hours=1))
+    s = _session(ctx)
+    r = ctx.c.post(f"/api/harness/runners/{ctx.old.id}/leave", data={"to_runner": ""},
+                   content_type="application/json")
+    out = r.json()
+    assert (out["refused"], out["remaining"]) == (0, 1) and "online" in out["sessions"][0]["why"]
+    Runner.objects.filter(pk=ctx.new.pk).update(last_heartbeat_at=timezone.now())
+    runner_leave.tick()
     assert _bound_to(s) == ctx.new.id
 
 

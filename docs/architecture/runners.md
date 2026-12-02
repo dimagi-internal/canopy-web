@@ -290,18 +290,27 @@ To terminate a box without interrupting anyone, mark it leaving (`POST /api/harn
 not break:
 
 - **A leaving box claims nothing new** (`claim_next_turn`, above the pin like the pause): only turns of the
-  sessions it keeps, and it finishes the turns it holds. No placement chooses it
-  (`placement._placeable_runner`), and `turn_reach` reads a turn of a session on it as waiting for a
-  transfer to the leave's target. It is not the fleet's `power`, which the scaler owns.
+  sessions it keeps, and it finishes the turns it holds. No placement or pin chooses it
+  (`placement._placeable_runner`, `turn_gates.resolve_pin`; `placement="wait"` on a session there
+  pins nothing, so the turn follows the session), and `turn_reach` reads a turn of a session on it as
+  waiting behind that session's running turn, then behind the transfer. It is not the fleet's `power`,
+  which the scaler owns.
+- **No turn stays pinned to it**: every drain releases each queued pin to the box except the kept
+  sessions' (`runner_leave.unpin`) — a chat turn follows its session's binding, any other turn goes
+  back to its routing. That also closes the race of a send that read the binding before a move committed.
 - **A session moves only when no turn drives it** (`placement.busy_reason`): idle ones when the leave
   starts, a busy one when its turn ends (`turn_close.close_turn` → `runner_leave.after_turn`) or on the
   clock's `canopy_sessions.runner_leave` job. Each move is an ordinary transfer under the leave's
   starter, so the handoff carries the work and a message sent meanwhile runs on the target after it.
+  A session the box no longer reports is the leave's too when a message waits on it.
 - **Closing is the housekeeping's call, never the leave's**: a session the orphan reaper or the turn-end
   settle would close now is closed by them; one with a message waiting is always moved.
 - **A session that cannot move is refused once and kept**, with the reason, and the box keeps serving it;
-  starting the leave again retries it. `done` (nothing remains, runs, is owed by a handoff, or was left on
-  the box by one) is the only signal that the box can go.
+  starting the leave again retries it (and keeps `started_at`). A leave to any runner with none online
+  right now waits rather than refuses.
+- **`done` is the only signal that the box can go**: nothing remains or runs, no queued turn is pinned to
+  it, and it owes no handoff — counted over every transfer off it, whenever it began
+  (`runner_leave.owes`): a pack or close still due, or a task that kept the only copy of its work.
 
 ## Which agents a box may hold
 

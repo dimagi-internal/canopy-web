@@ -181,7 +181,12 @@ def _resolve_placement(session: Session, placement: str | None, user=None):
     that as a 422."""
     if placement == "wait":
         binding = getattr(session, "runner_binding", None)
-        return binding.runner if binding and binding.runner_id else None
+        if not (binding and binding.runner_id):
+            return None
+        # Waiting for a box that is leaving is waiting for wherever the session
+        # moves: no pin, so claim stickiness follows the binding (and the leave's
+        # drain releases any pin that raced the move, `runner_leave.unpin`).
+        return None if is_leaving(binding.runner) else binding.runner
     if placement:
         pinned = _placeable_runner(session, placement)
         if pinned is None:
@@ -392,7 +397,8 @@ def place_queued_turn(*, session: Session, placement: str, user=None) -> Turn:
         binding = getattr(session, "runner_binding", None)
         if not (binding and binding.runner_id):
             raise ValueError("session has no bound runner to wait for")
-        turn.pinned_runner_id = binding.runner_id
+        # A leaving box: the turn follows the session wherever it moves (as above).
+        turn.pinned_runner_id = None if is_leaving(binding.runner) else binding.runner_id
     else:
         runner = _placeable_runner(session, placement)
         if runner is None:
