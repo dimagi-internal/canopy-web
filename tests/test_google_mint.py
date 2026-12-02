@@ -284,6 +284,25 @@ def test_the_callback_finishes_in_a_browser_profile_not_signed_in_to_canopy(flee
 
 
 @pytest.mark.django_db
+def test_the_login_middleware_lets_googles_return_trip_through(fleet, settings):
+    # Tests run with REQUIRE_AUTH off; production has it on, and there the login
+    # middleware answered 401 before the view could read the signed state.
+    settings.REQUIRE_AUTH = True
+    try:
+        mint_id, url = _to_consent(fleet)
+        state = parse_qs(urlparse(url).query)["state"][0]
+        anon = Client()
+        assert anon.get(CALLBACK, {"code": "c", "state": "ace"}).status_code == 400
+        res = anon.get(CALLBACK, {"state": state, "code": "4/code"})
+        assert res.status_code == 200, res.content
+        assert AgentGoogleMint.objects.get(pk=mint_id).status == AgentGoogleMint.COMPLETING
+        assert anon.get("/api/agents/ace/google/mint/" + mint_id).status_code == 401, \
+            "only the callback is public, not the sign-in's status"
+    finally:
+        settings.REQUIRE_AUTH = False
+
+
+@pytest.mark.django_db
 def test_an_anonymous_callback_still_refuses_unsigned_or_mismatched_state(fleet):
     mint_id, _ = _to_consent(fleet)
     anon = Client()
