@@ -488,11 +488,14 @@ class SessionOut(Schema):
     runner_name: str | None = None
     #: The bound runner's id — a stable key to filter by, where names can repeat.
     runner_id: uuid.UUID | None = None
-    #: The macOS user@host the live session belongs to ("" when unbound or unreported).
+    #: The macOS user@host the live session belongs to ("" when unbound or unreported,
+    #: and for a reader who neither owns the runner nor operates the workspace,
+    #: `harness.whose_machine`).
     runner_host: str = ""
     runner_location: str | None = None
-    #: Whose computer the bound runner is ("" for a cloud runner or none): what a
-    #: member's "Runs in" line names (`Runner.owner_name`).
+    #: Whose computer the bound runner is ("" for a cloud runner or none): what
+    #: "Runs in" names (`Runner.owner_name`). Told only to the runner's owner and the
+    #: workspace's operators (`harness.whose_machine`), "" for every other reader.
     runner_owner_name: str = ""
     #: The runner chosen when the chat was started, until its first turn binds it
     #: there (then `runner_name` says it). None once bound, or when none was chosen.

@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 
 from apps.common import redact
-from apps.harness import claim_payload, clis, provenance, sensitivity
+from apps.harness import claim_payload, clis, provenance, sensitivity, whose_machine
 from apps.harness import runner_requirements as rr
 from apps.harness.models import Runner
 
@@ -156,6 +156,9 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
     running = in_flight or session_state.engine_running(binding)
     turn_mode = getattr(session, "_turn_mode", None) or ""
     turn_origin = getattr(session, "_turn_origin", None) or ""
+    # Whose machine it is on is told to its owner and the workspace's operators only
+    # (`whose_machine`); the viewer's operator workspaces are read once per request.
+    sees_whose = whose_machine.sees_whose(viewer, session.workspace_id, runner)
     # The supervisor feed's verdict for THIS caller — the one rule, which the
     # pushes ask too (canopy_sessions.feed). Only when the feed asked (`reply`).
     feed_status = (
@@ -218,9 +221,9 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
         "runner_id": runner.id if runner else None,
         # The macOS user@host the live session belongs to — two laptop logins are
         # two runners told apart by this, so it names WHICH login on a shared box.
-        "runner_host": binding.host if binding else "",
+        "runner_host": binding.host if binding and sees_whose else "",
         "runner_location": runner.location if runner else None,
-        "runner_owner_name": runner.owner_name() if runner else "",
+        "runner_owner_name": runner.owner_name() if sees_whose else "",
         "requested_runner_name": None if runner else _requested_runner_name(session),
         # The emdash project its worktree lives under: the binding's reported one,
         # else the session's own (repo for a project chat, agent slug for an agent

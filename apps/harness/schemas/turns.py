@@ -154,8 +154,9 @@ class TurnOut(Schema):
     prompt: str
     origin_ref: dict
     claimed_by_name: str | None
-    # Where it ran, for a member's "Runs in" (Canopy cloud / <owner>'s computer):
-    # the claiming runner's `location` and `Runner.owner_name`. None / "" unclaimed.
+    # Where it ran, for "Runs in" (Canopy cloud / <owner>'s computer): the claiming
+    # runner's `location` and `Runner.owner_name`, the owner's name only to the runner's
+    # owner and the workspace's operators (`harness.whose_machine`). None / "" unclaimed.
     claimed_by_location: str | None = None
     claimed_by_owner_name: str = ""
     enqueued_by_email: str | None
@@ -306,6 +307,9 @@ class TurnOut(Schema):
 
     @staticmethod
     def resolve_claimed_by_owner_name(obj) -> str:
+        # Blank where the reader may not know whose machine it is (`turn_access.redact`).
+        if getattr(obj, "whose_machine_hidden", False):
+            return ""
         return obj.claimed_by.owner_name() if obj.claimed_by else ""
 
     @staticmethod

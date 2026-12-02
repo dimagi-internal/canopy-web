@@ -44,7 +44,7 @@ from __future__ import annotations
 
 from apps.workspaces import permissions as perms
 
-from . import sensitivity
+from . import sensitivity, whose_machine
 
 #: Fields blanked on a turn whose content the caller may not read. `provenance`
 #: too: which token (by its label), user agent and request id made a turn is a
@@ -213,6 +213,10 @@ def redact(turns, user):
         for sid in chat_ids:
             memo[("chat", sid)] = sid in readable
     for t in turns:
+        # Whose machine claimed it: its owner's and the workspace's operators' to know
+        # (`whose_machine`), whether or not its content is readable.
+        t.whose_machine_hidden = bool(t.claimed_by_id) and not whose_machine.sees_whose(
+            user, t.tenant_slug, t.claimed_by)
         t.content_hidden_reason = ""
         if can_read_turn_content(user, t, memo):
             t.content_hidden = False

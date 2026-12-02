@@ -17,7 +17,7 @@ from apps.api.errors import ProblemError, refusals
 from apps.api.pagination import clamp_limit
 from apps.api.route_gates import gate
 from apps.embedding import delegation
-from apps.harness import sensitivity, turn_access
+from apps.harness import sensitivity, turn_access, whose_machine
 from apps.harness.models import Turn
 from apps.tokens import kinds
 from apps.workspaces import services as wsvc
@@ -363,19 +363,20 @@ INFO_METADATA_KEYS = frozenset({
 })
 
 
-def _info_binding(binding, *, sensitive: bool = False) -> dict | None:
+def _info_binding(binding, *, viewer, sensitive: bool = False) -> dict | None:
     if binding is None:
         return None
     runner = binding.runner if binding.runner_id else None
     if sensitive:
         # The box's own Claude session and the task summary say what the
         # conversation is, and it says nothing outside its people.
-        return {**_info_binding(binding), "transcript_id": "", "summary": ""}
+        return {**_info_binding(binding, viewer=viewer), "transcript_id": "", "summary": ""}
     return {
         "runner_id": runner.id if runner else None,
         "runner_name": runner.name if runner else None,
         "runner_kind": runner.kind if runner else None,
-        "host": binding.host,
+        # Which login on whose machine: its owner's and the operators' (`whose_machine`).
+        "host": binding.host if whose_machine.sees_whose(viewer, binding.session.workspace_id, runner) else "",
         "emdash_project": binding.emdash_project,
         "session_key": "" if binding.session.content_deleted_at else binding.session_key,
         "thread_key": binding.thread_key,
@@ -422,7 +423,7 @@ def get_session_info(request: HttpRequest, session_id: uuid.UUID):
         "metadata": {k: v for k, v in (session.metadata or {}).items() if k in INFO_METADATA_KEYS},
         "contact": str(session.contact) if session.contact_id else None,
         "updated_at": session.updated_at,
-        "binding": _info_binding(binding, sensitive=sensitivity.is_sensitive(session)),
+        "binding": _info_binding(binding, viewer=request.user, sensitive=sensitivity.is_sensitive(session)),
         "turns": turns,
         "turn_count": turns_qs.count(),
         "turns_limit": SESSION_INFO_TURNS,
