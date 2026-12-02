@@ -31,7 +31,7 @@ import { TASK_RESOURCE, useResource } from '@/widget/useResource'
 import { AssigneePicker, DueInput, LabelChips, LabelPicker, PriorityPicker, ProjectPicker, StatusIcon, StatusPicker } from './bits'
 import {
   STATUS_CATEGORY,
-  displayAgent,
+  agentName,
   displayPerson,
   isOpen,
   priorityLabel,
@@ -94,6 +94,7 @@ export function TaskDetailView({
 
   const workspace = task?.workspace ?? ''
   const directory = useDirectory(workspace)
+  const nameOf = (slug: string) => agentName(slug, directory.agents)
 
   const patch = useCallback(
     async (body: TaskPatch) => {
@@ -236,7 +237,7 @@ export function TaskDetailView({
         {task.created_by_agent_slug && (
           <Prop label="Filed by">
             <span className="inline-flex items-center gap-1 text-foreground-secondary">
-              <Bot aria-hidden="true" className="size-3.5 text-primary" /> {displayAgent(task.created_by_agent_slug)}
+              <Bot aria-hidden="true" className="size-3.5 text-primary" /> {nameOf(task.created_by_agent_slug)}
             </span>
           </Prop>
         )}
@@ -248,8 +249,8 @@ export function TaskDetailView({
         </p>
       )}
 
-      {task.turn && <TurnStrip task={task} />}
-      <Decision task={task} onAct={act} />
+      {task.turn && <TurnStrip task={task} nameOf={nameOf} />}
+      <Decision task={task} nameOf={nameOf} onAct={act} />
 
       {(task.human_why?.length ?? 0) > 0 && (
         <Block title="In their words">
@@ -283,7 +284,7 @@ export function TaskDetailView({
             </p>
           )}
           {task.plan && <Prose label="Plan" text={task.plan} />}
-          {task.rationale && <Prose label={task.agent_slug ? `${displayAgent(task.agent_slug)}'s why` : 'Why'} text={task.rationale} />}
+          {task.rationale && <Prose label={task.agent_slug ? `${nameOf(task.agent_slug)}'s why` : 'Why'} text={task.rationale} />}
           {task.notes && <Prose label="Notes" text={task.notes} />}
         </Block>
       )}
@@ -329,7 +330,7 @@ export function TaskDetailView({
         </Block>
       )}
 
-      <Activity task={task} onAct={act} />
+      <Activity task={task} nameOf={nameOf} onAct={act} />
     </article>
   )
 }
@@ -428,7 +429,10 @@ function MilestoneSelect({
   )
 }
 
-function TurnStrip({ task }: { task: TaskDetail }): JSX.Element {
+/** An agent's display name by slug (`agentName` over the page's directory). */
+type NameOf = (slug: string) => string
+
+function TurnStrip({ task, nameOf }: { task: TaskDetail; nameOf: NameOf }): JSX.Element {
   const turn = task.turn!
   const stuck = STUCK_STATES.has(turn.state)
   const live = !['done', 'cancelled', 'missed', 'failed', 'lost'].includes(turn.state)
@@ -438,7 +442,7 @@ function TurnStrip({ task }: { task: TaskDetail }): JSX.Element {
       data-testid="turn-strip"
     >
       <Bot aria-hidden="true" className="size-4 text-primary" />
-      <span className="font-medium text-foreground">{task.agent_slug ? displayAgent(task.agent_slug) : 'Agent'}</span>
+      <span className="font-medium text-foreground">{task.agent_slug ? nameOf(task.agent_slug) : 'Agent'}</span>
       <StatusBadge tone={stuck ? 'warning' : live ? 'primary' : turn.state === 'done' ? 'success' : 'neutral'} pulse={live && !stuck}>
         {TURN_WORDS[turn.state] ?? turn.state}
       </StatusBadge>
@@ -453,7 +457,7 @@ function TurnStrip({ task }: { task: TaskDetail }): JSX.Element {
 }
 
 /** What it asks of you, and the buttons that answer it. Approve means START NOW. */
-function Decision({ task, onAct }: { task: TaskDetail; onAct: (a: TaskActionName, c?: string) => Promise<void> }): JSX.Element | null {
+function Decision({ task, nameOf, onAct }: { task: TaskDetail; nameOf: NameOf; onAct: (a: TaskActionName, c?: string) => Promise<void> }): JSX.Element | null {
   const [busy, setBusy] = useState(false)
   const triage = task.status === 'suggested'
   const asking = Boolean(task.ask_kind && task.ask_open)
@@ -475,7 +479,7 @@ function Decision({ task, onAct }: { task: TaskDetail; onAct: (a: TaskActionName
       setBusy(false)
     }
   }
-  const starts = task.agent_slug ? `${displayAgent(task.agent_slug)} starts on it now` : 'it moves to In progress'
+  const starts = task.agent_slug ? `${nameOf(task.agent_slug)} starts on it now` : 'it moves to In progress'
   return (
     <section className="mb-5 rounded-lg border border-warning/30 bg-warning/5 p-3" data-testid="task-decision">
       <p className="mb-1 text-[12px] font-semibold text-warning">
@@ -665,16 +669,16 @@ const ACTION_WORDS: Record<string, string> = {
   duplicate: 'marked it a duplicate',
 }
 
-function shown(field: string, value: string, names?: Record<string, string> | null): string {
+function shown(field: string, value: string, nameOf: NameOf, names?: Record<string, string> | null): string {
   if (!value) return 'none'
   if (field === 'status') return statusName(value as TaskDetail['status'], names)
   if (field === 'priority') return priorityLabel(Number(value))
-  if (field === 'assignee') return value.startsWith('agent:') ? displayAgent(value.slice(6)) : displayPerson(value)
+  if (field === 'assignee') return value.startsWith('agent:') ? nameOf(value.slice(6)) : displayPerson(value)
   return value
 }
 
-function eventLine(e: TaskEvent, names?: Record<string, string> | null): string {
-  const who = e.by_agent ? displayAgent(e.by_agent) : e.by_name || (e.by_email ? displayPerson(e.by_email) : 'Someone')
+function eventLine(e: TaskEvent, nameOf: NameOf, names?: Record<string, string> | null): string {
+  const who = e.by_agent ? nameOf(e.by_agent) : e.by_name || (e.by_email ? displayPerson(e.by_email) : 'Someone')
   if (e.kind === 'created') return `${who} filed it`
   if (e.kind === 'action') return `${who} ${ACTION_WORDS[e.field] ?? e.field}`
   if (e.kind === 'relation') {
@@ -683,10 +687,10 @@ function eventLine(e: TaskEvent, names?: Record<string, string> | null): string 
   }
   const f = FIELD_WORDS[e.field] ?? e.field
   if (e.field === 'title' || e.field === 'next_action') return `${who} changed the ${f} to “${e.new}”`
-  return `${who} changed the ${f} from ${shown(e.field, e.old, names)} to ${shown(e.field, e.new, names)}`
+  return `${who} changed the ${f} from ${shown(e.field, e.old, nameOf, names)} to ${shown(e.field, e.new, nameOf, names)}`
 }
 
-function Activity({ task, onAct }: { task: TaskDetail; onAct: (a: TaskActionName, c?: string) => Promise<void> }): JSX.Element {
+function Activity({ task, nameOf, onAct }: { task: TaskDetail; nameOf: NameOf; onAct: (a: TaskActionName, c?: string) => Promise<void> }): JSX.Element {
   const events = useMemo(() => [...(task.events ?? [])].reverse(), [task.events])
   const [reply, setReply] = useState('')
   const [busy, setBusy] = useState(false)
@@ -719,7 +723,7 @@ function Activity({ task, onAct }: { task: TaskDetail; onAct: (a: TaskActionName
             question
               ? 'Answer the question — the agent picks it up now…'
               : task.agent_slug
-                ? `Reply — ${displayAgent(task.agent_slug)} reads it…`
+                ? `Reply — ${nameOf(task.agent_slug)} reads it…`
                 : 'Leave a comment…'
           }
           className="w-full rounded border border-input bg-input px-2 py-1.5 text-[13px] text-foreground placeholder:text-placeholder"
@@ -730,7 +734,7 @@ function Activity({ task, onAct }: { task: TaskDetail; onAct: (a: TaskActionName
           </Button>
           {task.may_edit && task.status === 'in_progress' && task.agent_slug && (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => onAct('nudge').catch(() => undefined)}>
-              Nudge {displayAgent(task.agent_slug)}
+              Nudge {nameOf(task.agent_slug)}
             </Button>
           )}
           {task.may_edit && !doneish && (
@@ -743,7 +747,7 @@ function Activity({ task, onAct }: { task: TaskDetail; onAct: (a: TaskActionName
       <ol className="space-y-2" data-testid="task-activity">
         {events.map((e) => (
           <li key={e.id} className="text-[12.5px]">
-            <span className="text-foreground-secondary">{eventLine(e, task.status_names)}</span>
+            <span className="text-foreground-secondary">{eventLine(e, nameOf, task.status_names)}</span>
             <span className="ml-2 text-[11px] text-muted-foreground" title={e.created_at}>
               {relativeAge(e.created_at, new Date(), { seconds: false })}
             </span>

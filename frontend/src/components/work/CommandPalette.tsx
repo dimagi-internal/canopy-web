@@ -14,7 +14,7 @@ import { ACCOUNT_ITEMS, HELP_ITEMS, type ResolvedNavEntry } from '@/components/A
 import { scopedPath } from '@/lib/scopedLinks'
 
 import { StatusIcon } from './bits'
-import { displayAgent } from './meta'
+import { agentName } from './meta'
 import { useDirectory } from './useDirectory'
 
 /** How long typing pauses before the task search runs. */
@@ -187,7 +187,7 @@ function Palette({ workspace, nav, onClose }: { workspace: string; nav: Resolved
       out.push({
         id: `agent:${a.slug}`,
         group: 'Agents',
-        label: a.name || displayAgent(a.slug),
+        label: agentName(a.slug, [a]),
         hint: 'agent',
         icon: <Bot aria-hidden="true" className="size-3.5" />,
         run: () => go(scopedPath(a.workspace || workspace, `/agents/${a.slug}`)),

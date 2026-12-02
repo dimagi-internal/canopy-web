@@ -14,7 +14,8 @@ import { cn, type StatusTone } from 'canopy-ui/lib'
 import { actOn, listTriage, type TaskActionName, type TriageEntry } from '@/api/work'
 import { PriorityIcon } from '@/components/work/bits'
 import { isPlainKey, isTypingTarget } from '@/components/work/keys'
-import { displayAgent, displayPerson } from '@/components/work/meta'
+import { useAgentName } from '@/components/people/ActorChip'
+import { displayPerson } from '@/components/work/meta'
 import { TaskPeek } from '@/components/work/TaskPeek'
 import { useDirectory } from '@/components/work/useDirectory'
 import { usePeek } from '@/components/work/usePeek'
@@ -49,16 +50,19 @@ const CONFIDENCE_TONE: Record<string, string> = {
   low: 'text-muted-foreground',
 }
 
+/** An agent's display name by slug (`useAgentName`). */
+type NameOf = (slug: string) => string
+
 /** Who suggested it: an agent's name, or a person's. */
-function proposer(by: string): string {
+function proposer(by: string, nameOf: NameOf): string {
   if (!by) return '—'
-  return by.includes('@') ? displayPerson(by) : displayAgent(by)
+  return by.includes('@') ? displayPerson(by) : nameOf(by)
 }
 
 /** What "Start now" does, in words: the proposing agent starts on it. */
-export function startsLine(entry: Pick<TriageEntry, 'proposed_by'>): string {
+export function startsLine(entry: Pick<TriageEntry, 'proposed_by'>, nameOf: NameOf): string {
   const by = entry.proposed_by
-  return by && !by.includes('@') ? `starts ${displayAgent(by)} now` : 'starts it now (In progress)'
+  return by && !by.includes('@') ? `starts ${nameOf(by)} now` : 'starts it now (In progress)'
 }
 
 const byAge = (a: TriageEntry, b: TriageEntry) => Date.parse(a.created_at) - Date.parse(b.created_at)
@@ -293,9 +297,9 @@ function Kbd({ children }: { children: string }): JSX.Element {
   return <kbd className="rounded border border-border bg-muted px-1 font-mono text-[11px] text-foreground-secondary">{children}</kbd>
 }
 
-const ACTIONS: { action: Decision; label: string; key: string; title: (e: TriageEntry) => string; primary?: boolean }[] = [
+const ACTIONS: { action: Decision; label: string; key: string; title: (e: TriageEntry, nameOf: NameOf) => string; primary?: boolean }[] = [
   { action: 'accept', label: 'Accept', key: 'A', title: () => 'Accept it into Todo; nothing starts' },
-  { action: 'approve', label: 'Start', key: 'S', title: (e) => `Start now: ${startsLine(e)}`, primary: true },
+  { action: 'approve', label: 'Start', key: 'S', title: (e, nameOf) => `Start now: ${startsLine(e, nameOf)}`, primary: true },
   { action: 'backlog', label: 'Backlog', key: 'B', title: () => 'Accepted, not now' },
   { action: 'decline', label: 'Decline', key: 'D', title: () => 'Decline it' },
   { action: 'snooze', label: 'Snooze', key: 'H', title: () => 'Out of Triage for a week, or until something happens on it' },
@@ -321,6 +325,7 @@ function TriageRow({
   onOpen: () => void
   onDecide: (a: Decision) => void
 }): JSX.Element {
+  const nameOf = useAgentName(workspace)
   const kind = KIND[entry.kind] ?? KIND.task
   const isProject = entry.kind === 'project'
   const projectHandle = entry.project_address?.split('/')
@@ -382,7 +387,7 @@ function TriageRow({
         {isProject && <p className="mt-0.5 text-[11.5px] text-muted-foreground">Decide it on its page.</p>}
       </Td>
       <Td density="cozy-gutter" tone="secondary" hideBelow="md" className="truncate text-[12px]" title={entry.proposed_by}>
-        {proposer(entry.proposed_by)}
+        {proposer(entry.proposed_by, nameOf)}
       </Td>
       <Td density="cozy-gutter" hideBelow="lg" className="truncate text-[12px]">
         {entry.project_address && !isProject && projectHandle && projectHandle.length === 2 ? (
@@ -421,7 +426,7 @@ function TriageRow({
                 key={a.action}
                 type="button"
                 aria-label={`${a.label} ${entry.ref}`}
-                title={`${a.title(entry)} (${a.key})`}
+                title={`${a.title(entry, nameOf)} (${a.key})`}
                 onClick={(e) => {
                   e.stopPropagation()
                   onDecide(a.action)
@@ -438,7 +443,7 @@ function TriageRow({
             ))}
           </div>
         )}
-        {focused && !isProject && <p className="mt-0.5 text-[11px] text-muted-foreground">S {startsLine(entry)}</p>}
+        {focused && !isProject && <p className="mt-0.5 text-[11px] text-muted-foreground">S {startsLine(entry, nameOf)}</p>}
       </Td>
     </Tr>
   )

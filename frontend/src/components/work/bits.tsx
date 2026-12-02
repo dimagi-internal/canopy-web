@@ -38,7 +38,7 @@ import {
   PRIORITIES,
   STATUS_CATEGORY,
   STATUS_ORDER,
-  displayAgent,
+  agentName,
   priorityLabel,
   statusName,
   type Category,
@@ -235,7 +235,7 @@ export function AssigneePicker({
           {directory.agents.map((a) => (
             <DropdownMenuItem key={a.slug} onClick={() => pick(`agent:${a.slug}`)}>
               <Bot aria-hidden="true" className="size-3.5 text-primary" />
-              <span>{a.name || displayAgent(a.slug)}</span>
+              <span>{agentName(a.slug, [a])}</span>
               <Tick on={current === `agent:${a.slug}`} />
             </DropdownMenuItem>
           ))}

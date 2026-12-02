@@ -21,8 +21,8 @@ import {
   PRIORITIES,
   STATUS_CATEGORY,
   STATUS_ORDER,
+  agentName,
   asksSomething,
-  displayAgent,
   displayPerson,
   priorityLabel,
   statusName,
@@ -86,8 +86,14 @@ export interface Group {
   tasks: Task[]
 }
 
-/** The groups a table shows, in order — also the order J/K walk. */
-export function groupTasks(tasks: readonly Task[], by: GroupBy, names?: Record<string, string> | null): Group[] {
+/** The groups a table shows, in order — also the order J/K walk. `agents` names an
+ *  agent's group (`agentName`); pass the same list wherever the order is read. */
+export function groupTasks(
+  tasks: readonly Task[],
+  by: GroupBy,
+  names?: Record<string, string> | null,
+  agents?: Directory['agents'],
+): Group[] {
   if (!by) return [{ key: '', label: '', tasks: [...tasks] }]
   const groups = new Map<string, Group>()
   const add = (key: string, label: string, t: Task) => {
@@ -101,7 +107,7 @@ export function groupTasks(tasks: readonly Task[], by: GroupBy, names?: Record<s
     else if (by === 'priority') add(String(t.priority ?? 0), priorityLabel(t.priority ?? 0), t)
     else {
       const who = t.agent_slug ? `agent:${t.agent_slug}` : (t.assignee_email ?? '')
-      add(who, t.agent_slug ? displayAgent(t.agent_slug) : t.assignee_email ? displayPerson(t.assignee_email) : 'Unassigned', t)
+      add(who, t.agent_slug ? agentName(t.agent_slug, agents) : t.assignee_email ? displayPerson(t.assignee_email) : 'Unassigned', t)
     }
   }
   const list = [...groups.values()]
@@ -149,7 +155,7 @@ export function TaskTable({
 }: TaskTableProps): JSX.Element {
   const defaultCanEdit = useCanEditTask()
   const editable = canEdit ?? defaultCanEdit
-  const groups = useMemo(() => groupTasks(tasks, groupBy, names), [tasks, groupBy, names])
+  const groups = useMemo(() => groupTasks(tasks, groupBy, names, directory.agents), [tasks, groupBy, names, directory.agents])
   const show = new Set(columns)
   if (tasks.length === 0) {
     return <div className="rounded-lg border border-border bg-card px-4 py-6 text-[13px] text-muted-foreground">{empty ?? 'No tasks.'}</div>
@@ -347,7 +353,7 @@ function TaskRow({
             </span>
           )}
         </div>
-        <PhoneLine task={task} done={done} />
+        <PhoneLine task={task} done={done} agents={directory.agents} />
       </Td>
       {show.has('labels') && (
         <Td density="cozy-gutter" hideBelow="md">
@@ -421,9 +427,9 @@ export function RecurringChips({ task, className }: { task: Task; className?: st
 
 /** A phone row's second line: when it is due, how it repeats, who has it (only when someone
  *  does), and — de-emphasized — its key. Hidden from sm up, where the columns say it. */
-function PhoneLine({ task, done }: { task: Task; done: boolean }): JSX.Element {
+function PhoneLine({ task, done, agents }: { task: Task; done: boolean; agents: Directory['agents'] }): JSX.Element {
   const late = !done && task.due && isOverdue(task.due)
-  const who = task.agent_slug ? displayAgent(task.agent_slug) : task.assignee_email ? displayPerson(task.assignee_email) : ''
+  const who = task.agent_slug ? agentName(task.agent_slug, agents) : task.assignee_email ? displayPerson(task.assignee_email) : ''
   return (
     <PhoneRow data-testid={`phone-line-${task.key}`}>
       {task.due && <span className={late ? 'text-destructive' : undefined}>{dueLabel(task.due)}</span>}
