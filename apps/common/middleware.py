@@ -108,6 +108,11 @@ PUBLIC_PATH_PREFIXES = (
     # such slug); the extended card requires a session or PAT via Ninja's
     # `session_auth`. See apps/agents/api_a2a.py.
     "/api/a2a/",
+    # Google's return trip for an agent's Google sign-in. Chrome finishes it in whichever
+    # profile holds the account, often one not signed in to canopy, so it cannot sit
+    # behind a login; the signed state is the capability and the view self-enforces it
+    # (apps/agents/credentials/oauth_api.py::google_callback). A full path.
+    "/api/oauth/google/callback",
     "/api/inbound/",          # auth=None — self-enforces via the Google-signed OIDC push token
     "/api/mail/ses/",         # auth=None — SNS-signed; apps/mail/sns.verify checks signature + topic, 404 otherwise
     "/api/slack/",            # Slack webhooks — self-enforce via the Slack signing secret (apps/slack/views.py)
