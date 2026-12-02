@@ -814,3 +814,23 @@ def test_work_only_a_held_tree_could_take_grows_nothing(two_trees, aws):
         _turn(w["mara"], f"m{i}", age_seconds=120)
     fleets.tick()
     assert ("desired", 3) not in aws.calls and not any(c[0] == "desired" for c in aws.calls)
+
+
+def test_a_machine_whose_leaving_runner_still_owes_work_is_never_parked(two_trees, aws, monkeypatch):
+    """A leaving runner that still owes a handoff keeps its whole machine up (#3091),
+    whichever tree it serves, while its other runner sits idle or held."""
+    from apps.canopy_sessions import runner_leave
+    from apps.harness.models import RunnerLeave
+
+    w = two_trees
+    aws.add(I2)
+    aws.desired = 2
+    _member(w, I2)
+    m2 = _member(w, I2, w["tree"])
+    Runner.objects.filter(instance_id=I1).update(power_changed_at=timezone.now())   # I1 is busy-ish
+    RunnerLeave.objects.create(runner=m2, to_any=True)
+    monkeypatch.setattr(runner_leave, "holds_work", lambda r: r.pk == m2.pk)
+    fleets.tick()
+    fleets.tick()
+    assert not Runner.objects.filter(instance_id=I2, power__in=[Runner.POWER_DRAINING, Runner.POWER_STOPPED]).exists()
+    assert ("desired", 1) not in aws.calls
