@@ -19,8 +19,8 @@ const report = (over = {}) => ({
   no_snapshot_reasons: { unreachable: 1 },
   restore: { verified: 2, mismatch: 1, failed: 0, pending: 0, none: 1 },
   close: { closed: 2, pending: 1, failed: 0, kept: 1, none: 0 },
-  ask_to_settled: { count: 4, median_seconds: 30, p90_seconds: 60 },
-  ask_to_restored: { count: 2, median_seconds: 90, p90_seconds: 120 },
+  time_to_settle: { count: 4, median_seconds: 30, p90_seconds: 60 },
+  time_to_restore: { count: 2, median_seconds: 90, p90_seconds: 120 },
   problem_total: 2, problem_counts: {},
   problems: [{
     handoff_id: 'h1', session_id: 's1234567890', workspace: 'w1', session_title: 'Export audit',

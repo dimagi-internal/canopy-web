@@ -161,7 +161,7 @@ class HandoffOut(Schema):
 
 
 class HandoffLatencyOut(Schema):
-    """Seconds from a transfer's ask, over the transfers that got that far."""
+    """Seconds from a transfer's start (`created_at`), over the transfers that got that far."""
     count: int
     median_seconds: float | None = None
     p90_seconds: float | None = None
@@ -206,8 +206,8 @@ class HandoffReportOut(Schema):
     restore: dict[str, int]
     # closed | pending | failed | kept | none (nothing to close)
     close: dict[str, int]
-    ask_to_settled: HandoffLatencyOut
-    ask_to_restored: HandoffLatencyOut
+    time_to_settle: HandoffLatencyOut
+    time_to_restore: HandoffLatencyOut
     problem_total: int
     problem_counts: dict[str, int]
     problems: list[HandoffProblemOut]

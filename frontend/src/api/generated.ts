@@ -52948,7 +52948,7 @@ export interface components {
         };
         /**
          * HandoffLatencyOut
-         * @description Seconds from a transfer's ask, over the transfers that got that far.
+         * @description Seconds from a transfer's start (`created_at`), over the transfers that got that far.
          */
         readonly HandoffLatencyOut: {
             /** Count */
@@ -53055,8 +53055,8 @@ export interface components {
             readonly close: {
                 readonly [key: string]: number;
             };
-            readonly ask_to_settled: components["schemas"]["HandoffLatencyOut"];
-            readonly ask_to_restored: components["schemas"]["HandoffLatencyOut"];
+            readonly time_to_settle: components["schemas"]["HandoffLatencyOut"];
+            readonly time_to_restore: components["schemas"]["HandoffLatencyOut"];
             /** Problem Total */
             readonly problem_total: number;
             /** Problem Counts */

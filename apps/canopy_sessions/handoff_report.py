@@ -214,7 +214,7 @@ def build(handoffs, *, now=None, problem_limit: int = 100) -> dict:
     return {
         "total": total, "capture": capture, "no_snapshot_reasons": no_snapshot,
         "restore": restore, "close": close,
-        "ask_to_settled": _percentiles(to_settled), "ask_to_restored": _percentiles(to_restored),
+        "time_to_settle": _percentiles(to_settled), "time_to_restore": _percentiles(to_restored),
         "problem_total": problem_total, "problem_counts": problem_counts,
         "problems": problems, "problems_truncated": problem_total > len(problems),
     }

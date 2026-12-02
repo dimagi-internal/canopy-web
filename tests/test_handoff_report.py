@@ -127,9 +127,9 @@ def test_each_step_is_counted_timed_and_its_problems_listed(ctx):
     for step in ("capture", "restore", "close"):
         assert sum(out[step].values()) == out["total"]
     # Ask -> settled over the 8 settled, not superseded: 0,0,0,1,1,1,1,2 minutes.
-    assert out["ask_to_settled"] == {"count": 8, "median_seconds": 60.0, "p90_seconds": 120.0}
+    assert out["time_to_settle"] == {"count": 8, "median_seconds": 60.0, "p90_seconds": 120.0}
     # Ask -> verified restore: 2, 3, 5 minutes.
-    assert out["ask_to_restored"] == {"count": 3, "median_seconds": 180.0, "p90_seconds": 300.0}
+    assert out["time_to_restore"] == {"count": 3, "median_seconds": 180.0, "p90_seconds": 300.0}
 
     by_id = {p["handoff_id"]: p for p in out["problems"]}
     # A sensitive conversation's NO SNAPSHOT is by design, but the task it leaves open on
