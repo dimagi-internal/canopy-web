@@ -8939,6 +8939,59 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/agents/{slug}/credential-requests": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * This agent's requests to change its vault, newest first
+         * @description The agent's credential change requests (optionally one `status`), newest first, each as of now.
+         *     Names, what happens to each and fingerprints only; never a secret value.
+         */
+        readonly get: operations["list_credential_changes"];
+        readonly put?: never;
+        /**
+         * Ask someone who manages this agent's vault to set or delete values in it
+         * @description File a change to this agent's own vault: `values` to set, `delete` to remove, and why. Each value
+         *     is sealed to the agent's readers on arrival and never stored in plaintext; the approver sees each
+         *     name as new, changed or deleted, with the value's length and fingerprint (and the value itself only
+         *     for a name in `show`). It files an approval (kind `agent.credential_change`) that someone who manages
+         *     the agent's vault approves with a passkey on its page (`approval_url`); approving writes exactly
+         *     this. Asking again for the same change while it is pending returns it (200). 409 `zk_no_recipients`
+         *     when nobody can read the agent's values yet; 409 for a delegated entry or a name with nothing to
+         *     delete; 422 for a bad name or value.
+         */
+        readonly post: operations["request_credential_change"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/agents/{slug}/credential-requests/{request_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /**
+         * Withdraw a credential change request still waiting
+         * @description Withdraw a pending request, with its approval: nothing is changed and its sealed values are
+         *     dropped. By whoever asked or someone who could approve it (403 otherwise); 409 for one already closed.
+         */
+        readonly delete: operations["withdraw_credential_change"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/oauth/google/callback": {
         readonly parameters: {
             readonly query?: never;
@@ -38609,6 +38662,94 @@ export interface components {
              * Format: date-time
              */
             readonly expires_at: string;
+        };
+        /** CredentialChangeEntryOut */
+        readonly CredentialChangeEntryOut: {
+            /** Name */
+            readonly name: string;
+            /** Change */
+            readonly change: string;
+            /** Length */
+            readonly length?: number | null;
+            /**
+             * Fingerprint
+             * @default
+             */
+            readonly fingerprint: string;
+            /** Value */
+            readonly value?: string | null;
+        };
+        /** CredentialChangeOut */
+        readonly CredentialChangeOut: {
+            /** Id */
+            readonly id: number;
+            /** Agent */
+            readonly agent: string;
+            /** Reason */
+            readonly reason: string;
+            /**
+             * Status
+             * @description pending | applied | failed | declined | cancelled | expired
+             */
+            readonly status: string;
+            /** Changes */
+            readonly changes: readonly components["schemas"]["CredentialChangeEntryOut"][];
+            /** Approval Id */
+            readonly approval_id?: number | null;
+            /**
+             * Approval Url
+             * @default
+             */
+            readonly approval_url: string;
+            /**
+             * Requested By
+             * @default
+             */
+            readonly requested_by: string;
+            /**
+             * Decided By
+             * @default
+             */
+            readonly decided_by: string;
+            /** Decided At */
+            readonly decided_at?: string | null;
+            /**
+             * Error
+             * @default
+             */
+            readonly error: string;
+            /** Expires At */
+            readonly expires_at?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+        };
+        /** CredentialChangeIn */
+        readonly CredentialChangeIn: {
+            /**
+             * Values
+             * @description Names to set, with their new values. Sealed to the agent's readers as soon as they arrive; never stored or shown in plaintext unless named in `show`.
+             */
+            readonly values?: {
+                readonly [key: string]: string;
+            };
+            /**
+             * Delete
+             * @description Names whose stored value is removed.
+             */
+            readonly delete?: readonly string[];
+            /**
+             * Show
+             * @description Names in `values` that are non-secret configuration (a version pin, a URL): their values are kept on the request and shown to the approver.
+             */
+            readonly show?: readonly string[];
+            /**
+             * Reason
+             * @description Why the agent needs this now, in your own words. Shown to the approver as yours.
+             */
+            readonly reason: string;
         };
         /** ScheduleOut */
         readonly ScheduleOut: {
@@ -70663,6 +70804,106 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["AwsRoleRequestOut"];
+                };
+            };
+        };
+    };
+    readonly list_credential_changes: {
+        readonly parameters: {
+            readonly query?: {
+                readonly status?: string;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["CredentialChangeOut"][];
+                };
+            };
+        };
+    };
+    readonly request_credential_change: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["CredentialChangeIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["CredentialChangeOut"];
+                };
+            };
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["CredentialChangeOut"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly withdraw_credential_change: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly request_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["CredentialChangeOut"];
                 };
             };
         };

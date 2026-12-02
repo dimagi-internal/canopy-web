@@ -1,0 +1,227 @@
+"""An agent asks for a change to its OWN vault; someone who manages that vault approves it.
+
+`PUT /api/agents/{slug}/credentials` is for whoever manages the agent's vault
+(`vault_gates.vault_manager`), so the agent's own login is refused there. When an agent needs one
+of its own values changed (a pinned version, a rotated key it was handed), it files a request
+instead (`POST /api/agents/{slug}/credential-requests`, `apps/approvals/api_credential_changes.py`):
+the names to set and to delete, and why. That files an approval of kind `agent.credential_change`
+(`apps/approvals/kinds/agent_credential_change.py`).
+
+The rules:
+
+* **Who may ask:** the agent's own login, or anyone who may work the agent (`perms.AGENT_WORK`).
+  Asking changes nothing.
+* **Who may approve:** exactly whoever could make the change by hand — the agent's admin who is
+  also an owner or admin of its vault (`may_manage`, the bar of `vault_gates.vault_manager`) — with
+  a passkey touch made for THAT request on its page (`Kind.step_up`). Never an agent's login, so
+  never the agent asking.
+* **Zero-knowledge, as `PUT /credentials` from a token is:** a value is sealed to everyone who may
+  read the agent (`zk_seal.seal_for_agent`, `zks1` at the vault's current `kv`) the moment the
+  request is filed, and the plaintext is forgotten; the request keeps only that ciphertext
+  (`AgentCredentialChange.sealed`), which canopy-web cannot open, and drops it when the request
+  closes. Approving stores exactly that ciphertext (`zk.set_values`, which checks the `kv` and that
+  every recipient may still read the vault; a recipient removed since is dropped first,
+  `zk_seal.keep_only`). A vault whose key rotated since the request was filed cannot take it: the
+  request lapses and the agent asks again.
+* **The approver never sees a secret value.** The preview names each key and says whether it is
+  new, changed or deleted, with the value's length and a fingerprint (`fingerprint`: an HMAC keyed
+  by the server, so a short value cannot be guessed from it; the requester gets the same fingerprint
+  back, so it can tell the person which value it asked for). A name the requester files as
+  non-secret configuration (`show`) is the one exception: its value is stored on the request and
+  shown verbatim to whoever can see the approval.
+* **Idempotent:** asking for the same change while it is pending returns the pending request.
+* **Closes cleanly:** declined, withdrawn (by whoever asked, or anyone who could approve) and
+  expired requests apply nothing and drop their ciphertext (`closed`).
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+
+from django.utils import timezone
+from django.utils.crypto import salted_hmac
+
+from ..models import Agent, AgentCredential, AgentCredentialChange
+from . import accounts, vault_members, zk, zk_seal
+from .zk import ZkError
+
+SET, DELETE = "set", "delete"
+#: A name a request may set or delete: an environment variable's, or a stored entry's (`canopy-pat`).
+NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.\-]{0,119}$")
+MAX_NAMES = 20
+MAX_VALUE_LEN = 8192
+_FINGERPRINT_SALT = "canopy.agents.credential_change.fingerprint"
+
+
+class ChangeError(ValueError):
+    """A request canopy refuses to file; `status` is the HTTP status."""
+
+    def __init__(self, message: str, status: int = 422):
+        super().__init__(message)
+        self.status = status
+
+
+def is_agent_login(user) -> bool:
+    return Agent.objects.filter(user_id=getattr(user, "pk", None)).exists()
+
+
+def may_manage(agent: Agent, user) -> bool:
+    """Whether `user` could change `agent`'s vault by hand: its admin AND an owner or admin of its
+    vault (`vault_gates.vault_manager`), and a person — never an agent's login."""
+    if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", True):
+        return False
+    if is_agent_login(user):
+        return False
+    if not agent.is_admin(user):
+        return False
+    return vault_members.is_admin(vault_members.role_of(vault_members.vault_for_agent(agent), user))
+
+
+def fingerprint(agent: Agent, name: str, value: str) -> str:
+    """A short fingerprint of one value for one name of one agent: equal values give equal
+    fingerprints, and without the server's key nobody can test a guess against it."""
+    return salted_hmac(_FINGERPRINT_SALT, f"{agent.pk}|{name}|{value}", algorithm="sha256").hexdigest()[:12]
+
+
+def _digest(agent: Agent, changes: list[dict]) -> str:
+    body = "|".join(f"{c['action']}:{c['name']}:{c.get('fingerprint', '')}:{int('value' in c)}"
+                    for c in sorted(changes, key=lambda c: c["name"]))
+    return hashlib.sha256(f"{agent.pk}|{body}".encode()).hexdigest()
+
+
+def plan(agent: Agent, values: dict[str, str], deletes: list[str], show: list[str]):
+    """Validate a change and seal its values: `(changes, sealed, kv)`. Raises ChangeError (nothing
+    filed) or ZkError (nobody can read the agent's values yet, so nothing could be sealed)."""
+    values = {str(k).strip(): v for k, v in (values or {}).items()}
+    deletes = [str(n).strip() for n in deletes or []]
+    show = {str(n).strip() for n in show or []}
+    names = list(values) + deletes
+    if not names:
+        raise ChangeError("name at least one value to set or delete")
+    if len(names) > MAX_NAMES:
+        raise ChangeError(f"at most {MAX_NAMES} names in one request")
+    if len(set(names)) != len(names):
+        raise ChangeError("a name is both set and deleted, or named twice")
+    bad = [n for n in names if not NAME_RE.match(n)]
+    if bad:
+        raise ChangeError("a name starts with a letter and has only letters, digits, '_', '-' and '.' "
+                          f"(at most 120): {', '.join(map(repr, bad))}")
+    blank = sorted(n for n, v in values.items() if not isinstance(v, str) or not v.strip())
+    if blank:
+        raise ChangeError(f"blank value for: {', '.join(blank)}")
+    long = sorted(n for n, v in values.items() if len(v) > MAX_VALUE_LEN)
+    if long:
+        raise ChangeError(f"a value is at most {MAX_VALUE_LEN} characters: {', '.join(long)}")
+    stray = sorted(show - set(values))
+    if stray:
+        raise ChangeError(f"show names a value this request sets; it does not set: {', '.join(stray)}")
+    try:
+        accounts.refuse_delegated_names(agent, names)
+    except ZkError as exc:
+        raise ChangeError(str(exc), 409) from exc
+    stored = set(AgentCredential.objects.filter(agent=agent, name__in=names).values_list("name", flat=True))
+    missing = sorted(set(deletes) - stored)
+    if missing:
+        raise ChangeError(f"{agent.slug} has no stored value to delete for: {', '.join(missing)}", 409)
+    changes: list[dict] = []
+    for name, value in sorted(values.items()):
+        value = value.strip()
+        entry = {"name": name, "action": SET, "existed": name in stored, "length": len(value),
+                 "fingerprint": fingerprint(agent, name, value)}
+        if name in show:
+            entry["value"] = value
+        changes.append(entry)
+    changes += [{"name": n, "action": DELETE, "existed": True} for n in sorted(deletes)]
+    # Sealed now, as `PUT /credentials` does with a token's plaintext: the request keeps
+    # only ciphertext canopy-web cannot open.
+    agent = Agent.objects.get(pk=agent.pk)
+    sealed = {name: zk_seal.seal_for_agent(agent, name, value.strip()) for name, value in values.items()}
+    return changes, sealed, agent.zk_kv
+
+
+def pending_same(agent: Agent, changes: list[dict]) -> AgentCredentialChange | None:
+    return (AgentCredentialChange.objects.filter(agent=agent, status=AgentCredentialChange.PENDING,
+                                                 digest=_digest(agent, changes))
+            .select_related("agent", "approval").first())
+
+
+def create(agent: Agent, *, changes: list[dict], sealed: dict, kv: int, reason: str, requested_by=None):
+    return AgentCredentialChange.objects.create(
+        agent=agent, reason=reason, changes=changes, sealed=sealed, kv=kv, digest=_digest(agent, changes),
+        requested_by=requested_by)
+
+
+def word(change: dict) -> str:
+    """`new`, `changed` or `deleted`, as filed."""
+    if change.get("action") == DELETE:
+        return "deleted"
+    return "changed" if change.get("existed") else "new"
+
+
+def describe_value(change: dict) -> str:
+    if change.get("action") == DELETE:
+        return "its stored value is removed"
+    if "value" in change:
+        return f"set to \"{change['value']}\" (filed as non-secret configuration, so shown)"
+    n = change.get("length", 0)
+    return f"value hidden: {n} character{'s' if n != 1 else ''}, fingerprint {change.get('fingerprint', '')}"
+
+
+def lapsed(row: AgentCredentialChange) -> str | None:
+    """Why a pending request can no longer be applied, or None."""
+    if row.sealed and Agent.objects.filter(pk=row.agent_id).values_list("zk_kv", flat=True).first() != row.kv:
+        return "the agent's vault key was rotated after this was asked; ask again"
+    return None
+
+
+def apply(row: AgentCredentialChange, user) -> dict:
+    """Write exactly what `row` asks, as `user`. Raises ZkError or ChangeError and writes nothing
+    (the caller runs it in a savepoint). Returns what was done, names only, with each name's state
+    before and after (`set` / `unset`) for the settings audit."""
+    agent = zk._locked(row.agent)
+    accounts.refuse_delegated_names(agent, row.names())
+    names = row.names()
+    stored = set(AgentCredential.objects.filter(agent=agent, name__in=names).values_list("name", flat=True))
+    before = {n: ("set" if n in stored else "unset") for n in names}
+    if row.sealed:
+        if agent.zk_kv != row.kv:
+            raise ChangeError("the agent's vault key was rotated after this was asked; ask again", 409)
+        allowed = ({("device", k.ecdh_jkt) for k in zk.eligible_device_keys(agent)}
+                   | {("member", str(ks.user_id)) for ks in zk.eligible_members(agent)})
+        values = []
+        for name in row.names(SET):
+            value, _dropped = zk_seal.keep_only(row.sealed[name], allowed)
+            if not zk_seal.sealed_targets(value):
+                raise ChangeError(f"{name}: nobody it was sealed to may still read {agent.slug}; ask again", 409)
+            values.append(_Value(name, value))
+        zk.set_values(agent, kv=row.kv, values=values, user=user)
+    AgentCredential.objects.filter(agent=agent, name__in=row.names(DELETE)).delete()
+    if row.names(SET):
+        from ..services import declare_credential_names  # cycle: services -> credentials  # noqa: PLC0415
+
+        declare_credential_names(agent, row.names(SET))
+    row.status, row.decided_by, row.decided_at, row.sealed = (
+        AgentCredentialChange.APPLIED, user, timezone.now(), {})
+    row.save(update_fields=["status", "decided_by", "decided_at", "sealed"])
+    after = {n: ("unset" if n in row.names(DELETE) else "set") for n in names}
+    return {"set": row.names(SET), "deleted": row.names(DELETE),
+            "new": [c["name"] for c in row.changes if c["action"] == SET and before[c["name"]] == "unset"],
+            "before": before, "after": after}
+
+
+def close(row: AgentCredentialChange, status: str, *, user=None, error: str = "") -> None:
+    """Close a pending request without applying it: its ciphertext is dropped."""
+    if row.status != AgentCredentialChange.PENDING:
+        return
+    row.status, row.sealed, row.error = status, {}, error[:1000]
+    row.decided_by = user if getattr(user, "pk", None) else None
+    row.decided_at = timezone.now()
+    row.save(update_fields=["status", "sealed", "error", "decided_by", "decided_at"])
+
+
+class _Value:
+    """The `{name, value_zk}` shape `zk.set_values` reads (no `expect`)."""
+
+    def __init__(self, name: str, value_zk: str):
+        self.name, self.value_zk, self.expect = name, value_zk, None
+

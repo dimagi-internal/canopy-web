@@ -27,7 +27,7 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
 - **A link never decides by itself.** The email's buttons open the request with the choice made, to
   confirm (mail scanners open every link: `channel_email.py`). A Slack click decides, but only from
   the DM canopy sent THAT person for THAT request, matched on the message ts
-  (`slack/approvals.py::handle_click`). A decision carries no passkey step-up, except for a kind with `Kind.step_up` (`vault.attach_agent`, which stands in for a route that needs one; `agent.definition.publish`, so a turn acting as an admin never approves an agent's change it was asked for; `agent.aws_role`, because it grants AWS account rights): `services.decide` approves such a kind only when its caller verified the passkey, which only the web page's ceremony does.
+  (`slack/approvals.py::handle_click`). A decision carries no passkey step-up, except for a kind with `Kind.step_up` (`vault.attach_agent`, which stands in for a route that needs one; `agent.definition.publish`, so a turn acting as an admin never approves an agent's change it was asked for; `agent.aws_role`, because it grants AWS account rights; `agent.credential_change`, as changing an agent's vault by hand needs one): `services.decide` approves such a kind only when its caller verified the passkey, which only the web page's ceremony does.
 - **A passkey kind is approved with a touch made for THAT request, never a recent one.** The page begins
   a WebAuthn assertion for the request and approver (`apps/approvals/api.py::begin_approve_approval`,
   slot `approval:<id>:<user>`) and approves only on its verification (`finish_approve_approval`), in a
@@ -65,6 +65,15 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   the page make the session in the approver's browser on the approval's one passkey touch, which
   also opens their vault key (`frontend/src/aws/sealedSession.ts::approveSealedGrant`), and send it
   as the approval's attachment.
+- **An agent's change to its own vault is approved by a vault manager, never by the agent.**
+  `agent.credential_change` (`kinds/agent_credential_change.py`) is filed only by
+  `POST /api/agents/{slug}/credential-requests` (`apps/approvals/api_credential_changes.py`); its one
+  param is the server-made `AgentCredentialChange`, so the preview (each name as new, changed or
+  deleted, with a length and fingerprint, never a secret value) is the server's. Only someone who
+  could make the change by hand approves it (`credential_changes.may_manage`), with a passkey, and
+  approving writes exactly the sealed values and deletions filed. `Kind.closed` (also called for a
+  failed handler, whose writes were rolled back) closes the request and drops its ciphertext
+  ([vault.md](vault.md) § An agent asking to change its own vault).
 - **An outbound act a manual turn cannot approve itself is filed, never relayed.** In manual mode a
   verified `write` asker's own yes covers their sends, publishing and deploys; anyone else's waits for
   the agent's owner or an admin ([access.md](access.md) § Turn mode). For that wait the agent files

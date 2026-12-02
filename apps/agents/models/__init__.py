@@ -21,6 +21,7 @@ from .agent import (
     SenderTrust,
 )
 from .aws import AgentAwsRoleRequest, AwsSealedKey
+from .credential_change import AgentCredentialChange
 from .definition import AgentDefinitionRevision, AgentGitObject, AgentGitRef
 from .project_files import ProjectFilesRevision, ProjectGitObject, ProjectGitRef
 from .kb import (
@@ -78,6 +79,7 @@ __all__ = [
     "AwsSealedKey",
     "AgentBootstrapReport",
     "AgentCredential",
+    "AgentCredentialChange",
     "AgentCredentialAlert",
     "AgentCredentialRead",
     "AgentDefinitionRevision",

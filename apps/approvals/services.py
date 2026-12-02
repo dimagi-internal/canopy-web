@@ -183,7 +183,8 @@ def _close(req: ApprovalRequest, status: str, user, *, via: str, comment: str, e
     req.error = error
     req.save(update_fields=["status", "decided_by", "decided_at", "via", "comment", "result", "error", "updated_at"])
     _event(req, event, user, via=via, error=error, result=result or {})
-    if status in (ApprovalRequest.DECLINED, ApprovalRequest.CANCELLED, ApprovalRequest.EXPIRED):
+    if status in (ApprovalRequest.DECLINED, ApprovalRequest.CANCELLED, ApprovalRequest.EXPIRED,
+                  ApprovalRequest.FAILED):
         try:
             k, p = kinds.parse(req.kind, req.params)
         except kinds.KindError:

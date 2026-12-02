@@ -195,4 +195,24 @@ describe('ApprovalPage', () => {
     open()
     expect((await screen.findByTestId('aws-sealed-approve')).textContent).toBe('ace:5:renew')
   })
+
+  it("renders an agent's vault change as named keys, values hidden, approved with a passkey", async () => {
+    get.mockResolvedValue({
+      ...CARD, kind: 'agent.credential_change', kind_label: "Change values in an agent's vault", step_up: true,
+      needs: "someone who manages the agent's vault (its admin and an owner or admin of its vault), with a passkey confirmation",
+      title: "Change ACE's vault: set ACE_CONNECT_APK_VERSION, NEW_KEY; delete OLD_TOKEN",
+      plan: ['The agent ACE (dimagi) gets these changes in its own vault:',
+        'ACE_CONNECT_APK_VERSION: changed; set to "2.65.0" (filed as non-secret configuration, so shown)',
+        'NEW_KEY: new; value hidden: 24 characters, fingerprint 7fb106e74747',
+        'OLD_TOKEN: deleted; its stored value is removed'],
+      requested_by: 'ACE', reason: 'CommCare moved to a newer pinned APK',
+    })
+    open()
+    const plan = await screen.findByTestId('approval-plan')
+    expect(plan.textContent).toContain('NEW_KEY: new; value hidden: 24 characters, fingerprint 7fb106e74747')
+    expect(plan.textContent).toContain('ACE_CONNECT_APK_VERSION: changed')
+    expect(plan.textContent).toContain('OLD_TOKEN: deleted')
+    expect(screen.getByTestId('approval-theirs').textContent).toContain('CommCare moved to a newer pinned APK')
+    expect(screen.getByTestId('approval-approve').textContent).toBe('Approve with your passkey')
+  })
 })
