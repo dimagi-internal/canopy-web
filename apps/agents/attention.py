@@ -1,5 +1,5 @@
 """Tasks waiting on a person — the board's own "Waiting on you" filter
-(`services.filter_tasks(waiting="me")`), so the agent's board, the supervisor
+(`services.waiting_on_you`), so the agent's board, the supervisor
 and Home name the same tasks. Actions go to the existing task route,
 `act_on_task`."""
 from __future__ import annotations
@@ -15,11 +15,7 @@ _ACTIONS = {AgentTask.ASK_REVIEW: ("approve", "decline", "reply"), AgentTask.ASK
 
 
 def items(request, *, slugs: set[str]) -> list[AttentionRow]:
-    qs = services.filter_tasks(
-        AgentTask.objects.filter(services.task_read_q(request.user), workspace_id__in=slugs)
-        .select_related("agent", "project", "created_by_agent"),
-        user=request.user, waiting="me",
-    )
+    qs = services.waiting_on_you(request.user, within=slugs).select_related("agent", "project", "created_by_agent")
     out = []
     for t in qs[:500]:
         ws = t.workspace_id

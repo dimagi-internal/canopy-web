@@ -20,6 +20,13 @@ export function loadWaitingOnYou(): Promise<TaskOut[]> {
   return listMyTasks({ waiting: 'me' })
 }
 
+/** How many of `tasks` are on `slug`'s board: assigned to it, or filed by it with
+ *  no agent assigned (the server's `agent_tasks_q`). An unrouted ask a person
+ *  filed is on no board, so these never sum to the list's length. */
+export function waitingOnBoard(tasks: TaskOut[], slug: string): number {
+  return tasks.filter((t) => (t.agent_slug ?? t.created_by_agent_slug) === slug).length
+}
+
 // Reviews first (a yes/no), then questions (need typing), then tasks merely
 // parked on you. Stable within a rank, so the server's order holds.
 function rank(t: TaskOut): number {

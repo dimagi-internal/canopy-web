@@ -27,7 +27,7 @@ vi.mock('@/auth/AuthProvider', () => ({
   useAuth: () => ({ status: 'authenticated', user: { name: 'Jonathan', email: 'jj@dimagi.com' } }),
 }))
 
-const { WaitingOnYou, loadWaitingOnYou } = await import('./WaitingOnYou')
+const { WaitingOnYou, loadWaitingOnYou, waitingOnBoard } = await import('./WaitingOnYou')
 
 afterEach(() => {
   cleanup()
@@ -73,6 +73,19 @@ function task(over: object = {}) {
 const show = (ui: React.ReactElement) => render(<MemoryRouter initialEntries={['/supervisor?tab=waiting']}>{ui}</MemoryRouter>)
 
 describe('WaitingOnYou', () => {
+  it("counts a task on the board it is on: its agent's, else the one that filed it", () => {
+    const tasks = [
+      task({ key: 'A', agent_slug: 'eva' }),
+      task({ key: 'B', agent_slug: null, created_by_agent_slug: 'eva' }),
+      task({ key: 'C', agent_slug: 'ada', created_by_agent_slug: 'eva' }),
+      task({ key: 'D', agent_slug: null, created_by_agent_slug: null }),
+    ] as unknown as Parameters<typeof waitingOnBoard>[0]
+    expect(waitingOnBoard(tasks, 'eva')).toBe(2)
+    expect(waitingOnBoard(tasks, 'ada')).toBe(1)
+    // The unrouted ask is on no board: the boards sum to less than the list.
+    expect(waitingOnBoard(tasks, 'eva') + waitingOnBoard(tasks, 'ada')).toBeLessThan(tasks.length)
+  })
+
   it('re-reads when canopy says a task moved', async () => {
     const { resourceChanged } = await import('@/widget/pageInvalidation')
     const onChanged = vi.fn()

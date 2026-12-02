@@ -11,7 +11,8 @@ from apps.harness.models import Turn
 
 from .. import work
 from ..models import Agent, AgentTask, AgentTaskAction
-from .tasks import get_task, patch_task
+from .projects import task_read_q
+from .tasks import board_counts, get_task, home_scopes, patch_task
 
 
 class ClosedAskError(Exception):
@@ -408,6 +409,33 @@ def filter_tasks(qs, *, user=None, project: str = "", status: str = "", waiting:
     if label:
         qs = qs.distinct()
     return qs
+
+
+def waiting_on_you(user, rows=None, *, within: set[str] | None = None):
+    """The tasks waiting on `user` — the one "Waiting on you" set
+    (`filter_tasks(waiting="me")`: parked on them, plus open asks routed to
+    nobody). Every surface that shows or counts it (Home, the supervisor, the
+    roster, Projects) reads it here, so no two numbers can disagree.
+
+    `rows` defaults to every task `user` may read (`task_read_q`). `within`
+    scopes them to those workspaces FIRST: the unrouted asks come from whatever
+    queryset this is handed, so an unscoped one reaches other tenants' asks."""
+    if rows is None:
+        rows = AgentTask.objects.filter(task_read_q(user))
+    if within is not None:
+        rows = rows.filter(workspace_id__in=within)
+    return filter_tasks(rows, user=user, waiting="me")
+
+
+def waiting_on_you_counts(user, agents: list[Agent], *, within: set[str]) -> tuple[int, dict[int, int]]:
+    """(`total`, {agent id: n}) of `waiting_on_you` over `within`, in a fixed
+    number of queries however many agents. `total` is the set itself, not a sum
+    of the per-agent numbers: an unrouted ask filed by a person is on no board.
+    Per agent is its board (`board_counts`) in its home workspace's tree
+    (`home_scopes`), the list its own page shows."""
+    mine = waiting_on_you(user, within=within)
+    total = mine.order_by().values("pk").distinct().count()
+    return total, board_counts(mine, agents, scopes=home_scopes(agents, within))
 
 
 # ---- Agent credentials (per-agent secret store, encrypted at rest) ----------

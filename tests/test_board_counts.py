@@ -64,6 +64,25 @@ def test_the_roster_counts_an_agent_in_its_home_workspace_only(world):
     assert row["waiting_on_you"] == waiting == 0
 
 
+def test_home_scopes_reach_the_workspaces_below_an_agents_home(world):
+    """An agent homed in the root counts its board in the workspaces below it
+    the caller may list — and only those; one homed in a child stops there."""
+    _, u, hal, commcare = world
+    root = Workspace.objects.get(slug="dimagi")
+    grandchild = Workspace.objects.create(slug="cc-kenya", display_name="Kenya", created_by=u, parent=commcare)
+    ada = Agent.objects.create(slug="ada", name="Ada", workspace=root, owner=u)
+    within = {"dimagi", "connect", "commcare", "cc-kenya"}
+    scopes = services.home_scopes([ada, hal], within)
+    assert scopes == {ada.pk: within, hal.pk: {"connect"}}
+    assert services.home_scopes([ada], within - {"cc-kenya"})[ada.pk] == {"dimagi", "connect", "commcare"}
+
+    AgentTask.objects.create(agent=ada, workspace=grandchild, title="two levels down", status="todo")
+    AgentTask.objects.create(agent=ada, title="home", status="todo")
+    assert services.board_counts(AgentTask.objects.all(), [ada], scopes=scopes) == {ada.pk: 2}
+    narrowed = services.home_scopes([ada], {"dimagi"})
+    assert services.board_counts(AgentTask.objects.all(), [ada], scopes=narrowed) == {ada.pk: 1}
+
+
 def _queries(client, path, **params) -> int:
     with CaptureQueriesContext(connection) as ctx:
         r = client.get(path, params)

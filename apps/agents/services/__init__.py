@@ -111,6 +111,8 @@ from .task_actions import (
     finish_or_reopen,
     mark_applied,
     pending_actions,
+    waiting_on_you,
+    waiting_on_you_counts,
     waiting_q,
 )
 from .tasks import (
@@ -277,6 +279,8 @@ __all__ = [
     "unshare_project",
     "upsert_agent",
     "upsert_sync",
+    "waiting_on_you",
+    "waiting_on_you_counts",
     "waiting_q",
     "workspace_projects",
 ]

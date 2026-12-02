@@ -7,18 +7,32 @@ import { useReconnectingSocket } from './useReconnectingSocket'
 
 export interface SupervisorState {
   runners: Record<string, SupervisorRunnerLive>
+  /** Per agent slug, the tasks waiting on YOU — as of the last snapshot. */
   waiting: Record<string, number>
+  /** All the tasks waiting on you (the Waiting tab's list), as of the last
+   *  snapshot. Not a sum of `waiting`: an unrouted ask is on no agent's board. */
   totalWaiting: number
+  /** Bumped whenever the waiting set may have moved since the list was read:
+   *  a `supervisor.waiting` delta, or a fresh snapshot after a reconnect. */
+  waitingRev: number
+  seeded: boolean
 }
 
 export const EMPTY_SUPERVISOR_STATE: SupervisorState = {
   runners: {},
   waiting: {},
   totalWaiting: 0,
+  waitingRev: 0,
+  seeded: false,
 }
 
-// Pure reducer: a snapshot seeds state; runner/waiting deltas patch it. Exported
-// so it unit-tests without a socket.
+// Pure reducer: a snapshot seeds state; runner deltas patch it. Exported so it
+// unit-tests without a socket.
+//
+// A `supervisor.waiting` delta is NOT patched in: it is one agent's count of
+// tasks waiting on ANYONE, the same frame for every member of its workspace, so
+// it cannot say what waits on you. It only says "something moved" — the page
+// re-reads its list (`waitingRev`), and the list is the number.
 export function applyFrame(state: SupervisorState, frame: SupervisorFrame): SupervisorState {
   switch (frame.type) {
     case 'supervisor.snapshot': {
@@ -28,15 +42,16 @@ export function applyFrame(state: SupervisorState, frame: SupervisorFrame): Supe
         runners,
         waiting: { ...frame.waiting },
         totalWaiting: frame.total_waiting,
+        // The first snapshot agrees with the mount fetch; a later one follows a
+        // reconnect, across which deltas may have been missed.
+        waitingRev: state.seeded ? state.waitingRev + 1 : state.waitingRev,
+        seeded: true,
       }
     }
     case 'supervisor.runner':
       return { ...state, runners: { ...state.runners, [frame.runner.id]: frame.runner } }
-    case 'supervisor.waiting': {
-      const waiting = { ...state.waiting, [frame.agent]: frame.waiting_count }
-      const totalWaiting = Object.values(waiting).reduce((a, b) => a + b, 0)
-      return { ...state, waiting, totalWaiting }
-    }
+    case 'supervisor.waiting':
+      return { ...state, waitingRev: state.waitingRev + 1 }
     default:
       return state
   }
@@ -44,7 +59,12 @@ export function applyFrame(state: SupervisorState, frame: SupervisorFrame): Supe
 
 export interface LiveSupervisor {
   runners: SupervisorRunnerLive[]
+  /** The snapshot's per-agent waiting-on-you counts; a stand-in until the list loads. */
   waiting: Record<string, number>
+  /** The snapshot's waiting-on-you total; a stand-in until the list loads. */
+  totalWaiting: number
+  /** Changes when the waiting list should be re-read. */
+  waitingRev: number
   connected: boolean
   hasSnapshot: boolean
 }
@@ -63,6 +83,8 @@ export function useLiveSupervisor(): LiveSupervisor {
   return {
     runners: Object.values(state.runners),
     waiting: state.waiting,
+    totalWaiting: state.totalWaiting,
+    waitingRev: state.waitingRev,
     connected,
     hasSnapshot,
   }
