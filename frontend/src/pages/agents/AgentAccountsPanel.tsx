@@ -25,7 +25,7 @@ export function AgentAccountsPanel({
   isAdmin = false,
 }: {
   agent: {
-    slug: string; email?: string | null; name?: string; workspace?: string | null
+    slug: string; email?: string | null; google_account?: string | null; name?: string; workspace?: string | null
     definition?: { source?: string } | null
   }
   isAdmin?: boolean
@@ -42,7 +42,12 @@ export function AgentAccountsPanel({
     ? { status: finished.outcome || (finished.status === 'done' ? 'ok' : 'expired'), account: finished.account,
         expected: finished.expected_account }
     : { status: params.get('google'), account: params.get('account'), expected: params.get('expected') }
-  const outcome = mintOutcome(returned.status, { account: returned.account, agentEmail: returned.expected || agent.email })
+  // The Google account it signs in as: `google_account` when set (an agent whose email
+  // canopy hosts can still own a Google account, for Calendar/Drive), else its email.
+  const googleAccount = agent.google_account?.trim() || null
+  const outcome = mintOutcome(returned.status, {
+    account: returned.account, agentEmail: returned.expected || googleAccount || agent.email,
+  })
   const [progress, setProgress] = useState<string | null>(null)
   const [mailBox, setMailBox] = useState<AgentMailboxOut | null>(null)
   const conns = useAgentConnections(agent, isAdmin)
@@ -98,9 +103,11 @@ export function AgentAccountsPanel({
   }
 
   // A canopy-hosted address has no Google mailbox to connect (apps/mail): it must not
-  // imply a gog-token, nor read "Not connected" for something that needs nothing.
+  // imply a gog-token, nor read "Not connected" for something that needs nothing —
+  // unless the agent declares a separate `google_account`, which it signs in to here.
   const hosted = mailBox?.kind === 'hosted'
-  const hasMailbox = rows !== null && declaresMailbox(rows, hosted ? null : agent.email)
+  const googleLogin = googleAccount || (hosted ? null : agent.email)
+  const hasMailbox = rows !== null && declaresMailbox(rows, googleLogin)
   const gog = rows?.find((r) => r.name === GOG_TOKEN_REF)
   const connected = Boolean(gog?.set)
 
@@ -134,7 +141,7 @@ export function AgentAccountsPanel({
             testId="credential-status-mailbox"
             name="Google"
             pill={connected ? { label: 'Connected', tone: 'success' } : { label: 'Not connected', tone: 'neutral' }}
-            detail={hosted ? null : agent.email}
+            detail={googleLogin}
             action={
               <Button size="sm" variant={connected ? 'outline' : 'default'} disabled={busy} onClick={() => void connectMailbox()}>
                 {connected ? 'Reconnect' : 'Connect Google'}

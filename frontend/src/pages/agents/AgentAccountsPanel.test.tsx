@@ -52,12 +52,12 @@ const conn = (over: Record<string, unknown> = {}) => ({
 })
 const GOG = { name: 'gog-token', declared: true, set: true, source: 'canopy', updated_at: null }
 
-function show(opts: { isAdmin?: boolean; email?: string | null } = {}) {
-  const { isAdmin = true, email = 'eva@dimagi-ai.com' } = opts
+function show(opts: { isAdmin?: boolean; email?: string | null; googleAccount?: string | null } = {}) {
+  const { isAdmin = true, email = 'eva@dimagi-ai.com', googleAccount = null } = opts
   return render(
     <AuthContext.Provider value={{ status: 'authenticated', user: { email: 'jj@dimagi.com' } as never }}>
       <MemoryRouter initialEntries={['/agents/eva/settings/accounts']}>
-        <AgentAccountsPanel agent={{ slug: 'eva', email, workspace: 'w' }} isAdmin={isAdmin} />
+        <AgentAccountsPanel agent={{ slug: 'eva', email, google_account: googleAccount, workspace: 'w' }} isAdmin={isAdmin} />
       </MemoryRouter>
     </AuthContext.Provider>,
   )
@@ -118,6 +118,29 @@ describe('External accounts list', () => {
     expect(names()).toEqual(['GitHub', 'Google', 'Salesforce'])
     expect(screen.queryByTestId('credential-status-mailbox')).toBeNull()
     expect(within(screen.getByTestId('agent-connection-provider-google')).getByRole('button', { name: 'Connect Google' })).toBeTruthy()
+  })
+
+  it('a canopy-hosted mailbox offers no Google sign-in when there is no Google account', async () => {
+    m.getAgentCredentialStatus.mockResolvedValue([])
+    m.getAgentMailbox.mockResolvedValue({ kind: 'hosted', live: true })
+    show()
+    await screen.findByTestId('credential-status-email')
+    expect(screen.queryByTestId('credential-status-mailbox')).toBeNull()
+  })
+
+  it('a canopy-hosted mailbox with its own Google account offers Connect Google for that account', async () => {
+    // An agent whose email canopy hosts (SES) can still own a Google account for Calendar
+    // and Drive. Its sign-in (the gog-token a turn's `canopy cred google-token` reads) must
+    // be reachable here, not only through an API call.
+    m.getAgentCredentialStatus.mockResolvedValue([])
+    m.getAgentMailbox.mockResolvedValue({ kind: 'hosted', live: true })
+    show({ googleAccount: 'eva@family.example' })
+    await screen.findByTestId('credential-status-email')
+    const row = await screen.findByTestId('credential-status-mailbox')
+    expect(row.textContent).toContain('eva@family.example')
+    expect(row.textContent).toContain('Not connected')
+    fireEvent.click(within(row).getByRole('button', { name: 'Connect Google' }))
+    await waitFor(() => expect(m.startGoogleMint).toHaveBeenCalledWith('eva'))
   })
 
   it('connected Google says Reconnect, not Connect', async () => {
