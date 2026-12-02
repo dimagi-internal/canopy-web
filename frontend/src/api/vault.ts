@@ -2,7 +2,7 @@
 // Every body here is ciphertext, a wrap or a seal: canopy-web holds no agent
 // value it can read. Its own module so the vault UI can be tested without
 // dragging in ./agents.
-import { apiV2 } from './client.v2'
+import { apiV2, WORKSPACE_HEADER } from './client.v2'
 import type { components } from './generated'
 import { ApiError, unwrap } from './problem'
 
@@ -301,4 +301,22 @@ export function reportVaultClient(report: VaultClientReport): void {
       // diagnostics only
     }
   })()
+}
+
+// ---- someone whose vault key changed: the vaults they wait in until it is confirmed ----
+
+export type PersonVaultWaitsOut = Schemas['PersonVaultWaitsOut']
+export type VaultWaitOut = Schemas['VaultWaitOut']
+
+/** For the confirm page: the person, their key, and every vault (in `workspace` and below) they
+ *  wait in because their key changed, as far as you may see them. */
+export async function getPersonVaultWaits(workspace: string, userId: number): Promise<PersonVaultWaitsOut> {
+  return need<PersonVaultWaitsOut>(await apiV2.GET('/api/vault-waits/{user_id}', {
+    params: { path: { user_id: userId } }, headers: { [WORKSPACE_HEADER]: workspace },
+  }), 'Could not load the vaults they wait in')
+}
+
+/** The vaults I wait in until someone confirms my new vault key, in every organisation I am in. */
+export async function getMyVaultWaits(): Promise<PersonVaultWaitsOut> {
+  return need<PersonVaultWaitsOut>(await apiV2.GET('/api/vault-waits/mine'), 'Could not load the vaults you wait in')
 }

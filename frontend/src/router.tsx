@@ -72,6 +72,7 @@ import { AgentWorkspacePage } from './pages/AgentWorkspacePage'
 import { RunnerPage, RunnerTabRoute } from './pages/runner/RunnerPage'
 import { RunnerRedirect } from './pages/runner/RunnerRedirect'
 import { VaultPage } from './pages/vault/VaultPage'
+import { ConfirmVaultKeyPage } from './pages/vault/ConfirmVaultKeyPage'
 import SessionSharePage from './pages/SessionSharePage'
 import DddReleasePage from './pages/DddReleasePage'
 import StoryboardPage from './pages/StoryboardPage'
@@ -455,6 +456,8 @@ export const routeTable: RouteObject[] = [
       // address) opens the section that tab became.
       { path: '/w/:workspace/vaults/:vaultId', element: <VaultPage /> },
       { path: '/w/:workspace/vaults/:vaultId/:tab', element: <VaultPage /> },
+      // A person whose vault key changed: confirm it, and grant every vault they wait in at once.
+      { path: '/w/:workspace/people/:userId/confirm-vault-key', element: <ConfirmVaultKeyPage /> },
       { path: '/w/:workspace/threads/:id', element: <LazySection><ThreadPage /></LazySection> },
       {
         path: '/w/:workspace/agents/:slug',

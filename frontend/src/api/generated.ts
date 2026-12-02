@@ -13798,6 +13798,53 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/vault-waits/mine": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The vaults I wait in until someone confirms my new vault key
+         * @description Every vault you are a member of and still wait in because your vault key changed
+         *     (a keeper refused it, or you started over with a new key), in every organisation you
+         *     are in, with who can let you in. `confirm_url` is the page to send one of them.
+         */
+        readonly get: operations["my_vault_waits"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/vault-waits/{user_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The vaults a person waits in until their new vault key is confirmed
+         * @description For the confirm page: the person, their current vault key's thumbprint and when it
+         *     was made, and each vault (in this workspace and below) they wait in because it
+         *     changed, with the key keepers had pinned for them, whether you can grant it now, and
+         *     who can. You see the vaults you are a member of, and only if you manage at least one
+         *     of them (else none); the person sees all of theirs. 404 for someone who is not in a
+         *     workspace you can read.
+         */
+        readonly get: operations["person_vault_waits"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runners/{runner_id}/vault-keeper": {
         readonly parameters: {
             readonly query?: never;
@@ -13814,6 +13861,32 @@ export interface paths {
          */
         readonly get: operations["get_vault_keeper_work"];
         readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runners/{runner_id}/vault-keeper/refusals": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * The people this keeper would not pass a vault's key on to, and why
+         * @description `{refusals: [{vault, user_id, reason, pinned_jkt, current_jkt}]}`: this runner's
+         *     WHOLE current set of people it refused (an empty list clears it). `vault` is how its
+         *     work names the vault: an agent's slug, or a workspace vault's `vault:<uuid>`. `reason`
+         *     is `key_changed` or `pin_conflict`. Kept only for vaults this box keeps now and people
+         *     that exist; anything else is dropped silently. For display only: the vault's pages, the
+         *     person's settings and the holders' email then say an admin must confirm the new key.
+         *     Never changes who may hold a copy.
+         */
+        readonly put: operations["put_vault_keeper_refusals"];
         readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
@@ -37010,6 +37083,15 @@ export interface components {
              * @default false
              */
             readonly has_copy: boolean;
+            /** Waiting Reason */
+            readonly waiting_reason?: ("key_changed" | "pin_conflict") | null;
+            /** Key Changed At */
+            readonly key_changed_at?: string | null;
+            /**
+             * Key Jkt
+             * @default
+             */
+            readonly key_jkt: string;
         };
         /** VaultMembersOut */
         readonly VaultMembersOut: {
@@ -45936,6 +46018,86 @@ export interface components {
              */
             readonly turn_id: string;
         };
+        /**
+         * PersonVaultWaitsOut
+         * @description A person whose vault key changed, and every vault you can see them wait in.
+         */
+        readonly PersonVaultWaitsOut: {
+            /** User Id */
+            readonly user_id: number;
+            /** Email */
+            readonly email: string;
+            /**
+             * Name
+             * @default
+             */
+            readonly name: string;
+            /**
+             * Key Jkt
+             * @default
+             */
+            readonly key_jkt: string;
+            /** Key Changed At */
+            readonly key_changed_at?: string | null;
+            /**
+             * Replaced
+             * @default false
+             */
+            readonly replaced: boolean;
+            /**
+             * Confirm Url
+             * @default
+             */
+            readonly confirm_url: string;
+            /**
+             * Vaults
+             * @default []
+             */
+            readonly vaults: readonly components["schemas"]["VaultWaitOut"][];
+        };
+        /**
+         * VaultWaitOut
+         * @description One vault a person waits in until someone who manages it confirms their key.
+         */
+        readonly VaultWaitOut: {
+            /** Kind */
+            readonly kind: string;
+            /** Vault Id */
+            readonly vault_id: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Agent */
+            readonly agent?: string | null;
+            /** Name */
+            readonly name: string;
+            /** Reason */
+            readonly reason: string;
+            /**
+             * Reported
+             * @default false
+             */
+            readonly reported: boolean;
+            /**
+             * Pinned Jkts
+             * @default []
+             */
+            readonly pinned_jkts: readonly string[];
+            /**
+             * Manages
+             * @default false
+             */
+            readonly manages: boolean;
+            /**
+             * Can Grant
+             * @default false
+             */
+            readonly can_grant: boolean;
+            /**
+             * Granters
+             * @default []
+             */
+            readonly granters: readonly string[];
+        };
         /** VaultKeeperAgentOut */
         readonly VaultKeeperAgentOut: {
             /** Agent */
@@ -46028,6 +46190,35 @@ export interface components {
              * @default
              */
             readonly runner_name: string;
+        };
+        /** VaultKeeperRefusalsOut */
+        readonly VaultKeeperRefusalsOut: {
+            /** Stored */
+            readonly stored: number;
+        };
+        /**
+         * VaultKeeperRefusalIn
+         * @description One person a keeper would not pass the key on to (`credentials/keeper_refusals.py`).
+         */
+        readonly VaultKeeperRefusalIn: {
+            /** Vault */
+            readonly vault: string;
+            /** User Id */
+            readonly user_id: number | string;
+            /** Reason */
+            readonly reason: string;
+            /**
+             * Pinned Jkt
+             * @default
+             */
+            readonly pinned_jkt: string;
+            /** Current Jkt */
+            readonly current_jkt: string;
+        };
+        /** VaultKeeperRefusalsIn */
+        readonly VaultKeeperRefusalsIn: {
+            /** Refusals */
+            readonly refusals?: readonly components["schemas"]["VaultKeeperRefusalIn"][];
         };
         /** DelegatedResealOut */
         readonly DelegatedResealOut: {
@@ -77345,6 +77536,48 @@ export interface operations {
             };
         };
     };
+    readonly my_vault_waits: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PersonVaultWaitsOut"];
+                };
+            };
+        };
+    };
+    readonly person_vault_waits: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly user_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PersonVaultWaitsOut"];
+                };
+            };
+        };
+    };
     readonly get_vault_keeper_work: {
         readonly parameters: {
             readonly query?: never;
@@ -77363,6 +77596,32 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["VaultKeeperOut"];
+                };
+            };
+        };
+    };
+    readonly put_vault_keeper_refusals: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["VaultKeeperRefusalsIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["VaultKeeperRefusalsOut"];
                 };
             };
         };

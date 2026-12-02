@@ -57,3 +57,8 @@ export function vaultHref(workspace: string, vaultId: string): string {
   return scopedPath(workspace, `/vaults/${vaultId}`)
 }
 
+
+/** Where an admin confirms a person's new vault key, for every vault they wait in. */
+export function confirmVaultKeyHref(workspace: string, userId: number | string): string {
+  return scopedPath(workspace, `/people/${userId}/confirm-vault-key`)
+}

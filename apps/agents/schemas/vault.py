@@ -113,6 +113,16 @@ class VaultMemberOut(StrictModel):
     #: They hold a copy of the vault's current key. A member with a vault key and no
     #: copy is WAITING: a keeper or a person who holds it passes it on.
     has_copy: bool = False
+    #: Why a WAITING member waits for a person, not a keeper: "key_changed" (they made a
+    #: new vault key, which keepers never pass the key to until an admin confirms it) or
+    #: "pin_conflict" (a keeper's record of their key disagrees). Null otherwise. For
+    #: display only (`credentials/keeper_refusals.py`).
+    waiting_reason: Literal["key_changed", "pin_conflict"] | None = None
+    #: When their current vault key was made, with a `waiting_reason`.
+    key_changed_at: datetime | None = None
+    #: Their current vault key's thumbprint, with a `waiting_reason`: what an admin
+    #: checks with them before granting.
+    key_jkt: str = ""
 
 
 class VaultHoldersOut(StrictModel):
@@ -256,6 +266,36 @@ class VaultKeeperPinsIn(StrictModel):
     #: The `version` the keeper read; 409 `keeper_pins_stale` if it moved since.
     expected_version: int
     value: str
+
+
+class VaultKeeperRefusalIn(StrictModel):
+    """One person a keeper would not pass the key on to (`credentials/keeper_refusals.py`)."""
+
+    # Lenient on purpose: a box newer than canopy-web may say more, and a refusal that
+    # does not parse is dropped, never the whole report.
+    model_config = {**StrictModel.model_config, "extra": "ignore"}
+
+    #: How the keeper's work names the vault: an agent's slug, or a workspace vault's
+    #: binding id `vault:<uuid>` (its `agent_id`).
+    vault: str
+    user_id: int | str
+    #: "key_changed" (their vault key is not the one the keepers' record pinned) or
+    #: "pin_conflict" (the record itself disagrees). Anything else is dropped.
+    reason: str
+    #: Thumbprints: the key pinned for them (may be empty), and the key they have now.
+    pinned_jkt: str = ""
+    current_jkt: str
+
+
+class VaultKeeperRefusalsIn(StrictModel):
+    #: The runner's WHOLE current set: it replaces what this runner reported before
+    #: (an empty list clears it).
+    refusals: list[VaultKeeperRefusalIn] = Field(default_factory=list, max_length=5000)
+
+
+class VaultKeeperRefusalsOut(StrictModel):
+    #: How many were kept (unknown vaults, people and reasons are dropped).
+    stored: int
 
 
 class VaultKeeperAgentOut(StrictModel):
@@ -506,3 +546,46 @@ class BootstrapReportOut(StrictModel):
     env_ok: bool | None = None
     detail: str = ""
     reported_at: datetime | None = None
+
+
+class VaultWaitOut(StrictModel):
+    """One vault a person waits in until someone who manages it confirms their key."""
+
+    #: "agent" or "workspace".
+    kind: str
+    vault_id: str
+    #: The vault's workspace.
+    workspace: str
+    #: An agent's vault: the agent's slug.
+    agent: str | None = None
+    #: The agent's slug, or the workspace vault's name.
+    name: str
+    #: "key_changed" or "pin_conflict".
+    reason: str
+    #: A keeper reported it (else it is inferred from their key having been replaced).
+    reported: bool = False
+    #: Thumbprints of the key(s) keepers had pinned for them here.
+    pinned_jkts: list[str] = []
+    #: You are an owner or admin of this vault.
+    manages: bool = False
+    #: You can grant it now: you manage it and hold a copy of its current key.
+    can_grant: bool = False
+    #: Who can: its owners and admins holding a copy of its current key.
+    granters: list[str] = []
+
+
+class PersonVaultWaitsOut(StrictModel):
+    """A person whose vault key changed, and every vault you can see them wait in."""
+
+    user_id: int
+    email: str
+    name: str = ""
+    #: Their current vault key's thumbprint ("" when they have none).
+    key_jkt: str = ""
+    #: When their current vault key was made.
+    key_changed_at: datetime | None = None
+    #: They started over with a new vault key (rather than set up their first).
+    replaced: bool = False
+    #: The confirm page, under the workspace asked about.
+    confirm_url: str = ""
+    vaults: list[VaultWaitOut] = []

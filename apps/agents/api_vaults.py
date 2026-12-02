@@ -27,7 +27,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
 from . import services
-from .credentials import vault_keeper, vault_log, vault_members, workspace_vaults
+from .credentials import keeper_refusals, vault_keeper, vault_log, vault_members, workspace_vaults
 from .credentials.zk import ZkError
 from .gates import project_ws_or_404
 from .models import Agent, Vault, VaultAttachment, VaultSecret
@@ -82,6 +82,8 @@ def _out(v: Vault, user) -> WorkspaceVaultOut:
     # One read of what the vault serves for everything below (`workspace_vaults._Facts`).
     facts = workspace_vaults.read_facts(v, members=set(ms))
     held, keepers = workspace_vaults.copies(v, facts)
+    # Why someone waits for a person, not a keeper (display only).
+    why = keeper_refusals.member_fields(v, ms, held, has_key=bool(v.kv))
     attached = [a for a in VaultAttachment.objects.filter(vault=v).select_related("agent", "runner", "project__agent")
                 if not a.project_id or services.may_read_project(user, a.project)]
     # A runner it serves is a member at the hardware level: say where its key lives and
@@ -122,7 +124,8 @@ def _out(v: Vault, user) -> WorkspaceVaultOut:
                       **project_row(a)}
                      for a in attached],
         members=[{"user_id": m.user.pk, "email": m.user.email or "", "role": m.role, "sources": m.sources,
-                  "has_vault_key": m.user.pk in keyed, "has_copy": m.user.pk in held} for m in rows],
+                  "has_vault_key": m.user.pk in keyed, "has_copy": m.user.pk in held,
+                  **why.get(m.user.pk, {})} for m in rows],
         you=(ms[user.pk].role if user.is_authenticated and user.pk in ms else None),
         holders={"has_key": bool(v.kv), "people": vault_members.granters(ms, held),
                  "keepers": keepers})

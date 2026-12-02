@@ -186,10 +186,13 @@ export async function prepareTurnOnZk(slug: string, storedNames: string[], unloc
   return { slug, code: recovery.code, kv, commit }
 }
 
-/** Grant: unwrap VK with my keyset, wrap it for every pending target. */
-export async function grantPending(slug: string, unlock: Unlock): Promise<ZkStateOut> {
+/** Grant: unwrap VK with my keyset, wrap it for every pending target — or, with `only`,
+ *  for those of them it picks (one person, on their confirm page). */
+export async function grantPending(slug: string, unlock: Unlock,
+                                   only?: (t: ZkTargetOut) => boolean): Promise<ZkStateOut> {
   const state = await getZkState(slug)
-  const targets = state.pending.map(targetOf).filter((t): t is Target => t !== null)
+  const pending = only ? state.pending.filter(only) : state.pending
+  const targets = pending.map(targetOf).filter((t): t is Target => t !== null)
   const sealed = state.sealed ?? []
   if (state.kv === 0 || (!targets.length && !sealed.length)) return state
   const me = await unlock()
@@ -199,7 +202,7 @@ export async function grantPending(slug: string, unlock: Unlock): Promise<ZkStat
     const wraps = await Promise.all(targets.map((t) => wrapTo(vk, state.agent_id, state.kv, t)))
     out = await addZkWraps(slug, { kv: state.kv, wraps })
     await endorseQuietly(slug, state.agent_id, me, [selfReader(me.userId, me.publicJwk), ...targets.map(endorsableOf)])
-    await recordGranted(state, vk, state.pending, (b) => putAgentZkPins(slug, b), () => getZkState(slug))
+    await recordGranted(state, vk, pending, (b) => putAgentZkPins(slug, b), () => getZkState(slug))
   }
   // The same unlock settles what canopy-web sealed, so the newly granted can read it.
   if (sealed.length && (await settleSealed(slug, vk, me))) out = await getZkState(slug)

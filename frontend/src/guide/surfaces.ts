@@ -408,6 +408,12 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When a link names one tab of a vault.',
   },
   {
+    path: '/w/:workspace/people/:userId/confirm-vault-key',
+    home: '/w/:workspace/settings/secrets',
+    title: 'Confirm a new vault key',
+    use: 'When someone made a new vault key and waits for it to be confirmed as really theirs.',
+  },
+  {
     path: '/w/:workspace/settings/topology/agents',
     title: 'Agent topology',
     use: 'When you want to know which agent can send which other agent work.',

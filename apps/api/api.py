@@ -323,6 +323,7 @@ from apps.agents.api_turn_mode import router as agent_turn_mode_router  # noqa: 
 from apps.agents.api_skills import router as agent_skills_router  # noqa: E402
 from apps.agents.api_vault_keeper import router as vault_keeper_router  # noqa: E402
 from apps.agents.api_vaults import router as workspace_vaults_router  # noqa: E402
+from apps.agents.api_vault_waits import router as vault_waits_router  # noqa: E402
 from apps.agents.api_contributors import router as contributors_router  # noqa: E402
 from apps.agents.credentials.oauth_api import oauth_router as google_oauth_router  # noqa: E402
 from apps.agents.credentials.oauth_api import router as agent_google_router  # noqa: E402
@@ -588,6 +589,7 @@ api.add_router("/harness/runners", turn_agent_token_router)
 api.add_router("/harness/local-turns", local_turns_router)
 api.add_router("/private-runners", private_runners_router)
 api.add_router("", workspace_vaults_router)  # workspace vaults: /workspaces/{slug}/vaults, /vaults/{id}
+api.add_router("", vault_waits_router)  # /vault-waits: whose changed vault key waits on a person
 api.add_router("/harness", vault_keeper_router)  # the keeper's calls, under the runner's own path
 api.add_router("/harness", capability_keeper_router)  # … and its slot-secret calls
 api.add_router("/harness", connections_turns_router)  # a turn's agent connections and their material

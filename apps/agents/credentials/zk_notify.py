@@ -52,12 +52,11 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.harness.models import RunnerDeviceKey
-from apps.passkeys.models import UserVaultKeyset
 from apps.push.services import send_to_user
 from apps.workspaces import links as wslinks
 
 from ..models import Agent, AgentVaultWrap, Vault, VaultKeyWrap, ZkGrantNotice
-from . import keeper_doorbell, vault_members, workspace_vaults, zk
+from . import keeper_doorbell, keeper_refusals, vault_members, workspace_vaults, zk
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +86,8 @@ class _Waiting:
     holders: Callable[[], list]
     had_copy: Callable[[int], bool]    # did this person ever hold a copy (any kv)?
     self_grant: Callable[[int], bool]  # may this person grant their own machine now?
+    workspace: object = None           # the vault's workspace: where the confirm page lives
+    vault: Vault | None = None         # its `Vault` row (an agent's too)
 
 
 def _vaults():
@@ -97,14 +98,16 @@ def _vaults():
                            agent=a, kind="member", user_id=uid).exists(),
                        # `POST …/vault/zk/wraps/mine`: any member with a current copy.
                        lambda uid, a=agent: AgentVaultWrap.objects.filter(
-                           agent=a, kv=a.zk_kv, kind="member", user_id=uid).exists())
+                           agent=a, kv=a.zk_kv, kind="member", user_id=uid).exists(),
+                       agent.workspace, vault_members.vault_for_agent(agent))
     for v in Vault.objects.filter(kind=Vault.WORKSPACE, kv__gte=1).select_related("workspace"):
         yield _Waiting(f"the {v.name} vault", v.kv,
                        wslinks.scoped_url(v.workspace, f"/vaults/{v.pk}"), {"vault": v},
                        partial(workspace_vaults.pending_targets, v), partial(workspace_holders, v),
                        lambda uid, v=v: VaultKeyWrap.objects.filter(vault=v, kind="member", user_id=uid).exists(),
                        # No self-grant route for a workspace vault: only a key-holding admin.
-                       lambda uid, v=v: any(u.pk == uid for u in workspace_holders(v)))
+                       lambda uid, v=v: any(u.pk == uid for u in workspace_holders(v)),
+                       v.workspace, v)
 
 
 def sweep(now=None) -> int:
@@ -123,12 +126,13 @@ def sweep(now=None) -> int:
             if notice.kv != w.kv or (notice.kind, notice.target) not in pending:
                 notice.cleared_at = now
                 notice.save(update_fields=["cleared_at"])
-        # A person who started over with a new key waits for a PERSON: no keeper grants
-        # a changed key (it is what a swapped one looks like), so tell the holders now.
-        restarted = dict(UserVaultKeyset.objects.filter(
-            user_id__in=[int(tg) for (k, tg) in pending if k == "member" and tg.isdecimal()],
-            replaced_at__isnull=False).values_list("user_id", "replaced_at"))
+        # A person whose key changed waits for a PERSON: no keeper grants a changed key
+        # (it is what a swapped one looks like), so tell the holders now. A keeper's report
+        # says so, else their having started over with a new key (`keeper_refusals.waits`).
         waiting_people = {int(tg) for (k, tg) in pending if k == "member" and tg.isdecimal()}
+        restarted = {uid: wt.at for uid, wt in
+                     (keeper_refusals.waits(w.vault, waiting_people) if w.vault is not None else {}).items()
+                     if wt.reason == keeper_refusals.KEY_CHANGED}
         for (kind, target), t in pending.items():
             with transaction.atomic():
                 notice, created = ZkGrantNotice.objects.get_or_create(
@@ -164,7 +168,8 @@ def sweep(now=None) -> int:
                     notice.save(update_fields=["notified", "notified_at"])
                     told += 1
                     continue
-            notice.notified = _notify(w, notice, why=why, person=person, machine=machine, new_key=new_key)
+            notice.notified = _notify(w, notice, why=why, person=person, machine=machine, new_key=new_key,
+                                      person_id=int(target) if kind == "member" and target.isdecimal() else None)
             notice.notified_at = now
             notice.save(update_fields=["notified", "notified_at"])
             told += 1
@@ -233,11 +238,12 @@ def _message(w: _Waiting, why: str, person: str, machine: str, new_key) -> tuple
     if why == _NEW_KEY:
         when = timezone.localtime(new_key).strftime("%b %-d")
         return (f"Canopy vault · {who} has a new vault key — confirm it's them before granting {w.what}",
-                f"{who} set up a new vault key on {when} and needs {w.what}'s key again. Keepers never "
-                f"hand the key to a changed key by themselves, because a changed key is also what a "
-                f"swapped one would look like. Check with {who} directly (Slack or a call, not a reply "
-                f"to this email) that they did this, then grant it with one passkey touch; that also "
-                f"confirms the new key, so keepers trust it from then on. If they didn't, don't grant.")
+                f"{who} created a new vault key on {when} and needs {w.what}'s key again. Keepers won't "
+                f"pass the key to a changed key until an admin confirms it's really them, because a "
+                f"changed key is also what a swapped one would look like. Check the fingerprint the "
+                f"link shows with {who} directly (Slack or a call, not a reply to this email), then "
+                f"confirm it there: one passkey touch grants every vault you manage that they wait in, "
+                f"and keepers trust their new key from then on. If they didn't make it, don't confirm.")
     if why == _OWN_MACHINE:
         return (f"Canopy vault · your machine {machine} is waiting for {w.what}'s key",
                 f"You approved your machine {machine}, but it can't open {w.what}'s secrets yet. "
@@ -262,11 +268,12 @@ def _message(w: _Waiting, why: str, person: str, machine: str, new_key) -> tuple
 
 
 def _notify(w: _Waiting, notice, *, why: str, person: str = "", machine: str = "", new_key=None,
-            to: list | None = None) -> dict:
+            to: list | None = None, person_id: int | None = None) -> dict:
     """Email + Web Push to each admin of the vault who holds its key. Never raises.
     `new_key`: when the person started over with a new vault key — the grant is then
     also the confirmation that the new key is theirs. `to`: just these people, in place
-    of every admin (a machine its own person can grant)."""
+    of every admin (a machine its own person can grant). A new key links to the person's
+    confirm page (every vault they wait in, `keeper_refusals.confirm_path`), not the vault."""
     from django.core.mail import EmailMultiAlternatives
 
     result: dict = {"emailed": [], "failed": [], "not_configured": False, "pushed": 0, "why": why}
@@ -276,10 +283,14 @@ def _notify(w: _Waiting, notice, *, why: str, person: str = "", machine: str = "
                   "per machine." if why == _OWN_MACHINE else
                   f"You're getting this as an admin of {w.what}'s vault who holds its key — only an "
                   f"admin can let someone in. One notice per person or machine.")
-        text = f"{detail}\n\n{w.link}\n\n{footer}\n"
-        html = (f"<p>{escape(detail)}</p><p><a href=\"{escape(w.link)}\">Review and grant</a></p>"
+        link = w.link
+        if why == _NEW_KEY and person_id is not None and w.workspace is not None:
+            link = wslinks.scoped_url_or_none(w.workspace, keeper_refusals.confirm_path(person_id)) or w.link
+        text = f"{detail}\n\n{link}\n\n{footer}\n"
+        action = "Confirm their new key" if link != w.link else "Review and grant"
+        html = (f"<p>{escape(detail)}</p><p><a href=\"{escape(link)}\">{action}</a></p>"
                 f"<p style=\"color:#78716c;font-size:13px\">{escape(footer)}</p>")
-        rel = w.link.split("://", 1)[-1]
+        rel = link.split("://", 1)[-1]
         rel = rel[rel.find("/"):] if "/" in rel else "/"
         for admin in (to if to is not None else w.holders()):
             if admin is None:

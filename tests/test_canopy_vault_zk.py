@@ -35,6 +35,7 @@ from apps.agents.models import (
     AgentVaultEndorsement,
     AgentVaultWrap,
     Vault,
+    VaultKeeperRefusal,
     VaultKeyWrap,
     VaultSecret,
 )
@@ -1558,7 +1559,8 @@ def test_a_person_with_a_new_key_is_emailed_at_once_as_a_new_key(fleet, mailoutb
     assert zk_notify.sweep(t0) >= 1           # no grace: no keeper grants a changed key
     [msg] = [m for m in mailoutbox if "ed7@dimagi.com" in m.subject]
     assert "new vault key" in msg.subject and "confirm it's them" in msg.subject
-    assert "Check with ed7@dimagi.com directly" in msg.body
+    assert "Check the fingerprint the link shows with ed7@dimagi.com directly" in msg.body
+    assert f"/w/connect/people/{ed.pk}/confirm-vault-key" in msg.body
     assert "You're getting this as an admin of eva's vault" in msg.body
 
 
@@ -2090,3 +2092,172 @@ def test_a_keepers_work_does_not_grow_with_machines_and_agents(fleet):
     large = _read_queries(fleet, url)
     print(f"keeper: {small} -> {large} queries")
     assert large - small <= 6, f"keeper work: {small} queries at 3 boxes/3 agents, {large} at 9/9"
+
+
+# ---- a keeper's refusals of a changed vault key: display only (credentials/keeper_refusals.py) ----
+
+def _jkt(priv) -> str:
+    from apps.common import ecdh_es
+
+    return ecdh_es.jkt(ref.jwk(priv.public_key()))
+
+
+def _report(fleet, refusals, client=None):
+    return (client or fleet.client).put(_keeper_url(fleet, "/refusals"), data={"refusals": refusals},
+                                        content_type="application/json")
+
+
+def _members_by_email(fleet, path="/api/agents/eva/vault/members"):
+    return {m["email"]: m for m in fleet.client.get(path).json()["members"]}
+
+
+def test_a_keepers_refusal_is_stored_and_shown_on_the_members_row(fleet):
+    assert _enable(fleet).status_code == 200
+    ed, priv = _editor_with_a_key(fleet, name="ed1")
+    res = _report(fleet, [{"vault": "eva", "user_id": ed.pk, "reason": "key_changed",
+                           "pinned_jkt": "OLDKEY", "current_jkt": _jkt(priv)}])
+    assert res.status_code == 200 and res.json() == {"stored": 1}, res.content
+    rows = _members_by_email(fleet)
+    assert rows["ed1@dimagi.com"]["waiting_reason"] == "key_changed"
+    assert rows["ed1@dimagi.com"]["key_jkt"] == _jkt(priv) and rows["ed1@dimagi.com"]["key_changed_at"]
+    assert rows["jj@dimagi.com"]["waiting_reason"] is None and rows["jj@dimagi.com"]["key_jkt"] == ""
+    # Display only: the person is pending exactly as before.
+    assert ("member", str(ed.pk)) in {(t["kind"], t["target"]) for t in zk.pending_targets(fleet.agent)}
+
+
+def test_unknown_vaults_people_and_reasons_are_dropped_silently(fleet):
+    assert _enable(fleet).status_code == 200
+    ed, priv = _editor_with_a_key(fleet, name="ed2")
+    Agent.objects.create(slug="other", name="Other", workspace=fleet.ws, owner=fleet.user)  # this box keeps no key of it
+    res = _report(fleet, [
+        {"vault": "nope", "user_id": ed.pk, "reason": "key_changed", "current_jkt": _jkt(priv)},
+        {"vault": "other", "user_id": ed.pk, "reason": "key_changed", "current_jkt": _jkt(priv)},
+        {"vault": "eva", "user_id": 999999, "reason": "key_changed", "current_jkt": "x"},
+        {"vault": "eva", "user_id": ed.pk, "reason": "bored", "current_jkt": _jkt(priv)},
+        {"vault": "vault:00000000-0000-0000-0000-000000000000", "user_id": ed.pk, "reason": "pin_conflict",
+         "current_jkt": _jkt(priv)},
+    ])
+    assert res.status_code == 200 and res.json() == {"stored": 0}
+    assert not VaultKeeperRefusal.objects.exists()
+
+
+def test_each_report_replaces_the_runners_set_and_an_empty_one_clears_it(fleet):
+    assert _enable(fleet).status_code == 200
+    ed, priv = _editor_with_a_key(fleet, name="ed3")
+    row = {"vault": "eva", "user_id": str(ed.pk), "reason": "pin_conflict", "current_jkt": _jkt(priv)}
+    assert _report(fleet, [row]).json() == {"stored": 1}
+    first = VaultKeeperRefusal.objects.get()
+    assert _report(fleet, [row]).json() == {"stored": 1}
+    again = VaultKeeperRefusal.objects.get()
+    assert again.first_seen_at == first.first_seen_at and again.last_seen_at >= first.last_seen_at
+    assert _members_by_email(fleet)["ed3@dimagi.com"]["waiting_reason"] == "pin_conflict"
+    assert _report(fleet, []).json() == {"stored": 0}
+    assert not VaultKeeperRefusal.objects.exists()
+    assert _members_by_email(fleet)["ed3@dimagi.com"]["waiting_reason"] is None
+
+
+def test_a_refusal_is_stale_once_they_hold_a_copy_or_their_key_moved_on(fleet):
+    assert _enable(fleet).status_code == 200
+    ed, priv = _editor_with_a_key(fleet, name="ed4")
+    assert _report(fleet, [{"vault": "eva", "user_id": ed.pk, "reason": "key_changed",
+                            "current_jkt": "SOME-OTHER-KEY"}]).json() == {"stored": 1}
+    assert _members_by_email(fleet)["ed4@dimagi.com"]["waiting_reason"] is None   # not their key now
+    assert _report(fleet, [{"vault": "eva", "user_id": ed.pk, "reason": "key_changed",
+                            "current_jkt": _jkt(priv)}]).json() == {"stored": 1}
+    assert _members_by_email(fleet)["ed4@dimagi.com"]["waiting_reason"] == "key_changed"
+    res = fleet.client.post("/api/agents/eva/vault/zk/wraps", data={"kv": 1, "wraps": [
+        member_wrap(fleet, user=ed, pub=priv.public_key())]}, content_type="application/json")
+    assert res.status_code == 200, res.content
+    row = _members_by_email(fleet)["ed4@dimagi.com"]
+    assert row["has_copy"] is True and row["waiting_reason"] is None
+
+
+def test_a_workspace_vault_is_named_by_its_binding_id(fleet):
+    assert _enable(fleet).status_code == 200
+    vid, binding, _ = _ws_enabled(fleet, {"x": "y"})
+    ed, priv = _editor_with_a_key(fleet, name="ed5")
+    assert _report(fleet, [{"vault": binding, "user_id": ed.pk, "reason": "key_changed",
+                            "current_jkt": _jkt(priv)}]).json() == {"stored": 1}
+    assert _members_by_email(fleet, f"/api/vaults/{vid}")["ed5@dimagi.com"]["waiting_reason"] == "key_changed"
+    # Only that vault: eva's own says nothing.
+    assert _members_by_email(fleet)["ed5@dimagi.com"]["waiting_reason"] is None
+
+
+def test_someone_who_started_over_with_a_new_key_is_inferred_without_a_report(fleet):
+    assert _enable(fleet).status_code == 200
+    ed, _ = _editor_with_a_key(fleet, name="ed6")
+    assert _members_by_email(fleet)["ed6@dimagi.com"]["waiting_reason"] is None
+    when = timezone.now()
+    UserVaultKeyset.objects.filter(user=ed).update(replaced_at=when)
+    row = _members_by_email(fleet)["ed6@dimagi.com"]
+    assert row["waiting_reason"] == "key_changed" and row["key_changed_at"].startswith(str(when.date()))
+
+
+def test_only_the_runner_itself_or_its_owner_reports(fleet):
+    assert _enable(fleet).status_code == 200
+    ed, priv = _editor_with_a_key(fleet, name="ed7")
+    c = Client()
+    c.force_login(ed)
+    grant_step_up(c)
+    res = _report(fleet, [{"vault": "eva", "user_id": ed.pk, "reason": "key_changed", "current_jkt": _jkt(priv)}],
+                  client=c)
+    assert res.status_code in (403, 404)
+    assert not VaultKeeperRefusal.objects.exists()
+
+
+# ---- the confirm page's read -------------------------------------------------------------------
+
+def test_the_confirm_read_lists_every_vault_they_wait_in_with_who_can_grant(fleet):
+    assert _enable(fleet).status_code == 200
+    vid, binding, _ = _ws_enabled(fleet, {"x": "y"})
+    ed, priv = _editor_with_a_key(fleet, name="ed8")
+    UserVaultKeyset.objects.filter(user=ed).update(replaced_at=timezone.now())
+    assert _report(fleet, [{"vault": "eva", "user_id": ed.pk, "reason": "key_changed", "pinned_jkt": "OLDKEY",
+                            "current_jkt": _jkt(priv)}]).json() == {"stored": 1}
+    body = fleet.client.get(f"/api/w/connect/vault-waits/{ed.pk}").json()
+    assert body["email"] == "ed8@dimagi.com" and body["key_jkt"] == _jkt(priv) and body["replaced"] is True
+    assert body["confirm_url"].endswith(f"/w/connect/people/{ed.pk}/confirm-vault-key")
+    rows = {r["name"]: r for r in body["vaults"]}
+    assert set(rows) == {"eva", "Shared"}
+    assert rows["eva"]["reported"] is True and rows["eva"]["pinned_jkts"] == ["OLDKEY"]
+    assert rows["eva"]["can_grant"] is True and rows["eva"]["granters"] == ["jj@dimagi.com"]
+    assert rows["Shared"]["kind"] == "workspace" and rows["Shared"]["vault_id"] == vid
+    # The person sees their own, from anywhere.
+    c = Client()
+    c.force_login(ed)
+    mine = c.get("/api/vault-waits/mine").json()
+    assert {r["name"] for r in mine["vaults"]} == {"eva", "Shared"}
+    assert all(r["can_grant"] is False for r in mine["vaults"])
+    assert mine["confirm_url"].endswith(f"/people/{ed.pk}/confirm-vault-key")
+
+
+def test_the_confirm_read_shows_nothing_to_someone_who_manages_none_and_404s_outsiders(fleet):
+    assert _enable(fleet).status_code == 200
+    ed, _ = _editor_with_a_key(fleet, name="ed9")
+    UserVaultKeyset.objects.filter(user=ed).update(replaced_at=timezone.now())
+    other, _ = _editor_with_a_key(fleet, name="ed10")   # a member of eva's vault, not an admin
+    c = Client()
+    c.force_login(other)
+    res = c.get(f"/api/w/connect/vault-waits/{ed.pk}")
+    assert res.status_code == 200 and res.json()["vaults"] == []
+    stranger = get_user_model().objects.create_user(username="x", email="x@else.org")
+    elsewhere = Workspace.objects.create(slug="else", display_name="Else", created_by=stranger)
+    WorkspaceMembership.objects.create(workspace=elsewhere, user=stranger, role=WorkspaceMembership.OWNER)
+    c.force_login(stranger)
+    assert c.get(f"/api/w/else/vault-waits/{ed.pk}").status_code == 404
+
+
+# ---- the holders' email --------------------------------------------------------------------------
+
+def test_a_keeper_reported_key_change_mails_the_holders_at_once_with_the_confirm_page(fleet, mailoutbox):
+    from apps.agents.credentials import zk_notify
+
+    assert _enable(fleet).status_code == 200
+    ed, priv = _editor_with_a_key(fleet, name="ed11")
+    assert _report(fleet, [{"vault": "eva", "user_id": ed.pk, "reason": "key_changed",
+                            "current_jkt": _jkt(priv)}]).json() == {"stored": 1}
+    assert zk_notify.sweep(timezone.now()) >= 1        # no grace period
+    [msg] = [m for m in mailoutbox if "ed11@dimagi.com" in m.subject]
+    assert "new vault key" in msg.subject
+    assert f"/w/connect/people/{ed.pk}/confirm-vault-key" in msg.body
+    assert "Keepers won't pass the key to a changed key until an admin confirms" in msg.body
