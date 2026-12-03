@@ -1169,7 +1169,7 @@ fleet needs:
 aws sso login --profile labs
 ./fleet.sh up --name dimagi --workspace dimagi --instance-type m7i.xlarge --min 1 --max 4 --warm 1
 #   → approve: <link>   one passkey touch, once for the whole fleet
-# once its first member has joined: open that member's Credentials tab,
+#   → its first member's Credentials tab: <link>, printed while the group waits for it:
 #   Make its key (one passkey touch), then + Token for each Claude account
 # route work to it: add any one member to the workspace runner order / agents' runners —
 #   every member, and every member it adds later, is routed the same (the fleet's routing)
