@@ -21291,9 +21291,54 @@ export interface paths {
          *     message this run read, or the whole output is refused (422) naming the piece and why: fix it and emit again. The
          *     words are scrubbed. The same output twice is one, and one whose `key` matches an open finding of this learner and
          *     subject (or one dismissed lately, which stays dismissed), or that names one by `same_as`, folds into it
-         *     (`folded`). Past the run's budget of outputs a new one is refused (422).
+         *     (`folded`). Past the run's budget of outputs a new one is refused (422). A `finding` needs its `judgment` (422).
          */
         readonly post: operations["brain_emit"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/run/prediction": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Mark whether a finding's prediction held
+         * @description For a turn in a learning run: say whether the prediction an earlier finding made came true, and what showed it.
+         *     Only a finding of this run's learner, subject and workspace whose prediction is still waiting (the ones due are
+         *     `predictions_due` in the run's context). How often each band of confidence is right is on its target's scorecard.
+         */
+        readonly post: operations["brain_mark_prediction"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/run/report": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Say what stopped this run
+         * @description For a turn in a learning run: what got in the way of its own work, which a finding cannot carry (a finding
+         *     quotes a session it read). An answer that did not reach you, a read refused, a tool or rail in the way. One line
+         *     about the run, never a session's words, with the sources it concerns. It is kept on the run, shown with it and on
+         *     its target's scorecard, and tells the run's accountable person (the `learning_run_health` alert).
+         */
+        readonly post: operations["brain_report"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -21512,6 +21557,28 @@ export interface paths {
          *     log.
          */
         readonly post: operations["merge_outputs"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/outputs/{output_id}/restate": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Correct an open finding: its judgment and its words
+         * @description Say an open finding again after checking it: how sure, the stakes, the next step and its prediction, and any of its
+         *     words that were wrong. Its evidence, sightings and what was already marked are kept. Yours by the rule that sets a
+         *     status (`set_output_status`), and recorded in its workspace's log.
+         */
+        readonly post: operations["restate_output"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -56863,6 +56930,116 @@ export interface components {
              * @description The id of an open finding in your run context this one is the same problem as: it folds into that one (more evidence, `seen` + 1) whatever its key.
              */
             readonly same_as?: number | null;
+            /** @description Required for a `finding`: how sure you are, the stakes, the next step and a prediction a later run marks. */
+            readonly judgment?: components["schemas"]["BrainJudgmentIn"] | null;
+        };
+        /**
+         * BrainJudgmentIn
+         * @description How sure, what is at stake, what happens next, and a claim to check later (`brain.judgment`).
+         */
+        readonly BrainJudgmentIn: {
+            /**
+             * Confidence
+             * @description How likely it is that this is real and worth acting on. It is checked: what you call 0.9 should come true nine times in ten.
+             */
+            readonly confidence: number;
+            /**
+             * Basis
+             * @description What the confidence rests on: seen how often, confirmed where, and what is inferred.
+             */
+            readonly basis: string;
+            /**
+             * Stakes
+             * @description high: security, who may see or do what, money, sends outside, or hard to undo.
+             * @enum {string}
+             */
+            readonly stakes: "low" | "high";
+            /**
+             * Route
+             * @description The next step. act: an agent ships the fix itself (never with high stakes). digest: tell people in the next summary. hold: wait to see it again. owner: only a person can decide, asked as `question`.
+             * @enum {string}
+             */
+            readonly route: "act" | "digest" | "hold" | "owner";
+            /**
+             * Question
+             * @description With `owner`: the one decision, as a question a yes or no answers, with what you recommend.
+             * @default
+             */
+            readonly question: string;
+            readonly prediction: components["schemas"]["BrainPredictionIn"];
+            /**
+             * Link
+             * @description The PR or task acting on it, if there is one.
+             * @default
+             */
+            readonly link: string;
+        };
+        /** BrainPredictionIn */
+        readonly BrainPredictionIn: {
+            /**
+             * Claim
+             * @description What will be plainly true by `check_by` if this finding is right (or its fix works), checkable from sessions, code or logs.
+             */
+            readonly claim: string;
+            /**
+             * Check By
+             * Format: date
+             * @description The day it can be checked: after today, within 90 days.
+             */
+            readonly check_by: string;
+        };
+        /** BrainMarkOut */
+        readonly BrainMarkOut: {
+            /** Id */
+            readonly id: number;
+            /** Held */
+            readonly held: boolean;
+        };
+        /** BrainMarkIn */
+        readonly BrainMarkIn: {
+            /**
+             * Output
+             * @description The finding whose prediction it is (`predictions_due`).
+             */
+            readonly output: number;
+            /**
+             * Held
+             * @description Did what it claimed come true?
+             */
+            readonly held: boolean;
+            /**
+             * Why
+             * @description What showed it, in a sentence.
+             */
+            readonly why: string;
+        };
+        /** BrainReportOut */
+        readonly BrainReportOut: {
+            /** Run */
+            readonly run: number;
+            /**
+             * Problems
+             * @description How many problems the run has reported so far.
+             */
+            readonly problems: number;
+        };
+        /** BrainReportIn */
+        readonly BrainReportIn: {
+            /**
+             * Kind
+             * @description `read` (an answer did not reach you, a read was refused), `tool` (a tool or rail was in the way), `budget` or `other`.
+             */
+            readonly kind: string;
+            /**
+             * Detail
+             * @description What stopped the run, in a line: about the run, never what a session said. Scrubbed.
+             */
+            readonly detail: string;
+            /**
+             * Sources
+             * @description The sources it concerns, by id, if any.
+             */
+            readonly sources?: readonly number[];
         };
         /** CapabilityOut */
         readonly CapabilityOut: {
@@ -57150,8 +57327,15 @@ export interface components {
              */
             readonly sightings?: readonly string[];
             /**
+             * Judgment
+             * @description A finding's {confidence, basis, stakes, route, question, prediction {claim, check_by, confidence} or null once marked, scored [{claim, held, why, at}], link}.
+             */
+            readonly judgment?: {
+                readonly [key: string]: unknown;
+            };
+            /**
              * May Set Status
-             * @description Whether you may change its status.
+             * @description Whether you may change its status, or restate it.
              * @default false
              */
             readonly may_set_status: boolean;
@@ -57278,6 +57462,23 @@ export interface components {
              * @description The id of the output that is the same problem: it is folded into this one.
              */
             readonly duplicate: number;
+        };
+        /** BrainRestateIn */
+        readonly BrainRestateIn: {
+            readonly judgment: components["schemas"]["BrainJudgmentIn"];
+            /**
+             * Title
+             * @description New words for its title; blank keeps it.
+             * @default
+             */
+            readonly title: string;
+            /**
+             * Body
+             * @description Body fields to replace (a null removes one). Not its evidence or what was merged into it.
+             */
+            readonly body?: {
+                readonly [key: string]: unknown;
+            };
         };
         /** BrainBudgetToday */
         readonly BrainBudgetToday: {
@@ -58193,6 +58394,11 @@ export interface components {
              * @description The findings dismissed lately (within the cooldown), most recently dismissed first and capped: do not raise one again unless something changed; a repeat of its key folds into it and stays dismissed.
              */
             readonly dismissed_findings?: readonly components["schemas"]["BrainRunContextDismissed"][];
+            /**
+             * Predictions Due
+             * @description Predictions of this learner's earlier findings here whose day has come, oldest first and capped: check each and mark it (`brain_mark_prediction`).
+             */
+            readonly predictions_due?: readonly components["schemas"]["BrainRunContextPrediction"][];
             readonly budget: components["schemas"]["BrainRunBudgetLeft"];
             /** How */
             readonly how: string;
@@ -58273,6 +58479,25 @@ export interface components {
              */
             readonly name: string;
         };
+        /** BrainRunContextPrediction */
+        readonly BrainRunContextPrediction: {
+            /** Id */
+            readonly id: number;
+            /**
+             * Title
+             * @default
+             */
+            readonly title: string;
+            /**
+             * Status
+             * @default
+             */
+            readonly status: string;
+            /** Claim */
+            readonly claim: string;
+            /** Check By */
+            readonly check_by: string;
+        };
         /** BrainRunContextTarget */
         readonly BrainRunContextTarget: {
             /** Id */
@@ -58315,6 +58540,15 @@ export interface components {
             readonly next_before: number;
             /** Done */
             readonly done: boolean;
+        };
+        /** BrainRunProblem */
+        readonly BrainRunProblem: {
+            /** Kind */
+            readonly kind: string;
+            /** Detail */
+            readonly detail: string;
+            /** Sources */
+            readonly sources?: readonly number[];
         };
         /** BrainRunSession */
         readonly BrainRunSession: {
@@ -58386,8 +58620,77 @@ export interface components {
              * @default 0
              */
             readonly unreceived: number;
+            /**
+             * Health
+             * @description How the run went at reading: `health.verdict`.
+             * @default
+             */
+            readonly health: string;
+            /**
+             * Problems
+             * @description What its own turn reported stopped it.
+             */
+            readonly problems?: readonly components["schemas"]["BrainRunProblem"][];
             /** @description What the run was told when it started, without the ids of the sessions due (their count stays). */
             readonly context?: components["schemas"]["BrainRunContext"] | null;
+        };
+        /** BrainRunHealth */
+        readonly BrainRunHealth: {
+            /** Run */
+            readonly run: number;
+            /**
+             * Health
+             * @description `ok`, `running`, `failed`, `blind` (served sessions and none arrived), `partial` (some did not) or `troubled` (all arrived but it reported a problem): `health.verdict`.
+             */
+            readonly health: string;
+            /**
+             * Served
+             * @description Sources it was served.
+             * @default 0
+             */
+            readonly served: number;
+            /**
+             * Unreceived
+             * @description Served but never shown to arrive: not learned, due again.
+             * @default 0
+             */
+            readonly unreceived: number;
+            /**
+             * Problems
+             * @description What its own turn reported stopped it.
+             */
+            readonly problems?: readonly components["schemas"]["BrainRunProblem"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /** Finished At */
+            readonly finished_at?: string | null;
+        };
+        /** BrainScoreBand */
+        readonly BrainScoreBand: {
+            /** Low */
+            readonly low: number;
+            /** High */
+            readonly high: number;
+            /**
+             * Held
+             * @description Predictions made at this confidence that came true.
+             * @default 0
+             */
+            readonly held: number;
+            /**
+             * Missed
+             * @default 0
+             */
+            readonly missed: number;
+            /**
+             * Pending
+             * @description Not marked yet.
+             * @default 0
+             */
+            readonly pending: number;
         };
         /** BrainScoreWeek */
         readonly BrainScoreWeek: {
@@ -58492,6 +58795,23 @@ export interface components {
              * @default 0
              */
             readonly came_back: number;
+            /**
+             * Bands
+             * @description How often each band of confidence was right.
+             */
+            readonly bands?: readonly components["schemas"]["BrainScoreBand"][];
+            /**
+             * Runs
+             * @description Its latest runs, newest first: how each went at reading what it was served.
+             */
+            readonly runs?: readonly components["schemas"]["BrainRunHealth"][];
+            /**
+             * Health
+             * @description How many of those runs had each verdict.
+             */
+            readonly health?: {
+                readonly [key: string]: number;
+            };
         };
         /** LearningReadsIn */
         readonly LearningReadsIn: {
@@ -87487,6 +87807,108 @@ export interface operations {
             };
         };
     };
+    readonly brain_mark_prediction: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainMarkIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainMarkOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly brain_report: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainReportIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainReportOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly list_capabilities: {
         readonly parameters: {
             readonly query?: never;
@@ -87948,6 +88370,59 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["BrainOutputMergeIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainOutputOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly restate_output: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly output_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainRestateIn"];
             };
         };
         readonly responses: {

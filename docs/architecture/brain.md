@@ -294,7 +294,7 @@ follows the operator's turn mode and rails. What makes it a learning run:
   from them are named once (`revoked`, from `RevocationNotice`). Every source served is recorded (`BrainRunRead`, a
   `brain.read` event).
 - **Served is not read:** only an acknowledged read is learned (`reading.acknowledge`; undo:
-  `runs.reread`).
+  `runs.reread`); run health → brain-findings.md.
 - **Triage** (`triage` module docstring) orders what is due, never filters it: a deterministic, cached, counts-only
   verdict per due session; `brain_read` serves best first and reads any due one by `source`.
 - **`brain_emit`** writes one output of a declared kind, about the run's own subject, citing sources, and a `key`

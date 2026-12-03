@@ -49,7 +49,7 @@ from apps.events import services as events
 from apps.workspaces import services as wsvc
 
 from . import actor as actor_mod
-from . import budget, groups, outputs
+from . import budget, groups, judgment, outputs
 from .models import ABOUT_A_PERSON, PROJECT, SYSTEM, BrainOutput, BrainRun, BrainTarget, OutputLineage
 
 logger = logging.getLogger(__name__)
@@ -243,22 +243,27 @@ def breadth_label(out: BrainOutput, sessions: int) -> str:
     return PATTERN if sessions >= 2 else SINGLE_SESSION
 
 
-def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited) -> BrainOutput:
+def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judged: dict | None = None) -> BrainOutput:
     """Take a repeat into `out`: one more sighting, the newer words, and lineage to what this run read. Its status is
-    left as it is (a dismissed one stays dismissed)."""
+    left as it is (a dismissed one stays dismissed), and so is a prediction still waiting to be marked."""
     from .emit import write_lineage  # noqa: PLC0415 — cycle: emit -> findings
 
     with transaction.atomic():
         locked = BrainOutput.objects.select_for_update().get(pk=out.pk)
         if locked.state != BrainOutput.ACTIVE:
             return locked                                        # withdrawn meanwhile: nothing to fold into
-        locked.seen += 1
-        locked.last_seen_at = timezone.now()
-        locked.sightings = sighted(locked.sightings, run, locked.last_seen_at)
+        last = locked.sightings[-1] if locked.sightings else {}
+        if not (judged and judged.get("link") and last.get("run") == run.pk):
+            # this run saying it again with the link of its own fix is not another sighting
+            locked.seen += 1
+            locked.last_seen_at = timezone.now()
+            locked.sightings = sighted(locked.sightings, run, locked.last_seen_at)
         if "merged_from" in (locked.body or {}) and isinstance(body, dict) and "merged_from" not in body:
             body = {**body, "merged_from": locked.body["merged_from"]}
         locked.title, locked.body = title or locked.title, body
-        locked.save(update_fields=["seen", "last_seen_at", "sightings", "title", "body", "updated_at"])
+        if judged:
+            locked.judgment = judgment.folded(judged, locked.judgment)
+        locked.save(update_fields=["judgment", "seen", "last_seen_at", "sightings", "title", "body", "updated_at"])
         write_lineage(run, locked, cited=cited)
     return locked
 
@@ -351,6 +356,16 @@ def _record(out: BrainOutput, was: str, by, acting: dict, *, kind: str = "output
                       workspace=out.workspace)
     except Exception:  # noqa: BLE001 — a log line never fails the act
         logger.exception("could not record the status change of output %s", out.pk)
+
+
+def record_restated(out: BrainOutput, was: dict, *, by, acting: dict | None, fields: list[str], titled: bool) -> None:
+    """The log line of a restatement (`judgment.restate`): which words changed and how the judgment moved, never them."""
+    def short(j: dict) -> dict:
+        return {k: j.get(k) for k in ("confidence", "stakes", "route")}
+
+    _record(out, out.status, by, {**(acting or {}), "fields": fields, "title": titled, "judgment_from": short(was),
+                                  "judgment_to": short(out.judgment)},
+            kind="output.restated", summary=f"{out.capability.slug} output {out.pk} restated")
 
 
 class MergeRefusedError(ValueError):

@@ -31,7 +31,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
-from . import groups, readers, registry
+from . import groups, health, readers, registry
 from .api_manage import flags_out, learner_refusal, may_manage, reads_out, targets_out
 from .eligibility import covers
 from .models import (
@@ -260,7 +260,8 @@ def context_shown(run: BrainRun) -> dict | None:
     it was kept."""
     if not run.context:
         return None
-    return {**run.context, "source_ids_due": [], "triage": [], "open_findings": [], "dismissed_findings": []}
+    return {**run.context, "source_ids_due": [], "triage": [], "open_findings": [], "dismissed_findings": [],
+            "predictions_due": []}
 
 
 def run_page(user, slugs, *, before: int = 0, limit: int = 25) -> dict:
@@ -302,5 +303,7 @@ def run_page(user, slugs, *, before: int = 0, limit: int = 25) -> dict:
                                                      "triage_score": verdicts[(r.pk, s.pk)][0],
                                                      "triage_reason": verdicts[(r.pk, s.pk)][1]} for s in shown],
                     "hidden": len(got) - len(shown), "unreceived": unreceived.get(r.pk, 0),
+                    "health": health.verdict(r, len(got), unreceived.get(r.pk, 0)),
+                    "problems": health.of_run(r, {r.pk: (len(got), unreceived.get(r.pk, 0))})["problems"],
                     "context": context_shown(r)})
     return {"runs": out, "next_before": rows[-1].pk if rows else 0, "done": len(page) <= limit}

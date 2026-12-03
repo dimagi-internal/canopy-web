@@ -1,0 +1,135 @@
+"""How sure a learner is of a finding, what is at stake, what should happen to it, and a claim that can be checked later.
+
+Every `finding` a run emits carries one (`BrainOutput.judgment`, `schemas.BrainJudgmentIn`): `confidence` (0 to 1) and
+the `basis` it rests on; `stakes` (low, or high: security, who may see or do what, money, sends outside, hard to undo);
+`route`, the next step (`act`: an agent ships the fix itself; `digest`: tell people in the next summary; `hold`: wait to
+see it again; `owner`: only a person can decide, asked as one `question`); a `prediction`, a claim that will be plainly
+true or false by `check_by`; and the `link` of the PR or task acting on it. High stakes never route to `act`.
+
+A prediction is marked `held` or not by a later run of the same learner and subject (`brain_mark_prediction`), which is
+told the ones due (`due_for`, in its context). A marked one moves to `scored` with the confidence it was made at, so the
+scorecard says how often each band of confidence is right (`bands`). A pending prediction outlives a repeat (`folded`):
+a finding seen weekly would otherwise never be checked. `restate` is the people's (and an admin agent's) correction of
+an open finding's words and judgment, its evidence left alone."""
+from __future__ import annotations
+
+import datetime as dt
+
+from django.db import transaction
+from django.utils import timezone
+
+from .models import BrainOutput, BrainRun
+
+ACT, DIGEST, HOLD, OWNER = "act", "digest", "hold", "owner"
+ROUTES = (ACT, DIGEST, HOLD, OWNER)
+#: How far ahead a prediction may be checked: long enough to see, soon enough to learn from.
+MAX_CHECK_DAYS = 90
+#: How many due predictions a run is told at most, oldest first.
+MAX_DUE_IN_CONTEXT = 20
+#: How many marked predictions an output keeps.
+SCORED_KEPT = 20
+#: The confidence bands of the scorecard, as (from, below).
+BANDS = ((0.0, 0.5), (0.5, 0.7), (0.7, 0.9), (0.9, 1.01))
+#: Body fields a restatement may not touch: what was read, and what was merged in.
+KEPT_IN_BODY = ("evidence", "examples", "merged_from")
+
+
+class JudgmentError(ValueError):
+    """A judgment, restatement or mark that may not be written, with why."""
+
+
+def stated(data: dict, *, now=None) -> dict:
+    """The judgment to keep for `data` (a dumped `BrainJudgmentIn`): scrubbed, its prediction's day checked and the
+    confidence it was made at written with it."""
+    from .emit import _scrub  # noqa: PLC0415 — cycle: emit -> findings -> judgment
+
+    today = (now or timezone.now()).date()
+    data = _scrub(data)
+    p = data["prediction"]
+    check_by = dt.date.fromisoformat(str(p["check_by"]))
+    if not today < check_by <= today + dt.timedelta(days=MAX_CHECK_DAYS):
+        raise JudgmentError(f"prediction.check_by must be a day after today ({today}) and within {MAX_CHECK_DAYS} days")
+    prediction = {"claim": p["claim"], "check_by": check_by.isoformat(), "confidence": data["confidence"]}
+    return {**data, "prediction": prediction, "scored": []}
+
+
+def over(new: dict, was: dict | None) -> dict:
+    """`new` in place of `was`, keeping what `was` already had marked and the link of the work on it."""
+    was = was or {}
+    return {**new, "scored": was.get("scored") or [], "link": new.get("link") or was.get("link") or ""}
+
+
+def folded(new: dict, was: dict | None) -> dict:
+    """A repeat's judgment over the finding's own: the newer view, but a prediction still waiting stays."""
+    return {**over(new, was), "prediction": (was or {}).get("prediction") or new["prediction"]}
+
+
+def restate(out: BrainOutput, data: dict, *, title: str = "", body: dict | None = None) -> BrainOutput:
+    """Say an open finding again: its judgment, and any of its words in `body` (a null removes a field). The caller has
+    checked the actor may (`findings.actor_may_set`) and records it."""
+    from . import findings  # noqa: PLC0415 — cycle: findings -> judgment
+    from .emit import MAX_BODY_CHARS, _scrub  # noqa: PLC0415 — cycle, as above
+
+    touched = sorted(set(body or {}) & set(KEPT_IN_BODY))
+    if touched:
+        raise JudgmentError(f"{', '.join(touched)} is what was read or merged and is not restated")
+    with transaction.atomic():
+        o = BrainOutput.objects.select_for_update().get(pk=out.pk)
+        if o.state != BrainOutput.ACTIVE or o.status not in findings.FOLDS_INTO:
+            raise JudgmentError(f"output {o.pk} is not open: only an open or accepted one is restated")
+        new = {**(o.body or {}), **_scrub(body or {})}
+        o.body = {k: v for k, v in new.items() if v is not None}
+        if len(str(o.body)) > MAX_BODY_CHARS:
+            raise JudgmentError(f"the body must stay within {MAX_BODY_CHARS} characters")
+        o.title = _scrub(title.strip())[:300] or o.title
+        o.judgment = over(stated(data), o.judgment)
+        o.save(update_fields=["title", "body", "judgment", "updated_at"])
+    return o
+
+
+def _pending(run: BrainRun):
+    from . import findings  # noqa: PLC0415 — cycle: findings -> judgment
+
+    return (findings._ours(run, run.scope or None).filter(judgment__has_key="prediction")
+            .filter(status__in=(findings.OPEN, findings.ACCEPTED, findings.DONE)))
+
+
+def due_for(run: BrainRun, *, limit: int = MAX_DUE_IN_CONTEXT, now=None) -> list[dict]:
+    """The predictions of this run's learner, subject and workspace whose day has come, oldest first: what it marks."""
+    today = (now or timezone.now()).date().isoformat()
+    rows = [(o.judgment["prediction"], o) for o in _pending(run) if o.judgment.get("prediction")]
+    rows = sorted(((p, o) for p, o in rows if p["check_by"] <= today), key=lambda x: (x[0]["check_by"], x[1].pk))
+    return [{"id": o.pk, "title": o.title, "status": o.status, "claim": p["claim"], "check_by": p["check_by"]}
+            for p, o in rows[:limit]]
+
+
+def mark(run: BrainRun, output_id: int, *, held: bool, why: str) -> BrainOutput:
+    """Mark the pending prediction of one of this run's own findings as having held or not, and say what showed it."""
+    from .emit import _scrub  # noqa: PLC0415 — cycle: emit -> findings -> judgment
+
+    with transaction.atomic():
+        o = _pending(run).select_for_update(of=("self",)).filter(pk=output_id).first()
+        p = (o.judgment or {}).get("prediction") if o is not None else None
+        if not p:
+            raise JudgmentError(f"output {output_id} has no prediction waiting to be marked here")
+        marked = {**p, "held": bool(held), "why": _scrub(why.strip())[:600], "at": timezone.now().isoformat(),
+                  "run": run.pk}
+        o.judgment = {**o.judgment, "prediction": None, "scored": [*(o.judgment.get("scored") or []), marked][-SCORED_KEPT:]}
+        o.save(update_fields=["judgment", "updated_at"])
+    return o
+
+
+def bands(rows) -> list[dict]:
+    """How often each band of confidence was right, over the marked predictions of `rows`, with those still pending."""
+    got = [{"low": lo, "high": min(hi, 1.0), "held": 0, "missed": 0, "pending": 0} for lo, hi in BANDS]
+
+    def band(confidence):
+        return next(b for b, (lo, hi) in zip(got, BANDS, strict=True) if lo <= float(confidence or 0) < hi)
+
+    for o in rows:
+        j = o.judgment or {}
+        for s in j.get("scored") or []:
+            band(s.get("confidence"))["held" if s.get("held") else "missed"] += 1
+        if j.get("prediction"):
+            band(j["prediction"].get("confidence"))["pending"] += 1
+    return got

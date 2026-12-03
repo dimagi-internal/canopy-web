@@ -1,0 +1,171 @@
+"""A finding says how sure it is, what is at stake, what happens next and something that can be checked: the rules of a
+judgment, a repeat's, a later run marking a prediction, the scorecard by confidence, and restating an open finding."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+
+import pytest
+from django.test import Client
+from django.utils import timezone
+from pydantic import ValidationError
+
+from apps.brain import context, emit, findings, judgment, reading, scorecard, targets
+from apps.brain.models import BrainOutput, BrainRun
+from apps.brain.schemas import BrainJudgmentIn, BrainRunContext
+from apps.events.models import Event
+from tests.fixtures.brain_findings import LINES, finding_world, start_run as _run, tied_chat as _chat
+from tests.fixtures.brain_world import member, user
+
+pytestmark = pytest.mark.django_db
+J = "application/json"
+
+
+@pytest.fixture()
+def w():
+    return finding_world()
+
+
+def _day(n):
+    return (timezone.now().date() + dt.timedelta(days=n)).isoformat()
+
+
+def _j(**kw):
+    return {"confidence": 0.8, "basis": "seen in three sessions", "stakes": "low", "route": "act", "question": "", "link": "",
+            "prediction": {"claim": "no session hits the ECS refusal again", "check_by": _day(14)}, **kw}
+
+
+def _emit(run, src, key="deploy:ecs-role", **kw):
+    return emit.emit(run, kind="finding", title=f"deploys fail on the ECS role ({key})", source_ids=[src], key=key,
+                     body={"type": "provision", "evidence": [{"source": src, "index": 1, "quote": "permission denied"}]},
+                     judged=_j(**kw))
+
+
+def _due(out, confidence=None):
+    """`out`'s prediction's day has come."""
+    p = {**out.judgment["prediction"], "check_by": _day(0)}
+    if confidence is not None:
+        p["confidence"] = confidence
+    BrainOutput.objects.filter(pk=out.pk).update(judgment={**out.judgment, "prediction": p})
+
+
+def _later(w, run, who="bob"):
+    BrainRun.objects.filter(pk=run.pk).update(state=BrainRun.DONE)
+    _chat(w["ws"], w[who], "later", LINES)
+    nxt, why = targets.start(w["target"])
+    assert nxt is not None, why
+    return nxt
+
+
+@pytest.mark.parametrize("bad", [{"confidence": 1.2}, {"stakes": "high", "route": "act"}, {"route": "owner"},
+                                 {"link": "javascript:alert(1)"}, {"route": "soon"}, {"basis": ""}])
+def test_a_judgment_that_says_too_little_or_lets_an_agent_act_on_high_stakes_is_refused(bad):
+    BrainJudgmentIn.model_validate(_j())
+    with pytest.raises(ValidationError):
+        BrainJudgmentIn.model_validate(_j(**bad))
+
+
+@pytest.mark.parametrize("days", [0, judgment.MAX_CHECK_DAYS + 1])
+def test_a_prediction_is_checked_on_a_day_to_come_within_the_limit(w, days):
+    run, [src] = _run(w)
+    with pytest.raises(emit.EmitRefusedError, match="check_by"):
+        _emit(run, src, prediction={"claim": "it will not happen again", "check_by": _day(days)})
+    assert not BrainOutput.objects.exists()
+
+
+def test_a_judgment_is_scrubbed_like_the_body(w):
+    run, [src] = _run(w)
+    token = "ghp_" + "a1B2" * 9
+    out = _emit(run, src, basis=f"the log shows {token}")
+    assert token not in json.dumps(out.judgment)
+
+
+def test_a_repeat_takes_the_newer_judgment_but_a_waiting_prediction_stays(w):
+    run, [src] = _run(w)
+    first = _emit(run, src, link="https://github.com/x/y/pull/1")
+    nxt = _later(w, run)
+    src2 = reading.read_next(nxt, limit=5)["sources"][0]["source"]
+    again = _emit(nxt, src2, confidence=0.95, prediction={"claim": "something else entirely", "check_by": _day(30)})
+    assert again.pk == first.pk and again.folded
+    assert again.judgment["confidence"] == 0.95 and again.judgment["link"].endswith("/pull/1")
+    assert again.judgment["prediction"] == first.judgment["prediction"]          # made at 0.8, still to be checked
+
+
+def test_a_run_adds_the_link_of_its_own_fix_without_counting_a_sighting(w):
+    run, [src] = _run(w)
+    first = _emit(run, src)
+    assert _emit(run, src, link="https://github.com/x/y/pull/2").pk == first.pk
+    first.refresh_from_db()
+    assert first.judgment["link"].endswith("/pull/2") and first.seen == 1
+    nxt = _later(w, run)
+    src2 = reading.read_next(nxt, limit=5)["sources"][0]["source"]
+    assert _emit(nxt, src2).seen == 2
+    again = _emit(nxt, src2, link="https://github.com/x/y/pull/3")
+    assert again.seen == 2 and len(again.sightings) == 2 and again.judgment["link"].endswith("/pull/3")
+
+
+def test_a_later_run_is_told_what_is_due_marks_it_once_and_the_scorecard_counts_it(w):
+    run, [src] = _run(w)
+    a, b, gone = _emit(run, src, key="a"), _emit(run, src, key="b"), _emit(run, src, key="c")
+    assert context.document(run)["predictions_due"] == []                         # none has come due
+    _due(a, 0.95)
+    _due(b)
+    _due(gone)
+    findings.set_status(BrainOutput.objects.get(pk=a.pk), "done", by=w["owner"])   # a done finding's still counts
+    findings.set_status(BrainOutput.objects.get(pk=gone.pk), "dismissed", by=w["owner"])
+    nxt = _later(w, run)
+    doc = context.document(nxt)
+    assert [p["id"] for p in doc["predictions_due"]] == [a.pk, b.pk]
+    BrainRunContext.model_validate(doc)
+    assert any("brain_mark_prediction" in line and "Predictions" in line for line in context.prompt_lines(nxt))
+    judgment.mark(nxt, a.pk, held=False, why="two sessions hit it again")
+    judgment.mark(nxt, b.pk, held=True, why="no session hit it")
+    with pytest.raises(judgment.JudgmentError):
+        judgment.mark(nxt, a.pk, held=True, why="changed my mind")
+    a.refresh_from_db()
+    assert a.judgment["prediction"] is None and a.judgment["scored"][0]["held"] is False
+    assert context.document(nxt)["predictions_due"] == []
+    card = scorecard.scorecard(w["owner"], w["ws"].slug, [w["ws"].slug], as_person=True)
+    bands = {x["low"]: (x["held"], x["missed"], x["pending"]) for x in card["targets"][0]["bands"]}
+    assert bands == {0.0: (0, 0, 0), 0.5: (0, 0, 0), 0.7: (1, 0, 1), 0.9: (0, 1, 0)}
+
+
+def test_a_run_marks_only_its_own_learners_findings(w):
+    run, [src] = _run(w)
+    out = _emit(run, src)
+    BrainOutput.objects.filter(pk=out.pk).update(subject="other")
+    with pytest.raises(judgment.JudgmentError):
+        judgment.mark(run, out.pk, held=True, why="not this run's to mark")
+
+
+def _post(u, out, body):
+    c = Client()
+    c.force_login(u)
+    return c.post(f"/api/w/{out.workspace_id}/brain/outputs/{out.pk}/restate", data=json.dumps(body), content_type=J)
+
+
+def test_restating_keeps_the_evidence_and_what_was_marked_and_is_logged(w):
+    run, [src] = _run(w)
+    out = _emit(run, src)
+    BrainOutput.objects.filter(pk=out.pk).update(body={**out.body, "proof": "old"},
+                                                 judgment={**out.judgment, "scored": [{"held": True, "confidence": 0.8}]})
+    r = _post(w["owner"], out, {"judgment": _j(stakes="high", route="owner", question="Close it? Yes."),
+                                "title": "Say it plainly", "body": {"proof": None, "suggested_fix": "one line"}})
+    assert r.status_code == 200, r.content
+    got = r.json()
+    assert got["title"] == "Say it plainly" and "proof" not in got["body"] and got["body"]["suggested_fix"] == "one line"
+    assert got["body"]["evidence"] == out.body["evidence"] and got["judgment"]["scored"] and got["status"] == "open"
+    logged = Event.objects.get(kind="output.restated")
+    assert logged.payload["judgment_to"]["route"] == "owner" and "plainly" not in json.dumps(logged.payload)
+    assert _post(w["owner"], out, {"judgment": _j(), "body": {"evidence": []}}).status_code == 422
+    findings.set_status(BrainOutput.objects.get(pk=out.pk), "done", by=w["owner"])
+    assert _post(w["owner"], out, {"judgment": _j()}).status_code == 422
+
+
+def test_only_the_people_who_act_for_its_audience_restate_a_finding(w):
+    run, [src] = _run(w)
+    out = _emit(run, src)
+    plain, stranger = user("plain"), user("stranger")
+    member(plain, w["ws"])
+    assert _post(plain, out, {"judgment": _j()}).status_code in (403, 404)
+    assert _post(stranger, out, {"judgment": _j()}).status_code in (403, 404)

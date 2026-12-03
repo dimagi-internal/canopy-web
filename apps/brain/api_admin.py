@@ -22,7 +22,7 @@ from apps.workspaces.gates import require as require_role
 from apps.workspaces.links import scoped_url
 
 from . import actor as actor_mod
-from . import cascade, findings, fixes, outputs, person, registry, reporting, scope, targets
+from . import cascade, findings, fixes, judgment, outputs, person, registry, reporting, scope, targets
 from .models import BrainCapability, BrainOutput, OutputLineage, SourceLink
 from .schemas import (
     BrainOutputFixOut,
@@ -30,6 +30,7 @@ from .schemas import (
     BrainOutputMergeIn,
     BrainOutputOut,
     BrainOutputStatusIn,
+    BrainRestateIn,
     CapabilityIn,
     CapabilityOut,
     CapabilityPatch,
@@ -274,6 +275,7 @@ def _outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "sessions_seen": reach[o.pk]["sessions"], "people_seen": reach[o.pk]["people"],
              "breadth": findings.breadth_label(o, reach[o.pk]["sessions"]),
              "sightings": findings.sighting_times(o),
+             "judgment": o.judgment or {},
              "may_set_status": may_set(o),
              "fixer": ({"slug": f.slug, "name": f.display_name} if (f := fixer[o.pk]) is not None else None),
              "fix_session": fixing.get(o.pk),
@@ -282,6 +284,19 @@ def _outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "hidden_sessions": sum(1 for s in cited.get(str(o.pk), []) if s not in named),
              "source_sessions": [{"source": src, **named[s]} for src, s in by_source.get(str(o.pk), []) if s in named]}
             for o in rows]
+
+
+def _settable_or_refuse(request: HttpRequest, actor, output_id: int) -> BrainOutput:
+    """An output `actor` sees and acts for: a 404 for one they do not see, a 403 for one that is not theirs to set."""
+    out = (BrainOutput.objects.select_related("capability", "status_by")
+           .filter(pk=output_id, state=BrainOutput.ACTIVE, workspace_id__in=wsvc.request_member_slugs(request))
+           .first())
+    if out is None or not outputs.visible_to(actor.user, as_person=not actor.is_agent,
+                                             acting=actor if actor.is_agent else None).filter(pk=out.pk).exists():
+        raise ProblemError(404, "No such output", type_=TYPE_NOT_FOUND)
+    if not findings.actor_may_set(actor, out):
+        raise ProblemError(403, "Only the people who act for its audience set its status", type_=TYPE_FORBIDDEN)
+    return out
 
 
 @router.post("/brain/outputs/{output_id}/status", response={200: BrainOutputOut, **refusals(403, 404, 422)},
@@ -296,14 +311,7 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
     actor = actor_mod.of(request)
     user = actor.user
     acting = actor if actor.is_agent else None
-    out = (BrainOutput.objects.select_related("capability", "status_by")
-           .filter(pk=output_id, state=BrainOutput.ACTIVE, workspace_id__in=wsvc.request_member_slugs(request))
-           .first())
-    if out is None or not outputs.visible_to(user, as_person=not actor.is_agent, acting=acting).filter(
-            pk=out.pk).exists():
-        raise ProblemError(404, "No such output", type_=TYPE_NOT_FOUND)
-    if not findings.actor_may_set(actor, out):
-        raise ProblemError(403, "Only the people who act for its audience set its status", type_=TYPE_FORBIDDEN)
+    out = _settable_or_refuse(request, actor, output_id)
     try:
         out = findings.set_status(out, payload.status, by=user, acting=actor.record() if actor.is_agent else None)
     except ValueError as e:
@@ -383,6 +391,27 @@ def merge_outputs(request: HttpRequest, output_id: int, payload: BrainOutputMerg
     except findings.MergeRefusedError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     out.refresh_from_db()
+    return _outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
+
+
+@router.post("/brain/outputs/{output_id}/restate", response={200: BrainOutputOut, **refusals(403, 404, 422)},
+             summary="Correct an open finding: its judgment and its words")
+@gate("brain.manage", "self", kind="action")  # its audience's actors (findings.actor_may_set, actor.of)
+def restate_output(request: HttpRequest, output_id: int, payload: BrainRestateIn) -> dict:
+    """Say an open finding again after checking it: how sure, the stakes, the next step and its prediction, and any of its
+    words that were wrong. Its evidence, sightings and what was already marked are kept. Yours by the rule that sets a
+    status (`set_output_status`), and recorded in its workspace's log."""
+    actor = actor_mod.of(request)
+    user = actor.user
+    acting = actor if actor.is_agent else None
+    out = _settable_or_refuse(request, actor, output_id)
+    try:
+        was = out.judgment or {}
+        out = judgment.restate(out, payload.judgment.model_dump(mode="json"), title=payload.title, body=payload.body)
+    except judgment.JudgmentError as e:
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
+    findings.record_restated(out, was, by=user, acting=actor.record() if actor.is_agent else None,
+                             fields=sorted(payload.body), titled=bool(payload.title.strip()))
     return _outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
 
 

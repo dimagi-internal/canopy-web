@@ -306,6 +306,9 @@ class BrainOutput(models.Model):
     recurs_of = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="recurrences")
     #: When each emit saw it (`findings.SIGHTINGS_KEPT` newest, ISO times with the run): its sightings over time.
     sightings = models.JSONField(default=list, blank=True, db_default=[])
+    #: How sure its learner is, what is at stake, the next step and a prediction to check (`judgment`); {} on an output
+    #: that is not a finding.
+    judgment = models.JSONField(default=dict, blank=True, db_default={})
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -391,6 +394,10 @@ class BrainRun(models.Model):
     #: The context document the run was started with (`context.document`, typed by `schemas.BrainRunContext`, with
     #: its `version`): what its turn was told, kept as it was told. Ids and names, never a word of a session.
     context = models.JSONField(default=dict, blank=True, db_default={})
+    #: What stopped it, as its own turn reported it (`health.report`, `brain_report`): a list of `{kind, detail,
+    #: sources, at}`, the detail scrubbed and about the run, never a session's words. A run cannot emit a finding about
+    #: its own reading (a finding quotes a session it read), so this is where that goes.
+    problems = models.JSONField(default=list, blank=True, db_default=[])
 
     @property
     def subject_user_id(self) -> int | None:

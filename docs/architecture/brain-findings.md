@@ -39,3 +39,27 @@ computed, nothing deleted). The window is its body's `type`, else its `signal`, 
 `fade_days_by_type`; a finding of no known type takes the target's `fade_days` (21 unless set) (`budget.fade_days_for`).
 A faded finding is left out of runs' context, listed last on the page, fresh again when a
 repeat folds in or someone sets it open or accepted (`set_status` moves its `last_seen_at`).
+
+## How sure, and what happens next (`apps/brain/judgment.py`)
+
+A `finding` carries a **judgment** (`BrainOutput.judgment`, required by `brain_emit`): a `confidence` from 0 to 1 and the
+`basis` it rests on; the `stakes` (high: security, who may see or do what, money, sends outside, hard to undo); a
+`route`, the next step (`act`, an agent ships the fix; `digest`; `hold`; `owner`, a person decides one `question`), where
+high stakes are never `act`; a `prediction`, a claim with a `check_by` day within 90; and the `link` of the work on it.
+A repeat brings the newer judgment, but a prediction still waiting stays, so a finding seen every week is still checked.
+
+A later run of the same learner, subject and workspace is told the predictions whose day has come (`predictions_due`) and
+marks each held or not with what showed it (`brain_mark_prediction`, `POST /api/brain/run/prediction`). A marked one is
+kept with the confidence it was made at (`scored`), and the scorecard counts them per band of confidence. An open finding
+is said again by the people who may set its status, or an admin agent under the same rule
+(`POST /api/w/<ws>/brain/outputs/{id}/restate`): its judgment and its words, never its evidence, as an `output.restated`
+event that names what changed and not the words. The Findings tab filters by next step.
+
+## Run health (`apps/brain/health.py`, `alerts_run_health.py`)
+
+A finding must quote a session the run read, so a run cannot write one about its own trouble. Run health carries
+that instead, as counts and kinds, never a session's words: each finished run gets a verdict (`health.verdict`:
+`blind` when none of what it was served arrived, `partial`, `troubled` when its own turn reported a problem with
+`brain_report`, `ok`; a failed turn is `failed` and has its own alert). The scorecard lists each target's latest runs
+with theirs, the runs list shows it per run, and while a target's latest finished run is unhealthy its accountable
+person holds a `learning_run_health` alert, which the next clean run ends.

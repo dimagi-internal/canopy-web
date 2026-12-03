@@ -14,7 +14,7 @@ are scrubbed like every learning read, keys as well as values. Emitting the same
 
 Every piece of evidence (`body.evidence`, `{source, index, quote}`) must be a quote of a row this run read
 (`grounding.check`): one that is not is refused whole, naming the item and why, so the run fixes it and emits again.
-The sources evidence names are cited with the ones in `source_ids`."""
+The sources evidence names are cited with the ones in `source_ids`. A finding carries its `judgment` (`judgment`)."""
 from __future__ import annotations
 
 import hashlib
@@ -26,7 +26,7 @@ from django.utils import timezone
 from apps.agents.models import AgentProject
 from apps.common import redact
 
-from . import associate, budget, findings, grounding, learning_reads, reading
+from . import associate, budget, findings, grounding, judgment, learning_reads, reading
 from .eligibility import eligible
 from .models import BrainOutput, BrainRun, BrainRunRead, BrainSource, OutputLineage, SourceLink
 
@@ -45,7 +45,7 @@ ONE_PROJECTS = ("update_draft", "contributor_page")
 
 
 def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_id: str = "", key: str = "",
-         same_as: int | None = None):
+         same_as: int | None = None, judged: dict | None = None):
     """Write one output, or fold a repeat into the open one it matches (`findings`). Returns the output; `folded` on
     it says which happened."""
     cap = run.capability
@@ -92,9 +92,16 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
     workspace = workspaces.pop()
     fingerprint = hashlib.sha256(json.dumps([kind, clean_title, scrubbed, ids], sort_keys=True,
                                             default=str).encode()).hexdigest()
+    try:
+        judged = judgment.stated(judged) if judged else None
+    except judgment.JudgmentError as e:
+        raise EmitRefusedError(str(e)) from e
     with transaction.atomic():
         existing = BrainOutput.objects.filter(run=run, fingerprint=fingerprint).first()
         if existing is not None:
+            if judged:                           # the same words again, with the link of the work now on it
+                existing.judgment = judgment.folded(judged, existing.judgment)
+                existing.save(update_fields=["judgment", "updated_at"])
             existing.folded = False
             return existing
         if same_as is not None:
@@ -105,7 +112,7 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
         else:
             repeat = findings.match(run, kind=kind, key=clean_key, workspace=workspace)
         if repeat is not None:                   # a repeat costs no output of the budget
-            out = findings.fold(repeat, run, title=clean_title, body=scrubbed, cited=ids)
+            out = findings.fold(repeat, run, title=clean_title, body=scrubbed, cited=ids, judged=judged)
             out.folded = True
             return out
         if run.subject_type == "group" and len({p for s in sources for p in reading.tied_to(run, s)}) < 2:
@@ -119,7 +126,7 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
         out = BrainOutput.objects.create(
             capability=cap, kind=kind, workspace_id=workspace, subject_type=run.subject_type,
             subject=run.subject, title=clean_title, body=scrubbed, turn_id=turn_id, run=run,
-            fingerprint=fingerprint, key=clean_key, last_seen_at=now, sightings=findings.sighted([], run, now),
+            fingerprint=fingerprint, key=clean_key, judgment=judged or {}, last_seen_at=now, sightings=findings.sighted([], run, now),
             recurs_of=findings.came_back_of(run, kind=kind, key=clean_key, workspace=workspace))
         write_lineage(run, out, cited=ids)
     out.folded = False
