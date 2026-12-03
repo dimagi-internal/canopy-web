@@ -197,6 +197,18 @@ class RunnerFleet(models.Model):
     #: routed as the fleet, so a new member joins with these rows and a change to one
     #: member's rows reaches all of them; kept here so it outlives every member.
     routing = models.JSONField(default=dict, blank=True)
+    #: A machine in service this long is replaced by a clean one and deleted
+    #: (`fleet_replacements.py`). NULL: only when a person asks.
+    rotate_after_hours = models.PositiveIntegerField(null=True, blank=True)
+    #: Minutes running work on a machine being emptied gets before it is stopped and
+    #: carried on elsewhere (`RunnerLeave.time_limit_minutes`); 0 is no limit.
+    drain_minutes = models.PositiveIntegerField(default=30, db_default=30)
+    #: {instance id: iso time} — when the scaler first saw each machine in service, which
+    #: its age counts from: a spare waits in the warm pool for days without ageing.
+    in_service_since = models.JSONField(default=dict, blank=True, db_default={})
+    #: What stops canopy-web replacing or removing any machine, as of the last tick ("" when
+    #: nothing does): the group is set up to keep used machines.
+    group_problem = models.CharField(max_length=300, blank=True, default="", db_default="")
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=PENDING)
     approved_at = models.DateTimeField(null=True, blank=True)
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
@@ -209,6 +221,67 @@ class RunnerFleet(models.Model):
 
     def __str__(self) -> str:  # pragma: no cover
         return f"fleet:{self.name}"
+
+
+class RunnerFleetReplacement(models.Model):
+    """One used machine of a fleet on its way out, and the record of how it went
+    (`apps/harness/fleet_replacements.py`): emptied, then deleted with its disk, never
+    stopped and kept. Usually a clean machine is started first and takes its sessions
+    over; one the fleet no longer needs (`IDLE`) goes to a machine already there."""
+
+    AGE, ASKED, IDLE = "age", "asked", "idle"
+    REASON_CHOICES = [(AGE, "Reached its age"), (ASKED, "A person asked"), (IDLE, "No longer needed")]
+
+    WAITING, STARTING, DRAINING, DELETING = "waiting", "starting", "draining", "deleting"
+    DONE, CANCELLED, GONE = "done", "cancelled", "gone"
+    STATUS_CHOICES = [
+        (WAITING, "Waiting its turn"), (STARTING, "Its replacement is starting"),
+        (DRAINING, "Moving its sessions"), (DELETING, "Being deleted"), (DONE, "Deleted"),
+        (CANCELLED, "Cancelled"), (GONE, "Left the fleet by itself")]
+    #: At most one machine of a fleet is in one of these.
+    ACTIVE = (STARTING, DRAINING, DELETING)
+    OPEN = (WAITING, *ACTIVE)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    fleet = models.ForeignKey(RunnerFleet, on_delete=models.CASCADE, related_name="replacements")
+    instance_id = models.CharField(max_length=32)
+    #: The machine that takes over ("" until it is ready).
+    replacement_instance_id = models.CharField(max_length=32, blank=True, default="")
+    reason = models.CharField(max_length=10, choices=REASON_CHOICES)
+    asked_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                 null=True, blank=True, related_name="+")
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=WAITING)
+    #: What it waits for now, in one sentence; and, when a person should look, what is wrong.
+    note = models.CharField(max_length=500, blank=True, default="")
+    problem = models.CharField(max_length=500, blank=True, default="")
+    problem_since = models.DateTimeField(null=True, blank=True)
+    #: Every problem it had, `[{"at": iso time, "problem": str}]`: what the trial is judged on.
+    problems = models.JSONField(default=list, blank=True)
+    #: Work in progress: the machines in service before a clean one was asked for (so the
+    #: new one is told apart), the runners whose leave this started, and
+    #: {session id: {"state", "ended", "refused"}} over every leave it started.
+    in_service_before = models.JSONField(default=list, blank=True)
+    leaves = models.JSONField(default=list, blank=True)
+    sessions = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    ready_at = models.DateTimeField(null=True, blank=True)
+    drained_at = models.DateTimeField(null=True, blank=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["fleet"], condition=models.Q(status__in=["starting", "draining", "deleting"]),
+                                    name="one_active_replacement_per_fleet"),
+            models.UniqueConstraint(fields=["fleet", "instance_id"],
+                                    condition=models.Q(status__in=["waiting", "starting", "draining", "deleting"]),
+                                    name="one_open_replacement_per_machine"),
+        ]
+
+    def count(self, **want) -> int:
+        """How many of its sessions match: `count(state="moved", ended="stopped")`."""
+        return sum(1 for s in (self.sessions or {}).values() if all(s.get(k) == v for k, v in want.items()))
 
 
 class RunnerFleetTree(models.Model):

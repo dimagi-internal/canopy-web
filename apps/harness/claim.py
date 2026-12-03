@@ -238,9 +238,8 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
     # `expire_stale_drills`).
     if runner.live_status != Runner.ONLINE:
         return None
-    # A fleet member takes work only while in service: one the scaler is draining
-    # (`fleets.py`) stays idle until it is scaled in on the next tick, and one
-    # going into the warm pool would be stopped under the turn.
+    # A fleet member takes work only while in service: a spare is about to be stopped
+    # into the warm pool, and one that was emptied is being deleted (`fleets.py`).
     if runner.fleet_id is not None and runner.power != Runner.POWER_ON:
         return None
     # A LEAVING box (`RunnerLeave`, `canopy_sessions.runner_leave`) takes nothing new:

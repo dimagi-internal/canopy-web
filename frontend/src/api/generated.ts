@@ -13152,6 +13152,119 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runner-fleets/{fleet_id}/rotation": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Set when a fleet replaces its machines
+         * @description A machine in service for `rotate_after_hours` is replaced: a clean one is started,
+         *     the old one's sessions move to it, and the old one is deleted with its disk, one
+         *     machine at a time. Null turns that off. `drain_minutes` is how long running work
+         *     gets, on any machine being emptied, before it is stopped and carried on where it
+         *     lands (0: no limit).
+         */
+        readonly put: operations["set_runner_fleet_rotation"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runner-fleets/{fleet_id}/machines": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * A runner fleet's machines
+         * @description Each machine that has joined, longest in service first, then the spares: its age,
+         *     its disk, and how many open sessions each tree's runner on it holds. One AWS is
+         *     still starting is not here until it joins.
+         */
+        readonly get: operations["list_runner_fleet_machines"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runner-fleets/{fleet_id}/replacements": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The machines a fleet replaced or removed
+         * @description Newest first, the open ones included: why each went, how long its replacement took
+         *     to be ready, what became of its sessions, and every problem it had.
+         */
+        readonly get: operations["list_runner_fleet_replacements"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runner-fleets/{fleet_id}/machines/{instance_id}/replace": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Replace a machine of a runner fleet now
+         * @description Start a clean machine, move this one's sessions to it, then delete this one with its
+         *     disk. One machine is replaced at a time, so it may wait for another. Nothing is
+         *     deleted while work is still on it; asking again for a machine being emptied tries
+         *     again what could not move. 422 for a spare, which has never done work.
+         */
+        readonly post: operations["replace_runner_fleet_machine"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runner-fleets/{fleet_id}/replacements/{replacement_id}/cancel": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Stop replacing a machine
+         * @description Keep this machine: it takes work again. Sessions that already moved stay where they
+         *     are, and a run that was stopped to move its session carries on here. A machine kept
+         *     this way is left alone for as long as the fleet's age. 409 once it is empty and being
+         *     deleted; ending one that has ended changes nothing.
+         */
+        readonly post: operations["cancel_runner_fleet_replacement"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runner-fleets/{fleet_id}/retire": {
         readonly parameters: {
             readonly query?: never;
@@ -45270,6 +45383,18 @@ export interface components {
             readonly max_members: number;
             /** Member Turns */
             readonly member_turns: number;
+            /** Rotate After Hours */
+            readonly rotate_after_hours?: number | null;
+            /**
+             * Drain Minutes
+             * @default 30
+             */
+            readonly drain_minutes: number;
+            /**
+             * Group Problem
+             * @default
+             */
+            readonly group_problem: string;
             /**
              * Credential Set Id
              * Format: uuid
@@ -45559,6 +45684,198 @@ export interface components {
             readonly min_members: number;
             /** Max Members */
             readonly max_members: number;
+        };
+        /**
+         * RunnerFleetRotationIn
+         * @description Both settings, as they should be. Either takes effect on the scaler's next tick; a
+         *     machine already being emptied keeps the limit it started with.
+         */
+        readonly RunnerFleetRotationIn: {
+            /** Rotate After Hours */
+            readonly rotate_after_hours?: number | null;
+            /**
+             * Drain Minutes
+             * @default 30
+             */
+            readonly drain_minutes: number;
+        };
+        /**
+         * RunnerFleetMachineOut
+         * @description One machine of a fleet, with every tree's runner on it.
+         */
+        readonly RunnerFleetMachineOut: {
+            /** Instance Id */
+            readonly instance_id: string;
+            /** State */
+            readonly state: string;
+            /** In Service Since */
+            readonly in_service_since?: string | null;
+            /** Due At */
+            readonly due_at?: string | null;
+            /** Disk Pct */
+            readonly disk_pct?: number | null;
+            /** Replacement Id */
+            readonly replacement_id?: string | null;
+            /**
+             * Taking Over From
+             * @default
+             */
+            readonly taking_over_from: string;
+            /**
+             * Runners
+             * @default []
+             */
+            readonly runners: readonly components["schemas"]["RunnerFleetMachineRunnerOut"][];
+        };
+        /**
+         * RunnerFleetMachineRunnerOut
+         * @description One runner on a machine: one workspace tree's.
+         */
+        readonly RunnerFleetMachineRunnerOut: {
+            /**
+             * Runner Id
+             * Format: uuid
+             */
+            readonly runner_id: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Live Status */
+            readonly live_status: string;
+            /** Open Sessions */
+            readonly open_sessions: number;
+        };
+        /** RunnerFleetProblemOut */
+        readonly RunnerFleetProblemOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            readonly at: string;
+            /** Problem */
+            readonly problem: string;
+        };
+        /**
+         * RunnerFleetReplacementOut
+         * @description A used machine being emptied and deleted, or one that was: kept as history.
+         */
+        readonly RunnerFleetReplacementOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /** Instance Id */
+            readonly instance_id: string;
+            /**
+             * Replacement Instance Id
+             * @default
+             */
+            readonly replacement_instance_id: string;
+            /** Reason */
+            readonly reason: string;
+            /**
+             * Asked By Email
+             * @default
+             */
+            readonly asked_by_email: string;
+            /** Status */
+            readonly status: string;
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
+            /**
+             * Problem
+             * @default
+             */
+            readonly problem: string;
+            /** Problem Since */
+            readonly problem_since?: string | null;
+            /**
+             * Problems
+             * @default []
+             */
+            readonly problems: readonly components["schemas"]["RunnerFleetProblemOut"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /** Started At */
+            readonly started_at?: string | null;
+            /** Ready At */
+            readonly ready_at?: string | null;
+            /** Ready After S */
+            readonly ready_after_s?: number | null;
+            /** Drained At */
+            readonly drained_at?: string | null;
+            /** Ended At */
+            readonly ended_at?: string | null;
+            /**
+             * Moved
+             * @default 0
+             */
+            readonly moved: number;
+            /**
+             * Closed
+             * @default 0
+             */
+            readonly closed: number;
+            /**
+             * Stopped
+             * @default 0
+             */
+            readonly stopped: number;
+            /**
+             * Asking
+             * @default 0
+             */
+            readonly asking: number;
+            /**
+             * Refused
+             * @default 0
+             */
+            readonly refused: number;
+            /**
+             * Runners
+             * @default []
+             */
+            readonly runners: readonly components["schemas"]["RunnerFleetReplacementRunnerOut"][];
+        };
+        /**
+         * RunnerFleetReplacementRunnerOut
+         * @description Where emptying one of the machine's runners stands (`GET /runners/{id}/leave` has
+         *     each session, for that runner's owner).
+         */
+        readonly RunnerFleetReplacementRunnerOut: {
+            /**
+             * Runner Id
+             * Format: uuid
+             */
+            readonly runner_id: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Mine */
+            readonly mine: boolean;
+            /** Deadline */
+            readonly deadline?: string | null;
+            /** Done */
+            readonly done: boolean;
+            /** Remaining */
+            readonly remaining: number;
+            /** Moved */
+            readonly moved: number;
+            /** Closed */
+            readonly closed: number;
+            /** Refused */
+            readonly refused: number;
+            /** Executing */
+            readonly executing: number;
         };
         /**
          * RunnerCredentialSetCandidateOut
@@ -77796,6 +78113,124 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["RunnerFleetOut"];
+                };
+            };
+        };
+    };
+    readonly set_runner_fleet_rotation: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RunnerFleetRotationIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerFleetOut"];
+                };
+            };
+        };
+    };
+    readonly list_runner_fleet_machines: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["RunnerFleetMachineOut"][];
+                };
+            };
+        };
+    };
+    readonly list_runner_fleet_replacements: {
+        readonly parameters: {
+            readonly query?: {
+                readonly limit?: number;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["RunnerFleetReplacementOut"][];
+                };
+            };
+        };
+    };
+    readonly replace_runner_fleet_machine: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+                readonly instance_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerFleetReplacementOut"];
+                };
+            };
+        };
+    };
+    readonly cancel_runner_fleet_replacement: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+                readonly replacement_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerFleetReplacementOut"];
                 };
             };
         };

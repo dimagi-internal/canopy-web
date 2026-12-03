@@ -55,6 +55,7 @@ SOURCES: list[str] = [
     "apps.harness.alerts.device_key",
     "apps.harness.alerts.runner_code",
     "apps.harness.alerts.runner_refresh",
+    "apps.harness.alerts.runner_fleet",
     "apps.harness.alerts.agent_routing",
     "apps.harness.alerts.project_opt_in",
     "apps.harness.alerts.trigger",

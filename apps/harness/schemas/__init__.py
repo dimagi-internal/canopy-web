@@ -83,8 +83,11 @@ from .device_keys import (  # noqa: F401
 )
 from .fleets import (  # noqa: F401
     RunnerFleetIn,
+    RunnerFleetMachineOut,
     RunnerFleetMemberOut,
     RunnerFleetOut,
+    RunnerFleetReplacementOut,
+    RunnerFleetRotationIn,
     RunnerFleetSizeIn,
     RunnerFleetTreeApproveIn,
     RunnerFleetTreeIn,

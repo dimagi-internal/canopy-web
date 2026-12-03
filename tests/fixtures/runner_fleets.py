@@ -27,6 +27,7 @@ class FakeAws:
         self.calls: list[tuple] = []
         self.deleted = False  # `fleet.sh down` deleted the stack, and the group with it
         self.refused = False  # ... and the stack's policy that let canopy-web read it
+        self.reuses = False  # an old group: a used machine goes back to the warm pool
 
     def add(self, iid, *, lifecycle="InService", state="running", group=GROUP):
         self.instances[iid] = {"state": state, "group": group, "lifecycle": lifecycle, "protected": True}
@@ -40,9 +41,18 @@ class FakeAws:
             raise fleets.AwsError("describe group: AccessDenied")
         if name != GROUP or self.deleted:
             return None
-        return {"desired": self.desired, "instances": [
+        return {"desired": self.desired, "reuses": self.reuses, "instances": [
             {"id": k, "lifecycle": v["lifecycle"], "protected": v["protected"]}
             for k, v in self.instances.items() if v["group"] == GROUP]}
+
+    def settle(self) -> list[str]:
+        """What Auto Scaling does between ticks when asked for fewer: delete instances in
+        service that nothing protects. The ids it deleted."""
+        up = [k for k, v in self.instances.items() if v["lifecycle"] == "InService"]
+        free = [k for k in up if not self.instances[k]["protected"]][:max(0, len(up) - self.desired)]
+        for k in free:
+            del self.instances[k]
+        return free
 
     def set_desired(self, name, n):
         self.calls.append(("desired", n))

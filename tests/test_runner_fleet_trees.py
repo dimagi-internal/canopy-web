@@ -37,7 +37,9 @@ from apps.harness.models import (
     RunnerCredentialSet,
     RunnerDeviceKey,
     RunnerFleet,
+    RunnerFleetReplacement,
     RunnerFleetTree,
+    RunnerLeave,
     Turn,
 )
 from apps.passkeys.testing import grant_step_up
@@ -507,39 +509,38 @@ def test_a_machine_with_one_busy_runner_is_never_drained(two_trees, aws):
     _turn(w["mara"], "running", status=Turn.RUNNING, claimed_by=m2, claimed_at=timezone.now())
     fleets.tick()
     # I2's connect runner is idle, but its marshellis runner is busy: the machine stays.
-    assert Runner.objects.get(pk=h2.pk).power == Runner.POWER_ON
-    assert Runner.objects.get(pk=m2.pk).power == Runner.POWER_ON
+    assert not RunnerLeave.objects.filter(runner__in=[h2, m2]).exists()
 
 
-def test_an_idle_machine_is_drained_and_stopped_with_all_its_runners(two_trees, aws):
+def test_an_idle_machine_is_emptied_and_deleted_with_all_its_runners(two_trees, aws):
     w = two_trees
     aws.add(I2)
     aws.desired = 2
     _member(w, I2), _member(w, I2, w["tree"])
     fleets.tick()
-    draining = list(Runner.objects.filter(fleet=w["fleet"], power=Runner.POWER_DRAINING))
-    assert len(draining) == 2 and len({r.instance_id for r in draining}) == 1
-    for r in draining:
-        assert claim.claim_next_turn(r) is None
+    leaves = list(RunnerLeave.objects.select_related("runner", "to_runner"))
+    assert len(leaves) == 2 and len({x.runner.instance_id for x in leaves}) == 1
+    for x in leaves:
+        # Each to its own tree's runner, as that runner's owner.
+        assert x.to_runner.fleet_tree_id == x.runner.fleet_tree_id and x.started_by_id == x.runner.owner_id
+        assert claim.claim_next_turn(x.runner) is None
     fleets.tick()
-    iid = draining[0].instance_id
+    iid = leaves[0].runner.instance_id
     assert set(Runner.objects.filter(instance_id=iid).values_list("power", flat=True)) == {Runner.POWER_STOPPED}
     assert aws.calls == [("protect", iid, False), ("desired", 1)]
 
 
-def test_work_for_one_tree_puts_a_draining_machine_back_for_both(two_trees, aws):
+def test_work_for_one_tree_keeps_a_machine_being_emptied_for_both(two_trees, aws):
     w = two_trees
     aws.add(I2)
     aws.desired = 2
     h2, m2 = _member(w, I2), _member(w, I2, w["tree"])
     Runner.objects.filter(instance_id=I1).update(power_changed_at=timezone.now())
     fleets.tick()
-    assert Runner.objects.get(pk=m2.pk).power == Runner.POWER_DRAINING
-    RunnerAssignment.objects.get_or_create(agent=w["mara"], runner=m2, defaults={"rank": 1})
-    _turn(w["mara"], "k1")
+    assert set(RunnerLeave.objects.values_list("runner_id", flat=True)) == {h2.pk, m2.pk}
+    _turn(w["mara"], "k1", age_seconds=120)
     fleets.tick()
-    assert {Runner.objects.get(pk=h2.pk).power, Runner.objects.get(pk=m2.pk).power} == {Runner.POWER_ON}
-    assert ("desired", 1) not in aws.calls
+    assert not RunnerLeave.objects.exists() and aws.calls == []
 
 
 def test_growth_counts_machines_not_runners(two_trees, aws):
@@ -718,18 +719,19 @@ def test_a_key_the_fleet_ever_used_is_never_another_trees(world, case):
         assert _ask_tree(world, ecdh=ECDH_M).status_code == 201
 
 
-def test_a_re_attach_never_undoes_a_drain(world, sts, aws):
-    _tree(world)
+def test_a_re_attach_never_puts_back_a_machine_being_deleted(world, sts, aws):
+    tree = _tree(world)
     aws.add(I1)
     box = Machine(I1)
     ids = box.join(sts).json()["runners"]
-    Runner.objects.filter(pk__in=ids.values()).update(power=Runner.POWER_DRAINING)
+    Runner.objects.filter(pk__in=ids.values()).update(power=Runner.POWER_STOPPED)
+    RunnerFleetReplacement.objects.create(fleet=tree.fleet, instance_id=I1, reason="idle", status="deleting")
     assert box.join(sts).status_code == 200      # canopy-pair asking again for a waiting tree
     assert set(Runner.objects.filter(pk__in=ids.values()).values_list("power", flat=True)) == {
-        Runner.POWER_DRAINING}
+        Runner.POWER_STOPPED}
 
 
-def test_stopping_a_machine_records_no_other_trees_runner_name(two_trees, aws):
+def test_removing_a_machine_records_no_other_trees_runner_name(two_trees, aws):
     from apps.events.models import Activity
 
     w = two_trees
@@ -799,10 +801,10 @@ def test_a_held_tree_holds_no_machine_up(two_trees, aws):
     WorkspaceMembership.objects.filter(workspace=w["m"], user=w["mo"]).update(role=WorkspaceMembership.EDITOR)
     fleets.tick()
     # One machine (its connect runner idle, its marshellis runner held) is drained…
-    draining = list(Runner.objects.filter(fleet=w["fleet"], power=Runner.POWER_DRAINING))
-    assert len(draining) == 1 and draining[0].fleet_tree_id is None
+    (leave,) = RunnerLeave.objects.select_related("runner")
+    assert leave.runner.fleet_tree_id is None
     fleets.tick()
-    iid = draining[0].instance_id
+    iid = leave.runner.instance_id
     assert set(Runner.objects.filter(instance_id=iid).values_list("power", flat=True)) == {Runner.POWER_STOPPED}
 
 
@@ -816,11 +818,10 @@ def test_work_only_a_held_tree_could_take_grows_nothing(two_trees, aws):
     assert ("desired", 3) not in aws.calls and not any(c[0] == "desired" for c in aws.calls)
 
 
-def test_a_machine_whose_leaving_runner_still_owes_work_is_never_parked(two_trees, aws, monkeypatch):
+def test_a_machine_whose_leaving_runner_still_owes_work_is_never_deleted(two_trees, aws, monkeypatch):
     """A leaving runner that still owes a handoff keeps its whole machine up (`RunnerLeave`),
     whichever tree it serves, while its other runner sits idle or held."""
     from apps.canopy_sessions import runner_leave
-    from apps.harness.models import RunnerLeave
 
     w = two_trees
     aws.add(I2)
@@ -829,8 +830,8 @@ def test_a_machine_whose_leaving_runner_still_owes_work_is_never_parked(two_tree
     m2 = _member(w, I2, w["tree"])
     Runner.objects.filter(instance_id=I1).update(power_changed_at=timezone.now())   # I1 is busy-ish
     RunnerLeave.objects.create(runner=m2, to_any=True)
-    monkeypatch.setattr(runner_leave, "holds_work", lambda r: r.pk == m2.pk)
+    monkeypatch.setattr(runner_leave, "owes", lambda r: (int(r.pk == m2.pk), []))
     fleets.tick()
     fleets.tick()
-    assert not Runner.objects.filter(instance_id=I2, power__in=[Runner.POWER_DRAINING, Runner.POWER_STOPPED]).exists()
+    assert not Runner.objects.filter(instance_id=I2, power=Runner.POWER_STOPPED).exists()
     assert ("desired", 1) not in aws.calls

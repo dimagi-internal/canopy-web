@@ -24,7 +24,8 @@ One job on the off-request clock (`apps/common/ticks.py`), `tick`, every
 RUNNER_SCALER_TICK_S (default 30 s), per active fleet:
 
 1. read the group; a member's `power` follows its instance (`InService` on,
-   `Pending` waking, `Warmed:*` stopped). A member whose instance left the group is
+   `Pending` waking, `Warmed:*` stopped: a spare that is set up and has never done
+   work). A member whose instance left the group is
    retired, and a turn it was running is queued again;
 2. **fail over**: a chat bound to a member that is gone, with a turn waiting, is
    moved to a live member (`placement.move_queued_turns`, carrying its work when the
@@ -33,11 +34,11 @@ RUNNER_SCALER_TICK_S (default 30 s), per active fleet:
 3. **grow** when turns the fleet could take have waited past RUNNER_WAKE_AFTER_S
    (60 s), not counting a turn queued only behind its own agent's or session's
    current turn: `ceil(starving / member_turns)` more members, up to `max_members`;
-4. **shrink** by one member that has been idle RUNNER_IDLE_STOP_S (30 min) while
-   the fleet is above `min_members`: drained on one tick (the claim refuses it),
-   then — still idle — its scale-in protection lifted and the desired capacity
-   lowered by one, which puts it back in the warm pool. AWS never picks a busy
-   member: every member is protected until canopy-web lifts it;
+4. **replace and remove** used machines (`fleet_replacements.py`): one that has reached
+   the fleet's age, that a person asked to replace, or that has been idle
+   RUNNER_IDLE_STOP_S (30 min) above `min_members` is emptied and then deleted with its
+   disk, one at a time. AWS never picks a member: every one is protected from scale-in
+   until canopy-web has emptied it;
 5. refresh the fleet's copy of each vault key from a member that holds it.
 
 Members are routed AS THE FLEET (`sync_routing`): a member joins with the rows its
@@ -54,8 +55,8 @@ root workspace, who owns its runners; `approve_tree`), its own key and copies,
 its own credential set, its own routing, fail-over only to its own runners. A
 fleet's own tree is the fleet row; another is a `RunnerFleetTree` row; code that
 treats both alike calls either a *holder* (`holder_of`). The scaler sizes ONE
-group for every tree's work and counts INSTANCES: a member is idle, drained and
-stopped only with all its runners (`_instances`).
+group for every tree's work and counts INSTANCES: a member is idle, emptied and
+deleted only with all its runners (`_instances`).
 """
 from __future__ import annotations
 
@@ -76,7 +77,7 @@ from apps.common import ticks
 from apps.events import activity
 from apps.workspaces import permissions as perms
 
-from . import aws_iam_proof, credential_sets, device_keys
+from . import aws_iam_proof, credential_sets, device_keys, fleet_replacements
 from .claim_reach import _assignment_rows_for_turns, _coverage
 from .models import (
     SERVES,
@@ -87,6 +88,7 @@ from .models import (
     RunnerCredentialSet,
     RunnerDeviceKey,
     RunnerFleet,
+    RunnerFleetReplacement,
     RunnerFleetTree,
     RunnerInvitation,
     RunnerLeave,
@@ -220,8 +222,9 @@ class Aws:
         return found
 
     def group(self, name: str) -> dict | None:
-        """`{"desired", "instances": [{"id", "lifecycle", "protected"}]}` for the
-        group and its warm pool, or None when there is no such group."""
+        """`{"desired", "reuses", "instances": [{"id", "lifecycle", "protected"}]}` for the
+        group and its warm pool, or None when there is no such group. `reuses`: a member
+        scaled in is stopped and kept in the warm pool, not deleted."""
         out = self._call("describe group", self._asg.describe_auto_scaling_groups,
                          AutoScalingGroupNames=[name])
         groups = out.get("AutoScalingGroups") or []
@@ -233,7 +236,9 @@ class Aws:
         warm = self._call("describe warm pool", self._asg.describe_warm_pool, AutoScalingGroupName=name)
         rows += [{"id": i["InstanceId"], "lifecycle": i.get("LifecycleState", ""), "protected": False}
                  for i in warm.get("Instances") or []]
-        return {"desired": int(g.get("DesiredCapacity") or 0), "instances": rows}
+        reuse = (warm.get("WarmPoolConfiguration") or {}).get("InstanceReusePolicy") or {}
+        return {"desired": int(g.get("DesiredCapacity") or 0), "instances": rows,
+                "reuses": bool(reuse.get("ReuseOnScaleIn"))}
 
     def set_desired(self, name: str, n: int) -> None:
         self._call("set desired capacity", self._asg.set_desired_capacity,
@@ -319,6 +324,9 @@ def approve(invitation: RunnerInvitation, user) -> None:
 def retire(fleet: RunnerFleet) -> None:
     """No more members join, and the scaler leaves its group alone. Its members
     are retired as their instances go (`fleet.sh down` sets the group to zero)."""
+    for row in fleet.replacements.filter(status__in=RunnerFleetReplacement.OPEN).exclude(
+            status=RunnerFleetReplacement.DELETING):
+        fleet_replacements.cancel(row)
     RunnerFleet.objects.filter(pk=fleet.pk).update(status=RunnerFleet.RETIRED, updated_at=timezone.now())
 
 
@@ -626,10 +634,9 @@ def join(*, fleet: RunnerFleet, caller_arn: str, name: str, host: str, capabilit
 
 
 def _reattach_power(r: Runner, power: str) -> None:
-    """A re-attach reports what AWS says, but never undoes the scaler's own drain:
-    a member being drained stays drained (and refused by the claim) until the
-    scaler stops or undrains it, however often its box pairs again."""
-    if r.power == Runner.POWER_DRAINING and power == Runner.POWER_ON:
+    """A re-attach reports what AWS says, but never puts back a machine that was emptied
+    and is being deleted, however often its box pairs again."""
+    if power == Runner.POWER_ON and r.instance_id in fleet_replacements.going(r.fleet):
         return
     _set_power(r, power)
 
@@ -1184,6 +1191,9 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
                    .select_related("owner", "fleet", "fleet_tree")
                    .prefetch_related("declared_flags", "enrollments"))
 
+    if group is not None:
+        fleet_replacements.track(fleet, group, members, now)
+    going = fleet_replacements.going(fleet)
     # 1. what AWS says each member is — per MACHINE, the same for all its runners
     live: list[Runner] = []
     machine_power: dict[str, str] = {}
@@ -1201,18 +1211,17 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
         if not runners:
             continue
         power = power_of(inst["lifecycle"])
-        if power == Runner.POWER_ON and any(m.power == Runner.POWER_DRAINING for m in runners
-                                            if m.fleet_tree_id not in held):
-            power = Runner.POWER_DRAINING  # the scaler's own state, until it acts on it
+        if iid in going:
+            power = Runner.POWER_STOPPED  # emptied, and AWS has not deleted it yet
         elif power == Runner.POWER_ON and not inst["protected"]:
-            # In service and unprotected: one back from the warm pool. Protected
-            # again, so the only member AWS can ever scale in is one canopy-web drained.
+            # In service and unprotected: one from the warm pool. Protected, so the only
+            # member AWS can ever scale in is one canopy-web emptied.
             aws.protect(fleet.group_name, iid, True)
         for m in runners:
             # A held tree's runner is up but takes nothing; the machine's own power
             # (`machines` below) is read from its other runners and from AWS.
             mine = power
-            if m.fleet_tree_id in held and power in (Runner.POWER_ON, Runner.POWER_DRAINING):
+            if m.fleet_tree_id in held and power == Runner.POWER_ON:
                 mine = Runner.POWER_HELD
             _set_power(m, mine, now)
         machine_power[iid] = power
@@ -1230,8 +1239,7 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
 
     # 3. grow — by machines: one more member is one more runner for every tree
     machines = _instances(live)
-    in_service = {i: rs for i, rs in machines.items()
-                  if machine_power[i] in (Runner.POWER_ON, Runner.POWER_DRAINING)}
+    in_service = {i: rs for i, rs in machines.items() if machine_power[i] == Runner.POWER_ON}
     coming = [i for i, rs in machines.items() if machine_power[i] == Runner.POWER_WAKING]
     # Members AWS has not joined yet (launching, still installing) count as coming too.
     unjoined = sum(1 for i in in_group if i not in machines
@@ -1240,100 +1248,27 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
     # for that tree would be held too.
     starving = set().union(*(f[m.pk].starving for m in live if m.power != Runner.POWER_HELD)) if live else set()
     desired = group["desired"]
+    # 4. replace and remove used machines — first, so that work which wants a machine the
+    # fleet was about to delete keeps that one rather than starting another.
+    moved, resized = fleet_replacements.step(fleet_replacements.View(
+        fleet=fleet, aws=aws, group=group, machines=machines, facts=f, starving=bool(starving), now=now))
+    did += moved
     want = desired
-    if starving:
+    if starving and not resized:
         absorbs = (len(coming) + unjoined) * fleet.member_turns
         extra = math.ceil(max(0, len(starving) - absorbs) / fleet.member_turns)
         want = min(fleet.max_members, max(desired, len(in_service) + len(coming) + unjoined + extra))
-    want = max(want, fleet.min_members)
-    if want > desired:
+    want = max(want, fleet_replacements.floor(fleet))
+    if want > desired and not resized:
         aws.set_desired(fleet.group_name, want)
         did.append(f"desired {desired} → {want} for {len(starving)} waiting turn(s)")
         activity.emit(activity.RUNNER_FLEET_SCALED, workspace=fleet.workspace_id, surface="runner",
                       ref=str(fleet.pk), meta={"fleet": fleet.name, "from": desired, "to": want,
                                                "waiting": len(starving)})
-        desired = want
-
-    # 4. shrink (never while anything waits)
-    elif not starving:
-        did += _shrink(fleet, aws, in_service, f, desired, now)
 
     # 5. each tree's copy of each vault key
     for holder in _holders(fleet):
         refresh_wraps(holder)
-    return did
-
-
-def _idle(fx: Facts, now: dt.datetime) -> bool:
-    if fx.executing or fx.queued:
-        return False
-    return fx.idle_since is None or now - fx.idle_since >= idle_stop_after()
-
-
-def _busy(runners: list[Runner], f: dict) -> bool:
-    """Work keeps a machine up: what any runner on it runs, and what an unheld one could
-    take (a held runner takes nothing, so work waiting for it does not count)."""
-    return any(f[r.pk].executing or (f[r.pk].queued and r.power != Runner.POWER_HELD) for r in runners)
-
-
-def _shrink(fleet: RunnerFleet, aws: Aws, in_service: dict[str, list[Runner]], f: dict, desired: int,
-            now: dt.datetime) -> list[str]:
-    """`in_service`: each machine in service, with every runner on it. A machine is
-    drained, and stopped, with ALL its runners: the claim refuses each of them while
-    it drains, and any one with work puts the machine back — including a leaving
-    runner that still owes a handoff (or holds work no move carried): the warm pool
-    would stop it under that work."""
-    from apps.canopy_sessions.runner_leave import holds_work  # noqa: PLC0415 — canopy_sessions imports harness
-
-    did: list[str] = []
-    runners = [r for rs in in_service.values() for r in rs]
-    leaving = set(RunnerLeave.objects.filter(runner__in=runners).values_list("runner_id", flat=True))
-    holding = {r.pk for r in runners if r.pk in leaving and holds_work(r)}
-    draining = [i for i, rs in in_service.items() if any(r.power == Runner.POWER_DRAINING for r in rs)]
-    for iid in draining:
-        rs = in_service[iid]
-        if (_busy(rs, f) or any(r.pk in holding for r in rs) or len(in_service) <= fleet.min_members
-                or desired <= fleet.min_members):
-            for r in rs:
-                if r.power != Runner.POWER_HELD:  # a held tree's runner stays held
-                    _set_power(r, Runner.POWER_ON, now)
-            did.append(f"undrained {', '.join(r.name for r in rs)}")
-            continue
-        # Still idle a whole tick after the claim stopped giving it work: lift its
-        # protection and take one off the group — the one unprotected instance is
-        # the one AWS scales in, back into the warm pool.
-        aws.protect(fleet.group_name, iid, False)
-        aws.set_desired(fleet.group_name, desired - 1)
-        minutes = int(idle_stop_after().total_seconds() // 60)
-        note = f"stopped by canopy-web after {minutes} min idle — the fleet starts a member when work arrives"
-        for r in rs:
-            _set_power(r, Runner.POWER_STOPPED, now, note=note)
-        names = ", ".join(r.name for r in rs)
-        activity.emit(activity.RUNNER_FLEET_SCALED, workspace=fleet.workspace_id, surface="runner",
-                      ref=str(fleet.pk), meta={"fleet": fleet.name, "from": desired, "to": desired - 1,
-                                               # The machine, never another tree's runner name.
-                                               "instance": iid})
-        did.append(f"desired {desired} → {desired - 1}: {names} back to the warm pool")
-        return did  # one member per tick
-    if draining or len(in_service) <= fleet.min_members:
-        return did
-    idle = [i for i, rs in in_service.items()
-            if all(_idle(f[r.pk], now) if r.power == Runner.POWER_ON and r.live_status == Runner.ONLINE
-                   # A held runner takes nothing: it keeps a machine up only while it
-                   # still runs what it had before it was held.
-                   else (r.power == Runner.POWER_HELD and not f[r.pk].executing) for r in rs)
-            and any(r.power == Runner.POWER_ON for r in rs)
-            and not any(r.pk in holding for r in rs)]
-    if idle:
-        # The machine whose LAST runner to do anything did it longest ago.
-        def last_active(i):
-            seen = [f[r.pk].idle_since for r in in_service[i] if f[r.pk].idle_since is not None]
-            return max(seen) if seen else now - idle_stop_after() * 100
-        iid = min(idle, key=last_active)
-        for r in in_service[iid]:
-            if r.power != Runner.POWER_HELD:
-                _set_power(r, Runner.POWER_DRAINING, now)
-        did.append(f"draining {', '.join(r.name for r in in_service[iid])}")
     return did
 
 

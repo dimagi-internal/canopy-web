@@ -56,6 +56,11 @@ def test_the_warm_pool_holds_exactly_its_size(rendered):
     assert "MaxGroupPreparedCapacity: !Ref WarmPoolSize" in rendered
 
 
+def test_a_used_machine_is_deleted_and_never_put_back_in_the_warm_pool(rendered):
+    # canopy-web replaces nothing in a group that keeps them (`RunnerFleet.group_problem`).
+    assert "InstanceReusePolicy: { ReuseOnScaleIn: false }" in rendered
+
+
 def test_a_member_runs_tree_runners_only_and_is_never_a_sensitive_data_box():
     """A multi-tree fleet's members run one runner per tree (`Runners`), never an
     agent's own runner, and `RunnerDataMode` stays fixed empty."""

@@ -189,16 +189,16 @@ class Runner(models.Model):
     credential_set = models.ForeignKey("RunnerCredentialSet", on_delete=models.SET_NULL,
                                        null=True, blank=True, related_name="runners")
     # Where the fleet scaler has a member, not whether it heartbeats: `live_status`
-    # still answers that. ON (in service), DRAINING (idle, claims refused, scaled
-    # in on the next tick if still idle), STOPPED (in the group's warm pool),
-    # WAKING (coming into service). Always ON for a runner that is not a member.
-    POWER_ON, POWER_DRAINING, POWER_STOPPED, POWER_WAKING = "on", "draining", "stopped", "waking"
+    # still answers that. ON (in service), STOPPED (a spare in the group's warm
+    # pool, or a machine being deleted), WAKING (coming into service). One being
+    # emptied is ON and leaving (`RunnerLeave`). Always ON for a runner that is not a member.
+    POWER_ON, POWER_STOPPED, POWER_WAKING = "on", "stopped", "waking"
     #: A fleet tree's runner while its tree has lost a right (`fleets.tree_lost`): up,
     #: but it claims nothing (the claim takes only `on`) until the right returns or the
     #: grace runs out and the tree is retired.
     POWER_HELD = "held"
-    POWER_CHOICES = [(POWER_ON, "On"), (POWER_DRAINING, "Draining"),
-                     (POWER_STOPPED, "Stopped"), (POWER_WAKING, "Waking"), (POWER_HELD, "Held")]
+    POWER_CHOICES = [(POWER_ON, "On"), (POWER_STOPPED, "Stopped"), (POWER_WAKING, "Waking"),
+                     (POWER_HELD, "Held")]
     power = models.CharField(max_length=10, choices=POWER_CHOICES, default=POWER_ON)
     power_changed_at = models.DateTimeField(null=True, blank=True)
     # When this runner last posted a WHOLESALE open-session report. OBSERVED, never
