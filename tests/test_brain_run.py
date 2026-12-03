@@ -519,6 +519,27 @@ def test_reread_marks_a_run_s_uncited_reads_not_read(w):
     assert reading.candidates(runs.start(w["pace"], subject=w["carol"])).filter(pk=src.pk).exists()
 
 
+def test_reread_keeps_only_what_an_output_cites(w):
+    alone = []
+    for i in range(2):
+        s = Session.objects.create(workspace=w["ws"], created_by=w["carol"], origin=Session.ORIGIN_WEB, title=f"s{i}")
+        Message.objects.create(session=s, role=Message.USER, turn_index=0, plaintext=f"line number {i} said here",
+                               author={"user_id": w["carol"].pk})
+        alone.append(sources.for_session(s))
+    w["other_session"].delete()
+    LearningConsent.objects.create(user=w["carol"], classes=["individual"])
+    run = runs.start(w["pace"], subject=w["carol"])
+    page = reading.read_next(run, limit=5)
+    assert len(page["sources"]) == 2
+    quoted, unquoted = alone
+    emit.emit(run, kind="note", title="t", source_ids=[quoted.pk],
+              body={"evidence": [{"source": quoted.pk, "index": 0, "quote": "line number 0 said here"}]})
+    runs.finish(run, ok=True)
+    assert runs.reread(run) == 1
+    assert {r.source_id: r.received for r in BrainRunRead.objects.filter(run=run)} == {quoted.pk: True,
+                                                                                         unquoted.pk: False}
+
+
 def test_one_read_serves_at_most_the_call_budget_and_never_splits_a_source(w, monkeypatch):
     alone = [Session.objects.create(workspace=w["ws"], created_by=w["carol"], origin=Session.ORIGIN_WEB,
                                     title=f"s{i}") for i in range(3)]

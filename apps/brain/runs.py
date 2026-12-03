@@ -200,7 +200,9 @@ def reread(run: BrainRun, *, sources=None) -> int:
         qs = qs.filter(source_id__in=[int(s) for s in sources])
     else:
         outputs = [str(pk) for pk in run.outputs.values_list("pk", flat=True)]
-        cited = OutputLineage.objects.filter(output_kind="brain.output", output_id__in=outputs).values("source_id")
+        # Lineage holds every source the run had read for each output; only `cited` ones were quoted or named.
+        cited = OutputLineage.objects.filter(output_kind="brain.output", output_id__in=outputs,
+                                             cited=True).values("source_id")
         qs = qs.exclude(source_id__in=cited)
     return qs.update(received=False, received_through=None)
 
