@@ -165,7 +165,7 @@ def test_a_run_stops_reading_cleanly_at_its_budget_of_sessions(w):
     targets.set_budget(w["target"], max_sources_per_run=3)
     run = _start(w)
     page = reading.read_next(run, limit=5)
-    assert len(page["sources"]) == 3 and page["done"] is True and page["budget"]["stopped"] == "sources"
+    assert len(page["sources"]) == 3 and page["done"] is False and page["budget"]["stopped"] == "sources"
     again = reading.read_next(run, after=page["next_after"], limit=5)
     assert again["sources"] == [] and again["done"] is True
 

@@ -53,12 +53,15 @@ from . import (
     participants,
     readers,
     registry,
+    runs,
     sources,
     targets,
 )
 from .api_admin import _cap_out
 from .models import ABOUT_A_PERSON, BrainCapability, BrainRun, BrainRunArtifact, BrainTarget
 from .schemas import (
+    BrainRunRereadIn,
+    BrainRunRereadOut,
     BrainRunState,
     BrainTargetBudgetIn,
     BrainTargetIn,
@@ -480,6 +483,30 @@ def run_learning_target(request: HttpRequest, target_id: int) -> dict:
     return {"id": run.pk, "learner": t.capability.slug, "purpose": run.purpose, "subject_type": run.subject_type,
             "subject": subject, "scope": run.scope, "state": run.state, "created_at": run.created_at,
             "finished_at": None, "reads": 0, "sessions": [], "hidden": 0}
+
+
+@router.post("/brain/runs/{run_id}/reread", response={200: BrainRunRereadOut, **refusals(403, 404)},
+             summary="Have a run's reads read again (its target's owners and admins)")
+@gate("brain.manage", kind="action")  # a manager of its target's workspace or above, or the project's (actor.of)
+def reread_run(request: HttpRequest, run_id: int, payload: BrainRunRereadIn) -> dict:
+    """When a run was served sessions it never got to read (its answers lost on the way), its reads still count as
+    learned and later runs skip those sessions. This marks them not read, so the next run of the same learner reads
+    them again, whole. By default every read of the run that none of its outputs cites; `sources` names them instead."""
+    actor = actor_mod.of(request)
+    ws = _pinned(request)
+    run = BrainRun.objects.filter(pk=run_id, target__isnull=False).select_related("target", "capability").first()
+    t = _target_or_404(ws, run.target_id) if run is not None else None
+    if run is None or t is None:
+        raise ProblemError(404, "No such run here", type_=TYPE_NOT_FOUND)
+    if not may_manage_target(actor, t.workspace_id, t.project):
+        raise ProblemError(403, f"Only the owners and admins of {t.workspace_id} (or an ancestor's) have it read again",
+                           type_=TYPE_FORBIDDEN)
+    actor_mod.note(request, actor)
+    n = runs.reread(run, sources=payload.sources)
+    actor_mod.event(actor, kind="brain.run_reread", summary=f"had {n} reads of {run.capability.slug}'s run {run.pk} "
+                    "read again", workspace=t.workspace, payload={"run": run.pk, "unread": n,
+                                                                    "sources": payload.sources})
+    return {"run": run.pk, "unread": n}
 
 
 @router.patch("/brain/targets/{target_id}/budget", response={200: BrainTargetOut, **refusals(403, 404, 422)},

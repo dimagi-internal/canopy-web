@@ -27,6 +27,16 @@ def reads(ws, on: bool | None = True, by=None):
     learning_reads.set_reads(ws, on, by=by)
 
 
+def read_page(run, limit=5, **kw) -> dict:
+    """One page of `brain_read`, acknowledged as a reader does by asking past it (`reading.acknowledge`), without
+    serving the next page: what it served counts as read once the run ends clean."""
+    from apps.brain import reading
+    page = reading.read_next(run, limit=limit, **kw)
+    if page["sources"]:
+        reading.acknowledge(run, after=page["next_after"], index=page["next_index"])
+    return page
+
+
 def aim(cap, workspace, project=None, by=None, **kw):
     """Aim a learner at a workspace (or a project of it): a target with its own schedule (`targets.add`)."""
     return targets.add(cap, workspace=workspace, project=project, by=by or cap.registered_by, **kw)
