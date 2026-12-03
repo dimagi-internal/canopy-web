@@ -14,11 +14,16 @@ from apps.brain import context, emit, findings, judgment, reading, scorecard, ta
 from apps.brain.models import BrainOutput, BrainRun
 from apps.brain.schemas import BrainJudgmentIn, BrainRunContext
 from apps.events.models import Event
+from tests.fixtures.brain_findings import LINES, finding_world, start_run as _run, tied_chat as _chat
 from tests.fixtures.brain_world import member, user
-from tests.test_brain_findings_quality import LINES, _chat, _run, w  # noqa: F401 — `w` is the fixture
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
+
+
+@pytest.fixture()
+def w():
+    return finding_world()
 
 
 def _day(n):
@@ -44,7 +49,7 @@ def _due(out, confidence=None):
     BrainOutput.objects.filter(pk=out.pk).update(judgment={**out.judgment, "prediction": p})
 
 
-def _later(w, run, who="bob"):  # noqa: F811
+def _later(w, run, who="bob"):
     BrainRun.objects.filter(pk=run.pk).update(state=BrainRun.DONE)
     _chat(w["ws"], w[who], "later", LINES)
     nxt, why = targets.start(w["target"])
@@ -61,21 +66,21 @@ def test_a_judgment_that_says_too_little_or_lets_an_agent_act_on_high_stakes_is_
 
 
 @pytest.mark.parametrize("days", [0, judgment.MAX_CHECK_DAYS + 1])
-def test_a_prediction_is_checked_on_a_day_to_come_within_the_limit(w, days):  # noqa: F811
+def test_a_prediction_is_checked_on_a_day_to_come_within_the_limit(w, days):
     run, [src] = _run(w)
     with pytest.raises(emit.EmitRefusedError, match="check_by"):
         _emit(run, src, prediction={"claim": "it will not happen again", "check_by": _day(days)})
     assert not BrainOutput.objects.exists()
 
 
-def test_a_judgment_is_scrubbed_like_the_body(w):  # noqa: F811
+def test_a_judgment_is_scrubbed_like_the_body(w):
     run, [src] = _run(w)
     token = "ghp_" + "a1B2" * 9
     out = _emit(run, src, basis=f"the log shows {token}")
     assert token not in json.dumps(out.judgment)
 
 
-def test_a_repeat_takes_the_newer_judgment_but_a_waiting_prediction_stays(w):  # noqa: F811
+def test_a_repeat_takes_the_newer_judgment_but_a_waiting_prediction_stays(w):
     run, [src] = _run(w)
     first = _emit(run, src, link="https://github.com/x/y/pull/1")
     nxt = _later(w, run)
@@ -86,7 +91,7 @@ def test_a_repeat_takes_the_newer_judgment_but_a_waiting_prediction_stays(w):  #
     assert again.judgment["prediction"] == first.judgment["prediction"]          # made at 0.8, still to be checked
 
 
-def test_a_run_adds_the_link_of_its_own_fix_without_counting_a_sighting(w):  # noqa: F811
+def test_a_run_adds_the_link_of_its_own_fix_without_counting_a_sighting(w):
     run, [src] = _run(w)
     first = _emit(run, src)
     assert _emit(run, src, link="https://github.com/x/y/pull/2").pk == first.pk
@@ -99,7 +104,7 @@ def test_a_run_adds_the_link_of_its_own_fix_without_counting_a_sighting(w):  # n
     assert again.seen == 2 and len(again.sightings) == 2 and again.judgment["link"].endswith("/pull/3")
 
 
-def test_a_later_run_is_told_what_is_due_marks_it_once_and_the_scorecard_counts_it(w):  # noqa: F811
+def test_a_later_run_is_told_what_is_due_marks_it_once_and_the_scorecard_counts_it(w):
     run, [src] = _run(w)
     a, b, gone = _emit(run, src, key="a"), _emit(run, src, key="b"), _emit(run, src, key="c")
     assert context.document(run)["predictions_due"] == []                         # none has come due
@@ -125,7 +130,7 @@ def test_a_later_run_is_told_what_is_due_marks_it_once_and_the_scorecard_counts_
     assert bands == {0.0: (0, 0, 0), 0.5: (0, 0, 0), 0.7: (1, 0, 1), 0.9: (0, 1, 0)}
 
 
-def test_a_run_marks_only_its_own_learners_findings(w):  # noqa: F811
+def test_a_run_marks_only_its_own_learners_findings(w):
     run, [src] = _run(w)
     out = _emit(run, src)
     BrainOutput.objects.filter(pk=out.pk).update(subject="other")
@@ -139,7 +144,7 @@ def _post(u, out, body):
     return c.post(f"/api/w/{out.workspace_id}/brain/outputs/{out.pk}/restate", data=json.dumps(body), content_type=J)
 
 
-def test_restating_keeps_the_evidence_and_what_was_marked_and_is_logged(w):  # noqa: F811
+def test_restating_keeps_the_evidence_and_what_was_marked_and_is_logged(w):
     run, [src] = _run(w)
     out = _emit(run, src)
     BrainOutput.objects.filter(pk=out.pk).update(body={**out.body, "proof": "old"},
@@ -157,7 +162,7 @@ def test_restating_keeps_the_evidence_and_what_was_marked_and_is_logged(w):  # n
     assert _post(w["owner"], out, {"judgment": _j()}).status_code == 422
 
 
-def test_only_the_people_who_act_for_its_audience_restate_a_finding(w):  # noqa: F811
+def test_only_the_people_who_act_for_its_audience_restate_a_finding(w):
     run, [src] = _run(w)
     out = _emit(run, src)
     plain, stranger = user("plain"), user("stranger")
