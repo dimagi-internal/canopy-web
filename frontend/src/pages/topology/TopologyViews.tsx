@@ -3,10 +3,11 @@ import { NavLink, useParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { scopedPath } from '../../lib/scopedLinks'
 
-/** The three views of one fleet: the map, and the two tables it is drawn from. */
+/** The map, the tables it is drawn from, and the cloud fleets whose machines come and go. */
 const VIEWS = [
   { to: '', label: 'Map' },
   { to: '/runners', label: 'Runners' },
+  { to: '/fleets', label: 'Fleets' },
   { to: '/agents', label: 'Agent access' },
 ]
 
@@ -19,7 +20,7 @@ export function TopologyViews(): JSX.Element {
         <NavLink
           key={v.label}
           to={`${base}${v.to}`}
-          end
+          end={v.to !== '/fleets'}
           className={({ isActive }) =>
             clsx(
               'inline-flex min-h-9 items-center rounded-md px-3 text-[13px]',

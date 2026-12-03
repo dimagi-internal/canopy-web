@@ -391,6 +391,21 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When you want to know which runner each agent\'s runs land on.',
   },
   {
+    path: '/w/:workspace/settings/topology/fleets',
+    title: 'Runner fleets',
+    use: 'When you want to see the cloud machines you run, or change how they are replaced.',
+  },
+  {
+    path: '/w/:workspace/settings/topology/fleets/:fleetId',
+    title: 'Runner fleet',
+    use: 'When you want to replace a machine, or see how the last replacements went.',
+  },
+  {
+    path: '/w/:workspace/settings/topology/fleets/:fleetId/machines/:instanceId',
+    title: 'Fleet machine',
+    use: 'When a machine is being replaced and you want to know what it still waits for.',
+  },
+  {
     path: '/w/:workspace/runners/:runnerId',
     home: '/w/:workspace/settings/topology/runners',
     title: 'Runner',

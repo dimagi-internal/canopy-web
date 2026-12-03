@@ -181,6 +181,19 @@ def unpause_runner(request: HttpRequest, runner_id: uuid.UUID):
     return _with_roots(request, runner)
 
 
+def _leave_out(request: HttpRequest, report: dict) -> dict:
+    """The report with each session's name, for those the asker may read: a runner's
+    administrator may empty it without reading what its people say."""
+    from apps.canopy_sessions import access  # noqa: PLC0415 — canopy_sessions imports harness
+
+    names = {str(pk): (title, ws) for pk, title, ws in access.readable_sessions(request.user)
+             .filter(pk__in=[s["session_id"] for s in report["sessions"]])
+             .values_list("pk", "title", "workspace_id")}
+    for s in report["sessions"]:
+        s["title"], s["workspace"] = names.get(s["session_id"], ("", ""))
+    return report
+
+
 @router.post("/runners/{runner_id}/leave", response=RunnerLeaveOut)
 @gate("runner", setting=True)
 def leave_runner(request: HttpRequest, runner_id: uuid.UUID, payload: RunnerLeaveIn):
@@ -231,7 +244,7 @@ def leave_runner(request: HttpRequest, runner_id: uuid.UUID, payload: RunnerLeav
     out = runner_leave.drain(runner.pk)
     if out is None:  # a drain already running holds it; it answers on the next read
         out = runner_leave.report(runner.leave)
-    return out
+    return _leave_out(request, out)
 
 
 @router.get("/runners/{runner_id}/leave", response=RunnerLeaveOut)
@@ -247,7 +260,7 @@ def get_runner_leave(request: HttpRequest, runner_id: uuid.UUID):
         runner=runner).first()
     if leave is None:
         return {"runner": runner.name, "leaving": False}
-    return runner_leave.report(leave)
+    return _leave_out(request, runner_leave.report(leave))
 
 
 @router.post("/runners/{runner_id}/leave/cancel", response=RunnerLeaveOut)

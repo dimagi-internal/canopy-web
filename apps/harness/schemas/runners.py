@@ -811,6 +811,9 @@ class RunnerLeaveIn(Schema):
 
 class RunnerLeaveSessionOut(Schema):
     session_id: str
+    # Its name and where its page is; "" for one the asker may not read.
+    title: str = ""
+    workspace: str = ""
     # waiting (still to move), moved, closed, refused (stays on the box).
     state: str
     why: str = ""

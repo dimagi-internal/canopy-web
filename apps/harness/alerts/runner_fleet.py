@@ -27,7 +27,7 @@ STUCK_AFTER = timedelta(minutes=10)
 
 
 def _path(fleet: RunnerFleet) -> str:
-    return scoped_path(fleet.workspace_id, "/settings/topology/runners")
+    return scoped_path(fleet.workspace_id, f"/settings/topology/fleets/{fleet.pk}")
 
 
 def reconcile(now) -> list[Raise]:

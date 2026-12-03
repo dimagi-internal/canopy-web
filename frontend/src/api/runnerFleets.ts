@@ -1,0 +1,66 @@
+// The cloud fleets the signed-in person owns: their machines, how they are replaced, and how
+// each replacement went (`apps/harness/fleet_replacements.py`). Owner-only on the server.
+import { apiV2 } from './client.v2'
+import type { components } from './generated'
+import { unwrap } from './problem'
+
+export type RunnerFleetOut = components['schemas']['RunnerFleetOut']
+export type RunnerFleetMachineOut = components['schemas']['RunnerFleetMachineOut']
+export type RunnerFleetReplacementOut = components['schemas']['RunnerFleetReplacementOut']
+export type RunnerFleetRotationIn = components['schemas']['RunnerFleetRotationIn']
+export type RunnerFleetSizeIn = components['schemas']['RunnerFleetSizeIn']
+export type RunnerLeaveOut = components['schemas']['RunnerLeaveOut']
+export type RunnerLeaveSessionOut = components['schemas']['RunnerLeaveSessionOut']
+
+const fleetPath = (fleetId: string) => ({ params: { path: { fleet_id: fleetId } } })
+
+export async function listRunnerFleets(): Promise<RunnerFleetOut[]> {
+  return unwrap(await apiV2.GET('/api/harness/runner-fleets/'), 'listRunnerFleets') as RunnerFleetOut[]
+}
+
+export async function getRunnerFleet(id: string): Promise<RunnerFleetOut> {
+  return unwrap(await apiV2.GET('/api/harness/runner-fleets/{fleet_id}', fleetPath(id)), 'getRunnerFleet') as RunnerFleetOut
+}
+
+export async function listFleetMachines(id: string): Promise<RunnerFleetMachineOut[]> {
+  const res = await apiV2.GET('/api/harness/runner-fleets/{fleet_id}/machines', fleetPath(id))
+  return unwrap(res, 'listFleetMachines') as RunnerFleetMachineOut[]
+}
+
+export async function listFleetReplacements(id: string): Promise<RunnerFleetReplacementOut[]> {
+  const res = await apiV2.GET('/api/harness/runner-fleets/{fleet_id}/replacements', fleetPath(id))
+  return unwrap(res, 'listFleetReplacements') as RunnerFleetReplacementOut[]
+}
+
+export async function setFleetSize(id: string, body: RunnerFleetSizeIn): Promise<RunnerFleetOut> {
+  const res = await apiV2.PUT('/api/harness/runner-fleets/{fleet_id}/size', { ...fleetPath(id), body })
+  return unwrap(res, 'setFleetSize') as RunnerFleetOut
+}
+
+export async function setFleetRotation(id: string, body: RunnerFleetRotationIn): Promise<RunnerFleetOut> {
+  const res = await apiV2.PUT('/api/harness/runner-fleets/{fleet_id}/rotation', { ...fleetPath(id), body })
+  return unwrap(res, 'setFleetRotation') as RunnerFleetOut
+}
+
+/** Replace a machine; asked again while it is being emptied, try again what could not move. */
+export async function replaceFleetMachine(id: string, instanceId: string): Promise<RunnerFleetReplacementOut> {
+  const res = await apiV2.POST('/api/harness/runner-fleets/{fleet_id}/machines/{instance_id}/replace', {
+    params: { path: { fleet_id: id, instance_id: instanceId } },
+  })
+  return unwrap(res, 'replaceFleetMachine') as RunnerFleetReplacementOut
+}
+
+export async function cancelFleetReplacement(id: string, replacementId: string): Promise<RunnerFleetReplacementOut> {
+  const res = await apiV2.POST('/api/harness/runner-fleets/{fleet_id}/replacements/{replacement_id}/cancel', {
+    params: { path: { fleet_id: id, replacement_id: replacementId } },
+  })
+  return unwrap(res, 'cancelFleetReplacement') as RunnerFleetReplacementOut
+}
+
+/** Where emptying one runner stands, session by session (its owner and administrators). */
+export async function getRunnerLeave(runnerId: string): Promise<RunnerLeaveOut> {
+  const res = await apiV2.GET('/api/harness/runners/{runner_id}/leave', {
+    params: { path: { runner_id: runnerId } },
+  })
+  return unwrap(res, 'getRunnerLeave') as RunnerLeaveOut
+}

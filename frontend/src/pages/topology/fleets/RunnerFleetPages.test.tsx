@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+
+import type { RunnerFleetMachineOut, RunnerFleetOut, RunnerFleetReplacementOut, RunnerLeaveOut } from '@/api/runnerFleets'
+
+const api = {
+  listRunnerFleets: vi.fn(), getRunnerFleet: vi.fn(), listFleetMachines: vi.fn(), listFleetReplacements: vi.fn(),
+  setFleetSize: vi.fn(), setFleetRotation: vi.fn(), replaceFleetMachine: vi.fn(), cancelFleetReplacement: vi.fn(), getRunnerLeave: vi.fn(),
+}
+const closeSession = vi.fn()
+vi.mock('@/api/runnerFleets', () => api)
+vi.mock('@/api/chat', () => ({ closeSession }))
+
+const { RunnerFleetPage } = await import('./RunnerFleetPage')
+const { RunnerFleetMachinePage } = await import('./RunnerFleetMachinePage')
+
+const OLD = 'i-0647a7c4aaaaaaaa0'
+const NEW = 'i-03be19f02aaaaaaa0'
+const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+
+const fleet = (over: Partial<RunnerFleetOut> = {}) => ({
+  id: 'f1', name: 'dimagi', workspace: 'dimagi', status: 'active', role_arn: '', region: '', group_name: '', min_members: 1,
+  max_members: 4, member_turns: 8, rotate_after_hours: null, drain_minutes: 30, group_problem: '', credential_set_id: 'c',
+  members: [], trees: [], ...over,
+}) as RunnerFleetOut
+
+const machine = (over: Partial<RunnerFleetMachineOut> = {}) => ({
+  instance_id: OLD, state: 'running', in_service_since: ago(13 * 60), disk_pct: 61, taking_over_from: '',
+  runners: [
+    { runner_id: 'r1', name: 'a', workspace: 'dimagi', live_status: 'online', open_sessions: 2 },
+    { runner_id: 'r2', name: 'b', workspace: 'marshellis', live_status: 'online', open_sessions: 1 },
+  ], ...over,
+}) as RunnerFleetMachineOut
+
+const replacement = (over: Partial<RunnerFleetReplacementOut> = {}) => ({
+  id: 'p1', instance_id: OLD, replacement_instance_id: NEW, reason: 'asked', asked_by_email: 'jj@dimagi.com', status: 'draining',
+  note: 'moving its sessions', problem: '', problems: [], created_at: ago(31), started_at: ago(31), ready_at: ago(25), ready_after_s: 360,
+  moved: 18, closed: 1, stopped: 0, asking: 0, refused: 0,
+  runners: [{ runner_id: 'r1', name: 'a', workspace: 'dimagi', mine: true, deadline: ago(-12), done: false, remaining: 1, moved: 18, closed: 1, refused: 1, executing: 1 },
+    { runner_id: 'r2', name: 'b', workspace: 'marshellis', mine: false, deadline: ago(-12), done: false, remaining: 1, moved: 0, closed: 0, refused: 0, executing: 0 }],
+  ...over,
+}) as RunnerFleetReplacementOut
+
+function show(path = '') {
+  return render(
+    <MemoryRouter initialEntries={[`/w/dimagi/settings/topology/fleets/f1${path}`]}>
+      <Routes>
+        <Route path="/w/:workspace/settings/topology/fleets/:fleetId" element={<RunnerFleetPage />} />
+        <Route path="/w/:workspace/settings/topology/fleets/:fleetId/machines/:instanceId" element={<RunnerFleetMachinePage />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+beforeEach(() => {
+  api.getRunnerFleet.mockResolvedValue(fleet())
+  api.listFleetMachines.mockResolvedValue([machine(), machine({ instance_id: NEW, state: 'spare', in_service_since: null, disk_pct: null, runners: [] })])
+  api.listFleetReplacements.mockResolvedValue([])
+  api.replaceFleetMachine.mockResolvedValue(replacement({ status: 'waiting' }))
+  api.setFleetRotation.mockImplementation((_id, body) => Promise.resolve(fleet(body)))
+  api.setFleetSize.mockImplementation((_id, body) => Promise.resolve(fleet(body)))
+})
+afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+describe('the fleet page', () => {
+  it('replaces a used machine only after asking, and offers nothing for a spare', async () => {
+    show()
+    const row = await screen.findByTestId(`machine-${OLD}`)
+    expect(row.textContent).toContain('13 hours')
+    expect(row.textContent).toContain('dimagi 2, marshellis 1')
+    expect(within(screen.getByTestId(`machine-${NEW}`)).queryByRole('button')).toBeNull()
+    fireEvent.click(within(row).getByRole('button', { name: 'Replace now' }))
+    expect(api.replaceFleetMachine).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace it' }))
+    await waitFor(() => expect(api.replaceFleetMachine).toHaveBeenCalledWith('f1', OLD))
+  })
+
+  it('edits the rotation and the time limit, and an empty interval turns it off', async () => {
+    api.getRunnerFleet.mockResolvedValue(fleet({ rotate_after_hours: 12 }))
+    show()
+    const settings = await screen.findByTestId('fleet-settings')
+    expect(settings.textContent).toContain('12 hours')
+    fireEvent.click(within(settings).getByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByLabelText('Replace after, in hours'), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('1 to 2160 hours')
+    expect(api.setFleetRotation).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Replace after, in hours'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Time limit, in minutes'), { target: { value: '45' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(settings.textContent).toContain('Only when you ask'))
+    expect(api.setFleetRotation).toHaveBeenCalledWith('f1', { rotate_after_hours: null, drain_minutes: 45 })
+    expect(api.setFleetSize).not.toHaveBeenCalled()
+    expect(settings.textContent).toContain('45 minutes')
+  })
+
+  it('says what waits for a person, and how past replacements went', async () => {
+    api.getRunnerFleet.mockResolvedValue(fleet({ group_problem: 'its group keeps used machines' }))
+    api.listFleetReplacements.mockResolvedValue([
+      replacement({ problem: '1 session cannot move' }),
+      replacement({ id: 'p0', instance_id: 'i-0c41d7730aaaaaaa0', reason: 'age', status: 'done', ended_at: ago(60), started_at: ago(108), stopped: 2, refused: 1, problems: [{ at: ago(70), problem: 'late' }] }),
+    ])
+    show()
+    const waiting = await screen.findByRole('region', { name: 'Waiting on you' })
+    expect(waiting.textContent).toContain('Its group keeps used machines.')
+    expect(waiting.textContent).toContain('1 session cannot move.')
+    const history = screen.getByTestId('fleet-history').textContent
+    expect(history).toContain('Reached its age limit')
+    expect(history).toContain('18 moved (2 stopped at the limit), 1 closed as finished, 1 could not move at first')
+    expect(history).toContain('1 problem on the way')
+  })
+})
+
+describe('the page of a machine being replaced', () => {
+  const leave = {
+    runner: 'a', leaving: true, handoffs_owed: 1, work_left: [],
+    sessions: [
+      { session_id: 's1', title: 'Quarterly report', workspace: 'dimagi', state: 'waiting', why: 'its run is still going' },
+      { session_id: 's2', title: 'Data export', workspace: 'dimagi', state: 'refused', why: 'no Codex login' },
+      { session_id: 's3', title: '', workspace: '', state: 'refused', why: 'no Codex login' },
+      { session_id: 's4', title: 'Gone already', workspace: 'dimagi', state: 'moved', why: '' },
+    ],
+  } as unknown as RunnerLeaveOut
+
+  it('lists what is still there, and counts what belongs to other people', async () => {
+    api.listFleetMachines.mockResolvedValue([machine({ state: 'draining' })])
+    api.listFleetReplacements.mockResolvedValue([replacement({ problem: '2 sessions cannot move' })])
+    api.getRunnerLeave.mockResolvedValue(leave)
+    closeSession.mockResolvedValue({ ok: false, closing: false, reason: 'It is busy' })
+    show(`/machines/${OLD}`)
+    const table = await screen.findByTestId('machine-sessions')
+    expect(api.getRunnerLeave.mock.calls).toEqual([['r1']])
+    expect(table.textContent).not.toContain('Gone already')
+    expect(table.textContent).toContain('Someone else’s session')
+    expect(within(table).getAllByRole('button', { name: 'Close session' })).toHaveLength(1)
+    const page = screen.getByTestId('fleet-machine-page').textContent
+    expect(page).toContain('03be19f0 was ready in 6 minutes')
+    expect(page).toContain('Now. 19 of 22 done')
+    expect(page).toContain('marshellis: 1 session still here')
+    fireEvent.click(within(table).getByRole('button', { name: 'Close session' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('It is busy')
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(api.replaceFleetMachine).toHaveBeenCalledWith('f1', OLD))
+  })
+})

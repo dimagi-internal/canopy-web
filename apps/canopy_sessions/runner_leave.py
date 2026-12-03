@@ -559,8 +559,8 @@ def report(leave: RunnerLeave) -> dict:
             sessions.append({"session_id": sid, "state": REFUSED, "why": o.get("why") or "", "to": ""})
         else:
             sessions.append({"session_id": sid, "state": WAITING,
-                             "why": (o.get("why") or placement.busy_reason(s)
-                                     or "moves on the next drain"), "to": ""})
+                             "why": o.get("why") or ("its run is still going: it moves when that ends"
+                                                     if placement.busy_reason(s) else "it moves next"), "to": ""})
     for sid, o in outcomes.items():
         if o.get("outcome") in (MOVED, CLOSED) and sid not in on_box:
             sessions.append({"session_id": sid, "state": o["outcome"], "why": o.get("why") or "",

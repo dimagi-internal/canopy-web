@@ -28,6 +28,9 @@ import { WorkspaceAgentRolesPage } from './pages/WorkspaceAgentRolesPage'
 import { WorkspaceRunnersPage } from './pages/WorkspaceRunnersPage'
 import { WorkspaceAgentAccessPage } from './pages/WorkspaceAgentAccessPage'
 import { TopologyMapPage } from './pages/topology/TopologyMapPage'
+import { RunnerFleetsPage } from './pages/topology/fleets/RunnerFleetsPage'
+import { RunnerFleetPage } from './pages/topology/fleets/RunnerFleetPage'
+import { RunnerFleetMachinePage } from './pages/topology/fleets/RunnerFleetMachinePage'
 import { WorkspaceMembersPage } from './pages/WorkspaceMembersPage'
 import { WorkspaceMemberTreePage } from './pages/WorkspaceMemberTreePage'
 import { WorkspaceAccessRequestsPage } from './pages/WorkspaceAccessRequestsPage'
@@ -341,6 +344,9 @@ export const routeTable: RouteObject[] = [
           { path: 'topology', element: <TopologyMapPage /> },
           { path: 'topology/runners', element: <WorkspaceRunnersPage /> },
           { path: 'topology/agents', element: <WorkspaceAgentAccessPage /> },
+          { path: 'topology/fleets', element: <RunnerFleetsPage /> },
+          { path: 'topology/fleets/:fleetId', element: <RunnerFleetPage /> },
+          { path: 'topology/fleets/:fleetId/machines/:instanceId', element: <RunnerFleetMachinePage /> },
           // Where the two tables lived before the map joined them under Topology.
           { path: 'runners', element: <Navigate to="../topology/runners" replace /> },
           { path: 'agent-access', element: <Navigate to="../topology/agents" replace /> },
