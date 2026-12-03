@@ -247,6 +247,8 @@ def on_turn_ended(turn) -> None:
             .filter(pk=task_id, turn_id=turn.pk, status__in=AgentTask.OPEN).first())
     if task is None or expire(task):
         return
+    if harness.cut_off_for_move(turn):
+        return  # another turn carries on with it on the next runner (`carried_on`)
     if turn.status == Turn.CANCELLED:
         _end(task, AgentTask.FAILED, error=f"its turn was cancelled: {turn.result_note}".rstrip(": "))
         return
@@ -256,6 +258,15 @@ def on_turn_ended(turn) -> None:
         _end(task, AgentTask.FAILED, error=ENDED_WITHOUT_RESULT)
         return
     _nudge(task, turn)
+
+
+def carried_on(turn) -> None:
+    """`turn` carries on from a task's turn that was cut off to move its session: it is
+    the task's turn now, so its end is what is followed up."""
+    ref = turn.origin_ref or {}
+    AgentTask.objects.filter(
+        pk=ref["agent_task"], turn_id=ref[harness.CONTINUES], status__in=AgentTask.OPEN,
+    ).update(turn=turn, updated_at=timezone.now())
 
 
 def _session_lives_on(turn) -> bool:

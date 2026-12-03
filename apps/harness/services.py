@@ -151,6 +151,7 @@ def enqueue_turn(
     job_repo: str = "",
     reads_for: int | None = None,
     ownership=None,
+    continues: Turn | None = None,
 ) -> tuple[Turn, bool]:
     """Queued turns stack freely — the executing-turn index never blocks intake
     (new turns are born `queued`, which the index does not cover).
@@ -179,6 +180,9 @@ def enqueue_turn(
 
     `ownership` (`canopy_sessions.ownership.Declared`, decided by the route) is what the
     session a runner makes for it is born with (`ownership.adopt_from_turn`).
+
+    `continues`: the turn cut off to move its session, when this one carries on with its
+    work (`canopy_sessions/carry_on.py`). Server-side callers only.
 
     `job` / `job_repo` (a schedule's fire and "Run now" only) make it a PLAIN JOB: it must
     be an agent's turn, routes `cloud_only`, and carries no prompt.
@@ -276,7 +280,9 @@ def enqueue_turn(
 
     # Server-written keys: a caller's copy is dropped, and these are written below from what canopy itself decided.
     origin_ref = {k: v for k, v in (origin_ref or {}).items()
-                  if k not in (turn_asker.UNATTENDED_DISPATCH, turn_asker.READS_FOR, QUEUED_FOR)}
+                  if k not in (turn_asker.UNATTENDED_DISPATCH, turn_asker.READS_FOR, QUEUED_FOR, CONTINUES)}
+    if continues is not None:
+        origin_ref[CONTINUES] = str(continues.pk)
     if on_behalf is not None:
         origin_ref = {**origin_ref, "on_behalf_of": on_behalf.record()}
     elif initiator.kind == "user":  # initiator.USER: an agent's login dispatching (stamp or nothing)
@@ -482,6 +488,11 @@ def wake_due_runners(now: dt.datetime) -> set:
 #: re-delivers it every beat), short enough that a runner which cannot stop a turn
 #: does not hold it — and the agent's one executing slot — indefinitely.
 CANCEL_GRACE_SECONDS = 300
+
+#: `cancel_requested`'s `for`: canopy stopped the turn to move its session (`cancel_turn`).
+FOR_MOVE = "move"
+#: `origin_ref` key: the turn this one carries on from (`enqueue_turn(continues=…)`). Server-written.
+CONTINUES = "continues_turn"
 
 
 def _valid_turn_ids(ids) -> list[uuid.UUID]:
@@ -992,7 +1003,7 @@ def cancel_queued_turn(turn: Turn) -> Turn | None:
     return finish_turn(turn, status=Turn.CANCELLED, result_note="cancelled", allow_queued=True)
 
 
-def cancel_turn(turn: Turn, *, by: str = "") -> Turn | None:
+def cancel_turn(turn: Turn, *, by: str = "", for_move: bool = False) -> Turn | None:
     """Full cancel semantics for chat.stop / the REST stop route. A QUEUED turn
     is finished CANCELLED immediately. An executing turn is NOT force-finished —
     the runner owns its lease — instead we record cancel_requested in the ledger
@@ -1002,8 +1013,11 @@ def cancel_turn(turn: Turn, *, by: str = "") -> Turn | None:
 
     `by` names the person who pressed stop; it rides the ledger (the status event
     for a queued turn, `cancel_requested` for an executing one) so a channel can
-    say "Stopped by <name>" — see `stopped_by`."""
+    say "Stopped by <name>" — see `stopped_by`. `for_move`: canopy is cutting the turn
+    off to move its session, and the work carries on elsewhere (`cut_off_for_move`)."""
     who = {"by": by} if by else {}
+    if for_move:
+        who["for"] = FOR_MOVE
     if turn.status == Turn.QUEUED:
         # Race guard (finding M1): this is a read-then-act on `turn.status`, and
         # a runner's claim can land between the read and the write, moving the
@@ -1028,7 +1042,7 @@ def cancel_turn(turn: Turn, *, by: str = "") -> Turn | None:
         # rider ends with it (`_finish_riders`).
         holder = turn.rides_turn
         if holder is not None and holder.status in (Turn.CLAIMED, Turn.RUNNING, Turn.NEEDS_HUMAN):
-            cancel_turn(holder, by=by)
+            cancel_turn(holder, by=by, for_move=for_move)
             return turn
     if turn.status in (Turn.CLAIMED, Turn.RUNNING, Turn.NEEDS_HUMAN):
         with transaction.atomic():
@@ -1042,6 +1056,15 @@ def cancel_turn(turn: Turn, *, by: str = "") -> Turn | None:
                            {"type": "runner.cancel", "turn_id": str(turn.id)})
         return turn
     return None
+
+
+def cut_off_for_move(turn: Turn) -> bool:
+    """Was this turn stopped by canopy to move its session (`runner_leave`), and by
+    nobody else? Its work is not over: another turn carries on with it on the next
+    runner, so what ends with a turn (an agent task, a brain run) does not end here."""
+    asked = [ev.payload or {} for ev in turn.events.filter(kind="cancel_requested")]
+    return (turn.status == Turn.CANCELLED and bool(asked)
+            and all(p.get("for") == FOR_MOVE for p in asked))
 
 
 def stopped_by(turn: Turn) -> str:

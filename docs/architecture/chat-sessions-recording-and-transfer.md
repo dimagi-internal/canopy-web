@@ -176,7 +176,8 @@ and ignored files never travel.
   `handoff.why_not_capture`'s wording and the report in step. The runner page's
   Transfers section is this report for sessions moved off that box
   (`frontend/src/components/supervisor/RunnerTransfers.tsx`).
-- **A box that is leaving** moves each session the moment it is idle, closes what the session
+- **A box that is leaving** moves each session the moment it is idle, stops what still runs past its time
+  limit and has it carry on where it lands (`carry_on.py`), closes what the session
   housekeeping would close, and says what it could not move (`runner_leave.py`,
   [runners.md § A runner leaving](runners.md#a-runner-leaving-rotating-a-machine)).
 

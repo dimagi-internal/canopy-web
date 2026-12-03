@@ -802,6 +802,11 @@ class RunnerLeaveIn(Schema):
     # then the session's agent's runner order).
     to_runner: str = ""
     note: str = ""
+    # How many minutes running work gets to finish by itself before it is stopped, moved
+    # and carried on. 0 for no limit (every run is left to end). Left out: 30 for a new
+    # leave, and a leave already running keeps the deadline it has. Naming a limit on a
+    # running leave counts it from now.
+    time_limit_minutes: int | None = Field(None, ge=0, le=7 * 24 * 60)
 
 
 class RunnerLeaveSessionOut(Schema):
@@ -810,6 +815,11 @@ class RunnerLeaveSessionOut(Schema):
     state: str
     why: str = ""
     to: str = ""
+    # For one that moved or closed: how its work ended. finished (nothing was running,
+    # or its run ended by itself), stopped (the time limit ran out: its run was stopped,
+    # and carries on where it moved), asking (it was waiting for a person's answer, and
+    # asks again where it moved). "" while it has not.
+    ended: str = ""
 
 
 class RunnerLeaveWorkOut(Schema):
@@ -826,6 +836,13 @@ class RunnerLeaveOut(Schema):
     started_at: dt.datetime | None = None
     note: str = ""
     last_drained_at: dt.datetime | None = None
+    # The time limit running work has, and when it runs out; both null for no limit.
+    time_limit_minutes: int | None = None
+    deadline: dt.datetime | None = None
+    # Of the sessions that moved or closed, how each one's work ended (`sessions[].ended`).
+    finished: int = 0
+    stopped: int = 0
+    asking: int = 0
     remaining: int = 0
     moved: int = 0
     closed: int = 0

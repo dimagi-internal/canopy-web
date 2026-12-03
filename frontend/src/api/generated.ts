@@ -15795,14 +15795,23 @@ export interface paths {
         readonly put?: never;
         /**
          * Leave Runner
-         * @description Empty this runner without interrupting anyone, so its machine can be
+         * @description Empty this runner without losing anyone's work, so its machine can be
          *     terminated: mark it leaving for `to_runner` (a runner's id or name; "" for any
          *     runner you administer that can take each session).
          *
          *     From now on it claims no new work — only turns of the sessions it keeps — and
          *     finishes the turns it holds. Each open session on it moves as soon as no turn
          *     drives it, carrying its work (the transfer's handoff): idle ones now, a busy one
-         *     the moment its turn ends. A message sent to one meanwhile runs on the target
+         *     the moment its turn ends.
+         *
+         *     Running work gets `time_limit_minutes` (30 unless you say otherwise, 0 for no limit)
+         *     to finish by itself. Past it, what still runs in a session is stopped, and once this
+         *     runner reports it stopped the session moves and carries on with the work, after
+         *     checking what was already done. A session waiting for a person's answer is not work
+         *     in progress: it moves at once and asks again. A sensitive conversation, a plain job
+         *     and a turn with no open session are never stopped.
+         *
+         *     A message sent to one meanwhile runs on the target
          *     after the move. A session the session housekeeping would close (the orphan
          *     reaper, the turn-end settle) is closed instead. One that cannot move (the
          *     target lacks its agent CLI or its sensitive-data requirement, you may not move
@@ -15810,7 +15819,8 @@ export interface paths {
          *
          *     The answer is the box's state (also `GET …/leave`): `done` says nothing
          *     remains, runs, is owed or was left behind, and the box can be terminated.
-         *     Calling it again re-tries what it refused; `POST …/leave/cancel` stops it.
+         *     Calling it again re-tries what it refused and keeps the deadline already running,
+         *     unless it names a `time_limit_minutes`, which then counts from now; `POST …/leave/cancel` stops it.
          *     403 for a target you do not administer (each move would wait for its
          *     administrators); 422 for one that cannot take sessions.
          */
@@ -15833,7 +15843,8 @@ export interface paths {
         /**
          * Cancel Runner Leave
          * @description Stop emptying this runner: it claims work again. Sessions already moved or
-         *     closed stay where they are. Idempotent.
+         *     closed stay where they are; a run it had stopped to move its session carries on
+         *     here. Idempotent.
          */
         readonly post: operations["cancel_runner_leave"];
         readonly delete?: never;
@@ -48409,6 +48420,25 @@ export interface components {
             readonly note: string;
             /** Last Drained At */
             readonly last_drained_at?: string | null;
+            /** Time Limit Minutes */
+            readonly time_limit_minutes?: number | null;
+            /** Deadline */
+            readonly deadline?: string | null;
+            /**
+             * Finished
+             * @default 0
+             */
+            readonly finished: number;
+            /**
+             * Stopped
+             * @default 0
+             */
+            readonly stopped: number;
+            /**
+             * Asking
+             * @default 0
+             */
+            readonly asking: number;
             /**
              * Remaining
              * @default 0
@@ -48481,6 +48511,11 @@ export interface components {
              * @default
              */
             readonly to: string;
+            /**
+             * Ended
+             * @default
+             */
+            readonly ended: string;
         };
         /** RunnerLeaveWorkOut */
         readonly RunnerLeaveWorkOut: {
@@ -48504,6 +48539,8 @@ export interface components {
              * @default
              */
             readonly note: string;
+            /** Time Limit Minutes */
+            readonly time_limit_minutes?: number | null;
         };
         /** FleetHoldOut */
         readonly FleetHoldOut: {

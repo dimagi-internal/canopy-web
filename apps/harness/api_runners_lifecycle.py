@@ -184,14 +184,23 @@ def unpause_runner(request: HttpRequest, runner_id: uuid.UUID):
 @router.post("/runners/{runner_id}/leave", response=RunnerLeaveOut)
 @gate("runner", setting=True)
 def leave_runner(request: HttpRequest, runner_id: uuid.UUID, payload: RunnerLeaveIn):
-    """Empty this runner without interrupting anyone, so its machine can be
+    """Empty this runner without losing anyone's work, so its machine can be
     terminated: mark it leaving for `to_runner` (a runner's id or name; "" for any
     runner you administer that can take each session).
 
     From now on it claims no new work — only turns of the sessions it keeps — and
     finishes the turns it holds. Each open session on it moves as soon as no turn
     drives it, carrying its work (the transfer's handoff): idle ones now, a busy one
-    the moment its turn ends. A message sent to one meanwhile runs on the target
+    the moment its turn ends.
+
+    Running work gets `time_limit_minutes` (30 unless you say otherwise, 0 for no limit)
+    to finish by itself. Past it, what still runs in a session is stopped, and once this
+    runner reports it stopped the session moves and carries on with the work, after
+    checking what was already done. A session waiting for a person's answer is not work
+    in progress: it moves at once and asks again. A sensitive conversation, a plain job
+    and a turn with no open session are never stopped.
+
+    A message sent to one meanwhile runs on the target
     after the move. A session the session housekeeping would close (the orphan
     reaper, the turn-end settle) is closed instead. One that cannot move (the
     target lacks its agent CLI or its sensitive-data requirement, you may not move
@@ -199,7 +208,8 @@ def leave_runner(request: HttpRequest, runner_id: uuid.UUID, payload: RunnerLeav
 
     The answer is the box's state (also `GET …/leave`): `done` says nothing
     remains, runs, is owed or was left behind, and the box can be terminated.
-    Calling it again re-tries what it refused; `POST …/leave/cancel` stops it.
+    Calling it again re-tries what it refused and keeps the deadline already running,
+    unless it names a `time_limit_minutes`, which then counts from now; `POST …/leave/cancel` stops it.
     403 for a target you do not administer (each move would wait for its
     administrators); 422 for one that cannot take sessions."""
     from apps.canopy_sessions import runner_leave, transfer_requests  # noqa: PLC0415 — canopy_sessions imports harness
@@ -211,7 +221,9 @@ def leave_runner(request: HttpRequest, runner_id: uuid.UUID, payload: RunnerLeav
         if target is None:
             raise HttpError(404, f"no runner {payload.to_runner!r}")
     try:
-        runner_leave.start(runner=runner, to_runner=target, user=request.user, note=payload.note)
+        runner_leave.start(runner=runner, to_runner=target, user=request.user, note=payload.note,
+                           **({} if payload.time_limit_minutes is None else
+                              {"time_limit_minutes": payload.time_limit_minutes or None}))
     except PermissionError as exc:
         raise HttpError(403, str(exc))
     except ValueError as exc:
@@ -242,7 +254,8 @@ def get_runner_leave(request: HttpRequest, runner_id: uuid.UUID):
 @gate("runner", setting=True)
 def cancel_runner_leave(request: HttpRequest, runner_id: uuid.UUID):
     """Stop emptying this runner: it claims work again. Sessions already moved or
-    closed stay where they are. Idempotent."""
+    closed stay where they are; a run it had stopped to move its session carries on
+    here. Idempotent."""
     from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
 
     runner = runner_or_404(request, runner_id)
