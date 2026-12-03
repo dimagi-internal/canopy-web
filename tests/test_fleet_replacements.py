@@ -1,0 +1,521 @@
+"""Replacing a fleet's machines (`apps/harness/fleet_replacements.py`): a used machine is
+emptied and deleted, never stopped and kept.
+
+The rules these hold:
+- a clean machine is ready for EVERY tree the old one serves before anything moves, and one
+  that never gets ready leaves the old one working, as a problem;
+- each runner leaves for the same tree's runner on the new machine, under the fleet's limit;
+- nothing is deleted while any session, run or handoff is still on the machine;
+- AWS can only ever remove the emptied machine;
+- one machine at a time, within the fleet's bounds; off by default;
+- how each one went is kept after the machine, its runners and their leaves are gone.
+"""
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+from django.contrib.auth.models import User
+from django.test import Client
+from django.utils import timezone
+
+from apps.agents.models import Agent, Vault, VaultKeyWrap
+from apps.canopy_sessions import runner_leave
+from apps.canopy_sessions.models import RunnerBinding, Session, SessionHandoff
+from apps.events.models import Activity
+from apps.harness import fleet_replacements, fleets
+from apps.harness.alerts import runner_fleet as alert
+from apps.harness.models import (
+    FleetHold,
+    Runner,
+    RunnerAssignment,
+    RunnerCredentialSet,
+    RunnerDeviceKey,
+    RunnerFleet,
+    RunnerFleetReplacement,
+    RunnerFleetTree,
+    RunnerLeave,
+    Turn,
+)
+from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.runner_fleets import FLEETS, GROUP, ROLE, FakeAws
+
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fresh_cache")]
+
+OLD, NEW, THIRD = "i-0aaaaaaaaaaaaaaa0", "i-0bbbbbbbbbbbbbbb0", "i-0ccccccccccccccc0"
+Row = RunnerFleetReplacement
+
+
+@pytest.fixture
+def aws(monkeypatch):
+    fake = FakeAws()
+    monkeypatch.setattr(fleets, "get", lambda region: fake)
+    return fake
+
+
+class World:
+    """A fleet of two trees (dimagi's own, marshellis's) owned by one person who runs both,
+    with one machine in service and an agent of each tree."""
+
+    def __init__(self, aws):
+        self.aws = aws
+        self.jj = User.objects.create_user("jj", "jj@dimagi.com", "pw")
+        self.ws, self.m = (Workspace.objects.create(slug=s, display_name=s, created_by=self.jj)
+                           for s in ("dimagi", "marshellis"))
+        for w in (self.ws, self.m):
+            WorkspaceMembership.objects.create(user=self.jj, workspace=w, role=WorkspaceMembership.OWNER)
+        self.set = RunnerCredentialSet.objects.create(name="s", workspace=self.ws, owner=self.jj)
+        self.fleet = RunnerFleet.objects.create(
+            name="dimagi", workspace=self.ws, owner=self.jj, role_arn=ROLE, role_jkt="r", region="us-east-1",
+            group_name=GROUP, min_members=1, max_members=3, member_turns=2, credential_set=self.set,
+            status=RunnerFleet.ACTIVE)
+        self.tree = RunnerFleetTree.objects.create(
+            fleet=self.fleet, workspace=self.m, owner=self.jj, requested_by=self.jj, credential_set=self.set,
+            status=RunnerFleetTree.ACTIVE)
+        self.old = self.machine(OLD, joined=dt.timedelta(hours=30))
+        self.echo = Agent.objects.create(slug="echo", name="Echo", workspace=self.ws, owner=self.jj)
+        RunnerAssignment.objects.create(agent=self.echo, runner=self.old[0], rank=0)
+        self.c = Client()
+        self.c.force_login(self.jj)
+
+    def runner(self, iid, tree=None, *, joined=dt.timedelta()):
+        now = timezone.now()
+        r = Runner.objects.create(
+            name=fleets.tree_member_name(self.fleet, iid, tree) if tree else fleets.member_name(self.fleet, iid),
+            kind=Runner.CLOUD, owner=self.jj, workspace=self.m if tree else self.ws, fleet=self.fleet,
+            fleet_tree=tree, instance_id=iid, credential_set=self.set, power_changed_at=now,
+            status=Runner.ONLINE, last_heartbeat_at=now, capabilities={"sessions": True})
+        Runner.objects.filter(pk=r.pk).update(paired_at=now - joined)
+        return r
+
+    def machine(self, iid, **kw):
+        self.aws.add(iid)
+        return [self.runner(iid, **kw), self.runner(iid, self.tree, **kw)]
+
+    def session(self, runner, key="s1", *, running=False):
+        s = Session.objects.create(workspace=runner.workspace, title=key, created_by=self.jj)
+        RunnerBinding.objects.create(session=s, runner=runner, session_key=key, host="h",
+                                     transcript_id="t" + key, thread_key=str(s.pk))
+        turn = Turn.objects.create(chat_session=s, workspace=runner.workspace, idempotency_key=key, prompt="hi",
+                                   origin=Turn.ORIGIN_CANOPY_WEB_CHAT, enqueued_by=self.jj, status=Turn.RUNNING,
+                                   claimed_by=runner, claimed_at=timezone.now()) if running else None
+        return s, turn
+
+    def ask(self, iid=OLD, code=200):
+        r = self.c.post(f"{FLEETS}{self.fleet.pk}/machines/{iid}/replace")
+        assert r.status_code == code, r.content
+        return r.json()
+
+    def put(self, **body):
+        r = self.c.put(f"{FLEETS}{self.fleet.pk}/rotation", data=body, content_type="application/json")
+        assert r.status_code == 200, r.content
+        self.fleet.refresh_from_db()
+        return r.json()
+
+    def row(self, iid=OLD):
+        return Row.objects.filter(fleet=self.fleet, instance_id=iid).latest("created_at")
+
+    def tick(self, later=dt.timedelta()):
+        runner_leave.tick()
+        return fleets.tick(timezone.now() + later)
+
+    def starting(self):
+        """Asked for, and the group asked for one more."""
+        self.ask()
+        self.tick()
+        assert self.row().status == Row.STARTING and self.aws.calls == [("desired", 2)]
+
+    def hand_over(self):
+        """The boxes pack, restore and close what moved, and the transfer turns end."""
+        SessionHandoff.objects.update(settled_at=timezone.now(), close_status=SessionHandoff.CLOSED)
+
+
+@pytest.fixture
+def w(aws):
+    return World(aws)
+
+
+# ---- the whole of it ------------------------------------------------------------------------
+
+def test_a_machine_is_replaced_emptied_and_deleted_and_the_record_is_kept(
+        w, aws, django_capture_on_commit_callbacks):
+    idle, _ = w.session(w.old[1], "idle")
+    busy, run = w.session(w.old[0], "busy", running=True)
+    w.starting()
+    w.tick()
+    assert w.row().note.startswith("a clean machine is starting") and not RunnerLeave.objects.exists()
+
+    new = w.machine(NEW)
+    w.tick()
+    row = w.row()
+    assert row.status == Row.DRAINING and row.replacement_instance_id == NEW and row.ready_at
+    leaves = {x.runner_id: x for x in RunnerLeave.objects.all()}
+    assert {r: x.to_runner_id for r, x in leaves.items()} == {a.pk: b.pk for a, b in zip(w.old, new, strict=True)}
+    assert {x.time_limit_minutes for x in leaves.values()} == {30}
+
+    w.tick()
+    assert RunnerBinding.objects.get(session=idle).runner_id == new[1].pk
+    assert RunnerBinding.objects.get(session=busy).runner_id == w.old[0].pk
+    out = w.c.get(f"{FLEETS}{w.fleet.pk}/replacements").json()[0]
+    assert {r["workspace"]: r["remaining"] for r in out["runners"]} == {"dimagi": 1, "marshellis": 0}
+    assert w.row().status == Row.DRAINING and ("desired", 1) not in aws.calls
+
+    # The run outlives its limit: stopped, moved, carried on.
+    RunnerLeave.objects.update(deadline=timezone.now() - dt.timedelta(seconds=1))
+    w.tick()
+    from apps.harness import services
+    with django_capture_on_commit_callbacks(execute=True):
+        services.finish_turn(run, status=Turn.CANCELLED, result_note="stopped")
+    assert RunnerBinding.objects.get(session=busy).runner_id == new[0].pk
+    w.tick()
+    assert w.row().status == Row.DRAINING, "the old machine still owes the handoffs"
+    w.hand_over()
+    w.tick()
+    assert aws.calls[1:] == [("protect", OLD, False), ("desired", 1)]
+    assert w.row().status == Row.DELETING
+    w.tick()
+    assert ("protect", OLD, True) not in aws.calls, "its protection stays off until AWS acts"
+
+    assert aws.settle() == [OLD]
+    w.tick()
+    row = w.row()
+    assert row.status == Row.DONE and row.ended_at
+    assert {Runner.objects.get(pk=r.pk).status for r in w.old} == {Runner.RETIRED}
+    assert not RunnerLeave.objects.exists()
+    out = w.c.get(f"{FLEETS}{w.fleet.pk}/replacements").json()[0]
+    assert (out["reason"], out["status"], out["asked_by_email"]) == ("asked", "done", "jj@dimagi.com")
+    assert (out["moved"], out["stopped"], out["refused"]) == (2, 1, 0) and out["ready_after_s"] is not None
+    assert Activity.objects.get(kind="runner.fleet.replaced").meta["moved"] == 2
+    # Nothing else goes: the fleet is at its minimum.
+    w.tick(dt.timedelta(hours=2))
+    assert aws.calls[3:] == []
+
+
+# ---- ready for every tree --------------------------------------------------------------------
+
+def test_the_old_machine_works_on_until_the_new_one_is_ready_for_every_tree(w, aws):
+    w.starting()
+    aws.add(NEW)
+    home = w.runner(NEW)
+    w.tick()
+    assert "its runner for marshellis has not joined" in w.row().note
+    other = w.runner(NEW, w.tree)
+    Runner.objects.filter(pk=other.pk).update(ready=False, ready_note="no Claude login")
+    w.tick()
+    assert "not ready: no Claude login" in w.row().note and not RunnerLeave.objects.exists()
+
+    # Never ready: a problem, with the old one untouched and nothing more asked for.
+    w.tick(fleet_replacements.READY_WITHIN)
+    row = w.row()
+    assert row.status == Row.STARTING and f"{OLD} works on" in row.problem
+    assert not RunnerLeave.objects.exists() and aws.calls == [("desired", 2)]
+    assert row.problems[0]["problem"] == row.problem
+    raised = alert.reconcile(timezone.now() + fleet_replacements.READY_WITHIN + alert.STUCK_AFTER)
+    assert [r.handler_user for r in raised] == [w.jj.pk]
+
+    Runner.objects.filter(pk=other.pk).update(ready=True, ready_note="")
+    w.tick()
+    assert w.row().status == Row.DRAINING and w.row().problem == ""
+    assert RunnerLeave.objects.get(runner=w.old[0]).to_runner_id == home.pk
+    assert len(w.row().problems) == 1, "the problem it had is kept"
+
+
+def test_a_new_machine_without_the_vault_key_is_not_ready(w):
+    vault = Vault.objects.create(workspace=w.ws, kind=Vault.WORKSPACE, name="v", kv=1)
+    w.fleet.vault_wraps = {str(vault.pk): {"kv": 1, "wrap": {"ct": "x"}}}
+    w.fleet.save(update_fields=["vault_wraps"])
+    new = w.machine(NEW)
+    old = list(Runner.objects.filter(instance_id=OLD))
+    assert "no copy of its vault key" in fleet_replacements.not_ready(old, list(Runner.objects.filter(instance_id=NEW)))
+    key = RunnerDeviceKey.objects.create(runner=new[0], kind=RunnerDeviceKey.SOFTWARE, jkt="k",
+                                         status=RunnerDeviceKey.ACTIVE)
+    VaultKeyWrap.objects.create(vault=vault, kv=1, kind=VaultKeyWrap.DEVICE, device_key=key, wrap={"ct": "x"})
+    assert fleet_replacements.not_ready(old, list(Runner.objects.filter(instance_id=NEW))) == ""
+
+
+def test_when_the_new_machine_goes_away_the_old_one_takes_work_again_until_another_is_ready(w, aws):
+    s, _run = w.session(w.old[0], running=True)
+    w.starting()
+    w.machine(NEW)
+    w.tick()
+    assert RunnerLeave.objects.count() == 2
+    del aws.instances[NEW]
+    w.tick()
+    row = w.row()
+    assert row.status == Row.STARTING and NEW in row.problem and not RunnerLeave.objects.exists()
+    third = w.machine(THIRD)
+    w.tick()
+    assert w.row().replacement_instance_id == THIRD
+    assert RunnerLeave.objects.get(runner=w.old[0]).to_runner_id == third[0].pk
+    assert aws.calls == [("desired", 2)] and RunnerBinding.objects.get(session=s).runner_id == w.old[0].pk
+
+
+# ---- AWS can only remove the emptied machine ----------------------------------------------------
+
+def test_the_machine_is_deleted_only_while_the_group_is_settled_and_the_rest_protected(w, aws):
+    w.starting()
+    w.machine(NEW)
+    w.tick()
+    aws.add(THIRD, lifecycle="Pending:Wait")  # growth: one more is coming
+    aws.desired = 3
+    w.tick()
+    assert "settle" in w.row().note and ("protect", OLD, False) not in aws.calls
+    aws.instances[THIRD]["lifecycle"] = "InService"
+    aws.instances[THIRD]["protected"] = False
+    w.tick()
+    assert ("protect", THIRD, True) in aws.calls and ("protect", OLD, False) not in aws.calls
+    w.tick()
+    assert aws.calls[-2:] == [("protect", OLD, False), ("desired", 2)]
+    assert [k for k, v in aws.instances.items() if not v["protected"]] == [OLD]
+
+
+def test_a_minimum_raised_meanwhile_is_met_by_one_more_machine_first(w, aws):
+    w.starting()
+    w.machine(NEW)
+    w.tick()
+    RunnerFleet.objects.update(min_members=2)
+    w.tick()
+    assert "fewest the fleet may run" in w.row().note and aws.calls[-1] == ("desired", 3)
+    w.machine(THIRD)
+    w.tick()
+    assert aws.calls[-2:] == [("protect", OLD, False), ("desired", 2)]
+
+
+def test_a_group_that_keeps_used_machines_replaces_and_removes_nothing(w, aws):
+    aws.reuses = True
+    w.ask()
+    w.machine(NEW)
+    aws.desired = 2
+    w.tick(dt.timedelta(hours=2))
+    assert "fleet.sh up" in w.row().problem and aws.calls == []
+    assert "fleet.sh up" in w.c.get(f"{FLEETS}{w.fleet.pk}").json()["group_problem"]
+    aws.reuses = False
+    w.tick()
+    assert w.row().status != Row.WAITING
+
+
+def test_a_machine_aws_kept_or_never_deleted_is_a_problem(w, aws):
+    w.starting()
+    w.machine(NEW)
+    w.tick()
+    w.tick()
+    assert w.row().status == Row.DELETING
+    w.tick(fleet_replacements.DELETE_WITHIN)
+    assert "has not deleted it yet" in w.row().problem
+    aws.instances[OLD]["lifecycle"] = "Warmed:Stopped"
+    w.tick()
+    assert "by hand" in w.row().problem
+
+
+def test_aws_refusing_one_more_machine_is_a_problem_and_is_tried_again(w, aws, monkeypatch):
+    def refuse(name, n):
+        raise fleets.AwsError("set desired capacity: above the group's MaxSize")
+
+    w.ask()
+    monkeypatch.setattr(aws, "set_desired", refuse)
+    w.tick()
+    assert "MaxSize" in w.row().problem and w.row().status == Row.WAITING
+    monkeypatch.undo()
+    monkeypatch.setattr(fleets, "get", lambda region: aws)
+    w.tick()
+    assert w.row().status == Row.STARTING and w.row().problem == ""
+
+
+# ---- what cannot move keeps the machine ------------------------------------------------------------
+
+def test_a_session_that_cannot_move_keeps_the_machine_until_it_is_tried_again(w, aws, monkeypatch):
+    s, _ = w.session(w.old[0])
+    real = runner_leave._movable
+    monkeypatch.setattr(runner_leave, "_movable", lambda leave, session: (None, "it has no Codex login", False))
+    w.starting()
+    w.machine(NEW)
+    w.tick()
+    w.tick()
+    row = w.row()
+    assert "1 session(s) cannot move: it has no Codex login" in row.problem and ("desired", 1) not in aws.calls
+    monkeypatch.setattr(runner_leave, "_movable", real)
+    w.tick()
+    assert w.row().status == Row.DRAINING, "refused once, kept until someone asks"
+    assert w.ask()["problem"] == ""
+    w.tick()
+    w.hand_over()
+    w.tick()
+    assert w.row().status == Row.DELETING
+    assert fleet_replacements.counts(w.row()) == {"moved": 1, "closed": 0, "stopped": 0, "asking": 0, "refused": 1}
+
+
+def test_work_that_is_never_stopped_is_a_problem_once_it_is_well_past_the_limit(w):
+    Turn.objects.create(agent=w.echo, origin=Turn.ORIGIN_CANOPY_SCHEDULER, idempotency_key="j", job="nightly",
+                        job_repo="a/b", status=Turn.RUNNING, claimed_by=w.old[0], claimed_at=timezone.now())
+    w.starting()
+    w.machine(NEW)
+    w.tick()
+    w.tick()
+    assert w.row().problem == ""
+    w.tick(dt.timedelta(minutes=30) + fleet_replacements.DRAIN_GRACE + dt.timedelta(minutes=1))
+    assert "1 run(s) still going" in w.row().problem and w.row().status == Row.DRAINING
+
+
+def test_a_held_trees_sessions_keep_the_machine(w, aws):
+    w.session(w.old[1])
+    WorkspaceMembership.objects.filter(workspace=w.m).update(role=WorkspaceMembership.VIEWER)
+    w.ask()
+    w.tick()
+    assert "marshellis is on hold" in w.row().note and aws.calls == []
+    WorkspaceMembership.objects.filter(workspace=w.m).update(role=WorkspaceMembership.OWNER)
+    w.tick()
+    assert w.row().status == Row.STARTING
+
+
+# ---- stopping it ----------------------------------------------------------------------------------
+
+def test_cancelling_puts_the_machine_back_to_work_and_the_extra_one_is_removed_later(w, aws):
+    w.put(rotate_after_hours=24)
+    w.tick()
+    assert w.row().reason == Row.AGE and w.row().status == Row.STARTING
+    w.machine(NEW)
+    w.tick()
+    r = w.c.post(f"{FLEETS}{w.fleet.pk}/replacements/{w.row().pk}/cancel")
+    assert r.status_code == 200 and r.json()["status"] == "cancelled" and not RunnerLeave.objects.exists()
+    w.tick()
+    assert Row.objects.count() == 1, "not due again for as long as the fleet's age"
+
+
+def test_a_leave_stopped_by_hand_keeps_the_machine(w):
+    w.session(w.old[0], running=True)
+    w.starting()
+    w.machine(NEW)
+    w.tick()
+    runner_leave.cancel(w.old[0])
+    w.tick()
+    assert w.row().status == Row.CANCELLED and not RunnerLeave.objects.exists()
+
+
+def test_an_empty_machine_being_deleted_cannot_be_kept(w):
+    w.starting()
+    w.machine(NEW)
+    w.tick()
+    w.tick()
+    assert w.c.post(f"{FLEETS}{w.fleet.pk}/replacements/{w.row().pk}/cancel").status_code == 409
+
+
+def test_retiring_the_fleet_stops_what_it_was_replacing(w):
+    w.starting()
+    w.c.post(f"{FLEETS}{w.fleet.pk}/retire")
+    assert w.row().status == Row.CANCELLED
+
+
+# ---- when, and how many at once ---------------------------------------------------------------------
+
+def test_nothing_is_replaced_by_age_unless_the_fleet_has_one(w, aws):
+    out = w.c.get(f"{FLEETS}{w.fleet.pk}").json()
+    assert out["rotate_after_hours"] is None and out["drain_minutes"] == 30
+    w.tick(dt.timedelta(days=90))
+    assert not Row.objects.exists() and aws.calls == []
+
+
+def test_age_counts_from_going_into_service_and_the_oldest_goes_first_one_at_a_time(w, aws):
+    w.put(rotate_after_hours=24, drain_minutes=45)
+    RunnerFleet.objects.update(max_members=4)
+    second = w.machine(NEW)
+    aws.desired = 2
+    w.fleet.in_service_since = {OLD: (timezone.now() - dt.timedelta(hours=40)).isoformat(),
+                                NEW: (timezone.now() - dt.timedelta(hours=30)).isoformat()}
+    w.fleet.save(update_fields=["in_service_since"])
+    # A spare that joined long ago, and went into service just now, is new.
+    aws.add(THIRD, lifecycle="Warmed:Stopped")
+    w.runner(THIRD, joined=dt.timedelta(days=9)), w.runner(THIRD, w.tree, joined=dt.timedelta(days=9))
+    w.tick()
+    assert [(r.instance_id, r.status) for r in Row.objects.order_by("created_at")] == [
+        (OLD, Row.STARTING), (NEW, Row.WAITING)]
+    aws.instances[THIRD]["lifecycle"] = "InService"
+    w.tick()
+    assert w.row(OLD).replacement_instance_id == THIRD
+    assert {x.time_limit_minutes for x in RunnerLeave.objects.all()} == {45}
+    assert not RunnerLeave.objects.filter(runner__in=second).exists()
+    assert aws.calls == [("desired", 3)]
+
+
+def test_a_full_fleet_waits_for_room(w, aws):
+    RunnerFleet.objects.update(max_members=1)
+    w.ask()
+    w.tick()
+    row = w.row()
+    assert row.status == Row.WAITING and "all 1 machines" in row.note and row.problem == "" and aws.calls == []
+    RunnerFleet.objects.update(max_members=2)
+    w.tick()
+    assert w.row().status == Row.STARTING
+
+
+def test_a_held_runner_fleet_starts_nothing(w, aws):
+    FleetHold.objects.update_or_create(defaults={"held": True})
+    w.ask()
+    w.tick()
+    assert "held" in w.row().note and aws.calls == []
+
+
+def test_a_machine_the_fleet_no_longer_needs_hands_its_open_chats_over_before_it_goes(w, aws):
+    """Deleting it with its disk would lose them: idle is not empty."""
+    new = w.machine(NEW)
+    aws.desired = 2
+    chats = [w.session(w.old[0], k)[0] for k in ("a", "b")]
+    chat, _ = w.session(new[0], "c")
+    late = dt.timedelta(minutes=31)
+    w.tick(late)
+    row = w.row(NEW)  # the one with fewer open chats
+    assert row.reason == Row.IDLE and row.status == Row.DRAINING and row.replacement_instance_id == OLD
+    w.tick(late)
+    assert RunnerBinding.objects.get(session=chat).runner_id == w.old[0].pk and ("desired", 1) not in aws.calls
+    w.hand_over()
+    Turn.objects.update(status=Turn.DONE)
+    w.tick(late)
+    assert aws.calls == [("protect", NEW, False), ("desired", 1)]
+    assert {RunnerBinding.objects.get(session=s).runner_id for s in chats} == {w.old[0].pk}
+
+
+# ---- who may, and what they see ------------------------------------------------------------------------
+
+def test_only_the_fleets_owner_replaces_or_reads(w):
+    other = Client()
+    other.force_login(User.objects.create_user("x", "x@dimagi.com", "pw"))
+    base = f"{FLEETS}{w.fleet.pk}"
+    assert other.post(f"{base}/machines/{OLD}/replace").status_code == 404
+    assert other.get(f"{base}/machines").status_code == 404
+    assert other.get(f"{base}/replacements").status_code == 404
+    assert other.put(f"{base}/rotation", data={}, content_type="application/json").status_code == 404
+    w.ask(THIRD, 422)
+    Runner.objects.filter(instance_id=OLD).update(power=Runner.POWER_STOPPED)
+    w.ask(OLD, 422)  # a spare has never done work
+
+
+def test_the_machines_say_where_each_is_and_what_it_holds(w, aws):
+    Runner.objects.filter(pk=w.old[0].pk).update(
+        health={"checks": [{"name": "disk", "status": "ok", "detail": "/ 61% used (36.6 of 60.0 GiB, 23 GiB free)"}]})
+    w.session(w.old[1])
+    aws.add(THIRD, lifecycle="Warmed:Stopped")
+    w.runner(THIRD)
+    w.put(rotate_after_hours=48)
+    w.tick()
+    one, spare = w.c.get(f"{FLEETS}{w.fleet.pk}/machines").json()
+    assert (one["instance_id"], one["state"], one["disk_pct"]) == (OLD, "running", 61)
+    assert {r["workspace"]: r["open_sessions"] for r in one["runners"]} == {"dimagi": 0, "marshellis": 1}
+    assert one["due_at"] > one["in_service_since"]
+    assert (spare["instance_id"], spare["state"], spare["in_service_since"]) == (THIRD, "spare", None)
+
+
+def test_another_owners_runner_is_counted_and_never_described(w, aws, monkeypatch):
+    mo = User.objects.create_user("mo", "mo@marshellis.com", "pw")
+    WorkspaceMembership.objects.create(user=mo, workspace=w.m, role=WorkspaceMembership.OWNER)
+    RunnerFleetTree.objects.update(owner=mo)
+    Runner.objects.filter(fleet_tree=w.tree).update(owner=mo)
+    w.session(w.old[1])
+    monkeypatch.setattr(runner_leave, "_movable", lambda leave, session: (None, "Mo's secret plan", False))
+    w.starting()
+    w.machine(NEW)
+    Runner.objects.filter(instance_id=NEW, fleet_tree=w.tree).update(owner=mo)
+    w.tick()
+    w.tick()
+    assert w.row().problem.startswith("1 session(s) cannot move.")
+    assert RunnerLeave.objects.get(runner=w.old[1]).started_by_id == mo.pk
+    mine = {r["workspace"]: r["mine"] for r in w.c.get(f"{FLEETS}{w.fleet.pk}/replacements").json()[0]["runners"]}
+    assert mine == {"dimagi": True, "marshellis": False}

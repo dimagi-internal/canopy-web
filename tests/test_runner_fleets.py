@@ -37,6 +37,7 @@ from apps.harness.models import (
     RunnerDeviceKey,
     RunnerFleet,
     RunnerInvitation,
+    RunnerLeave,
     RunnerLogin,
     Turn,
     WorkspaceRunnerOrder,
@@ -402,34 +403,35 @@ def test_a_member_in_the_warm_pool_reads_stopped_and_on_its_way(world, aws):
     assert claim.turn_reach(turn).kind == claim.LIVE
 
 
-def test_an_idle_member_is_drained_then_put_back_in_the_warm_pool(world, aws):
+def test_an_idle_member_is_emptied_then_deleted(world, aws):
     aws.add(I2)
     aws.desired = 2
     _member(world["fleet"], I2)
     fleets.tick()
-    drained = [m for m in Runner.objects.filter(fleet=world["fleet"]) if m.power == Runner.POWER_DRAINING]
-    assert len(drained) == 1 and aws.calls == []
-    assert claim.claim_next_turn(drained[0]) is None
+    (leave,) = RunnerLeave.objects.select_related("runner")
+    assert aws.calls == [] and claim.claim_next_turn(leave.runner) is None
     fleets.tick()
-    m = Runner.objects.get(pk=drained[0].pk)
+    m = Runner.objects.get(pk=leave.runner_id)
     assert m.power == Runner.POWER_STOPPED
     assert aws.calls == [("protect", m.instance_id, False), ("desired", 1)]
+    assert aws.settle() == [m.instance_id]
+    fleets.tick()
+    m.refresh_from_db()
+    assert m.status == Runner.RETIRED and aws.calls[2:] == []
 
 
-def test_work_arriving_while_draining_puts_the_member_back(world, aws):
+def test_work_waiting_while_a_member_is_emptied_keeps_it_rather_than_starting_another(world, aws):
     aws.add(I2)
     aws.desired = 2
     _member(world["fleet"], I2)
     fleets.tick()
-    m = Runner.objects.get(fleet=world["fleet"], power=Runner.POWER_DRAINING)
-    RunnerAssignment.objects.get_or_create(agent=world["agent"], runner=m, defaults={"rank": 1})
-    _turn(world["agent"], "k1")
+    assert RunnerLeave.objects.count() == 1
+    _turn(world["agent"], "k1", age_seconds=120)
     fleets.tick()
-    assert Runner.objects.get(pk=m.pk).power == Runner.POWER_ON
-    assert ("desired", 1) not in aws.calls
+    assert not RunnerLeave.objects.exists() and aws.calls == []
 
 
-def test_a_member_back_from_the_warm_pool_is_protected_again(world, aws):
+def test_a_member_from_the_warm_pool_is_protected(world, aws):
     aws.instances[I1]["protected"] = False
     fleets.tick()
     assert aws.calls == [("protect", I1, True)]
@@ -438,18 +440,17 @@ def test_a_member_back_from_the_warm_pool_is_protected_again(world, aws):
 def test_the_fleet_never_shrinks_below_min_members(world, aws):
     fleets.tick()
     fleets.tick()
-    assert Runner.objects.get(pk=world["one"].pk).power == Runner.POWER_ON
-    assert aws.calls == []
+    assert not RunnerLeave.objects.exists() and aws.calls == []
 
 
-def test_a_busy_member_is_never_drained(world, aws):
+def test_a_busy_member_is_never_emptied(world, aws):
     aws.add(I2)
     aws.desired = 2
     two = _member(world["fleet"], I2)
     Runner.objects.filter(pk=world["one"].pk).update(power_changed_at=timezone.now())
     _turn(world["agent"], "running", status=Turn.RUNNING, claimed_by=two, claimed_at=timezone.now())
     fleets.tick()
-    assert Runner.objects.get(pk=two.pk).power == Runner.POWER_ON
+    assert not RunnerLeave.objects.filter(runner=two).exists()
 
 
 def test_a_member_whose_instance_left_the_group_is_retired_and_its_turn_queued_again(world, aws):
@@ -520,8 +521,6 @@ def test_a_chat_on_a_gone_member_moves_to_a_live_one(world, aws):
 
 
 def test_fail_over_never_picks_a_leaving_member(world, aws):
-    from apps.harness.models import RunnerLeave
-
     aws.add(I2)
     aws.add(I3)
     aws.desired = 3
@@ -543,10 +542,8 @@ def test_fail_over_never_picks_a_leaving_member(world, aws):
     assert session.runner_binding.runner_id == two.pk
 
 
-def test_a_leaving_member_that_still_holds_work_is_not_parked(world, aws):
+def test_a_leaving_member_that_still_holds_work_is_not_deleted(world, aws):
     from apps.canopy_sessions.models import SessionHandoff
-    from apps.harness.models import RunnerLeave
-
     aws.add(I2)
     aws.desired = 2
     two = _member(world["fleet"], I2)
@@ -559,7 +556,7 @@ def test_a_leaving_member_that_still_holds_work_is_not_parked(world, aws):
                                   settled_at=timezone.now())
     fleets.tick()
     fleets.tick()
-    assert Runner.objects.get(pk=two.pk).power == Runner.POWER_ON
+    assert Runner.objects.get(pk=two.pk).power == Runner.POWER_ON and ("desired", 1) not in aws.calls
 
 
 def test_a_chat_on_a_member_that_still_answers_is_left_where_it_is(world, aws):

@@ -125,6 +125,8 @@ def fleet_out(fleet) -> RunnerFleetOut:
         id=fleet.pk, name=fleet.name, workspace=fleet.workspace_id, status=fleet.status,
         role_arn=fleet.role_arn, region=fleet.region, group_name=fleet.group_name,
         min_members=fleet.min_members, max_members=fleet.max_members, member_turns=fleet.member_turns,
+        rotate_after_hours=fleet.rotate_after_hours, drain_minutes=fleet.drain_minutes,
+        group_problem=fleet.group_problem,
         credential_set_id=fleet.credential_set_id,
         credential_vault_id=getattr(credential_sets.vault_in_tree(fleet.credential_set, fleet.workspace_id), "pk", None),
         has_ecdh_key=bool(fleet.ecdh_public_jwk), approved_at=fleet.approved_at,

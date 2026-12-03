@@ -12,7 +12,7 @@ class RunnerFleetMemberOut(Schema):
     id: uuid.UUID
     name: str
     instance_id: str
-    #: Where the scaler has it: on / draining / stopped (warm pool) / waking / held (its tree lost a right).
+    #: Where the scaler has it: on / stopped (a spare, or being deleted) / waking / held (its tree lost a right).
     power: str
     live_status: str
 
@@ -34,6 +34,14 @@ class RunnerFleetOut(Schema):
     max_members: int
     #: Turns one member runs at once.
     member_turns: int
+    #: A machine in service this many hours is replaced by a clean one and deleted;
+    #: null when only a person has one replaced.
+    rotate_after_hours: int | None = None
+    #: Minutes running work on a machine being emptied gets before it is stopped and
+    #: carried on elsewhere; 0 is no limit.
+    drain_minutes: int = 30
+    #: What stops any machine being replaced or removed; "" when nothing does.
+    group_problem: str = ""
     #: The credential set every member reads, and the vault its values are in
     #: (made with the first member).
     credential_set_id: uuid.UUID
@@ -68,6 +76,107 @@ class RunnerFleetIn(Schema):
 class RunnerFleetSizeIn(Schema):
     min_members: int = Field(..., ge=1, le=50)
     max_members: int = Field(..., ge=1, le=50)
+
+
+class RunnerFleetRotationIn(Schema):
+    """Both settings, as they should be. Either takes effect on the scaler's next tick; a
+    machine already being emptied keeps the limit it started with."""
+
+    #: Replace a machine once it has been in service this long; null for never.
+    rotate_after_hours: int | None = Field(None, ge=1, le=24 * 90)
+    #: How long running work gets on a machine being emptied before it is stopped and
+    #: carried on elsewhere; 0 for no limit.
+    drain_minutes: int = Field(30, ge=0, le=7 * 24 * 60)
+
+
+class RunnerFleetMachineRunnerOut(Schema):
+    """One runner on a machine: one workspace tree's."""
+
+    runner_id: uuid.UUID
+    name: str
+    workspace: str
+    live_status: str
+    open_sessions: int
+
+
+class RunnerFleetMachineOut(Schema):
+    """One machine of a fleet, with every tree's runner on it."""
+
+    instance_id: str
+    #: running / silent (in service, and no runner of it answers) / draining (its sessions
+    #: are moving off) / deleting / starting / spare (set up, has never done work).
+    state: str
+    #: When it went into service, which its age counts from; null for a spare.
+    in_service_since: dt.datetime | None = None
+    #: When it reaches the fleet's age; null when the fleet has none.
+    due_at: dt.datetime | None = None
+    #: How full its disk is, as it last reported; null when it has not.
+    disk_pct: int | None = None
+    #: Its open replacement, and the machine whose sessions it is being given ("" for none).
+    replacement_id: uuid.UUID | None = None
+    taking_over_from: str = ""
+    runners: list[RunnerFleetMachineRunnerOut] = []
+
+
+class RunnerFleetReplacementRunnerOut(Schema):
+    """Where emptying one of the machine's runners stands (`GET /runners/{id}/leave` has
+    each session, for that runner's owner)."""
+
+    runner_id: uuid.UUID
+    name: str
+    workspace: str
+    #: You own this runner, so you can read its sessions.
+    mine: bool
+    #: When running work is stopped; null for no limit.
+    deadline: dt.datetime | None = None
+    done: bool
+    remaining: int
+    moved: int
+    closed: int
+    refused: int
+    executing: int
+
+
+class RunnerFleetProblemOut(Schema):
+    at: dt.datetime
+    problem: str
+
+
+class RunnerFleetReplacementOut(Schema):
+    """A used machine being emptied and deleted, or one that was: kept as history."""
+
+    id: uuid.UUID
+    instance_id: str
+    #: The machine that takes, or took, its sessions; "" until one is ready.
+    replacement_instance_id: str = ""
+    #: age (reached the fleet's age) / asked (a person) / idle (the fleet needs fewer).
+    reason: str
+    asked_by_email: str = ""
+    #: waiting / starting (the clean machine) / draining (moving sessions) / deleting /
+    #: done (deleted) / cancelled / gone (it left the fleet by itself).
+    status: str
+    #: What it waits for now, and what a person should look at ("" when nothing).
+    note: str = ""
+    problem: str = ""
+    problem_since: dt.datetime | None = None
+    #: Every problem it had.
+    problems: list[RunnerFleetProblemOut] = []
+    created_at: dt.datetime
+    started_at: dt.datetime | None = None
+    ready_at: dt.datetime | None = None
+    #: How long the clean machine took to be ready for every tree.
+    ready_after_s: int | None = None
+    drained_at: dt.datetime | None = None
+    ended_at: dt.datetime | None = None
+    #: How its sessions went. `stopped` and `asking` are among the moved: cut off at the
+    #: limit, or waiting for a person's answer. `refused`: could not move at some point.
+    moved: int = 0
+    closed: int = 0
+    stopped: int = 0
+    asking: int = 0
+    refused: int = 0
+    #: Each runner of the machine, while it is being emptied.
+    runners: list[RunnerFleetReplacementRunnerOut] = []
 
 
 class RunnerFleetTreeOut(Schema):

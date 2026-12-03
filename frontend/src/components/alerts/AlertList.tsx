@@ -27,6 +27,7 @@ export const KIND_LABEL: Record<string, string> = {
   runner_credential: 'Runner credential',
   runner_code: 'Runner code',
   runner_refresh: 'Runner refresh',
+  runner_fleet: 'Runner fleet',
   turn_failure: 'Failed runs',
   unclaimable_turns: 'Stuck runs',
   device_key_pending: 'Device key',

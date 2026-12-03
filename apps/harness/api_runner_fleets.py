@@ -6,6 +6,11 @@
   token cannot approve it (`api_runner_invitations.approve_runner_invitation`).
 * `GET /api/harness/runner-fleets/` and `/{id}` — your fleets and their members.
 * `PUT /api/harness/runner-fleets/{id}/size` — the bounds the scaler keeps it in.
+* `PUT /api/harness/runner-fleets/{id}/rotation` — how old a machine gets before it is
+  replaced, and how long its running work is given (`fleet_replacements.py`).
+* `GET …/{id}/machines`, `GET …/{id}/replacements` — its machines, and each one that was
+  or is being replaced or removed.
+* `POST …/{id}/machines/{instance_id}/replace`, `POST …/{id}/replacements/{id}/cancel`.
 * `POST /api/harness/runner-fleets/{id}/retire` — no more members join and the
   scaler leaves its group alone (`fleet.sh down` then sets the group to zero).
 
@@ -40,12 +45,15 @@ from apps.events import audit as events_audit
 from apps.passkeys import stepup
 from apps.workspaces import permissions as perms
 
-from . import aws_iam_proof, device_key_notify, device_keys, fleets
+from . import aws_iam_proof, device_key_notify, device_keys, fleet_replacements, fleets
 from .api_runner_invitations import _may_invite_into, approve_url, fleet_out, fleet_tree_out, invitation_out
-from .models import RunnerCredentialSet, RunnerFleet, RunnerFleetTree
+from .models import RunnerCredentialSet, RunnerFleet, RunnerFleetReplacement, RunnerFleetTree
 from .schemas import (
     RunnerFleetIn,
+    RunnerFleetMachineOut,
     RunnerFleetOut,
+    RunnerFleetReplacementOut,
+    RunnerFleetRotationIn,
     RunnerFleetSizeIn,
     RunnerFleetTreeApproveIn,
     RunnerFleetTreeIn,
@@ -234,6 +242,81 @@ def set_runner_fleet_size(request: HttpRequest, fleet_id: uuid.UUID, payload: Ru
     events_audit.note_change(scope=f"runner-fleet:{fleet.name}", before=before, after=after,
                              workspace=fleet.workspace)
     return fleet_out(fleet)
+
+
+@router.put("/{fleet_id}/rotation", response=RunnerFleetOut, summary="Set when a fleet replaces its machines")
+# its owner only
+@gate("self", setting=True)
+def set_runner_fleet_rotation(request: HttpRequest, fleet_id: uuid.UUID, payload: RunnerFleetRotationIn):
+    """A machine in service for `rotate_after_hours` is replaced: a clean one is started,
+    the old one's sessions move to it, and the old one is deleted with its disk, one
+    machine at a time. Null turns that off. `drain_minutes` is how long running work
+    gets, on any machine being emptied, before it is stopped and carried on where it
+    lands (0: no limit)."""
+    fleet = _own_fleet_or_404(request, fleet_id)
+    before = {"rotate_after_hours": fleet.rotate_after_hours, "drain_minutes": fleet.drain_minutes}
+    after = {"rotate_after_hours": payload.rotate_after_hours, "drain_minutes": payload.drain_minutes}
+    if before != after:
+        fleet.rotate_after_hours, fleet.drain_minutes = payload.rotate_after_hours, payload.drain_minutes
+        fleet.save(update_fields=["rotate_after_hours", "drain_minutes", "updated_at"])
+    events_audit.note_change(scope=f"runner-fleet:{fleet.name}", before=before, after=after,
+                             workspace=fleet.workspace)
+    return fleet_out(fleet)
+
+
+@router.get("/{fleet_id}/machines", response=list[RunnerFleetMachineOut], summary="A runner fleet's machines")
+@gate("self")  # its owner only
+def list_runner_fleet_machines(request: HttpRequest, fleet_id: uuid.UUID):
+    """Each machine that has joined, longest in service first, then the spares: its age,
+    its disk, and how many open sessions each tree's runner on it holds. One AWS is
+    still starting is not here until it joins."""
+    return fleet_replacements.machines_out(_own_fleet_or_404(request, fleet_id))
+
+
+@router.get("/{fleet_id}/replacements", response=list[RunnerFleetReplacementOut],
+            summary="The machines a fleet replaced or removed")
+@gate("self")  # its owner only
+def list_runner_fleet_replacements(request: HttpRequest, fleet_id: uuid.UUID, limit: int = 50):
+    """Newest first, the open ones included: why each went, how long its replacement took
+    to be ready, what became of its sessions, and every problem it had."""
+    fleet = _own_fleet_or_404(request, fleet_id)
+    rows = fleet.replacements.select_related("fleet", "asked_by")[:max(1, min(limit, 200))]
+    return [fleet_replacements.out(r) for r in rows]
+
+
+@router.post("/{fleet_id}/machines/{instance_id}/replace", response=RunnerFleetReplacementOut,
+             summary="Replace a machine of a runner fleet now")
+# its owner only; queues a lifecycle act the scaler carries out (runner.fleet.replaced when done)
+@gate("self", kind="action")
+def replace_runner_fleet_machine(request: HttpRequest, fleet_id: uuid.UUID, instance_id: str):
+    """Start a clean machine, move this one's sessions to it, then delete this one with its
+    disk. One machine is replaced at a time, so it may wait for another. Nothing is
+    deleted while work is still on it; asking again for a machine being emptied tries
+    again what could not move. 422 for a spare, which has never done work."""
+    fleet = _own_fleet_or_404(request, fleet_id)
+    try:
+        return fleet_replacements.out(fleet_replacements.ask(fleet, instance_id, request.user))
+    except fleet_replacements.ReplacementRefused as exc:
+        raise HttpError(422, str(exc)) from exc
+
+
+@router.post("/{fleet_id}/replacements/{replacement_id}/cancel", response=RunnerFleetReplacementOut,
+             summary="Stop replacing a machine")
+# its owner only; the machine takes work again
+@gate("self", kind="action")
+def cancel_runner_fleet_replacement(request: HttpRequest, fleet_id: uuid.UUID, replacement_id: uuid.UUID):
+    """Keep this machine: it takes work again. Sessions that already moved stay where they
+    are, and a run that was stopped to move its session carries on here. A machine kept
+    this way is left alone for as long as the fleet's age. 409 once it is empty and being
+    deleted; ending one that has ended changes nothing."""
+    fleet = _own_fleet_or_404(request, fleet_id)
+    row = RunnerFleetReplacement.objects.select_related("fleet", "asked_by").filter(pk=replacement_id, fleet=fleet).first()
+    if row is None:
+        raise HttpError(404, "replacement not found")
+    try:
+        return fleet_replacements.out(fleet_replacements.cancel(row))
+    except fleet_replacements.ReplacementRefused as exc:
+        raise HttpError(409, str(exc)) from exc
 
 
 @router.post("/{fleet_id}/retire", response=RunnerFleetOut, summary="Retire a runner fleet")

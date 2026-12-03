@@ -476,7 +476,7 @@ class RunnerOut(Schema):
     egress_forced: bool = False
     # A fleet member (`apps/harness/fleets.py`): its fleet's name and its EC2
     # instance ("" for any other runner), and where the scaler has it — on /
-    # draining / stopped (in the warm pool) / waking.
+    # stopped (a spare in the warm pool, or being deleted) / waking / held.
     fleet_name: str = ""
     instance_id: str = ""
     power: str = "on"

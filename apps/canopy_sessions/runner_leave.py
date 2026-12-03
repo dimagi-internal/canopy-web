@@ -176,7 +176,7 @@ def _may_move_onto(user, source: Runner, target: Runner) -> bool:
 
 # ---- draining ------------------------------------------------------------------
 
-def _open_sessions(runner: Runner):
+def open_sessions(runner: Runner):
     """The sessions the leave must empty: bound to `runner` and open
     (`staleness.active`, the one rule for open sessions) — or, open or not, with a
     message waiting: the box claims nothing new, so one left there would never run."""
@@ -196,7 +196,7 @@ def drain(runner_id, *, session_ids=None) -> dict | None:
                  .filter(runner_id=runner_id).first())
         if leave is None:
             return None
-        rows = _open_sessions(leave.runner).select_related("agent", "runner_binding__runner")
+        rows = open_sessions(leave.runner).select_related("agent", "runner_binding__runner")
         if session_ids is not None:
             rows = rows.filter(pk__in=list(session_ids))
         outcomes = dict(leave.outcomes or {})
@@ -550,7 +550,7 @@ def report(leave: RunnerLeave) -> dict:
     """The leaving box's state (`RunnerLeaveOut`)."""
     runner = leave.runner
     outcomes = leave.outcomes or {}
-    on_box = {str(pk): s for pk, s in ((s.pk, s) for s in _open_sessions(runner)
+    on_box = {str(pk): s for pk, s in ((s.pk, s) for s in open_sessions(runner)
                                        .select_related("runner_binding__runner"))}
     sessions = []
     for sid, s in on_box.items():
@@ -598,13 +598,6 @@ def owes(runner) -> tuple[int, list[dict]]:
     left = [{"session_id": str(h.session_id), "why": h.close_error}
             for h in rows.filter(close_status=SessionHandoff.KEPT)]
     return owed, left
-
-
-def holds_work(runner) -> bool:
-    """`runner` (a leaving one) still owes a handoff or holds work: the fleet scaler
-    must not park it (`fleets._shrink`)."""
-    owed, left = owes(runner)
-    return bool(owed or left)
 
 
 def _summary(leave: RunnerLeave, count: dict, ended: dict, executing: int, owed: int, left: list,

@@ -42,6 +42,10 @@ RUNNER_REKEYED = "runner.rekeyed"
 #: canopy-web changed a runner fleet's size (`apps/harness/fleets.py`): `from` and
 #: `to` are the group's desired capacity, so the series is how many members ran.
 RUNNER_FLEET_SCALED = "runner.fleet.scaled"
+#: A used machine of a runner fleet was emptied and deleted
+#: (`apps/harness/fleet_replacements.py`): why, what took over, and how many of its
+#: sessions moved, closed, were stopped, or were ever refused.
+RUNNER_FLEET_REPLACED = "runner.fleet.replaced"
 #: A workspace tree left a runner fleet (`fleets.retire_tree`): withdrawn by a person,
 #: or by canopy-web when its owner or the fleet's lost their right to it. In the TREE's
 #: workspace; `retired` is how many of its runners went.
@@ -54,7 +58,8 @@ COACHING_REPLY = "coaching.reply"
 COACHING_FINDING_ROUTED = "coaching.finding_routed"
 KINDS = (TURN_ENQUEUED, TURN_FINISHED, CHAT_SESSION_CREATED, CHAT_MESSAGE, SETTING_CHANGED, MCP_CALL,
          RUNNER_INVITED, RUNNER_INVITATION_APPROVED, RUNNER_PAIRED, RUNNER_PAIRING_APPROVED, RUNNER_REKEYED,
-         RUNNER_FLEET_SCALED, RUNNER_FLEET_TREE_RETIRED, COACHING_NOTE_SENT, COACHING_REPLY, COACHING_FINDING_ROUTED)
+         RUNNER_FLEET_SCALED, RUNNER_FLEET_REPLACED, RUNNER_FLEET_TREE_RETIRED,
+         COACHING_NOTE_SENT, COACHING_REPLY, COACHING_FINDING_ROUTED)
 
 
 def _actor_kind(actor, agent=None) -> str:

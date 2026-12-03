@@ -199,8 +199,8 @@ Resources:
 
   # canopy-web sets the desired capacity; the template never does (a DesiredCapacity
   # here would reset the fleet on every stack update). Every new member is
-  # protected from scale-in: AWS never chooses which member to stop — canopy-web
-  # lifts the protection of the one idle member it drained (fleets._shrink).
+  # protected from scale-in: AWS never chooses which member to delete — canopy-web
+  # lifts the protection of the one member it emptied (fleet_replacements.py).
   Group:
     Type: AWS::AutoScaling::AutoScalingGroup
     Properties:
@@ -225,9 +225,9 @@ Resources:
       Tags:
         - { Key: 'canopy:fleet', Value: !Ref FleetName, PropagateAtLaunch: true }
 
-  # The instances "left around to start up": stopped, already bootstrapped, their
-  # disks kept. A member canopy-web scales in comes back here (ReuseOnScaleIn), so
-  # the next one up keeps its clones and caches.
+  # The spares: stopped, already bootstrapped, and never used. A member canopy-web
+  # scales in is DELETED with its disk, not put back here (ReuseOnScaleIn false), so
+  # nothing its work left behind is ever started again.
   WarmPool:
     Type: AWS::AutoScaling::WarmPool
     Properties:
@@ -239,7 +239,7 @@ Resources:
       # then waited on (each reports ready only once it has joined the fleet, which
       # fleet.sh registers after the stack completes). The pool is exactly WarmPoolSize.
       MaxGroupPreparedCapacity: !Ref WarmPoolSize
-      InstanceReusePolicy: { ReuseOnScaleIn: true }
+      InstanceReusePolicy: { ReuseOnScaleIn: false }
 
   # What canopy-web may do to THIS group: set its desired capacity and its members'
   # scale-in protection. It never launches, terminates or reconfigures anything
