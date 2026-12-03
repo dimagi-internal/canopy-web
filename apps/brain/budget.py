@@ -76,7 +76,7 @@ def lookback_days(target: BrainTarget | None) -> int | None:
     """How many days back a run of `target` reads (None: a run with no target reads without a window)."""
     if target is None:
         return None
-    return target.lookback_days or LOOKBACK_DAYS["project" if target.project_id else "workspace"]
+    return target.lookback_days or LOOKBACK_DAYS["project" if target.project_id or target.group_id else "workspace"]
 
 
 def fade_days(target: BrainTarget | None) -> int:

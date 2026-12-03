@@ -1,9 +1,10 @@
 """Where a learner runs (`BrainTarget`), and how a target's schedule starts a run.
 
-A target is a workspace (a run reads eligible sources of it and the workspaces below it) or a workspace project (the
-sessions `core`-tied to it, in its workspace's subtree). A `system` learner takes either; a `project` learner takes
-projects only (what it makes is for the project's readers); the per-person learners and the built-in project readers
-take none. A learner with no target never runs.
+A target is a workspace (a run reads eligible sources of it and the workspaces below it), a workspace project (the
+sessions `core`-tied to it, in its workspace's subtree) or a learning group (those of every project in it, `groups.py`). A
+`system` learner takes a workspace or a project; a `project` learner a project or, when it learns, a group (what it makes
+is for their readers); the per-person learners and the built-in project readers take none. A learner with no target never
+runs.
 
 Each target is run by ONE of its learner's operators, placed at the target's workspace or above it
 (`registry.placed`): named when the target is added, else the nearest placed one (`registry.nearest`), and changed
@@ -16,7 +17,7 @@ schedule is created by the learner's accountable admin's authority (`registry.ac
 standing request, like any schedule; whoever added the target is recorded on it and in the setting's audit.
 
 Each target's runs, what they read and what they found are its own: a workspace target's run is about `system` and that
-workspace, a project target's about the project, scoped to its workspace (`subject_of`)."""
+workspace, a project's or a group's about that, scoped to its workspace (`subject_of`)."""
 from __future__ import annotations
 
 import logging
@@ -31,8 +32,8 @@ from apps.harness import schedule_hooks, schedule_turns, triggers
 from apps.harness.models import AgentSchedule
 from apps.workspaces.models import Workspace
 
-from . import budget, readers, reading, registry, runs
-from .models import PROJECT, SYSTEM, BrainCapability, BrainRun, BrainTarget
+from . import budget, groups, readers, reading, registry, runs
+from .models import PROJECT, SYSTEM, BrainCapability, BrainRun, BrainTarget, LearningGroup
 
 logger = logging.getLogger(__name__)
 
@@ -48,48 +49,33 @@ class TargetRefusedError(ValueError):
 
 
 def label(target: BrainTarget) -> str:
-    return f"{target.workspace_id}/{target.project.handle}" if target.project_id else target.workspace_id
+    what = target.project if target.project_id else target.group if target.group_id else None
+    return f"{target.workspace_id}/{what.handle}" if what is not None else target.workspace_id
 
 
-def subject_of(target: BrainTarget) -> tuple[AgentProject | None, str]:
-    """`(subject, scope)` a run for this target is started with: the project (or None for a workspace target) and the
-    workspace it reads (with the ones below it)."""
-    return (target.project if target.project_id else None), target.workspace_id
+def subject_of(target: BrainTarget) -> tuple[AgentProject | LearningGroup | None, str]:
+    """`(subject, scope)` a run for this target is started with: the project or learning group (or None for a workspace
+    target) and the workspace it reads (with the ones below it)."""
+    return (target.project if target.project_id else target.group if target.group_id else None), target.workspace_id
 
 
-def joint_refusal(cap: BrainCapability, project: AgentProject | None, includes) -> str:
-    """Why a target at `project` may not also read `includes`, or "". Only a `project` learner that learns, and only
-    projects whose readers include every reader of the target's own (`reading.joinable`): what a joint run finds is read
-    only by people who already read each project it came from, which is what everyone in a session agreed to."""
-    if not includes:
-        return ""
-    if project is None or cap.purpose_class != PROJECT:
-        return "only a project target of a project learner may include other projects"
-    if (cap.purposes or [""])[0] == reading.JUDGE:
-        return f"{cap.slug} rules on one project's sessions; it takes no other projects"
-    if any(p.pk == project.pk for p in includes):
-        return f"{project.handle} is the target itself; name the other projects"
-    for p in includes:
-        if not reading.joinable(project, p):
-            return (f"{p.handle} cannot be read with {project.handle}: both must be active projects of one workspace, and "
-                    f"everyone who reads {project.handle} must already read {p.handle} (its shares and its lead agent's "
-                    "workspace count)")
-    return ""
-
-
-def kind_refusal(cap: BrainCapability, project: AgentProject | None) -> str:
+def kind_refusal(cap: BrainCapability, subject: AgentProject | LearningGroup | None) -> str:
     """Why `cap` may not take this kind of target, or ""."""
     if cap.slug == readers.PROJECT_READERS:
         return "the project readers are built in and never run"
+    if isinstance(subject, LearningGroup):
+        if cap.purpose_class != PROJECT or (cap.purposes or [""])[0] == reading.JUDGE:
+            return f"{cap.slug} takes no learning group: only a learner that learns for a project's readers does"
+        return ""
     if cap.purpose_class == SYSTEM:
         return ""
     if cap.purpose_class == PROJECT:
-        return "" if project is not None else f"{cap.slug} learns for a project's readers: aim it at a project"
+        return "" if subject is not None else f"{cap.slug} learns for a project's readers: aim it at a project"
     return f"{cap.slug} learns about one person; it takes no target"
 
 
-def _schedule_name(cap: BrainCapability, workspace: Workspace, project: AgentProject | None) -> str:
-    where = f"{workspace.slug}/{project.handle}" if project is not None else workspace.slug
+def _schedule_name(cap: BrainCapability, workspace: Workspace, subject: AgentProject | LearningGroup | None) -> str:
+    where = f"{workspace.slug}/{subject.handle}" if subject is not None else workspace.slug
     return f"Learning: {cap.name} for {where}"[:200]
 
 
@@ -113,15 +99,20 @@ def choose_operator(cap: BrainCapability, workspace: str, slug: str = ""):
     raise TargetRefusedError(f"name the operator: {', '.join(a.slug for a in found)} may each run {cap.slug} here")
 
 
-def add(cap: BrainCapability, *, workspace: Workspace, project: AgentProject | None = None, by,
-        cron: str = DEFAULT_CRON, tz: str = DEFAULT_TZ, operator: str = "", includes=()) -> BrainTarget:
-    """Aim `cap` at `workspace` (or at `project`, a workspace project of it) on a schedule of its own, run by
-    `operator` (a slug; else the nearest operator placed there, `choose_operator`), reading `includes` (other projects)
-    with it (`joint_refusal`). The caller has already checked `by` may manage learning there (`api_manage`)."""
-    includes = list(includes)
-    why = kind_refusal(cap, project) or joint_refusal(cap, project, includes)
+def add(cap: BrainCapability, *, workspace: Workspace, project: AgentProject | None = None,
+        group: LearningGroup | None = None, by, cron: str = DEFAULT_CRON, tz: str = DEFAULT_TZ,
+        operator: str = "") -> BrainTarget:
+    """Aim `cap` at `workspace` (or at `project`, a workspace project of it, or `group`, a learning group of it) on a
+    schedule of its own, run by `operator` (a slug; else the nearest operator placed there, `choose_operator`). The caller
+    has already checked `by` may manage learning there (`api_manage`)."""
+    if project is not None and group is not None:
+        raise TargetRefusedError("aim it at a project or a learning group, not both")
+    subject = project if project is not None else group
+    why = kind_refusal(cap, subject)
     if why:
         raise TargetRefusedError(why)
+    if group is not None and group.workspace_id != workspace.slug:
+        raise TargetRefusedError("aim it at a learning group of that workspace")
     if project is not None and (project.is_personal or project.workspace_id != workspace.slug):
         raise TargetRefusedError("aim it at a workspace project of that workspace")
     agent = choose_operator(cap, workspace.slug, operator)
@@ -136,12 +127,10 @@ def add(cap: BrainCapability, *, workspace: Workspace, project: AgentProject | N
     try:
         with transaction.atomic():
             schedule = AgentSchedule.objects.create(
-                agent=agent, created_by=owner, updated_by=by, name=_schedule_name(cap, workspace, project),
+                agent=agent, created_by=owner, updated_by=by, name=_schedule_name(cap, workspace, subject),
                 prompt=cap.entry, cron=cron, timezone=tz, grace_minutes=GRACE_MINUTES, always_run=True)
-            target = BrainTarget.objects.create(capability=cap, workspace=workspace, project=project,
-                                                schedule=schedule, created_by=by)
-            target.includes.set(includes)
-            return target
+            return BrainTarget.objects.create(capability=cap, workspace=workspace, project=project, group=group,
+                                              schedule=schedule, created_by=by)
     except IntegrityError as e:
         raise TargetRefusedError(f"{cap.slug} is already aimed there") from e
 
@@ -219,7 +208,10 @@ def why_not(target: BrainTarget, *, accountable=None) -> str:
     entry, accountable, one open), where its operator lives, and its budget for the day (`budget.start_refusal`)."""
     cap = target.capability
     subject, scope = subject_of(target)
-    if subject is not None and (subject.is_personal or subject.status != AgentProject.ACTIVE):
+    if isinstance(subject, LearningGroup):
+        if not groups.projects_of(subject):
+            return f"{subject.handle} has fewer than {groups.LEAST} active projects to read together"
+    elif subject is not None and (subject.is_personal or subject.status != AgentProject.ACTIVE):
         return f"{subject.handle} is not an active workspace project"
     return (kind_refusal(cap, subject) or run_place_refusal(cap, scope, target.operator)
             or runs.refusal(cap, subject, scope=scope, accountable=accountable, operator=target.operator)
@@ -257,7 +249,7 @@ def start(target: BrainTarget, *, slot=None, accountable=None) -> tuple[BrainRun
 def announce(schedule: AgentSchedule, slot, *, manual: bool = False) -> tuple[BrainRun | None, bool]:
     """The target's schedule fired (`slot`), or its Run now was pressed (`manual`). Consumes the slot whatever comes
     of it, so no firer reports it again; starts at most one run per slot."""
-    target = (BrainTarget.objects.select_related("capability", "project", "workspace", "schedule__agent",
+    target = (BrainTarget.objects.select_related("capability", "project", "group", "workspace", "schedule__agent",
                                                  "schedule__created_by").get(schedule=schedule))
     if not manual:
         with transaction.atomic():

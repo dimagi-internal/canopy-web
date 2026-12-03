@@ -6,10 +6,13 @@ import {
   acknowledgeFlag,
   addTarget,
   configureLearner,
+  createLearningGroup,
+  deleteLearningGroup,
   getBrainLinks,
   getBrainRuns,
   getBrainScorecard,
   getBrainState,
+  listLearningGroups,
   removeTarget,
   runTargetNow,
   setLearningReads,
@@ -25,6 +28,7 @@ import {
   type BrainTarget,
   type BrainTargetBudgetIn,
   type LearnerConfig,
+  type LearningGroup,
   type LearningReads,
 } from '@/api/brain'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -259,6 +263,7 @@ function NowTab({ ws, state, runsKey, onStarted, onChanged }: {
       </Section>
 
       <Targets ws={ws} state={state} reads={readsOn} onStarted={onStarted} onChanged={onChanged} />
+      <Groups ws={ws} canManage={state.can_manage} onChanged={onChanged} />
       {(state.targets ?? []).length > 0 && <Scorecard ws={ws} />}
 
       <Runs key={runsKey} ws={ws} state={state} />
@@ -502,8 +507,7 @@ function Targets({ ws, state, reads, onStarted, onChanged }: {
   const [learner, setLearner] = useState(aimable[0]?.slug ?? '')
   const [where, setWhere] = useState(ws)
   const [project, setProject] = useState('')
-  // A joint target: other projects' handles, comma separated (`includes`).
-  const [joint, setJoint] = useState('')
+  const [group, setGroup] = useState('')
   const [cron, setCron] = useState('0 6 * * *')
   const [tz, setTz] = useState('UTC')
   const [operator, setOperator] = useState('')
@@ -551,8 +555,7 @@ function Targets({ ws, state, reads, onStarted, onChanged }: {
             {targets.map((t) => (
               <Tr key={t.id} rule="bottom-last">
                 <Td>{t.learner}</Td>
-                <Td>{t.label}{(t.includes?.length ?? 0) > 0 && (
-                  <span className="text-muted-foreground"> with {t.includes?.join(', ')}</span>)}</Td>
+                <Td>{t.label}{t.group && <span className="text-muted-foreground"> (learning group)</span>}</Td>
                 <Td hideBelow="sm" tone="muted">
                   <span className="font-mono">{t.cron}</span> {t.timezone}{t.enabled ? '' : ' (paused)'}
                 </Td>
@@ -611,7 +614,7 @@ function Targets({ ws, state, reads, onStarted, onChanged }: {
             e.preventDefault()
             void act(() => addTarget(ws, { learner, workspace: where.trim(), project: project.trim(), cron: cron.trim(),
                                              timezone: tz.trim(), operator: operator.trim(),
-                                             includes: joint.split(',').map((h) => h.trim()).filter(Boolean) }), () => 'Target added',
+                                             group: group.trim() }), () => 'Target added',
                      onChanged)
           }}
         >
@@ -622,14 +625,109 @@ function Targets({ ws, state, reads, onStarted, onChanged }: {
                  className={`w-24 ${field}`} />
           <input aria-label="Project" placeholder="project (optional)" value={project}
                  onChange={(e) => setProject(e.target.value)} className={`w-32 ${field}`} />
-          <input aria-label="Other projects" placeholder="also read: projects (optional)" value={joint}
-                 title="A joint target: other projects whose sessions its runs read too, to find what spans them"
-                 onChange={(e) => setJoint(e.target.value)} className={`w-44 ${field}`} />
+          <input aria-label="Learning group" placeholder="or group (optional)" value={group}
+                 title="A learning group of that workspace: its runs read every project in it, to find what spans them"
+                 onChange={(e) => setGroup(e.target.value)} className={`w-32 ${field}`} />
           <input aria-label="Cron" value={cron} onChange={(e) => setCron(e.target.value)} className={`w-24 font-mono ${field}`} />
           <input aria-label="Time zone" value={tz} onChange={(e) => setTz(e.target.value)} className={`w-32 ${field}`} />
           <input aria-label="Operator" placeholder="operator (optional)" value={operator}
                  onChange={(e) => setOperator(e.target.value)} className={`w-32 ${field}`} />
           <Button size="sm" variant="outline" type="submit" disabled={busy || !learner}>Add target</Button>
+        </form>
+      )}
+      {note && <p role="status" className="text-xs text-muted-foreground">{note}</p>}
+    </Section>
+  )
+}
+
+/** Learning groups: projects learned from together, to find what spans them. A name, what to look for and the projects,
+ *  nothing more; each project keeps its own learning. A learner is aimed at one in Targets. */
+function Groups({ ws, canManage, onChanged }: { ws: string; canManage: boolean; onChanged: () => void }): JSX.Element {
+  const [groups, setGroups] = useState<LearningGroup[] | null>(null)
+  const [name, setName] = useState('')
+  const [projects, setProjects] = useState('')
+  const [about, setAbout] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState('')
+  const load = useCallback(async () => {
+    try {
+      setGroups(await listLearningGroups(ws))
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : 'Could not load')
+    }
+  }, [ws])
+  useEffect(() => void load(), [load])
+  const act = async (what: () => Promise<unknown>, done: string) => {
+    setBusy(true)
+    setNote('')
+    try {
+      await what()
+      setNote(done)
+      await load()
+      onChanged()
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : 'Could not do that')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const field = 'rounded-md border border-input bg-background px-1.5 py-0.5 text-xs text-foreground'
+  return (
+    <Section
+      title="Learning groups"
+      note="Projects learned from together, to find what spans them. Each project keeps its own learning; only people who read every project in a group see what it finds."
+    >
+      {groups?.length === 0 && <Empty>No learning groups here.</Empty>}
+      {(groups?.length ?? 0) > 0 && (
+        <Table>
+          <thead>
+            <Tr head="label">
+              <Th>Group</Th>
+              <Th>Projects</Th>
+              <Th hideBelow="md">Looks for</Th>
+              <Th srOnly>Manage</Th>
+            </Tr>
+          </thead>
+          <tbody>
+            {groups?.map((g) => (
+              <Tr key={g.handle} rule="bottom-last">
+                <Td>{g.name} <span className="font-mono text-muted-foreground">{g.handle}</span></Td>
+                <Td>{g.projects.map((p) => p.name).join(', ')}</Td>
+                <Td hideBelow="md" tone="muted">{g.about}</Td>
+                <Td>
+                  {g.can_manage && (
+                    <Button size="sm" variant="ghost" disabled={busy} aria-label={`Delete ${g.name}`}
+                            onClick={() => {
+                              if (!window.confirm(`Delete ${g.name}? Its schedule stops and its findings are removed. Its projects stay as they are.`)) return
+                              void act(() => deleteLearningGroup(ws, g.handle), `Deleted ${g.name}`)
+                            }}>
+                      Delete
+                    </Button>
+                  )}
+                </Td>
+              </Tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+      {canManage && (
+        <form aria-label="Make a learning group" className="flex flex-wrap items-center gap-2 text-xs"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void act(() => createLearningGroup(ws, {
+                  name: name.trim(), about: about.trim(), handle: '',
+                  projects: projects.split(',').map((h) => h.trim()).filter(Boolean),
+                }), 'Group made. Aim a learner at it in Targets')
+              }}>
+          <input aria-label="Group name" placeholder="name" value={name} onChange={(e) => setName(e.target.value)}
+                 className={`w-40 ${field}`} />
+          <input aria-label="Projects in the group" placeholder="projects, comma separated" value={projects}
+                 onChange={(e) => setProjects(e.target.value)} className={`w-48 ${field}`} />
+          <input aria-label="What to look for" placeholder="what to look for (optional)" value={about}
+                 onChange={(e) => setAbout(e.target.value)} className={`w-64 ${field}`} />
+          <Button size="sm" variant="outline" type="submit" disabled={busy || !name.trim() || !projects.trim()}>
+            Make group
+          </Button>
         </form>
       )}
       {note && <p role="status" className="text-xs text-muted-foreground">{note}</p>}

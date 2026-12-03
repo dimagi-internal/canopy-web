@@ -392,16 +392,15 @@ The Settings page `/settings/learning` shows them beside the class switches.
 
 A learner runs only where it is aimed. A **target** (`BrainTarget`) is a workspace (a run reads eligible sources of it and
 the workspaces below it) or a workspace project (the sessions `core`-tied to it, in its workspace's subtree); a learner
-with no target never runs. A `system` learner takes either; a `project` learner only projects (what it makes is for the
-project's readers); the per-person learners and the built-in project readers take none (`targets.kind_refusal`). Each
+with no target never runs. A `system` learner takes either; a `project` learner a project or a group (what it makes is for their
+readers); the per-person learners and the built-in project readers take none (`targets.kind_refusal`). Each
 target has its own runs, what they read (`reading.learned`, by the run's subject) and findings: a workspace target's
 run is about `system` and that workspace, a project target's about the project, scoped to its workspace
 (`targets.subject_of`, `runs.subject_of`).
 
-**A joint target** (`BrainTarget.includes`): a project target that also reads other projects' core sessions, to find what
-spans them; its findings are the target project's. `reading.joinable` holds at add and each read: active projects of one
-workspace, and every reader of the target's project already reads each included one. Make an umbrella project for it, so
-each project's own target runs as before. `GET /api/brain/workspaces/{slug}/projects/{handle}/learning/`
+**A learning group** (`LearningGroup`, `groups.py`, `api_groups.py`): projects of one workspace learned from together, to
+find what spans them. Only a name, what to look for and its members; each project's own learning is untouched. Read, with
+what it found, by whoever reads every project it ever held; changed and run by those who manage any project in it. `GET /api/brain/workspaces/{slug}/projects/{handle}/learning/`
 (`api_project.py`) tells a project's readers whether it is set up; `PUT …/learning/names` is how a new one finds sessions.
 
 **Operators operate where they live.** Each operator runs its learner only in its own workspace and below

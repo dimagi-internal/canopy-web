@@ -21502,7 +21502,7 @@ export interface paths {
         /**
          * Whether a project is set up for learning, and what stops a session being read
          * @description For a project you read: whether learning reads are on there, the learners that can run for it and which agents
-         *     may run them, its targets (its own, and joint ones that include it) with what each has due, how many sessions are
+         *     may run them, its targets (its own, and those of the learning groups it is in) with what each has due, how many sessions are
          *     tied to it and how many a run may read, why the rest are not read (counts by reason), and whether you may aim a
          *     learner at it. Its lead and admins may, and a member agent of it working for one of them.
          */
@@ -21536,6 +21536,59 @@ export interface paths {
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/workspaces/{slug}/groups/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The learning groups of a workspace
+         * @description Groups of projects learned from together, to find what spans them, each with its projects and the learners aimed at
+         *     it. Those you read: you read every project in them.
+         */
+        readonly get: operations["list_learning_groups"];
+        readonly put?: never;
+        /**
+         * Group projects to learn from them together
+         * @description A learning group is a name, what to look for, and two or more workspace projects: no board, people or files, and
+         *     each project keeps its own learning. Nothing runs until a learner is aimed at it (`add_learning_target` with `group`).
+         *     You must be able to aim a learner at each project: its lead or admins, a member agent of it working for one, or the
+         *     workspace's owners and admins.
+         */
+        readonly post: operations["create_learning_group"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/workspaces/{slug}/groups/{handle}/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /**
+         * Delete a learning group, its targets and what it found
+         * @description Its projects and their own learning are untouched. Its targets stop, and its findings are withdrawn.
+         */
+        readonly delete: operations["delete_learning_group"];
+        readonly options?: never;
+        readonly head?: never;
+        /**
+         * Change a learning group's name, what it looks for or its projects
+         * @description The lead and admins of any project in it may change it; a project put in must be one you may aim a learner at.
+         *     What was found while a project was in it stays readable only to people who read that project.
+         */
+        readonly patch: operations["update_learning_group"];
         readonly trace?: never;
     };
     readonly "/api/workspaces/{slug}/graph": {
@@ -21736,9 +21789,9 @@ export interface paths {
          *     workspace or above; empty for the nearest one), with `cron` and `timezone` (daily at 06:00 UTC by default), listed
          *     beside the agent's other schedules, firing as its accountable admin's standing request. A system learner takes a
          *     workspace or a project, a project learner a project. Refused when no operator of it lives in that workspace or above
-         *     (or several are as near and none is named), nobody answers for it, or it is aimed there already. `includes` makes it
-         *     a joint target: other projects whose sessions its runs read too, to find what spans them (the findings are
-         *     `project`'s). You must be able to aim a learner at each of them.
+         *     (or several are as near and none is named), nobody answers for it, or it is aimed there already. `group`
+         *     aims it at a learning group instead (`create_learning_group`): its runs read the sessions of every project in it, to
+         *     find what spans them.
          */
         readonly post: operations["add_learning_target"];
         readonly delete?: never;
@@ -57249,7 +57302,7 @@ export interface components {
             readonly learners: readonly components["schemas"]["ProjectLearningLearner"][];
             /**
              * Targets
-             * @description Its own targets, and joint ones that include it.
+             * @description Its own targets, and those of the learning groups it is in.
              */
             readonly targets: readonly components["schemas"]["ProjectLearningTarget"][];
             readonly sessions: components["schemas"]["ProjectLearningSessions"];
@@ -57297,10 +57350,11 @@ export interface components {
              */
             readonly project: string;
             /**
-             * Includes
-             * @description A joint target's other projects, by handle.
+             * Group
+             * @description A learning group's handle, or empty.
+             * @default
              */
-            readonly includes?: readonly string[];
+            readonly group: string;
             /** Label */
             readonly label: string;
             /**
@@ -57361,6 +57415,72 @@ export interface components {
              * @description The words the project's work goes by, each 2 to 60 characters.
              */
             readonly names: readonly string[];
+        };
+        /** LearningGroupOut */
+        readonly LearningGroupOut: {
+            /** Workspace */
+            readonly workspace: string;
+            /** Handle */
+            readonly handle: string;
+            /** Name */
+            readonly name: string;
+            /** About */
+            readonly about: string;
+            /** Projects */
+            readonly projects: readonly components["schemas"]["LearningGroupProjectOut"][];
+            /**
+             * Can Manage
+             * @description Whether you may change it, aim a learner at it and run it.
+             */
+            readonly can_manage: boolean;
+            /** Targets */
+            readonly targets: readonly components["schemas"]["ProjectLearningTarget"][];
+        };
+        /** LearningGroupProjectOut */
+        readonly LearningGroupProjectOut: {
+            /** Handle */
+            readonly handle: string;
+            /** Name */
+            readonly name: string;
+            /**
+             * Read
+             * @description Whether its runs read this project now: an active project everyone there reads.
+             */
+            readonly read: boolean;
+        };
+        /** LearningGroupIn */
+        readonly LearningGroupIn: {
+            /** Name */
+            readonly name: string;
+            /**
+             * Projects
+             * @description The handles of two or more workspace projects there.
+             */
+            readonly projects: readonly string[];
+            /**
+             * About
+             * @description What to look for across them; its runs are told it.
+             * @default
+             */
+            readonly about: string;
+            /**
+             * Handle
+             * @description How it is named in calls; empty: made from the name.
+             * @default
+             */
+            readonly handle: string;
+        };
+        /** LearningGroupPatch */
+        readonly LearningGroupPatch: {
+            /** Name */
+            readonly name?: string | null;
+            /** About */
+            readonly about?: string | null;
+            /**
+             * Projects
+             * @description The whole list, when it changes.
+             */
+            readonly projects?: readonly string[] | null;
         };
         /** GraphEdgeOut */
         readonly GraphEdgeOut: {
@@ -57751,10 +57871,11 @@ export interface components {
              */
             readonly project: string;
             /**
-             * Includes
-             * @description A joint target's other projects, by handle.
+             * Group
+             * @description A learning group's handle, or empty.
+             * @default
              */
-            readonly includes?: readonly string[];
+            readonly group: string;
             /** Label */
             readonly label: string;
             /**
@@ -58033,6 +58154,24 @@ export interface components {
              */
             readonly last_seen_at: string;
         };
+        /** BrainRunContextGroup */
+        readonly BrainRunContextGroup: {
+            /** Handle */
+            readonly handle: string;
+            /** Name */
+            readonly name: string;
+            /**
+             * About
+             * @description What its people want looked for across its projects.
+             * @default
+             */
+            readonly about: string;
+            /**
+             * Projects
+             * @description The projects whose sessions the run reads, by handle: emit what spans them.
+             */
+            readonly projects: readonly string[];
+        };
         /** BrainRunContextPerson */
         readonly BrainRunContextPerson: {
             /** Email */
@@ -58049,7 +58188,7 @@ export interface components {
             readonly id: number;
             /**
              * Kind
-             * @description workspace | project
+             * @description workspace | project | group
              */
             readonly kind: string;
             /** Workspace */
@@ -58059,11 +58198,8 @@ export interface components {
              * @default
              */
             readonly project: string;
-            /**
-             * Includes
-             * @description A joint target's other projects, by handle: the run reads their sessions too, and emits what spans them.
-             */
-            readonly includes?: readonly string[];
+            /** @description The learning group it reads, for a group target. */
+            readonly group?: components["schemas"]["BrainRunContextGroup"] | null;
             /** Schedule Id */
             readonly schedule_id: number;
         };
@@ -58323,10 +58459,11 @@ export interface components {
              */
             readonly operator: string;
             /**
-             * Includes
-             * @description A joint target: the handles of other projects there whose sessions its runs read too. Every one, and `project`, must be a project everyone in the workspace reads, and one you may aim a learner at.
+             * Group
+             * @description A learning group's handle there, for a target that reads every project in it.
+             * @default
              */
-            readonly includes?: readonly string[];
+            readonly group: string;
         };
         /** BrainTargetOperatorIn */
         readonly BrainTargetOperatorIn: {
@@ -87710,6 +87847,183 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ProjectLearningOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly list_learning_groups: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["LearningGroupOut"][];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly create_learning_group: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["LearningGroupIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["LearningGroupOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly delete_learning_group: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly handle: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description No Content */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly update_learning_group: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly handle: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["LearningGroupPatch"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["LearningGroupOut"];
                 };
             };
             /** @description Forbidden */

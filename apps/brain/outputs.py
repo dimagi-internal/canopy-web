@@ -9,7 +9,8 @@
   acting for them). Outputs, never a transcript.
 * `memory`, about a person: that person. (The agents serving them read their HCP entries under their
   own grant; this is not that path.)
-* `project`, about a project: whoever may read the project (`project_read_q`), within its workspace.
+* `project`, about a project: whoever may read the project (`project_read_q`), within its workspace; about a learning
+  group: whoever may read every project it has held (`groups.readable`), within its workspace.
 * `system`: canopy's superusers and the owners and admins of the output's workspace (`perms.BRAIN_MANAGE`), which for
   a run started for a workspace is that workspace (`emit`); an ancestor's owner or admin holds it too
   (`perms.slugs_with` counts inherited roles), a sub-workspace's or a sibling's does not. The owners' and admins' leg
@@ -37,7 +38,7 @@ from apps.canopy_sessions import access
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
-from . import participants, reporting
+from . import groups, participants, reporting
 from .models import INDIVIDUAL, MEMORY, PROJECT, SYSTEM, BrainCapability, BrainOutput
 
 
@@ -69,7 +70,9 @@ def visible_to(user, *, as_person: bool = False, acting=None):
             q |= to(INDIVIDUAL, "manager") & Q(subject_type="person", subject=str(report), workspace_id=ws)
     readable = (AgentProject.objects.filter(project_read_q(user)).annotate(key=Cast("pk", CharField()))
                 .values("key"))
-    q |= to(PROJECT, "project_readers") & Q(subject_type="project", subject__in=readable)
+    grouped = groups.readable(user).annotate(key=Cast("pk", CharField())).values("key")
+    q |= to(PROJECT, "project_readers") & (Q(subject_type="project", subject__in=readable)
+                                           | Q(subject_type="group", subject__in=grouped))
     if getattr(user, "is_superuser", False):
         q |= to(SYSTEM, "canopy_admins")
     # The owners' and admins' leg is the role alone (not `actor.may_manage`, whose superuser half is the

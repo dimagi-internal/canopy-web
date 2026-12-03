@@ -94,6 +94,27 @@ export async function runTargetNow(ws: string, id: number): Promise<BrainRun> {
   return unwrap(res, 'Could not start the run') as BrainRun
 }
 
+export type LearningGroup = components['schemas']['LearningGroupOut']
+export type LearningGroupIn = components['schemas']['LearningGroupIn']
+
+/** The learning groups of `ws` you read: projects learned from together. */
+export async function listLearningGroups(ws: string): Promise<LearningGroup[]> {
+  const res = await apiV2.GET('/api/brain/workspaces/{slug}/groups/', { params: { path: { slug: ws } } })
+  return unwrap(res, 'Failed to load learning groups') as LearningGroup[]
+}
+
+/** Group projects of `ws` to learn from them together (whoever may aim a learner at each). */
+export async function createLearningGroup(ws: string, body: LearningGroupIn): Promise<LearningGroup> {
+  const res = await apiV2.POST('/api/brain/workspaces/{slug}/groups/', { params: { path: { slug: ws } }, body })
+  return unwrap(res, 'Could not make the group') as LearningGroup
+}
+
+/** Delete a learning group, its targets and what it found. Its projects are untouched. */
+export async function deleteLearningGroup(ws: string, handle: string): Promise<void> {
+  const res = await apiV2.DELETE('/api/brain/workspaces/{slug}/groups/{handle}/', { params: { path: { slug: ws, handle } } })
+  if (res.error) unwrap(res, 'Could not delete the group')
+}
+
 export type BrainFlag = components['schemas']['BrainFlagOut']
 
 /** Acknowledge something a learning run made that a removal could not undo (its owner or the workspace's managers). */

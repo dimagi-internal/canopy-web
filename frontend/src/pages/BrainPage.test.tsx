@@ -19,9 +19,13 @@ const whyNotRead = vi.fn()
 const getBrainScorecard = vi.fn()
 const getFixPlan = vi.fn()
 const askFix = vi.fn()
+const listLearningGroups = vi.fn()
+const createLearningGroup = vi.fn()
+const deleteLearningGroup = vi.fn()
 vi.mock('@/api/brain', () => ({
   getBrainScorecard, getFixPlan, askFix,
   getBrainState, getBrainLinks, getBrainRuns, listBrainOutputs, runTargetNow, addTarget, removeTarget, setLearningReads,
+  listLearningGroups, createLearningGroup, deleteLearningGroup,
   configureLearner, acknowledgeFlag, setOutputStatus, setTargetBudget, whyNotRead,
 }))
 
@@ -138,6 +142,9 @@ function setup(owner = false, url = '/w/dimagi/brain?tab=setup') {
   getBrainRuns.mockResolvedValue({ runs: [RUN], next_before: 3, done: true })
   listBrainOutputs.mockResolvedValue(OUTPUTS)
   getBrainScorecard.mockResolvedValue(SCORECARD)
+  listLearningGroups.mockResolvedValue([{ workspace: 'dimagi', handle: 'kc-and-mbw', name: 'KC and MBW', about: 'Photos',
+    projects: [{ handle: 'kc', name: 'KC', read: true }, { handle: 'mbw', name: 'MBW', read: true }],
+    can_manage: owner, targets: [] }])
   runTargetNow.mockResolvedValue({ ...RUN, id: 4, state: 'open' })
   return render(
     <MemoryRouter initialEntries={[url]}>
@@ -393,14 +400,33 @@ describe('BrainPage', () => {
     await waitFor(() => expect(getBrainRuns).toHaveBeenCalledTimes(2))    // the runs list reads again
     const form = within(aimed).getByRole('form', { name: 'Add a target' })
     fireEvent.change(within(form).getByLabelText('Project'), { target: { value: 'supply' } })
-    fireEvent.change(within(form).getByLabelText('Other projects'), { target: { value: 'kc, mbw' } })
+    fireEvent.change(within(form).getByLabelText('Learning group'), { target: { value: 'labs' } })
     fireEvent.click(within(form).getByRole('button', { name: 'Add target' }))
     await waitFor(() => expect(addTarget).toHaveBeenCalledWith('dimagi', {
       learner: 'system-learning', workspace: 'dimagi', project: 'supply', cron: '0 6 * * *', timezone: 'UTC', operator: '',
-      includes: ['kc', 'mbw'],
+      group: 'labs',
     }))
     fireEvent.click(within(aimed).getAllByRole('button', { name: 'Remove' })[1])
     await waitFor(() => expect(removeTarget).toHaveBeenCalledWith('dimagi', 8))
+  })
+
+  it('makes and deletes a learning group', async () => {
+    setup(true)
+    createLearningGroup.mockResolvedValue({})
+    deleteLearningGroup.mockResolvedValue(undefined)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const box = await screen.findByRole('region', { name: 'Learning groups' })
+    expect(await within(box).findByText('KC, MBW')).toBeTruthy()
+    const form = within(box).getByRole('form', { name: 'Make a learning group' })
+    fireEvent.change(within(form).getByLabelText('Group name'), { target: { value: 'Labs' } })
+    fireEvent.change(within(form).getByLabelText('Projects in the group'), { target: { value: 'kc, mbw' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Make group' }))
+    await waitFor(() => expect(createLearningGroup).toHaveBeenCalledWith('dimagi', {
+      name: 'Labs', about: '', handle: '', projects: ['kc', 'mbw'],
+    }))
+    await waitFor(() => expect(listLearningGroups).toHaveBeenCalledTimes(2))
+    fireEvent.click(within(box).getByRole('button', { name: 'Delete KC and MBW' }))
+    await waitFor(() => expect(deleteLearningGroup).toHaveBeenCalledWith('dimagi', 'kc-and-mbw'))
   })
 
   it('lists what a removal could not undo to those who may act on it, and acknowledges it', async () => {

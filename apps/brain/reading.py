@@ -26,19 +26,19 @@ from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
 
 from apps.agents.models import AgentProject, AgentTask
-from apps.agents.services.projects import project_reader_slugs
 from apps.canopy_sessions import transcript_read
 from apps.canopy_sessions.models import Message
 from apps.common import redact
 from apps.workspaces import services as wsvc
 
-from . import budget, learning_reads, readers, triage
+from . import budget, groups, learning_reads, readers, triage
 from .eligibility import eligible_sources
 from .models import (
     BrainRun,
     BrainRunRead,
     BrainSource,
     LearningConsent,
+    LearningGroup,
     OutputLineage,
     RederiveRequest,
     RevocationNotice,
@@ -90,22 +90,13 @@ def window_start(run: BrainRun, now=None):
     return (now or timezone.now()) - dt.timedelta(days=days) if days else None
 
 
-def joinable(project: AgentProject, other: AgentProject) -> bool:
-    """May a joint run about `project` read `other`'s sessions: both active workspace projects of one workspace, and
-    everyone who reads `project` (so reads what the run finds) already reads `other`."""
-    return (project.workspace_id == other.workspace_id
-            and all(p.visibility == AgentProject.WORKSPACE and p.status == AgentProject.ACTIVE for p in (project, other))
-            and project_reader_slugs(project) <= project_reader_slugs(other))
-
-
 def projects_read(run: BrainRun) -> list[AgentProject]:
-    """The projects a project run reads: its own, then, for a joint target, those it includes, as they are NOW: one
-    whose readers no longer include all of the run's project's (`joinable`) is not read from the next call."""
-    own = AgentProject.objects.filter(pk=run.subject).select_related("agent").first()
-    if own is None:
-        return []
-    others = run.target.includes.select_related("agent").order_by("handle") if run.target_id else []
-    return [own, *(p for p in others if p.pk != own.pk and joinable(own, p))]
+    """The projects a run about a project or a learning group reads: that project, or those of the group as they are NOW
+    (`groups.projects_of`)."""
+    if run.subject_type == "group":
+        group = LearningGroup.objects.filter(pk=run.subject_group_id).first()
+        return groups.projects_of(group) if group is not None else []
+    return list(AgentProject.objects.filter(pk=run.subject)) if run.subject_type == "project" else []
 
 
 def eligible_for(run: BrainRun):
@@ -117,13 +108,15 @@ def eligible_for(run: BrainRun):
         # declared (a link above `signals` is settled).
         qs = qs.filter(links__subject_type=SourceLink.PROJECT_SUBJECT, links__subject=run.subject,
                        links__tier=SourceLink.CANDIDATE, links__how=SourceLink.SIGNALS)
-    elif run.subject_type == "project":
-        # A subquery, not a join: a session tied to two of a joint target's projects is one source.
+    elif run.subject_type in ("project", "group"):
+        # A subquery, not a join: a session tied to two of a group's projects is one source.
         qs = qs.filter(pk__in=SourceLink.objects.filter(
             subject_type=SourceLink.PROJECT_SUBJECT, subject__in=[str(p.pk) for p in projects_read(run)],
             tier=SourceLink.CORE).values("source_id"))
     if run.subject_type == "project":
         qs = qs.filter(session__workspace__in=AgentProject.objects.filter(pk=run.subject).values("workspace_id"))
+    elif run.subject_type == "group":
+        qs = qs.filter(session__workspace__in=LearningGroup.objects.filter(pk=run.subject).values("workspace_id"))
     if run.scope:
         qs = qs.filter(session__workspace_id__in=subtree(run.scope))
     return qs
@@ -223,13 +216,11 @@ def _project_context(run: BrainRun) -> dict:
             "open_tasks": [redact.redact_text(t or "")[0][:200] for t in open_tasks]}
 
 
-def _tied_to(run: BrainRun, source: BrainSource) -> list[str]:
-    """Which of a joint run's projects this source is `core`-tied to, by handle; empty for a run of one project."""
-    if run.subject_type != "project" or run.purpose == JUDGE:
+def tied_to(run: BrainRun, source: BrainSource) -> list[str]:
+    """Which of a learning group's projects this source is `core`-tied to, by handle; empty for any other run."""
+    if run.subject_type != "group":
         return []
     projects = {str(p.pk): p.handle for p in projects_read(run)}
-    if len(projects) < 2:
-        return []
     return sorted(projects[s] for s in source.links.filter(subject_type=SourceLink.PROJECT_SUBJECT,
                                                            subject__in=list(projects), tier=SourceLink.CORE)
                   .values_list("subject", flat=True))
@@ -306,7 +297,7 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
                            "read_before": start if index is None else None,
                            "triage": ({"score": verdict.score, "reason": verdict.reason} if verdict is not None
                                       else None),
-                           "projects": _tied_to(run, source),
+                           "projects": tied_to(run, source),
                            "directives": _directives(source, run.capability.purpose_class)})
             if got.truncated:                           # larger than a call: the rest of it comes next call
                 next_index = got.next_after

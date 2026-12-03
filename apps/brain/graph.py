@@ -42,7 +42,15 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
 from . import associate, outputs, participants, scope
-from .models import BRAIN_RUN_KEY, BrainSource, OutputLineage, ReportingLine, SourceLink, SourceParticipant
+from .models import (
+    BRAIN_RUN_KEY,
+    BrainSource,
+    LearningGroupMember,
+    OutputLineage,
+    ReportingLine,
+    SourceLink,
+    SourceParticipant,
+)
 
 #: The most of each kind one graph draws; the most recent first.
 MAX_SESSIONS, MAX_PROJECTS, MAX_OUTPUTS, MAX_DAYS = 400, 200, 100, 90
@@ -96,6 +104,7 @@ class BrainReads:
     outputs: list        # `BrainOutput` rows `outputs.visible_to` lets the viewer read, newest first, capped
     more_outputs: bool   # the cap left some out
     lineage: list        # (output id, session id): `OutputLineage` to unsealed sessions
+    grouped: dict        # learning group id -> the projects in it, for the groups `outputs` are about
 
 
 def brain_reads(viewer, slugs, *, sessions, unsealed, as_person: bool, manager_leg: bool,
@@ -125,7 +134,12 @@ def brain_reads(viewer, slugs, *, sessions, unsealed, as_person: bool, manager_l
                                                 output_id__in=[str(o["pk"]) for o in outs],
                                                 source__session_id__in=unsealed)
                    .values_list("output_id", "source__session_id"))
-    return BrainReads(participants, links, lines, outs, more, lineage)
+    grouped: dict[str, list[int]] = {}
+    for group, project in LearningGroupMember.objects.filter(
+            left_at__isnull=True, group__in=[o["subject"] for o in outs if o["subject_type"] == "group"]
+    ).values_list("group_id", "project_id"):
+        grouped.setdefault(str(group), []).append(project)
+    return BrainReads(participants, links, lines, outs, more, lineage, grouped)
 
 
 def build(viewer, slugs, *, days: int = 30, proposed: bool = False, as_person: bool = False,
@@ -348,10 +362,12 @@ def build(viewer, slugs, *, days: int = 30, proposed: bool = False, as_person: b
     for o in outs:
         node(f"output:{o['pk']}", OUTPUT, o["title"] or o["kind"], workspace=o["workspace_id"], ref=str(o["pk"]),
              at=o["created_at"], status=o["kind"])
-        about = (f"person:{o['subject']}" if o["subject_type"] == "person"
-                 else f"project:{o['subject']}" if o["subject_type"] == "project" else "")
-        if about in nodes:
-            edge(f"output:{o['pk']}", about, ABOUT, at=o["created_at"])
+        # A learning group is not a node: what it found is about each project in it.
+        about = ([f"project:{p}" for p in brain.grouped.get(o["subject"], [])] if o["subject_type"] == "group"
+                 else [f"{o['subject_type']}:{o['subject']}"] if o["subject_type"] in ("person", "project") else [])
+        for to in about:
+            if to in nodes:
+                edge(f"output:{o['pk']}", to, ABOUT, at=o["created_at"])
     for oid, sid in lineage:
         edge(f"output:{oid}", f"session:{sid}", DERIVED_FROM)
 
