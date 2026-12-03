@@ -17,7 +17,9 @@ import {
 import { } from '@/api/problem'
 import type { } from './trust'
 import {
+  decryptValue,
   encryptValue,
+  isSealed,
   randomBytes,
 } from './zk'
 
@@ -102,6 +104,18 @@ export async function rotateWorkspaceVaultKey(vaultId: string, me: Unlocked): Pr
   if (state.kv === 0) throw new Error('This vault has no key yet: make its key first.')
   return rotateWith(state, me, async () => { throw new Error('A recovery code is needed first.') },
     (body) => rotateWorkspaceVaultZk(vaultId, body))
+}
+
+/** Open one value of a workspace vault in this browser, for someone who manages it and holds
+ *  its key: canopy-web hands over ciphertext only (`?values=true`, vault admins). A value
+ *  canopy-web sealed to machines (`zks1:`) is for them, not the vault key, and is refused. */
+export async function revealWorkspaceVaultValue(vaultId: string, name: string, me: Unlocked): Promise<string> {
+  const state = await getWorkspaceVaultZk(vaultId, true)
+  const stored = state.values?.[name]
+  if (!stored) throw new Error(`No value is stored for ${name}`)
+  if (isSealed(stored)) throw new Error(`${name} is sealed to the machines that use it and cannot be shown here.`)
+  const vk = await openVk(state, me)
+  return decryptValue(vk, state.agent_id, name, state.kv, stored)
 }
 
 /** Seal one value into a workspace vault, in this browser: canopy-web stores ciphertext only. */

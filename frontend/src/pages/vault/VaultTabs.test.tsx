@@ -14,7 +14,7 @@ const api = vi.hoisted(() => ({
 vi.mock('@/api/vault', () => api)
 const ops = vi.hoisted(() => ({
   makeWorkspaceVaultKey: vi.fn(), grantWorkspaceVaultPending: vi.fn(), sealWorkspaceVaultValue: vi.fn(),
-  grantMyMachinesWorkspaceVault: vi.fn(),
+  grantMyMachinesWorkspaceVault: vi.fn(), revealWorkspaceVaultValue: vi.fn(),
 }))
 vi.mock('@/vault/operations', () => ops)
 const dir = vi.hoisted(() => ({
@@ -309,6 +309,15 @@ describe('vault page', () => {
     await waitFor(() => expect(c.onChange).toHaveBeenCalled())
   })
 
+  it('reveals a value in the browser to someone who manages the vault', async () => {
+    ops.revealWorkspaceVaultValue.mockResolvedValue('{"client_id":"x"}')
+    const c = ctx()
+    render(<VaultSecretsTab {...c} />)
+    fireEvent.click(screen.getByRole('button', { name: /reveal/i }))
+    await waitFor(() => expect(ops.revealWorkspaceVaultValue).toHaveBeenCalledWith('v1', 'gog-oauth-client', ME))
+    expect(await screen.findByText('{"client_id":"x"}')).toBeTruthy()
+  })
+
   it('shows no controls to someone who only uses a vault', () => {
     render(<MemoryRouter><VaultServedTab kind="workspaces" {...ctx({ you: 'member' })} /></MemoryRouter>)
     expect(screen.queryByTestId('ws-vault-attach-workspaces')).toBeNull()
@@ -320,5 +329,6 @@ describe('vault page', () => {
     render(<VaultSecretsTab {...ctx({ you: 'member' })} />)
     expect(screen.queryByTestId('vault-add')).toBeNull()
     expect(screen.queryByRole('button', { name: /delete/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /reveal/i })).toBeNull()
   })
 })
