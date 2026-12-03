@@ -40,12 +40,14 @@ gh workflow run "Deploy to Labs (AWS)" --ref main -f reason="<what ships>" -f se
 ## Testing and shipping
 
 ```bash
-uv run pytest                                    # all backend tests
-uv run pytest tests/test_agents.py -v            # one file
+uv run pytest -n 4 --nomigrations tests/test_agents.py   # the files you touched; seconds, not minutes
+uv run pytest -n 4 --nomigrations -m guard               # the structural guards, once before a PR
+uv run pytest -m needs_migrations <file>                 # only a test that walks the migrations
 cd frontend && npm run build                     # frontend type check + build
 cd frontend && npm run gen:api                   # regenerate TS types (backend on :8000), or gen:api:local
 ```
 
+- **Always pass `--nomigrations` locally** (as CI does): without it every worker replays the whole migration history before its first test, minutes each. Leave the whole suite to CI, which splits it across machines.
 - **Changed an `apps/**/schemas.py` or `api.py` — including a route docstring, which is published as the OpenAPI description — regenerate `generated.ts` and commit it.** The required `Backend tests` check fails on a stale one. Put maintainer rationale in `#` comments, not docstrings.
 - **Every PR: `gh pr merge <n> --auto`, with NO strategy flag** (`--squash` leaves auto-merge unarmed — the merge queue owns the strategy). Confirm with `gh pr view <n> --json autoMergeRequest`.
 - **A queue failure ejects the PR and disarms auto-merge** (your checks green, `autoMergeRequest: null`): check `gh run view <queue-run> --log-failed`, then re-arm with `gh pr merge <n> --auto`.
