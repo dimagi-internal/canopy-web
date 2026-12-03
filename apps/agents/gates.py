@@ -189,12 +189,16 @@ def task_in_reach(request: HttpRequest, task) -> bool:
 
 
 def task_or_404(request: HttpRequest, key: str):
-    """A task by key, if the caller may see its workspace; else 404."""
+    """A task by key, if the caller may see its workspace; else 404. An agent's own
+    login may also name it as its board does (`T180`, `services.get_task`)."""
     from . import work  # noqa: PLC0415 — work imports models only
 
-    task = work.task_by_key(key)
+    agent = getattr(request.user, "agent_identity", None)
+    task = services.get_task(agent, key) if agent is not None else work.task_by_key(key)
     if task is None or not task_in_reach(request, task):
-        raise HttpError(404, f"task {key} not found")
+        hint = (f": {key} is an agent's own number for a task; name it by its key (like DIM-142)"
+                if work.ALIAS_RE.match(key.strip()) else "")
+        raise HttpError(404, f"task {key} not found{hint}")
     return task
 
 

@@ -86,6 +86,26 @@ def test_status_names_rename_a_category_and_logic_keeps_the_category(w):
     assert (detail["status"], detail["category"], detail["status_names"]["unstarted"]) == ("todo", "unstarted", "Ready")
 
 
+def test_an_agents_own_login_may_name_a_task_by_its_board_number(w):
+    login = User.objects.create_user("eva-login", "eva@dimagi-ai.com", "pw")
+    WorkspaceMembership.objects.create(user=login, workspace=w["ws"], role=WorkspaceMembership.EDITOR)
+    Agent.objects.filter(pk=w["eva"].pk).update(user=login)
+    mine = AgentTask.objects.create(agent=w["eva"], created_by_agent=w["eva"], ext_id="T180", title="Mine")
+    AgentTask.objects.create(agent=w["hal"], created_by_agent=w["hal"], ext_id="T181", title="Hal's")
+    eva = Client()
+    eva.force_login(login)
+
+    assert eva.get("/api/tasks/T180/").json()["key"] == mine.key
+    assert eva.patch("/api/tasks/t180/", {"title": "Renamed"}, content_type=J).json()["title"] == "Renamed"
+    bulk = eva.post("/api/tasks/bulk", {"keys": ["T180"], "action": {"action": "comment", "comment": "hi"}},
+                    content_type=J).json()
+    assert bulk[0]["ok"] and bulk[0]["task"]["key"] == mine.key
+    # Another agent's number, and a person, who has no board of their own: told to use the key.
+    for client, ref in ((eva, "T181"), (w["c"], "T180")):
+        r = client.get(f"/api/tasks/{ref}/")
+        assert r.status_code == 404 and "name it by its key" in r.json()["detail"]
+
+
 def test_a_key_outside_your_workspaces_is_not_found(w):
     task = _create(w["c"])
     stranger = User.objects.create_user("x", "x@else.org", "pw")

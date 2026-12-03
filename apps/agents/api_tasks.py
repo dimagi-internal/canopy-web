@@ -220,7 +220,7 @@ def bulk_tasks(request: HttpRequest, payload: BulkTaskIn) -> list[BulkTaskResult
                     task = apply_task_patch(request, task, dict(patch))
                 if payload.action is not None:
                     task = act_and_record(request, task, payload.action).task
-                    task = work.task_by_key(key)
+                    task = work.task_by_key(task.key)
             out.append(BulkTaskResultOut(key=key, ok=True, task=AgentTaskOut.model_validate(task)))
         except HttpError as exc:
             out.append(BulkTaskResultOut(key=key, ok=False, error=str(exc)))
