@@ -78,6 +78,8 @@ The limits are calibrated on a week of 5-minute slices: the worst clean slice (a
 
 On a trip the workflow runs `aws ecs update-service --task-definition <the one recorded before the deploy>`, waits for the service to stabilise, and fails the job with what tripped, sample lines and the rollback target in the run summary. That is the one `update-service` outside CloudFormation: the stack's `ImageTag` stays on the release that tripped, and the next deploy's change set moves the service on from there. Migrations stay applied, and the held-back drops never run, so the previous code still finds its columns. Fix forward with a new commit: redeploying the same commit is an empty change set and leaves the rollback in place. If the watch itself cannot read AWS it warns and does not roll back.
 
+**A deploy hold stops the next deploy.** Every deploy ships main's tip, which after a rollback still has the bad commit. So a trip also opens an issue labelled `deploy-hold`, and the `guard` job refuses every deploy while one is open, naming it. To clear it: revert or fix on main, close the issue, dispatch again. To freeze deploys by hand, open one: `gh issue create --label deploy-hold --title "Deploy hold: <why>" --body "<until when>"`.
+
 ### Rolling out plain jobs to the cloud boxes
 
 A plain job (a command from a repo's `.canopy/jobs.yaml`, run with no model) is sandboxed by a root broker on the box (`runner/ec2/job_broker.py`; the design is in `runner/ec2/README.md` § Plain jobs). The tests run it against stubs, so **do not rely on jobs on a box until `job_self_check.sh` has printed no FAIL on that box**, and treat turning jobs on like any deploy or fleet change: with the owner's approval.

@@ -44,7 +44,7 @@ by `tests/test_act_as_you_on_canopy.py`:
 * **Returned once.** The agent collects the token on its first status read after the
   approval (`collect_token`); only its hash is kept, and later reads omit it.
 * **One list of what it never reaches** (`EXCLUDED_PREFIXES`, `EXCLUDED_PATTERNS`,
-  `EXCLUDED_TOOLS`): minting or rotating tokens, the person's memory switches and grants,
+  `PERSON_ONLY`, `EXCLUDED_TOOLS`): minting or rotating tokens, the person's memory switches and grants,
   passkeys, vaults, keys and secrets, act-as and host-grant approvals, agent-login
   acceptance, and the runner protocol.
 * **One exception: a vault's STRUCTURE** (`VAULT_STRUCTURE`). Under `write` it may list a
@@ -152,6 +152,21 @@ EXCLUDED_PATTERNS: dict[str, str] = {
 }
 _PATTERNS = tuple((re.compile(p), why) for p, why in EXCLUDED_PATTERNS.items())
 
+#: The routes that refuse anyone but the person inside the view (`_the_person_themself`), as
+#: `METHOD /flat/path`: their neighbours at the same path stay reachable. Listed here so an
+#: ask for one is refused before the person is asked for a passkey
+#: (`tests/test_act_as_you_on_canopy.py` finds any that is missing).
+PERSON_ONLY: dict[str, str] = {
+    r"^POST /api/listen/sessions(/[^/]+/end)?$": "opening or ending a recording",
+    r"^DELETE /api/meetings/[^/]+$": "deleting a meeting",
+    r"^POST /api/meetings/[^/]+/follow-up$": "asking an agent for help with a meeting",
+    r"^POST /api/local-apps/store/apps/[^/]+/install$": "installing an app on the person's computer",
+    r"^PUT /api/local-apps/menu/[^/]+/[^/]+/agents$": "the agents the person's apps may reach",
+    r"^(PATCH /api/local-apps/installations/[^/]+|POST /api/local-apps/installations/[^/]+/accept)$":
+        "what the person agreed to for an app on their computer",
+}
+_PERSON_ONLY = tuple((re.compile(p), why) for p, why in PERSON_ONLY.items())
+
 #: A vault's STRUCTURE, which a `write` grant MAY reach despite the vault exclusions above:
 #: list a workspace's vaults and make one, read one, attach or detach what it serves. Matched
 #: whole (`$`), so `/zk/…`, `/members…`, `/secrets/…` and `/log` stay excluded.
@@ -185,8 +200,8 @@ def flat_path(path: str) -> str:
     return "/api" + tenant.group("rest") if tenant else (path or "")
 
 
-def excluded(path: str) -> str | None:
-    """Why an act-as token never reaches `path`, whatever its scope, or None."""
+def excluded(path: str, method: str) -> str | None:
+    """Why an act-as token never reaches `method path`, whatever its scope, or None."""
     if vault_structure(path):
         return None
     flat = flat_path(path)
@@ -196,6 +211,9 @@ def excluded(path: str) -> str | None:
     for pattern, why in _PATTERNS:
         if pattern.search(flat):
             return why
+    for pattern, why in _PERSON_ONLY:
+        if pattern.match(f"{method.upper()} {flat.rstrip('/')}"):
+            return f"only the person may do this: {why}"
     return None
 
 
@@ -215,7 +233,7 @@ def route_refusal(method: str, path: str, scope: str, *, is_tool: bool, bound=()
                 "as tools, and this is not one")
     if bound:
         return bound_refusal(bound, method, path, scope, body=body, precheck=precheck)
-    why = excluded(path)
+    why = excluded(path, method)
     if why is not None:
         return f"an act-as-you permission never reaches this ({why})"
     if scope != ActAsGrant.WRITE and method not in _SAFE:
@@ -311,7 +329,7 @@ def _normalize_route(a: dict) -> dict:
             or any(seg in (".", "..") for seg in path.split("/")):
         _refuse("route: path is one exact canopy API path (/api/…), with no query, wildcard or '..'")
     flat = flat_path(path).rstrip("/") or "/"
-    if (why := excluded(flat)) is not None or (why := excluded(flat + "/")) is not None:
+    if (why := excluded(flat, method)) is not None or (why := excluded(flat + "/", method)) is not None:
         _refuse(f"route: a bound route never reaches what an act-as-you permission never reaches ({why}); "
                 f"the only bound exception is {CREDENTIALS_ADD}")
     from apps.tokens import middleware  # noqa: PLC0415 — the MCP app registers the tool routes there
@@ -376,7 +394,7 @@ def bound_refusal(bound, method: str, path: str, scope: str, *, body: bytes | No
             target = a.get("path") or ""
             if method != a.get("method") or not (flat == target or (precheck and _template_match(flat, target))):
                 continue
-            if (why := excluded(path)) is not None:
+            if (why := excluded(path, method)) is not None:
                 return f"an act-as-you permission never reaches this ({why})"
             if scope != ActAsGrant.WRITE and method not in _SAFE:
                 return "this act-as-you permission is read-only: it changes nothing"

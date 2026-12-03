@@ -31,6 +31,7 @@ import pytest
 
 from apps.api import route_gates
 from apps.api.api import api
+from tests.fixtures.route_views import route_views
 
 pytestmark = pytest.mark.guard
 
@@ -47,20 +48,9 @@ def _schema_operations() -> dict[str, str]:
     return ops
 
 
-def _views() -> dict:
-    """operationId -> its view function."""
-    api.get_openapi_schema()  # binds the routers
-    out = {}
-    for bound in api._get_bound_routers():
-        for path_view in bound.path_operations.values():
-            for op in path_view.operations:
-                out[op.operation_id or api.get_openapi_operation_id(op)] = op.view_func
-    return out
-
-
 def declared_gates() -> dict[str, route_gates.Gate | None]:
     """operationId -> the gate its view declares (None when it declares none)."""
-    return {op: route_gates.gate_of(view) for op, view in _views().items()}
+    return {op: route_gates.gate_of(view) for op, view in route_views().items()}
 
 
 @pytest.fixture(scope="module")
@@ -200,7 +190,7 @@ def test_every_route_carrying_a_secret_says_whether_it_steps_up(gates):
 
 
 def test_a_route_steps_up_exactly_when_it_says_so(gates):
-    views = _views()
+    views = route_views()
     said_not_done = sorted(op for op, g in gates.items() if g.step_up is True and not _steps_up(views[op]))
     assert not said_not_done, (
         f"@gate(step_up=True) on routes whose view never calls require_recent_step_up: {said_not_done}")

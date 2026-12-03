@@ -12,6 +12,7 @@ from ninja import Router, Status
 from ninja.errors import HttpError
 
 from apps.api.auth import session_auth
+from apps.api.errors import refusals
 from apps.api.route_gates import gate
 from apps.contacts import people
 from apps.tokens import kinds
@@ -61,12 +62,12 @@ def list_listen_runners(request: HttpRequest):
     ])
 
 
-@router.post("/sessions", response={201: ListenSessionCreated}, summary="Open a listen session")
+@router.post("/sessions", response={201: ListenSessionCreated, **refusals(422)}, summary="Open a listen session")
 @gate("self", kind="conversation")
 def open_listen_session(request: HttpRequest, payload: ListenSessionIn):
     """Open a relay from this phone to one of your computers, and tell that computer.
 
-    `hello` carries public keys only. 404 when the runner isn't yours, 409 when it is
+    `hello` carries public keys only (422 for anything else, or a `phone_key` in a pairing). 404 when the runner isn't yours, 409 when it is
     offline or (for a meeting) already has one running."""
     _the_person_themself(request)
     try:

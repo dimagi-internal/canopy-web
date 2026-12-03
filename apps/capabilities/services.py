@@ -685,14 +685,16 @@ def check_ready(lease: CapabilityLease, *, describe: bool = True) -> None:
                 f"the machine reported it is not ready: {info.get('reason') or 'no reason given'}")
             return
         if describe:
+            # None is NOT a dead machine: EC2 lists a new instance some seconds after it
+            # launched it, and keeps listing a terminated one for far longer than a lease
+            # may take to be ready. So None, like an error, leaves it to the deadline.
             try:
                 d = b.describe(t, lease.instance_id)
             except aws.ERRORS:
-                d = False  # unknown; decide on the deadline alone
-            if d is None or (d and d.state in ("shutting-down", "terminated")):
+                d = None
+            if d is not None and d.state in ("shutting-down", "terminated"):
                 end(lease, CapabilityLease.FAILED,
-                    f"instance {lease.instance_id} is {'gone' if d is None else d.state} before it was ready",
-                    terminate=False)
+                    f"instance {lease.instance_id} is {d.state} before it was ready", terminate=False)
                 return
     started = lease.provisioning_at or lease.created_at
     if timezone.now() > started + dt.timedelta(seconds=lease.ready_timeout_s):

@@ -517,7 +517,7 @@ def get_agent(request: HttpRequest, slug: str) -> AgentDetailOut:
 # role (MCP does everything): an admin links, or unlinks; an existing account at the
 # email is linked only when the person holding it accepts, in their browser behind a
 # passkey (agent_login, /api/me/agent-login-requests/).
-@router.put("/{slug}/canopy-user", response=AgentDetailOut,
+@router.put("/{slug}/canopy-user", response={200: AgentDetailOut, **refusals(422)},
             summary="Link this agent to the canopy account at its own email")
 @gate("agent-admin", setting=True, step_up=True)  # step-up only when the account at its email is yours
 def link_canopy_user(request: HttpRequest, slug: str, payload: AgentCanopyUserIn) -> AgentDetailOut:
@@ -778,10 +778,11 @@ def _admin_change_gate(request: HttpRequest, slug: str):
     return agent
 
 
-@router.put("/{slug}/admins/{user_id}", response=list[AgentAdminOut],
+@router.put("/{slug}/admins/{user_id}", response={200: list[AgentAdminOut], **refusals(422)},
             summary="Make a workspace member an admin of this agent")
 @gate("agent-owner", setting=True)
 def grant_admin(request: HttpRequest, slug: str, user_id: int):
+    """422 for a user who is not a member of the agent's workspace."""
     from django.contrib.auth import get_user_model
 
     agent = _admin_change_gate(request, slug)

@@ -125,6 +125,27 @@ def test_a_task_raised_by_a_turn_that_does_not_exist_is_a_422_not_a_500(client):
     assert r.status_code == 422, r.content
 
 
+def test_a_primary_screen_off_the_workspace_is_a_422_not_a_500(client):
+    owner = User.objects.get(username="fuzz")
+    ws = Workspace.objects.create(slug="acme", display_name="Acme", created_by=owner)
+    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
+    Agent.objects.create(slug="eva", name="Eva", workspace=ws, owner=owner)
+    body = {"name": "0", "links": [{"kind": "primary", "label": "0", "url": "0"}]}
+    for url in ("/api/w/acme/workspace-projects/", "/api/agents/eva/projects/"):
+        r = client.post(url, data=json.dumps(body), content_type="application/json")
+        assert r.status_code == 422 and "primary screen" in r.json()["detail"], url
+
+
+@pytest.mark.django_db(transaction=True)  # the foreign key is checked at commit
+def test_searching_a_workspace_that_does_not_exist_finds_nothing_not_a_500():
+    user = User.objects.create_user(username="fuzz", email="fuzz@dimagi.com", password="pw")
+    c = Client()
+    c.force_login(user)
+    r = c.post("/api/hcp/v2/entries/query?workspace=nowhere", data=json.dumps({"query": "0", "purpose": "0"}),
+               content_type="application/json")
+    assert r.status_code == 200 and r.json()["entries"] == []
+
+
 @pytest.mark.parametrize("query", ["priority=%C2%B3", "priority=1,%C2%B3", "milestone=%C2%B2"])
 def test_a_superscript_digit_in_a_task_filter_is_not_a_500(client, query):
     # "³".isdigit() is True but int("³") raises: the count badge used to 500.

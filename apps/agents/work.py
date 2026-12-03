@@ -32,6 +32,8 @@ from .models import (
 
 PREFIX_RE = re.compile(r"^[A-Z][A-Z0-9]{1,9}$")
 KEY_RE = re.compile(r"^([A-Za-z][A-Za-z0-9]{1,9})-(\d+)$")
+#: An agent's own number for a task (`AgentTask.ext_id`), which names one only beside that agent.
+ALIAS_RE = re.compile(r"^[Tt]\d+$")
 
 #: How each category is shown when a workspace names it nothing of its own.
 DEFAULT_STATUS_NAMES = {"triage": "Triage", "backlog": "Backlog", "unstarted": "Todo",

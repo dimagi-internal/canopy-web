@@ -82,13 +82,14 @@ def list_projects(request: HttpRequest, slug: str, status: str = "") -> list[Age
     return [AgentProjectOut.model_validate(p) for p in projects]
 
 
-@router.post("/{slug}/projects/", response={201: AgentProjectOut}, summary="Create a project",)
+@router.post("/{slug}/projects/", response={201: AgentProjectOut, **refusals(422)}, summary="Create a project",)
 @gate("agent.work", kind="content")
 def create_project(request: HttpRequest, slug: str, payload: AgentProjectIn) -> Status:
+    """422 for an owner canopy does not know, or a primary screen that is not a page of the workspace."""
     agent = agent_for_work(request, slug)
     try:
         project = services.create_project(agent, payload)
-    except services.UnknownPersonError as exc:
+    except (services.UnknownPersonError, ValueError) as exc:
         raise HttpError(422, str(exc)) from exc
     return Status(201, AgentProjectOut.model_validate(project))
 

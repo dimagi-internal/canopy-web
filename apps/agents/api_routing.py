@@ -447,7 +447,7 @@ def _rule_runner_ids(agent) -> dict[tuple[str, str], set]:
     return out
 
 
-@router.put("/{slug}/runner-rules", response=list[AgentRunnerRuleOut],
+@router.put("/{slug}/runner-rules", response={200: list[AgentRunnerRuleOut], **refusals(422)},
             summary="Replace the agent's per-source routing rules")
 @gate("agent.work", "runner-admin", setting=True)  # every ADDED runner administered
 def replace_agent_runner_rules(
@@ -458,7 +458,8 @@ def replace_agent_runner_rules(
 
     A separate endpoint rather than a combined body so neither write can clobber
     the other's rows (they share one table), and so the existing GET response
-    shape stays what the frontend already consumes.
+    shape stays what the frontend already consumes. 422 for a rule that names no
+    runner, or an `actor` that is not an email address.
     """
 
     agent = agent_for_work(request, slug)
@@ -545,7 +546,7 @@ def _rule_key_or_422(source: str, actor: str) -> tuple[str, str]:
     return source, actor
 
 
-@router.put("/{slug}/runner-rules/{source}", response=list[AgentRunnerRuleOut],
+@router.put("/{slug}/runner-rules/{source}", response={200: list[AgentRunnerRuleOut], **refusals(422)},
             summary="Set one routing rule (a source, optionally one person's)")
 @gate("agent.work", "runner-admin", setting=True)  # every ADDED runner administered by caller
 def set_agent_runner_rule(
@@ -554,7 +555,9 @@ def set_agent_runner_rule(
     """Route `source` turns — only `actor`'s, when given — to these runners, in
     preference order. Replaces that ONE rule and touches no other. Runners the
     rule already names are kept as they are; a runner it ADDS must be one you
-    administer. `strict`: only these runners may take the work. Returns every rule."""
+    administer. `strict`: only these runners may take the work. Returns every rule.
+    422 for a `source` that cannot be routed, an `actor` that is not an email
+    address, or no runner (DELETE removes a rule)."""
 
     agent = agent_for_work(request, slug)
     source, actor = _rule_key_or_422(source, actor)
@@ -720,13 +723,14 @@ def set_agent_actor_route(
     return [r for r in list_agent_actor_routes(request, slug) if r.actor == actor]
 
 
-@router.delete("/{slug}/actor-routes/{actor}", response={204: None},
+@router.delete("/{slug}/actor-routes/{actor}", response={204: None, **refusals(422)},
                summary="Remove one person's routing")
 @gate("agent.work", setting=True)
 def delete_agent_actor_route(request: HttpRequest, slug: str, actor: str):
     """Stop routing this person's work specially: their turns go back to the
     agent's source rules and default runner order. Touches no one else's rules.
-    Idempotent — removing a person with no route is a 204."""
+    Idempotent — removing a person with no route is a 204. An `actor` that is not
+    an email address is a 422."""
 
     agent = agent_for_work(request, slug)
     actor = _actor_or_422(actor)

@@ -3,6 +3,8 @@ deploy workflow wires it between the rollout and the held-back drops."""
 
 from __future__ import annotations
 
+import os
+import subprocess
 from datetime import UTC
 from pathlib import Path
 
@@ -135,3 +137,40 @@ def test_rollback_uses_the_recorded_task_definition():
     assert '--task-definition "$PREV"' in back["run"]
     assert "GITHUB_STEP_SUMMARY" in back["run"]
     assert "post_deploy_watch" in steps["Post-deploy watch"]["run"]
+
+
+# ---- the deploy hold ----------------------------------------------------------
+
+
+def _run_step(job, name, tmp_path, gh):
+    """Run a step's own script as GitHub does (`bash -e`), with `gh` replaced."""
+    step = next(s for s in _workflow()["jobs"][job]["steps"] if s.get("name") == name)
+    fake = tmp_path / "gh"
+    fake.write_text("#!/bin/bash\n" + gh)
+    fake.chmod(0o755)
+    env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "SHA": "a" * 40, "LIVE": "b" * 40, "RUN_URL": "https://run",
+           "OUT": str(tmp_path / "out")}
+    return subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True)
+
+
+def test_an_open_hold_refuses_the_deploy_and_names_it(tmp_path):
+    name = "Refuse while a deploy hold is open"
+    held = _run_step("guard", name, tmp_path, 'echo "Deploy hold: x: https://github.com/o/r/issues/7"')
+    assert held.returncode == 1 and "issues/7" in held.stdout
+    assert _run_step("guard", name, tmp_path, "exit 0").returncode == 0
+    assert _run_step("guard", name, tmp_path, "exit 1").returncode != 0  # unreadable: refuse
+
+
+def test_a_tripped_watch_opens_the_hold_before_it_rolls_back(tmp_path):
+    deploy = _workflow()["jobs"]["deploy"]
+    steps = {s.get("name"): s for s in deploy["steps"]}
+    names = list(steps)
+    assert names.index("Hold further deploys") < names.index("Roll back to the recorded task definition")
+    hold = steps["Hold further deploys"]
+    assert hold["if"] == "${{ steps.watch.outputs.tripped == 'true' }}" and hold["continue-on-error"] is True
+    assert deploy["permissions"] == {"id-token": "write", "contents": "read", "issues": "write"}
+
+    r = _run_step("deploy", "Hold further deploys", tmp_path, 'printf "%s\\n" "$@" >> "$OUT"')
+    sent = (tmp_path / "out").read_text()
+    assert r.returncode == 0 and "--label\ndeploy-hold" in sent
+    assert "Deploy hold: aaaaaaaaa was rolled back" in sent and "https://run" in sent

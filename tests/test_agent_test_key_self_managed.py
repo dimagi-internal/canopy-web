@@ -100,8 +100,8 @@ def test_it_only_ever_reaches_the_logins_own_agent(w):
 
 
 def test_an_act_as_token_never_reaches_it():
-    assert act_as.excluded(URL) is not None
-    assert act_as.excluded("/api/vault/keyset") is not None
+    assert act_as.excluded(URL, "GET") is not None
+    assert act_as.excluded("/api/vault/keyset", "GET") is not None
 
 
 def test_a_panel_token_is_not_the_logins_own_credential():

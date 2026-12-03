@@ -153,5 +153,17 @@ def test_the_shared_clone_refuses_commits_and_says_where_to_go(runner, origins, 
     assert "canopy-repo-worktree canopy-web" in res.stderr
 
 
+def test_a_worktree_of_the_shared_clone_is_refused_when_it_is_made(runner, origins, tmp_path):
+    shared = tmp_path / "opt-canopy-web"
+    _git("clone", "-q", str(origins / "canopy-web"), str(shared), cwd=tmp_path)
+    runner._guard_shared_clone(shared)
+    res = subprocess.run(["git", "worktree", "add", "-b", "fix", str(tmp_path / "fix")],
+                         cwd=shared, capture_output=True, text=True)
+    assert res.returncode != 0
+    assert "canopy-repo-worktree canopy-web" in res.stderr
+    # The box's own checkouts in the clone still work.
+    _git("checkout", "-q", "--detach", "origin/main", cwd=shared)
+
+
 def test_guarding_a_missing_clone_is_a_no_op(runner, tmp_path):
     runner._guard_shared_clone(tmp_path / "absent")  # must not raise

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import inspect
 import json
 import re
 import uuid
@@ -49,6 +50,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
 from tests.fixtures.passkey_confirm import give_passkey
+from tests.fixtures.route_views import route_views
 from tests.token_helpers import bearer_headers
 
 pytestmark = pytest.mark.django_db
@@ -533,6 +535,31 @@ def test_every_exclusion_names_a_real_route_family():
         assert matches(lambda s, p=prefix: s.startswith(p)), prefix
     for pattern in act_as.EXCLUDED_PATTERNS:
         assert matches(lambda s, p=pattern: re.search(p, s) is not None), pattern
+
+
+def test_every_route_only_the_person_may_call_is_excluded():
+    """A view that calls `_the_person_themself` refuses an act-as token, so a permission must
+    never be asked for it: it would be refused after the person's passkey."""
+    views = route_views()
+    person_only, missing = set(), []
+    for method, pattern, op in api_tools._tool_operations():
+        if op in views and "_the_person_themself(" in inspect.getsource(inspect.unwrap(views[op])):
+            path = re.sub(r"\[\^/\]\+", "x", pattern.pattern.strip("^$")).replace("\\", "")
+            person_only.add(op)
+            if act_as.excluded(path, method) is None:
+                missing.append(f"{method} {path}")
+    assert {"accept_local_app_changes", "delete_meeting", "open_listen_session"} <= person_only
+    assert not missing, f"add these to act_as.PERSON_ONLY: {missing}"
+
+
+def test_what_only_the_person_may_do_is_refused_before_they_are_asked(w):
+    for method, path in (("POST", "/api/local-apps/installations/7/accept"), ("DELETE", "/api/meetings/7")):
+        r = _ask(_login(w, _turn(w)), scope="write", bound_actions=[{"kind": "route", "method": method, "path": path}])
+        assert r.status_code == 422 and "only the person may do this" in r.json()["detail"]
+    assert not ActAsGrant.objects.exists()
+    # Their neighbours at the same path stay reachable.
+    assert act_as.excluded("/api/meetings/7", "GET") is None
+    assert act_as.excluded("/api/local-apps/installations/7", "DELETE") is None
 
 
 def test_a_route_mcp_does_not_serve_is_refused(w):

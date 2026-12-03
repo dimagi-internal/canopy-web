@@ -343,10 +343,10 @@ def _search_workspace(p: Principal, explicit: str | None) -> list[str | None]:
         return sorted(hcp.reach_of(p.grant), key=lambda s: (s is not None, s or ""))
     if not p.actor.is_person:
         return [p.workspace_slug]
-    if explicit:
-        return [explicit.strip()]
-    return list(hcp.current_versions(p.person).order_by()
+    held = list(hcp.current_versions(p.person).order_by()
                 .values_list("workspace_id", flat=True).distinct())
+    # One they hold nothing in, or that does not exist, finds nothing.
+    return [slug for slug in held if slug == explicit.strip()] if explicit else held
 
 
 def _claimed_capture(p: Principal, claimed: str) -> str:
