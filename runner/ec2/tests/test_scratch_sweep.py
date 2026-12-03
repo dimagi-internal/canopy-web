@@ -308,6 +308,47 @@ def test_nothing_is_swept_while_a_turn_runs(box):
     assert junk.exists()
 
 
+def _busy_and_full(cr, monkeypatch, *dirs, pct=96):
+    """A turn is running, the disk is at `pct`, and these are the dirs processes stand in."""
+    monkeypatch.setattr(cr, "_in_flight_ids", lambda: ["t1"])
+    monkeypatch.setattr(cr, "_disk_pct", lambda: pct)
+    monkeypatch.setattr(cr, "_process_dirs", lambda: {d.resolve() for d in dirs} or None)
+
+
+def test_at_a_full_disk_old_scratch_goes_while_a_turn_runs_but_nothing_it_stands_in(box, monkeypatch):
+    cr, scratch, *_ = box
+    junk, used = scratch / "tmp.old", scratch / "tmp.used"
+    for d in (junk, used / "inner"):
+        d.mkdir(parents=True)
+    _age(junk)
+    _age(used)
+    _busy_and_full(cr, monkeypatch, used / "inner")
+    cr.sweep_scratch()
+    assert not junk.exists() and used.exists()
+
+
+def test_a_busy_full_box_that_cannot_see_its_processes_removes_nothing(box, monkeypatch):
+    cr, scratch, *_ = box
+    junk = scratch / "tmp.old"
+    junk.mkdir()
+    _age(junk)
+    _busy_and_full(cr, monkeypatch)
+    cr.sweep_scratch()
+    assert junk.exists()
+
+
+def test_a_directory_handed_to_a_turn_mid_sweep_is_kept(box, monkeypatch):
+    """The turn's process has not started yet, so nothing stands in it: the mark keeps it."""
+    cr, scratch, work, origin, _ = box
+    old = _clone(origin, work / "sessions" / "old-chat")
+    _age(old)
+    _busy_and_full(cr, monkeypatch, scratch)
+    real = cr._entry_bytes
+    monkeypatch.setattr(cr, "_entry_bytes", lambda p: (cr._ensure_session_worktree(origin, p), real(p))[1])
+    cr.sweep_scratch()
+    assert old.exists()
+
+
 def test_a_sweep_interrupted_mid_delete_is_finished_next_time(box):
     """The sweep renames before it deletes, so a turn can never be handed a
     half-deleted directory; a crash between the two leaves a tombstone, which
@@ -427,9 +468,17 @@ def test_off_switch(hygiene, monkeypatch):
     assert cr.maybe_sweep_disk(now=1000.0) is False and calls == []
 
 
-def test_never_while_a_turn_runs(hygiene):
+def test_a_full_disk_is_swept_while_turns_run_but_its_caches_are_left(hygiene, monkeypatch):
     cr, calls, pct = hygiene
     pct["v"] = 95
+    monkeypatch.setattr(cr, "_in_flight_ids", lambda: ["t"])
+    assert cr.maybe_sweep_disk(now=1000.0) is True
+    assert calls == ["sweep"]
+
+
+def test_never_while_a_turn_runs_below_fail(hygiene):
+    cr, calls, pct = hygiene
+    pct["v"] = 85
     cr._IN_FLIGHT["t"] = None
     try:
         assert cr.maybe_sweep_disk(now=1000.0) is False

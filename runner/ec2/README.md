@@ -594,6 +594,9 @@ installed — 33 canopy, 24 ace, ~9 GB — plus npm/uv caches). Now:
 - the runner **sweeps its own scratch** (`cloud_runner.maybe_sweep_disk`, after a
   heartbeat, only while no turn runs, on its own thread): every 6 h, and 30 min after
   the last sweep while the disk is at warn — when it then also runs `prune_caches.py`.
+  At **fail** (≥ 90%) it no longer waits for the turns to end: a box that always has one
+  running is swept too, by the same ages, leaving anything a process stands in or a turn
+  was just given. Caches are still pruned only between turns.
   It removes entries in `/tmp` (`SCRATCH_ROOT`) owned by the runner's user and untouched
   for 72 h (newest mtime anywhere inside), and chat-session worktrees under
   `WORK_DIR/sessions` idle for 7 days (worktree and transcript both; the next turn
