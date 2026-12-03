@@ -41,6 +41,7 @@ from .schemas import (
     VaultMemberIn,
     WorkspaceVaultOut,
     ZkEnableIn,
+    ZkMyWrapsOut,
     ZkRotateIn,
     ZkStateOut,
     ZkValuesIn,
@@ -384,6 +385,45 @@ def add_workspace_vault_wraps(request: HttpRequest, vault_id: uuid.UUID, payload
     except ZkError as exc:
         raise _problem(exc) from exc
     return ZkStateOut(**workspace_vaults.state(v))
+
+
+def _member_vault(request: HttpRequest, vault_id: uuid.UUID) -> Vault:
+    v = _vault(request, vault_id)
+    if vault_members.role_of(v, request.user) is None:
+        raise HttpError(403, "this action requires a member of this vault")
+    return v
+
+
+@router.get("/vaults/{vault_id}/zk/mine", response=ZkStateOut,
+            summary="Your own copy of a workspace vault's key, and your own machines waiting for one")
+# self: a member of the vault, about their OWN copy and machines only.
+@gate("self", step_up="your own copy of the key, which only your keyset opens")
+def get_my_workspace_vault_zk(request: HttpRequest, vault_id: uuid.UUID) -> ZkStateOut:
+    """The `GET …/zk` shape, narrowed to you: `wraps` holds your own copy at the current kv
+    (none if you have no copy), `pending` your own approved machines that run an agent the
+    vault serves and wait for the key. Open the one with your keyset, wrap to the others,
+    and post them to `…/zk/wraps/mine`."""
+    v = _member_vault(request, vault_id)
+    return ZkStateOut(**workspace_vaults.my_state(v, request.user))
+
+
+@router.post("/vaults/{vault_id}/zk/wraps/mine", response=ZkMyWrapsOut,
+             summary="Give your own approved machine a workspace vault's key, from your own copy")
+# self: a member of the vault, for their OWN machines only; browser: + step-up.
+@gate("self", setting=True, step_up=True)
+def add_my_workspace_vault_wraps(request: HttpRequest, vault_id: uuid.UUID, payload: ZkWrapsIn) -> ZkMyWrapsOut:
+    """`{kv, wraps: [{kind: device, target, wrap}]}`: device wraps, each to a machine of
+    yours this vault waits on, made in your browser from your own copy of its key. You must
+    hold that copy (409 `zk_no_copy`); a machine that is not yours is 403
+    `zk_not_your_machine`, and one that already holds a copy is 409 `zk_not_pending`."""
+    v = _member_vault(request, vault_id)
+    if stepup.is_browser(request):
+        stepup.require_recent_step_up(request)
+    try:
+        n = workspace_vaults.add_own_device_wraps(v, kv=payload.kv, wraps=payload.wraps, user=request.user)
+    except ZkError as exc:
+        raise _problem(exc) from exc
+    return ZkMyWrapsOut(granted=n)
 
 
 @router.delete("/vaults/{vault_id}/secrets/{name}", response=WorkspaceVaultOut,

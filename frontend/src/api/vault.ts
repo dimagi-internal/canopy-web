@@ -230,6 +230,19 @@ export async function addWorkspaceVaultWraps(vaultId: string, body: { kv: number
     params: { path: { vault_id: vaultId } }, body: body as never }), 'Could not grant the vault’s key')
 }
 
+/** MY copy of a workspace vault's key, and MY machines waiting for one (a member's view). */
+export async function getMyWorkspaceVaultZk(vaultId: string): Promise<ZkStateOut> {
+  return need<ZkStateOut>(await apiV2.GET('/api/vaults/{vault_id}/zk/mine', {
+    params: { path: { vault_id: vaultId } } }), 'Could not load your copy of the vault’s key')
+}
+
+/** Give MY OWN approved machine a workspace vault's key, wrapped in this browser from my own copy. */
+export async function addMyWorkspaceVaultWraps(vaultId: string, body: { kv: number; wraps: ZkWrapIn[] }):
+    Promise<{ granted: number }> {
+  return need<{ granted: number }>(await apiV2.POST('/api/vaults/{vault_id}/zk/wraps/mine', {
+    params: { path: { vault_id: vaultId } }, body: body as never }), 'Could not give your machine access')
+}
+
 export async function removeWorkspaceVaultMember(vaultId: string, userId: number): Promise<WorkspaceVaultOut> {
   return need<WorkspaceVaultOut>(await apiV2.DELETE('/api/vaults/{vault_id}/members/{user_id}', {
     params: { path: { vault_id: vaultId, user_id: userId } } }), 'Could not remove them from the vault')

@@ -487,6 +487,55 @@ def add_wraps(vault: Vault, *, kv: int, wraps: list, user, only_new: bool = Fals
     return engine.add_wraps(_store(vault), kv=kv, wraps=wraps, user=user, only_new=only_new)
 
 
+def my_wrap(vault: Vault, user):
+    """The caller's OWN member wrap at the current kv (their copy of the vault key), or None."""
+    if not vault.kv:
+        return None
+    return VaultKeyWrap.objects.filter(vault=vault, kv=vault.kv, kind="member", user=user).first()
+
+
+def _my_devices(store: engine.Store, user) -> set[str]:
+    """The eligible machines that work for `user` (their own), by device key id."""
+    return {str(k.pk) for k in store.eligible_devices() if vault_members.person_of_device(k) == user.pk}
+
+
+def my_state(vault: Vault, user) -> dict:
+    """What a member needs to hand the key to their OWN machines, in the `ZkStateOut` shape
+    the browser's grant already speaks: their own copy (`wraps`, at most one) and their own
+    machines waiting for one (`pending`). Nobody else's copy, machine or person."""
+    store = _store(vault)
+    mine = _my_devices(store, user)
+    wraps = [w for w in engine.wrap_rows(store)
+             if w["kind"] == "member" and w["kv"] == vault.kv and w["target"] == str(user.pk)] if vault.kv else []
+    pending = [t for t in engine.pending_targets(store, has_key=bool(vault.kv))
+               if t["kind"] == "device" and str(t["target"]) in mine] if vault.kv else []
+    return {"agent": vault.name, "agent_id": binding_id(vault), "enabled": vault.kv > 0, "kv": vault.kv,
+            "wraps": wraps, "pending": pending, "rotation_recommended": False, "values": None, "sealed": []}
+
+
+def add_own_device_wraps(vault: Vault, *, kv: int, wraps: list, user) -> int:
+    """A member of a workspace vault hands its key to their OWN machine, from their own
+    copy (`zk.add_own_device_wraps`, for a workspace vault): no admin in the way of a
+    teammate whose machine runs an agent the vault serves.
+
+    As narrow: the caller holds a member wrap at the current kv (so the machine gets
+    nothing they cannot already read), every wrap is a `device` wrap to an eligible machine
+    that works for THEM, and a machine that already holds a copy is never replaced."""
+    if vault_members.not_a_person([user.pk]):
+        raise ZkError(403, "not_a_person", "an agent's login is not a person, and grants no machine")
+    if my_wrap(vault, user) is None:
+        raise ZkError(409, "zk_no_copy",
+                      f"you hold no copy of the {vault.name} vault's current key, so you cannot pass it on; "
+                      "an admin of the vault, or a keeper, grants your machine")
+    mine = _my_devices(_store(vault), user)
+    for i, item in enumerate(wraps):
+        if item.kind != "device" or str(item.target) not in mine:
+            raise ZkError(403, "zk_not_your_machine",
+                          f"wraps[{i}]: a member of the {vault.name} vault grants only their own approved "
+                          "machine; an admin of the vault grants anyone else")
+    return add_wraps(vault, kv=kv, wraps=wraps, user=user, only_new=True)
+
+
 def rotate(vault: Vault, *, new_kv: int, wraps: list, values: list, user) -> None:
     """A fresh key for the vault, as an agent's vault rotates: every copy and every value
     replaced at once, and every current holder who still qualifies re-wrapped — so a
