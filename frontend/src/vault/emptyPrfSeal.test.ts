@@ -4,6 +4,7 @@
 // Android, or any other browser) then could not open them. These pin the reading, the 32-byte rule,
 // and the heal: an empty-PRF seal opens once and is re-sealed at once under the real output.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AnySeal, UserKeySeal } from './zk'
 
 const api = vi.hoisted(() => ({ getKeyset: vi.fn(), putKeyset: vi.fn(), reportVaultClient: vi.fn() }))
 vi.mock('@/api/vault', async (orig) => ({ ...(await orig<typeof import('@/api/vault')>()), ...api }))
@@ -27,7 +28,7 @@ function memoryStorage(): Storage {
 }
 
 /** A seal exactly as canopy made it from a misread (empty) PRF output. */
-async function emptyPrfSeal(scalar: Uint8Array): Promise<zk.UserKeySeal> {
+async function emptyPrfSeal(scalar: Uint8Array): Promise<UserKeySeal> {
   const salt = zk.randomBytes(16), nonce = zk.randomBytes(12), info = zk.userKeyInfo(USER, CRED)
   const kek = await zk.hkdf(new Uint8Array(0), salt, info)
   const ct = await zk.gcmEncrypt(kek, nonce, scalar, new TextEncoder().encode(info))
@@ -80,9 +81,9 @@ describe('an empty-PRF seal heals on unlock', () => {
   it('opens with the real output and is re-sealed under it', async () => {
     const { ks, pair } = await keysetWithEmptySeal()
     const me = await unlockWithTouch(ks as never, { cred: CRED, prf: REAL })
-    expect(Array.from(me!.scalar)).toEqual(Array.from(pair.scalar))
-    const seals = api.putKeyset.mock.calls[0][0].seals as zk.AnySeal[]
-    const healed = seals.find((s) => s.alg === 'prf') as zk.UserKeySeal
+    expect(Array.from(me!.scalar!)).toEqual(Array.from(pair.scalar))
+    const seals = api.putKeyset.mock.calls[0][0].seals as AnySeal[]
+    const healed = seals.find((s) => s.alg === 'prf') as UserKeySeal
     expect(Array.from(await zk.openUserKey(healed, USER, REAL))).toEqual(Array.from(pair.scalar))
     await expect(zk.openEmptyPrfSeal(healed, USER)).rejects.toBeTruthy()
     expect(seals.some((s) => s.alg === 'recovery')).toBe(true)
@@ -93,7 +94,7 @@ describe('an empty-PRF seal heals on unlock', () => {
     const { ks, pair } = await keysetWithEmptySeal()
     api.putKeyset.mockRejectedValue(new Error('step-up required'))
     const me = await unlockWithTouch(ks as never, { cred: CRED, prf: REAL })
-    expect(Array.from(me!.scalar)).toEqual(Array.from(pair.scalar))
+    expect(Array.from(me!.scalar!)).toEqual(Array.from(pair.scalar))
     expect(api.reportVaultClient).toHaveBeenCalledWith(expect.objectContaining({ stage: 'heal_empty_prf_seal', outcome: 'failed' }))
   })
 
@@ -111,7 +112,7 @@ describe('recovery with a passkey', () => {
     const { code, pair } = await keysetWithEmptySeal()
     prfMock.assertWithPrf.mockResolvedValue({ cred: CRED, prf: REAL })
     await recoverVaultKey(code, { passkey: true })
-    const healed = (api.putKeyset.mock.calls[0][0].seals as zk.AnySeal[]).find((s) => s.alg === 'prf') as zk.UserKeySeal
+    const healed = (api.putKeyset.mock.calls[0][0].seals as AnySeal[]).find((s) => s.alg === 'prf') as UserKeySeal
     expect(Array.from(await zk.openUserKey(healed, USER, REAL))).toEqual(Array.from(pair.scalar))
   })
 })
