@@ -1,11 +1,11 @@
-"""canopy-aws-broker: one hour of a NAMED read-only role, for a runner uid only.
+"""canopy-aws-broker: one hour of a read-only role, for an agent with a runner of its own.
 
-Pinned here: an unknown uid, an unvended role or a malformed agent gets an error and
-NO STS call; the session is stamped with the runner (from the uid, unforgeable) and the
-agent; keys are cached per (uid, role, agent); the STS request is a signed AssumeRole
-whose XML answer becomes credential_process JSON; the one-line framing over a real
-Unix socket; `--install` writes its unit; and the file stays stdlib-only (it runs on the
-box's system python3, as root).
+Pinned here: which agent asks comes from the uid's entry in runners.json, so a runner that
+serves several agents, another agent's runner, an unlisted agent, an unknown uid and an
+unvended role all get a refusal and NO STS call; the session is stamped with the agent and
+the runner; keys are cached per uid; the STS request is a signed AssumeRole whose XML answer
+becomes credential_process JSON; the one-line framing over a real Unix socket; `--install`
+writes its unit; and the file stays stdlib-only (it runs on the box's system python3, as root).
 """
 from __future__ import annotations
 
@@ -26,8 +26,13 @@ import pytest
 _DIR = pathlib.Path(__file__).resolve().parent.parent
 _PATH = _DIR / "aws_broker.py"
 
-RUNNERS = {1001: {"id": "dimagi", "name": "cloud-ec2-2", "uid": 1001}}
-ROLES = {"labs-observe": "labs-jj-observe-readonly"}
+RUNNERS = {
+    1001: {"id": "dimagi", "kind": "tree", "slug": "", "name": "cloud-ec2-2", "uid": 1001},
+    1002: {"id": "agent-hal", "kind": "agent", "slug": "hal", "name": "cloud-devops-agent-hal", "uid": 1002},
+    1003: {"id": "agent-eva", "kind": "agent", "slug": "eva", "name": "cloud-devops-agent-eva", "uid": 1003},
+    # A tree runner never counts as an agent's, whatever else its entry says.
+    1004: {"id": "odd", "kind": "tree", "slug": "hal", "name": "odd", "uid": 1004},
+}
 
 
 @pytest.fixture
@@ -51,38 +56,68 @@ class FakeSts:
                 "Expiration": "2099-01-01T00:00:00Z", "RoleArn": role_arn}
 
 
-def _ask(ab, sts, cache, uid=1001, **req):
-    return ab.answer(json.dumps(req).encode(), uid, RUNNERS, sts, cache, role_map=ROLES)
+def _ask(ab, sts, cache, uid=1002, **req):
+    return ab.answer(json.dumps(req).encode(), uid, RUNNERS, sts, cache)
 
 
-def test_unknown_uid_unvended_role_and_bad_agent_never_reach_sts(ab):
-    sts, cache = FakeSts(), ab.Cache()
-    assert "not a runner" in _ask(ab, sts, cache, uid=0, role="labs-observe", agent="hal")["error"]
-    assert "does not vend" in _ask(ab, sts, cache, role="labs-admin", agent="hal")["error"]
-    assert "agent slug" in _ask(ab, sts, cache, role="labs-observe", agent="../root")["error"]
+@pytest.mark.parametrize("uid, req, why", [
+    (0, {"role": "labs-read"}, "not a runner"),
+    (1002, {"role": "labs-readwrite"}, "does not vend"),
+    (1002, {"role": "labs-config"}, "does not vend"),
+    (1001, {"role": "labs-read"}, "several agents"),
+    (1001, {"role": "labs-read", "agent": "hal"}, "several agents"),   # saying so is not being so
+    (1004, {"role": "labs-read", "agent": "hal"}, "several agents"),
+    (1003, {"role": "labs-read"}, "not for eva"),
+    (1003, {"role": "labs-read", "agent": "hal"}, "another agent"),
+    (1002, {"role": "labs-read", "agent": "ada"}, "another agent"),
+])
+def test_refused_without_asking_aws(ab, uid, req, why):
+    sts = FakeSts()
+    out = _ask(ab, sts, ab.Cache(), uid=uid, **req)
+    assert why in out["error"] and out["refused"] is True
     assert sts.calls == []
 
 
-def test_session_is_stamped_with_the_runner_and_agent_and_cached(ab):
+def test_a_refusal_holds_when_the_agents_own_runner_has_keys_cached(ab):
     sts, cache = FakeSts(), ab.Cache()
-    out = _ask(ab, sts, cache, role="labs-observe", agent="hal")
+    assert "AccessKeyId" in _ask(ab, sts, cache, role="labs-read")
+    assert "AccessKeyId" not in _ask(ab, sts, cache, uid=1001, role="labs-read", agent="hal")
+
+
+@pytest.mark.parametrize("line", [b"nope", b"[]", b"\xff"])
+def test_a_malformed_request_is_an_error(ab, line):
+    sts = FakeSts()
+    assert "error" in ab.answer(line, 1002, RUNNERS, sts, ab.Cache())
+    assert sts.calls == []
+
+
+def test_session_is_stamped_with_the_agent_and_runner_and_cached(ab):
+    sts, cache = FakeSts(), ab.Cache()
+    out = _ask(ab, sts, cache, role="labs-read", agent="hal")
     assert out["AccessKeyId"] == "ASIA" and out["Version"] == 1
     (call,) = sts.calls
     assert call["role_arn"].endswith(":role/labs-jj-observe-readonly")
-    assert call["source_identity"] == "canopy-runner-cloud-ec2-2"
-    assert call["session_name"] == "cloud-ec2-2.hal"
-    assert call["tags"] == {"runner": "cloud-ec2-2", "agent": "hal"}
-    assert _ask(ab, sts, cache, role="labs-observe", agent="hal") == out
+    assert call["source_identity"] == "canopy-agent-hal"
+    assert call["session_name"] == "cloud-devops-agent-hal.hal"
+    assert call["tags"] == {"runner": "cloud-devops-agent-hal", "agent": "hal", "delivery": "box"}
+    assert _ask(ab, sts, cache, role="labs-read") == out
     assert len(sts.calls) == 1                      # served from the cache
-    _ask(ab, sts, cache, role="labs-observe", agent="ace")
-    assert len(sts.calls) == 2                      # another agent, its own session
 
 
 def test_nearly_expired_keys_are_minted_again(ab):
     sts, cache = FakeSts(), ab.Cache()
-    cache.put((1001, "labs-observe", "hal"), {"Expiration": "2000-01-01T00:00:00Z"})
-    _ask(ab, sts, cache, role="labs-observe", agent="hal")
+    cache.put((1002, "labs-read", "hal"), {"Expiration": "2000-01-01T00:00:00Z"})
+    _ask(ab, sts, cache, role="labs-read")
     assert len(sts.calls) == 1
+
+
+def test_an_aws_failure_is_an_error_not_a_refusal(ab):
+    class Down(FakeSts):
+        def assume(self, role_arn, **kw):
+            raise RuntimeError("STS AssumeRole answered 403 AccessDenied")
+
+    out = _ask(ab, Down(), ab.Cache(), role="labs-read")
+    assert "AccessDenied" in out["error"] and "refused" not in out
 
 
 _STS_XML = b"""<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
@@ -123,19 +158,17 @@ def test_one_line_over_a_real_unix_socket(ab):
     sts = FakeSts()
     with tempfile.TemporaryDirectory(dir="/tmp") as d:
         path = os.path.join(d, "s")
-        server = ab.Broker(path, sts, runners_loader=lambda: RUNNERS, uid_of=lambda s: 1001)
+        server = ab.Broker(path, sts, runners_loader=lambda: RUNNERS, uid_of=lambda s: 1002)
         server.cache = ab.Cache()
         t = threading.Thread(target=server.serve_forever, daemon=True)
         t.start()
         try:
-            os.environ["CANOPY_AWS_BROKER_ROLES"] = json.dumps(ROLES)
             c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             c.connect(path)
-            c.sendall(b'{"role": "labs-observe", "agent": "hal"}\n')
+            c.sendall(b'{"role": "labs-read", "agent": "hal"}\n')
             reply = json.loads(c.makefile().readline())
             c.close()
         finally:
-            os.environ.pop("CANOPY_AWS_BROKER_ROLES", None)
             server.shutdown()
             server.server_close()
     assert reply["SessionToken"] == "t"
@@ -163,7 +196,5 @@ def test_stdlib_only():
     assert mods - set(sys.stdlib_module_names) == {"kms_broker"}
 
 
-def test_default_roles_are_none(ab, monkeypatch):
-    monkeypatch.delenv("CANOPY_AWS_BROKER_ROLES", raising=False)
-    # Every agent AWS role is fenced and canopy-web's alone: a box cannot verify which agent asks.
-    assert ab.roles() == {}
+def test_only_the_read_only_role_is_vended(ab):
+    assert {name for name, _ in ab.ROLES.values()} == {"labs-jj-observe-readonly"}

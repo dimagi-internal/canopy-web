@@ -1,37 +1,41 @@
 #!/usr/bin/env python3
-"""canopy-aws-broker: one hour of a NAMED read-only AWS role, for a runner on this machine.
+"""canopy-aws-broker: one hour of a read-only AWS role, for an agent that has a runner of its own.
 
-docs/architecture/runners.md § Several runners on one machine. The instance role is
-root's (an iptables rule closes IMDS to every runner uid), so a runner's turn cannot
-call AWS as the machine — and must not: the instance role reads the runner seed
-secrets. This root-owned daemon assumes, on a runner's behalf, ONLY the roles named in
-`ROLES` (by default `labs-read`, and its old name `labs-observe`, ->
-`labs-jj-observe-readonly`, connect-labs
-`infra/labs-observe-readonly.yml`: CloudWatch metrics, alarms and resource metadata,
-with explicit denies on log events, object bodies, secrets, task commands/env and DB
-content), and hands back one hour of that role's keys:
+docs/architecture/runners.md § The AWS broker. The instance role is root's (an iptables
+rule closes IMDS to every runner uid), so a runner's turn cannot call AWS as the machine,
+and must not: the instance role reads the runner seed secrets. This root-owned daemon
+assumes, on a runner's behalf, ONLY the roles named in `ROLES`, and only for the agents
+named beside each:
 
 * a Unix socket at `/run/canopy-aws/sock` (mode 0666: any local process may CONNECT);
-* the caller's uid from the kernel (`SO_PEERCRED`), never from the request, must be a
-  runner in `/etc/canopy-runner/runners.json` — any other uid gets an error and no STS
-  call;
+* **which agent is asking comes from the kernel, never from the request.** The caller's uid
+  (`SO_PEERCRED`) must be a runner in root's `/etc/canopy-runner/runners.json` that serves ONE
+  agent (`agent:<slug>` in the stack's `Runners`), and that agent must be listed for the role.
+  A runner that serves a workspace tree is always refused: all its agents share one uid, so
+  nothing on the box can tell which of them asked;
 * one JSON line per connection, one JSON line back:
 
-      {"role": "labs-observe", "agent": "hal"}
+      {"role": "labs-read"}
           -> {"Version": 1, "AccessKeyId", "SecretAccessKey", "SessionToken",
               "Expiration", "RoleArn"}        (the AWS CLI's credential_process shape)
-      anything else, or any failure -> {"error": "<reason>"}
+      not for this caller        -> {"error": "<reason>", "refused": true}
+      anything else, any failure -> {"error": "<reason>"}
 
-Every session is stamped: `SourceIdentity` = the RUNNER (`canopy-runner-<name>`, which
-the broker knows from the uid, so it cannot be forged), session tags `runner` and
-`agent` (the agent the request names — a runner serves several agents and only the
-caller knows which turn it is in), and `RoleSessionName` `<runner>.<agent>`. CloudTrail
-therefore says which runner, and which agent it said it was, made every call.
+  A request may also name an `agent`; one that is not the runner's own is refused.
 
-The role's own trust policy must name this machine's instance role, and the instance
-role must be allowed `sts:AssumeRole` on it (runner.cfn.yaml / fleet.cfn.yaml): neither
-side alone lets anything in. Keys are cached per (uid, role, agent) until 5 minutes
-before they expire, held in memory only, and never logged.
+No long-lived key is on the box or in canopy-web, and canopy-web has no part in it. Only
+read-only roles belong in `ROLES`: a write role needs a person's approval, which this
+broker cannot check.
+
+Every session is stamped: `SourceIdentity` = `canopy-agent-<slug>`, session tags `agent`,
+`runner` and `delivery=box`, and `RoleSessionName` `<runner>.<agent>`, all from
+runners.json, so CloudTrail names the agent and the machine on every call.
+
+The role's own trust policy must name this machine's instance role (connect-labs
+`infra/labs-observe-readonly.yml`, `RunnerRoleNamePattern`: the devops box only), and the
+instance role must be allowed `sts:AssumeRole` on it (runner.cfn.yaml): neither side alone
+lets anything in. Keys are cached per (uid, role) until 5 minutes before they expire, held
+in memory only, and never logged.
 
 `aws_broker.py --install` (root): write and start `canopy-aws-broker.service` from this
 file's own location. `cloud_runner.py --setup-runners` copies this file and the
@@ -70,35 +74,25 @@ from kms_broker import (  # noqa: E402  (a sibling file in /opt/canopy-runner)
 SOCKET_PATH = os.environ.get("CANOPY_AWS_BROKER_SOCKET", "/run/canopy-aws/sock")
 RUNNERS_FILE = os.environ.get("CANOPY_RUNNERS_FILE", "/etc/canopy-runner/runners.json")
 UNIT_PATH = pathlib.Path(os.environ.get("CANOPY_SYSTEMD_DIR", "/etc/systemd/system")) / "canopy-aws-broker.service"
-#: name -> role NAME in this machine's account (or a full role ARN). The only roles
-#: this broker will ever assume. Override (JSON) with CANOPY_AWS_BROKER_ROLES.
-#: EMPTY: every agent AWS role is fenced (labs-read included) and canopy-web
-#: vends them all (apps/agents/api_aws.py). This broker cannot verify which agent a runner
-#: says it is, so it cannot honour an approval; it answers every role with an error.
-DEFAULT_ROLES: dict[str, str] = {}
+#: name -> (role NAME in this machine's account, the agents it is for). The only roles this
+#: broker will ever assume. The agents are canopy-web's standing list for the role
+#: (settings.CANOPY_AWS_ROLE_AGENTS; tests/test_aws_broker_agents.py keeps the two equal).
+#: `labs-observe` is labs-read's old name. Code, not configuration: a change is reviewed.
+ROLES: dict[str, tuple[str, frozenset[str]]] = {
+    "labs-read": ("labs-jj-observe-readonly", frozenset({"ada", "hal"})),
+    "labs-observe": ("labs-jj-observe-readonly", frozenset({"ada", "hal"})),
+}
 SESSION_SECONDS = 3600
 REFRESH_BEFORE = 300
 MAX_CONNECTIONS = 16
 CONNECTION_DEADLINE_SECONDS = 5.0
 TIMEOUT = 15
-_AGENT = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 _STS_BAD = re.compile(r"[^\w+=,.@-]")
 _NS = {"sts": "https://sts.amazonaws.com/doc/2011-06-15/"}
 
 
 def _log(msg: str) -> None:
     print(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} canopy-aws-broker: {msg}", flush=True)
-
-
-def roles() -> dict[str, str]:
-    raw = os.environ.get("CANOPY_AWS_BROKER_ROLES", "").strip()
-    if not raw:
-        return dict(DEFAULT_ROLES)
-    try:
-        out = json.loads(raw)
-    except ValueError:
-        return dict(DEFAULT_ROLES)
-    return {str(k): str(v) for k, v in out.items()} if isinstance(out, dict) else dict(DEFAULT_ROLES)
 
 
 def sts_name(text: str) -> str:
@@ -205,26 +199,35 @@ class Cache:
             self._items[key] = value
 
 
+def _refuse(why: str) -> dict:
+    return {"error": why, "refused": True}
+
+
 def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache,
-           role_map: dict[str, str] | None = None, now: float | None = None) -> dict:
+           now: float | None = None) -> dict:
     """The reply to ONE request line from `uid`. Never raises."""
     runner = runners.get(uid)
     if runner is None:
-        return {"error": f"uid {uid} is not a runner on this machine"}
+        return _refuse(f"uid {uid} is not a runner on this machine")
     try:
         req = json.loads(line.decode() or "{}")
     except (ValueError, UnicodeDecodeError):
         return {"error": "the request is not one JSON line"}
     if not isinstance(req, dict):
         return {"error": "the request is not a JSON object"}
-    role_map = roles() if role_map is None else role_map
     role = str(req.get("role") or "")
-    if role not in role_map:
-        return {"error": f"this broker does not vend a role named {role!r} "
-                         f"(it vends: {', '.join(sorted(role_map)) or 'nothing'})"}
-    agent = str(req.get("agent") or "unknown").lower()
-    if not _AGENT.match(agent):
-        return {"error": "agent must be an agent slug"}
+    if role not in ROLES:
+        return _refuse(f"this broker does not vend a role named {role!r} (it vends: {', '.join(sorted(ROLES))})")
+    agent = str(runner.get("slug") or "") if runner.get("kind") == "agent" else ""
+    if not agent:
+        return _refuse("this runner serves several agents, so this machine cannot tell which one asks: "
+                       f"{role} goes only to an agent with a runner of its own")
+    asked = str(req.get("agent") or agent)
+    if asked != agent:
+        return _refuse(f"this is {agent}'s runner, and the request names another agent")
+    role_name, agents = ROLES[role]
+    if agent not in agents:
+        return _refuse(f"{role} is not for {agent} on this machine")
     name = str(runner.get("name") or runner.get("id") or uid)
     key = (uid, role, agent)
     now = time.time() if now is None else now
@@ -232,9 +235,9 @@ def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache,
     if hit:
         return hit
     try:
-        out = sts.assume(sts.role_arn(role_map[role]), session_name=sts_name(f"{name}.{agent}"),
-                         source_identity=sts_name(f"canopy-runner-{name}"),
-                         tags={"runner": name, "agent": agent})
+        out = sts.assume(sts.role_arn(role_name), session_name=sts_name(f"{name}.{agent}"),
+                         source_identity=sts_name(f"canopy-agent-{agent}"),
+                         tags={"agent": agent, "delivery": "box", "runner": name})
     except Exception as exc:  # noqa: BLE001 — every failure is an answer, never a crash
         return {"error": str(exc)[:300]}
     cache.put(key, out)
@@ -303,12 +306,12 @@ def serve(path: str = SOCKET_PATH) -> None:
         pass
     server = Broker(path, Sts())
     os.chmod(path, 0o666)   # any local process may CONNECT; only a runner uid is answered
-    _log(f"listening on {path}; vends {', '.join(sorted(roles()))}")
+    _log(f"listening on {path}; vends {', '.join(sorted(ROLES))}")
     server.serve_forever()
 
 
 UNIT = """[Unit]
-Description=Canopy AWS broker: one hour of a named read-only AWS role, for this machine's runners
+Description=Canopy AWS broker: one hour of a read-only AWS role, for an agent's own runner
 After=canopy-runners.service network-online.target
 Wants=network-online.target
 
