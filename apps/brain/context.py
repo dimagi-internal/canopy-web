@@ -23,7 +23,7 @@ from __future__ import annotations
 from apps.canopy_sessions import access
 from apps.harness.models import Turn
 
-from . import budget, findings
+from . import budget, findings, judgment
 from .models import BRAIN_RUN_KEY, BrainRun
 from .reading import candidates, projects_read, verdicts
 from .schemas import BrainRunContext
@@ -87,6 +87,7 @@ def block(run: BrainRun, *, accountable=None) -> dict:
         "sessions_due": count, "source_ids_due": ids, "triage": triaged, "lookback_days": budget.lookback_days(t),
         "open_findings_total": total, "open_findings": known,
         "dismissed_findings_total": gone_total, "dismissed_findings": gone,
+        "predictions_due": judgment.due_for(run) if run.state == BrainRun.OPEN else [],
         "budget": {"max_sources_per_run": lim.max_sources_per_run, "max_outputs_per_run": lim.max_outputs_per_run,
                    "sources_left": left["sources"], "outputs_left": left["outputs"]},
         "how": ("Read the sessions due only with brain_read (each read is recorded, and only what everyone in a "
@@ -96,7 +97,9 @@ def block(run: BrainRun, *, accountable=None) -> dict:
                 "evidence, seen + 1); mint a new key only for a problem none of them is, and never two findings for "
                 "one problem in a run. Do not raise a dismissed finding again unless something changed (a repeat "
                 "of its key folds into it and stays dismissed). Every piece of evidence is {source, index, quote}: a "
-                "verbatim quote of a message you read, or the emit is refused. Stop at the budget. Anything else this turn makes in canopy is recorded "
+                "verbatim quote of a message you read, or the emit is refused. A finding carries a `judgment`: how "
+                "sure you are and on what basis, the stakes, the route (act, digest, hold or owner) and a prediction "
+                "a later run can mark. Stop at the budget. Anything else this turn makes in canopy is recorded "
                 "against the sessions it read, so a removal can reach it."),
     }
 
@@ -150,7 +153,16 @@ def _triage_lines(b: dict) -> list[str]:
 
 
 def _finding_lines(b: dict) -> list[str]:
-    return [*_open_lines(b), *_dismissed_lines(b)]
+    return [*_open_lines(b), *_dismissed_lines(b), *_prediction_lines(b)]
+
+
+def _prediction_lines(b: dict) -> list[str]:
+    due = b.get("predictions_due") or []
+    if not due:
+        return []
+    return ["Predictions to mark now (brain_mark_prediction: did it hold, and what showed it). Check each where it can be "
+            "checked, the code or what these sessions show; leave one you cannot check:",
+            *(f"- #{p['id']} ({p['status']}, due {p['check_by']}): {p['claim']}" for p in due)]
 
 
 def _open_lines(b: dict) -> list[str]:

@@ -41,6 +41,10 @@ const STATUS_VIEWS: [string, string, (s: string) => boolean][] = [
   ['dismissed', 'Dismissed', (s) => s === 'dismissed'],
   ['all', 'Everything', () => true],
 ]
+/** A finding's next step (`judgment.route`) in words, what needs a person first. */
+const ROUTE_WORD: Record<string, string> = {
+  owner: 'Needs your call', act: 'An agent can fix it', digest: 'Worth knowing', hold: 'Waiting to see it again',
+}
 /** How many quotes show before "Show N more". */
 const QUOTES_SHOWN = 2
 /** The body fields drawn on purpose; every other one is under "More about this finding". */
@@ -58,6 +62,17 @@ const whereOf = (o: BrainOutput) => {
   const fb = fixBelongs(o)
   return [str(fb.repo), str(fb.agent), str(fb.skill)].filter((v, i, all) => v && !all.slice(0, i).includes(v)).join(' · ')
 }
+type Judgment = {
+  confidence?: number; basis?: string; stakes?: string; route?: string; question?: string; link?: string
+  prediction?: { claim?: string; check_by?: string } | null
+  scored?: { claim?: string; held?: boolean; why?: string }[]
+}
+const judgmentOf = (o: BrainOutput) => (o.judgment ?? {}) as Judgment
+const routeOf = (o: BrainOutput) => str(judgmentOf(o).route)
+const sure = (o: BrainOutput) => {
+  const c = judgmentOf(o).confidence
+  return typeof c === 'number' ? `${Math.round(c * 100)}% sure` : ''
+}
 const lastSeen = (o: BrainOutput) => o.last_seen_at || o.created_at
 
 // A faded finding is open or accepted but no run re-saw it within its target's fade window (the server's `faded`); it
@@ -72,13 +87,14 @@ function compare(a: BrainOutput, b: BrainOutput): number {
   return s || Date.parse(lastSeen(b)) - Date.parse(lastSeen(a))
 }
 
-type Filters = { status: string; severity: string; repo: string; q: string }
+type Filters = { status: string; severity: string; repo: string; route: string; q: string }
 const ANY = ''
 
 function matches(o: BrainOutput, f: Filters, skip?: keyof Filters): boolean {
   const view = STATUS_VIEWS.find(([k]) => k === f.status)
   if (skip !== 'status' && view && !view[2](statusOf(o))) return false
   if (skip !== 'severity' && f.severity !== ANY && severityOf(o) !== f.severity) return false
+  if (skip !== 'route' && f.route !== ANY && routeOf(o) !== f.route) return false
   if (skip !== 'repo' && f.repo !== ANY && repoOf(o) !== f.repo) return false
   if (f.q.trim()) {
     const words = f.q.trim().toLowerCase().split(/\s+/)
@@ -91,7 +107,7 @@ function matches(o: BrainOutput, f: Filters, skip?: keyof Filters): boolean {
 export function Findings({ ws }: { ws: string }): JSX.Element {
   const [rows, setRows] = useState<BrainOutput[] | null>(null)
   const [error, setError] = useState('')
-  const [filters, setFilters] = useState<Filters>({ status: 'working', severity: ANY, repo: ANY, q: '' })
+  const [filters, setFilters] = useState<Filters>({ status: 'working', severity: ANY, repo: ANY, route: ANY, q: '' })
   const [openId, setOpenId] = useState(0)
   useEffect(() => {
     listBrainOutputs(ws).then(setRows, (e: unknown) => setError(e instanceof Error ? e.message : 'Could not load'))
@@ -132,6 +148,10 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
             </label>
             <Select label="Status" value={filters.status} onChange={set('status')}
                     options={STATUS_VIEWS.map(([k, word, test]) => [k, `${word} (${count('status', (o) => test(statusOf(o)))})`])} />
+            <Select label="Next step" value={filters.route} onChange={set('route')}
+                    options={[[ANY, `Any (${count('route', () => true)})`],
+                      ...Object.entries(ROUTE_WORD).map(([r, word]): [string, string] =>
+                        [r, `${word} (${count('route', (o) => routeOf(o) === r)})`])]} />
             <Select label="Severity" value={filters.severity} onChange={set('severity')}
                     options={[[ANY, `Any (${count('severity', () => true)})`],
                       ...['high', 'medium', 'low'].map((s): [string, string] =>
@@ -192,6 +212,7 @@ function FindingRow({ ws, o, open, onToggle, onChange, onError }: {
   const people = o.people_seen ?? 0
   const meta = [
     where,
+    sure(o),
     sessions > 0 ? `${sessions} session${sessions === 1 ? '' : 's'}` : '',
     people > 0 ? `${people} ${people === 1 ? 'person' : 'people'}` : '',
     `last seen ${relativeAge(lastSeen(o), undefined, { seconds: false })}`,
@@ -211,6 +232,7 @@ function FindingRow({ ws, o, open, onToggle, onChange, onError }: {
         </span>
         <span className="flex shrink-0 flex-wrap justify-end gap-1">
           {status !== 'open' && <StatusBadge tone={STATUS_TONE[status] ?? 'neutral'}>{STATUS_WORD[status] ?? plain(status)}</StatusBadge>}
+          {status === 'open' && routeOf(o) === 'owner' && <StatusBadge tone="warning">{ROUTE_WORD.owner}</StatusBadge>}
           {o.came_back && <StatusBadge tone="warning">Came back</StatusBadge>}
         </span>
       </button>
@@ -241,8 +263,10 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
     !(Array.isArray(v) && v.length === 0))
   const merged = mergedTitles(body.merged_from)
   const where = whereOf(o)
+  const j = judgmentOf(o)
   return (
     <div className="min-w-0 space-y-4">
+      {str(j.question) && <Field label="The decision">{str(j.question)}</Field>}
       {str(body.what_happened) && <Field label="What's wrong">{str(body.what_happened)}</Field>}
       {(str(body.suggested_fix) || where) && (
         <Field label="The fix">
@@ -251,6 +275,25 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
         </Field>
       )}
       {str(body.success_measure) && <Field label="Fixed when">{str(body.success_measure)}</Field>}
+      {typeof j.confidence === 'number' && (
+        <Field label="How sure">
+          {sure(o)}. {str(j.basis)}
+          {j.stakes === 'high' && ' The stakes are high.'}
+          {j.prediction?.claim && (
+            <span className="mt-1 block text-xs text-muted-foreground">
+              To be checked by {str(j.prediction.check_by)}: {str(j.prediction.claim)}
+            </span>
+          )}
+          {(j.scored ?? []).map((s, i) => (
+            <span key={i} className="mt-1 block text-xs text-muted-foreground">
+              {s.held ? 'Held' : 'Did not hold'}: {str(s.claim)} ({str(s.why)})
+            </span>
+          ))}
+        </Field>
+      )}
+      {str(j.link) && (
+        <p><a className="underline" href={str(j.link)} target="_blank" rel="noreferrer">The work on it</a></p>
+      )}
       {evidence.length > 0 && (
         <div ref={evidenceRef}>
           <Evidence items={evidence} bySource={bySource} open={allQuotes} setOpen={setAllQuotes} />

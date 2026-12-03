@@ -750,7 +750,8 @@ function Scorecard({ ws }: { ws: string }): JSX.Element {
       title="Learner scorecard"
       note={<>The last eight weeks of each target&apos;s findings that you may see. Precision is the share of the decided
         ones that were taken up: (accepted + done) ÷ (accepted + done + dismissed). Came back: a finding seen again
-        after it was done.</>}
+        after it was done. Right when sure: of the predictions made at each confidence and checked since, how many
+        held.</>}
     >
       {error ? <p className="text-xs text-destructive">{error}</p> : !card ? <Empty>Loading…</Empty> : (
         <>
@@ -763,6 +764,7 @@ function Scorecard({ ws }: { ws: string }): JSX.Element {
                 <Th align="right">Open</Th>
                 <Th align="right">Faded</Th>
                 <Th align="right">Came back</Th>
+                <Th>Right when sure</Th>
               </Tr>
             </thead>
             <tbody>
@@ -778,6 +780,7 @@ function Scorecard({ ws }: { ws: string }): JSX.Element {
                   <Td numeric align="right">{t.open_now ?? 0}</Td>
                   <Td numeric align="right">{t.faded_now ?? 0}</Td>
                   <Td numeric align="right">{t.came_back ?? 0}</Td>
+                  <Td><Bands bands={t.bands ?? []} /></Td>
                 </Tr>
               ))}
             </tbody>
@@ -1108,5 +1111,21 @@ function WhyNotRead({ ws, state }: { ws: string; state: BrainState }): JSX.Eleme
         </p>
       )}
     </Section>
+  )
+}
+
+/** Per band of confidence, how many checked predictions held; bands with none checked are only counted as waiting. */
+function Bands({ bands }: { bands: NonNullable<BrainScorecard['targets'][number]['bands']> }): JSX.Element {
+  const checked = bands.filter((b) => (b.held ?? 0) + (b.missed ?? 0) > 0)
+  const waiting = bands.reduce((n, b) => n + (b.pending ?? 0), 0)
+  return (
+    <span className="block text-xs tabular-nums text-muted-foreground">
+      {checked.map((b) => (
+        <span key={b.low} className="block">
+          {Math.round(b.low * 100)} to {Math.round(b.high * 100)}%: {b.held ?? 0} of {(b.held ?? 0) + (b.missed ?? 0)} held
+        </span>
+      ))}
+      {waiting > 0 ? `${waiting} to check` : checked.length === 0 && 'None yet'}
+    </span>
   )
 }

@@ -306,6 +306,9 @@ class BrainOutput(models.Model):
     recurs_of = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="recurrences")
     #: When each emit saw it (`findings.SIGHTINGS_KEPT` newest, ISO times with the run): its sightings over time.
     sightings = models.JSONField(default=list, blank=True, db_default=[])
+    #: How sure its learner is, what is at stake, the next step and a prediction to check (`judgment`); {} on an output
+    #: that is not a finding.
+    judgment = models.JSONField(default=dict, blank=True, db_default={})
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

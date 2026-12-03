@@ -16,9 +16,9 @@ from apps.harness.models import Turn
 from apps.tokens import kinds
 
 from . import emit as emit_mod
-from . import learning_reads, lineage, reading
+from . import judgment, learning_reads, lineage, reading
 from .models import BRAIN_RUN_KEY, BrainRun
-from .schemas import BrainEmitIn, BrainEmitOut, BrainReadOut
+from .schemas import BrainEmitIn, BrainEmitOut, BrainMarkIn, BrainMarkOut, BrainReadOut
 
 router = Router(auth=session_auth, tags=["brain"])
 
@@ -87,13 +87,33 @@ def brain_emit(request: HttpRequest, payload: BrainEmitIn) -> dict:
     message this run read, or the whole output is refused (422) naming the piece and why: fix it and emit again. The
     words are scrubbed. The same output twice is one, and one whose `key` matches an open finding of this learner and
     subject (or one dismissed lately, which stays dismissed), or that names one by `same_as`, folds into it
-    (`folded`). Past the run's budget of outputs a new one is refused (422)."""
+    (`folded`). Past the run's budget of outputs a new one is refused (422). A `finding` needs its `judgment` (422)."""
     run, turn = _run_of(request)
+    if payload.kind == "finding" and payload.judgment is None:
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=(
+            "a finding carries a judgment: {confidence 0-1, basis, stakes low|high, route act|digest|hold|owner, "
+            "prediction {claim, check_by}}; nothing was written, add it and emit again"))
     try:
         out = emit_mod.emit(run, kind=payload.kind, title=payload.title, body=payload.body,
                             source_ids=payload.sources, turn_id=str(turn.pk), key=payload.key,
-                            same_as=payload.same_as)
+                            same_as=payload.same_as,
+                            judged=payload.judgment.model_dump(mode="json") if payload.judgment else None)
     except emit_mod.EmitRefusedError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     return {"id": out.pk, "state": getattr(out, "state", "linked"), "folded": bool(getattr(out, "folded", False)),
             "status": getattr(out, "status", ""), "recurs_of": getattr(out, "recurs_of_id", None)}
+
+
+@router.post("/brain/run/prediction", response={200: BrainMarkOut, **refusals(403, 404, 422)},
+             summary="Mark whether a finding's prediction held")
+@gate("caller-token", kind="action")  # the caller token of a turn in a brain run only, its own learner's findings
+def brain_mark_prediction(request: HttpRequest, payload: BrainMarkIn) -> dict:
+    """For a turn in a learning run: say whether the prediction an earlier finding made came true, and what showed it.
+    Only a finding of this run's learner, subject and workspace whose prediction is still waiting (the ones due are
+    `predictions_due` in the run's context). How often each band of confidence is right is on its target's scorecard."""
+    run, _turn = _run_of(request)
+    try:
+        out = judgment.mark(run, payload.output, held=payload.held, why=payload.why)
+    except judgment.JudgmentError as e:
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
+    return {"id": out.pk, "held": payload.held}

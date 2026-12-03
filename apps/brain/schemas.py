@@ -5,7 +5,7 @@ import datetime as dt
 import uuid
 from typing import Literal
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, model_validator
 
 from apps.common.schemas import StrictModel
 
@@ -184,7 +184,10 @@ class BrainOutputOut(StrictModel):
     breadth: str = Field("", description="For a system finding: `single session` (seen in one) or `pattern` (two or "
                          "more).")
     sightings: list[str] = Field(default_factory=list, description="When it was seen, oldest first (ISO times).")
-    may_set_status: bool = Field(False, description="Whether you may change its status.")
+    judgment: dict = Field(default_factory=dict, description="A finding's {confidence, basis, stakes, route, question, "
+                           "prediction {claim, check_by, confidence} or null once marked, scored [{claim, held, why, "
+                           "at}], link}.")
+    may_set_status: bool = Field(False, description="Whether you may change its status, or restate it.")
     fixer: BrainOutputAgent | None = Field(None, description="The agent a fix is asked of: its learner's operator.")
     may_request_fix: bool = Field(False, description="Whether you may ask its operator to fix it (`/fix`): the person "
                               "themselves, who may set its status, of a learner with an operator.")
@@ -268,6 +271,66 @@ class BrainReadOut(StrictModel):
                                               "`stopped` is set the run's budget ended the reading.")
 
 
+class BrainPredictionIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    claim: str = Field(min_length=10, max_length=400, description="What will be plainly true by `check_by` if this "
+                       "finding is right (or its fix works), checkable from sessions, code or logs.")
+    check_by: dt.date = Field(description="The day it can be checked: after today, within 90 days.")
+
+
+class BrainJudgmentIn(StrictModel):
+    """How sure, what is at stake, what happens next, and a claim to check later (`brain.judgment`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confidence: float = Field(ge=0, le=1, description="How likely it is that this is real and worth acting on. It is "
+                              "checked: what you call 0.9 should come true nine times in ten.")
+    basis: str = Field(min_length=5, max_length=600, description="What the confidence rests on: seen how often, "
+                       "confirmed where, and what is inferred.")
+    stakes: Literal["low", "high"] = Field(description="high: security, who may see or do what, money, sends outside, "
+                                           "or hard to undo.")
+    route: Literal["act", "digest", "hold", "owner"] = Field(
+        description="The next step. act: an agent ships the fix itself (never with high stakes). digest: tell people in "
+        "the next summary. hold: wait to see it again. owner: only a person can decide, asked as `question`.")
+    question: str = Field("", max_length=400, description="With `owner`: the one decision, as a question a yes or no "
+                          "answers, with what you recommend.")
+    prediction: BrainPredictionIn
+    link: str = Field("", max_length=500, description="The PR or task acting on it, if there is one.")
+
+    @model_validator(mode="after")
+    def _fits(self):
+        if self.route == "act" and self.stakes == "high":
+            raise ValueError("high stakes are never routed to act: a person decides (owner) or it waits")
+        if self.route == "owner" and not self.question.strip():
+            raise ValueError("route owner needs its question: the one decision, answerable yes or no")
+        if self.link and not self.link.startswith("https://"):
+            raise ValueError("link is an https address")
+        return self
+
+
+class BrainMarkIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    output: int = Field(description="The finding whose prediction it is (`predictions_due`).")
+    held: bool = Field(description="Did what it claimed come true?")
+    why: str = Field(min_length=5, max_length=600, description="What showed it, in a sentence.")
+
+
+class BrainMarkOut(StrictModel):
+    id: int
+    held: bool
+
+
+class BrainRestateIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    judgment: BrainJudgmentIn
+    title: str = Field("", max_length=300, description="New words for its title; blank keeps it.")
+    body: dict = Field(default_factory=dict, description="Body fields to replace (a null removes one). Not its evidence "
+                       "or what was merged into it.")
+
+
 class BrainEmitIn(StrictModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -281,6 +344,8 @@ class BrainEmitIn(StrictModel):
                      "Reuse the key of an open finding in your run context when it is the same problem.")
     same_as: int | None = Field(None, description="The id of an open finding in your run context this one is the same "
                                 "problem as: it folds into that one (more evidence, `seen` + 1) whatever its key.")
+    judgment: BrainJudgmentIn | None = Field(None, description="Required for a `finding`: how sure you are, the stakes, "
+                                             "the next step and a prediction a later run marks.")
 
 
 class BrainEmitOut(StrictModel):
@@ -739,6 +804,14 @@ class BrainRunContextDismissed(StrictModel):
     dismissed_at: str = Field("", description="ISO time it was dismissed.")
 
 
+class BrainRunContextPrediction(StrictModel):
+    id: int
+    title: str = ""
+    status: str = ""
+    claim: str
+    check_by: str
+
+
 class BrainRunContextTriage(StrictModel):
     source: int
     score: int
@@ -779,6 +852,9 @@ class BrainRunContext(StrictModel):
         default_factory=list, description="The findings dismissed lately (within the cooldown), most recently dismissed "
         "first and capped: do not raise one again unless something changed; a repeat of its key folds into it and "
         "stays dismissed.")
+    predictions_due: list[BrainRunContextPrediction] = Field(
+        default_factory=list, description="Predictions of this learner's earlier findings here whose day has come, oldest "
+        "first and capped: check each and mark it (`brain_mark_prediction`).")
     budget: BrainRunBudgetLeft
     how: str
 
@@ -870,6 +946,14 @@ class BrainScoreWeek(StrictModel):
     dismissed: int = 0
 
 
+class BrainScoreBand(StrictModel):
+    low: float
+    high: float
+    held: int = Field(0, description="Predictions made at this confidence that came true.")
+    missed: int = 0
+    pending: int = Field(0, description="Not marked yet.")
+
+
 class BrainTargetScore(StrictModel):
     target: int
     learner: str
@@ -886,6 +970,7 @@ class BrainTargetScore(StrictModel):
     open_now: int = Field(0, description="Open or accepted now and fresh.")
     faded_now: int = Field(0, description="Open or accepted now but faded: no run re-saw it within its type's window.")
     came_back: int = Field(0, description="Made in these weeks as a repeat of a finding already done.")
+    bands: list[BrainScoreBand] = Field(default_factory=list, description="How often each band of confidence was right.")
 
 
 class BrainScorecardOut(StrictModel):

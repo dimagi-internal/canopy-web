@@ -260,7 +260,8 @@ def context_shown(run: BrainRun) -> dict | None:
     it was kept."""
     if not run.context:
         return None
-    return {**run.context, "source_ids_due": [], "triage": [], "open_findings": [], "dismissed_findings": []}
+    return {**run.context, "source_ids_due": [], "triage": [], "open_findings": [], "dismissed_findings": [],
+            "predictions_due": []}
 
 
 def run_page(user, slugs, *, before: int = 0, limit: int = 25) -> dict:

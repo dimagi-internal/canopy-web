@@ -8,7 +8,9 @@ may read (`outputs.visible_to`, the same legs as the Findings tab, never wider; 
   while nothing has been decided;
 * **open** and **faded**: the open or accepted findings now, split by whether a run re-saw them within the window of
   their type (`findings.faded`);
-* **came back**: findings made in the weeks that repeat one already done (`recurs_of`): a fix that did not hold.
+* **came back**: findings made in the weeks that repeat one already done (`recurs_of`): a fix that did not hold;
+* **bands**: per band of confidence, how many predictions held, missed or still wait (`judgment.bands`, over all its
+  findings): whether a learner that says it is sure is right.
 
 Counts only, never a finding's words."""
 from __future__ import annotations
@@ -17,7 +19,7 @@ import datetime as dt
 
 from django.utils import timezone
 
-from . import findings, outputs
+from . import findings, judgment, outputs
 from .api_manage import targets_out
 from .models import BrainOutput
 
@@ -62,7 +64,8 @@ def of_target(rows: list[BrainOutput], starts: list[dt.date], now=None) -> dict:
         came_back += o.recurs_of_id is not None
     return {"weeks": [{"week": d, **weeks[d]} for d in starts], **totals,
             "precision": precision(totals[findings.ACCEPTED], totals[findings.DONE], totals[findings.DISMISSED]),
-            "open_now": open_now, "faded_now": faded_now, "came_back": came_back}
+            "open_now": open_now, "faded_now": faded_now, "came_back": came_back,
+            "bands": judgment.bands(rows)}
 
 
 def scorecard(user, pin: str, slugs, *, as_person: bool, acting=None, now=None) -> dict:

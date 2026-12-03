@@ -188,13 +188,13 @@ def _apply_output(out: BrainOutput, removed: list, total: int) -> str:
             _notify(out.capability.slug, source, reason)
             _scrub_links(source)
     if len(removed) >= total:
-        BrainOutput.objects.filter(pk=out.pk).update(state=BrainOutput.WITHDRAWN, body={}, title="")
+        BrainOutput.objects.filter(pk=out.pk).update(state=BrainOutput.WITHDRAWN, body={}, title="", judgment={})
         RederiveRequest.objects.filter(output=out, done_at__isnull=True).update(done_at=timezone.now())
         return "withdrawn"
     if out.state == BrainOutput.STALE:
         return "unchanged"
     # Its words came partly from what was removed and cannot be told apart: they go, the ids stay.
-    BrainOutput.objects.filter(pk=out.pk).update(state=BrainOutput.STALE, body={}, title="")
+    BrainOutput.objects.filter(pk=out.pk).update(state=BrainOutput.STALE, body={}, title="", judgment={})
     try:
         with transaction.atomic():
             RederiveRequest.objects.get_or_create(output=out, done_at=None,
