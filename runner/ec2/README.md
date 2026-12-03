@@ -1171,6 +1171,7 @@ aws sso login --profile labs
 #   → approve: <link>   one passkey touch, once for the whole fleet
 #   → its first member's Credentials tab: <link>, printed while the group waits for it:
 #   Make its key (one passkey touch), then + Token for each Claude account
+#   (a shared set that already has a key shows "Give the one waiting a copy" instead)
 # route work to it: add any one member to the workspace runner order / agents' runners —
 #   every member, and every member it adds later, is routed the same (the fleet's routing)
 # or read a list your other runners already share (Credentials tab → Make a credential set from this list):

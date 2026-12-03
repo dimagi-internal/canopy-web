@@ -371,16 +371,17 @@ done
 echo ">> approved: sizing $STACK to $MIN member(s) and a warm pool of $WARM"
 offer_trees
 # The group's update ends only when its members report ready (the launch hook), and the
-# first one can be ready only once a person has made the fleet's key. So the link for
-# that is printed as soon as the member has joined, while the update waits — never after.
+# first one can be ready only once a person has made its credentials' key, or (a shared
+# set, whose vault has one) given the member a copy. So the link for that is printed as soon as the member has joined, while the update waits — never after.
 key_step() {
   local rid
   for _ in $(seq 1 360); do
     canopy GET "/api/harness/runner-fleets/${FLEET_ID}" > "$TMPC/joined.json" || true
     rid=$(json "$TMPC/joined.json" '(d.get("members") or [{}])[0].get("id", "")' 2>/dev/null || true)
     if [[ -n "$rid" ]]; then
-      echo ">> the first member has joined and WAITS for the fleet's key. Make it now (one passkey touch):"
+      echo ">> the first member has joined and WAITS for the key to its Claude credentials (one passkey touch):"
       echo "     ${BASE_URL}/w/${WORKSPACE}/runners/${rid}/credentials"
+      echo "     a new list: Make its key, then + Token. A shared set that has a key: Give the one waiting a copy"
       return 0
     fi
     sleep 10
@@ -392,10 +393,11 @@ GROUP_OK=1
 deploy_group "$MIN" "$WARM" || GROUP_OK=""
 kill "$KEY_STEP_PID" 2>/dev/null || true
 wait "$KEY_STEP_PID" 2>/dev/null || true
-[[ -n "$GROUP_OK" ]] || die "$STACK did not finish updating. If its first member still waits for the fleet's key, make the key (its Credentials tab); AWS goes on by itself after an hour. Then run this same ./fleet.sh up again"
+[[ -n "$GROUP_OK" ]] || die "$STACK did not finish updating. If its first member still waits for its credentials' key, make it or give it a copy (its Credentials tab); AWS goes on by itself after an hour. Then run this same ./fleet.sh up again"
 echo "==> UP. fleet $NAME ($FLEET_ID), ${MIN}–${MAX} members of $INSTANCE_TYPE, $MEMBER_TURNS turns each"
 echo "    next, if you have not yet:"
 echo "      its first member's Credentials tab: Make its key (one passkey touch), then + Token for each Claude account"
+echo "      (a shared set that already has a key: Give the one waiting a copy, and no token is needed)"
 echo "      (on a shared set: Get a token on each entry with no value in this tree yet) —"
 echo "      every member reads that one list, and every later member is given the key by canopy-web."
 echo "      route agents to it: add its member to the workspace runner order or an agent's runners —"
