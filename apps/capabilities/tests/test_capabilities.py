@@ -184,6 +184,33 @@ def test_a_machine_not_ready_by_the_deadline_fails(ready_to_lease, world):
     assert lease["instance_id"] in world.terminated
 
 
+def test_a_new_machine_ec2_does_not_list_yet_is_still_starting(ready_to_lease, world):
+    """DescribeInstances lags RunInstances by seconds: not listed is not dead."""
+    lease = _acquire(ready_to_lease).json()
+    iid, url = lease["instance_id"], f"/api/capabilities/leases/{lease['lease_id']}"
+    unlisted = world.instances.pop(iid)
+    assert _json(ready_to_lease, "get", url).json()["status"] == "provisioning"
+    world.instances[iid] = unlisted
+    world.ready(iid)
+    assert _json(ready_to_lease, "get", url).json()["status"] == "ready"
+
+
+def test_a_machine_ec2_never_lists_fails_at_the_deadline_and_is_terminated(ready_to_lease, world):
+    lease = _acquire(ready_to_lease).json()
+    world.instances.pop(lease["instance_id"])
+    CapabilityLease.objects.filter(pk=lease["lease_id"]).update(
+        provisioning_at=timezone.now() - dt.timedelta(seconds=901))
+    got = _json(ready_to_lease, "get", f"/api/capabilities/leases/{lease['lease_id']}").json()
+    assert got["status"] == "failed" and lease["instance_id"] in world.terminated
+
+
+def test_a_machine_that_died_before_it_was_ready_fails_at_once(ready_to_lease, world):
+    lease = _acquire(ready_to_lease).json()
+    world.instances[lease["instance_id"]].state = "terminated"
+    got = _json(ready_to_lease, "get", f"/api/capabilities/leases/{lease['lease_id']}").json()
+    assert got["status"] == "failed" and "terminated before it was ready" in got["reason"]
+
+
 def test_a_ready_lease_never_returns_to_provisioning(ready_to_lease, world):
     lease = _acquire(ready_to_lease).json()
     world.ready(lease["instance_id"])
