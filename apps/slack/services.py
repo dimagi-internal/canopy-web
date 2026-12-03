@@ -420,8 +420,32 @@ def slack_user(installation: SlackInstallation, slack_user_id: str) -> tuple[obj
     return auto_link(installation, slack_user_id, info), who.SLACK_EMAIL, info
 
 
+def _reaches_through_a_workspace_line(user, agent) -> bool:
+    """Does `agent`'s own access list name `user` through their workspace membership?
+
+    A workspace line (`AgentGrant.WORKSPACE`) is the agent admins' explicit
+    statement that the people of that workspace (and, with `include_below`, of
+    every workspace below it) are the agent's users. Someone it names is one of
+    the agent's people even when they are not a member of the agent's OWN
+    workspace — a `connect` member on a `dimagi` agent whose list says "everyone
+    in dimagi or any workspace below it". They act as their own account, as on
+    the web, rather than as an unknown contact the same list then refuses.
+
+    Only role lines count (a host-site line opens a page entry, not the agent),
+    and only workspace lines: a domain or contact line names an address, which
+    proves no membership."""
+    if agent is None or not getattr(user, "is_authenticated", False):
+        return False
+    from apps.agents import grants  # noqa: PLC0415 — only a non-member's message pays for it
+
+    asker = grants.Identity(user=user, email=str(getattr(user, "email", "") or ""), verified=True)
+    found = grants.resolve(agent, asker)
+    return any(ln.kind == grants.AgentGrant.WORKSPACE and ln.role for ln in found.lines)
+
+
 def resolve_principal(installation: SlackInstallation, slack_user_id: str,
-                      workspace_id: str) -> tuple[Principal | None, Outcome | None]:
+                      workspace_id: str, *, agent: Agent | None = None,
+                      ) -> tuple[Principal | None, Outcome | None]:
     """A member OF `workspace_id` if we can establish one, otherwise a contact
     of it. Only a blocked contact is turned away.
 
@@ -442,6 +466,13 @@ def resolve_principal(installation: SlackInstallation, slack_user_id: str,
 
     user, assurance, info = slack_user(installation, slack_user_id)
     if user is not None and wsvc.is_member(user, workspace_id):
+        return Principal(user=user, assurance=assurance), None
+    # Not a member of the agent's workspace, but named by the agent's own access list
+    # through a workspace they ARE in (a sub-workspace, with `include_below`): the agent's
+    # admins made them its user, so they speak as themselves. Only when the message is
+    # about that agent in that workspace.
+    if (user is not None and agent is not None and agent.workspace_id == workspace_id
+            and _reaches_through_a_workspace_line(user, agent)):
         return Principal(user=user, assurance=assurance), None
 
     if info is None:
@@ -725,7 +756,7 @@ def handle_message(inbound: Inbound) -> Outcome:
             return _closed_notice(installation, closed, agent, inbound, text)
     # The tenant is the agent's — decided by what the message is about, never
     # by the Slack it arrived through, which may serve several tenants.
-    principal, refusal = resolve_principal(installation, inbound.slack_user_id, agent.workspace_id)
+    principal, refusal = resolve_principal(installation, inbound.slack_user_id, agent.workspace_id, agent=agent)
     if refusal is not None:
         return refusal
     # Brought into a thread that already has a conversation in it: the thread
@@ -1024,7 +1055,7 @@ def restart_from_click(installation: SlackInstallation, *, slack_user_id: str, c
     refused = private_refusal(closed, agent=agent)
     if refused is not None:
         return refused
-    principal, refusal = resolve_principal(installation, slack_user_id, agent.workspace_id)
+    principal, refusal = resolve_principal(installation, slack_user_id, agent.workspace_id, agent=agent)
     if refusal is not None:
         return refusal
     is_dm = key.endswith(f":{DM_ANCHOR}")
@@ -1079,7 +1110,7 @@ def deliver_channel_read(inbound: Inbound, agent: Agent, material: str, ask: str
     installation = installation_for(inbound.team_id)
     if installation is None:
         return Outcome(NOT_INSTALLED, "This Slack workspace isn't connected to canopy.")
-    principal, refusal = resolve_principal(installation, inbound.slack_user_id, agent.workspace_id)
+    principal, refusal = resolve_principal(installation, inbound.slack_user_id, agent.workspace_id, agent=agent)
     if refusal is not None:
         return refusal
     key = thread_key(inbound.team_id, inbound.channel_id, inbound.anchor)
@@ -1596,7 +1627,7 @@ def route_from_click(installation: SlackInstallation, *, slack_user_id: str, cha
     session = _slack_session(installation, value.get("s"), channel_id)
     if session is None:
         return Outcome(STALE, "That conversation is no longer here.")
-    principal, refusal = resolve_principal(installation, slack_user_id, session.workspace_id)
+    principal, refusal = resolve_principal(installation, slack_user_id, session.workspace_id, agent=session.agent)
     if refusal is not None:
         return refusal
     if principal.user is None:
@@ -1703,7 +1734,7 @@ def answer_from_click(installation: SlackInstallation, *, slack_user_id: str, ch
             _resolve_post(installation, post, ":heavy_minus_sign: This question is no longer open.")
         return Outcome(STALE, "That question is no longer open.")
 
-    _principal, refusal = resolve_principal(installation, slack_user_id, session.workspace_id)
+    _principal, refusal = resolve_principal(installation, slack_user_id, session.workspace_id, agent=session.agent)
     if refusal is not None:
         return refusal
 

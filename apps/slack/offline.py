@@ -96,7 +96,8 @@ def handle(installation, inbound: Inbound, ask: str, agent=None) -> Outcome:
         if agent is not None and inbound.thread_ts and not inbound.is_dm:
             return Outcome(EMPTY, not_here(agent, "take offline"), agent=agent)
         return Outcome(EMPTY, NOT_IN_A_THREAD)
-    principal, refusal = resolve_principal(installation, inbound.slack_user_id, parent.agent.workspace_id)
+    principal, refusal = resolve_principal(installation, inbound.slack_user_id, parent.agent.workspace_id,
+                                           agent=parent.agent)
     if refusal is not None:
         return refusal
     result = take_offline(parent, principal.user, ask, slack_user_id=inbound.slack_user_id)
@@ -133,7 +134,7 @@ def take_offline(parent: Session, user, ask: str = "", *, slack_user_id: str = "
     if not slack_user_id:
         return OfflineResult(NOT_LINKED, "That person's canopy account isn't linked to a Slack user "
                              "here, so there is no DM to move the work to.", http=409)
-    principal, refusal = resolve_principal(installation, slack_user_id, agent.workspace_id)
+    principal, refusal = resolve_principal(installation, slack_user_id, agent.workspace_id, agent=agent)
     if refusal is not None or principal.user != user:
         return OfflineResult(NOT_LINKED, (refusal.message if refusal is not None else
                              "That Slack account belongs to someone else in canopy."), http=409)
