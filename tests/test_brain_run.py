@@ -426,6 +426,30 @@ def test_a_session_larger_than_a_call_pages_across_calls_without_splitting_a_row
     assert BrainRunRead.objects.filter(run=run).count() == 1
 
 
+def test_every_page_of_a_big_session_fits_in_one_tool_result(w):
+    # A real-sized, escape-heavy session (tool calls whose text is JSON with quoted shell) must page in answers a
+    # client takes in one tool result; otherwise it spills to a file the agent may not open and is never read.
+    s = Session.objects.create(workspace=w["ws"], created_by=w["carol"], origin=Session.ORIGIN_WEB, title="big")
+    call = json.dumps({"command": 'python3 - <<EOF\\nprint("a \\"quoted\\" thing")\\nEOF ' * 60})
+    for i in range(120):
+        Message.objects.create(session=s, role=Message.USER, turn_index=i, plaintext=call,
+                               author={"user_id": w["carol"].pk})
+    sources.for_session(s)
+    w["other_session"].delete()
+    LearningConsent.objects.create(user=w["carol"], classes=["individual"])
+    run = runs.start(w["pace"], subject=w["carol"])
+    after, index, rows, calls = 0, None, 0, 0
+    while True:
+        page = reading.read_next(run, after=after, index=index, limit=5)
+        calls += 1
+        assert len(json.dumps(page, default=str)) < reading.CLIENT_RESULT_CHARS
+        rows += sum(len(src["messages"]) for src in page["sources"])
+        after, index = page["next_after"], page["next_index"]
+        if page["done"]:
+            break
+    assert rows == 120 and calls > 1
+
+
 def test_one_read_serves_at_most_the_call_budget_and_never_splits_a_source(w, monkeypatch):
     alone = [Session.objects.create(workspace=w["ws"], created_by=w["carol"], origin=Session.ORIGIN_WEB,
                                     title=f"s{i}") for i in range(3)]
