@@ -1931,8 +1931,8 @@ def _ws_device_wrap(binding, vk, key, ecdh, kv=1):
 
 
 def test_a_workspace_vault_member_hands_their_own_machine_the_key_from_their_own_copy(fleet):
-    """Seen 2026-12-03: lbagnoli held a copy of the Shared vault's key, but only an admin
-    could give her desktop one, so lex could not read gog-oauth-client-web there."""
+    """No admin or keeper: a member holding a copy of a workspace vault's key gives their own
+    machine (it runs an agent the vault serves) a copy, which the machine then opens."""
     vid, binding, vk, ed, priv, key, ecdh, c = _ws_member_with_laptop(fleet, "lili")
     assert c.get(f"/api/vaults/{vid}/zk").status_code == 403         # not a manager: no full state
     mine = c.get(f"/api/vaults/{vid}/zk/mine").json()
