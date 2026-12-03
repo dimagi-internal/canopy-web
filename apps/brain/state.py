@@ -31,7 +31,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
-from . import readers, registry
+from . import groups, readers, registry
 from .api_manage import flags_out, learner_refusal, may_manage, reads_out, targets_out
 from .eligibility import covers
 from .models import (
@@ -282,12 +282,15 @@ def run_page(user, slugs, *, before: int = 0, limit: int = 25) -> dict:
     every = {s for ids in reads.values() for s in ids if s}
     seen = {s.pk: s for s in _readable_sessions(user, slugs).filter(pk__in=every).only("pk", "title", "workspace_id")}
     projects = _projects(user, slugs, {r.subject for r in rows if r.subject_type == "project"})
+    groups_named = {str(pk): handle for pk, handle in groups.readable(user).filter(
+        pk__in=[r.subject for r in rows if r.subject_type == "group"]).values_list("pk", "handle")}
     out = []
     for r in rows:
         got = reads.get(r.pk, [])
         shown = [seen[s] for s in got if s in seen]
         p = projects.get(r.subject) if r.subject_type == "project" else None
-        subject = (p.handle if p is not None else "a project") if r.subject_type == "project" else (
+        subject = (p.handle if p is not None else "a project") if r.subject_type == "project" else groups_named.get(
+            r.subject, "a learning group") if r.subject_type == "group" else (
             "you" if r.subject_type == "person" and r.subject == str(user.pk) else r.subject_type)
         out.append({"id": r.pk, "learner": r.capability.slug, "purpose": r.purpose, "subject_type": r.subject_type,
                     "subject": subject, "scope": r.scope, "state": r.state, "created_at": r.created_at, "finished_at": r.finished_at,

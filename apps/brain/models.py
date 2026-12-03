@@ -35,6 +35,11 @@ def project_id(subject_type: str, subject: str) -> int | None:
     return int(subject) if subject_type == "project" and (subject or "").isdecimal() else None
 
 
+def group_id(subject_type: str, subject: str) -> int | None:
+    """The `LearningGroup` pk a (`subject_type`, `subject`) pair is about, or None."""
+    return int(subject) if subject_type == "group" and (subject or "").isdecimal() else None
+
+
 class BrainSource(models.Model):
     """One thing canopy could learn from. A session today; later a meeting, a mail thread,
     a channel ingest, a document (`kind`). Holds no content."""
@@ -272,7 +277,7 @@ class BrainOutput(models.Model):
     capability = models.ForeignKey(BrainCapability, on_delete=models.PROTECT, related_name="outputs")
     kind = models.CharField(max_length=40)
     workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="+")
-    #: Who or what it is about: `person` (a user id) or `project` (an `AgentProject` pk).
+    #: Who or what it is about: `person` (a user id), `project` (an `AgentProject` pk) or `group` (a `LearningGroup` pk).
     subject_type = models.CharField(max_length=16)
     subject = models.CharField(max_length=64)
     title = models.CharField(max_length=300, blank=True, default="")
@@ -314,6 +319,11 @@ class BrainOutput(models.Model):
         """The project it is about (an `AgentProject` pk), or None (`project_id`)."""
         return project_id(self.subject_type, self.subject)
 
+    @property
+    def subject_group_id(self) -> int | None:
+        """The learning group it is about (a `LearningGroup` pk), or None (`group_id`)."""
+        return group_id(self.subject_type, self.subject)
+
     class Meta:
         indexes = [models.Index(fields=["subject_type", "subject", "state"], name="brain_output_by_subject"),
                    models.Index(fields=["capability", "workspace", "key"], name="brain_output_by_key")]
@@ -354,7 +364,8 @@ class BrainRun(models.Model):
     STATE_CHOICES = [(OPEN, "Open"), (DONE, "Done"), (FAILED, "Failed")]
 
     capability = models.ForeignKey(BrainCapability, on_delete=models.PROTECT, related_name="runs")
-    #: What it is about: `person` (a user id), `project` (a project pk) or `system` (its `scope`).
+    #: What it is about: `person` (a user id), `project` (a project pk), `group` (a learning group pk) or `system`
+    #: (its `scope`).
     subject_type = models.CharField(max_length=16)
     subject = models.CharField(max_length=64, blank=True, default="")
     #: The one purpose this run reads for (one of its feature's declared purposes).
@@ -386,6 +397,11 @@ class BrainRun(models.Model):
         """The person it is about (a user id), or None (`person_id`)."""
         return person_id(self.subject_type, self.subject)
 
+    @property
+    def subject_group_id(self) -> int | None:
+        """The learning group it is about (a `LearningGroup` pk), or None (`group_id`)."""
+        return group_id(self.subject_type, self.subject)
+
     class Meta:
         #: One open run per feature and subject: two workers starting the same run race on this, not on a read.
         constraints = [models.UniqueConstraint(fields=["capability", "subject_type", "subject"],
@@ -397,8 +413,44 @@ class BrainRun(models.Model):
                    models.Index(fields=["target", "created_at"], name="brain_run_by_target_day")]
 
 
+class LearningGroup(models.Model):
+    """Several things in canopy learned from together, and nothing more (`groups.py`): a name, what to look for across
+    them, and its members. It has no board, people, lead or files; each project in it keeps its own learning."""
+
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="+")
+    #: How callers name it, unique in its workspace.
+    handle = models.CharField(max_length=60)
+    name = models.CharField(max_length=200)
+    #: What to look for across its members, in its people's words: its runs are told it.
+    about = models.TextField(blank=True, default="")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["workspace", "handle"], name="brain_group_handle")]
+
+
+class LearningGroupMember(models.Model):
+    """One thing in a learning group: a project. A row is never deleted while its group is there, because who reads what
+    the group found is whoever reads everything it ever held (`groups.readable`): one taken out is stamped `left_at`, and
+    one whose project is gone (null) is read by nobody."""
+
+    group = models.ForeignKey(LearningGroup, on_delete=models.CASCADE, related_name="members")
+    project = models.ForeignKey("agents.AgentProject", null=True, on_delete=models.SET_NULL,
+                                related_name="learning_groups")
+    added_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                 related_name="+")
+    added_at = models.DateTimeField(auto_now_add=True)
+    left_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["group", "project"], name="brain_group_member_once")]
+
+
 class BrainTarget(models.Model):
-    """Where a learner runs: a workspace (its subtree) or a workspace project (the sessions `core`-tied to it). A learner
+    """Where a learner runs: a workspace (its subtree), a workspace project (the sessions `core`-tied to it) or a learning
+    group (the sessions `core`-tied to any of its projects). A learner
     with no target never runs. Each target has its own runs, what they read (`reading.learned`) and findings, and is
     started by its own `schedule`: a normal canopy schedule on the learner's operator agent (`harness.AgentSchedule`),
     whose fire starts a brain run instead of a plain turn (`targets.announce`, registered in `harness.schedule_hooks`).
@@ -406,14 +458,13 @@ class BrainTarget(models.Model):
     admins (or an ancestor's), `targets.add` / `targets.remove`."""
 
     capability = models.ForeignKey(BrainCapability, on_delete=models.CASCADE, related_name="targets")
-    #: The workspace it covers (with its subtree); for a project target, the project's own workspace.
+    #: The workspace it covers (with its subtree); for a project's or a group's target, that one's own workspace.
     workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="+")
-    #: A workspace project; null for a workspace target.
+    #: A workspace project; null for a workspace or group target.
     project = models.ForeignKey("agents.AgentProject", null=True, blank=True, on_delete=models.CASCADE,
                                 related_name="+")
-    #: A joint target's other projects (`targets.joint_refusal`): its runs also read the sessions `core`-tied to these,
-    #: and what they find is `project`'s. Judged again at each read (`targets.projects_read`).
-    includes = models.ManyToManyField("agents.AgentProject", blank=True, related_name="+")
+    #: A learning group; null for a workspace or project target.
+    group = models.ForeignKey(LearningGroup, null=True, blank=True, on_delete=models.CASCADE, related_name="targets")
     #: Its schedule, on the agent that operates this target: one of its learner's operators, placed here or above.
     schedule = models.OneToOneField("harness.AgentSchedule", on_delete=models.CASCADE, related_name="brain_target")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
@@ -444,10 +495,14 @@ class BrainTarget(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["capability", "workspace"], condition=models.Q(project__isnull=True),
+            models.UniqueConstraint(fields=["capability", "workspace"], condition=models.Q(project__isnull=True, group__isnull=True),
                                     name="brain_one_workspace_target"),
             models.UniqueConstraint(fields=["capability", "project"], condition=models.Q(project__isnull=False),
                                     name="brain_one_project_target"),
+            models.UniqueConstraint(fields=["capability", "group"], condition=models.Q(group__isnull=False),
+                                    name="brain_one_group_target"),
+            models.CheckConstraint(condition=models.Q(project__isnull=True) | models.Q(group__isnull=True),
+                                   name="brain_target_is_one_thing"),
         ]
 
 

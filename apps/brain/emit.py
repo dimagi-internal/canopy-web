@@ -26,7 +26,7 @@ from django.utils import timezone
 from apps.agents.models import AgentProject
 from apps.common import redact
 
-from . import associate, budget, findings, grounding, learning_reads
+from . import associate, budget, findings, grounding, learning_reads, reading
 from .eligibility import eligible
 from .models import BrainOutput, BrainRun, BrainRunRead, BrainSource, OutputLineage, SourceLink
 
@@ -40,6 +40,8 @@ class EmitRefusedError(ValueError):
 #: The output kind of a project judge: not a `BrainOutput` but a `SourceLink` (layer 3 of `associate`).
 LINK = "link"
 LINK_TIERS = ("core", "adjacent", "candidate", "rejected")
+#: Kinds that are one project's own: a learning group has no updates and no contributors.
+ONE_PROJECTS = ("update_draft", "contributor_page")
 
 
 def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_id: str = "", key: str = "",
@@ -51,6 +53,8 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
         raise EmitRefusedError("this run may not emit")
     if kind not in (cap.output_kinds or []):
         raise EmitRefusedError(f"{cap.slug} emits {', '.join(cap.output_kinds) or 'nothing'}, not {kind!r}")
+    if run.subject_type == "group" and kind in ONE_PROJECTS:
+        raise EmitRefusedError(f"a learning group takes no {kind}: that is one project's own run's to write")
     if kind == LINK:
         return _emit_link(run, body=body, source_ids=source_ids)
     if not isinstance(body, dict) or len(json.dumps(body, default=str)) > MAX_BODY_CHARS:
@@ -102,6 +106,9 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
             out = findings.fold(repeat, run, title=clean_title, body=scrubbed, cited=ids)
             out.folded = True
             return out
+        if run.subject_type == "group" and len({p for s in sources for p in reading.tied_to(run, s)}) < 2:
+            raise EmitRefusedError("a learning group's finding rests on two or more of its projects: cite a session of "
+                                   "each, or leave it to that project's own run")
         left = budget.run_left(run)["outputs"]
         if left <= 0:
             raise EmitRefusedError("this run's budget of outputs is spent (its target's per run or per day): "

@@ -545,7 +545,7 @@ class BrainTargetOut(StrictModel):
     learner: str
     workspace: str = Field(description="The workspace it covers, with the ones below it; a project target's own.")
     project: str = Field("", description="A workspace project's handle, or empty for a workspace target.")
-    includes: list[str] = Field(default_factory=list, description="A joint target's other projects, by handle.")
+    group: str = Field("", description="A learning group's handle, or empty.")
     label: str
     schedule_id: int = Field(description="Its schedule: a normal canopy schedule on the operator agent.")
     agent: str = Field(description="The operator agent whose schedules list it.")
@@ -598,8 +598,41 @@ class ProjectLearningOut(StrictModel):
     learning_reads: bool = Field(description="Whether learners may read this workspace's sessions at all.")
     can_manage: bool = Field(description="Whether you may aim a learner at this project.")
     learners: list[ProjectLearningLearner]
-    targets: list[ProjectLearningTarget] = Field(description="Its own targets, and joint ones that include it.")
+    targets: list[ProjectLearningTarget] = Field(description="Its own targets, and those of the learning groups it is in.")
     sessions: ProjectLearningSessions
+
+
+class LearningGroupIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=200)
+    projects: list[str] = Field(max_length=20, description="The handles of two or more workspace projects there.")
+    about: str = Field("", max_length=2000, description="What to look for across them; its runs are told it.")
+    handle: str = Field("", max_length=60, description="How it is named in calls; empty: made from the name.")
+
+
+class LearningGroupPatch(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(None, min_length=1, max_length=200)
+    about: str | None = Field(None, max_length=2000)
+    projects: list[str] | None = Field(None, max_length=20, description="The whole list, when it changes.")
+
+
+class LearningGroupProjectOut(StrictModel):
+    handle: str
+    name: str
+    read: bool = Field(description="Whether its runs read this project now: an active project everyone there reads.")
+
+
+class LearningGroupOut(StrictModel):
+    workspace: str
+    handle: str
+    name: str
+    about: str
+    projects: list[LearningGroupProjectOut]
+    can_manage: bool = Field(description="Whether you may change it, aim a learner at it and run it.")
+    targets: list[ProjectLearningTarget]
 
 
 class BrainFlagOut(StrictModel):
@@ -663,13 +696,19 @@ class BrainRunSession(StrictModel):
     triage_reason: str = ""
 
 
+class BrainRunContextGroup(StrictModel):
+    handle: str
+    name: str
+    about: str = Field("", description="What its people want looked for across its projects.")
+    projects: list[str] = Field(description="The projects whose sessions the run reads, by handle: emit what spans them.")
+
+
 class BrainRunContextTarget(StrictModel):
     id: int
-    kind: str = Field(description="workspace | project")
+    kind: str = Field(description="workspace | project | group")
     workspace: str
     project: str = ""
-    includes: list[str] = Field(default_factory=list, description="A joint target's other projects, by handle: the run "
-                                "reads their sessions too, and emits what spans them.")
+    group: BrainRunContextGroup | None = Field(None, description="The learning group it reads, for a group target.")
     schedule_id: int
 
 
@@ -772,9 +811,7 @@ class BrainTargetIn(StrictModel):
     timezone: str = Field("", description="An IANA time zone; empty for UTC.")
     operator: str = Field("", description="Which of the learner's operators runs it, by slug: one living in that "
                           "workspace or above. Empty: the nearest such operator (named when several are as near).")
-    includes: list[str] = Field(default_factory=list, max_length=20, description="A joint target: the handles of other "
-                                "projects there whose sessions its runs read too. Every one, and `project`, must be a "
-                                "project everyone in the workspace reads, and one you may aim a learner at.")
+    group: str = Field("", description="A learning group's handle there, for a target that reads every project in it.")
 
 
 class BrainTargetOperatorIn(StrictModel):

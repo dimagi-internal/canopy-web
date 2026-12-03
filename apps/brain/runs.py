@@ -34,6 +34,7 @@ from .models import (
     BrainRun,
     BrainRunRead,
     BrainSource,
+    LearningGroup,
     OutputLineage,
     RederiveRequest,
 )
@@ -52,6 +53,10 @@ def _subject(cap: BrainCapability, subject, scope: str = "") -> tuple[str, str]:
         if pk is None:
             raise StartRefusedError("a feature that learns about a person is run for one person")
         return "person", str(pk)
+    if isinstance(subject, LearningGroup):
+        if cap.purpose_class != PROJECT or not scope:
+            raise StartRefusedError("a learning group is learned from by a project feature, for its workspace")
+        return "group", str(subject.pk)
     if cap.purpose_class == PROJECT:
         project = subject if isinstance(subject, AgentProject) else AgentProject.objects.filter(pk=subject).first()
         if project is None or project.is_personal:
@@ -63,8 +68,8 @@ def _subject(cap: BrainCapability, subject, scope: str = "") -> tuple[str, str]:
 
 
 def subject_of(cap: BrainCapability, subject=None, scope: str = "") -> tuple[str, str]:
-    """`(subject_type, subject)` a run of `cap` is about: a person's id, a workspace project's pk, or `system` and the
-    workspace it was started for."""
+    """`(subject_type, subject)` a run of `cap` is about: a person's id, a workspace project's pk, a learning group's
+    pk, or `system` and the workspace it was started for."""
     return _subject(cap, subject, scope)
 
 

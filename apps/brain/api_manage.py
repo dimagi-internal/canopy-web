@@ -48,6 +48,7 @@ from . import (
     budget,
     consent,
     eligibility,
+    groups,
     learning_reads,
     participants,
     readers,
@@ -301,14 +302,14 @@ def acknowledge_learning_flag(request: HttpRequest, flag_id: int):
 def _visible_targets(ws: str):
     """The targets in `ws` and the workspaces below it."""
     return (BrainTarget.objects.filter(workspace_id__in=_subtree(ws))
-            .select_related("capability", "project", "schedule").order_by("capability__slug", "workspace_id", "pk"))
+            .select_related("capability", "project", "group", "schedule").order_by("capability__slug", "workspace_id", "pk"))
 
 
 def target_out(t: BrainTarget, *, can_manage: bool, last=None) -> dict:
     s = t.schedule
     return {"budget": budget.out(t), "id": t.pk, "learner": t.capability.slug, "workspace": t.workspace_id,
             "project": t.project.handle if t.project_id else "", "label": targets.label(t),
-            "includes": sorted(p.handle for p in t.includes.all()),
+            "group": t.group.handle if t.group_id else "",
             "schedule_id": s.pk, "agent": s.agent.slug, "cron": s.cron, "timezone": s.timezone, "enabled": s.enabled,
             "created_by": getattr(t.created_by, "email", "") or "", "created_at": t.created_at,
             "last_run": ({"id": last.pk, "state": last.state, "created_at": last.created_at} if last else None),
@@ -318,7 +319,7 @@ def target_out(t: BrainTarget, *, can_manage: bool, last=None) -> dict:
 def targets_out(user, ws: str) -> list[dict]:
     """Every target at `ws` and below, with its schedule and last run; `can_manage` where the viewer manages it."""
     acting = user
-    rows = list(_visible_targets(ws).select_related("schedule__agent", "created_by").prefetch_related("includes"))
+    rows = list(_visible_targets(ws).select_related("schedule__agent", "created_by"))
     last: dict[int, BrainRun] = {}
     for r in BrainRun.objects.filter(target__in=rows).only("pk", "target_id", "state", "created_at").order_by("-pk"):
         last.setdefault(r.target_id, r)
@@ -328,8 +329,26 @@ def targets_out(user, ws: str) -> list[dict]:
     else:
         managed = perms.slugs_with(user, perms.BRAIN_MANAGE, within=where)
         sup = bool(getattr(user, "is_superuser", False))
-    return [target_out(t, can_manage=sup or t.workspace_id in managed or (t.project_id is not None and _manages_project(
-        acting, t.project)), last=last.get(t.pk)) for t in rows]
+    return [target_out(t, can_manage=sup or t.workspace_id in managed or _manages_subject(acting, t), last=last.get(t.pk)) for t in rows]
+
+
+def _manages_subject(who, t: BrainTarget) -> bool:
+    """Is `who` (a person, or an `Actor`) one of those who manage the project or learning group `t` is aimed at."""
+    if t.project_id is not None:
+        return _manages_project(who, t.project)
+    return t.group_id is not None and manages_group(who, t.group)
+
+
+def manages_group(who, group) -> bool:
+    """Does `who` (a person, or an `Actor`) manage a project in `group`, and read all of it (`groups.readable`)."""
+    user = who.user if isinstance(who, actor_mod.Actor) else who
+    return (groups.readable(user).filter(pk=group.pk).exists()
+            and any(_manages_project(who, p) for p in groups.current(group)))
+
+
+def may_change_target(actor: actor_mod.Actor, t: BrainTarget) -> bool:
+    """May `actor` change, run or take away `t`: it manages learning in its workspace, or what it is aimed at."""
+    return actor.may_manage(t.workspace_id) or _manages_subject(actor, t)
 
 
 def _target_or_404(ws: str, target_id: int) -> BrainTarget:
@@ -349,9 +368,9 @@ def add_learning_target(request: HttpRequest, payload: BrainTargetIn) -> dict:
     workspace or above; empty for the nearest one), with `cron` and `timezone` (daily at 06:00 UTC by default), listed
     beside the agent's other schedules, firing as its accountable admin's standing request. A system learner takes a
     workspace or a project, a project learner a project. Refused when no operator of it lives in that workspace or above
-    (or several are as near and none is named), nobody answers for it, or it is aimed there already. `includes` makes it
-    a joint target: other projects whose sessions its runs read too, to find what spans them (the findings are
-    `project`'s). You must be able to aim a learner at each of them."""
+    (or several are as near and none is named), nobody answers for it, or it is aimed there already. `group`
+    aims it at a learning group instead (`create_learning_group`): its runs read the sessions of every project in it, to
+    find what spans them."""
     actor = actor_mod.of(request)
     # Unpinned, the body's `workspace` is where it acts: it is also the MCP tool's routing argument, so the tool
     # reaches this route unpinned. The same rule then holds, with that workspace as the pin.
@@ -366,7 +385,7 @@ def add_learning_target(request: HttpRequest, payload: BrainTargetIn) -> dict:
                            f"learner there, from {where} or above", type_=TYPE_FORBIDDEN)
     if where not in _subtree(ws) or not Workspace.objects.filter(slug=where).exists():
         raise refused
-    if not payload.project.strip() and not actor.may_manage(where):
+    if not (payload.project.strip() or payload.group.strip()) and not actor.may_manage(where):
         raise refused
     workspace = Workspace.objects.get(slug=where)
     project = None
@@ -379,20 +398,19 @@ def add_learning_target(request: HttpRequest, payload: BrainTargetIn) -> dict:
                                 detail=f"no workspace project {payload.project!r} in {where}"))
         if not may_manage_target(actor, where, project):
             raise refused
-    includes = []
-    for handle in sorted({h.strip().lower() for h in payload.includes if h.strip()}):
-        other = AgentProject.objects.filter(workspace=workspace, handle=handle, visibility=AgentProject.WORKSPACE).first()
-        if other is None and actor.may_manage(where):
-            raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION,
-                               detail=f"no workspace project {handle!r} in {where}")
-        if other is None or not may_manage_target(actor, where, other):
+    group = None
+    if payload.group.strip():
+        group = groups.readable(actor.user).filter(workspace=workspace, handle=payload.group.strip().lower()).first()
+        if group is None:
+            raise (refused if not actor.may_manage(where) else
+                   ProblemError(422, "Invalid request", type_=TYPE_VALIDATION,
+                                detail=f"no learning group {payload.group!r} in {where}"))
+        if not (actor.may_manage(where) or manages_group(actor, group)):
             raise refused
-        includes.append(other)
     try:
         actor_mod.note(request, actor)
         t = targets.add(cap, workspace=workspace, project=project, by=actor.user, operator=payload.operator,
-                        cron=payload.cron or targets.DEFAULT_CRON, tz=payload.timezone or targets.DEFAULT_TZ,
-                        includes=includes)
+                        cron=payload.cron or targets.DEFAULT_CRON, tz=payload.timezone or targets.DEFAULT_TZ, group=group)
     except targets.TargetRefusedError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     return target_out(t, can_manage=True)
@@ -405,7 +423,7 @@ def remove_learning_target(request: HttpRequest, target_id: int):
     """The learner stops running there; its schedule goes too. A run still open for it finishes; what was found stays."""
     actor = actor_mod.of(request)
     t = _target_or_404(_pinned(request), target_id)
-    if not may_manage_target(actor, t.workspace_id, t.project):
+    if not may_change_target(actor, t):
         raise ProblemError(403, f"Only the owners and admins of {t.workspace_id} (or an ancestor's) change its targets",
                            type_=TYPE_FORBIDDEN)
     actor_mod.note(request, actor)
@@ -424,7 +442,7 @@ def set_target_operator(request: HttpRequest, target_id: int, payload: BrainTarg
     moves to that agent; a run still open finishes on the one it started with."""
     actor = actor_mod.of(request)
     t = _target_or_404(_pinned(request), target_id)
-    if not may_manage_target(actor, t.workspace_id, t.project):
+    if not may_change_target(actor, t):
         raise ProblemError(403, f"Only the owners and admins of {t.workspace_id} (or an ancestor's) change its targets",
                            type_=TYPE_FORBIDDEN)
     before = t.schedule.agent.slug
@@ -449,7 +467,7 @@ def run_learning_target(request: HttpRequest, target_id: int) -> dict:
     (learning reads off there, the learner disabled or without an operator or entry, a run still open, nothing new)."""
     actor = actor_mod.of(request)
     t = _target_or_404(_pinned(request), target_id)
-    if not may_manage_target(actor, t.workspace_id, t.project):
+    if not may_change_target(actor, t):
         raise ProblemError(403, f"Only the owners and admins of {t.workspace_id} (or an ancestor's) run it",
                            type_=TYPE_FORBIDDEN)
     try:
@@ -458,7 +476,7 @@ def run_learning_target(request: HttpRequest, target_id: int) -> dict:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     actor_mod.event(actor, kind="target.run_now", summary=f"ran {t.capability.slug}'s target {targets.label(t)} now",
                     workspace=t.workspace, payload={"target": t.pk, "run": run.pk})
-    subject = t.project.handle if t.project_id else "system"
+    subject = t.project.handle if t.project_id else t.group.handle if t.group_id else "system"
     return {"id": run.pk, "learner": t.capability.slug, "purpose": run.purpose, "subject_type": run.subject_type,
             "subject": subject, "scope": run.scope, "state": run.state, "created_at": run.created_at,
             "finished_at": None, "reads": 0, "sessions": [], "hidden": 0}
@@ -476,7 +494,7 @@ def set_target_budget(request: HttpRequest, target_id: int, payload: BrainTarget
     value; `clear_tokens` removes the token cap."""
     actor = actor_mod.of(request)
     t = _target_or_404(_pinned(request), target_id)
-    if not may_manage_target(actor, t.workspace_id, t.project):
+    if not may_change_target(actor, t):
         raise ProblemError(403, f"Only the owners and admins of {t.workspace_id} (or an ancestor's) change its budget",
                            type_=TYPE_FORBIDDEN)
     actor_mod.note(request, actor)

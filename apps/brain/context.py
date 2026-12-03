@@ -79,9 +79,9 @@ def block(run: BrainRun, *, accountable=None) -> dict:
         "purpose_class": cap.purpose_class, "purpose": run.purpose, "entry": cap.entry,
         "output_kinds": list(cap.output_kinds or []),
         "subject_type": run.subject_type, "subject": run.subject, "scope": run.scope,
-        "target": ({"id": t.pk, "kind": "project" if t.project_id else "workspace", "workspace": t.workspace_id,
-                    "project": t.project.handle if t.project_id else "", "schedule_id": t.schedule_id,
-                    "includes": ([p.handle for p in projects_read(run)[1:]] if run.subject_type == "project" else [])}
+        "target": ({"id": t.pk, "kind": "project" if t.project_id else "group" if t.group_id else "workspace",
+                    "workspace": t.workspace_id, "group": _group(run, t) if t.group_id else None,
+                    "project": t.project.handle if t.project_id else "", "schedule_id": t.schedule_id}
                    if t is not None else None),
         "accountable": ({"email": accountable.email, "name": _name(accountable)} if accountable is not None else None),
         "sessions_due": count, "source_ids_due": ids, "triage": triaged, "lookback_days": budget.lookback_days(t),
@@ -101,13 +101,19 @@ def block(run: BrainRun, *, accountable=None) -> dict:
     }
 
 
+def _group(run: BrainRun, target) -> dict:
+    """The learning group a run reads: its own words, and the projects it reads now."""
+    g = target.group
+    return {"handle": g.handle, "name": g.name, "about": g.about, "projects": [p.handle for p in projects_read(run)]}
+
+
 def of_turn(turn) -> dict | None:
     """The `brain_run` block for a turn in a run's conversation, or None."""
     conversation = access.turn_conversation(turn)
     if not access.is_brain_conversation(conversation):
         return None
     run_id = (conversation.metadata or {}).get(BRAIN_RUN_KEY)
-    run = (BrainRun.objects.select_related("capability", "target", "target__project").filter(pk=run_id).first()
+    run = (BrainRun.objects.select_related("capability", "target", "target__project", "target__group").filter(pk=run_id).first()
            if str(run_id or "").isdecimal() else None)
     return document(run) if run is not None else None
 
@@ -116,13 +122,16 @@ def prompt_lines(run: BrainRun, *, accountable=None) -> list[str]:
     """The same context, in words, for the run's first prompt."""
     b = document(run, accountable=accountable)
     t = b["target"]
+    group = t["group"] if t else None
     where = (f"the project {t['project']} in {t['workspace']}" if t and t["kind"] == "project"
+             else f"the learning group {group['handle']} in {t['workspace']}" if group
              else f"the workspace {t['workspace']} and the workspaces below it" if t else f"scope {run.scope or 'all'}")
     who = b["accountable"]["email"] if b["accountable"] else "nobody named"
     return [f"Learner: {b['learner']} ({b['purpose_class']}, purpose {b['purpose']}); it emits {', '.join(b['output_kinds']) or 'nothing'}.",
-            f"Target: {where}." + (f" A JOINT run: it also reads the sessions of {', '.join(t['includes'])}. Emit only "
-                                   "what spans two or more of these projects; each project's own run covers the rest."
-                                   if t and t["includes"] else "") + (f" Its schedule is #{t['schedule_id']}." if t else ""),
+            f"Target: {where}." + (f" It reads the sessions of {', '.join(group['projects'])} together. Emit only what spans "
+                                   "two or more of these projects; each project's own run covers the rest."
+                                   + (f" What its people want looked for: {group['about']}" if group["about"] else "")
+                                   if group else "") + (f" Its schedule is #{t['schedule_id']}." if t else ""),
             f"Accountable: {who}.",
             f"Sessions due: {b['sessions_due']}"
             + (f", active in the last {b['lookback_days']} days" if b["lookback_days"] else "")

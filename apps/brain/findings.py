@@ -49,7 +49,7 @@ from apps.events import services as events
 from apps.workspaces import services as wsvc
 
 from . import actor as actor_mod
-from . import budget, outputs
+from . import budget, groups, outputs
 from .models import ABOUT_A_PERSON, PROJECT, SYSTEM, BrainOutput, BrainRun, BrainTarget, OutputLineage
 
 logger = logging.getLogger(__name__)
@@ -286,6 +286,12 @@ def actor_may_set(actor, out: BrainOutput) -> bool:
     if cls == PROJECT:
         from .api_manage import may_manage_target  # noqa: PLC0415 — cycle: api_manage -> api_admin -> findings
 
+        if out.subject_type == "group":
+            from .api_manage import manages_group  # noqa: PLC0415 — cycle, as below
+
+            group = groups.readable(actor.user).filter(pk=out.subject_group_id).first()
+            return group is not None and acts_for(actor.user, out) and (
+                actor.may_manage(out.workspace_id) or manages_group(actor, group))
         pk = out.subject_project_id
         project = AgentProject.objects.filter(project_read_q(actor.user), pk=pk).first() if pk is not None else None
         return (project is not None and acts_for(actor.user, out)
@@ -304,8 +310,11 @@ def acts_for(user, out: BrainOutput, memo: dict | None = None) -> bool:
             memo[key] = actor_mod.may_manage(user, out.workspace_id)
         return memo[key]
     if cls == PROJECT:
-        key = ("project", out.workspace_id, out.subject)
-        if key not in memo:
+        key = (out.subject_type, out.workspace_id, out.subject)
+        if key not in memo and out.subject_type == "group":
+            memo[key] = (wsvc.is_member(user, out.workspace_id)
+                         and groups.readable(user).filter(pk=out.subject_group_id).exists())
+        elif key not in memo:
             pk = out.subject_project_id
             project = AgentProject.objects.filter(pk=pk).first() if pk is not None else None
             memo[key] = (project is not None and wsvc.is_member(user, out.workspace_id)

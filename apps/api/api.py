@@ -299,6 +299,7 @@ from apps.agents.api_a2a import router as a2a_router  # noqa: E402
 from apps.brain.api import router as brain_router  # noqa: E402
 from apps.brain.api_admin import router as brain_admin_router  # noqa: E402
 from apps.brain.api_graph import router as brain_graph_router  # noqa: E402
+from apps.brain.api_groups import router as brain_groups_router  # noqa: E402
 from apps.brain.api_manage import router as brain_manage_router  # noqa: E402
 from apps.brain.api_project import router as brain_project_router
 from apps.brain.api_run import router as brain_run_router  # noqa: E402
@@ -629,6 +630,7 @@ api.add_router("/people", people_router)  # fleet brain v1
 api.add_router("", brain_run_router)  # /api/brain/run/…: the two tools of a learning run
 api.add_router("", brain_admin_router)  # /api/brain/…: capabilities, reporting lines, outputs
 api.add_router("", brain_project_router)  # /api/brain/workspaces/…/learning/: is a project set up for learning
+api.add_router("", brain_groups_router)  # /api/brain/workspaces/…/groups/: projects learned from together
 api.add_router("", brain_graph_router)  # /api/workspaces/{slug}/graph: how work, people and projects relate
 api.add_router("", brain_state_router)  # /api/brain/state: the brain as it stands, for the /brain page
 api.add_router("", brain_manage_router)  # /api/brain/learning-reads, /learners/…: a workspace manages its learning

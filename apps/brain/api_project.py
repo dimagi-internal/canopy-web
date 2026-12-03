@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+from django.db.models import Q
 from django.http import HttpRequest
 from ninja import Router
 
@@ -17,8 +18,8 @@ from apps.events import audit
 from apps.workspaces.gates import membership_or_404
 
 from . import actor as actor_mod
-from . import associate, eligibility, learning_reads, reading, registry, targets
-from .api_manage import WHY, may_manage_target, target_out
+from . import associate, eligibility, groups, learning_reads, reading, registry, runs, targets
+from .api_manage import WHY, may_change_target, may_manage_target, target_out
 from .models import PROJECT, BrainCapability, BrainRun, BrainSource, BrainTarget, ProjectSignature, SourceLink
 from .schemas import ProjectLearningNamesIn, ProjectLearningOut
 
@@ -36,9 +37,19 @@ def _tied(project: AgentProject, tier: str):
 def _due(target: BrainTarget) -> int:
     subject, scope = targets.subject_of(target)
     cap = target.capability
-    return reading.candidates(BrainRun(
-        capability=cap, subject_type="project", subject=str(subject.pk), purpose=(cap.purposes or [""])[0], scope=scope,
-        target=target)).count()
+    kind, key = runs.subject_of(cap, subject, scope)
+    return reading.candidates(BrainRun(capability=cap, subject_type=kind, subject=key, purpose=(cap.purposes or [""])[0],
+                                       scope=scope, target=target)).count()
+
+
+def aimed(request: HttpRequest, actor, rows) -> list[dict]:
+    """Targets of a project or a learning group the caller reads, with what each would read now."""
+    out = []
+    for t in rows.select_related("capability", "project", "group", "schedule__agent", "created_by").order_by("pk"):
+        last = BrainRun.objects.filter(target=t).order_by("-pk").first()
+        out.append({**target_out(t, can_manage=actor is not None and may_change_target(actor, t), last=last),
+                    "due": _due(t), "why_not": targets.why_not(t)})
+    return out
 
 
 def readiness(project: AgentProject) -> dict:
@@ -75,7 +86,7 @@ def _project(request: HttpRequest, slug: str, handle: str) -> AgentProject:
 @gate("member")  # a project you read; counts and settings only, never a session or a person
 def project_learning(request: HttpRequest, slug: str, handle: str) -> dict:
     """For a project you read: whether learning reads are on there, the learners that can run for it and which agents
-    may run them, its targets (its own, and joint ones that include it) with what each has due, how many sessions are
+    may run them, its targets (its own, and those of the learning groups it is in) with what each has due, how many sessions are
     tied to it and how many a run may read, why the rest are not read (counts by reason), and whether you may aim a
     learner at it. Its lead and admins may, and a member agent of it working for one of them."""
     return _out(request, _project(request, slug, handle))
@@ -89,17 +100,12 @@ def _out(request: HttpRequest, project: AgentProject) -> dict:
                  "operators": [a.slug for a in registry.placed(c, project.workspace_id)]}
                 for c in BrainCapability.objects.filter(purpose_class=PROJECT).exclude(entry="")
                 .prefetch_related("operators").order_by("slug")]
-    rows = (BrainTarget.objects.filter(project=project) | BrainTarget.objects.filter(includes=project)).distinct()
-    aimed = []
-    for t in rows.select_related("capability", "project", "schedule__agent", "created_by").order_by("pk"):
-        if t.project_id != project.pk and not may_read_project(request.user, t.project):
-            continue
-        last = BrainRun.objects.filter(target=t).order_by("-pk").first()
-        manages = actor is not None and may_manage_target(actor, t.workspace_id, t.project)
-        aimed.append({**target_out(t, can_manage=manages, last=last), "due": _due(t), "why_not": targets.why_not(t)})
+    in_groups = groups.readable(request.user).filter(members__project=project, members__left_at__isnull=True)
+    rows = BrainTarget.objects.filter(Q(project=project) | Q(group__in=in_groups.values("pk")))
     sig = ProjectSignature.objects.filter(project=project).first()
     return {"workspace": project.workspace_id, "project": project.handle, "learning_reads": reads.on,
-            "can_manage": can, "names": list(sig.name_terms) if sig is not None else [], "learners": learners, "targets": aimed, "sessions": readiness(project)}
+            "can_manage": can, "names": list(sig.name_terms) if sig is not None else [],
+            "learners": learners, "targets": aimed(request, actor, rows), "sessions": readiness(project)}
 
 
 @router.put("/brain/workspaces/{slug}/projects/{handle}/learning/names",
