@@ -1902,6 +1902,122 @@ def test_someone_outside_the_vault_grants_no_machine(fleet):
     assert res.status_code == 403, res.content
 
 
+# ---- a workspace vault: a member hands its key to their own machine ----------------------
+
+def _ws_member_with_laptop(fleet, name):
+    """A member of the Shared vault (they use eva, which it serves) who does not manage it,
+    holding their own copy of its key, with their own approved laptop waiting for one."""
+    from apps.agents.credentials import vault_members
+
+    assert _enable(fleet).status_code == 200
+    vid, binding, vk = _ws_enabled(fleet, {"gog-oauth-client-web": "client-json"})
+    ed, priv, key, ecdh, c = _members_own_laptop(fleet, name)
+    assert c.post(f"/api/runner-device-keys/{key.pk}/approve").status_code == 200
+    key.refresh_from_db()
+    v = Vault.objects.get(pk=vid)
+    assert vault_members.role_of(v, ed) == "member"
+    copy = {"kind": "member", "target": str(ed.pk), "wrap": ref.wrap_ecdh_es(
+        vk, priv.public_key(), ref.member_info(binding, 1, str(ed.pk)),
+        ec.generate_private_key(ec.SECP256R1()), os.urandom(12))}
+    assert fleet.client.post(f"/api/vaults/{vid}/zk/wraps", content_type="application/json",
+                             data={"kv": 1, "wraps": [copy]}).status_code == 200
+    return vid, binding, vk, ed, priv, key, ecdh, c
+
+
+def _ws_device_wrap(binding, vk, key, ecdh, kv=1):
+    return {"kind": "device", "target": str(key.pk), "wrap": ref.wrap_ecdh_es(
+        vk, ecdh.public_key(), ref.device_info(binding, kv, key.ecdh_jkt),
+        ec.generate_private_key(ec.SECP256R1()), os.urandom(12))}
+
+
+def test_a_workspace_vault_member_hands_their_own_machine_the_key_from_their_own_copy(fleet):
+    """Seen 2026-12-03: lbagnoli held a copy of the Shared vault's key, but only an admin
+    could give her desktop one, so lex could not read gog-oauth-client-web there."""
+    vid, binding, vk, ed, priv, key, ecdh, c = _ws_member_with_laptop(fleet, "lili")
+    assert c.get(f"/api/vaults/{vid}/zk").status_code == 403         # not a manager: no full state
+    mine = c.get(f"/api/vaults/{vid}/zk/mine").json()
+    assert mine["agent_id"] == binding and mine["kv"] == 1
+    assert [(w["kind"], w["target"]) for w in mine["wraps"]] == [("member", str(ed.pk))]
+    assert [(p["kind"], p["target"]) for p in mine["pending"]] == [("device", str(key.pk))]
+    # What the browser does: open MY copy with my keyset, wrap the key to my machine.
+    opened = ref.unwrap_ecdh_es(mine["wraps"][0]["wrap"], priv, ref.member_info(binding, 1, str(ed.pk)))
+    assert opened == vk
+    res = c.post(f"/api/vaults/{vid}/zk/wraps/mine", content_type="application/json",
+                 data={"kv": 1, "wraps": [_ws_device_wrap(binding, opened, key, ecdh)]})
+    assert res.status_code == 200 and res.json() == {"granted": 1}, res.content
+    stored = VaultKeyWrap.objects.get(vault_id=vid, kv=1, kind="device", device_key=key)
+    assert ref.unwrap_ecdh_es(stored.wrap, ecdh, ref.device_info(binding, 1, key.ecdh_jkt)) == vk
+    assert c.get(f"/api/vaults/{vid}/zk/mine").json()["pending"] == []
+
+
+def test_a_workspace_vault_member_sees_and_grants_only_their_own_machine(fleet):
+    vid, binding, vk, ed, priv, key, ecdh, c = _ws_member_with_laptop(fleet, "lili2")
+    # The fleet box waits too (it is jj's, not theirs): not shown, and refused.
+    VaultKeyWrap.objects.filter(vault_id=vid, kind="device", device_key=fleet.device).delete()
+    assert fleet.device.pk not in {p["target"] for p in c.get(f"/api/vaults/{vid}/zk/mine").json()["pending"]}
+    for other in (_ws_device_wrap(binding, vk, fleet.device, fleet.ecdh),
+                  {"kind": "member", "target": str(fleet.user.pk), "wrap": {}}):
+        res = c.post(f"/api/vaults/{vid}/zk/wraps/mine", content_type="application/json",
+                     data={"kv": 1, "wraps": [other]})
+        assert res.status_code in (403, 422), res.content
+        if res.status_code == 403:
+            assert res.json()["error"] == "zk_not_your_machine", res.content
+    # Without a fresh passkey touch, a browser is asked for one.
+    plain = Client()
+    plain.force_login(ed)
+    res = plain.post(f"/api/vaults/{vid}/zk/wraps/mine", content_type="application/json",
+                     data={"kv": 1, "wraps": [_ws_device_wrap(binding, vk, key, ecdh)]})
+    assert res.status_code == 403 and res.json()["error"] == "step_up_required", res.content
+    # Once granted it is never replaced from here.
+    wrap = _ws_device_wrap(binding, vk, key, ecdh)
+    assert c.post(f"/api/vaults/{vid}/zk/wraps/mine", content_type="application/json",
+                  data={"kv": 1, "wraps": [wrap]}).status_code == 200
+    res = c.post(f"/api/vaults/{vid}/zk/wraps/mine", content_type="application/json", data={"kv": 1, "wraps": [wrap]})
+    assert res.status_code == 409 and res.json()["error"] == "zk_not_pending", res.content
+
+
+def test_a_workspace_vault_member_without_a_copy_grants_nothing(fleet):
+    vid, binding, vk, ed, priv, key, ecdh, c = _ws_member_with_laptop(fleet, "lili3")
+    VaultKeyWrap.objects.filter(vault_id=vid, kind="member", user=ed).delete()
+    assert c.get(f"/api/vaults/{vid}/zk/mine").json()["wraps"] == []
+    res = c.post(f"/api/vaults/{vid}/zk/wraps/mine", content_type="application/json",
+                 data={"kv": 1, "wraps": [_ws_device_wrap(binding, vk, key, ecdh)]})
+    assert res.status_code == 409 and res.json()["error"] == "zk_no_copy", res.content
+
+
+def test_someone_outside_a_workspace_vault_reads_and_grants_nothing_of_it(fleet):
+    vid, binding, vk, ed, priv, key, ecdh, c = _ws_member_with_laptop(fleet, "lili4")
+    # Not in the workspace, nor a member of the vault by any path: it does not exist for them.
+    outsider = get_user_model().objects.create_user(username="out", email="out@dimagi.com")
+    o = Client()
+    o.force_login(outsider)
+    grant_step_up(o)
+    assert o.get(f"/api/vaults/{vid}/zk/mine").status_code == 404
+    res = o.post(f"/api/vaults/{vid}/zk/wraps/mine", content_type="application/json",
+                 data={"kv": 1, "wraps": [_ws_device_wrap(binding, vk, key, ecdh)]})
+    assert res.status_code == 404, res.content
+    # A member who has left (the vault no longer serves eva) gets nothing of it either.
+    from apps.agents.credentials import vault_members
+
+    [att] = fleet.client.get(f"/api/vaults/{vid}").json()["attachments"]
+    assert fleet.client.delete(f"/api/vaults/{vid}/attachments/{att['id']}").status_code == 200
+    assert vault_members.role_of(Vault.objects.get(pk=vid), ed) is None
+    assert c.get(f"/api/vaults/{vid}/zk/mine").status_code == 403
+    res = c.post(f"/api/vaults/{vid}/zk/wraps/mine", content_type="application/json",
+                 data={"kv": 1, "wraps": [_ws_device_wrap(binding, vk, key, ecdh)]})
+    assert res.status_code == 403, res.content
+
+
+def test_a_workspace_vault_member_who_can_grant_their_machine_is_told_alone(fleet):
+    from apps.agents.credentials import zk_notify
+
+    vid, binding, vk, ed, priv, key, ecdh, c = _ws_member_with_laptop(fleet, "lili5")
+    [w] = [w for w in zk_notify._vaults() if w.where.get("vault") is not None and str(w.vault.pk) == vid]
+    assert w.self_grant(ed.pk)
+    VaultKeyWrap.objects.filter(vault_id=vid, kind="member", user=ed).delete()
+    assert not w.self_grant(ed.pk)
+
+
 def test_someone_outside_the_vault_vouches_for_nothing(fleet):
     assert _enable(fleet).status_code == 200
     ed, priv, key, ecdh, c = _members_own_laptop(fleet, "beth3")

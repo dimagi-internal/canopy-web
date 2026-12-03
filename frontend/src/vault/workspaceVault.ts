@@ -1,9 +1,11 @@
 /** A workspace vault (and a runner's own): make its key, grant, rotate, seal a value. */
 import { } from '@/auth/webauthn'
 import {
+  addMyWorkspaceVaultWraps,
   addWorkspaceVaultWraps,
   enableWorkspaceVaultZk,
   getKeyset,
+  getMyWorkspaceVaultZk,
   getWorkspaceVaultZk,
   putWorkspaceVaultPins,
   putWorkspaceVaultValues,
@@ -69,6 +71,21 @@ export async function grantWorkspaceVaultPending(
   await recordGranted(state, vk, pending, (b) => putWorkspaceVaultPins(vaultId, b),
     () => getWorkspaceVaultZk(vaultId))
   return out
+}
+
+/** As a member (not a manager): give MY OWN machines waiting for the vault's key a copy,
+ *  opened from MY copy. canopy-web shows me only my copy and my machines, and takes only
+ *  device copies to them (`…/zk/wraps/mine`). Returns how many machines got one. */
+export async function grantMyMachinesWorkspaceVault(
+  vaultId: string, me: Unlocked, only?: (t: ZkTargetOut) => boolean,
+): Promise<number> {
+  const state = await getMyWorkspaceVaultZk(vaultId)
+  const pending = only ? state.pending.filter(only) : state.pending
+  const targets = pending.map(targetOf).filter((t): t is Target => t !== null && t.kind === 'device')
+  if (state.kv === 0 || !targets.length) return 0
+  const vk = await openVk(state, me)
+  const wraps = await Promise.all(targets.map((t) => wrapTo(vk, state.agent_id, state.kv, t)))
+  return (await addMyWorkspaceVaultWraps(vaultId, { kv: state.kv, wraps })).granted
 }
 
 /**

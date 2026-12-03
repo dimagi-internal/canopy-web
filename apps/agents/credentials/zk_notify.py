@@ -18,8 +18,8 @@ where granting is one passkey touch.
   it was rotated. A machine is named as its person's ("Sunaina's machine
   DIM-SI-W021"), and is not mentioned at all while its person is waiting too:
   granting the person is the question, and one Grant pending covers both.
-  A machine whose person can grant it THEMSELVES (they hold a copy of the agent's
-  key — `wraps/mine` — or are a key-holding admin of a workspace vault) is theirs
+  A machine whose person can grant it THEMSELVES (they hold a copy of the vault's
+  key — `wraps/mine`, for an agent's vault or a workspace vault) is theirs
   alone to finish: only they are told, and the other admins are not asked to vouch
   for someone who already reads the vault.
   A vault that serves only RUNNERS (their Claude credentials) has no agent to sign a
@@ -111,8 +111,9 @@ def _vaults():
                        wslinks.scoped_url(v.workspace, f"/vaults/{v.pk}"), {"vault": v},
                        partial(workspace_vaults.pending_targets, v), partial(workspace_holders, v),
                        lambda uid, v=v: VaultKeyWrap.objects.filter(vault=v, kind="member", user_id=uid).exists(),
-                       # No self-grant route for a workspace vault: only a key-holding admin.
-                       lambda uid, v=v: any(u.pk == uid for u in workspace_holders(v)),
+                       # `POST /api/vaults/{id}/zk/wraps/mine`: any member with a current copy.
+                       lambda uid, v=v: VaultKeyWrap.objects.filter(
+                           vault=v, kv=v.kv, kind="member", user_id=uid).exists(),
                        v.workspace, v, lambda v=v: bool(vault_members.attached_agents(v)))
 
 

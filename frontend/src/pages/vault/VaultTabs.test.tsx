@@ -9,10 +9,12 @@ import { MemoryRouter } from 'react-router-dom'
 const api = vi.hoisted(() => ({
   attachWorkspaceVault: vi.fn(), detachWorkspaceVault: vi.fn(), addWorkspaceVaultMember: vi.fn(),
   removeWorkspaceVaultMember: vi.fn(), deleteWorkspaceVaultSecret: vi.fn(), getWorkspaceVaultZk: vi.fn(),
+  getMyWorkspaceVaultZk: vi.fn(),
 }))
 vi.mock('@/api/vault', () => api)
 const ops = vi.hoisted(() => ({
   makeWorkspaceVaultKey: vi.fn(), grantWorkspaceVaultPending: vi.fn(), sealWorkspaceVaultValue: vi.fn(),
+  grantMyMachinesWorkspaceVault: vi.fn(),
 }))
 vi.mock('@/vault/operations', () => ops)
 const dir = vi.hoisted(() => ({
@@ -135,6 +137,34 @@ describe('vault page', () => {
     expect(pending.filter(only).map((t) => t.target)).toEqual(['k8'])
     await waitFor(() => expect(screen.queryByTestId('ws-vault-waiting-k8')).toBeNull())
     expect(c.reload).toHaveBeenCalled()
+  })
+
+  it('a member who holds a copy gives their OWN waiting machine access from it, never the managers\u2019 grant', async () => {
+    const pending = [{ kind: 'device', target: 'k5', public_jwk: {}, runner: 'r5', runner_name: 'lilianna-desktop-chj4eun' }]
+    ops.grantMyMachinesWorkspaceVault.mockResolvedValue(1)
+    api.getMyWorkspaceVaultZk.mockResolvedValue({ kv: 1, pending, wraps: [{ kind: 'member', target: '2', kv: 1 }] })
+    const c = ctx({ you: 'member', attachments: [] })
+    render(<MemoryRouter><VaultMachinesTab {...c} /></MemoryRouter>)
+    const list = await screen.findByTestId('ws-vault-waiting-machines')
+    expect(list.textContent).toContain('lilianna-desktop-chj4eun')
+    expect(list.textContent).toContain('give them one yourself')
+    expect(api.getWorkspaceVaultZk).not.toHaveBeenCalled()      // a member never reads the full state
+    fireEvent.click(screen.getByTestId('ws-vault-give-k5'))
+    await waitFor(() => expect(ops.grantMyMachinesWorkspaceVault).toHaveBeenCalled())
+    expect(ops.grantWorkspaceVaultPending).not.toHaveBeenCalled()
+    const only = ops.grantMyMachinesWorkspaceVault.mock.calls[0][2]
+    expect(pending.filter(only).map((t) => t.target)).toEqual(['k5'])
+    await waitFor(() => expect(screen.queryByTestId('ws-vault-waiting-k5')).toBeNull())
+    expect(c.reload).toHaveBeenCalled()
+  })
+
+  it('a member with no copy sees their machine waiting, and who gives it one, with no button', async () => {
+    const pending = [{ kind: 'device', target: 'k5', public_jwk: {}, runner: 'r5', runner_name: 'lilianna-desktop-chj4eun' }]
+    api.getMyWorkspaceVaultZk.mockResolvedValue({ kv: 1, pending, wraps: [] })
+    render(<MemoryRouter><VaultMachinesTab {...ctx({ you: 'member', attachments: [] })} /></MemoryRouter>)
+    const list = await screen.findByTestId('ws-vault-waiting-machines')
+    expect(list.textContent).toContain('an admin of the vault, or a keeper')
+    expect(screen.queryByTestId('ws-vault-give-k5')).toBeNull()
   })
 
   it('gives every waiting machine access at once, never a person', async () => {

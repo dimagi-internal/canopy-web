@@ -5,6 +5,7 @@ import {
   attachWorkspaceVault,
   deleteWorkspaceVaultSecret,
   detachWorkspaceVault,
+  getMyWorkspaceVaultZk,
   getWorkspaceVaultZk,
   removeWorkspaceVaultMember,
   type WorkspaceVaultOut,
@@ -16,7 +17,7 @@ import { EncryptedBadge, VaultEditor, type VaultEntry } from '@/components/vault
 import { storePlace } from '@/components/settings/machineText'
 import { runnerHref } from '@/lib/scopedLinks'
 import {
-  grantWorkspaceVaultPending, makeWorkspaceVaultKey, rotateWorkspaceVaultKey, sealWorkspaceVaultValue,
+  grantMyMachinesWorkspaceVault, grantWorkspaceVaultPending, makeWorkspaceVaultKey, rotateWorkspaceVaultKey, sealWorkspaceVaultValue,
 } from '@/vault/operations'
 import type { VaultOutletContext } from './VaultPage'
 import { listWorkspaces, type WorkspaceOut } from '@/api/workspaces'
@@ -205,25 +206,34 @@ export function VaultMachinesTab({ vault: v, onChange, reload, unlock }: VaultOu
   const manages = managesVault(v)
   const runners = v.attachments.filter((a) => a.runner)
   const [pending, setPending] = useState<readonly ZkTargetOut[]>([])
+  // A member who does not manage it sees their OWN machines waiting, when they hold a copy
+  // of the key to hand on (`…/zk/mine`): nobody else's machine, and no copy to open, else.
+  const [mineCanGive, setMineCanGive] = useState(false)
   useEffect(() => {
     let live = true
     if (manages && v.kv > 0) {
       getWorkspaceVaultZk(v.vault_id)
         .then((z) => { if (live) setPending(z.pending) })
         .catch(() => { if (live) setPending([]) })
+    } else if (v.you && v.kv > 0) {
+      getMyWorkspaceVaultZk(v.vault_id)
+        .then((z) => { if (live) { setPending(z.pending); setMineCanGive(z.wraps.length > 0) } })
+        .catch(() => { if (live) setPending([]) })
     }
     return () => { live = false }
-  }, [manages, v.vault_id, v.kv])
+  }, [manages, v.you, v.vault_id, v.kv])
   // Machines that reach this vault through an agent, workspace or project it serves, not as an
   // attached runner: they have no row above, so they wait here. Read from the key state the page
   // already loads; nothing more is asked of the server.
   const attached = new Set(runners.map((a) => a.runner))
   const waiting = pending.filter((p) => p.kind === 'device' && !attached.has(p.runner))
   const grant = (only: (t: ZkTargetOut) => boolean) => run(async () => {
-    await grantWorkspaceVaultPending(v.vault_id, await unlock(), only)
+    if (manages) await grantWorkspaceVaultPending(v.vault_id, await unlock(), only)
+    else await grantMyMachinesWorkspaceVault(v.vault_id, await unlock(), only)
     setPending((ps) => ps.filter((p) => !only(p)))
     reload()
   })
+  const canGive = manages || mineCanGive
   return (
     <Sub id="runners">
       {v.holders.keepers.length > 0 && (
@@ -297,8 +307,14 @@ export function VaultMachinesTab({ vault: v, onChange, reload, unlock }: VaultOu
       {waiting.length > 0 && (
         <div className="mt-4" data-testid="ws-vault-waiting-machines">
           <p className="mb-2 text-[12px] text-muted-foreground">
-            Waiting for access: machines running an agent this vault serves. A keeper passes the key on only to a
-            machine its own person has confirmed, so until then it waits for you to give it a copy here.
+            {manages
+              ? <>Waiting for access: machines running an agent this vault serves. A keeper passes the key on only to a
+                machine its own person has confirmed, so until then it waits for you to give it a copy here.</>
+              : canGive
+                ? <>Your machines waiting for access: they run an agent this vault serves. You hold a copy of the
+                  key, so you can give them one yourself, from your own copy.</>
+                : <>Your machines waiting for access: they run an agent this vault serves. You hold no copy of the
+                  key yet, so an admin of the vault, or a keeper, gives them one.</>}
           </p>
           <ul className="divide-y divide-border text-[12px]">
             {waiting.map((p) => (
@@ -308,15 +324,17 @@ export function VaultMachinesTab({ vault: v, onChange, reload, unlock }: VaultOu
                   <span className="text-muted-foreground">({p.label})</span>
                 )}
                 <span className="text-warning">waiting for access</span>
-                <button type="button" disabled={busy} data-testid={`ws-vault-give-${p.target}`} className={buttonClass}
-                  title="Your passkey gives this machine access to what is stored in this vault"
-                  onClick={() => void grant((t) => t.kind === 'device' && t.target === p.target)}>
-                  Give access
-                </button>
+                {canGive && (
+                  <button type="button" disabled={busy} data-testid={`ws-vault-give-${p.target}`} className={buttonClass}
+                    title="Your passkey gives this machine access to what is stored in this vault"
+                    onClick={() => void grant((t) => t.kind === 'device' && t.target === p.target)}>
+                    Give access
+                  </button>
+                )}
               </li>
             ))}
           </ul>
-          {waiting.length > 1 && (
+          {canGive && waiting.length > 1 && (
             <button type="button" disabled={busy} data-testid="ws-vault-give-all-machines" className={`${buttonClass} mt-2`}
               onClick={() => void grant((t) => waiting.some((w) => w.target === t.target))}>
               Give all {waiting.length} access
