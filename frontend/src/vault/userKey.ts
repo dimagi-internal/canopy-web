@@ -7,7 +7,7 @@ import {
   type VaultKeysetOut,
 } from '@/api/vault'
 import { } from '@/api/problem'
-import { assertWithPrf, PrfUnsupportedError, WRONG_PASSPHRASE, type PrfAssertion } from './prf'
+import { assertWithPrf, PASSKEY_DID_NOT_OPEN, PrfUnsupportedError, WRONG_PASSPHRASE, type PrfAssertion } from './prf'
 import { rememberSelf } from './trust'
 import {
   importPrivateScalar,
@@ -85,6 +85,22 @@ export const prfSeals = (ks: VaultKeysetOut) => ((ks.seals ?? []) as unknown as 
 const passSeals = (ks: VaultKeysetOut) =>
   ((ks.seals ?? []) as unknown as AnySeal[]).filter((s): s is PassphraseSeal => s.alg === '2skd')
 
+/** Open a passkey's seal, or say it did not open. Chrome's own error (`OperationError`) has an EMPTY
+ *  message, which a page showing `e.message` draws as nothing at all. */
+export async function openPasskeySeal(seal: UserKeySeal, userId: string, prf: Uint8Array): Promise<Uint8Array> {
+  try {
+    return await openUserKey(seal, userId, prf)
+  } catch (e) {
+    throw new Error(PASSKEY_DID_NOT_OPEN, { cause: e })
+  }
+}
+
+/** Why a seal did not open, for the server log: the browser's error, not the words shown. */
+const sealError = (e: unknown): string => {
+  const why = e instanceof Error && e.cause ? e.cause : e
+  return `PRF seal did not open: ${why instanceof Error ? `${why.name}: ${why.message}` : String(why)}`
+}
+
 export async function openScalar(ks: VaultKeysetOut, prompt: UnlockPrompt): Promise<Uint8Array> {
   const byPasskey = prfSeals(ks), byPass = passSeals(ks)
   const ask: UnlockAsk = { passkey: byPasskey.length > 0, passphrase: byPass.length > 0,
@@ -113,7 +129,12 @@ export async function openScalar(ks: VaultKeysetOut, prompt: UnlockPrompt): Prom
       fail('passkey', 'passkey answered without a PRF output', 'unsupported')
       throw new PrfUnsupportedError()
     }
-    return openUserKey(seal, ks.user_id, touch.prf)
+    try {
+      return await openPasskeySeal(seal, ks.user_id, touch.prf)
+    } catch (e) {
+      fail('passkey', sealError(e))
+      throw e
+    }
   }
   const code = choice.secretKey?.trim() || rememberedSecretKey(ks.user_id)
   if (!code) {
@@ -187,9 +208,9 @@ export async function unlockWithTouch(ks: VaultKeysetOut, touch: PrfAssertion): 
     return null
   }
   try {
-    return opened(ks, await openUserKey(seal, ks.user_id, touch.prf))
+    return opened(ks, await openPasskeySeal(seal, ks.user_id, touch.prf))
   } catch (e) {
-    reportUnlockFailure(`PRF seal did not open: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`)
+    reportUnlockFailure(sealError(e))
     throw e
   }
 }
