@@ -17,7 +17,7 @@ from apps.brain import context, emit, findings, reading, runs, sources, targets
 from apps.brain.models import BrainOutput, BrainRunRead, BrainTriage, LearningConsent, OutputLineage
 from apps.canopy_sessions.models import Message, Session
 from apps.events.models import Event
-from tests.fixtures.brain_world import aim, brain_world, member, user
+from tests.fixtures.brain_world import aim, brain_world, member, read_page, user
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
@@ -89,7 +89,7 @@ def test_a_session_older_than_the_window_is_never_read_and_a_target_with_only_ol
     _chat(w["ws"], w["alice"], "fresh", age={"days": 2})
     run = _start(w)
     page = reading.read_next(run, limit=5)
-    assert _titles(page) == ["fresh"] and page["done"] is True
+    assert _titles(page) == ["fresh"] and reading.read_next(run, after=page["next_after"], limit=5)["done"] is True
     assert context.document(run)["sessions_due"] == 0
 
 
@@ -141,7 +141,7 @@ def test_counting_what_is_due_costs_the_same_however_many_sessions(w):
 def test_a_session_that_grew_well_past_its_read_is_read_again_from_there(w):
     s = _chat(w["ws"], w["alice"], "long", rows=3)
     first = _start(w)
-    reading.read_next(first, limit=5)
+    read_page(first)
     assert BrainRunRead.objects.get(run=first).through == 2
     runs.finish(first, ok=True)
     _grow(s, w["alice"], 5)

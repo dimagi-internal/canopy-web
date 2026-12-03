@@ -212,6 +212,9 @@ class BrainReadMessage(StrictModel):
     text: str
     author: dict | None = Field(None, description="Who wrote a person's line: user_id or contact_id, and name.")
     tool: dict | None = Field(None, description="On a tool call or its result: the tool's name.")
+    error: bool = Field(False, description="A tool result that came back as an error (kept longer when clipped).")
+    clipped: int | None = Field(None, description="Set when `text` is the head of a longer row: its full length. "
+                                "`brain_read` with `source`, `index` = this row's index - 1 and `whole` serves it whole.")
 
 
 class BrainReadTriage(StrictModel):
@@ -234,6 +237,7 @@ class BrainReadSource(StrictModel):
     projects: list[str] = Field(default_factory=list, description="In a joint run, which of its projects this session "
                                 "is tied to, by handle.")
     triage: BrainReadTriage | None = Field(None, description="Why it was served when it was: its triage verdict.")
+    whole: bool = Field(False, description="Rows served whole (`whole`), for a closer look at a source already read.")
 
 
 class BrainRunBudgetLeft(StrictModel):
@@ -255,7 +259,8 @@ class BrainReadOut(StrictModel):
     next_after: int = Field(description="Pass this back as `after` to read on (with `next_index` when set).")
     next_index: int | None = Field(None, description="When set, pass it as `index` with `next_after`: the rest "
                                    "of a source too large for one call.")
-    done: bool = Field(description="Nothing more is due for this run.")
+    done: bool = Field(description="Nothing more is due for this run. It only comes on an answer that serves "
+                       "nothing: asking past the last page is what shows the last page arrived.")
     project: dict | None = Field(None, description="For a project judge: its outcome and open tasks.")
     revoked: list[int] = Field(default_factory=list, description="Sources removed since this learner learned from "
                                "them: what came from them is withdrawn; do not rely on or rebuild it. Told once.")
@@ -778,6 +783,18 @@ class BrainRunContext(StrictModel):
     how: str
 
 
+class BrainRunRereadIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sources: list[int] | None = Field(None, description="Only these of its sources; by default every read none of "
+                                      "its outputs cites.")
+
+
+class BrainRunRereadOut(StrictModel):
+    run: int
+    unread: int = Field(description="How many of its reads now count as not read: the next run reads them again.")
+
+
 class BrainRunState(StrictModel):
     id: int
     learner: str
@@ -791,6 +808,8 @@ class BrainRunState(StrictModel):
     reads: int = Field(description="Sources it read.")
     sessions: list[BrainRunSession] = Field(description="The ones you read yourself.")
     hidden: int = Field(description="The ones you do not: a count only.")
+    unreceived: int = Field(0, description="Sources served whose arrival the run never showed (it never asked past "
+                            "their page or quoted them): they do not count as learned and are due again.")
     context: BrainRunContext | None = Field(None, description="What the run was told when it started, without the ids "
                                             "of the sessions due (their count stays).")
 

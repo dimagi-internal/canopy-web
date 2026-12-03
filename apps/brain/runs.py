@@ -191,6 +191,20 @@ def finish(run: BrainRun, *, ok: bool) -> None:
         lineage.record_reported(run)       # what the turn said it made outside canopy, failed or not
 
 
+def reread(run: BrainRun, *, sources=None) -> int:
+    """Its owners say a run's reads did not land (`api_manage.reread_run`): mark them unreceived, so they no longer
+    count as learned and the next run of the same feature reads them again, whole. `sources` limits it to those; by
+    default every read of the run that none of its outputs cites (what it quoted, it read)."""
+    qs = BrainRunRead.objects.filter(run=run)
+    if sources is not None:
+        qs = qs.filter(source_id__in=[int(s) for s in sources])
+    else:
+        outputs = [str(pk) for pk in run.outputs.values_list("pk", flat=True)]
+        cited = OutputLineage.objects.filter(output_kind="brain.output", output_id__in=outputs).values("source_id")
+        qs = qs.exclude(source_id__in=cited)
+    return qs.update(received=False, received_through=None)
+
+
 def _close_rederivations(run: BrainRun) -> None:
     """A re-derivation is done once a clean run of its feature for its subject read every source of the output
     that is still open to that feature."""

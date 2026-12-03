@@ -274,11 +274,14 @@ def run_page(user, slugs, *, before: int = 0, limit: int = 25) -> dict:
     rows = page[:limit]
     reads: dict[int, list] = {}
     verdicts: dict[tuple, tuple] = {}
-    for run_id, session_id, score, why in (BrainRunRead.objects.filter(run__in=[r.pk for r in rows])
-                                           .values_list("run_id", "source__session_id", "triage_score",
-                                                        "triage_reason")):
+    unreceived: dict[int, int] = {}
+    for run_id, session_id, score, why, got in (BrainRunRead.objects.filter(run__in=[r.pk for r in rows])
+                                                .values_list("run_id", "source__session_id", "triage_score",
+                                                             "triage_reason", "received")):
         reads.setdefault(run_id, []).append(session_id)
         verdicts[(run_id, session_id)] = (score, why)
+        if not got:
+            unreceived[run_id] = unreceived.get(run_id, 0) + 1
     every = {s for ids in reads.values() for s in ids if s}
     seen = {s.pk: s for s in _readable_sessions(user, slugs).filter(pk__in=every).only("pk", "title", "workspace_id")}
     projects = _projects(user, slugs, {r.subject for r in rows if r.subject_type == "project"})
@@ -298,5 +301,6 @@ def run_page(user, slugs, *, before: int = 0, limit: int = 25) -> dict:
                                                      "title": redact.redact_text(s.title or "")[0],
                                                      "triage_score": verdicts[(r.pk, s.pk)][0],
                                                      "triage_reason": verdicts[(r.pk, s.pk)][1]} for s in shown],
-                    "hidden": len(got) - len(shown), "context": context_shown(r)})
+                    "hidden": len(got) - len(shown), "unreceived": unreceived.get(r.pk, 0),
+                    "context": context_shown(r)})
     return {"runs": out, "next_before": rows[-1].pk if rows else 0, "done": len(page) <= limit}

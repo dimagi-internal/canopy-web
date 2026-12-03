@@ -267,9 +267,8 @@ follows the operator's turn mode and rails. What makes it a learning run:
 
 - **Its context is the learning system's** (`context.py`): the learner, the target, the accountable person, the run,
   the sessions due (by source id and count, never a word) and its budget, in its first prompt (`runs.prompt`) and in
-  its caller envelope as `brain_run` (`harness.caller_context`), read with `who_is_asking`. It is one typed, versioned
-  document (`context.document`, `schemas.BrainRunContext`, `context.VERSION`). The one a run was started with is kept on it (`BrainRun.context`) and shown on the
-  brain page with the run (`state.context_shown`).
+  its caller envelope as `brain_run` (`harness.caller_context`), read with `who_is_asking`. One typed, versioned document
+  (`context.document`), kept on the run (`BrainRun.context`) and shown with it (`state.context_shown`).
 - **It reads the sessions due only through `brain_read`.** Its login reads its own conversation and nothing it is due
   (`access.turn_reach`; the sessions are other people's), so every read is recorded and eligibility, consent and the
   cascade apply unchanged. `brain_read` and `brain_emit` answer only a turn in the run's own conversation while it runs,
@@ -285,15 +284,17 @@ follows the operator's turn mode and rails. What makes it a learning run:
   takes none.
 
 - **`brain_read`** serves the run's next eligible sources once each, best first by triage (below; ties most recently
-  active first by `reading.activity`, the session list's last-activity rule), only those active within its target's window (`budget.lookback_days`, on the
-  target: 14 days for a workspace, 30 for a project unless set; an older session is never read and no run walks back
+  active first by `reading.activity`, the session list's last-activity rule), only those active within its target's window (`budget.lookback_days`; an older session is never read and no run walks back
   through a backlog), leaving out what a clean run of the same feature already read for the same subject. A session
   that grew by `reading.REREAD_ROWS` rows past where its last clean read stopped (`BrainRunRead.through`) is due again
   and served from there (`read_before`). Each through the core read (`transcript_read.read`) in the feature's
   scope (`reading.view_of`; a judge never wider than `opening`), secrets scrubbed, never cut by speaker. One call serves
-  at most `reading.MAX_CHARS`; a source larger than a call pages across calls (`next_index`), never splitting a row. The directives of the people in a source travel with it, and the sources removed since the feature learned
+  at most `reading.MAX_CHARS`, one tool result (`reading.CLIENT_RESULT_CHARS`); a larger source
+  pages (`next_index`), never splitting a row. Rows come as a digest (`reading.digest`; `read_whole` on asking). The directives of the people in a source travel with it, and the sources removed since the feature learned
   from them are named once (`revoked`, from `RevocationNotice`). Every source served is recorded (`BrainRunRead`, a
   `brain.read` event).
+- **Served is not read:** only an acknowledged read is learned (`reading.acknowledge`; undo:
+  `runs.reread`).
 - **Triage** (`triage` module docstring) orders what is due, never filters it: a deterministic, cached, counts-only
   verdict per due session; `brain_read` serves best first and reads any due one by `source`.
 - **`brain_emit`** writes one output of a declared kind, about the run's own subject, citing sources, and a `key`
@@ -441,8 +442,7 @@ run starts, never during one; a run is one turn by construction (its first turn'
 schedule's creator, with who pressed it recorded, or the reason it cannot start. Adding and taking away a target are
 settings of the same people, for `<ws>` or a workspace below it (`api_manage.may_manage_target`).
 A clean end of the run's turn (`signals`, `runs.finish`) makes what it read count as learned; a
-failed one counts nothing and the next fire reads it again. A run open past `BRAIN_RUN_TIMEOUT_SECONDS` (six hours by
-default) is abandoned as failed at the next fire, and its turn is stopped (`harness.cancel_turn`), so nothing runs on
+failed one counts nothing and the next fire reads it again. A run open past `BRAIN_RUN_TIMEOUT_SECONDS` is abandoned as failed at the next fire, and its turn is stopped (`harness.cancel_turn`), so nothing runs on
 for a run that is over. A system run's outputs are findings: they act on nothing by themselves.
 
 The **judge** (layer 3 of the associations; the registered `project-link-judge`) is such a run with the purpose `judge`:

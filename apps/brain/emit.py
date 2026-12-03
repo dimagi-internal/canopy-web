@@ -72,6 +72,8 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
     read = set(BrainRunRead.objects.filter(run=run, source_id__in=ids).values_list("source_id", flat=True))
     if set(ids) - read:
         raise EmitRefusedError(f"cites a source this run did not read: {sorted(set(ids) - read)}")
+    if "evidence" in body:
+        reading.acknowledge(run, sources=named)          # a grounded quote shows what it quotes arrived
     sources = list(BrainSource.objects.filter(pk__in=ids).select_related("session"))
     subject = run.subject_user_id
     for s in sources:

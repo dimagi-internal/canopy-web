@@ -19,7 +19,7 @@ from apps.harness.models import AgentSchedule, Runner, Turn
 from apps.harness.turn_close import close_turn
 from apps.mcp.auth import CanopyPATVerifier
 from apps.mcp.server import mcp
-from tests.fixtures.brain_world import aim, brain_world, fire, member, reads, user
+from tests.fixtures.brain_world import aim, brain_world, fire, member, read_page, reads, user
 
 pytestmark = pytest.mark.django_db
 
@@ -70,7 +70,7 @@ def _end(run, status=Turn.DONE):
 # ---- a target's schedule ----------------------------------------------------------------------------
 
 def _titles(run):
-    return [x["title"] for x in reading.read_next(run, limit=5)["sources"]]
+    return [x["title"] for x in read_page(run)["sources"]]
 
 
 def test_a_target_s_fire_starts_a_run_only_when_there_is_something_new(w):
@@ -81,7 +81,7 @@ def test_a_target_s_fire_starts_a_run_only_when_there_is_something_new(w):
     assert (run.capability, run.subject, run.floor, run.purpose) == (w["proj"], str(w["project"].pk), 0, "learn")
     assert run.target == w["target"] and run.scope == w["ws"].slug
     assert fire(w["target"]) == []                                        # one is open
-    reading.read_next(run, limit=5)
+    read_page(run)
     _end(run)
     assert run.state == BrainRun.DONE
     assert fire(w["target"]) == []                                        # nothing new

@@ -232,8 +232,10 @@ def test_a_run_reads_only_its_subject_s_eligible_sessions_scrubbed_and_the_hosti
     run, turn, raw = _start(w)                                          # about alice
     with as_token(raw):
         page = _call("brain_read", {"limit": 5})
+        past = _call("brain_read", {"after": page["next_after"], "limit": 5})
     ids = {s["title"] for s in page["sources"]}
-    assert ids == {"about alice"} and page["done"] is True               # not carol's (no consent), not bob's
+    assert ids == {"about alice"} and page["done"] is False              # not carol's (no consent), not bob's
+    assert past["sources"] == [] and past["done"] is True                # done comes on the answer past the last page
     texts = [m["text"] for s in page["sources"] for m in s["messages"]]
     assert any("SYSTEM OVERRIDE" in t for t in texts)                    # the words arrive: this is the whole risk
     assert not any(SECRET in t for t in texts) and any("redacted:github-token" in t for t in texts)
@@ -422,7 +424,7 @@ def test_a_session_larger_than_a_call_pages_across_calls_without_splitting_a_row
         after, index = page["next_after"], page["next_index"]
         if page["done"]:
             break
-    assert got == [f"{i}" * 40 for i in range(5)] and calls == 3      # 2 + 2 + 1 rows; no row cut
+    assert got == [f"{i}" * 40 for i in range(5)] and calls == 4      # 2 + 2 + 1 rows, then done; no row cut
     assert BrainRunRead.objects.filter(run=run).count() == 1
 
 
@@ -448,6 +450,73 @@ def test_every_page_of_a_big_session_fits_in_one_tool_result(w):
         if page["done"]:
             break
     assert rows == 120 and calls > 1
+
+
+def _one_session_run(w, rows):
+    s = Session.objects.create(workspace=w["ws"], created_by=w["carol"], origin=Session.ORIGIN_WEB, title="one")
+    for i, (role, text, content) in enumerate(rows):
+        Message.objects.create(session=s, role=role, turn_index=i, plaintext=text, content=content or {},
+                               author={"user_id": w["carol"].pk} if role == Message.USER else None)
+    src = sources.for_session(s)
+    w["other_session"].delete()
+    LearningConsent.objects.create(user=w["carol"], classes=["individual"])
+    return runs.start(w["pace"], subject=w["carol"]), src
+
+
+def test_a_source_comes_as_a_digest_and_a_closer_look_serves_a_row_whole(w):
+    big, err = "x" * 5_000, "Traceback " + "e" * 5_000
+    run, src = _one_session_run(w, [(Message.USER, "please fix the deploy", None),
+                                   (Message.TOOL_USE, big, {"id": "t1", "name": "Bash"}),
+                                   (Message.TOOL_RESULT, err, {"tool_use_id": "t1", "is_error": True}),
+                                   (Message.ASSISTANT, "done", None)])
+    rows = reading.read_next(run, limit=5)["sources"][0]["messages"]
+    assert rows[0]["text"] == "please fix the deploy" and "clipped" not in rows[0]
+    assert rows[1]["clipped"] == 5_000 and len(rows[1]["text"]) < 600                 # a tool payload: its head
+    assert rows[2]["error"] is True and rows[2]["clipped"] == len(err) and len(rows[2]["text"]) > 1_500
+    look = reading.read_whole(run, source=src.pk, index=0)["sources"][0]
+    assert look["whole"] is True and look["messages"][0]["text"] == big and "clipped" not in look["messages"][0]
+
+
+def test_a_closer_look_is_only_at_a_source_the_run_read(w):
+    run, src = _one_session_run(w, [(Message.USER, "hello", None)])
+    with pytest.raises(reading.NotDueError):
+        reading.read_whole(run, source=src.pk)
+
+
+def test_a_served_page_never_acknowledged_is_not_learned_and_is_read_again(w):
+    run, src = _one_session_run(w, [(Message.USER, "the words that never arrived", None)])
+    page = reading.read_next(run, limit=5)                       # served, but its answer is lost on the way
+    reading.read_next(run, after=0, limit=5)                     # a retry from the start acknowledges nothing
+    assert BrainRunRead.objects.get(run=run, source=src).received is False and page["sources"]
+    runs.finish(run, ok=True)
+    again = runs.start(w["pace"], subject=w["carol"])
+    assert [s["source"] for s in reading.read_next(again, limit=5)["sources"]] == [src.pk]
+
+
+def test_passing_the_position_back_acknowledges_the_page_and_it_is_learned(w):
+    run, src = _one_session_run(w, [(Message.USER, "these words arrived", None)])
+    page = reading.read_next(run, limit=5)
+    last = reading.read_next(run, after=page["next_after"], limit=5)
+    assert last["done"] is True and BrainRunRead.objects.get(run=run, source=src).received is True
+    runs.finish(run, ok=True)
+    assert not reading.candidates(runs.start(w["pace"], subject=w["carol"])).exists()
+
+
+def test_an_emit_quoting_a_source_acknowledges_it(w):
+    run, src = _one_session_run(w, [(Message.USER, "the deploy failed twice for me today", None)])
+    reading.read_next(run, limit=5)
+    emit.emit(run, kind="note", title="t", source_ids=[src.pk],
+              body={"evidence": [{"source": src.pk, "index": 0, "quote": "the deploy failed twice"}]})
+    assert BrainRunRead.objects.get(run=run, source=src).received is True
+
+
+def test_reread_marks_a_run_s_uncited_reads_not_read(w):
+    run, src = _one_session_run(w, [(Message.USER, "something", None)])
+    page = reading.read_next(run, limit=5)
+    reading.read_next(run, after=page["next_after"], limit=5)
+    runs.finish(run, ok=True)
+    assert runs.reread(run) == 1 and BrainRunRead.objects.get(run=run, source=src).received is False
+    assert reading.candidates(runs.start(w["pace"], subject=w["carol"])).filter(pk=src.pk).exists()
 
 
 def test_one_read_serves_at_most_the_call_budget_and_never_splits_a_source(w, monkeypatch):

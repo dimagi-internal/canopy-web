@@ -519,6 +519,16 @@ class BrainRunRead(models.Model):
     #: The triage verdict it was served under (`triage`): its score and one-line reason. Null: read before triage.
     triage_score = models.IntegerField(null=True, blank=True)
     triage_reason = models.CharField(max_length=200, blank=True, default="")
+    #: Whether the run showed it got what it was served (`reading.acknowledge`): a later `brain_read` passing back the
+    #: position that page handed out, or an emit quoting the source. Serving is not reading: an answer can be lost on
+    #: the way (too large for the client, a dropped call), and only a received read counts as learned. Existing rows
+    #: (read before receipts were kept) count as received.
+    received = models.BooleanField(default=True)
+    #: How far the run is known to have got (`through` when it last acknowledged); a re-read resumes from here.
+    received_through = models.IntegerField(null=True, blank=True)
+    #: The position (`next_after`, `next_index`) of the page that last served it: passing it back acknowledges it.
+    page_after = models.IntegerField(null=True, blank=True)
+    page_index = models.IntegerField(null=True, blank=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["run", "source"], name="brain_run_reads_once")]

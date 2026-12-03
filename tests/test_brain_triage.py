@@ -17,7 +17,7 @@ from apps.agents.models import Agent
 from apps.brain import context, reading, runs, sources, targets, triage
 from apps.brain.models import BrainRunRead, BrainTriage, LearningConsent
 from apps.canopy_sessions.models import Message, Session, SessionParticipant
-from tests.fixtures.brain_world import aim, brain_world, member, user
+from tests.fixtures.brain_world import aim, brain_world, member, read_page, user
 
 pytestmark = pytest.mark.django_db
 
@@ -139,7 +139,7 @@ def test_a_narrowed_scope_never_scores_what_it_cannot_read(w):
 def test_a_grown_session_is_scored_on_its_new_rows_only(w):
     s = _chat(w["ws"], w["alice"], "long", [("user", "no, wrong"), _err(), _err()])
     first = _start(w)
-    reading.read_next(first, limit=5)
+    read_page(first)
     runs.finish(first, ok=True)
     _add(s, w["alice"], [("assistant", "ok")] * reading.REREAD_ROWS)
     again = _start(w)

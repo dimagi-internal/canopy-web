@@ -10,8 +10,13 @@ window (`budget.lookback_days`): an older one is never read, and nothing walks b
 Each source comes through the core read (`transcript_read.read`) in the feature's `scope` (the whole session unless
 narrowed: every row, tool calls and results included), secrets scrubbed by `common.redact`, never a sensitive or a
 contact's conversation (those are not eligible). A session shared by several people comes whole: consent decides
-WHICH sessions a learner reads, never which lines of one. One call serves at most `MAX_CHARS` and never splits a
-source that fits in a call; one larger than a call pages across calls (`next_index`), never splitting a row. Every
+WHICH sessions a learner reads, never which lines of one. A source comes as a digest (`digest`: every row, a tool's
+payload only its head, each cut row marked `clipped`); `read_whole` serves rows of one already read whole. One call
+serves at most `MAX_CHARS` (an answer must fit in one tool result of the client: `CLIENT_RESULT_CHARS`) and never
+splits a source that fits in a call; one larger than a call pages across calls (`next_index`), never splitting a row.
+Serving is not reading: a read counts as learned only once the run shows it arrived (`acknowledge`: the next call
+carries the position that page handed out, or an emit quotes it), and `done` comes only on an answer serving nothing,
+so the last page is acknowledged too. Every
 source served is recorded (`BrainRunRead`, and a `brain.read` event) and the directives of the people in it travel
 with it; the sources removed since the feature learned from them for this subject are named (`revoked`). Nothing is
 read in a workspace whose "Learning reads" is off (`eligibility.explain`). A run reads at most its target's budget of
@@ -53,6 +58,11 @@ from .models import (
 MAX_SOURCES, MAX_CHARS = 5, 60_000
 #: The serialized answer a client can take in one tool result.
 CLIENT_RESULT_CHARS = 100_000
+#: The digest a learner reads (`digest`): every row, in order, but a tool call or result shows only its head (an
+#: error result more of it) and a very long line of a person or agent is cut, each marked `clipped` with its full
+#: length. A learner looks for what happened between people and agents; a tool's raw payload is mostly bulk, and a
+#: whole one is a `whole` read away. A row read `whole` is still cut at `MAX_CHARS`, so no one row can overflow a call.
+TOOL_CLIP, ERROR_CLIP, TEXT_CLIP = 500, 2_000, 20_000
 #: The purpose of a run that decides which project sessions belong to (layer 3 of `associate`): it is served
 #: the title and the person's opening lines only (the core read's `opening` view), and the project's outcome and
 #: open tasks beside them.
@@ -134,9 +144,10 @@ def candidates(run: BrainRun, after: int = 0):
         qs = qs.exclude(pk__in=BrainRunRead.objects.filter(run_id=run.pk).values("source_id"))
     done, redo = _clean_reads(run), _redo(run)
     qs = qs.annotate(_read=Exists(done.filter(source_id=OuterRef("pk"))),
-                     _unknown=Exists(done.filter(source_id=OuterRef("pk"), through__isnull=True)),
+                     _unknown=Exists(done.filter(source_id=OuterRef("pk"), through__isnull=True,
+                                                 received_through__isnull=True)),
                      _through=Subquery(done.filter(source_id=OuterRef("pk")).values("source_id")
-                                       .annotate(m=Max("through")).values("m")[:1]),
+                                       .annotate(m=Max(Coalesce("received_through", "through"))).values("m")[:1]),
                      _redo=Q(pk__in=redo))
     due = Q(_read=False) | Q(_redo=True)
     if run.purpose != JUDGE:
@@ -185,8 +196,10 @@ def subtree(slug: str) -> set[str]:
 
 
 def _clean_reads(run: BrainRun):
+    """What a clean run of this feature read for this subject AND showed it received (`acknowledge`): a source served
+    whose answer never arrived is not learned, so it stays due."""
     return BrainRunRead.objects.filter(run__capability_id=run.capability_id, run__subject_type=run.subject_type,
-                                       run__subject=run.subject, run__state=BrainRun.DONE)
+                                       run__subject=run.subject, run__state=BrainRun.DONE, received=True)
 
 
 def _redo(run: BrainRun):
@@ -238,6 +251,75 @@ def _directives(source: BrainSource, cls: str) -> list[str]:
     return sorted({d for c in rows if cls in (c.classes or []) for d in (c.directives or [])})
 
 
+def _clip(row: dict, cap: int) -> dict:
+    text = row["text"]
+    if len(text) > cap:
+        row["text"], row["clipped"] = text[:cap] + " …", len(text)
+    return row
+
+
+def _is_error(m) -> bool:
+    return m.role == Message.TOOL_RESULT and isinstance(m.content, dict) and bool(m.content.get("is_error"))
+
+
+def digest(row: dict, m) -> dict:
+    """The row as a learner reads it first (`transcript_read.read`'s `shape`): see `TOOL_CLIP`."""
+    if _is_error(m):
+        row["error"] = True
+    if m.role in (Message.TOOL_USE, Message.TOOL_RESULT):
+        return _clip(row, ERROR_CLIP if row.get("error") else TOOL_CLIP)
+    return _clip(row, TEXT_CLIP)
+
+
+def whole(row: dict, m) -> dict:
+    """The row whole, cut only where one row alone would overflow a call."""
+    if _is_error(m):
+        row["error"] = True
+    return _clip(row, MAX_CHARS)
+
+
+def acknowledge(run: BrainRun, *, after: int | None = None, index: int | None = None, sources=None) -> int:
+    """Mark served reads received: those of the page whose position (`next_after`, and `next_index` when it set one)
+    the caller passed back, or the `sources` an emit quoted. Only a call that carries what that page handed out shows
+    it arrived: a retry from the start, or a read of some other source, does not. Returns how many were marked."""
+    qs = BrainRunRead.objects.filter(run=run, received=False)
+    if sources is not None:
+        qs = qs.filter(source_id__in=list(sources))
+    elif after is None:
+        return 0
+    else:
+        qs = qs.filter(page_after=after)
+        qs = qs.filter(page_index=index) if index is not None else qs.filter(page_index__isnull=True)
+    return qs.update(received=True, received_through=F("through"))
+
+
+def read_whole(run: BrainRun, *, source: int, index: int | None = None, turn_id: str = "") -> dict:
+    """A closer look at a source this run already read: its rows after `index`, whole (`whole`), up to a call's
+    worth (`next_index` reads on). It serves nothing new to the run (no source is added, the budget is untouched) but
+    is recorded like any read."""
+    if (learning_reads.run_refusal(run.capability, run.subject, run.scope) or not run.capability.enabled
+            or run.state != BrainRun.OPEN):
+        raise NotReadingError("this run may not read")
+    if not BrainRunRead.objects.filter(run=run, source_id=source).exists():
+        raise NotDueError(f"source {source} is not one this run has read: read it first, then look closer")
+    src = eligible_for(run).filter(pk=source).select_related("session").first()
+    if src is None:
+        raise NotDueError(f"source {source} is no longer open to this run")
+    view = view_of(run)
+    got = transcript_read.read(src.session, view=view, scrub=True, after=index, max_chars=MAX_CHARS, shape=whole)
+    readers.record_read(reader=None, capability=run.capability.slug, purpose=run.purpose, session=src.session,
+                        sources=[src], turn_id=turn_id)
+    left = budget.run_left(run)
+    return {"run": run.pk, "learner": run.capability.slug, "purpose": run.purpose, "subject_type": run.subject_type,
+            "subject": run.subject, "view": view, "next_after": 0, "next_index": got.next_after, "done": False,
+            "revoked": [], "budget": _budget(run, left, ""),
+            "sources": [{"source": src.pk, "kind": src.kind, "workspace": src.workspace_id,
+                         "title": redact.redact_text(src.session.title or "")[0], "started_at": src.session.created_at,
+                         "messages": got.messages, "truncated": got.truncated, "next_index": got.next_after,
+                         "whole": True, "directives": _directives(src, run.capability.purpose_class),
+                         "projects": tied_to(run, src)}]}
+
+
 def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_id: str = "",
               index: int | None = None, source: int | None = None) -> dict:
     """Serve the next sources due (best first: `ordered`), or the one due source named by `source` (`NotDueError`
@@ -247,6 +329,7 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
     if (learning_reads.run_refusal(run.capability, run.subject, run.scope) or not run.capability.enabled
             or run.state != BrainRun.OPEN):
         raise NotReadingError("this run may not read")
+    acknowledge(run, after=after, index=index)          # the caller carried the last page's position: it arrived
     limit = max(1, min(int(limit), MAX_SOURCES))
     left = budget.run_left(run)
     wanted = source
@@ -275,7 +358,8 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
         for i, source in enumerate(page):
             start = index if index is not None else resume_after(source)
             room = MAX_CHARS - used
-            got = transcript_read.read(source.session, view=view, scrub=True, after=start, max_chars=room)
+            got = transcript_read.read(source.session, view=view, scrub=True, after=start, max_chars=room,
+                                       shape=digest)
             if served and (got.truncated or got.chars > room):
                 page = page[:i]                         # the call is full: this one and the rest come next call
                 break
@@ -284,8 +368,8 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
                                                                     else start if start is not None else -1)
             verdict = getattr(source, "_triage", None)
             row, _ = BrainRunRead.objects.get_or_create(
-                run=run, source=source, defaults=({"triage_score": verdict.score, "triage_reason": verdict.reason}
-                                                  if verdict is not None else {}))
+                run=run, source=source, defaults={"received": False, **(
+                    {"triage_score": verdict.score, "triage_reason": verdict.reason} if verdict is not None else {})})
             if through is not None and (row.through is None or through > row.through):
                 BrainRunRead.objects.filter(pk=row.pk).update(through=through)
             readers.record_read(reader=None, capability=run.capability.slug, purpose=run.purpose,
@@ -308,12 +392,19 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
         last = page[-1].pk - 1                          # read on in the same source
     else:
         last = page[-1].pk if page else after
+    if served:
+        # What this page hands out is what acknowledges it: the next call passing it back shows it arrived.
+        BrainRunRead.objects.filter(run=run, source_id__in=[x["source"] for x in served]).update(
+            page_after=last, page_index=next_index)
     left = budget.run_left(run)
     stopped = "sources" if left["sources"] <= 0 and next_index is None else ""
+    # `done` only on an answer that serves nothing, so the caller always asks once past its last page: that ask is
+    # what acknowledges the last page.
     out = {"run": run.pk, "learner": run.capability.slug, "purpose": run.purpose,
            "subject_type": run.subject_type, "subject": run.subject, "sources": served, "view": view,
            "next_after": last, "next_index": next_index,
-           "done": bool(stopped) or (next_index is None and not candidates(run).exists()), "revoked": revoked,
+           "done": not served and (bool(stopped) or (next_index is None and not candidates(run).exists())),
+           "revoked": revoked,
            "budget": _budget(run, left, stopped)}
     if run.purpose == JUDGE and run.subject_type == "project":
         out["project"] = _project_context(run)
