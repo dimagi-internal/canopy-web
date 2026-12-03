@@ -222,6 +222,17 @@ below. Read it, verify the state yourself, then report and wait; do not start \
 new work or redo anything already described as shipped.
 """
 
+#: The same, for a session that was cut off to be moved (`carry_on.py`): the note at
+#: the end of the prompt says what to do, and it is not "wait".
+CARRY_ON_PREAMBLE = """\
+**This session has been transferred from {source} to {target}, part way through its work.**
+
+You are a FRESH session picking up this thread. The conversation above happened \
+on another box, in a different checkout — you do NOT have it in context, even \
+though the chat history is showing it to you. Everything you can rely on is \
+below. Read it and verify the state yourself, then do what the note at the end says.
+"""
+
 
 def _initiator(initiator, user, via: str):
     """The turn's asker (`apps/harness/initiator.py`). Callers pass it, because
@@ -269,7 +280,7 @@ def cli_switch_refusal(session: Session, cli: str) -> str | None:
 
 
 def transfer_session(*, session: Session, placement: str, brief: str = "", user=None,
-                     initiator=None, cli: str = ""):
+                     initiator=None, cli: str = "", cut_off: bool = False, cut_off_turn=None):
     """Move a live session onto another runner, carrying its history AND its work.
 
     What a transfer has to do, which pinning a turn alone does NOT:
@@ -294,6 +305,10 @@ def transfer_session(*, session: Session, placement: str, brief: str = "", user=
 
     `cli` continues the conversation on another agent CLI (`cli_switch_refusal`):
     the target must have it, and starts it fresh — nothing resumes across CLIs.
+
+    `cut_off`: its work was stopped to make this move, so the turn on the target
+    carries on with it, as `cut_off_turn` (the stopped run) was asked to
+    (`carry_on.py`), instead of reporting and waiting.
 
     `placement` is a runner UUID (resolved through the same `_placeable_runner`
     gate `send_message` uses, so a foreign or non-session-capable box is refused
@@ -331,7 +346,8 @@ def transfer_session(*, session: Session, placement: str, brief: str = "", user=
         # only record of which task on which box holds the work.
         h = handoff.begin(session=session, binding=binding, source=source, target=target,
                           brief=brief, user=user,
-                          initiator=_initiator(initiator, user, "transfer"), to_cli=to_cli)
+                          initiator=_initiator(initiator, user, "transfer"), to_cli=to_cli,
+                          cut_off=cut_off, cut_off_turn=cut_off_turn)
 
         binding.runner = target
         binding.transferred_from = source

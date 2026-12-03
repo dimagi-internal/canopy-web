@@ -1130,6 +1130,12 @@ class SessionHandoff(models.Model):
     requested_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     brief = models.TextField(blank=True, default="")
+    # The session was cut off to be moved: its turn on the target carries on with the
+    # work instead of reporting and waiting. `carries_on_from` is the run that was cut
+    # off, whose asker and access the carrying-on turn keeps.
+    carry_on = models.BooleanField(default=False, db_default=False)
+    carries_on_from = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True,
+                                        blank=True, related_name="+")
     # The asker, as the transfer turn will carry it (`apps/harness/initiator.py`).
     initiator = models.JSONField(null=True, blank=True, default=None)
     # Pack the Claude transcript too: the target runs Claude itself and can resume it.

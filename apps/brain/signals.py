@@ -13,6 +13,7 @@ from django.db import transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
+from apps.harness import services as harness_services
 from apps.harness.models import Turn
 from apps.harness.signals import session_content_deleted, turn_closed
 
@@ -93,6 +94,8 @@ def _run_ends_with_its_turn(sender, turn, **kwargs):
     learned (`runs.finish`)."""
     if turn.status not in Turn.TERMINAL or not turn.chat_session_id:
         return
+    if harness_services.cut_off_for_move(turn):
+        return      # another turn carries on with the run on the next runner, and ends it
     run = BrainRun.objects.filter(session_id=turn.chat_session_id, state=BrainRun.OPEN).select_related("capability").first()
     if run is not None:
         runs.finish(run, ok=turn.status == Turn.DONE)

@@ -1,4 +1,4 @@
-"""A runner leaving: emptying a box without interrupting anyone, so machines can be
+"""A runner leaving: emptying a box without losing anyone's work, so machines can be
 rotated routinely (`RunnerLeave`).
 
 Marking a box leaving (`start`) names where its sessions go — one runner, or any
@@ -14,6 +14,22 @@ runner the person administers that can take each session (`_target`). From then:
   The move is an ordinary transfer (`transfer_requests.request` →
   `placement.transfer_session`): the source packs its work, the target restores and
   verifies it, the source closes its task only after that (`handoff.py`).
+* **Running work gets a time limit** (`RunnerLeave.deadline`; 30 minutes unless the
+  leave says otherwise, and it can say no limit). Up to it nothing is interrupted. Past
+  it, what still drives a session is stopped (`_cut_off`, through
+  `control.cut_off_session`), the box reports it stopped, and only then does the session
+  move, so its files are packed after the agent has stopped writing. Its turn on the
+  target carries on with the work (`carry_on.py`). A stop that does not take is asked
+  for again every `STOP_RETRY`, and after `STOP_GIVE_UP` the session is refused with the
+  reason: the box stays. Only a session that can move now is stopped, so no run is cut
+  off for nothing; one that then cannot move carries on where it is (`_resume_here`).
+* **Waiting for a person is not work in progress.** A session whose run is blocked on a
+  question (`carry_on.question_of`) is cut off and moved at once, whatever the limit,
+  and asks the question again on the target.
+* **Three things are never cut off.** A sensitive conversation: its files and its
+  transcript are never packed, so stopping it would lose both; it moves when its run
+  ends. A plain job, and a turn with no open session: nothing could carry on from where
+  they stopped, so they run to their end and the box waits for them.
 * **No turn stays pinned to it** (`unpin`, every pass): a chat turn follows its
   session's binding, any other turn goes back to its routing. A pin made before the
   leave, or by a send that read the binding before a move committed, is released.
@@ -44,6 +60,7 @@ Idempotent, and safe when two drains overlap: a drain holds the leave's row
 """
 from __future__ import annotations
 
+import datetime as dt
 import logging
 
 from django.db import transaction
@@ -52,31 +69,55 @@ from django.utils import timezone
 
 from apps.harness import initiator as who
 from apps.harness import runners as harness_runners
+from apps.harness import sensitivity
+from apps.harness import services as harness_services
 from apps.harness.models import Runner, RunnerAssignment, RunnerLeave, Turn
 from apps.harness.routing import EXECUTING
 from apps.harness.turn_close import close_turn
 
-from . import access, housekeeping, ownership, placement, staleness, transfer_requests
+from . import access, carry_on, control, housekeeping, ownership, placement, staleness
+from . import transfer_requests
 from .models import Session, SessionHandoff
 
 logger = logging.getLogger(__name__)
 
 MOVED, CLOSED, REFUSED = RunnerLeave.MOVED, RunnerLeave.CLOSED, RunnerLeave.REFUSED
+FINISHED, STOPPED, ASKING = RunnerLeave.FINISHED, RunnerLeave.STOPPED, RunnerLeave.ASKING
 #: A remaining session's state in `report`: no outcome yet.
 WAITING = "waiting"
 
-#: What the transfer turn on the target is told, after the transfer preamble.
+#: A stop that has not taken is asked for again after this long (`INTERRUPT_TTL`, how
+#: long a recorded one stays on offer), and given up on after the second.
+STOP_RETRY = control.INTERRUPT_TTL
+STOP_GIVE_UP = dt.timedelta(minutes=10)
+#: Who the stopped run's ledger says stopped it ("Stopped by …").
+STOPPED_BY = "canopy, to move it to another machine"
+
+#: `start(time_limit_minutes=…)`: the caller named no limit.
+UNSET = object()
+
+#: What the transfer turn of an idle session is told, after the transfer preamble. One
+#: that was cut off gets `carry_on.brief` instead.
 BRIEF = ("{source} is being retired, so this conversation was moved here without "
          "anyone asking. Check the state above, say briefly where things stand, and wait.")
 
 
 # ---- marking a box leaving -----------------------------------------------------
 
-def start(*, runner: Runner, to_runner: Runner | None, user, note: str = "") -> RunnerLeave:
+def start(*, runner: Runner, to_runner: Runner | None, user, note: str = "",
+          time_limit_minutes=UNSET) -> RunnerLeave:
     """Mark `runner` leaving for `to_runner` (None: any runner `user` administers that
-    can take each session). Starting it again resets what it refused, so those
-    sessions are tried once more; it keeps `started_at`. Raises ValueError for a target that can never take
-    the box's sessions, PermissionError for one `user` does not administer."""
+    can take each session). `time_limit_minutes`: how long running work gets before it
+    is stopped; None for no limit, and the default is
+    `RunnerLeave.DEFAULT_TIME_LIMIT_MINUTES`.
+
+    Starting it again resets what it refused, so those sessions are tried once more; it
+    keeps `started_at`. **The limit is changed only by naming one**: a retry that names
+    none keeps the deadline already running, so it can neither shorten nor extend what
+    people were told; one that names a limit counts it from now.
+
+    Raises ValueError for a target that can never take the box's sessions,
+    PermissionError for one `user` does not administer."""
     if to_runner is not None:
         if to_runner.pk == runner.pk:
             raise ValueError("a runner cannot leave for itself")
@@ -89,18 +130,41 @@ def start(*, runner: Runner, to_runner: Runner | None, user, note: str = "") -> 
                                   "wait for one of its administrators to approve each move")
     # `started_at` is when the box first started leaving: starting it again (the
     # retry) keeps it, and nothing the report counts depends on it.
-    leave, _ = RunnerLeave.objects.update_or_create(runner=runner, defaults={
-        "to_runner": to_runner, "to_any": to_runner is None, "started_by": user,
-        "note": (note or "")[:300], "outcomes": {}, "last_drained_at": None,
-    })
+    now = timezone.now()
+    with transaction.atomic():
+        was = RunnerLeave.objects.select_for_update().filter(runner=runner).first()
+        limit = {}
+        if time_limit_minutes is not UNSET or was is None:
+            minutes = (RunnerLeave.DEFAULT_TIME_LIMIT_MINUTES if time_limit_minutes is UNSET
+                       else time_limit_minutes)
+            limit = {"time_limit_minutes": minutes,
+                     "deadline": None if minutes is None else now + dt.timedelta(minutes=minutes)}
+        leave, _ = RunnerLeave.objects.update_or_create(runner=runner, defaults={
+            "to_runner": to_runner, "to_any": to_runner is None, "started_by": user,
+            "note": (note or "")[:300], "outcomes": {}, "last_drained_at": None,
+            # A run stopped before the retry still carries on where it lands; what is
+            # forgotten is how long the box was given to stop it.
+            "stops": {sid: {**s, "asks": 0} for sid, s in ((was.stops if was else None) or {}).items()},
+            **limit,
+        })
     logger.info("runner %s leaving for %s, started by %s", runner.name,
                 to_runner.name if to_runner else "any runner", getattr(user, "pk", None))
     return leave
 
 
 def cancel(runner: Runner) -> bool:
-    """Stop the leave: the box claims work again. What already moved stays moved."""
-    return RunnerLeave.objects.filter(runner=runner).delete()[0] > 0
+    """Stop the leave: the box claims work again. What already moved stays moved, and a
+    run it had stopped to move its session carries on here."""
+    with transaction.atomic():
+        leave = RunnerLeave.objects.select_for_update(of=("self",)).select_related("runner").filter(
+            runner=runner).first()
+        if leave is None:
+            return False
+        for session in Session.objects.filter(pk__in=list(leave.stops or {}), status=Session.ACTIVE,
+                                              runner_binding__runner=runner):
+            _resume_here(leave, session)
+        leave.delete()
+    return True
 
 
 def _may_move_onto(user, source: Runner, target: Runner) -> bool:
@@ -124,7 +188,8 @@ def _open_sessions(runner: Runner):
 
 def drain(runner_id, *, session_ids=None) -> dict | None:
     """Move, close or refuse every open session on a leaving runner that no turn
-    drives now. None when the runner is not leaving or another drain holds it."""
+    drives now, and stop what still drives one past the deadline. None when the runner
+    is not leaving or another drain holds it."""
     with transaction.atomic():
         leave = (RunnerLeave.objects.select_for_update(skip_locked=True, of=("self",))
                  .select_related("runner", "to_runner", "started_by")
@@ -135,8 +200,14 @@ def drain(runner_id, *, session_ids=None) -> dict | None:
         if session_ids is not None:
             rows = rows.filter(pk__in=list(session_ids))
         outcomes = dict(leave.outcomes or {})
+        leave.stops = dict(leave.stops or {})
+        leave.to_cut_off = []  # sessions `_cut_off` decided on this pass
         for session in rows.order_by("created_at"):
-            if (outcomes.get(str(session.pk)) or {}).get("outcome") == REFUSED:
+            was = outcomes.get(str(session.pk)) or {}
+            # Refused once, except one refused because its run would not stop: when
+            # that run does end, the session still has to move and carry on.
+            if was.get("outcome") == REFUSED and not (
+                    was.get("unstopped") and not placement.busy_reason(session)):
                 continue
             outcomes.pop(str(session.pk), None)  # a WAITING note is redone every pass
             try:
@@ -148,8 +219,15 @@ def drain(runner_id, *, session_ids=None) -> dict | None:
             if result is not None:
                 outcomes[str(session.pk)] = {**result, "at": timezone.now().isoformat()}
         leave.outcomes, leave.last_drained_at = outcomes, timezone.now()
-        leave.save(update_fields=["outcomes", "last_drained_at"])
+        leave.save(update_fields=["outcomes", "stops", "last_drained_at"])
         unpin(leave)
+    # After the commit: a box can report the run stopped at once, and the drain that
+    # starts then must find this row free and the stop recorded.
+    for session in leave.to_cut_off:
+        try:
+            control.cut_off_session(session, by=STOPPED_BY)
+        except Exception:  # noqa: BLE001 — asked again after STOP_RETRY
+            logger.exception("leave of %s: could not stop session %s", leave.runner.name, session.pk)
     return report(leave)
 
 
@@ -206,44 +284,170 @@ def cancel_stale(runner: Runner, turns) -> int:
 def drain_one(leave: RunnerLeave, session: Session) -> dict | None:
     """What the leave does with one session now: a {outcome, why, to} it is done
     with, or None while a turn still drives it (it is tried again when that ends)."""
+    sid = str(session.pk)
     if placement.busy_reason(session):
-        return None
+        return _cut_off(leave, session)
+    cut, question, problem = _how_it_ended(leave, session)
+    if problem:
+        return _refused(problem)
+    ended = ASKING if question is not None else STOPPED if cut is not None else FINISHED
     # Someone is waiting on it (a message queued while it was busy): it moves, and
-    # their message runs on the target — closing it would cancel that message.
+    # their message runs on the target — closing it would cancel that message. One cut
+    # off is not finished, whatever the housekeeping would say of it.
     waiting = Turn.objects.filter(chat_session=session, status=Turn.QUEUED).exists()
-    if not waiting and (why := _close_if_dead(session)) is not None:
-        return {"outcome": CLOSED, "why": why, "to": ""}
-    user = leave.started_by
-    if user is None or not access.may_move(user, session):
-        return _refused(f"{getattr(user, 'email', '') or 'whoever started the leave'} may not "
-                        "move this session: they cannot read it, or its content was deleted")
-    target, why, later = _target(leave, session)
+    if ended == FINISHED and not waiting and (why := _close_if_dead(session)) is not None:
+        leave.stops.pop(sid, None)
+        return {"outcome": CLOSED, "why": why, "to": "", "ended": FINISHED}
+    target, why, later = _movable(leave, session)
     if target is None:
-        return {"outcome": WAITING, "why": why, "to": ""} if later else _refused(why)
-    source = leave.runner
+        if later:
+            return {"outcome": WAITING, "why": why, "to": ""}
+        _resume_here(leave, session)
+        return _refused(why)
+    user, source = leave.started_by, leave.runner
     # A transfer turn still waiting to bring it HERE must not follow it on.
     cancel_stale(source, Turn.objects.filter(chat_session=session))
     try:
         _req, moved = transfer_requests.request(
-            session=session, runner_value=str(target.pk), brief=BRIEF.format(source=source.name),
-            user=user, initiator=who.for_user(user, via="leave", assurance=""))
+            session=session, runner_value=str(target.pk), user=user,
+            initiator=who.for_user(user, via="leave", assurance=""),
+            brief=(BRIEF.format(source=source.name) if ended == FINISHED else
+                   carry_on.brief(source=source.name, turn=cut, question=question)),
+            cut_off=ended != FINISHED, cut_off_turn=cut)
     except RuntimeError:
         return None  # a turn started in between: it moves when that one ends
     except (LookupError, ValueError, FileExistsError) as exc:
+        _resume_here(leave, session)
         return _refused(str(exc))
     if moved is None:
+        _resume_here(leave, session)
         return _refused(f"waiting on an administrator of {target.name} to approve the move")
+    leave.stops.pop(sid, None)
     # A message pinned to the leaving box (`placement="wait"`) follows the session.
     Turn.objects.filter(chat_session=session, status=Turn.QUEUED,
                         pinned_runner=source).update(pinned_runner=target)
     h = session.handoffs.first()
     note = (h.capture_note if h is not None and h.capture_status != SessionHandoff.PENDING
             else "")
-    return {"outcome": MOVED, "why": note, "to": target.name}
+    return {"outcome": MOVED, "why": note, "to": target.name, "ended": ended}
 
 
-def _refused(why: str) -> dict:
-    return {"outcome": REFUSED, "why": why[:500], "to": ""}
+def _refused(why: str, **extra) -> dict:
+    return {"outcome": REFUSED, "why": why[:500], "to": "", **extra}
+
+
+def _movable(leave: RunnerLeave, session: Session) -> tuple[Runner | None, str, bool]:
+    """Where `session` may go under this leave, or (None, why not, try again later)."""
+    user = leave.started_by
+    if user is None or not access.may_move(user, session):
+        return None, (f"{getattr(user, 'email', '') or 'whoever started the leave'} may not "
+                      "move this session: they cannot read it, or its content was deleted"), False
+    return _target(leave, session)
+
+
+# ---- past the deadline -----------------------------------------------------------
+
+def _driving(session: Session):
+    """The run that drives `session`, newest first: the one executing, or — on a laptop,
+    where a run goes terminal as soon as its prompt is typed — the last that did."""
+    turns = staleness.driving_turns_of(session).filter(rides_turn__isnull=True, claimed_at__isnull=False)
+    return (turns.filter(status__in=list(EXECUTING)).order_by("-created_at").first()
+            or turns.order_by("-created_at").first())
+
+
+def _blocked_on(session: Session) -> str | None:
+    """The question a busy session is waiting for a person to answer, when that is all
+    it is doing: a subagent still working is work in progress."""
+    binding = getattr(session, "runner_binding", None)
+    if binding is None or any(a.get("state") == "running" for a in binding.subagents or []
+                              if isinstance(a, dict)):
+        return None
+    return carry_on.question_of(binding)
+
+
+def _cut_off(leave: RunnerLeave, session: Session) -> dict | None:
+    """A turn still drives `session`. None to leave it running: the limit has not run
+    out, or it must not be stopped. Otherwise record the stop for `drain` to send
+    (`leave.to_cut_off`) and say where it stands."""
+    sid, now = str(session.pk), timezone.now()
+    stop = leave.stops.get(sid)
+    if not stop or not stop.get("asks"):
+        question = _blocked_on(session) if not stop else stop.get("question")
+        past = leave.deadline is not None and now >= leave.deadline
+        if not stop and not past and question is None:
+            return None
+        if sensitivity.is_sensitive(session):
+            return {"outcome": WAITING, "to": "", "why": (
+                "a sensitive conversation is never stopped to be moved, because its files are "
+                "not carried: it moves when its run ends")}
+        target, why, later = _movable(leave, session)
+        if target is None:
+            return {"outcome": WAITING, "why": why, "to": ""} if later else _refused(why)
+        if target.live_status != Runner.ONLINE:
+            return {"outcome": WAITING, "to": "", "why": (
+                f"its run is not stopped yet: {target.name} is {target.live_status}, so nothing "
+                "would carry on with it")}
+        if not stop:
+            turn = _driving(session)
+            stop = {"turn": str(turn.pk) if turn is not None else "", "asks": 0,
+                    **({"question": question} if question is not None else {})}
+        stop = {**stop, "first_at": now.isoformat()}
+    elif now - dt.datetime.fromisoformat(stop["first_at"]) >= STOP_GIVE_UP:
+        return _refused(f"{leave.runner.name} was asked {stop['asks']} times to stop its run and "
+                        "has not: the box stays until that run ends or is stopped by hand",
+                        unstopped=True)
+    elif now - dt.datetime.fromisoformat(stop["asked_at"]) < STOP_RETRY:
+        return _stopping(stop)
+    stop = {**stop, "asks": stop["asks"] + 1, "asked_at": now.isoformat()}
+    leave.stops[sid] = stop
+    leave.to_cut_off.append(session)
+    return _stopping(stop)
+
+
+def _stopping(stop: dict) -> dict:
+    why = ("it was waiting for a person's answer: being stopped, to move and ask again"
+           if "question" in stop else "past the time limit: its run is being stopped, to move and carry on")
+    return {"outcome": WAITING, "to": "",
+            "why": why + (f" (asked {stop['asks']} times)" if stop["asks"] > 1 else "")}
+
+
+def _how_it_ended(leave: RunnerLeave, session: Session) -> tuple[Turn | None, str | None, str]:
+    """How the work of a session nothing drives any more ended: (the run that was cut
+    off, the question it was asking, why it must not move). The first two are None when
+    the work finished by itself, whether or not a stop was on its way, or when a person
+    stopped it: what they ended is not started again."""
+    stop = (leave.stops or {}).get(str(session.pk))
+    if not stop:
+        # A dialog a laptop's terminal shows outlives the run that raised it.
+        question = carry_on.question_of(getattr(session, "runner_binding", None))
+        if question is None or sensitivity.is_sensitive(session):
+            return None, None, ""
+        return _driving(session), question, ""
+    turn = Turn.objects.filter(pk=stop["turn"]).first() if stop.get("turn") else None
+    if turn is None:
+        return None, None, ""
+    asked = [e.payload or {} for e in turn.events.filter(kind="cancel_requested")]
+    if any(p.get("for") != harness_services.FOR_MOVE for p in asked):
+        return None, None, ""
+    if asked and turn.status == Turn.DONE:
+        return None, None, ""
+    if stop.get("asks") and leave.runner.is_reachable and turn.events.filter(
+            kind="status", payload__reason="lease_expired").exists():
+        return None, None, (f"{leave.runner.name} never reported that its run stopped, so it may still "
+                            "be writing files: check it, then start the leave again to move it")
+    return turn, stop.get("question"), ""
+
+
+def _resume_here(leave: RunnerLeave, session: Session) -> None:
+    """A session whose run the leave stopped is staying after all: carry on with the
+    work on this box. Nothing when its work was not cut off."""
+    stop = leave.stops.pop(str(session.pk), None)
+    turn = Turn.objects.filter(pk=stop["turn"]).first() if stop and stop.get("turn") else None
+    if turn is None or turn.status == Turn.DONE or not turn.events.filter(
+            kind="cancel_requested", payload__for=harness_services.FOR_MOVE).exists():
+        return
+    carry_on.where_it_is(session, source=leave.runner.name, turn=turn, question=stop.get("question"),
+                         key=f"{turn.pk.hex}:{stop.get('first_at', '')}")
 
 
 def _close_if_dead(session: Session) -> str | None:
@@ -316,12 +520,13 @@ def after_turn(turn_id) -> None:
     try:
         turn = (Turn.objects.filter(pk=turn_id)
                 .only("claimed_by_id", "chat_session_id", "canopy_session_id").first())
-        sid = turn and (turn.chat_session_id or turn.canopy_session_id)
-        if not sid or not turn.claimed_by_id:
+        # Both: a mail turn names its thread's anchor session and worked in another.
+        sids = {turn.chat_session_id, turn.canopy_session_id} - {None} if turn else None
+        if not sids or not turn.claimed_by_id:
             return
         if not RunnerLeave.objects.filter(runner_id=turn.claimed_by_id).exists():
             return
-        drain(turn.claimed_by_id, session_ids=[sid])
+        drain(turn.claimed_by_id, session_ids=sids)
     except Exception:  # noqa: BLE001 — moving a session is never worth a failed close
         logger.exception("leave: draining after turn %s failed", turn_id)
 
@@ -354,12 +559,13 @@ def report(leave: RunnerLeave) -> dict:
             sessions.append({"session_id": sid, "state": REFUSED, "why": o.get("why") or "", "to": ""})
         else:
             sessions.append({"session_id": sid, "state": WAITING,
-                             "why": (placement.busy_reason(s) or o.get("why")
+                             "why": (o.get("why") or placement.busy_reason(s)
                                      or "moves on the next drain"), "to": ""})
     for sid, o in outcomes.items():
         if o.get("outcome") in (MOVED, CLOSED) and sid not in on_box:
             sessions.append({"session_id": sid, "state": o["outcome"], "why": o.get("why") or "",
-                             "to": o.get("to") or ""})
+                             "to": o.get("to") or "", "ended": o.get("ended") or FINISHED})
+    ended = {k: sum(1 for x in sessions if x.get("ended") == k) for k in (FINISHED, STOPPED, ASKING)}
     count = {k: sum(1 for x in sessions if x["state"] == k) for k in (WAITING, MOVED, CLOSED, REFUSED)}
     executing = Turn.objects.filter(claimed_by=runner, status__in=list(EXECUTING)).count()
     owed, left = owes(runner)
@@ -373,10 +579,12 @@ def report(leave: RunnerLeave) -> dict:
         "started_by": getattr(leave.started_by, "email", "") or "",
         "started_at": leave.started_at, "note": leave.note,
         "last_drained_at": leave.last_drained_at,
+        "time_limit_minutes": leave.time_limit_minutes, "deadline": leave.deadline,
+        "finished": ended[FINISHED], "stopped": ended[STOPPED], "asking": ended[ASKING],
         "remaining": count[WAITING], "moved": count[MOVED], "closed": count[CLOSED],
         "refused": count[REFUSED], "executing": executing, "handoffs_owed": owed,
         "work_left": left, "pinned_turns": pinned, "done": done,
-        "summary": _summary(count, executing, owed, left, pinned),
+        "summary": _summary(leave, count, ended, executing, owed, left, pinned),
         "sessions": sessions,
     }
 
@@ -399,10 +607,15 @@ def holds_work(runner) -> bool:
     return bool(owed or left)
 
 
-def _summary(count: dict, executing: int, owed: int, left: list, pinned: int) -> str:
+def _summary(leave: RunnerLeave, count: dict, ended: dict, executing: int, owed: int, left: list,
+             pinned: int) -> str:
     blockers = []
     if count[WAITING]:
-        blockers.append(f"{count[WAITING]} session(s) still to move (each moves when its turn ends)")
+        when = ("each moves when its turn ends" if leave.deadline is None else
+                "past the time limit: what still runs is being stopped"
+                if timezone.now() >= leave.deadline else
+                f"each moves when its turn ends, or is stopped at {leave.deadline:%Y-%m-%d %H:%M} UTC")
+        blockers.append(f"{count[WAITING]} session(s) still to move ({when})")
     if executing:
         blockers.append(f"{executing} turn(s) still running here")
     if owed:
@@ -416,8 +629,10 @@ def _summary(count: dict, executing: int, owed: int, left: list, pinned: int) ->
     if pinned:
         blockers.append(f"{pinned} queued turn(s) still pinned to this box (released on the "
                         "next drain)")
-    note = ""
     tally = f"{count[MOVED]} moved, {count[CLOSED]} closed"
+    if ended[STOPPED] or ended[ASKING]:
+        tally += (f" ({ended[FINISHED]} finished by themselves, {ended[STOPPED]} stopped, "
+                  f"{ended[ASKING]} waiting for an answer)")
     if not blockers:
-        return f"Nothing remains: {tally}. The box can be terminated.{note}"
-    return f"Leaving — {tally}; " + "; ".join(blockers) + "." + note
+        return f"Nothing remains: {tally}. The box can be terminated."
+    return f"Leaving — {tally}; " + "; ".join(blockers) + "."

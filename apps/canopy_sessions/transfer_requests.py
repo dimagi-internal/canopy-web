@@ -80,7 +80,7 @@ def _transfer(req: TransferRequest, user, initiator):
 
 
 def request(*, session: Session, runner_value: str, brief: str, user, initiator=None,
-            cli: str = ""):
+            cli: str = "", cut_off: bool = False, cut_off_turn=None):
     """Ask to move `session` onto `runner_value`. Returns (request, transfer|None).
 
     A requester who administers the target is not asking anyone: the move runs now
@@ -90,7 +90,8 @@ def request(*, session: Session, runner_value: str, brief: str, user, initiator=
     request can't wait a day for an approval that would then fail), LookupError for
     a session with nothing on a box, RuntimeError while a turn executes on the
     immediate path, and FileExistsError when a request is already open. `cli`
-    continues it on another agent CLI (`placement.transfer_session`).
+    continues it on another agent CLI (`placement.transfer_session`). `cut_off` and
+    `cut_off_turn` are that function's, for a move made at once only (the leave's).
     """
     cli = cli if cli and cli != session.cli else ""
     if (refused := placement.cli_switch_refusal(session, cli)) is not None:
@@ -119,7 +120,7 @@ def request(*, session: Session, runner_value: str, brief: str, user, initiator=
     if same_owner or runners.can_administer_runner(user, target):
         binding_after, turn = placement.transfer_session(
             session=session, placement=str(target.id), brief=brief, user=user,
-            initiator=initiator, cli=cli)
+            initiator=initiator, cli=cli, cut_off=cut_off, cut_off_turn=cut_off_turn)
         req = TransferRequest.objects.create(
             session=session, to_runner=target, from_runner=binding.runner, requested_by=user,
             brief=brief, cli=cli, status=TransferRequest.APPROVED, decided_by=user,

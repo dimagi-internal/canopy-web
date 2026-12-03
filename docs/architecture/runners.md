@@ -292,7 +292,7 @@ keeping people's records should deny-rail the tools for its model so only its sc
 
 ## A runner leaving (rotating a machine)
 
-To terminate a box without interrupting anyone, mark it leaving (`POST /api/harness/runners/{id}/leave`,
+To terminate a box without losing anyone's work, mark it leaving (`POST /api/harness/runners/{id}/leave`,
 `RunnerLeave`; the flow is the docstring of `apps/canopy_sessions/runner_leave.py`). What an agent must
 not break:
 
@@ -314,6 +314,27 @@ not break:
   clock's `canopy_sessions.runner_leave` job. Each move is an ordinary transfer under the leave's
   starter, so the handoff carries the work and a message sent meanwhile runs on the target after it.
   A session the box no longer reports is the leave's too when a message waits on it.
+- **Running work gets a time limit** (`RunnerLeave.deadline`; `time_limit_minutes` on the route, 30 by
+  default, 0 for none). Starting a leave again keeps the running deadline unless it names a limit, which
+  then counts from now. Past it, `runner_leave._cut_off` stops what drives each session
+  (`control.cut_off_session`, which leaves queued messages alone), and the session moves only once the box
+  has reported the run stopped: its files are never packed while the agent writes, and a run that ended
+  only because its lease lapsed is refused until a person retries. A stop is asked again every
+  `STOP_RETRY` and refused after `STOP_GIVE_UP`; if that run ends later the session still moves. Only a
+  session that can move right now is stopped, and one that then stays (the leave is cancelled, its target
+  went away) carries on where it is.
+- **A session that was cut off carries on, for whoever it was for** (`apps/canopy_sessions/carry_on.py`,
+  `SessionHandoff.carry_on`): its turn on the target says the run was stopped part way and to check what
+  was already done before repeating an outside step. It keeps the stopped run's asker, access profile,
+  trigger and agent task (`carry_on.as_run`), never the authority of whoever started the leave. It is not
+  another occurrence of a schedule, a stopped run raises no failure and no debugger, and what ends with a
+  turn must ask `harness.services.cut_off_for_move` first (an agent task and a brain run do). An idle
+  session keeps the brief that reports and waits.
+- **Waiting for a person is not work in progress**: a session blocked on a question
+  (`carry_on.question_of`, no subagent running) is cut off and moved at once, whatever the limit, and asks
+  again on the target.
+- **Never cut off**: a sensitive conversation (its files are never packed), a plain job, and a turn with no
+  open session. They run to their end and the box waits.
 - **Closing is the housekeeping's call, never the leave's**: a session the orphan reaper or the turn-end
   settle would close now is closed by them; one with a message waiting is always moved.
 - **A session that cannot move is refused once and kept**, with the reason, and the box keeps serving it;

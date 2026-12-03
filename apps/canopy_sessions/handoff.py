@@ -44,7 +44,7 @@ from apps.harness import runner_sync, sensitivity
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, Turn
 
-from . import services, transcript_ingest
+from . import carry_on, services, transcript_ingest
 from .models import HandoffArchive, RunnerBinding, Session, SessionHandoff, TransferRequest
 
 logger = logging.getLogger(__name__)
@@ -102,7 +102,7 @@ def _initiator_from(fields: dict | None, user):
 
 
 def begin(*, session: Session, binding: RunnerBinding, source, target, brief: str, user,
-          initiator, to_cli: str = "") -> SessionHandoff:
+          initiator, to_cli: str = "", cut_off: bool = False, cut_off_turn=None) -> SessionHandoff:
     """Record the handoff for a transfer that is happening now (the caller holds
     the binding lock and has NOT yet cleared the source's identity off it).
 
@@ -126,6 +126,7 @@ def begin(*, session: Session, binding: RunnerBinding, source, target, brief: st
         source_transcript_id=binding.transcript_id, requested_by=user if getattr(
             user, "pk", None) else None,
         brief=brief, initiator=_initiator_fields(initiator),
+        carry_on=cut_off, carries_on_from=cut_off_turn if cut_off else None,
         # The target resumes the conversation itself only if it runs Claude itself
         # (a cloud box); emdash owns its Claude process and cannot be told to. A
         # move to another agent CLI never resumes: that CLI has no such session.
@@ -189,17 +190,21 @@ def describe_work(manifest: dict) -> str:
 
 
 def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resumed: bool) -> str:
-    from .placement import TRANSFER_PREAMBLE  # noqa: PLC0415 — cycle: placement imports this module
+    """What the agent is told on the target. A session that was idle reports and waits;
+    one that was cut off to be moved (`h.carry_on`) does what its brief says."""
+    from .placement import CARRY_ON_PREAMBLE, TRANSFER_PREAMBLE  # noqa: PLC0415 — cycle: placement imports this module
 
     if resumed:
         head = (f"**This conversation has moved from {source_name} to {target_name}.**\n\n"
                 "The conversation above was carried over and you have it in context. The "
                 "MACHINE changed: this is a new checkout, so paths in the conversation under "
                 f"`{(h.manifest or {}).get('cwd') or 'the old checkout'}` now live under your "
-                "current directory. Verify the state below yourself, report where things "
-                "stand, and wait — do not start new work.\n")
+                "current directory. Verify the state below yourself, "
+                + ("then do what the note at the end says.\n" if h.carry_on else
+                   "report where things stand, and wait — do not start new work.\n"))
     else:
-        head = TRANSFER_PREAMBLE.format(source=source_name, target=target_name)
+        head = (CARRY_ON_PREAMBLE if h.carry_on else TRANSFER_PREAMBLE).format(
+            source=source_name, target=target_name)
     if h.to_cli:
         head += (f"\nIt also moved to {clis.label(h.to_cli)}"
                  + (f" from {clis.label(src)}" if (src := getattr(h, "from_cli", "")) else "")
@@ -222,7 +227,9 @@ def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resum
             f"\n**NO SNAPSHOT.** {why}. None of {source_name}'s uncommitted or unpushed "
             "work is in this checkout. The conversation is context only — it is NOT a "
             "record of the files, and rebuilding the work from it is a guess. Check what was "
-            "pushed (`git fetch` and look for the branch), report what you find, and wait.\n")
+            "pushed (`git fetch` and look for the branch)"
+            + (". If work you need is missing, say so and wait instead of making it again.\n"
+               if h.carry_on else ", report what you find, and wait.\n"))
     prompt = head + work
     if h.brief.strip():
         prompt = f"{prompt}\n{h.brief.strip()}\n"
@@ -273,29 +280,47 @@ def settle(h: SessionHandoff) -> SessionHandoff:
             Session.objects.filter(pk=session.pk).update(cli=h.to_cli, cli_session_id="", cli_model="")
             session.cli, session.cli_model = h.to_cli, ""
         source_name = h.source_runner.name if h.source_runner else "an unknown runner"
-        prompt = build_prompt(h, source_name=source_name, target_name=target.name, resumed=resume)
         origin_ref = {"thread_key": binding.thread_key or str(session.id),
                       "chat_session_id": str(session.id), "transfer_from": source_name}
         if captured:
             origin_ref["handoff"] = {"id": str(h.id), "resume": resume}
+
+        def enqueue(key: str, ref: dict, *, initiator, **asker) -> Turn:
             if resume:
-                origin_ref["handoff"]["cold_prompt"] = build_prompt(
-                    h, source_name=source_name, target_name=target.name, resumed=False)
-        turn, _ = harness_services.enqueue_turn(
-            session=session, origin=_origin(session),
-            # The handoff's own id: transferring back and forth (the normal shape
-            # of a failover) must never dedupe onto an earlier move's turn.
-            idempotency_key=f"transfer:{session.id.hex}:{h.id.hex}",
-            prompt=prompt, origin_ref=origin_ref, enqueued_by=h.requested_by,
-            pinned_runner=target, initiator=_initiator_from(h.initiator, h.requested_by),
-            parent={"session": session}, provenance_extra={"transfer_from": source_name},
-            requested_cli=h.to_cli,
-        )
+                ref = {**ref, "handoff": {**ref["handoff"], "cold_prompt": build_prompt(
+                    h, source_name=source_name, target_name=target.name, resumed=False)}}
+            return harness_services.enqueue_turn(
+                session=session, origin=_origin(session),
+                # The handoff's own id: transferring back and forth (the normal shape
+                # of a failover) must never dedupe onto an earlier move's turn.
+                idempotency_key=f"transfer:{session.id.hex}:{h.id.hex}{key}",
+                prompt=build_prompt(h, source_name=source_name, target_name=target.name,
+                                    resumed=resume),
+                origin_ref=ref, pinned_runner=target,
+                parent={"session": session}, provenance_extra={"transfer_from": source_name},
+                requested_cli=h.to_cli, initiator=initiator, **asker,
+            )[0]
+
+        turn = None
+        if h.carry_on and h.carries_on_from_id:
+            # The work goes on as the run it was cut from: its asker, never the person
+            # who is replacing the machine.
+            extra, asker = carry_on.as_run(h.carries_on_from)
+            turn = enqueue("", {**origin_ref, **extra}, **asker)
+            if turn.status in Turn.TERMINAL:
+                # Whoever it was for may no longer have the agent work for them: the
+                # work stops here, and the session still gets its handoff.
+                h.carry_on, h.brief = False, carry_on.NOT_ALLOWED_BRIEF
+                turn = None
+        if turn is None:
+            turn = enqueue("" if h.carry_on or not h.carries_on_from_id else ":report", origin_ref,
+                           enqueued_by=h.requested_by,
+                           initiator=_initiator_from(h.initiator, h.requested_by))
         h.turn, h.settled_at, h.resume_planned = turn, timezone.now(), resume
         if captured:
             h.restore_status = SessionHandoff.PENDING
         h.save(update_fields=["turn", "settled_at", "resume_planned", "restore_status",
-                              "capture_status", "capture_note"])
+                              "capture_status", "capture_note", "carry_on", "brief"])
         # A request approved before its turn existed records the turn now.
         TransferRequest.objects.filter(session=session, status=TransferRequest.APPROVED,
                                        turn_id__isnull=True).update(turn_id=turn.id)

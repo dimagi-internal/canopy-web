@@ -9,8 +9,6 @@ can be terminated.
 """
 from __future__ import annotations
 
-import uuid
-from types import SimpleNamespace
 
 import pytest
 from django.contrib.auth.models import User
@@ -22,49 +20,14 @@ from apps.canopy_sessions.models import RunnerBinding, Session, SessionHandoff
 from apps.harness import claim, claim_reach, turn_status
 from apps.harness import runner_requirements as rr
 from apps.harness.models import Runner, RunnerFlag, RunnerLeave, Turn
-from apps.harness.testing import enrolled
 from apps.harness.turn_close import close_turn
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces.models import WorkspaceMembership
 
+from .fixtures.runner_leave import CAPS, _bound_to, _runner, _session, _turn, ctx  # noqa: F401 — the fixture
 from .fixtures.session_ownership import _orphan, w  # noqa: F401 — the fixture
 
 pytestmark = pytest.mark.django_db
-_WORLD = w  # the shared fixture (tests/fixtures/session_ownership.py)
-
-CAPS = {"sessions": True}
-
-
-def _runner(name, owner, ws, **kw):
-    return enrolled(Runner.objects.create(
-        name=name, workspace=ws, kind=Runner.CLOUD, status=Runner.ONLINE,
-        last_heartbeat_at=timezone.now(), owner=owner, host=name, capabilities=dict(CAPS), **kw))
-
-
-@pytest.fixture
-def ctx():
-    user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
-    ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)
-    WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
-    old = _runner("cloud-old", user, ws)
-    new = _runner("cloud-new", user, ws)
-    c = Client()
-    c.force_login(user)
-    return SimpleNamespace(user=user, ws=ws, old=old, new=new, c=c)
-
-
-def _session(ctx, key="task-1", runner=None, **kw):
-    s = Session.objects.create(workspace=ctx.ws, title=key, created_by=ctx.user, **kw)
-    RunnerBinding.objects.create(session=s, runner=runner or ctx.old, session_key=key,
-                                 host="cloud-old", transcript_id="t-" + key, thread_key=str(s.id))
-    return s
-
-
-def _turn(session, status=Turn.QUEUED, **kw):
-    kw.setdefault("enqueued_by", session.created_by)
-    return Turn.objects.create(chat_session=session, workspace=session.workspace,
-                               origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="hi",
-                               idempotency_key=uuid.uuid4().hex, status=status, **kw)
-
+_WORLD = (w, ctx)  # the shared fixtures (tests/fixtures/)
 
 def _leave(ctx, to=None):
     to = ctx.new if to is None else to
@@ -73,10 +36,6 @@ def _leave(ctx, to=None):
                    content_type="application/json")
     assert r.status_code == 200, r.content
     return r.json()
-
-
-def _bound_to(s):
-    return RunnerBinding.objects.get(session=s).runner_id
 
 
 # --- idle sessions move at once, carrying their work --------------------------------

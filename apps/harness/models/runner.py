@@ -956,13 +956,21 @@ class RunnerLeave(models.Model):
     nothing new — only turns of the sessions it keeps (`staying_session_ids`) — and
     each open session on it moves to `to_runner` (or, with `to_any`, to a runner the
     leave picks) as soon as no turn drives it, or is closed when the session reaper
-    or the turn-end settle would close it. Cancelling deletes the row.
+    or the turn-end settle would close it. Past `deadline` what still drives a session
+    is stopped first, and the session carries on where it lands. Cancelling deletes
+    the row.
 
     Not `power`: that is the fleet scaler's own state for a member (it rewrites it
     from AWS every tick and undrains a member with work), and is always ON for a
     runner that is not a member."""
 
     MOVED, CLOSED, REFUSED = "moved", "closed", "refused"
+    #: How the work of a session the leave moved or closed ended (`outcomes[…]["ended"]`):
+    #: nothing was running, or its run finished; the leave stopped its run; or it was
+    #: only waiting for a person's answer, which it asks for again where it lands.
+    FINISHED, STOPPED, ASKING = "finished", "stopped", "asking"
+    DEFAULT_TIME_LIMIT_MINUTES = 30
+    MAX_TIME_LIMIT_MINUTES = 7 * 24 * 60
 
     runner = models.OneToOneField(Runner, on_delete=models.CASCADE, related_name="leave")
     #: Where its sessions go; NULL with `to_any` for "a runner the leave picks".
@@ -974,10 +982,19 @@ class RunnerLeave(models.Model):
                                    null=True, blank=True, related_name="+")
     started_at = models.DateTimeField(default=timezone.now)
     note = models.CharField(max_length=300, blank=True, default="")
+    #: How long running work is given to finish by itself, and when that runs out.
+    #: Both NULL: no limit, so every run is left to end.
+    time_limit_minutes = models.PositiveIntegerField(null=True, blank=True)
+    deadline = models.DateTimeField(null=True, blank=True)
     #: {session id: {"outcome": moved|closed|refused, "why": str, "to": runner name,
-    #: "at": iso time}} — what the leave did with each session. A refused session
+    #: "ended": finished|stopped|asking, "at": iso time}} — what the leave did with each session. A refused session
     #: stays on the box (and keeps being served by it) until the leave is started again.
     outcomes = models.JSONField(default=dict, blank=True)
+    #: {session id: {"turn": the stopped run's id or "", "asks": n, "first_at", "asked_at":
+    #: iso times, "question": str}} — the stops the leave asked for, kept until the
+    #: session has moved (and across starting the leave again): what makes the move
+    #: carry on with the work.
+    stops = models.JSONField(default=dict, blank=True, db_default={})
     last_drained_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:

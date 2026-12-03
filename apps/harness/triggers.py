@@ -189,7 +189,10 @@ def describe(turn) -> dict | None:
     person is the turn's own `initiator_user`."""
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
     if ref.get("trigger_id"):
-        pk, name, kind = ref["trigger_id"], ref.get("trigger_name", ""), INBOUND_MAIL
+        pk, name = ref["trigger_id"], ref.get("trigger_name", "")
+        # A turn carrying on a scheduled one names its trigger here too, never as a
+        # `schedule_id`: it is not an occurrence (`canopy_sessions/carry_on.py`).
+        kind = ref.get("trigger_kind") or INBOUND_MAIL
     elif ref.get("schedule_id"):
         pk, name, kind = ref["schedule_id"], ref.get("schedule_name", ""), CRON
     else:

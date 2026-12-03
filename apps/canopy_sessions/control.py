@@ -19,7 +19,7 @@ from django.db.models import Q
 from apps.harness import runner_sync
 from apps.harness import services as harness_services
 from apps.harness.models import Turn
-from apps.harness.routing import turn_workspace_q
+from apps.harness.routing import EXECUTING, turn_workspace_q
 
 from . import lifecycle, session_state, staleness
 from .models import RunnerBinding, Session
@@ -189,6 +189,24 @@ def cancel_session_turns(session: Session, *, by: str = "") -> bool:
     return cancelled
 
 
+def cut_off_session(session: Session, *, by: str = "") -> str:
+    """`stop_session` for canopy moving a session (`runner_leave`): stops only what is
+    EXECUTING — a message still queued is nobody's to withdraw, and runs where the
+    session lands — and records why, so the work reads as carrying on elsewhere
+    (`harness.services.cut_off_for_move`). Same answer as `stop_session`.
+
+    Every turn that drives the session (`staleness.driving_turns_of`, what
+    `placement.busy_reason` waits for), which includes a mail turn working in a
+    session of its own."""
+    cut = False
+    for turn in staleness.driving_turns_of(session).filter(status__in=list(EXECUTING)):
+        if harness_services.cancel_turn(turn, by=by, for_move=True) is not None:
+            cut = True
+    if cut:
+        return "turns"
+    return "session" if interrupt_session(session) == "sent" else ""
+
+
 def stop_session(session: Session, *, by: str = "") -> str:
     """Stop this session, by whichever route owns the running work. Returns WHICH
     route fired: "turns" | "session" | "".
@@ -203,7 +221,7 @@ def stop_session(session: Session, *, by: str = "") -> str:
     interrupts the same session, and a second interrupt could land after the agent
     moved on.
 
-    The one stop: the session socket, REST/MCP (`POST /canopy-sessions/{id}/stop`),
+    The one stop a person makes: the session socket, REST/MCP (`POST /canopy-sessions/{id}/stop`),
     a contact's stop and Slack's all call this.
     """
     if cancel_session_turns(session, by=by):

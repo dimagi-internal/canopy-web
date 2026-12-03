@@ -12,7 +12,8 @@ from __future__ import annotations
 import logging
 
 from apps.harness.models import Turn
-from apps.harness.signals import turn_events_appended
+from apps.harness.services import CONTINUES
+from apps.harness.signals import session_turn_enqueued, turn_events_appended
 
 from . import services
 
@@ -33,3 +34,16 @@ def _on_events(sender, turn, rows, **kwargs):
 
 
 turn_events_appended.connect(_on_events, dispatch_uid="agent_tasks_follow_up_on_turn_end")
+
+
+def _on_enqueued(sender, turn, **kwargs):
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    if not ref.get("agent_task") or not ref.get(CONTINUES) or turn.status in Turn.TERMINAL:
+        return
+    try:
+        services.carried_on(turn)
+    except Exception:  # noqa: BLE001 — a turn must never fail to start on its task
+        logger.exception("agent tasks: could not hand the task on to turn %s", turn.pk)
+
+
+session_turn_enqueued.connect(_on_enqueued, dispatch_uid="agent_tasks_carried_on")
