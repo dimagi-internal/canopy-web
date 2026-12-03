@@ -17,6 +17,7 @@ from urllib.parse import urlencode
 
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.shortcuts import render
 from ninja import Router
 from ninja.errors import HttpError
 
@@ -122,8 +123,6 @@ def _return_page(request: HttpRequest, *, ok: bool, heading: str, message: str, 
                  agent_name: str = "", account: str = "") -> HttpResponse:
     """The page Google's return trip ends on when it cannot go back to the canopy page
     itself (another browser profile, or a session window): canopy's card, escaped."""
-    from django.shortcuts import render
-
     return render(request, "agents/google_signin_return.html", {
         "ok": ok, "heading": heading, "message": message, "next_step": next_step,
         "agent_name": agent_name, "account": account})
