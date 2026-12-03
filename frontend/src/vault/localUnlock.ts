@@ -14,10 +14,10 @@ import { rememberSelf } from './trust'
 import type { Unlocked, UnlockChoice, UnlockPrompt } from './operations'
 import { rememberedSecretKey } from './operations'
 import { PrfUnsupportedError, WRONG_PASSPHRASE } from './prf'
+import { openPasskeySeal } from './userKey'
 import { requirePasskeysHere } from '@/auth/passkeyHere'
 import {
   importPrivateScalar,
-  openUserKey,
   openUserKey2skd,
   parseSecretKeyCode,
   randomBytes,
@@ -77,7 +77,7 @@ export async function unlockLocally(ks: KeysetInHand, prompt: UnlockPrompt): Pro
       const touch = await prfLocally(ks, byPasskey)
       const seal = byPasskey.find((s) => s.cred === touch.cred)
       if (!seal) throw new Error('That passkey does not hold your vault key.')
-      return await done(await openUserKey(seal, ks.user_id, touch.prf))
+      return await done(await openPasskeySeal(seal, ks.user_id, touch.prf))
     } catch (e) {
       if (!byPass.length) throw e
       // The passkey could not open it here: the passphrase is the second step.

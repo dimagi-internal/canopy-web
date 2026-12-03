@@ -27,8 +27,8 @@ vi.mock('@/vault/prf', async (orig) => ({ ...(await orig<typeof import('./prf')>
 const zk = await import('./zk')
 const { VaultKeyPanel } = await import('@/components/settings/VaultKeyPanel')
 const { AgentZkSection, ZK_TRUST_CAVEAT } = await import('@/pages/agents/AgentZkSection')
-const { USE_A_PASSPHRASE } = await import('./prf')
-const { unlockVaultKey, vaultKeyRoute } = await import('./operations')
+const { PASSKEY_DID_NOT_OPEN, USE_A_PASSPHRASE } = await import('./prf')
+const { stepUpAndUnlock, unlockVaultKey, vaultKeyRoute } = await import('./operations')
 const { wrapInfo } = await import('./sealedChat')
 
 const USER = '7'
@@ -357,6 +357,20 @@ describe('Create a new vault key', () => {
     api.listMyAgentsWithVaults.mockRejectedValue(new Error('down'))
     await open()
     expect((await screen.findByTestId('new-key-unread')).textContent).toContain('your agents')
+  })
+
+  it('says so when the passkey answers with another PRF output (a synced passkey on a phone), and logs why', async () => {
+    const me = await person()
+    const seal = await zk.sealUserKey(me.scalar, USER, 'cred-1', PRF_OUT)
+    const ks = keysetOut({ exists: true, public_jwk: me.publicJwk, seals: [seal] }) as never
+    prf.assertWithPrf.mockResolvedValue({ cred: 'cred-1', prf: new Uint8Array(32).fill(8) })
+    // Chrome's OperationError has an empty message: shown as is, a page would say nothing.
+    await expect(stepUpAndUnlock(ks)).rejects.toThrow(PASSKEY_DID_NOT_OPEN)
+    await expect(unlockVaultKey(async () => ({ method: 'passkey' }), ks)).rejects.toThrow(PASSKEY_DID_NOT_OPEN)
+    for (const stage of ['unlock_passkey', 'unlock']) {
+      expect(api.reportVaultClient).toHaveBeenCalledWith(expect.objectContaining({
+        stage, outcome: 'failed', error: expect.stringContaining('PRF seal did not open: OperationError') }))
+    }
   })
 
   it('tells someone with the wrong passphrase there is a way out', async () => {

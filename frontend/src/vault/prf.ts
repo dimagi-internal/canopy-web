@@ -46,6 +46,12 @@ export const PRF_UNSUPPORTED =
 /** Replaces the browser's own wording, which ends in a link to a web standard. */
 export const PASSKEY_UNSUCCESSFUL = 'The passkey step was unsuccessful. Nothing was changed. Try again.'
 
+/** The passkey answered, but its PRF output is not the one that sealed the key. A synced passkey can
+ *  do this: its app gives another output on a phone than on the computer the key was made on. */
+export const PASSKEY_DID_NOT_OPEN =
+  'Your passkey answered, but it did not open your vault key on this device, so nothing was changed. Some ' +
+  'passkey apps answer differently on a phone than on a computer: try again on the computer you set your key up on.'
+
 export const USE_A_PASSPHRASE =
   "Your passkey app can't unlock a vault key, so use a passphrase — save it and the Secret Key in your password manager."
 
