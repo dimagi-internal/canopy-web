@@ -99,6 +99,9 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
     with transaction.atomic():
         existing = BrainOutput.objects.filter(run=run, fingerprint=fingerprint).first()
         if existing is not None:
+            if judged:                           # the same words again, with the link of the work now on it
+                existing.judgment = judgment.folded(judged, existing.judgment)
+                existing.save(update_fields=["judgment", "updated_at"])
             existing.folded = False
             return existing
         if same_as is not None:

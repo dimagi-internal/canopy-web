@@ -86,6 +86,19 @@ def test_a_repeat_takes_the_newer_judgment_but_a_waiting_prediction_stays(w):  #
     assert again.judgment["prediction"] == first.judgment["prediction"]          # made at 0.8, still to be checked
 
 
+def test_a_run_adds_the_link_of_its_own_fix_without_counting_a_sighting(w):  # noqa: F811
+    run, [src] = _run(w)
+    first = _emit(run, src)
+    assert _emit(run, src, link="https://github.com/x/y/pull/2").pk == first.pk
+    first.refresh_from_db()
+    assert first.judgment["link"].endswith("/pull/2") and first.seen == 1
+    nxt = _later(w, run)
+    src2 = reading.read_next(nxt, limit=5)["sources"][0]["source"]
+    assert _emit(nxt, src2).seen == 2
+    again = _emit(nxt, src2, link="https://github.com/x/y/pull/3")
+    assert again.seen == 2 and len(again.sightings) == 2 and again.judgment["link"].endswith("/pull/3")
+
+
 def test_a_later_run_is_told_what_is_due_marks_it_once_and_the_scorecard_counts_it(w):  # noqa: F811
     run, [src] = _run(w)
     a, b, gone = _emit(run, src, key="a"), _emit(run, src, key="b"), _emit(run, src, key="c")

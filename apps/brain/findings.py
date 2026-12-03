@@ -252,9 +252,12 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
         locked = BrainOutput.objects.select_for_update().get(pk=out.pk)
         if locked.state != BrainOutput.ACTIVE:
             return locked                                        # withdrawn meanwhile: nothing to fold into
-        locked.seen += 1
-        locked.last_seen_at = timezone.now()
-        locked.sightings = sighted(locked.sightings, run, locked.last_seen_at)
+        last = locked.sightings[-1] if locked.sightings else {}
+        if not (judged and judged.get("link") and last.get("run") == run.pk):
+            # this run saying it again with the link of its own fix is not another sighting
+            locked.seen += 1
+            locked.last_seen_at = timezone.now()
+            locked.sightings = sighted(locked.sightings, run, locked.last_seen_at)
         if "merged_from" in (locked.body or {}) and isinstance(body, dict) and "merged_from" not in body:
             body = {**body, "merged_from": locked.body["merged_from"]}
         locked.title, locked.body = title or locked.title, body
