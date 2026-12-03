@@ -275,6 +275,32 @@ def test_a_member_cannot_hold_a_full_login(org):
     assert not RunnerLogin.objects.exists()
 
 
+def test_the_first_members_owner_is_told_the_key_is_theirs_to_give(org, sts, aws, mailoutbox):
+    """Its vault serves runners only, so no keeper can ever pass a machine the key: the
+    notice must not blame a keeper for being offline."""
+    from django.utils import timezone
+
+    from apps.agents.credentials import zk_notify
+    from apps.agents.models import VaultKeyWrap
+
+    fleet = _approved_fleet(org)
+    aws.add(I1)
+    one = Runner.objects.get(pk=_join(sts, I1).json()["runner_id"])
+    fleet.refresh_from_db()
+    vault = fleet.credential_set.vaults.get()
+    type(vault).objects.filter(pk=vault.pk).update(kv=1)
+    VaultKeyWrap.objects.create(vault=vault, kv=1, kind=VaultKeyWrap.MEMBER, user=fleet.owner, wrap={"ct": "x"})
+    mailoutbox.clear()
+    t0 = timezone.now()
+    zk_notify.sweep(t0)
+    assert zk_notify.sweep(t0 + zk_notify.GRACE) == 1
+    [msg] = mailoutbox
+    assert msg.to == [fleet.owner.email]
+    assert msg.subject == f"Canopy vault · your runner {one.name} needs the key to its Claude credentials"
+    assert "keeper" not in msg.body and "you need to" in msg.body
+    assert "once for the dimagi fleet" in msg.body
+
+
 def test_a_new_member_is_given_the_fleets_copy_of_the_vault_key(org, sts, aws):
     from apps.agents.credentials import workspace_vaults
     from apps.agents.models import VaultKeyWrap
