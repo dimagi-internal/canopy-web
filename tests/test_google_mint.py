@@ -278,7 +278,11 @@ def test_the_callback_finishes_in_a_browser_profile_not_signed_in_to_canopy(flee
     mint_id, url = _to_consent(fleet)
     state = parse_qs(urlparse(url).query)["state"][0]
     res = Client().get(CALLBACK, {"state": state, "code": "4/code"})
-    assert res.status_code == 200 and b"go back to the canopy page" in res.content
+    assert res.status_code == 200
+    page = res.content.decode()
+    assert "Google sign-in received" in page and "Go back to the canopy page" in page
+    assert "<dd>ACE</dd>" in page, "it names the agent the sign-in is for"
+    assert "<script" not in page
     work = _claim(fleet)
     assert work["id"] == mint_id and work["status"] == "completing" and work["code"] == "4/code"
 

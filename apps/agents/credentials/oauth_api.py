@@ -17,6 +17,7 @@ from urllib.parse import urlencode
 
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.shortcuts import render
 from ninja import Router
 from ninja.errors import HttpError
 
@@ -118,11 +119,13 @@ def get_google_delegation(request: HttpRequest, slug: str, mint_id: uuid.UUID) -
 oauth_router = Router(auth=session_auth, tags=["agents"])
 
 
-def _plain_page(text: str, status: int = 200) -> HttpResponse:
-    return HttpResponse(
-        f"<!doctype html><meta charset=utf-8><title>Google sign-in</title>"
-        f"<body style='font:16px system-ui;padding:2rem'><p>{text}</p></body>",
-        content_type="text/html; charset=utf-8", status=status)
+def _return_page(request: HttpRequest, *, ok: bool, heading: str, message: str, next_step: str,
+                 agent_name: str = "", account: str = "") -> HttpResponse:
+    """The page Google's return trip ends on when it cannot go back to the canopy page
+    itself (another browser profile, or a session window): canopy's card, escaped."""
+    return render(request, "agents/google_signin_return.html", {
+        "ok": ok, "heading": heading, "message": message, "next_step": next_step,
+        "agent_name": agent_name, "account": account})
 
 
 # auth=None: Google may return the person to a browser profile that is not signed in to
@@ -151,16 +154,29 @@ def google_callback(request: HttpRequest, code: str = "", state: str = "", error
         if mint is not None and mint.delegated_by_id and mint.session_minutes:
             # A session is started from a page, in a window of its own that the page closes
             # once the runner finishes: say so plainly in case it is left open.
-            text = ("Signed in. You can close this window and go back to the page."
-                    if done else "The sign-in did not finish. Close this window and try again from the page.")
-            return _plain_page(text)
+            if done:
+                return _return_page(request, ok=True, heading="Google sign-in received",
+                                    message=f"{agent.name} can use your Google account for this session.",
+                                    next_step="Go back to the canopy page you started from.",
+                                    agent_name=agent.name, account=google_mint.expected_for(mint))
+            return _return_page(request, ok=False, heading="The sign-in did not finish",
+                                message="Google did not complete the sign-in.",
+                                next_step="Go back to the canopy page and start it again.", agent_name=agent.name)
         if not request.user.is_authenticated:
             # Another browser profile: the agent's page would only ask it to log in to
-            # canopy. Say where the result shows instead.
-            text = (f"Signed in. {agent.name} is being connected — go back to the canopy page you started "
-                    "from; it shows the result in a few seconds. You can close this window."
-                    if done else "The sign-in did not finish. Close this window and try again from the canopy page.")
-            return _plain_page(text)
+            # canopy. Say where the result shows instead. "Received", not "connected":
+            # the runner still has to finish it, and the canopy page shows how that ends.
+            account = google_mint.expected_for(mint) if mint is not None else ""
+            if done:
+                return _return_page(request, ok=True, heading="Google sign-in received",
+                                    message=f"Canopy is finishing connecting {agent.name}'s Google account.",
+                                    next_step="Go back to the canopy page you started from: it shows the "
+                                              "result within about 30 seconds.",
+                                    agent_name=agent.name, account=account)
+            return _return_page(request, ok=False, heading="The sign-in did not finish",
+                                message="Google did not complete the sign-in, or the link had expired.",
+                                next_step="Go back to the canopy page and start it again.",
+                                agent_name=agent.name, account=account)
         if mint is not None and mint.delegated_by_id:
             # A person's own account: back to the page they connected it from.
             return HttpResponseRedirect(
