@@ -139,6 +139,22 @@ describe('vault page', () => {
     expect(c.reload).toHaveBeenCalled()
   })
 
+  it('asks again who is waiting once something new is attached', async () => {
+    // Attaching a workspace is what makes the machines running its agents eligible: a list
+    // read before the attach must not stay empty.
+    api.getWorkspaceVaultZk.mockReset()
+    api.getWorkspaceVaultZk.mockResolvedValueOnce({ pending: [] }).mockResolvedValueOnce({
+      pending: [{ kind: 'device', target: 'k1', public_jwk: {}, runner: 'r1', runner_name: 'cloud-ec2-2-marshellis' }] })
+    const c = ctx({ attachments: [] })
+    const { rerender } = render(<MemoryRouter><VaultMachinesTab {...c} /></MemoryRouter>)
+    await waitFor(() => expect(api.getWorkspaceVaultZk).toHaveBeenCalledTimes(1))
+    expect(screen.queryByTestId('ws-vault-waiting-machines')).toBeNull()
+    const attached = ctx({ attachments: [{ id: 31, workspace: 'marshellis', runner: null }] })
+    rerender(<MemoryRouter><VaultMachinesTab {...attached} /></MemoryRouter>)
+    const list = await screen.findByTestId('ws-vault-waiting-machines')
+    expect(list.textContent).toContain('cloud-ec2-2-marshellis')
+  })
+
   it('a member who holds a copy gives their OWN waiting machine access from it, never the managers\u2019 grant', async () => {
     const pending = [{ kind: 'device', target: 'k5', public_jwk: {}, runner: 'r5', runner_name: 'lilianna-desktop-chj4eun' }]
     ops.grantMyMachinesWorkspaceVault.mockResolvedValue(1)

@@ -210,6 +210,9 @@ export function VaultMachinesTab({ vault: v, onChange, reload, unlock }: VaultOu
   // A member who does not manage it sees their OWN machines waiting, when they hold a copy
   // of the key to hand on (`…/zk/mine`): nobody else's machine, and no copy to open, else.
   const [mineCanGive, setMineCanGive] = useState(false)
+  // Who may hold the key follows what the vault serves: attaching an agent, project or
+  // workspace makes the machines that run them wait for a copy, so ask again when it changes.
+  const servedKey = v.attachments.map((a) => a.id).join(',')
   useEffect(() => {
     let live = true
     if (manages && v.kv > 0) {
@@ -222,7 +225,7 @@ export function VaultMachinesTab({ vault: v, onChange, reload, unlock }: VaultOu
         .catch(() => { if (live) setPending([]) })
     }
     return () => { live = false }
-  }, [manages, v.you, v.vault_id, v.kv])
+  }, [manages, v.you, v.vault_id, v.kv, servedKey])
   // Machines that reach this vault through an agent, workspace or project it serves, not as an
   // attached runner: they have no row above, so they wait here. Read from the key state the page
   // already loads; nothing more is asked of the server.
