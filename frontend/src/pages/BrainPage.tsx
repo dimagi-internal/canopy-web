@@ -502,6 +502,8 @@ function Targets({ ws, state, reads, onStarted, onChanged }: {
   const [learner, setLearner] = useState(aimable[0]?.slug ?? '')
   const [where, setWhere] = useState(ws)
   const [project, setProject] = useState('')
+  // A joint target: other projects' handles, comma separated (`includes`).
+  const [joint, setJoint] = useState('')
   const [cron, setCron] = useState('0 6 * * *')
   const [tz, setTz] = useState('UTC')
   const [operator, setOperator] = useState('')
@@ -549,7 +551,8 @@ function Targets({ ws, state, reads, onStarted, onChanged }: {
             {targets.map((t) => (
               <Tr key={t.id} rule="bottom-last">
                 <Td>{t.learner}</Td>
-                <Td>{t.label}</Td>
+                <Td>{t.label}{(t.includes?.length ?? 0) > 0 && (
+                  <span className="text-muted-foreground"> with {t.includes?.join(', ')}</span>)}</Td>
                 <Td hideBelow="sm" tone="muted">
                   <span className="font-mono">{t.cron}</span> {t.timezone}{t.enabled ? '' : ' (paused)'}
                 </Td>
@@ -607,7 +610,8 @@ function Targets({ ws, state, reads, onStarted, onChanged }: {
           onSubmit={(e) => {
             e.preventDefault()
             void act(() => addTarget(ws, { learner, workspace: where.trim(), project: project.trim(), cron: cron.trim(),
-                                             timezone: tz.trim(), operator: operator.trim() }), () => 'Target added',
+                                             timezone: tz.trim(), operator: operator.trim(),
+                                             includes: joint.split(',').map((h) => h.trim()).filter(Boolean) }), () => 'Target added',
                      onChanged)
           }}
         >
@@ -618,6 +622,9 @@ function Targets({ ws, state, reads, onStarted, onChanged }: {
                  className={`w-24 ${field}`} />
           <input aria-label="Project" placeholder="project (optional)" value={project}
                  onChange={(e) => setProject(e.target.value)} className={`w-32 ${field}`} />
+          <input aria-label="Other projects" placeholder="also read: projects (optional)" value={joint}
+                 title="A joint target: other projects whose sessions its runs read too, to find what spans them"
+                 onChange={(e) => setJoint(e.target.value)} className={`w-44 ${field}`} />
           <input aria-label="Cron" value={cron} onChange={(e) => setCron(e.target.value)} className={`w-24 font-mono ${field}`} />
           <input aria-label="Time zone" value={tz} onChange={(e) => setTz(e.target.value)} className={`w-32 ${field}`} />
           <input aria-label="Operator" placeholder="operator (optional)" value={operator}

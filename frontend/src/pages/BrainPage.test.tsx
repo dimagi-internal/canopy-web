@@ -393,9 +393,11 @@ describe('BrainPage', () => {
     await waitFor(() => expect(getBrainRuns).toHaveBeenCalledTimes(2))    // the runs list reads again
     const form = within(aimed).getByRole('form', { name: 'Add a target' })
     fireEvent.change(within(form).getByLabelText('Project'), { target: { value: 'supply' } })
+    fireEvent.change(within(form).getByLabelText('Other projects'), { target: { value: 'kc, mbw' } })
     fireEvent.click(within(form).getByRole('button', { name: 'Add target' }))
     await waitFor(() => expect(addTarget).toHaveBeenCalledWith('dimagi', {
       learner: 'system-learning', workspace: 'dimagi', project: 'supply', cron: '0 6 * * *', timezone: 'UTC', operator: '',
+      includes: ['kc', 'mbw'],
     }))
     fireEvent.click(within(aimed).getAllByRole('button', { name: 'Remove' })[1])
     await waitFor(() => expect(removeTarget).toHaveBeenCalledWith('dimagi', 8))

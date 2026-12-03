@@ -57,6 +57,26 @@ def subject_of(target: BrainTarget) -> tuple[AgentProject | None, str]:
     return (target.project if target.project_id else None), target.workspace_id
 
 
+def joint_refusal(cap: BrainCapability, project: AgentProject | None, includes) -> str:
+    """Why a target at `project` may not also read `includes`, or "". Only a `project` learner that learns, and only
+    projects whose readers include every reader of the target's own (`reading.joinable`): what a joint run finds is read
+    only by people who already read each project it came from, which is what everyone in a session agreed to."""
+    if not includes:
+        return ""
+    if project is None or cap.purpose_class != PROJECT:
+        return "only a project target of a project learner may include other projects"
+    if (cap.purposes or [""])[0] == reading.JUDGE:
+        return f"{cap.slug} rules on one project's sessions; it takes no other projects"
+    if any(p.pk == project.pk for p in includes):
+        return f"{project.handle} is the target itself; name the other projects"
+    for p in includes:
+        if not reading.joinable(project, p):
+            return (f"{p.handle} cannot be read with {project.handle}: both must be active projects of one workspace, and "
+                    f"everyone who reads {project.handle} must already read {p.handle} (its shares and its lead agent's "
+                    "workspace count)")
+    return ""
+
+
 def kind_refusal(cap: BrainCapability, project: AgentProject | None) -> str:
     """Why `cap` may not take this kind of target, or ""."""
     if cap.slug == readers.PROJECT_READERS:
@@ -94,11 +114,12 @@ def choose_operator(cap: BrainCapability, workspace: str, slug: str = ""):
 
 
 def add(cap: BrainCapability, *, workspace: Workspace, project: AgentProject | None = None, by,
-        cron: str = DEFAULT_CRON, tz: str = DEFAULT_TZ, operator: str = "") -> BrainTarget:
+        cron: str = DEFAULT_CRON, tz: str = DEFAULT_TZ, operator: str = "", includes=()) -> BrainTarget:
     """Aim `cap` at `workspace` (or at `project`, a workspace project of it) on a schedule of its own, run by
-    `operator` (a slug; else the nearest operator placed there, `choose_operator`). The caller has already checked
-    `by` may manage learning there (`api_manage`)."""
-    why = kind_refusal(cap, project)
+    `operator` (a slug; else the nearest operator placed there, `choose_operator`), reading `includes` (other projects)
+    with it (`joint_refusal`). The caller has already checked `by` may manage learning there (`api_manage`)."""
+    includes = list(includes)
+    why = kind_refusal(cap, project) or joint_refusal(cap, project, includes)
     if why:
         raise TargetRefusedError(why)
     if project is not None and (project.is_personal or project.workspace_id != workspace.slug):
@@ -117,8 +138,10 @@ def add(cap: BrainCapability, *, workspace: Workspace, project: AgentProject | N
             schedule = AgentSchedule.objects.create(
                 agent=agent, created_by=owner, updated_by=by, name=_schedule_name(cap, workspace, project),
                 prompt=cap.entry, cron=cron, timezone=tz, grace_minutes=GRACE_MINUTES, always_run=True)
-            return BrainTarget.objects.create(capability=cap, workspace=workspace, project=project,
-                                              schedule=schedule, created_by=by)
+            target = BrainTarget.objects.create(capability=cap, workspace=workspace, project=project,
+                                                schedule=schedule, created_by=by)
+            target.includes.set(includes)
+            return target
     except IntegrityError as e:
         raise TargetRefusedError(f"{cap.slug} is already aimed there") from e
 

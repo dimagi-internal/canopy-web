@@ -231,6 +231,8 @@ class BrainReadSource(StrictModel):
     read_before: int | None = Field(None, description="Set when this session was learned from before and has grown "
                                     "since: only the rows after this one are served (what is new).")
     directives: list[str] = Field(description="Words the people in this source asked every reader to be shown.")
+    projects: list[str] = Field(default_factory=list, description="In a joint run, which of its projects this session "
+                                "is tied to, by handle.")
     triage: BrainReadTriage | None = Field(None, description="Why it was served when it was: its triage verdict.")
 
 
@@ -543,6 +545,7 @@ class BrainTargetOut(StrictModel):
     learner: str
     workspace: str = Field(description="The workspace it covers, with the ones below it; a project target's own.")
     project: str = Field("", description="A workspace project's handle, or empty for a workspace target.")
+    includes: list[str] = Field(default_factory=list, description="A joint target's other projects, by handle.")
     label: str
     schedule_id: int = Field(description="Its schedule: a normal canopy schedule on the operator agent.")
     agent: str = Field(description="The operator agent whose schedules list it.")
@@ -554,6 +557,42 @@ class BrainTargetOut(StrictModel):
     last_run: BrainTargetRun | None = None
     can_manage: bool = Field(False, description="Whether you may run it now or take it away.")
     budget: BrainTargetBudget | None = Field(None, description="Its budget and what it spent today (UTC).")
+
+
+class ProjectLearningTarget(BrainTargetOut):
+    due: int = Field(description="Sessions its next run would read.")
+    why_not: str = Field("", description="Why a run of it cannot start now, or empty.")
+
+
+class ProjectLearningLearner(StrictModel):
+    slug: str
+    name: str
+    enabled: bool
+    operators: list[str] = Field(description="The agents that may run it for this project (named on add).")
+
+
+class ProjectLearningBlocked(StrictModel):
+    reason: str
+    sessions: int
+    explanation: str
+
+
+class ProjectLearningSessions(StrictModel):
+    core: int = Field(description="Sessions tied to the project: what its learning reads.")
+    adjacent: int
+    candidate: int = Field(description="Weakly tied: what the link judge (`project-link-judge`) rules on.")
+    eligible: int = Field(description="Of the core ones, how many everyone in them agreed to.")
+    blocked: list[ProjectLearningBlocked] = Field(description="Why the other core ones are not read, by count.")
+
+
+class ProjectLearningOut(StrictModel):
+    workspace: str
+    project: str
+    learning_reads: bool = Field(description="Whether learners may read this workspace's sessions at all.")
+    can_manage: bool = Field(description="Whether you may aim a learner at this project.")
+    learners: list[ProjectLearningLearner]
+    targets: list[ProjectLearningTarget] = Field(description="Its own targets, and joint ones that include it.")
+    sessions: ProjectLearningSessions
 
 
 class BrainFlagOut(StrictModel):
@@ -622,6 +661,8 @@ class BrainRunContextTarget(StrictModel):
     kind: str = Field(description="workspace | project")
     workspace: str
     project: str = ""
+    includes: list[str] = Field(default_factory=list, description="A joint target's other projects, by handle: the run "
+                                "reads their sessions too, and emits what spans them.")
     schedule_id: int
 
 
@@ -724,6 +765,9 @@ class BrainTargetIn(StrictModel):
     timezone: str = Field("", description="An IANA time zone; empty for UTC.")
     operator: str = Field("", description="Which of the learner's operators runs it, by slug: one living in that "
                           "workspace or above. Empty: the nearest such operator (named when several are as near).")
+    includes: list[str] = Field(default_factory=list, max_length=20, description="A joint target: the handles of other "
+                                "projects there whose sessions its runs read too. Every one, and `project`, must be a "
+                                "project everyone in the workspace reads, and one you may aim a learner at.")
 
 
 class BrainTargetOperatorIn(StrictModel):

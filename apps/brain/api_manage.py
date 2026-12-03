@@ -100,8 +100,14 @@ def may_manage_target(actor: actor_mod.Actor, ws: str, project=None) -> bool:
     admin of it."""
     if actor.may_manage(ws):
         return True
-    if project is None:
-        return False
+    return project is not None and _manages_project(actor, project)
+
+
+def _manages_project(who, project) -> bool:
+    """Is `who` (a person, or an `Actor`) this project's lead or admin, or a member agent of it working for one."""
+    if not isinstance(who, actor_mod.Actor):
+        return _project_admin(who, project)
+    actor = who
     if not actor.is_agent:
         return _project_admin(actor.user, project)
     return (wsvc.is_member(actor.user, project.workspace_id)
@@ -302,6 +308,7 @@ def target_out(t: BrainTarget, *, can_manage: bool, last=None) -> dict:
     s = t.schedule
     return {"budget": budget.out(t), "id": t.pk, "learner": t.capability.slug, "workspace": t.workspace_id,
             "project": t.project.handle if t.project_id else "", "label": targets.label(t),
+            "includes": sorted(p.handle for p in t.includes.all()),
             "schedule_id": s.pk, "agent": s.agent.slug, "cron": s.cron, "timezone": s.timezone, "enabled": s.enabled,
             "created_by": getattr(t.created_by, "email", "") or "", "created_at": t.created_at,
             "last_run": ({"id": last.pk, "state": last.state, "created_at": last.created_at} if last else None),
@@ -310,7 +317,8 @@ def target_out(t: BrainTarget, *, can_manage: bool, last=None) -> dict:
 
 def targets_out(user, ws: str) -> list[dict]:
     """Every target at `ws` and below, with its schedule and last run; `can_manage` where the viewer manages it."""
-    rows = list(_visible_targets(ws).select_related("schedule__agent", "created_by"))
+    acting = user
+    rows = list(_visible_targets(ws).select_related("schedule__agent", "created_by").prefetch_related("includes"))
     last: dict[int, BrainRun] = {}
     for r in BrainRun.objects.filter(target__in=rows).only("pk", "target_id", "state", "created_at").order_by("-pk"):
         last.setdefault(r.target_id, r)
@@ -320,7 +328,8 @@ def targets_out(user, ws: str) -> list[dict]:
     else:
         managed = perms.slugs_with(user, perms.BRAIN_MANAGE, within=where)
         sup = bool(getattr(user, "is_superuser", False))
-    return [target_out(t, can_manage=sup or t.workspace_id in managed, last=last.get(t.pk)) for t in rows]
+    return [target_out(t, can_manage=sup or t.workspace_id in managed or (t.project_id is not None and _manages_project(
+        acting, t.project)), last=last.get(t.pk)) for t in rows]
 
 
 def _target_or_404(ws: str, target_id: int) -> BrainTarget:
@@ -340,7 +349,9 @@ def add_learning_target(request: HttpRequest, payload: BrainTargetIn) -> dict:
     workspace or above; empty for the nearest one), with `cron` and `timezone` (daily at 06:00 UTC by default), listed
     beside the agent's other schedules, firing as its accountable admin's standing request. A system learner takes a
     workspace or a project, a project learner a project. Refused when no operator of it lives in that workspace or above
-    (or several are as near and none is named), nobody answers for it, or it is aimed there already."""
+    (or several are as near and none is named), nobody answers for it, or it is aimed there already. `includes` makes it
+    a joint target: other projects whose sessions its runs read too, to find what spans them (the findings are
+    `project`'s). You must be able to aim a learner at each of them."""
     actor = actor_mod.of(request)
     # Unpinned, the body's `workspace` is where it acts: it is also the MCP tool's routing argument, so the tool
     # reaches this route unpinned. The same rule then holds, with that workspace as the pin.
@@ -368,10 +379,20 @@ def add_learning_target(request: HttpRequest, payload: BrainTargetIn) -> dict:
                                 detail=f"no workspace project {payload.project!r} in {where}"))
         if not may_manage_target(actor, where, project):
             raise refused
+    includes = []
+    for handle in sorted({h.strip().lower() for h in payload.includes if h.strip()}):
+        other = AgentProject.objects.filter(workspace=workspace, handle=handle, visibility=AgentProject.WORKSPACE).first()
+        if other is None and actor.may_manage(where):
+            raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION,
+                               detail=f"no workspace project {handle!r} in {where}")
+        if other is None or not may_manage_target(actor, where, other):
+            raise refused
+        includes.append(other)
     try:
         actor_mod.note(request, actor)
         t = targets.add(cap, workspace=workspace, project=project, by=actor.user, operator=payload.operator,
-                        cron=payload.cron or targets.DEFAULT_CRON, tz=payload.timezone or targets.DEFAULT_TZ)
+                        cron=payload.cron or targets.DEFAULT_CRON, tz=payload.timezone or targets.DEFAULT_TZ,
+                        includes=includes)
     except targets.TargetRefusedError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     return target_out(t, can_manage=True)

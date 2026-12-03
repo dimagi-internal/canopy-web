@@ -25,7 +25,7 @@ from apps.harness.models import Turn
 
 from . import budget, findings
 from .models import BRAIN_RUN_KEY, BrainRun
-from .reading import candidates, verdicts
+from .reading import candidates, projects_read, verdicts
 from .schemas import BrainRunContext
 
 #: How many due source ids the envelope names at most; `sessions_due` is the whole count.
@@ -80,7 +80,8 @@ def block(run: BrainRun, *, accountable=None) -> dict:
         "output_kinds": list(cap.output_kinds or []),
         "subject_type": run.subject_type, "subject": run.subject, "scope": run.scope,
         "target": ({"id": t.pk, "kind": "project" if t.project_id else "workspace", "workspace": t.workspace_id,
-                    "project": t.project.handle if t.project_id else "", "schedule_id": t.schedule_id}
+                    "project": t.project.handle if t.project_id else "", "schedule_id": t.schedule_id,
+                    "includes": ([p.handle for p in projects_read(run)[1:]] if run.subject_type == "project" else [])}
                    if t is not None else None),
         "accountable": ({"email": accountable.email, "name": _name(accountable)} if accountable is not None else None),
         "sessions_due": count, "source_ids_due": ids, "triage": triaged, "lookback_days": budget.lookback_days(t),
@@ -119,7 +120,9 @@ def prompt_lines(run: BrainRun, *, accountable=None) -> list[str]:
              else f"the workspace {t['workspace']} and the workspaces below it" if t else f"scope {run.scope or 'all'}")
     who = b["accountable"]["email"] if b["accountable"] else "nobody named"
     return [f"Learner: {b['learner']} ({b['purpose_class']}, purpose {b['purpose']}); it emits {', '.join(b['output_kinds']) or 'nothing'}.",
-            f"Target: {where}." + (f" Its schedule is #{t['schedule_id']}." if t else ""),
+            f"Target: {where}." + (f" A JOINT run: it also reads the sessions of {', '.join(t['includes'])}. Emit only "
+                                   "what spans two or more of these projects; each project's own run covers the rest."
+                                   if t and t["includes"] else "") + (f" Its schedule is #{t['schedule_id']}." if t else ""),
             f"Accountable: {who}.",
             f"Sessions due: {b['sessions_due']}"
             + (f", active in the last {b['lookback_days']} days" if b["lookback_days"] else "")
