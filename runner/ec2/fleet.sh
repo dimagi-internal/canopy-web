@@ -5,7 +5,7 @@
 #   aws sso login --profile labs
 #   ./fleet.sh up   --name dimagi --workspace dimagi [--instance-type m7i.xlarge]
 #                   [--min 1] [--max 4] [--warm 1] [--agents ace,eva] [--projects canopy-web]
-#                   [--credential-set "jj credentials"]
+#                   [--credential-set "jj credentials"] [--volume-size 60]
 #                   [--runners tree:dimagi,tree:marshellis [--remove-tree <ws>]]
 #   ./fleet.sh down --name dimagi
 #
@@ -26,6 +26,9 @@
 # them the link). You must be able to run work at each tree's root. Until then its runners wait and the fleet's own still run. A tree's key
 # slot is pinned; dropping a tree needs --remove-tree <ws> (it is retired in canopy-web).
 #
+# `--volume-size`: GiB of disk per member (default 60, kept on a re-run). Every tree of
+# --runners shares it. A change reaches members started after it, not running ones.
+#
 # `down` retires the fleet in canopy-web (nothing joins, the scaler lets go), empties
 # the group (each member's chats move as it goes), then deletes both stacks. The KMS
 # key is retained by its stack's policy.
@@ -41,10 +44,10 @@ BASE_URL="${CANOPY_BASE_URL:-https://canopy.dimagi.com}"
 TOKEN_FILE="$HOME/.claude/canopy/workbench-token"
 CMD="${1:-}"; shift || true
 NAME="" WORKSPACE="" INSTANCE_TYPE="" MIN=1 MAX=4 WARM=1 AGENTS="" PROJECTS="" APPROVE_MINUTES=30 CREDENTIAL_SET=""
-RUNNERS="" REMOVE_TREES=""
+RUNNERS="" REMOVE_TREES="" VOLUME_SIZE=""
 
 usage() {
-  sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-2}"
 }
 die() { echo "!! $*" >&2; exit 1; }
@@ -62,6 +65,7 @@ while [[ $# -gt 0 ]]; do
     --approve-minutes) APPROVE_MINUTES="$2"; shift 2 ;;
     --credential-set) CREDENTIAL_SET="$2"; shift 2 ;;
     --runners) RUNNERS="$2"; shift 2 ;;
+    --volume-size) VOLUME_SIZE="$2"; shift 2 ;;
     --remove-tree) REMOVE_TREES="${REMOVE_TREES:+$REMOVE_TREES,}$2"; shift 2 ;;
     -h|--help) usage 0 ;;
     *) die "unknown option $1 (see --help)" ;;
@@ -70,6 +74,7 @@ done
 [[ "$CMD" == "up" || "$CMD" == "down" ]] || usage
 [[ "$NAME" =~ ^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$ ]] || die "--name: a lowercase slug of at most 40 characters"
 (( MIN >= 1 && MIN <= MAX )) || die "--min must be at least 1 and at most --max"
+[[ -z "$VOLUME_SIZE" || "$VOLUME_SIZE" =~ ^[1-9][0-9]*$ ]] || die "--volume-size: a whole number of GiB"
 STACK="canopy-fleet-${NAME}"
 
 for tool in aws python3 git curl; do
@@ -231,6 +236,7 @@ PARAMS+=("Zones=$ZONES")
 [[ -n "$AGENTS" ]] && PARAMS+=("RunnerAgents=$AGENTS" "AgentSlugs=$AGENTS")
 [[ -n "$PROJECTS" ]] && PARAMS+=("RunnerProjects=$PROJECTS")
 [[ -n "$RUNNERS" ]] && PARAMS+=("Runners=$RUNNERS")
+[[ -n "$VOLUME_SIZE" ]] && PARAMS+=("VolumeSize=$VOLUME_SIZE")
 [[ -n "$RUNNERS" && -z "$WORKSPACE" ]] && PARAMS+=("RunnerWorkspace=$HOME_WS")
 deploy_group() {  # <min members> <warm pool size>
   "${AWS[@]}" cloudformation deploy --stack-name "$STACK" --template-file fleet.rendered.cfn.yaml \

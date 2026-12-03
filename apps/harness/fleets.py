@@ -454,7 +454,9 @@ def approve_tree(tree: RunnerFleetTree, user, *, credential_set: RunnerCredentia
     if credential_set is not None and credential_set.owner_id != user.pk:
         raise FleetRefused("a tree's runners read only a credential set their owner owns")
     with transaction.atomic():
-        locked = RunnerFleetTree.objects.select_for_update().select_related("fleet").get(pk=tree.pk)
+        # The fleet first (as request_tree does): it must not be retired under the approval.
+        RunnerFleet.objects.select_for_update().filter(pk=tree.fleet_id).first()
+        locked = RunnerFleetTree.objects.select_for_update(of=("self",)).select_related("fleet").get(pk=tree.pk)
         if locked.status == RunnerFleetTree.ACTIVE:
             return
         if locked.status != RunnerFleetTree.PENDING or locked.fleet.status == RunnerFleet.RETIRED:

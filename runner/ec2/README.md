@@ -1184,7 +1184,7 @@ its own Unix user, runner and KMS key, exactly as `up.sh --runners` builds one m
 runners on one machine"):
 
 ```bash
-./fleet.sh up --name shared --workspace dimagi --runners tree:dimagi,tree:marshellis
+./fleet.sh up --name shared --workspace dimagi --runners tree:dimagi,tree:marshellis --volume-size 150
 #   → the fleet's own tree (dimagi) is approved as above
 #   → tree marshellis: waiting for an admin of marshellis's root workspace to approve:
 #       https://canopy.dimagi.com/w/marshellis/runner-fleet-trees/<id>
