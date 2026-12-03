@@ -159,14 +159,15 @@ def add_my_device_zk_wraps(request: HttpRequest, slug: str, payload: ZkWrapsIn) 
     return ZkMyWrapsOut(granted=n)
 
 
-@router.put("/{slug}/vault/zk/pins", response=VaultKeeperPinsOut,
+@router.put("/{slug}/vault/zk/pins", response={200: VaultKeeperPinsOut, **refusals(422)},
             summary="Record the keys a vault owner or admin just granted to, for the keepers")
 @gate("vault-admin", setting=True, step_up=True)  # browser: + step-up; token allowed
 def put_agent_zk_pins(request: HttpRequest, slug: str, payload: VaultKeeperPinsIn) -> VaultKeeperPinsOut:
     """`{kv, expected_version, value}`: the keepers' record, re-encrypted under the
     vault key with the people the caller just granted to. Granting someone is how an
     owner or admin confirms their key — a first one, or one they started over with —
-    so keepers trust it from then on. 409 `keeper_pins_stale`: read again, merge."""
+    so keepers trust it from then on. 409 `keeper_pins_stale`: read again, merge.
+    422 `zk_invalid_shape`: `value` is not a value sealed under the vault key."""
 
     _, vault = agent_vault(request, slug, manage=True)
     try:

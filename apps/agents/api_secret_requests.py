@@ -14,6 +14,7 @@ from apps.api.errors import (
     TYPE_CONFLICT,
     TYPE_VALIDATION,
     ProblemError,
+    refusals,
 )
 from apps.api.route_gates import gate
 from apps.passkeys import stepup
@@ -72,7 +73,7 @@ def _secret_request_out(req, message: str = "") -> SecretRequestOut:
     return SecretRequestOut(**data, secret_request_id=data["id"], message=message)
 
 
-@router.post("/{slug}/secret-requests", response=SecretRequestOut,
+@router.post("/{slug}/secret-requests", response={200: SecretRequestOut, **refusals(422)},
              summary="Ask a person for one of this agent's declared secrets")
 # give an agent a secret (apps/agents/credentials/secret_requests.py): no route returns a value
 # declared names only
@@ -81,7 +82,7 @@ def _secret_request_out(req, message: str = "") -> SecretRequestOut:
 @gate("agent-login", "agent-admin", kind="request")
 def request_agent_secret(request: HttpRequest, slug: str, payload: SecretRequestIn) -> SecretRequestOut:
     """For the agent itself (its own login) or an admin. `name` must be declared
-    in the agent's vault (`runtime_secrets`). The chat this is called from shows the person a
+    in the agent's vault (`runtime_secrets`), else 422 `not_declared`. The chat this is called from shows the person a
     card that seals the value in their browser and stores ciphertext only — you
     never receive the value, and must not ask for it in the chat. Read the
     request back (`get_agent_secret_request`) for `status: fulfilled`, then

@@ -405,6 +405,8 @@ def create_workspace_project(request: HttpRequest, payload: WorkspaceProjectIn):
         raise HttpError(422, str(exc)) from exc
     except services.ProjectScopeError as exc:
         raise HttpError(exc.status, str(exc)) from exc
+    except ValueError as exc:  # a primary screen that is not a page of the workspace
+        raise HttpError(422, str(exc)) from exc
     return Status(201, AgentProjectOut.model_validate(project))
 
 

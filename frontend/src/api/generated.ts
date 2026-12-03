@@ -5077,7 +5077,7 @@ export interface paths {
          * Open a listen session
          * @description Open a relay from this phone to one of your computers, and tell that computer.
          *
-         *     `hello` carries public keys only. 404 when the runner isn't yours, 409 when it is
+         *     `hello` carries public keys only (422 for anything else, or a `phone_key` in a pairing). 404 when the runner isn't yours, 409 when it is
          *     offline or (for a meeting) already has one running.
          */
         readonly post: operations["open_listen_session"];
@@ -6376,7 +6376,10 @@ export interface paths {
             readonly cookie?: never;
         };
         readonly get?: never;
-        /** Make a workspace member an admin of this agent */
+        /**
+         * Make a workspace member an admin of this agent
+         * @description 422 for a user who is not a member of the agent's workspace.
+         */
         readonly put: operations["grant_admin"];
         readonly post?: never;
         /** Revoke an admin of this agent */
@@ -6714,7 +6717,8 @@ export interface paths {
          *
          *     A separate endpoint rather than a combined body so neither write can clobber
          *     the other's rows (they share one table), and so the existing GET response
-         *     shape stays what the frontend already consumes.
+         *     shape stays what the frontend already consumes. 422 for a rule that names no
+         *     runner, or an `actor` that is not an email address.
          */
         readonly put: operations["replace_agent_runner_rules"];
         readonly post?: never;
@@ -6738,6 +6742,8 @@ export interface paths {
          *     preference order. Replaces that ONE rule and touches no other. Runners the
          *     rule already names are kept as they are; a runner it ADDS must be one you
          *     administer. `strict`: only these runners may take the work. Returns every rule.
+         *     422 for a `source` that cannot be routed, an `actor` that is not an email
+         *     address, or no runner (DELETE removes a rule).
          */
         readonly put: operations["set_agent_runner_rule"];
         readonly post?: never;
@@ -6806,7 +6812,8 @@ export interface paths {
          * Remove one person's routing
          * @description Stop routing this person's work specially: their turns go back to the
          *     agent's source rules and default runner order. Touches no one else's rules.
-         *     Idempotent — removing a person with no route is a 204.
+         *     Idempotent — removing a person with no route is a 204. An `actor` that is not
+         *     an email address is a 422.
          */
         readonly delete: operations["delete_agent_actor_route"];
         readonly options?: never;
@@ -7308,7 +7315,10 @@ export interface paths {
         /** List the agent's projects */
         readonly get: operations["list_projects"];
         readonly put?: never;
-        /** Create a project */
+        /**
+         * Create a project
+         * @description 422 for an owner canopy does not know, or a primary screen that is not a page of the workspace.
+         */
         readonly post: operations["create_project"];
         readonly delete?: never;
         readonly options?: never;
@@ -7842,6 +7852,7 @@ export interface paths {
          *     vault key with the people the caller just granted to. Granting someone is how an
          *     owner or admin confirms their key — a first one, or one they started over with —
          *     so keepers trust it from then on. 409 `keeper_pins_stale`: read again, merge.
+         *     422 `zk_invalid_shape`: `value` is not a value sealed under the vault key.
          */
         readonly put: operations["put_agent_zk_pins"];
         readonly post?: never;
@@ -7968,7 +7979,7 @@ export interface paths {
         /**
          * Ask a person for one of this agent's declared secrets
          * @description For the agent itself (its own login) or an admin. `name` must be declared
-         *     in the agent's vault (`runtime_secrets`). The chat this is called from shows the person a
+         *     in the agent's vault (`runtime_secrets`), else 422 `not_declared`. The chat this is called from shows the person a
          *     card that seals the value in their browser and stores ciphertext only — you
          *     never receive the value, and must not ask for it in the chat. Read the
          *     request back (`get_agent_secret_request`) for `status: fulfilled`, then
@@ -66450,6 +66461,15 @@ export interface operations {
                     readonly "application/json": components["schemas"]["ListenSessionCreated"];
                 };
             };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readonly get_listen_session: {
@@ -68146,6 +68166,15 @@ export interface operations {
                     readonly "application/json": components["schemas"]["AgentDetailOut"];
                 };
             };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readonly mint_agent_canopy_token: {
@@ -68370,6 +68399,15 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": readonly components["schemas"]["AgentAdminOut"][];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -68831,6 +68869,15 @@ export interface operations {
                     readonly "application/json": readonly components["schemas"]["AgentRunnerRuleOut"][];
                 };
             };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readonly set_agent_runner_rule: {
@@ -68858,6 +68905,15 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": readonly components["schemas"]["AgentRunnerRuleOut"][];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -68970,6 +69026,15 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
             };
         };
     };
@@ -69970,6 +70035,15 @@ export interface operations {
                     readonly "application/json": components["schemas"]["AgentProjectOut"];
                 };
             };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readonly get_project: {
@@ -70604,6 +70678,15 @@ export interface operations {
                     readonly "application/json": components["schemas"]["VaultKeeperPinsOut"];
                 };
             };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readonly rotate_agent_zk: {
@@ -70791,6 +70874,15 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["SecretRequestOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

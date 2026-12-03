@@ -81,6 +81,10 @@ _HCP_MALFORMED = (
     "itself: a schema rule would make the framework answer instead, in canopy's "
     "shape, and Ninja cannot declare a rule it does not enforce."
 )
+_FLAT_PATH_NAMES_NO_WORKSPACE = (
+    "the route acts in ONE workspace, named by its tenant address (`/api/w/<workspace>/…`). "
+    "The document lists every route at its flat path, the one this suite calls, which names none."
+)
 _PER_ENDPOINT_EXCLUSIONS: dict[tuple[str, str], tuple[list, str]] = {
     ("POST", "/api/auth/contact-token"): ([positive_data_acceptance], _OPAQUE_CREDENTIAL),
     # The site routes read `Authorization: Bearer` as a SITE token, so the CI PAT
@@ -104,12 +108,31 @@ _PER_ENDPOINT_EXCLUSIONS: dict[tuple[str, str], tuple[list, str]] = {
         [positive_data_acceptance], "`cursor` is a value the route issued. " + _HCP_MALFORMED),
     ("POST", "/api/hcp/v1/preferences/search"): (
         [positive_data_acceptance], "`purpose` is required by the HCP protocol. " + _HCP_MALFORMED),
+    ("POST", "/api/hcp/v2/entries/query"): (
+        [positive_data_acceptance], "`purpose` is required by the HCP protocol. " + _HCP_MALFORMED),
+    ("POST", "/api/hcp/v2/rules"): (
+        [positive_data_acceptance], "A rule names operators, or `requires`. " + _HCP_MALFORMED),
+    ("POST", "/api/hcp/v2/directives"): (
+        [positive_data_acceptance], "`action` is a fixed word or an absolute URI. " + _HCP_MALFORMED),
+    ("GET", "/api/hcp/v2/audit"): (
+        [positive_data_acceptance], "`cursor` is a value the route issued. " + _HCP_MALFORMED),
+    ("GET", "/api/hcp/v2/export"): (
+        [positive_data_acceptance], "`include`/`exclude` are comma lists of fixed words. " + _HCP_MALFORMED),
+    ("GET", "/api/hcp/v2/disclosures"): (
+        [positive_data_acceptance], "`since` is an ISO-8601 time. " + _HCP_MALFORMED),
+    ("POST", "/api/sites/contacts"): ([positive_data_acceptance], _OPAQUE_CREDENTIAL),
+    ("POST", "/api/sites/contacts/erase"): ([positive_data_acceptance], _OPAQUE_CREDENTIAL),
+    ("POST", "/api/brain/flags/{flag_id}/acknowledge"): (
+        [positive_data_acceptance], _FLAT_PATH_NAMES_NO_WORKSPACE),
+    ("DELETE", "/api/brain/targets/{target_id}"): ([positive_data_acceptance], _FLAT_PATH_NAMES_NO_WORKSPACE),
 }
 
-# Drive is an external service the CI box has no credentials for. A route that
-# needs it answers 503 `drive-not-configured`, which is the honest answer here,
-# not a server bug. Only that exact problem type is let through, per response.
+# Drive and Google sign-in are external services the CI box has no credentials for.
+# A route that needs one answers 503 `drive-not-configured` / `no_google_client`, which
+# is the honest answer here, not a server bug. Only those exact answers are let through,
+# per response.
 _DRIVE_NOT_CONFIGURED = "/problems/drive-not-configured"
+_NO_GOOGLE_CLIENT = "no_google_client"
 
 
 def _is_documented_refusal(case, response) -> bool:
@@ -136,10 +159,10 @@ def _excluded_checks(case, response) -> list:
         excluded.append(positive_data_acceptance)
     if response.status_code == 503:
         try:
-            problem_type = response.json().get("type", "")
+            problem = response.json()
         except ValueError:
-            problem_type = ""
-        if problem_type.endswith(_DRIVE_NOT_CONFIGURED):
+            problem = {}
+        if problem.get("type", "").endswith(_DRIVE_NOT_CONFIGURED) or problem.get("error") == _NO_GOOGLE_CLIENT:
             excluded.append(not_a_server_error)
     return excluded
 
