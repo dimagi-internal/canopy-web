@@ -22,6 +22,9 @@ where granting is one passkey touch.
   key — `wraps/mine` — or are a key-holding admin of a workspace vault) is theirs
   alone to finish: only they are told, and the other admins are not asked to vouch
   for someone who already reads the vault.
+  A vault that serves only RUNNERS (their Claude credentials) has no agent to sign a
+  machine under, so no keeper ever passes a machine its key: its notice says a person
+  must, never that a keeper is late (`_Waiting.keepers_take_machines`).
 
 * After a grace period (GRACE): approving a device usually grants it in the
   same click (`approveAndGrant`), and a keeper (a canopy runner that holds the
@@ -88,6 +91,9 @@ class _Waiting:
     self_grant: Callable[[int], bool]  # may this person grant their own machine now?
     workspace: object = None           # the vault's workspace: where the confirm page lives
     vault: Vault | None = None         # its `Vault` row (an agent's too)
+    # May a keeper pass this vault's key to a machine? Only with a signature made under an
+    # agent the vault serves (`vault_keeper.work`).
+    keepers_take_machines: Callable[[], bool] = lambda: True
 
 
 def _vaults():
@@ -107,7 +113,7 @@ def _vaults():
                        lambda uid, v=v: VaultKeyWrap.objects.filter(vault=v, kind="member", user_id=uid).exists(),
                        # No self-grant route for a workspace vault: only a key-holding admin.
                        lambda uid, v=v: any(u.pk == uid for u in workspace_holders(v)),
-                       v.workspace, v)
+                       v.workspace, v, lambda v=v: bool(vault_members.attached_agents(v)))
 
 
 def sweep(now=None) -> int:
@@ -163,12 +169,13 @@ def sweep(now=None) -> int:
                     # They can finish it themselves: tell them, and nobody else.
                     why = _OWN_MACHINE
                     notice.notified = _notify(w, notice, why=why, person=person, machine=machine,
-                                              to=[_user(person_id)])
+                                              to=[_user(person_id)], fleet=_fleet_name(target))
                     notice.notified_at = now
                     notice.save(update_fields=["notified", "notified_at"])
                     told += 1
                     continue
             notice.notified = _notify(w, notice, why=why, person=person, machine=machine, new_key=new_key,
+                                      fleet=_fleet_name(target) if kind == "device" else "",
                                       person_id=int(target) if kind == "member" and target.isdecimal() else None)
             notice.notified_at = now
             notice.save(update_fields=["notified", "notified_at"])
@@ -196,6 +203,12 @@ def _person_of(device_pk: str) -> tuple[int | None, str]:
     uid = vault_members.person_of_device(k)
     user = k.runner.owner if k.runner.owner_id == uid else k.approved_by
     return uid, (user.email if user is not None else "")
+
+
+def _fleet_name(device_pk: str) -> str:
+    """The runner fleet a waiting machine belongs to, or ""."""
+    return (RunnerDeviceKey.objects.filter(pk=device_pk, runner__fleet__isnull=False)
+            .values_list("runner__fleet__name", flat=True).first() or "")
 
 
 def workspace_holders(vault) -> list:
@@ -230,7 +243,7 @@ def _user(uid: int):
     return get_user_model().objects.filter(pk=uid, is_active=True).first()
 
 
-def _message(w: _Waiting, why: str, person: str, machine: str, new_key) -> tuple[str, str]:
+def _message(w: _Waiting, why: str, person: str, machine: str, new_key, fleet: str = "") -> tuple[str, str]:
     """(subject, the paragraph that says what happened and what to do)."""
     who = person or "Someone"
     keepers = ("A keeper (a canopy runner that holds the key) normally hands it over within a "
@@ -244,6 +257,18 @@ def _message(w: _Waiting, why: str, person: str, machine: str, new_key) -> tuple
                 f"link shows with {who} directly (Slack or a call, not a reply to this email), then "
                 f"confirm it there: one passkey touch grants every vault you manage that they wait in, "
                 f"and keepers trust their new key from then on. If they didn't make it, don't confirm.")
+    if why in (_OWN_MACHINE, _MACHINE) and not w.keepers_take_machines():
+        # The vault holds runners' Claude credentials: handing over its key is a setup step.
+        own = why == _OWN_MACHINE
+        whose = "your runner" if own else (f"{person}'s runner" if person else "a runner")
+        once = (f" This is once for the {fleet} fleet: machines it adds later get the key on their own."
+                if fleet else "")
+        return (f"Canopy vault · {whose} {machine} needs the key to its Claude credentials",
+                f"{whose[0].upper()}{whose[1:]} {machine} has joined canopy but can't read its Claude "
+                f"credentials yet, so it can't run any work. They are in {w.what}. No other runner can pass "
+                f"on this vault's key, so {'you need to' if own else 'an admin of the vault has to'}: open "
+                f"the link and grant it with one passkey touch.{once}"
+                + (" Nobody else has been asked." if own else ""))
     if why == _OWN_MACHINE:
         return (f"Canopy vault · your machine {machine} is waiting for {w.what}'s key",
                 f"You approved your machine {machine}, but it can't open {w.what}'s secrets yet. "
@@ -268,7 +293,7 @@ def _message(w: _Waiting, why: str, person: str, machine: str, new_key) -> tuple
 
 
 def _notify(w: _Waiting, notice, *, why: str, person: str = "", machine: str = "", new_key=None,
-            to: list | None = None, person_id: int | None = None) -> dict:
+            to: list | None = None, person_id: int | None = None, fleet: str = "") -> dict:
     """Email + Web Push to each admin of the vault who holds its key. Never raises.
     `new_key`: when the person started over with a new vault key — the grant is then
     also the confirmation that the new key is theirs. `to`: just these people, in place
@@ -278,7 +303,7 @@ def _notify(w: _Waiting, notice, *, why: str, person: str = "", machine: str = "
 
     result: dict = {"emailed": [], "failed": [], "not_configured": False, "pushed": 0, "why": why}
     try:
-        subject, detail = _message(w, why, person, machine, new_key)
+        subject, detail = _message(w, why, person, machine, new_key, fleet)
         footer = ("You're getting this because the machine is yours and you hold the key. One notice "
                   "per machine." if why == _OWN_MACHINE else
                   f"You're getting this as an admin of {w.what}'s vault who holds its key — only an "
