@@ -99,7 +99,10 @@ def block(run: BrainRun, *, accountable=None) -> dict:
                 "of its key folds into it and stays dismissed). Every piece of evidence is {source, index, quote}: a "
                 "verbatim quote of a message you read, or the emit is refused. A finding carries a `judgment`: how "
                 "sure you are and on what basis, the stakes, the route (act, digest, hold or owner) and a prediction "
-                "a later run can mark. Stop at the budget. Anything else this turn makes in canopy is recorded "
+                "a later run can mark. Pass each page's next_after back as `after` "
+                "(that is what counts it as read). If something stops your own reading (an answer that did not reach "
+                "you, a read refused, a rail in the way), say so with brain_report, never a finding. Stop at the "
+                "budget. Anything else this turn makes in canopy is recorded "
                 "against the sessions it read, so a removal can reach it."),
     }
 

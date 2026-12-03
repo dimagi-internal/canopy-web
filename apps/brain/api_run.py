@@ -16,9 +16,17 @@ from apps.harness.models import Turn
 from apps.tokens import kinds
 
 from . import emit as emit_mod
-from . import judgment, learning_reads, lineage, reading
+from . import health, judgment, learning_reads, lineage, reading
 from .models import BRAIN_RUN_KEY, BrainRun
-from .schemas import BrainEmitIn, BrainEmitOut, BrainMarkIn, BrainMarkOut, BrainReadOut
+from .schemas import (
+    BrainEmitIn,
+    BrainEmitOut,
+    BrainMarkIn,
+    BrainMarkOut,
+    BrainReadOut,
+    BrainReportIn,
+    BrainReportOut,
+)
 
 router = Router(auth=session_auth, tags=["brain"])
 
@@ -117,3 +125,19 @@ def brain_mark_prediction(request: HttpRequest, payload: BrainMarkIn) -> dict:
     except judgment.JudgmentError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     return {"id": out.pk, "held": payload.held}
+
+
+@router.post("/brain/run/report", response={200: BrainReportOut, **refusals(403, 404, 422)},
+             summary="Say what stopped this run")
+@gate("caller-token", kind="action")  # the caller token of a turn in a brain run only
+def brain_report(request: HttpRequest, payload: BrainReportIn) -> dict:
+    """For a turn in a learning run: what got in the way of its own work, which a finding cannot carry (a finding
+    quotes a session it read). An answer that did not reach you, a read refused, a tool or rail in the way. One line
+    about the run, never a session's words, with the sources it concerns. It is kept on the run, shown with it and on
+    its target's scorecard, and tells the run's accountable person (the `learning_run_health` alert)."""
+    run, _turn = _run_of(request)
+    try:
+        health.report(run, kind=payload.kind, detail=payload.detail, sources=payload.sources)
+    except health.ReportRefusedError as e:
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
+    return {"run": run.pk, "problems": len(run.problems)}

@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("brain", "0033_read_receipts"),
+        ("brain", "0034_run_problems"),
     ]
 
     operations = [

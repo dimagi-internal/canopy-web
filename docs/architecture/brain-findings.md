@@ -54,3 +54,12 @@ kept with the confidence it was made at (`scored`), and the scorecard counts the
 is said again by the people who may set its status, or an admin agent under the same rule
 (`POST /api/w/<ws>/brain/outputs/{id}/restate`): its judgment and its words, never its evidence, as an `output.restated`
 event that names what changed and not the words. The Findings tab filters by next step.
+
+## Run health (`apps/brain/health.py`, `alerts_run_health.py`)
+
+A finding must quote a session the run read, so a run cannot write one about its own trouble. Run health carries
+that instead, as counts and kinds, never a session's words: each finished run gets a verdict (`health.verdict`:
+`blind` when none of what it was served arrived, `partial`, `troubled` when its own turn reported a problem with
+`brain_report`, `ok`; a failed turn is `failed` and has its own alert). The scorecard lists each target's latest runs
+with theirs, the runs list shows it per run, and while a target's latest finished run is unhealthy its accountable
+person holds a `learning_run_health` alert, which the next clean run ends.

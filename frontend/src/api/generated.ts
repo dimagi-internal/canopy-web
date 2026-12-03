@@ -21300,6 +21300,29 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/run/report": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Say what stopped this run
+         * @description For a turn in a learning run: what got in the way of its own work, which a finding cannot carry (a finding
+         *     quotes a session it read). An answer that did not reach you, a read refused, a tool or rail in the way. One line
+         *     about the run, never a session's words, with the sources it concerns. It is kept on the run, shown with it and on
+         *     its target's scorecard, and tells the run's accountable person (the `learning_run_health` alert).
+         */
+        readonly post: operations["brain_report"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/brain/capabilities/": {
         readonly parameters: {
             readonly query?: never;
@@ -56942,6 +56965,34 @@ export interface components {
              */
             readonly why: string;
         };
+        /** BrainReportOut */
+        readonly BrainReportOut: {
+            /** Run */
+            readonly run: number;
+            /**
+             * Problems
+             * @description How many problems the run has reported so far.
+             */
+            readonly problems: number;
+        };
+        /** BrainReportIn */
+        readonly BrainReportIn: {
+            /**
+             * Kind
+             * @description `read` (an answer did not reach you, a read was refused), `tool` (a tool or rail was in the way), `budget` or `other`.
+             */
+            readonly kind: string;
+            /**
+             * Detail
+             * @description What stopped the run, in a line: about the run, never what a session said. Scrubbed.
+             */
+            readonly detail: string;
+            /**
+             * Sources
+             * @description The sources it concerns, by id, if any.
+             */
+            readonly sources?: readonly number[];
+        };
         /** CapabilityOut */
         readonly CapabilityOut: {
             /** Slug */
@@ -58442,6 +58493,15 @@ export interface components {
             /** Done */
             readonly done: boolean;
         };
+        /** BrainRunProblem */
+        readonly BrainRunProblem: {
+            /** Kind */
+            readonly kind: string;
+            /** Detail */
+            readonly detail: string;
+            /** Sources */
+            readonly sources?: readonly number[];
+        };
         /** BrainRunSession */
         readonly BrainRunSession: {
             /**
@@ -58512,8 +58572,53 @@ export interface components {
              * @default 0
              */
             readonly unreceived: number;
+            /**
+             * Health
+             * @description How the run went at reading: `health.verdict`.
+             * @default
+             */
+            readonly health: string;
+            /**
+             * Problems
+             * @description What its own turn reported stopped it.
+             */
+            readonly problems?: readonly components["schemas"]["BrainRunProblem"][];
             /** @description What the run was told when it started, without the ids of the sessions due (their count stays). */
             readonly context?: components["schemas"]["BrainRunContext"] | null;
+        };
+        /** BrainRunHealth */
+        readonly BrainRunHealth: {
+            /** Run */
+            readonly run: number;
+            /**
+             * Health
+             * @description `ok`, `running`, `failed`, `blind` (served sessions and none arrived), `partial` (some did not) or `troubled` (all arrived but it reported a problem): `health.verdict`.
+             */
+            readonly health: string;
+            /**
+             * Served
+             * @description Sources it was served.
+             * @default 0
+             */
+            readonly served: number;
+            /**
+             * Unreceived
+             * @description Served but never shown to arrive: not learned, due again.
+             * @default 0
+             */
+            readonly unreceived: number;
+            /**
+             * Problems
+             * @description What its own turn reported stopped it.
+             */
+            readonly problems?: readonly components["schemas"]["BrainRunProblem"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /** Finished At */
+            readonly finished_at?: string | null;
         };
         /** BrainScoreBand */
         readonly BrainScoreBand: {
@@ -58647,6 +58752,18 @@ export interface components {
              * @description How often each band of confidence was right.
              */
             readonly bands?: readonly components["schemas"]["BrainScoreBand"][];
+            /**
+             * Runs
+             * @description Its latest runs, newest first: how each went at reading what it was served.
+             */
+            readonly runs?: readonly components["schemas"]["BrainRunHealth"][];
+            /**
+             * Health
+             * @description How many of those runs had each verdict.
+             */
+            readonly health?: {
+                readonly [key: string]: number;
+            };
         };
         /** LearningReadsIn */
         readonly LearningReadsIn: {
@@ -87581,6 +87698,57 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["BrainMarkOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly brain_report: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainReportIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainReportOut"];
                 };
             };
             /** @description Forbidden */

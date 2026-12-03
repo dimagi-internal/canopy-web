@@ -394,6 +394,10 @@ class BrainRun(models.Model):
     #: The context document the run was started with (`context.document`, typed by `schemas.BrainRunContext`, with
     #: its `version`): what its turn was told, kept as it was told. Ids and names, never a word of a session.
     context = models.JSONField(default=dict, blank=True, db_default={})
+    #: What stopped it, as its own turn reported it (`health.report`, `brain_report`): a list of `{kind, detail,
+    #: sources, at}`, the detail scrubbed and about the run, never a session's words. A run cannot emit a finding about
+    #: its own reading (a finding quotes a session it read), so this is where that goes.
+    problems = models.JSONField(default=list, blank=True, db_default=[])
 
     @property
     def subject_user_id(self) -> int | None:
