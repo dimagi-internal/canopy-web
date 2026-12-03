@@ -138,7 +138,7 @@ export const RUN_HEALTH: Record<string, { label: string; className: string }> = 
   troubled: { label: 'Reported a problem', className: 'fill-warning' },
   partial: { label: 'Some did not arrive', className: 'fill-warning' },
   blind: { label: 'None arrived', className: 'fill-destructive' },
-  failed: { label: 'Its turn failed', className: 'fill-destructive' },
+  failed: { label: 'The run failed', className: 'fill-destructive' },
   running: { label: 'Running', className: 'fill-muted-foreground' },
 }
 
