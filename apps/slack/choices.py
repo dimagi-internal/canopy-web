@@ -246,7 +246,8 @@ def click(installation, inbound: services.Inbound, action: dict, message: dict) 
         return _nothing(services.STALE, "This thread is no longer connected to its session.", session)
     if session.status == session.ARCHIVED:
         return _nothing(services.SESSION_CLOSED, "This session is closed.", session)
-    principal, refused = services.resolve_principal(installation, inbound.slack_user_id, session.workspace_id)
+    principal, refused = services.resolve_principal(installation, inbound.slack_user_id, session.workspace_id,
+                                                    agent=session.agent)
     if refused is not None:
         return refused
     refused = services.choice_refusal(session, principal)

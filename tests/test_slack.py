@@ -2564,3 +2564,71 @@ def test_a_member_carries_no_identity_note(slack, installation, hal, alice):
     turn = Turn.objects.get()
     assert "slack_identity" not in (turn.origin_ref or {})
     assert build(turn)["slack_identity"] is None
+
+
+# --- a sub-workspace member named by the agent's access list -----------------
+# An agent in `dimagi` whose list says "everyone in dimagi or any workspace below it":
+# a member of `connect` (below dimagi, not in it) is one of its people and speaks as
+# herself, as on the web — not as an unknown contact the same list then refuses.
+
+
+def _below_member(ws, installation):
+    from allauth.account.models import EmailAddress
+
+    child = a_workspace("child-ws", parent=ws)
+    user = a_user("alice@dimagi.com")
+    EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+    wsvc.ensure_member(child, user, WorkspaceMembership.EDITOR)
+    return child, user
+
+
+def _line_below(agent, *, include_below: bool):
+    from apps.agents.models import AgentGrant
+
+    return AgentGrant.objects.create(
+        agent=agent, kind=AgentGrant.WORKSPACE, subject_workspace_id=agent.workspace_id,
+        include_below=include_below, role=roles.EDITOR,
+        subject_key=AgentGrant.key_of(AgentGrant.WORKSPACE, subject_workspace=agent.workspace_id,
+                                      include_below=include_below),
+        verified=False)
+
+
+def test_a_sub_workspace_member_named_by_an_include_below_line_speaks_as_herself(slack, installation, ws):
+    agent = Agent.objects.create(slug="trellis", name="Trellis", workspace=ws, slack_enabled=True)
+    _line_below(agent, include_below=True)
+    _child, user = _below_member(ws, installation)
+    assert not wsvc.is_member(user, ws.slug)
+
+    mention("trellis why can't I see ace?")
+    turn = Turn.objects.get()
+    assert turn.enqueued_by == user
+    assert turn.initiator_kind == "user" and turn.initiator_user == user
+    assert turn.chat_session.created_by == user and turn.chat_session.contact is None
+    assert "slack_identity" not in (turn.origin_ref or {})
+
+
+def test_a_sub_workspace_member_stays_a_contact_without_a_line_reaching_below(slack, installation, ws):
+    agent = Agent.objects.create(slug="trellis", name="Trellis", workspace=ws, slack_enabled=True)
+    _line_below(agent, include_below=False)
+    _child, user = _below_member(ws, installation)
+
+    mention("trellis hello")
+    turn = Turn.objects.get()
+    _is_contact_turn(turn)
+    assert _identity(turn)["reason"] == services.MATCHED_NOT_MEMBER
+
+
+def test_a_host_site_line_alone_does_not_make_a_sub_workspace_member_a_principal(slack, installation, ws):
+    from apps.agents.models import AgentGrant
+
+    agent = Agent.objects.create(slug="trellis", name="Trellis", workspace=ws, slack_enabled=True)
+    AgentGrant.objects.create(
+        agent=agent, kind=AgentGrant.WORKSPACE, subject_workspace_id=ws.slug, include_below=True,
+        capability="canopy",
+        subject_key=AgentGrant.key_of(AgentGrant.WORKSPACE, subject_workspace=ws.slug,
+                                      include_below=True, site="canopy"),
+        verified=False)
+    _below_member(ws, installation)
+
+    mention("trellis hello")
+    _is_contact_turn(Turn.objects.get())

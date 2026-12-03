@@ -289,7 +289,7 @@ def commands(request: HttpRequest) -> HttpResponse:
         return _ephemeral(services.agent_list(installation))
     # Checked before the anchor is posted, against the AGENT's tenant: a
     # blocked sender must not get a public "asked hal" line for nothing.
-    _principal, refusal = services.resolve_principal(installation, slack_user_id, agent.workspace_id)
+    _principal, refusal = services.resolve_principal(installation, slack_user_id, agent.workspace_id, agent=agent)
     if refusal is not None:
         return _ephemeral(refusal.message)
     ask = text.split(" ", 1)[1].strip() if " " in text else ""

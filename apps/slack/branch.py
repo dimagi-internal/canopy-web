@@ -90,7 +90,7 @@ def handle(installation, inbound: Inbound, ask: str, agent=None) -> Outcome:
     if refused is not None:
         return refused
     agent = parent.agent
-    principal, refusal = resolve_principal(installation, inbound.slack_user_id, agent.workspace_id)
+    principal, refusal = resolve_principal(installation, inbound.slack_user_id, agent.workspace_id, agent=agent)
     if refusal is not None:
         return refusal
     user = principal.user
