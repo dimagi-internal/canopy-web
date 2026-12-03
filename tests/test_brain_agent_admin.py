@@ -180,6 +180,43 @@ def test_a_laptop_login_whose_session_is_not_held_manages_nothing(w):
     assert r.status_code == 403, r.content[:300]
 
 
+def _laptop_mail_login(w, *, by="connect_admin", key="c-mail-1"):
+    """cee on a laptop, started by an email: the turn is filed on the mail thread's conversation, while the session its
+    runner opened is another row, bound under the turn's session key. Returns (token, laptop, the thread)."""
+    from apps.canopy_sessions.models import RunnerBinding  # noqa: PLC0415
+    laptop = Runner.objects.create(name="mbp", kind=Runner.EMDASH, owner=w["connect_admin"], workspace=w["connect"],
+                                   last_heartbeat_at=timezone.now(), status=Runner.ONLINE)
+    thread = Session.objects.create(workspace=w["connect"], agent=w["cee"], status=Session.ACTIVE)
+    opened = Session.objects.create(workspace=w["connect"], agent=w["cee"], status=Session.ACTIVE)
+    RunnerBinding.objects.create(session=opened, runner=laptop, session_key=key)
+    turn = _mail_turn(w, laptop, thread, by=by, key=key)
+    assert turn_agent_tokens.live_session(turn, laptop) == opened
+    return turn_agent_tokens.issue_for_session(turn, laptop, opened)["token"], laptop, thread
+
+
+def _mail_turn(w, laptop, thread, *, by, key):
+    return Turn.objects.create(agent=None, chat_session=thread, origin=Turn.ORIGIN_EMAIL, prompt="/cee:turn",
+                               idempotency_key=uuid.uuid4().hex, status=Turn.DONE, claimed_by=laptop, session_key=key,
+                               initiator_kind="user", initiator_via="email", initiator_assurance="dmarc",
+                               initiator_user=w[by])
+
+
+def test_an_admin_agent_started_by_an_email_on_a_laptop_manages(w):
+    token, _, _ = _laptop_mail_login(w)
+    r = _call(w, "set_learning_reads", token)
+    assert r.status_code == _routes(w)["set_learning_reads"][3], r.content[:300]
+
+
+def test_an_emailed_laptop_session_answers_to_whoever_wrote_last(w):
+    """A later message that drove the same session, from someone who does not manage here, is who it answers to; one
+    in the same thread that another session ran is not this session's."""
+    token, laptop, thread = _laptop_mail_login(w)
+    _mail_turn(w, laptop, thread, by="connect_editor", key="another-session")
+    assert _call(w, "set_learning_reads", token).status_code == 200
+    _mail_turn(w, laptop, thread, by="connect_editor", key="c-mail-1")
+    assert _call(w, "set_learning_reads", token).status_code == 403
+
+
 @pytest.mark.parametrize("name", ROUTE_NAMES)
 def test_a_non_admin_agent_is_refused(w, name):
     r = _call(w, name, _login(w, agent="dee"))
