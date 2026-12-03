@@ -45,8 +45,14 @@ from .models import (
     SourceLink,
 )
 
-#: Sources one `brain_read` serves at most, and characters per call.
-MAX_SOURCES, MAX_CHARS = 5, 150_000
+#: Sources one `brain_read` serves at most, and characters per call. A call's answer must fit in ONE tool result of
+#: the agent reading it: Claude Code refuses an MCP result past ~100k characters and spills it to a file under
+#: `~/.claude/projects`, which canopy's transcript rail (rightly) will not let the agent open, so an oversized page is
+#: recorded as read and never seen. JSON-escaping a page of tool calls adds a large share on top of its text, so the
+#: text budget sits well under that line (`tests/test_brain_run.py` pins the serialized size).
+MAX_SOURCES, MAX_CHARS = 5, 60_000
+#: The serialized answer a client can take in one tool result.
+CLIENT_RESULT_CHARS = 100_000
 #: The purpose of a run that decides which project sessions belong to (layer 3 of `associate`): it is served
 #: the title and the person's opening lines only (the core read's `opening` view), and the project's outcome and
 #: open tasks beside them.
