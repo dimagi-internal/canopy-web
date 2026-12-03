@@ -17,7 +17,8 @@ import { EncryptedBadge, VaultEditor, type VaultEntry } from '@/components/vault
 import { storePlace } from '@/components/settings/machineText'
 import { runnerHref } from '@/lib/scopedLinks'
 import {
-  grantMyMachinesWorkspaceVault, grantWorkspaceVaultPending, makeWorkspaceVaultKey, rotateWorkspaceVaultKey, sealWorkspaceVaultValue,
+  grantMyMachinesWorkspaceVault, grantWorkspaceVaultPending, makeWorkspaceVaultKey, revealWorkspaceVaultValue,
+  rotateWorkspaceVaultKey, sealWorkspaceVaultValue,
 } from '@/vault/operations'
 import type { VaultOutletContext } from './VaultPage'
 import { listWorkspaces, type WorkspaceOut } from '@/api/workspaces'
@@ -374,6 +375,8 @@ export function VaultSecretsTab({ vault: v, onChange, reload, unlock }: VaultOut
           reload()
         }}
         onDelete={manages ? async (name) => onChange(await deleteWorkspaceVaultSecret(v.vault_id, name)) : undefined}
+        // Its managers hold the key: Reveal opens a value in this browser, as on an agent's vault.
+        onReveal={manages && v.kv > 0 ? async (name) => revealWorkspaceVaultValue(v.vault_id, name, await unlock()) : undefined}
         // Reads are shown only to those who manage the vault; to anyone else "never" would be a guess.
         usage={manages ? undefined : () => ''}
         badge={<EncryptedBadge />}
