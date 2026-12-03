@@ -299,6 +299,13 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When a new cloud box asks to pair and its setup script gave you this link.',
   },
   {
+    path: '/w/:workspace/runner-fleet-trees/:treeId',
+    home: '/w/:workspace/agents',
+    group: 'Approving a new runner',
+    title: 'Approve a runner fleet for this workspace',
+    use: 'When someone offers their runner fleet to a workspace tree you administer and sent you this link.',
+  },
+  {
     path: '/w/:workspace/sign-offs/:signOffId',
     home: '/w/:workspace/agents',
     group: 'Approving a site sign-off',

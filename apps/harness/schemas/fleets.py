@@ -12,7 +12,7 @@ class RunnerFleetMemberOut(Schema):
     id: uuid.UUID
     name: str
     instance_id: str
-    #: Where the scaler has it: on / draining / stopped (warm pool) / waking.
+    #: Where the scaler has it: on / draining / stopped (warm pool) / waking / held (its tree lost a right).
     power: str
     live_status: str
 
@@ -41,7 +41,10 @@ class RunnerFleetOut(Schema):
     has_ecdh_key: bool = False
     approved_at: dt.datetime | None = None
     owner_email: str = ""
+    #: Its members' runners for the fleet's own tree.
     members: list[RunnerFleetMemberOut] = []
+    #: The other workspace trees its members serve, each with its own runners.
+    trees: list["RunnerFleetTreeOut"] = []
 
 
 class RunnerFleetIn(Schema):
@@ -65,3 +68,54 @@ class RunnerFleetIn(Schema):
 class RunnerFleetSizeIn(Schema):
     min_members: int = Field(..., ge=1, le=50)
     max_members: int = Field(..., ge=1, le=50)
+
+
+class RunnerFleetTreeOut(Schema):
+    """One more workspace tree a fleet's members run a runner for: offered by the
+    fleet's owner, approved by an admin of that tree's root workspace, who owns its
+    runners."""
+
+    id: uuid.UUID
+    fleet_id: uuid.UUID
+    fleet_name: str
+    #: The workspace its runners are paired into (and their id on a member).
+    workspace: str
+    #: pending (waiting for an admin of the tree) / active / retired.
+    status: str
+    #: Who runs the machines: the fleet's owner, root on every member.
+    fleet_owner_email: str = ""
+    role_arn: str
+    region: str
+    group_name: str
+    member_turns: int
+    has_ecdh_key: bool = False
+    #: Who approved it, and owns its runners.
+    owner_email: str = ""
+    approved_at: dt.datetime | None = None
+    #: Set while the tree has lost a right it runs on: its runners claim nothing, and
+    #: it is retired if the right is still missing at `held_until`; restored if it
+    #: comes back first.
+    held_since: dt.datetime | None = None
+    held_until: dt.datetime | None = None
+    held_reason: str = ""
+    credential_set_id: uuid.UUID | None = None
+    credential_vault_id: uuid.UUID | None = None
+    #: The page an admin of the tree's root approves it on.
+    approve_url: str
+    created_at: dt.datetime
+    members: list[RunnerFleetMemberOut] = []
+
+
+class RunnerFleetTreeIn(Schema):
+    """`fleet.sh up --runners`: offer the fleet's machines to one more workspace tree.
+    `ecdh_public_jwk` is that tree's own KMS key (its slot in the fleet's -ecdh stack)."""
+
+    workspace: str = Field(..., max_length=64)
+    ecdh_public_jwk: dict
+
+
+class RunnerFleetTreeApproveIn(Schema):
+    """Optional: one of your credential sets for the tree's runners to read. Omitted,
+    they read the fleet's when you own the fleet, else a new set of yours."""
+
+    credential_set: uuid.UUID | None = None

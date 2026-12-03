@@ -48,11 +48,12 @@ from .api_device_keys import ECDH_STORES
 from .models import Runner, RunnerDeviceKey, RunnerFleet, RunnerInvitation
 from .runners import set_runner_machine
 from .schemas import (
+    InvitationRunnerOut,
     RunnerFleetOut,
+    RunnerFleetTreeOut,
     RunnerInvitationCheckOut,
     RunnerInvitationIn,
     RunnerInvitationOut,
-    InvitationRunnerOut,
     RunnerPairByRoleIn,
     RunnerPairByRoleOut,
 )
@@ -91,8 +92,35 @@ def invitation_out(invitation: RunnerInvitation) -> RunnerInvitationOut:
     )
 
 
+def _members_out(qs) -> list[dict]:
+    return [{"id": m.pk, "name": m.name, "instance_id": m.instance_id, "power": m.power,
+             "live_status": m.live_status} for m in qs.exclude(status=Runner.RETIRED).order_by("name")]
+
+
+def fleet_tree_approve_url(tree) -> str:
+    """The page a person of the tree approves it on, under the TREE's workspace."""
+    return wslinks.scoped_url(tree.workspace_id, f"/runner-fleet-trees/{tree.pk}")
+
+
+def fleet_tree_out(tree) -> RunnerFleetTreeOut:
+    fleet = tree.fleet
+    vault = (credential_sets.vault_in_tree(tree.credential_set, tree.workspace_id)
+             if tree.credential_set_id else None)
+    return RunnerFleetTreeOut(
+        id=tree.pk, fleet_id=fleet.pk, fleet_name=fleet.name, workspace=tree.workspace_id, status=tree.status,
+        fleet_owner_email=fleet.owner.email or "", role_arn=fleet.role_arn, region=fleet.region,
+        group_name=fleet.group_name, member_turns=fleet.member_turns, has_ecdh_key=bool(tree.ecdh_public_jwk),
+        owner_email=(tree.owner.email or "") if tree.owner_id else "", approved_at=tree.approved_at,
+        held_since=tree.lost_since, held_reason=tree.lost_reason,
+        held_until=(tree.lost_since + fleets.tree_grace()) if tree.lost_since else None,
+        credential_set_id=tree.credential_set_id, credential_vault_id=getattr(vault, "pk", None),
+        approve_url=fleet_tree_approve_url(tree), created_at=tree.created_at,
+        members=_members_out(tree.members.all()),
+    )
+
+
 def fleet_out(fleet) -> RunnerFleetOut:
-    members = list(fleet.members.exclude(status=Runner.RETIRED).order_by("name"))
+    trees = list(fleet.trees.select_related("fleet__owner", "owner", "credential_set").order_by("created_at"))
     return RunnerFleetOut(
         id=fleet.pk, name=fleet.name, workspace=fleet.workspace_id, status=fleet.status,
         role_arn=fleet.role_arn, region=fleet.region, group_name=fleet.group_name,
@@ -101,8 +129,8 @@ def fleet_out(fleet) -> RunnerFleetOut:
         credential_vault_id=getattr(credential_sets.vault_in_tree(fleet.credential_set, fleet.workspace_id), "pk", None),
         has_ecdh_key=bool(fleet.ecdh_public_jwk), approved_at=fleet.approved_at,
         owner_email=fleet.owner.email or "",
-        members=[{"id": m.pk, "name": m.name, "instance_id": m.instance_id, "power": m.power,
-                  "live_status": m.live_status} for m in members],
+        members=_members_out(fleet.members.filter(fleet_tree__isnull=True)),
+        trees=[fleet_tree_out(t) for t in trees],
     )
 
 
@@ -333,27 +361,28 @@ def pair_runner_by_role(request: HttpRequest, payload: RunnerPairByRoleIn):
     fleet = fleets.fleet_of_role(role_arn)
     if fleet is not None:
         # An instance of a fleet's group: it joins on AWS's word that it is the
-        # group's, under the fleet a person approved (`fleets.join`).
-        # A member is ONE runner: built like a machine of several runners (runner.cfn.yaml's
-        # cloud-init), it runs one runner for a workspace tree, which signs in with its own key.
-        member = None
+        # group's, under the fleet a person approved (`fleets.join`). Built like a
+        # machine of several runners (runner.cfn.yaml's cloud-init), it brings one runner
+        # per tree the fleet serves, each signing in with its own key: the fleet's own
+        # tree's under the fleet's approval, every other tree's under that tree's
+        # (`fleets.join_runners`).
         if payload.runners:
-            if len(payload.runners) != 1:
-                raise _refuse_pairing(f"{role_arn} is fleet {fleet.name}'s role; a member is one runner")
-            member = payload.runners[0]
-        joined = fleets.join(fleet=fleet, caller_arn=caller, name=member.name if member else payload.name,
-                             host=(member.host if member else payload.host) or payload.host,
-                             capabilities=member.capabilities if member else payload.capabilities,
-                             ecdh_public_jwk=member.ecdh_public_jwk if member else payload.ecdh_public_jwk,
-                             ecdh_store=member.ecdh_store if member else payload.ecdh_store,
-                             refuse=_refuse_pairing, runner_jwk=member.public_jwk if member else None)
+            machine = fleets.join_runners(fleet=fleet, caller_arn=caller, entries=list(payload.runners),
+                                          refuse=_refuse_pairing)
+            if machine.status == "waiting":
+                return Status(202, RunnerPairByRoleOut(status="waiting", waiting=list(machine.waiting)))
+            home = machine.runners[fleets.member_name(fleet, aws_iam_proof.session_name(caller))]
+            code, status = (201, "paired") if machine.status == "joined" else (200, "reattached")
+            return Status(code, RunnerPairByRoleOut(
+                status=status, runner_id=home.pk, runners={n: r.pk for n, r in machine.runners.items()},
+                device_keys={n: k.pk for n, k in machine.keys.items() if k is not None},
+                waiting=list(machine.waiting)))
+        joined = fleets.join(fleet=fleet, caller_arn=caller, name=payload.name, host=payload.host,
+                             capabilities=payload.capabilities, ecdh_public_jwk=payload.ecdh_public_jwk,
+                             ecdh_store=payload.ecdh_store, refuse=_refuse_pairing)
         if joined.status == "waiting":
             return Status(202, RunnerPairByRoleOut(status="waiting"))
         code, status = (201, "paired") if joined.status == "joined" else (200, "reattached")
-        if member is not None:
-            return Status(code, RunnerPairByRoleOut(
-                status=status, runner_id=joined.runner.pk, runners={member.name: joined.runner.pk},
-                device_keys={member.name: joined.runner_key.pk}))
         return Status(code, RunnerPairByRoleOut(status=status, runner_id=joined.runner.pk))
     if payload.runners:
         # A machine running several runners: every runner, in one call.

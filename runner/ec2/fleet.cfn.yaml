@@ -91,12 +91,15 @@ Parameters:
   RunnerEgressAllow:
     Type: String
     Default: ''
-  # A fleet member is one runner (never several on one machine) and never a sensitive-data box
-  # (a sealed conversation's key is wrapped to people, not to a fleet). Fixed, so the
-  # shared cloud-init reads the same names it reads on a single box.
+  # A member runs one runner per workspace tree the fleet serves (a multi-tree fleet,
+  # apps/harness/fleets.py): `tree:<workspace>,…`, the fleet's own (RunnerWorkspace)
+  # among them, each its own Unix user, runner and KMS key (the -ecdh stack's slots), as
+  # on a single box of several runners. Trees only: never an agent's own runner, and
+  # never a sensitive-data box (a sealed conversation's key is wrapped to people, not
+  # to a fleet), so RunnerDataMode stays fixed. '' = one runner, the fleet's own tree.
   Runners:
     Type: String
-    AllowedValues: ['']
+    AllowedPattern: '^(tree:[a-z0-9][a-z0-9-]{0,27}(,tree:[a-z0-9][a-z0-9-]{0,27}){0,4})?$'
     Default: ''
   RunnerDataMode:
     Type: String

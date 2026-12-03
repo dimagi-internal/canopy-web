@@ -30,7 +30,7 @@ wire.
 - `secrets.sh` — put/update this runner's secrets in Secrets Manager (values read from a file/stdin, never shell history).
 - `up.sh` — preflight every one-time prerequisite, publish the seed, `cloudformation deploy` (updates via a reviewed change set); pulls the private key from SSM for SSH; invites a new box to pair (prints the approve link) and waits for it.
 - `wire.sh` — operator-side: stage the fresh runner's credential bundle, wait for the box to prove one credential works, retire its predecessor, swap agent assignments onto it, optionally drill it. `--standby` instead adds it as a DISABLED row and touches nothing else; `--test` stages credentials, waits for the proof and stops. Run this after `up.sh`.
-- `fleet.cfn.yaml`, `fleet_template.py`, `fleet.sh` — a runner FLEET: an Auto Scaling group with a warm pool whose members join on AWS's word under one passkey approval and whose size canopy-web sets (see "Runner fleets").
+- `fleet.cfn.yaml`, `fleet_template.py`, `fleet_slots.py`, `fleet.sh` — a runner FLEET: an Auto Scaling group with a warm pool whose members join on AWS's word under one passkey approval and whose size canopy-web sets (see "Runner fleets").
 - `down.sh` — delete the stack, remove the SSH key, retire the runner row (dropping every route to it); `--keep-runner` for a recycle, `--purge-secrets` to also remove the shared secrets.
 
 `*.pem` and the rendered template are gitignored.
@@ -1179,6 +1179,32 @@ aws sso login --profile labs
 ./fleet.sh down --name dimagi           # retire, empty the group (chats move), delete both stacks
 ```
 
+**One fleet for several workspace trees.** Every member runs one runner per tree listed, each
+its own Unix user, runner and KMS key, exactly as `up.sh --runners` builds one machine (§ "Several
+runners on one machine"):
+
+```bash
+./fleet.sh up --name shared --workspace dimagi --runners tree:dimagi,tree:marshellis --volume-size 150
+#   → the fleet's own tree (dimagi) is approved as above
+#   → tree marshellis: waiting for an admin of marshellis's root workspace to approve:
+#       https://canopy.dimagi.com/w/marshellis/runner-fleet-trees/<id>
+#     (you, if you are one; else send them the link: its runners are theirs)
+./fleet.sh up --name shared --runners tree:dimagi --remove-tree marshellis   # withdraw a tree
+```
+
+- **One approval per tree.** You hold root on every member, so you must be able to run work at the root
+  of each tree you list. Each other tree is approved, with a passkey, by an admin of its root workspace
+  (you, only if you are one), and its runners are theirs (owner, credential set, routing). Until then
+  members join with the runners that are approved; `canopy-pair` asks for the rest every five minutes.
+  The tree leaves the fleet as soon as its approver stops being such an admin or you lose your right
+  to run work there; any admin of its root can withdraw it.
+- **One key per tree.** Each other tree's runner gets a key slot of the `-ecdh` stack (four slots,
+  pinned as `up.sh` pins them; dropping one needs `--remove-tree`, and a slot freed in one run is never
+  given to another tree in the same run, since it would be the same KMS key), so its vault copies open
+  for its runner only. canopy-web refuses any key the fleet ever used for another tree.
+- **Only trees.** No agent runner, and never a sensitive-data box (`fleet.cfn.yaml`'s `Runners` pattern
+  and its fixed `RunnerDataMode`).
+
 - **Order on a new fleet.** `up` creates the stack with an EMPTY group, registers the fleet and waits for your approval, and only then sizes the group: an instance reports ready (the launch hook the stack waits on) only after it has joined, which needs the approved fleet.
 - **What `up` builds.** Stack `canopy-fleet-<name>` (`fleet.cfn.yaml`). `fleet_template.py` renders it with `runner.cfn.yaml`'s own cloud-init, so a member is built exactly as a single box is. The stack holds:
   - the role, which trusts EC2 only;
@@ -1188,8 +1214,8 @@ aws sso login --profile labs
   - `ScalerPolicy`, which lets canopy-web's task role set this group's desired capacity and protection, nothing else.
 
   The KMS ECDH key is a separate stack, `canopy-fleet-<name>-ecdh` (`ecdh-kms.cfn.yaml`). `up` also publishes the first-boot seed, as `up.sh` does.
-- **Warm pool or from scratch.** A warm-pool instance has already bootstrapped and stopped. It comes into service in a minute or two, and a member that is scaled in goes back there with its clones and caches. `--warm 0` builds every member from scratch, which takes as long as its first bootstrap (up to ~40 min). Either way, the lifecycle hook holds the instance until `cloud_runner.py --fleet-ready` (root, every minute) sees that every runner has bootstrapped this boot. So nothing is stopped half-installed or put in service early.
-- **Turns per member** come from the instance type's RAM (one per 1.5 GiB) and are given to canopy-web, so the scaler knows what one more member absorbs.
+- **Warm pool or from scratch.** A warm-pool instance has already bootstrapped and stopped. It comes into service in a minute or two, and a member that is scaled in goes back there with its clones and caches. `--warm 0` builds every member from scratch, which takes as long as its first bootstrap (up to ~40 min). Either way, the lifecycle hook holds the instance until `cloud_runner.py --fleet-ready` (root, every minute) sees that every PAIRED runner has bootstrapped this boot (a runner whose tree still waits for approval does not hold it). So nothing is stopped half-installed or put in service early.
+- **Turns per member** come from the instance type's RAM (one per 1.5 GiB) and are given to canopy-web, so the scaler knows what one more member absorbs. On a fleet of several trees that is per MACHINE: its runners share it.
 - **Knobs** (canopy-web settings): `RUNNER_WAKE_AFTER_S` (60), `RUNNER_IDLE_STOP_S` (1800), `RUNNER_FAILOVER_AFTER_S` (180), `RUNNER_SCALER_TICK_S` (30; 0 = off).
 - A member is reached through SSM (`aws ssm start-session --target <instance>`). Its security group has no ingress.
 

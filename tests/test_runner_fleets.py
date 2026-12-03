@@ -42,58 +42,10 @@ from apps.harness.models import (
     WorkspaceRunnerOrder,
 )
 from apps.workspaces.models import WorkspaceMembership
+from tests.fixtures.runner_fleets import ECDH, FLEETS, GROUP, ROLE, FakeAws, assumed
 from tests.fixtures.runner_invitations import PAIR, PAIR_HTU, _pat_client, _proof, make_org
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fresh_cache")]
-
-ROLE = "arn:aws:iam::123456789012:role/canopy-fleet-dimagi"
-GROUP = "canopy-fleet-dimagi"
-I1, I2 = "i-0123456789abcdef0", "i-0fedcba9876543210"
-FLEETS = "/api/harness/runner-fleets/"
-SESSIONS = "/api/runner-sessions/"
-ECDH = {"kty": "EC", "crv": "P-256",
-        "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
-        "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}
-
-
-def assumed(instance: str, role: str = "canopy-fleet-dimagi") -> str:
-    return f"arn:aws:sts::123456789012:assumed-role/{role}/{instance}"
-
-
-class FakeAws:
-    """The group, its warm pool and EC2, as the scaler and a join read them."""
-
-    def __init__(self):
-        # instance id → {"state", "group", "lifecycle", "protected"}
-        self.instances: dict[str, dict] = {}
-        self.desired = 1
-        self.calls: list[tuple] = []
-        self.deleted = False  # `fleet.sh down` deleted the stack, and the group with it
-        self.refused = False  # ... and the stack's policy that let canopy-web read it
-
-    def add(self, iid, *, lifecycle="InService", state="running", group=GROUP):
-        self.instances[iid] = {"state": state, "group": group, "lifecycle": lifecycle, "protected": True}
-
-    def instance(self, iid):
-        i = self.instances.get(iid)
-        return None if i is None else {"state": i["state"], "group": i["group"], "lifecycle": i["lifecycle"]}
-
-    def group(self, name):
-        if self.refused:
-            raise fleets.AwsError("describe group: AccessDenied")
-        if name != GROUP or self.deleted:
-            return None
-        return {"desired": self.desired, "instances": [
-            {"id": k, "lifecycle": v["lifecycle"], "protected": v["protected"]}
-            for k, v in self.instances.items() if v["group"] == GROUP]}
-
-    def set_desired(self, name, n):
-        self.calls.append(("desired", n))
-        self.desired = n
-
-    def protect(self, name, iid, protected):
-        self.calls.append(("protect", iid, protected))
-        self.instances[iid]["protected"] = protected
 
 
 @pytest.fixture
@@ -101,6 +53,10 @@ def aws(monkeypatch):
     fake = FakeAws()
     monkeypatch.setattr(fleets, "get", lambda region: fake)
     return fake
+
+
+I1, I2 = "i-0123456789abcdef0", "i-0fedcba9876543210"
+SESSIONS = "/api/runner-sessions/"
 
 
 @pytest.fixture
@@ -712,9 +668,35 @@ def test_a_member_built_as_one_runner_joins_and_signs_in_with_its_own_key(org, s
     assert Runner.objects.filter(fleet=fleet).count() == 1
 
 
-def test_a_member_is_one_runner_never_several(org, sts, aws):
+def test_a_member_brings_no_runner_that_is_no_tree_of_its_fleet(org, sts, aws):
+    # One runner per tree the fleet serves (tests/test_runner_fleet_trees.py); a name
+    # that is none of its trees' refuses the whole member.
     _approved_fleet(org)
     aws.add(I1)
     two = [{"name": f"dimagi-{I1.removeprefix('i-')}", "public_jwk": _runner_jwk()},
            {"name": "dimagi-other", "public_jwk": _runner_jwk()}]
     assert _join_as_member(sts, I1, None, runners=two).status_code == 401
+
+
+def test_a_key_rotated_onto_a_member_that_then_left_is_kept_for_the_next(org, sts, aws):
+    """A vault's keeper wraps its new key to member one only; one leaves before the next
+    tick. The tick gathers the fleet's copy BEFORE it retires one (and deletes one's
+    copies), so the next member still gets the new key."""
+    from apps.agents.models import VaultKeyWrap
+
+    fleet = _approved_fleet(org)
+    aws.add(I1)
+    one = Runner.objects.get(pk=_join(sts, I1).json()["runner_id"])
+    vault = RunnerFleet.objects.get(pk=fleet.pk).credential_set.vaults.get()
+    type(vault).objects.filter(pk=vault.pk).update(kv=2)
+    VaultKeyWrap.objects.create(vault=vault, kv=2, kind=VaultKeyWrap.DEVICE,
+                                device_key=one.device_keys.get(), wrap={"ct": "v2"})
+    del aws.instances[I1]                       # one leaves before the tick
+    fleets.tick()
+    assert Runner.objects.get(pk=one.pk).status == Runner.RETIRED
+    assert not VaultKeyWrap.objects.filter(device_key__runner=one).exists()
+    assert RunnerFleet.objects.get(pk=fleet.pk).vault_wraps == {str(vault.pk): {"kv": 2, "wrap": {"ct": "v2"}}}
+    aws.add(I2)
+    cache.clear()
+    two = Runner.objects.get(pk=_join(sts, I2).json()["runner_id"])
+    assert VaultKeyWrap.objects.get(vault=vault, device_key__runner=two).wrap == {"ct": "v2"}

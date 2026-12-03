@@ -152,6 +152,9 @@ The stack parameter `Runners` lists them (`cloud_runner.parse_runners`); `up.sh 
   person and drops the stale wraps; a runner with no active key (revoked) is refused. Every re-key emits
   `runner.rekeyed` and notifies the runner's approvers.
 - **Runner key slots are pinned** by `up.sh`, and runner keys are `DeletionPolicy: Retain`.
+- **A fleet member is such a machine too** when its fleet serves several trees: the same users, broker,
+  keys and one `pair-by-role`, but joined on AWS's word and each tree under its OWN approval by an
+  admin of that tree's root workspace, not one invitation (`runner-fleets.md` § A fleet for several workspace trees).
 
 ### Secrets off disk
 

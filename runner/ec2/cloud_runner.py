@@ -3980,11 +3980,21 @@ def write_runner_states(runners: list[dict], reply: dict, keys: dict, *, run=sub
                             "--runner", str(rid), "--status", "active"], run=run)
 
 
+#: How often a fleet member asks again for its runners whose workspace tree is not
+#: approved yet (`waiting` in the pair-by-role reply). Approval is a person's act, so
+#: minutes, not the claim's seconds.
+TREE_WAIT_SECONDS = int(os.environ.get("CANOPY_TREE_WAIT_SECONDS", "300"))
+
+
 def pair_runners_main(*, run=subprocess.run, post=None, sleep=time.sleep, chown=os.chown) -> int:
     """ROOT (`canopy-pair.service`, `cloud_runner.py --pair-runners`): one `pair-by-role`
     call for every runner on the box, under the box's ONE approved invitation. Runners
     already paired with the keys they hold are left alone; a replaced instance (new
-    keys, same role and names) re-attaches and keeps its runner ids."""
+    keys, same role and names) re-attaches and keeps its runner ids.
+
+    A fleet member's runner for a workspace tree a person of that tree has not approved
+    yet comes back `waiting`: the others are paired (and run), and it is asked for
+    again every TREE_WAIT_SECONDS until it is."""
     doc = load_runners()
     runners = doc.get("runners") or []
     box = doc.get("box") or RUNNER_NAME
@@ -4008,7 +4018,13 @@ def pair_runners_main(*, run=subprocess.run, post=None, sleep=time.sleep, chown=
             write_runner_states(runners, reply, keys, run=run, chown=chown)
             _log(f"pair-runners: {'paired' if status == 201 else 're-attached'} "
                  + ", ".join(f"{n}={r}" for n, r in reply["runners"].items()))
-            return 0
+            waiting = [str(n) for n in (reply.get("waiting") or []) if n]
+            if not waiting:
+                return 0
+            _log(f"pair-runners: {', '.join(waiting)} wait for their workspace tree's approval; "
+                 f"asking again in {TREE_WAIT_SECONDS}s")
+            sleep(TREE_WAIT_SECONDS)
+            continue
         if status == 202:
             _log(f"pair-runners: waiting for the invitation for {box} to be approved")
         else:
@@ -4405,18 +4421,21 @@ def _boot_time() -> float:
 
 
 def fleet_ready_main(*, run=subprocess.run, imds=None, boot_time=None) -> int:
-    """ROOT, every minute on a FLEET member (`RUNNER_FLEET_GROUP` in box.env): once every runner has finished a bootstrap
-    since this boot, complete the group's launch lifecycle hook. Until then AWS
-    holds the instance where it is — a member warming up is not stopped into the
-    warm pool half-installed, and one leaving the pool is not put in service before
-    it can take work. Once per boot; a hook that is not waiting (the hook timed out
-    and AWS continued, or the box restarted) counts as done."""
+    """ROOT, every minute on a FLEET member (`RUNNER_FLEET_GROUP` in box.env): once every
+    PAIRED runner has finished a bootstrap since this boot, complete the group's launch
+    lifecycle hook. Until then AWS holds the instance where it is — a member warming up
+    is not stopped into the warm pool half-installed, and one leaving the pool is not
+    put in service before it can take work. A runner canopy-web has not paired (its
+    workspace tree is waiting for a person's approval, `pair_runners_main`) cannot
+    bootstrap, so it does not hold the member; at least one runner must be paired.
+    Once per boot; a hook that is not waiting (the hook timed out and AWS continued, or
+    the box restarted) counts as done."""
     box = read_env_file(BOX_ENV_FILE)
     group, hook = box.get("RUNNER_FLEET_GROUP", ""), box.get("RUNNER_FLEET_HOOK", "")
     if not group or not hook or FLEET_READY_DONE.exists():
         return 0
     boot = _boot_time() if boot_time is None else boot_time
-    runners = load_runners().get("runners") or []
+    runners = [u for u in (load_runners().get("runners") or []) if _runner_state(u).get("runner_id")]
     if not runners:
         return 0
     for u in runners:

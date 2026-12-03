@@ -242,7 +242,7 @@ NOT_ABOUT_A_PROJECT = {
     **{name: [str(uuid.UUID(int=0))] for name in (
         "runner_id", "session_id", "request_id", "connection_id", "lease_id", "sign_off_id", "attachment_id",
         "ingest_id", "mint_id", "domain_id", "uuid", "grant_id", "source_id", "record_id", "file_id",
-        "submission_id", "exec_id", "task_id", "app_id", "invitation_id", "fleet_id", "handoff_id", "investigation_id",
+        "submission_id", "exec_id", "task_id", "app_id", "invitation_id", "fleet_id", "tree_id", "handoff_id", "investigation_id",
         "thread_id", "approval_id", "contact_id", "entry_id")},
     "token": ["guard-token"],
     "provider": ["salesforce"],

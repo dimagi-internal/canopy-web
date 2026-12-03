@@ -10,6 +10,20 @@
   scaler leaves its group alone (`fleet.sh down` then sets the group to zero).
 
 Only a fleet's owner sees or changes it, as only an invitation's creator does.
+
+More workspace trees (`RunnerFleetTree`, a multi-tree fleet; `fleets.request_tree`):
+
+* `POST /api/harness/runner-fleets/{id}/trees` — `fleet.sh up --runners`: the owner,
+  who must be able to run work at that tree's ROOT too (they hold root on every
+  member, and its runners serve the whole tree), offers the fleet's machines to it.
+* `GET /api/harness/runner-fleets/trees/{tree_id}` — the fleet's owner, the tree's,
+  a person who may run work in the tree, or an admin of its root.
+* `POST /api/harness/runner-fleets/trees/{tree_id}/approve` — an ADMIN of the tree's
+  root workspace, from a browser behind a passkey; a token cannot. The fleet's owner
+  may approve their own offer only if they are such an admin. The approver owns its
+  runners. One tree's approval never lets another tree's work onto the machines.
+* `POST /api/harness/runner-fleets/trees/{tree_id}/retire` — the fleet's owner, the
+  tree's, or any admin of its root: its runners are retired at once.
 """
 from __future__ import annotations
 
@@ -23,11 +37,21 @@ from apps.api.auth import session_auth
 from apps.api.route_gates import gate
 from apps.events import activity
 from apps.events import audit as events_audit
+from apps.passkeys import stepup
+from apps.workspaces import permissions as perms
 
 from . import aws_iam_proof, device_key_notify, device_keys, fleets
-from .api_runner_invitations import _may_invite_into, approve_url, fleet_out, invitation_out
-from .models import RunnerCredentialSet, RunnerFleet
-from .schemas import RunnerFleetIn, RunnerFleetOut, RunnerFleetSizeIn, RunnerInvitationOut
+from .api_runner_invitations import _may_invite_into, approve_url, fleet_out, fleet_tree_out, invitation_out
+from .models import RunnerCredentialSet, RunnerFleet, RunnerFleetTree
+from .schemas import (
+    RunnerFleetIn,
+    RunnerFleetOut,
+    RunnerFleetSizeIn,
+    RunnerFleetTreeApproveIn,
+    RunnerFleetTreeIn,
+    RunnerFleetTreeOut,
+    RunnerInvitationOut,
+)
 
 router = Router(auth=session_auth, tags=["harness"])
 
@@ -85,11 +109,111 @@ def list_runner_fleets(request: HttpRequest):
             .filter(owner=request.user)]
 
 
+# ---- more workspace trees -------------------------------------------------------------
+# Declared before `/{fleet_id}`, which would match `trees`.
+
+def _tree_or_404(request: HttpRequest, tree_id: uuid.UUID) -> RunnerFleetTree:
+    """A tree its caller may see: the fleet's owner, the tree's (who owns its runners),
+    or a person who may run work in the tree. Anyone else gets "not found", as for
+    someone else's fleet."""
+    tree = (RunnerFleetTree.objects.select_related("fleet__owner", "owner", "credential_set")
+            .filter(pk=tree_id).first())
+    if tree is None or not (request.user.pk in (tree.fleet.owner_id, tree.owner_id)
+                            or perms.can(request.user, tree.workspace_id, perms.AGENT_WORK)
+                            or fleets.is_tree_admin(request.user, tree)):
+        raise HttpError(404, "fleet tree not found")
+    return tree
+
+
+@router.get("/trees/{tree_id}", response=RunnerFleetTreeOut, summary="A workspace tree a runner fleet serves")
+@gate("self", "agent.work")  # the fleet's or the tree's owner, or agent.work in the tree's workspace; else 404
+def get_runner_fleet_tree(request: HttpRequest, tree_id: uuid.UUID):
+    """The tree, who offered it and who runs the machines, whether a person of the tree
+    approved it, and its runners."""
+    return fleet_tree_out(_tree_or_404(request, tree_id))
+
+
+@router.post("/trees/{tree_id}/approve", response=RunnerFleetTreeOut,
+             summary="Approve a runner fleet serving your workspace tree (browser session + passkey step-up)")
+# an admin (runners.route) of the TREE's root workspace (not the fleet's), from a
+# browser behind a fresh passkey; a token is refused. The fleet's owner too, only if
+# they are such an admin. Lets the fleet's machines run this tree's work (a
+# lifecycle act recorded as runner.invitation.approved, like a box's approval).
+@gate("runners.route", kind="action", step_up=True)
+def approve_runner_fleet_tree(request: HttpRequest, tree_id: uuid.UUID, payload: RunnerFleetTreeApproveIn):
+    """Let the fleet's members each run a runner for this workspace tree: yours, in this
+    workspace, reading `credential_set` (one of yours; omitted, the fleet's when you
+    own it, else a new one). The machines are the fleet owner's: they hold root on
+    every member, as on any machine of several runners. Only a person who may run
+    work in this tree; approving twice is a no-op."""
+    tree = _tree_or_404(request, tree_id)
+    if not fleets.may_approve_tree(tree, request.user):
+        raise HttpError(403, "approving needs to be an admin of this workspace tree's root")
+    stepup.require_recent_step_up(request)
+    cset = None
+    if payload.credential_set is not None:
+        cset = RunnerCredentialSet.objects.filter(pk=payload.credential_set, owner=request.user).first()
+        if cset is None:
+            raise HttpError(404, "credential set not found")
+    was = tree.status
+    try:
+        fleets.approve_tree(tree, request.user, credential_set=cset)
+    except fleets.FleetRefused as exc:
+        raise HttpError(409, str(exc)) from exc
+    if was != RunnerFleetTree.ACTIVE:
+        activity.emit(activity.RUNNER_INVITATION_APPROVED, workspace=tree.workspace_id, actor=request.user,
+                      surface="runner", ref=str(tree.pk),
+                      meta={"name": tree.fleet.name, "fleet": tree.fleet.name, "tree": tree.workspace_id,
+                            "role_arn": tree.fleet.role_arn})
+    return fleet_tree_out(_tree_or_404(request, tree_id))
+
+
+@router.post("/trees/{tree_id}/retire", response=RunnerFleetTreeOut,
+             summary="Stop a runner fleet serving a workspace tree")
+# the fleet's owner, the tree's owner, or an admin (runners.route) of the tree's root
+# (else 404/403); ends the tree's place in the fleet and retires its runners — a
+# lifecycle act (runner.fleet.tree_retired in the tree's workspace), not a setting
+@gate("self", "runners.route", kind="action")
+def retire_runner_fleet_tree(request: HttpRequest, tree_id: uuid.UUID):
+    """The fleet's machines stop running this tree's work: every runner of it is
+    retired now (what it was running is queued again) and none joins again until
+    the tree is asked for and approved anew. The fleet's owner, the tree's owner, or
+    any admin of the tree's root workspace."""
+    tree = _tree_or_404(request, tree_id)
+    if request.user.pk not in (tree.fleet.owner_id, tree.owner_id) and not fleets.is_tree_admin(request.user, tree):
+        raise HttpError(403, "only the fleet's owner, the tree's owner or an admin of the tree's root retires it")
+    fleets.retire_tree(tree, by=request.user)
+    return fleet_tree_out(_tree_or_404(request, tree_id))
+
+
 @router.get("/{fleet_id}", response=RunnerFleetOut, summary="A runner fleet and its members")
 @gate("self")  # its owner only
 def get_runner_fleet(request: HttpRequest, fleet_id: uuid.UUID):
     """The fleet, its bounds, its credential set and its live members."""
     return fleet_out(_own_fleet_or_404(request, fleet_id))
+
+
+@router.post("/{fleet_id}/trees", response={201: RunnerFleetTreeOut},
+             summary="Offer a runner fleet to another workspace tree (approved by an admin of that tree)")
+# the fleet's owner (else 404), with agent.work in the tree's workspace and at its root
+# (they hold root on every member); asking is a request — an admin of the tree approves it
+@gate("self", "agent.work", kind="request")
+def request_runner_fleet_tree(request: HttpRequest, fleet_id: uuid.UUID, payload: RunnerFleetTreeIn):
+    """Every member of the fleet will also run a runner for `workspace`'s tree, once an
+    admin of that tree's root approves it at `approve_url` with a passkey. You need to
+    be able to run work at the tree's root. `ecdh_public_jwk` is the tree's own KMS
+    key, never one the fleet ever used for itself or another tree.
+    Asking again before approval replaces the key; an approved tree is returned as is."""
+    fleet = _own_fleet_or_404(request, fleet_id)
+    slug = _may_invite_into(request, payload.workspace)
+    try:
+        tree = fleets.request_tree(fleet, user=request.user, workspace=slug, ecdh_public_jwk=payload.ecdh_public_jwk)
+    except (fleets.FleetRefused, device_keys.KeyError_) as exc:
+        raise HttpError(422, str(exc)) from exc
+    activity.emit(activity.RUNNER_INVITED, workspace=slug, actor=request.user, surface="runner",
+                  ref=str(tree.pk), meta={"name": fleet.name, "fleet": fleet.name, "tree": slug})
+    tree = RunnerFleetTree.objects.select_related("fleet__owner", "owner", "credential_set").get(pk=tree.pk)
+    return Status(201, fleet_tree_out(tree))
 
 
 @router.put("/{fleet_id}/size", response=RunnerFleetOut, summary="Set the bounds a fleet scales between")

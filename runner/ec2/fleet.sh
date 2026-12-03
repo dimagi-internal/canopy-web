@@ -5,7 +5,8 @@
 #   aws sso login --profile labs
 #   ./fleet.sh up   --name dimagi --workspace dimagi [--instance-type m7i.xlarge]
 #                   [--min 1] [--max 4] [--warm 1] [--agents ace,eva] [--projects canopy-web]
-#                   [--credential-set "jj credentials"]
+#                   [--credential-set "jj credentials"] [--volume-size 60]
+#                   [--runners tree:dimagi,tree:marshellis [--remove-tree <ws>]]
 #   ./fleet.sh down --name dimagi
 #
 # `up` builds (or updates) the stack canopy-fleet-<name> and its -ecdh key stack,
@@ -17,6 +18,16 @@
 # `--credential-set`: the members read one of your existing credential sets (by name or
 # id) — a list other runners of yours already read, in this workspace tree or another;
 # without it the fleet gets a new set of its own. Only asked when the fleet is created.
+#
+# `--runners`: every member runs one runner per workspace tree listed (the fleet's own
+# --workspace among them), each its own user, runner and KMS key, as on a box of several
+# runners. Each OTHER tree is offered to canopy-web and printed with its approve link:
+# an ADMIN of THAT tree's root workspace approves it (you, if you are one; else send
+# them the link). You must be able to run work at each tree's root. Until then its runners wait and the fleet's own still run. A tree's key
+# slot is pinned; dropping a tree needs --remove-tree <ws> (it is retired in canopy-web).
+#
+# `--volume-size`: GiB of disk per member (default 60, kept on a re-run). Every tree of
+# --runners shares it. A change reaches members started after it, not running ones.
 #
 # `down` retires the fleet in canopy-web (nothing joins, the scaler lets go), empties
 # the group (each member's chats move as it goes), then deletes both stacks. The KMS
@@ -33,9 +44,10 @@ BASE_URL="${CANOPY_BASE_URL:-https://canopy.dimagi.com}"
 TOKEN_FILE="$HOME/.claude/canopy/workbench-token"
 CMD="${1:-}"; shift || true
 NAME="" WORKSPACE="" INSTANCE_TYPE="" MIN=1 MAX=4 WARM=1 AGENTS="" PROJECTS="" APPROVE_MINUTES=30 CREDENTIAL_SET=""
+RUNNERS="" REMOVE_TREES="" VOLUME_SIZE=""
 
 usage() {
-  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-2}"
 }
 die() { echo "!! $*" >&2; exit 1; }
@@ -52,6 +64,9 @@ while [[ $# -gt 0 ]]; do
     --projects) PROJECTS="$2"; shift 2 ;;
     --approve-minutes) APPROVE_MINUTES="$2"; shift 2 ;;
     --credential-set) CREDENTIAL_SET="$2"; shift 2 ;;
+    --runners) RUNNERS="$2"; shift 2 ;;
+    --volume-size) VOLUME_SIZE="$2"; shift 2 ;;
+    --remove-tree) REMOVE_TREES="${REMOVE_TREES:+$REMOVE_TREES,}$2"; shift 2 ;;
     -h|--help) usage 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
@@ -59,6 +74,7 @@ done
 [[ "$CMD" == "up" || "$CMD" == "down" ]] || usage
 [[ "$NAME" =~ ^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$ ]] || die "--name: a lowercase slug of at most 40 characters"
 (( MIN >= 1 && MIN <= MAX )) || die "--min must be at least 1 and at most --max"
+[[ -z "$VOLUME_SIZE" || "$VOLUME_SIZE" =~ ^[1-9][0-9]*$ ]] || die "--volume-size: a whole number of GiB"
 STACK="canopy-fleet-${NAME}"
 
 for tool in aws python3 git curl; do
@@ -149,6 +165,35 @@ if [[ -z "$FLEET_ID" ]]; then
   [[ "$(cat "$TMPC/code")" == "200" ]] \
     || die "you may not run work in workspace '$WORKSPACE' (HTTP $(cat "$TMPC/code")): $(cat "$TMPC/check.json")"
 fi
+# The fleet's own tree: --workspace, or the existing fleet's.
+HOME_WS="${WORKSPACE:-$(NAME="$NAME" python3 -c 'import json,os,sys
+print(next((f["workspace"] for f in json.load(open(sys.argv[1])) if f["name"] == os.environ["NAME"]), ""))' "$TMPC/fleets.json")}"
+EXTRA_TREES=""
+if [[ -n "$RUNNERS" ]]; then
+  # tree:<ws>,… — trees only, the fleet's own among them (fleet.cfn.yaml's Runners).
+  EXTRA_TREES=$(RUNNERS="$RUNNERS" HOME_WS="$HOME_WS" python3 - <<'PY'
+import os, re, sys
+items = [x.strip() for x in os.environ["RUNNERS"].split(",") if x.strip()]
+ids = []
+for item in items:
+    m = re.fullmatch(r"tree:([a-z0-9][a-z0-9-]{0,27})", item)
+    if not m:
+        sys.exit(f"!! --runners: '{item}' — a fleet's members run tree:<workspace> runners only")
+    ids.append(m.group(1))
+if len(set(ids)) != len(ids):
+    sys.exit("!! --runners names a tree twice")
+if os.environ["HOME_WS"] not in ids:
+    sys.exit(f"!! --runners must include the fleet's own tree, tree:{os.environ['HOME_WS']}")
+print(" ".join(i for i in ids if i != os.environ["HOME_WS"]))
+PY
+) || exit 1
+  for ws in $EXTRA_TREES; do
+    canopy GET "/api/harness/runner-invitations/check?workspace=${ws}" > "$TMPC/check.json"
+    [[ "$(cat "$TMPC/code")" == "200" ]] \
+      || die "tree '$ws': you hold root on every member, so you must be able to run work there (HTTP $(cat "$TMPC/code")): $(cat "$TMPC/check.json")"
+  done
+  echo ">> runners per member: $RUNNERS (other trees: ${EXTRA_TREES:-none})"
+fi
 INSTANCE_TYPE="${INSTANCE_TYPE:-m7i.xlarge}"
 # Turns one member runs at once — what cloud_runner.py itself works out from RAM
 # (one per 1.5 GiB) — so canopy-web knows what one more member absorbs.
@@ -190,6 +235,9 @@ PARAMS+=("Zones=$ZONES")
 [[ -n "$WORKSPACE" ]] && PARAMS+=("RunnerWorkspace=$WORKSPACE")
 [[ -n "$AGENTS" ]] && PARAMS+=("RunnerAgents=$AGENTS" "AgentSlugs=$AGENTS")
 [[ -n "$PROJECTS" ]] && PARAMS+=("RunnerProjects=$PROJECTS")
+[[ -n "$RUNNERS" ]] && PARAMS+=("Runners=$RUNNERS")
+[[ -n "$VOLUME_SIZE" ]] && PARAMS+=("VolumeSize=$VOLUME_SIZE")
+[[ -n "$RUNNERS" && -z "$WORKSPACE" ]] && PARAMS+=("RunnerWorkspace=$HOME_WS")
 deploy_group() {  # <min members> <warm pool size>
   "${AWS[@]}" cloudformation deploy --stack-name "$STACK" --template-file fleet.rendered.cfn.yaml \
     --capabilities CAPABILITY_NAMED_IAM --parameter-overrides "${PARAMS[@]}" \
@@ -209,14 +257,68 @@ fi
 ROLE_ARN=$("${AWS[@]}" cloudformation describe-stacks --stack-name "$STACK" \
   --query "Stacks[0].Outputs[?OutputKey=='RoleArn'].OutputValue" --output text)
 
-echo ">> ECDH key stack ${STACK}-ecdh (only $ROLE_ARN may derive)"
+# Each other tree's runner has a KMS key of its own (a slot of ecdh-kms.cfn.yaml), PINNED
+# to its slot: a slot's value names the key the tree's vault copies are wrapped to, so a
+# re-run never moves a tree to another slot or blanks one, except for --remove-tree, and
+# a slot freed in this run is never another tree's in this run (fleet_slots.py).
+# A failed read stops the run; only "no -ecdh stack yet" means "no slots".
+if "${AWS[@]}" cloudformation describe-stacks --stack-name "${STACK}-ecdh" >/dev/null 2>"$TMPC/ecdh.err"; then
+  EXISTING_SLOTS=$("${AWS[@]}" cloudformation describe-stacks --stack-name "${STACK}-ecdh" \
+    --query "Stacks[0].Parameters[?starts_with(ParameterKey, 'Runner') && ParameterKey != 'RunnerRoleArn'].[ParameterKey,ParameterValue]" \
+    --output text | tr '\t' '=') || die "could not read ${STACK}-ecdh's key slots — nothing was changed; re-run"
+elif grep -q "does not exist" "$TMPC/ecdh.err"; then
+  EXISTING_SLOTS=""
+else
+  die "could not read ${STACK}-ecdh: $(cat "$TMPC/ecdh.err")"
+fi
+SLOTS=$(EXISTING="$EXISTING_SLOTS" WANT="$EXTRA_TREES" GIVEN="${RUNNERS:+1}" REMOVE="$REMOVE_TREES" \
+        python3 fleet_slots.py) || exit 1
+echo ">> ECDH key stack ${STACK}-ecdh (only $ROLE_ARN may derive; tree key slots: $SLOTS)"
+# shellcheck disable=SC2086
 "${AWS[@]}" cloudformation deploy --stack-name "${STACK}-ecdh" --template-file ecdh-kms.cfn.yaml \
-  --parameter-overrides "RunnerRoleArn=$ROLE_ARN" --no-fail-on-empty-changeset
+  --parameter-overrides "RunnerRoleArn=$ROLE_ARN" $SLOTS --no-fail-on-empty-changeset
 ECDH_ARN=$("${AWS[@]}" cloudformation describe-stacks --stack-name "${STACK}-ecdh" \
   --query "Stacks[0].Outputs[?OutputKey=='EcdhKeyArn'].OutputValue" --output text)
 ECDH_DER=$("${AWS[@]}" kms get-public-key --key-id "$ECDH_ARN" --query PublicKey --output text)
 
+jwk_of_der() {  # <base64 DER> — a P-256 SubjectPublicKeyInfo as a public JWK (as up.sh)
+  DER="$1" python3 -c 'import base64, json, os
+der = base64.b64decode(os.environ["DER"].strip())
+assert len(der) >= 65 and der[-65] == 4, "not a P-256 key"
+b64u = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+print(json.dumps({"kty": "EC", "crv": "P-256", "x": b64u(der[-64:-32]), "y": b64u(der[-32:])}))'
+}
+offer_trees() {  # every other tree: offered to canopy-web, its approve link printed
+  local ws der body tree_id
+  for ws in ${REMOVE_TREES//,/ }; do
+    tree_id=$(WS="$ws" python3 -c 'import json,os,sys
+print(next((t["id"] for t in json.load(open(sys.argv[1])).get("trees", []) if t["workspace"] == os.environ["WS"]), ""))' "$TMPC/fleet.json" 2>/dev/null || true)
+    if [[ -n "$tree_id" ]]; then
+      canopy POST "/api/harness/runner-fleets/trees/${tree_id}/retire" > /dev/null
+      echo ">> tree $ws retired in canopy-web (HTTP $(cat "$TMPC/code")): its runners are retired"
+    fi
+  done
+  for ws in $EXTRA_TREES; do
+    der=$("${AWS[@]}" kms get-public-key --key-id "alias/canopy-runner-ecdh/${STACK}/${ws}" --query PublicKey --output text) \
+      || die "no KMS key for tree $ws (alias/canopy-runner-ecdh/${STACK}/${ws})"
+    body=$(WS="$ws" JWK="$(jwk_of_der "$der")" python3 -c 'import json,os
+print(json.dumps({"workspace": os.environ["WS"], "ecdh_public_jwk": json.loads(os.environ["JWK"])}))')
+    canopy POST "/api/harness/runner-fleets/${FLEET_ID}/trees" "$body" > "$TMPC/tree.json"
+    [[ "$(cat "$TMPC/code")" == "201" ]] \
+      || die "canopy-web refused tree $ws (HTTP $(cat "$TMPC/code")): $(cat "$TMPC/tree.json")"
+    if [[ "$(json "$TMPC/tree.json" 'd["status"]')" == "active" ]]; then
+      echo "   tree $ws: approved by $(json "$TMPC/tree.json" 'd["owner_email"]')"
+    else
+      echo "   tree $ws: waiting for an admin of $ws's root workspace to approve (one passkey touch):"
+      echo "     $(json "$TMPC/tree.json" 'd["approve_url"]')"
+      echo "     (you, if you are one; else send them this link — its runners wait, the fleet's own run)"
+    fi
+  done
+}
+
 if [[ -n "$FLEET_ID" ]]; then
+  canopy GET "/api/harness/runner-fleets/${FLEET_ID}" > "$TMPC/fleet.json"
+  offer_trees
   canopy PUT "/api/harness/runner-fleets/${FLEET_ID}/size" "{\"min_members\": $MIN, \"max_members\": $MAX}" > /dev/null
   [[ "$(cat "$TMPC/code")" == "200" ]] || die "canopy-web refused the fleet's bounds (HTTP $(cat "$TMPC/code"))"
   echo "==> UP. fleet $NAME ($FLEET_ID), $MIN–$MAX members of $INSTANCE_TYPE, $MEMBER_TURNS turns each"
@@ -267,6 +369,7 @@ done
 [[ "$(json "$TMPC/fleet.json" 'd.get("status")' 2>/dev/null)" == "active" ]] \
   || die "the fleet was not approved within ${APPROVE_MINUTES} min — approve it at $APPROVE_URL, then run this same ./fleet.sh up again: its group stays empty until then"
 echo ">> approved: sizing $STACK to $MIN member(s) and a warm pool of $WARM"
+offer_trees
 deploy_group "$MIN" "$WARM"
 echo "==> UP. fleet $NAME ($FLEET_ID), $MIN–$MAX members of $INSTANCE_TYPE, $MEMBER_TURNS turns each"
 echo "    next, once its first member has joined (a few minutes):"

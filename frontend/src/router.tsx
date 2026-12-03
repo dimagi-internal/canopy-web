@@ -33,6 +33,7 @@ import { WorkspaceMemberTreePage } from './pages/WorkspaceMemberTreePage'
 import { WorkspaceAccessRequestsPage } from './pages/WorkspaceAccessRequestsPage'
 import { AccessRequestPage } from './pages/AccessRequestPage'
 import { RunnerInvitationApprovePage } from './pages/RunnerInvitationApprovePage'
+import { RunnerFleetTreeApprovePage } from './pages/RunnerFleetTreeApprovePage'
 import { AllowAccessPage } from './pages/connections/AllowAccessPage'
 import { ConnectedPage } from './pages/connections/ConnectedPage'
 import { ShareConnectionPage } from './pages/connections/ShareConnectionPage'
@@ -366,6 +367,8 @@ export const routeTable: RouteObject[] = [
       { path: '/w/:workspace/connections/:provider/allow', element: <AllowAccessPage /> },
       // The approve link up.sh prints for a new cloud box (one passkey touch).
       { path: '/w/:workspace/runner-invitations/:invitationId', element: <RunnerInvitationApprovePage /> },
+      // The approve link `fleet.sh up --runners` prints for a person of another workspace tree.
+      { path: '/w/:workspace/runner-fleet-trees/:treeId', element: <RunnerFleetTreeApprovePage /> },
       // A host site asking you to approve one action with your passkey: the
       // `approve_url` it sends you to (apps/host_grants/sign_offs_api.py).
       { path: '/w/:workspace/sign-offs/:signOffId', element: <SignOffPage /> },

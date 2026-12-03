@@ -45,6 +45,17 @@ fleet holds in agents' runner lists and workspaces' runner orders, and each tick
 first carries a change made to one member's rows (adding it to an agent, taking it
 off one, switching it off) to every member. Without it a member the scaler added
 would be in no list, and the work it was added for would never reach it.
+
+**Several trees (`RunnerFleetTree`).** A fleet serves its own workspace tree, and
+may serve more: then every member is a machine of several runners (one Unix user,
+one runner, one KMS ECDH key per tree, as `runner.cfn.yaml` builds such a machine),
+and everything above is per tree — a tree's own approval (by an admin of the tree's
+root workspace, who owns its runners; `approve_tree`), its own key and copies,
+its own credential set, its own routing, fail-over only to its own runners. A
+fleet's own tree is the fleet row; another is a `RunnerFleetTree` row; code that
+treats both alike calls either a *holder* (`holder_of`). The scaler sizes ONE
+group for every tree's work and counts INSTANCES: a member is idle, drained and
+stopped only with all its runners (`_instances`).
 """
 from __future__ import annotations
 
@@ -76,6 +87,7 @@ from .models import (
     RunnerCredentialSet,
     RunnerDeviceKey,
     RunnerFleet,
+    RunnerFleetTree,
     RunnerInvitation,
     RunnerLeave,
     Turn,
@@ -105,6 +117,11 @@ def idle_stop_after() -> dt.timedelta:
     return _seconds("RUNNER_IDLE_STOP_S", 30 * 60)
 
 
+def tree_grace() -> dt.timedelta:
+    """How long a tree that lost a right is held before it is retired."""
+    return _seconds("RUNNER_FLEET_TREE_GRACE_S", 24 * 3600)
+
+
 def failover_after() -> dt.timedelta:
     return _seconds("RUNNER_FAILOVER_AFTER_S", 3 * 60)
 
@@ -115,6 +132,44 @@ MAX_REQUEUES = 2
 
 def member_name(fleet: RunnerFleet, instance_id: str) -> str:
     return f"{fleet.name}-{instance_id.removeprefix('i-')}"
+
+
+def tree_member_name(fleet: RunnerFleet, instance_id: str, tree: RunnerFleetTree) -> str:
+    """The runner of `tree` on a member: as `cloud_runner.parse_runners` names a runner
+    for a tree other than the machine's own, `<machine name>-<its id>`."""
+    return f"{member_name(fleet, instance_id)}-{tree.workspace_id}"
+
+
+#: A tree's id on a member (`tree:<slug>`, Unix user `cu-<slug>`, KMS key slot) — as
+#: `cloud_runner._INSTANCE_ID` takes it.
+TREE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,27}$")
+#: The longest runner name (`RUNNER_NAME_PATTERN`), and the longest instance id's hex.
+_RUNNER_NAME_MAX, _INSTANCE_HEX = 63, 17
+#: How many trees besides its own a fleet's members can run: `ecdh-kms.cfn.yaml`'s key slots.
+MAX_TREES = 4
+
+
+def holder_of(runner: Runner):
+    """What a member runner is a runner OF: its `RunnerFleetTree`, else its fleet (the
+    fleet's own tree). Both carry the fields a tree has: owner, approval, ECDH key,
+    vault copies, routing, credential set."""
+    return runner.fleet_tree if runner.fleet_tree_id else runner.fleet
+
+
+def _fleet_of(holder) -> RunnerFleet:
+    return holder if isinstance(holder, RunnerFleet) else holder.fleet
+
+
+def _members_of(holder):
+    """The member runners of one tree of a fleet, retired ones included."""
+    if isinstance(holder, RunnerFleet):
+        return holder.members.filter(fleet_tree__isnull=True)
+    return holder.members.all()
+
+
+def _label(holder) -> str:
+    fleet = _fleet_of(holder)
+    return fleet.name if holder is fleet else f"{fleet.name}/{holder.workspace_id}"
 
 
 # ── AWS, behind one seam ────────────────────────────────────────────────────
@@ -271,6 +326,170 @@ def fleet_of_role(role_arn: str) -> RunnerFleet | None:
     return RunnerFleet.objects.filter(role_jkt=aws_iam_proof.role_jkt(role_arn)).first()
 
 
+# ── more trees: offered by the fleet's owner, approved by an admin of the tree ──
+
+def _key_jkt(jwk: dict | None) -> str:
+    return device_keys.thumbprint(jwk) if jwk else ""
+
+
+def tree_root(workspace_id: str) -> str:
+    """The root of the tree `workspace_id` is in: what a tree's runners serve
+    (`_serves_tree`), so where every right over them is asked."""
+    from apps.workspaces import services as wsvc  # noqa: PLC0415 — workspaces imports harness
+
+    return wsvc.tree_roots({workspace_id}).get(workspace_id, workspace_id)
+
+
+def operator_may_serve(fleet: RunnerFleet, root: str) -> bool:
+    """The fleet's owner holds root on every member, so they must be able to run work
+    in the WHOLE tree its runners serve: `agent.work` at the tree's root, as an
+    invitation's creator must in every runner's workspace."""
+    owner = fleet.owner
+    return owner.is_active and perms.can(owner, root, perms.AGENT_WORK)
+
+
+def is_tree_admin(user, tree: RunnerFleetTree) -> bool:
+    """An admin of the tree's ROOT workspace: who may approve, or withdraw, the
+    fleet's machines for that tree (`runners.route` — deciding which boxes take a
+    workspace's work is an admin's)."""
+    return (user.is_active and getattr(user, "agent_identity", None) is None
+            and perms.can(user, tree_root(tree.workspace_id), perms.RUNNERS_ROUTE))
+
+
+def _keys_ever_used(fleet: RunnerFleet, *, besides: RunnerFleetTree | None) -> set[str]:
+    """Every ECDH key this fleet has ever used for a tree other than `besides`: its
+    own, every other tree row's (retired ones too), and every key a runner of another
+    tree registered. A key once a tree's is never another tree's: a freed KMS slot
+    reassigned in place is the SAME key, and the old tree's copies would open."""
+    keys = {_key_jkt(fleet.ecdh_public_jwk)}
+    trees = fleet.trees.all() if besides is None else fleet.trees.exclude(pk=besides.pk)
+    keys |= {_key_jkt(t.ecdh_public_jwk) for t in trees}
+    runners = Runner.objects.filter(fleet=fleet)
+    if besides is not None:
+        runners = runners.exclude(fleet_tree=besides)
+    keys |= set(RunnerDeviceKey.objects.filter(runner__in=runners).exclude(ecdh_jkt="")
+                .values_list("ecdh_jkt", flat=True))
+    return keys - {""}
+
+
+def request_tree(fleet: RunnerFleet, *, user, workspace: str, ecdh_public_jwk: dict | None) -> RunnerFleetTree:
+    """The fleet's owner offers its machines to one more workspace tree: a PENDING
+    `RunnerFleetTree`, which an admin of that tree's root approves (`approve_tree`).
+    The caller must have `agent.work` at the tree's ROOT (`operator_may_serve`): its
+    runners serve the whole tree, and the caller holds root on every member. Asking
+    again for a pending tree replaces its key; an approved tree keeps the key it was
+    approved with.
+
+    `ecdh_public_jwk` is the tree's OWN KMS key (a slot of the fleet's `-ecdh` stack),
+    required, and never a key this fleet ever used for another tree or itself
+    (`_keys_ever_used`): a member's broker derives with it for this tree's runner only,
+    so the copies of this tree's vault keys open for no other runner on the machine."""
+    from apps.workspaces import services as wsvc  # noqa: PLC0415 — as `join`
+
+    if fleet.owner_id != user.pk:
+        raise FleetRefused("only a fleet's owner offers its machines to another tree")
+    if fleet.status == RunnerFleet.RETIRED:
+        raise FleetRefused(f"fleet {fleet.name} is retired")
+    if not TREE_ID.fullmatch(workspace):
+        raise FleetRefused(f"'{workspace}' cannot be a runner id on a member (lowercase, digits, '-', "
+                           "at most 28 characters)")
+    if len(fleet.name) + 1 + _INSTANCE_HEX + 1 + len(workspace) > _RUNNER_NAME_MAX:
+        raise FleetRefused(f"a runner named {fleet.name}-<instance>-{workspace} would be longer than "
+                           f"{_RUNNER_NAME_MAX} characters: use a shorter fleet name")
+    if not ecdh_public_jwk:
+        raise FleetRefused("another tree needs its own ECDH key (its slot in the fleet's -ecdh stack)")
+    ecdh = device_keys.normalize_public_jwk(ecdh_public_jwk)
+    jkt = device_keys.thumbprint(ecdh)
+    with transaction.atomic():
+        RunnerFleet.objects.select_for_update().filter(pk=fleet.pk).first()
+        others = list(fleet.trees.exclude(workspace_id=workspace).exclude(status=RunnerFleetTree.RETIRED))
+        roots = wsvc.tree_roots({fleet.workspace_id, workspace, *(t.workspace_id for t in others)})
+        root = roots.get(workspace, workspace)
+        if not operator_may_serve(fleet, root):
+            raise FleetRefused(f"offering the fleet to the tree of '{workspace}' needs permission to run work "
+                               f"at its root, '{root}': its runners serve the whole tree")
+        if root == roots.get(fleet.workspace_id, fleet.workspace_id):
+            raise FleetRefused(f"'{workspace}' is in the fleet's own tree, which its members already serve")
+        if any(roots.get(t.workspace_id, t.workspace_id) == root for t in others):
+            raise FleetRefused(f"the fleet already serves the tree '{workspace}' is in")
+        if len(others) >= MAX_TREES:
+            raise FleetRefused(f"a fleet serves at most {MAX_TREES} trees besides its own")
+        tree = RunnerFleetTree.objects.select_for_update().filter(fleet=fleet, workspace_id=workspace).first()
+        # One key per tree, ever, or a tree's copies would open on another tree's runner.
+        if jkt in _keys_ever_used(fleet, besides=tree):
+            raise FleetRefused("that ECDH key is, or was, the fleet's or another tree's; each tree needs its own")
+        if tree is None:
+            return RunnerFleetTree.objects.create(fleet=fleet, workspace_id=workspace, requested_by=user,
+                                                  ecdh_public_jwk=ecdh)
+        if tree.status == RunnerFleetTree.ACTIVE:
+            if jkt != _key_jkt(tree.ecdh_public_jwk):
+                raise FleetRefused(f"tree {workspace} was approved with another ECDH key; retire it and ask again")
+            return tree
+        if tree.status == RunnerFleetTree.RETIRED and tree.members.exclude(status=Runner.RETIRED).exists():
+            raise FleetRefused(f"tree {workspace} is still retiring its runners; ask again in a minute")
+        # Pending, or retired: asked again from the start. Nothing of an earlier
+        # approval carries over — a new one may be another person's.
+        tree.status, tree.requested_by, tree.ecdh_public_jwk = RunnerFleetTree.PENDING, user, ecdh
+        tree.owner, tree.approved_at, tree.credential_set = None, None, None
+        tree.vault_wraps, tree.routing = {}, {}
+        tree.save()
+        return tree
+
+
+def may_approve_tree(tree: RunnerFleetTree, user) -> bool:
+    """Who may approve a tree: a PERSON who is an admin of the tree's root workspace
+    (`is_tree_admin`), never an agent's login. The fleet's owner may approve their own
+    offer only when they are such an admin: one person may run a fleet for trees they
+    administer; an editor who could only offer it cannot also consent for the tree."""
+    return is_tree_admin(user, tree)
+
+
+def approve_tree(tree: RunnerFleetTree, user, *, credential_set: RunnerCredentialSet | None = None) -> None:
+    """An admin of the tree's root approved it (behind the passkey the route asked for): its
+    runners join every member from now on, owned by them. `credential_set`: one of
+    theirs for its runners to read; else the fleet's when they own the fleet (the
+    list is shared, each tree keeps its own vault), else a new one of theirs."""
+    if not may_approve_tree(tree, user):
+        raise FleetRefused("approving a tree needs to be an admin of its root workspace")
+    if credential_set is not None and credential_set.owner_id != user.pk:
+        raise FleetRefused("a tree's runners read only a credential set their owner owns")
+    with transaction.atomic():
+        # The fleet first (as request_tree does): it must not be retired under the approval.
+        RunnerFleet.objects.select_for_update().filter(pk=tree.fleet_id).first()
+        locked = RunnerFleetTree.objects.select_for_update(of=("self",)).select_related("fleet").get(pk=tree.pk)
+        if locked.status == RunnerFleetTree.ACTIVE:
+            return
+        if locked.status != RunnerFleetTree.PENDING or locked.fleet.status == RunnerFleet.RETIRED:
+            raise FleetRefused("this tree is not waiting for approval")
+        fleet = locked.fleet
+        cset = credential_set or (fleet.credential_set if fleet.owner_id == user.pk else None) or \
+            RunnerCredentialSet.objects.create(name=f"{fleet.name} {locked.workspace_id} credentials"[:100],
+                                               workspace_id=locked.workspace_id, owner=user)
+        locked.status, locked.owner, locked.approved_at = RunnerFleetTree.ACTIVE, user, timezone.now()
+        locked.credential_set = cset
+        locked.save(update_fields=["status", "owner", "approved_at", "credential_set", "updated_at"])
+    tree.refresh_from_db()
+
+
+def retire_tree(tree: RunnerFleetTree, now: dt.datetime | None = None, *, by=None, why: str = "") -> int:
+    """The tree leaves the fleet: no runner of it joins any more, and every runner it
+    has is retired now (what they were running is queued again), so withdrawing a
+    tree takes effect at once, not when the members next go. Its copies of vault keys
+    and its routing go with it: a later approval of the tree, maybe another person's,
+    starts from nothing. Returns how many runners it retired."""
+    now = now or timezone.now()
+    RunnerFleetTree.objects.filter(pk=tree.pk).update(status=RunnerFleetTree.RETIRED, vault_wraps={},
+                                                      routing={}, updated_at=now)
+    tree.status, tree.vault_wraps, tree.routing = RunnerFleetTree.RETIRED, {}, {}
+    gone = list(tree.members.exclude(status=Runner.RETIRED))
+    for m in gone:
+        _retire_gone(m, now, note="retired: its workspace tree left the fleet")
+    activity.emit(activity.RUNNER_FLEET_TREE_RETIRED, workspace=tree.workspace_id, actor=by, surface="runner",
+                  ref=str(tree.pk), meta={"fleet": tree.fleet.name, "tree": tree.workspace_id,
+                                          "retired": len(gone), **({"why": why} if why else {})})
+    return len(gone)
+
+
 # ── an instance joins: `POST /api/harness/runners/pair-by-role` ──────────────
 
 #: The lifecycle states that mean "in the warm pool" (stopped, or getting there).
@@ -294,35 +513,12 @@ class Joined:
     runner_key: RunnerDeviceKey | None = None
 
 
-def join(*, fleet: RunnerFleet, caller_arn: str, name: str, host: str, capabilities: dict,
-         ecdh_public_jwk: dict | None, ecdh_store: str, refuse, runner_jwk: dict | None = None) -> Joined:
-    """An instance of `fleet`'s group joins as its own runner. `caller_arn` is the
-    verified STS ARN (`aws_iam_proof.verify_caller`). `refuse(why)` builds the
-    uniform 401 every refusal is; the reason goes to the log only.
-
-    A member built like a machine of several runners (`runner.cfn.yaml`'s cloud-init,
-    one runner for a workspace tree) sends `runner_jwk`: that runner's own signing key. The instance
-    role belongs to root, so the runner signs in with that key instead; it is made
-    active under the fleet's approval, and it carries the fleet's ECDH key, so it is
-    the key the fleet's vault copies are given to. The role + instance key is still
-    the member's identity, for a rejoin."""
-    from .api import declared_capabilities  # noqa: PLC0415 — the api module imports this one
-    from .api_device_keys import ECDH_STORES  # noqa: PLC0415 — as above
-
+def _vouch(fleet: RunnerFleet, caller_arn: str, refuse) -> tuple[str, str, str]:
+    """AWS's word that the caller is an instance of `fleet`'s group: (instance id,
+    canonical role, the member's power). Every refusal is `refuse(why)`."""
     instance = aws_iam_proof.session_name(caller_arn)
     if not aws_iam_proof.INSTANCE_ID.fullmatch(instance):
         raise refuse(f"{caller_arn} is not an EC2 instance's session")
-    if fleet.status == RunnerFleet.PENDING:
-        return Joined("waiting")
-    if fleet.status != RunnerFleet.ACTIVE:
-        raise refuse(f"fleet {fleet.name} is {fleet.status}")
-    if name != member_name(fleet, instance):
-        raise refuse(f"{instance} joins {fleet.name} as {member_name(fleet, instance)}, not {name}")
-    owner = fleet.owner
-    # As for an invitation: approving a fleet is not a standing grant that
-    # outlives its owner's access.
-    if not owner.is_active or not perms.can(owner, fleet.workspace_id, perms.AGENT_WORK):
-        raise refuse(f"fleet {fleet.name}: its owner may no longer run work in {fleet.workspace_id}")
     try:
         seen = get(fleet.region).instance(instance)
     except AwsError as exc:
@@ -331,6 +527,41 @@ def join(*, fleet: RunnerFleet, caller_arn: str, name: str, host: str, capabilit
         raise refuse(f"{instance} is not a pending or running instance in {fleet.region}")
     if seen["group"] != fleet.group_name:
         raise refuse(f"{instance} is not in group {fleet.group_name} (its group: {seen['group'] or 'none'})")
+    return instance, aws_iam_proof.canonical_role_arn(caller_arn), power_of(seen.get("lifecycle", ""))
+
+
+def join(*, fleet: RunnerFleet, caller_arn: str, name: str, host: str, capabilities: dict,
+         ecdh_public_jwk: dict | None, ecdh_store: str, refuse, runner_jwk: dict | None = None,
+         vouched: tuple[str, str, str] | None = None) -> Joined:
+    """An instance of `fleet`'s group joins as its own runner of the fleet's own tree.
+    `caller_arn` is the verified STS ARN (`aws_iam_proof.verify_caller`). `refuse(why)`
+    builds the uniform 401 every refusal is; the reason goes to the log only.
+
+    A member built like a machine of several runners (`runner.cfn.yaml`'s cloud-init)
+    sends `runner_jwk`: the signing key of its runner for the fleet's own tree. The
+    instance role belongs to root, so the runner signs in with that key instead; it is
+    made active under the fleet's approval, and it carries the fleet's ECDH key, so it
+    is the key the fleet's vault copies are given to. The role + instance key is still
+    the member's identity, for a rejoin. Its runners for the fleet's other trees join
+    beside it (`join_runners`)."""
+    from .api import declared_capabilities  # noqa: PLC0415 — the api module imports this one
+    from .api_device_keys import ECDH_STORES  # noqa: PLC0415 — as above
+
+    if not aws_iam_proof.INSTANCE_ID.fullmatch(aws_iam_proof.session_name(caller_arn)):
+        raise refuse(f"{caller_arn} is not an EC2 instance's session")
+    if fleet.status == RunnerFleet.PENDING:
+        return Joined("waiting")
+    if fleet.status != RunnerFleet.ACTIVE:
+        raise refuse(f"fleet {fleet.name} is {fleet.status}")
+    instance = aws_iam_proof.session_name(caller_arn)
+    if name != member_name(fleet, instance):
+        raise refuse(f"{instance} joins {fleet.name} as {member_name(fleet, instance)}, not {name}")
+    owner = fleet.owner
+    # As for an invitation: approving a fleet is not a standing grant that
+    # outlives its owner's access.
+    if not owner.is_active or not perms.can(owner, fleet.workspace_id, perms.AGENT_WORK):
+        raise refuse(f"fleet {fleet.name}: its owner may no longer run work in {fleet.workspace_id}")
+    instance, role, power = vouched or _vouch(fleet, caller_arn, refuse)
     ecdh = dict(fleet.ecdh_public_jwk or {})
     if ecdh_public_jwk:
         try:
@@ -340,9 +571,7 @@ def join(*, fleet: RunnerFleet, caller_arn: str, name: str, host: str, capabilit
         if ecdh and device_keys.thumbprint(sent) != device_keys.thumbprint(ecdh):
             raise refuse(f"{instance}: its ECDH key is not fleet {fleet.name}'s")
         ecdh = ecdh or sent
-    role = aws_iam_proof.canonical_role_arn(caller_arn)
     jkt = aws_iam_proof.member_jkt(role, instance)
-    power = power_of(seen.get("lifecycle", ""))
     own_jwk = None
     if runner_jwk is not None:
         try:
@@ -354,7 +583,7 @@ def join(*, fleet: RunnerFleet, caller_arn: str, name: str, host: str, capabilit
     if existing is not None:
         if existing.status != RunnerDeviceKey.ACTIVE or existing.runner.status == Runner.RETIRED:
             raise refuse(f"{instance} was {existing.runner.name}, which is retired")
-        _set_power(existing.runner, power)
+        _reattach_power(existing.runner, power)
         runner_key = _runner_key(fleet, existing.runner, own_jwk, name, ecdh_public_jwk) if own_jwk else None
         return Joined("reattached", existing.runner, runner_key)
 
@@ -363,10 +592,7 @@ def join(*, fleet: RunnerFleet, caller_arn: str, name: str, host: str, capabilit
     caps = declared_capabilities(capabilities)
     if own_jwk is not None:
         # canopy-web says what it serves, as for any such runner: the fleet's tree.
-        from apps.workspaces import services as wsvc  # noqa: PLC0415 — as above
-
-        caps[SERVES] = {"kind": "tree", "root": wsvc.tree_roots({fleet.workspace_id}).get(
-            fleet.workspace_id, fleet.workspace_id)}
+        caps[SERVES] = _serves_tree(fleet.workspace_id)
         # The runner's key carries the ECDH key; the role + instance key is identity only.
         ecdh, ecdh_jkt, store = {}, "", ""
     runner_key = None
@@ -399,23 +625,227 @@ def join(*, fleet: RunnerFleet, caller_arn: str, name: str, host: str, capabilit
     return Joined("joined", runner, runner_key)
 
 
-def _runner_key(fleet: RunnerFleet, runner: Runner, jwk: dict, name: str,
-              ecdh_public_jwk: dict | None) -> RunnerDeviceKey:
-    """The member runner's own signing key: active under the fleet's approval, with the
-    fleet's ECDH key (its broker serves the fleet's KMS key). A rejoin with a new
-    runner key (the instance's disk was replaced) replaces the old one in place, so the
-    vault copies on it are kept; the same key again changes nothing."""
+def _reattach_power(r: Runner, power: str) -> None:
+    """A re-attach reports what AWS says, but never undoes the scaler's own drain:
+    a member being drained stays drained (and refused by the claim) until the
+    scaler stops or undrains it, however often its box pairs again."""
+    if r.power == Runner.POWER_DRAINING and power == Runner.POWER_ON:
+        return
+    _set_power(r, power)
+
+
+def _serves_tree(workspace_id: str) -> dict:
+    from apps.workspaces import services as wsvc  # noqa: PLC0415 — workspaces imports harness
+
+    return {"kind": "tree", "root": wsvc.tree_roots({workspace_id}).get(workspace_id, workspace_id)}
+
+
+@dataclass(frozen=True)
+class JoinedMachine:
+    """A member's runners, after one `pair-by-role` call (`join_runners`)."""
+
+    status: str                      # "joined" (any runner made) | "reattached" | "waiting"
+    runners: dict[str, Runner]       # by runner name: the ones that joined or re-attached
+    keys: dict[str, RunnerDeviceKey]
+    #: Runners the machine brought that do not join yet: their tree is not approved,
+    #: or its owner may no longer run work there. The box asks again.
+    waiting: tuple[str, ...] = ()
+
+
+def join_runners(*, fleet: RunnerFleet, caller_arn: str, entries: list, refuse) -> JoinedMachine:
+    """A member built as a machine of several runners joins every runner in ONE call:
+    the one for the fleet's own tree (`join`, named `<fleet>-<instance>`, which must be
+    there) and one per other tree it brings (`<fleet>-<instance>-<tree>`). `entries` are
+    the pair-by-role call's runners (name, public_jwk, ecdh_public_jwk, host,
+    capabilities).
+
+    Which runner is which tree's is the NAME, checked against this instance, and each
+    runner proves nothing more: the machine's root (the only user that can reach the
+    instance role) sends every key, as on a single box of several runners. What keeps
+    the trees apart on the machine is the machine (a Unix user and a KMS key per
+    runner, the broker deriving for that uid only); what keeps them apart here is
+    that each runner gets ONLY its own tree's approval, owner, ECDH key, vault copies,
+    credential set and routing. So the call is refused whole when a runner brings
+    another tree's ECDH key (its broker would serve one tree's key to another's
+    runner), two runners bring one key, or a name is no tree's of this fleet."""
+    instance = aws_iam_proof.session_name(caller_arn)
+    if not aws_iam_proof.INSTANCE_ID.fullmatch(instance):
+        raise refuse(f"{caller_arn} is not an EC2 instance's session")
+    home_name = member_name(fleet, instance)
+    by_name = {e.name: e for e in entries}
+    if len(by_name) != len(entries):
+        raise refuse("runners: a name twice")
+    if home_name not in by_name:
+        raise refuse(f"{instance} brings no runner for fleet {fleet.name}'s own tree ({home_name})")
+    trees = {tree_member_name(fleet, instance, t): t for t in fleet.trees.all()}
+    unknown = sorted(set(by_name) - set(trees) - {home_name})
+    if unknown:
+        raise refuse(f"{instance}: runners {unknown} are no tree's of fleet {fleet.name}")
+    signing = []
+    keys_by_slot: dict[str, str] = {home_name: _key_jkt(fleet.ecdh_public_jwk)}
+    keys_by_slot.update({n: _key_jkt(t.ecdh_public_jwk) for n, t in trees.items()})
+    sent_ecdh: dict[str, str] = {}
+    for name, e in by_name.items():
+        try:
+            signing.append(device_keys.thumbprint(device_keys.normalize_public_jwk(e.public_jwk)))
+            sent_ecdh[name] = (device_keys.thumbprint(device_keys.normalize_public_jwk(e.ecdh_public_jwk))
+                               if e.ecdh_public_jwk else "")
+        except device_keys.KeyError_ as exc:
+            raise refuse(f"runner {name}: {exc}") from exc
+    if len(set(signing)) != len(signing):
+        raise refuse("two runners sent the same signing key")
+    sent = [j for j in sent_ecdh.values() if j]
+    if len(set(sent)) != len(sent):
+        raise refuse(f"{instance}: two runners brought one ECDH key; each tree's runner has its own")
+    for name, j in sent_ecdh.items():
+        if j and any(j == k for other, k in keys_by_slot.items() if other != name and k):
+            raise refuse(f"{instance}: runner {name} brought another tree's ECDH key")
+
+    if fleet.status == RunnerFleet.PENDING:
+        return JoinedMachine("waiting", {}, {}, tuple(by_name))
+    if fleet.status != RunnerFleet.ACTIVE:
+        raise refuse(f"fleet {fleet.name} is {fleet.status}")
+    vouched = _vouch(fleet, caller_arn, refuse)
+    home = by_name[home_name]
+    joined = join(fleet=fleet, caller_arn=caller_arn, name=home_name, host=home.host,
+                  capabilities=home.capabilities, ecdh_public_jwk=home.ecdh_public_jwk,
+                  ecdh_store=home.ecdh_store, refuse=refuse, runner_jwk=home.public_jwk, vouched=vouched)
+    runners, keys = {home_name: joined.runner}, {home_name: joined.runner_key}
+    made = joined.status == "joined"
+    waiting = []
+    for name, tree in trees.items():
+        if name not in by_name:
+            continue
+        out = _join_tree(tree, name=name, entry=by_name[name], vouched=vouched, refuse=refuse)
+        if out is None:
+            waiting.append(name)
+            continue
+        runners[name], keys[name], new = out
+        made = made or new
+    return JoinedMachine("joined" if made else "reattached", runners, keys, tuple(waiting))
+
+
+def tree_lost(tree: RunnerFleetTree) -> str:
+    """Why an approved tree may no longer run on the fleet, or "": its owner (who owns
+    its runners) is no longer an admin of its root, the fleet's owner (root on every
+    member) may no longer run work there, or its workspace moved so that its root is
+    now the fleet's own or an older tree's (two runners on one machine would serve one
+    root). Asked at every join and on every tick."""
+    from apps.workspaces import services as wsvc  # noqa: PLC0415 — workspaces imports harness
+
+    fleet = tree.fleet
+    older = list(fleet.trees.filter(status=RunnerFleetTree.ACTIVE, created_at__lt=tree.created_at)
+                 .exclude(pk=tree.pk))
+    roots = wsvc.tree_roots({fleet.workspace_id, tree.workspace_id, *(t.workspace_id for t in older)})
+    root = roots.get(tree.workspace_id, tree.workspace_id)
+    if root == roots.get(fleet.workspace_id, fleet.workspace_id):
+        return f"its workspace is now in the fleet's own tree, {root}"
+    if any(roots.get(t.workspace_id, t.workspace_id) == root for t in older):
+        return f"its workspace is now in the tree of another of the fleet's trees, {root}"
+    if tree.owner is None or not is_tree_admin(tree.owner, tree):
+        return f"its owner is no longer an admin of {root}"
+    if not operator_may_serve(fleet, root):
+        return f"the fleet's owner may no longer run work in {root}"
+    return ""
+
+
+def check_trees(fleet: RunnerFleet, now: dt.datetime) -> tuple[set, list[str]]:
+    """Each approved tree's rights, on every tick. A tree that lost one is HELD at
+    once: its runners claim nothing (`POWER_HELD`) and are given no vault copy, but
+    keep their copies and routing, so a momentary demotion costs nothing once the
+    right returns (then it is restored). Still missing after `tree_grace`, the tree is
+    retired. Returns (the held trees' ids, what it did)."""
+    held, did = set(), []
+    for tree in fleet.trees.filter(status=RunnerFleetTree.ACTIVE).select_related("owner", "fleet__owner"):
+        why = tree_lost(tree)
+        if not why:
+            if tree.lost_since is not None:
+                RunnerFleetTree.objects.filter(pk=tree.pk).update(lost_since=None, lost_reason="")
+                did.append(f"restored tree {tree.workspace_id}: its rights are back")
+            continue
+        if tree.lost_since is None:
+            RunnerFleetTree.objects.filter(pk=tree.pk).update(lost_since=now, lost_reason=why[:255])
+            did.append(f"holding tree {tree.workspace_id}: {why}")
+        elif now - tree.lost_since >= tree_grace():
+            n = retire_tree(tree, now, why=why)
+            did.append(f"retired tree {tree.workspace_id} and its {n} runner(s): {why}")
+            continue
+        held.add(tree.pk)
+    return held, did
+
+
+def _join_tree(tree: RunnerFleetTree, *, name: str, entry, vouched: tuple[str, str, str],
+               refuse) -> tuple[Runner, RunnerDeviceKey, bool] | None:
+    """One member's runner for `tree`: made (owned by the tree's owner, in its
+    workspace, reading its credential set, routed as its other runners) or re-attached.
+    None — it waits — while the tree is not approved, or its owner or the fleet's may
+    no longer run work in it (the fleet's owner holds root on every member)."""
+    from .api import declared_capabilities  # noqa: PLC0415 — the api module imports this one
+
+    fleet = tree.fleet
+    instance, role, power = vouched
+    if tree.status != RunnerFleetTree.ACTIVE or tree.owner is None:
+        logger.info("fleet %s: %s waits: tree %s is %s", fleet.name, name, tree.workspace_id, tree.status)
+        return None
+    if why := tree_lost(tree):
+        logger.info("fleet %s: %s waits: %s", fleet.name, name, why)
+        return None
+    try:
+        jwk = device_keys.normalize_public_jwk(entry.public_jwk)
+    except device_keys.KeyError_ as exc:
+        raise refuse(f"runner {name}: {exc}") from exc
+    mine = Runner.objects.filter(fleet=fleet, fleet_tree=tree, instance_id=instance)
+    existing = mine.exclude(status=Runner.RETIRED).first()
+    if existing is not None:
+        if existing.name != name or existing.owner_id != tree.owner_id:
+            raise refuse(f"{instance}: tree {tree.workspace_id}'s runner is {existing.name}, not {name}")
+        _reattach_power(existing, power)
+        return existing, _runner_key(tree, existing, jwk, name, entry.ecdh_public_jwk), False
+    if mine.filter(paired_at__gte=tree.approved_at).exists():
+        # Retired under THIS approval (its owner retired it): it does not come back on
+        # its own, as a retired member of the fleet's own tree does not. One retired
+        # under an earlier approval of the tree does not count against this one.
+        logger.info("fleet %s: %s waits: this instance's runner for %s was retired", fleet.name, name,
+                    tree.workspace_id)
+        return None
+    caps = declared_capabilities(entry.capabilities)
+    caps[SERVES] = _serves_tree(tree.workspace_id)  # canopy-web's word, from the approval
+    try:
+        with transaction.atomic():
+            runner = Runner.objects.create(
+                name=name, kind=Runner.CLOUD, host=entry.host or name, capabilities=caps,
+                owner=tree.owner, workspace_id=tree.workspace_id, machine_id=f"{role}/{instance}",
+                fleet=fleet, fleet_tree=tree, instance_id=instance, credential_set=tree.credential_set,
+                power=power, power_changed_at=timezone.now())
+            key = _runner_key(tree, runner, jwk, name, entry.ecdh_public_jwk)
+    except IntegrityError:
+        raise refuse(f"{instance}: a concurrent join won, or {name}'s key is another runner's") from None
+    _attach_vault(tree, runner)
+    _give_wraps(tree, key)
+    _put_routes(runner, _current_routing(tree, exclude=runner))
+    activity.emit(activity.RUNNER_PAIRED, workspace=tree.workspace_id, actor=tree.owner, surface="runner",
+                  ref=str(runner.pk), meta={"name": runner.name, "fleet": fleet.name, "tree": tree.workspace_id})
+    return runner, key, True
+
+
+def _runner_key(holder, runner: Runner, jwk: dict, name: str, ecdh_public_jwk: dict | None) -> RunnerDeviceKey:
+    """A member runner's own signing key: active under its tree's approval (the fleet's,
+    or a `RunnerFleetTree`'s), with that tree's ECDH key (its broker serves the tree's
+    KMS key to this runner only). A rejoin with a new runner key (the instance's disk
+    was replaced) replaces the old one in place, so the vault copies on it are kept;
+    the same key again changes nothing."""
     jkt = device_keys.thumbprint(jwk)
-    ecdh = dict(fleet.ecdh_public_jwk or {})
+    ecdh = dict(holder.ecdh_public_jwk or {})
     if ecdh_public_jwk and ecdh and device_keys.thumbprint(
             device_keys.normalize_public_jwk(ecdh_public_jwk)) != device_keys.thumbprint(ecdh):
-        ecdh = {}  # not the fleet's key: it gets no copy, and waits for a person like any new ECDH key
+        ecdh = {}  # not the tree's key: it gets no copy, and waits for a person like any new ECDH key
+    owner = holder.owner
     fields = dict(kind=RunnerDeviceKey.SOFTWARE, public_jwk=jwk, jkt=jkt, label=f"{name} (fleet runner key)",
-                  status=RunnerDeviceKey.ACTIVE, created_by=fleet.owner, approved_by=fleet.approved_by,
-                  approved_at=fleet.approved_at, ecdh_public_jwk=ecdh,
+                  status=RunnerDeviceKey.ACTIVE, created_by=owner, approved_by=holder.approved_by,
+                  approved_at=holder.approved_at, ecdh_public_jwk=ecdh,
                   ecdh_jkt=device_keys.thumbprint(ecdh) if ecdh else "", ecdh_store="kms-broker" if ecdh else "",
-                  ecdh_approved_at=fleet.approved_at if ecdh else None,
-                  ecdh_approved_by=fleet.approved_by if ecdh else None)
+                  ecdh_approved_at=holder.approved_at if ecdh else None,
+                  ecdh_approved_by=holder.approved_by if ecdh else None)
     key = (RunnerDeviceKey.objects.filter(runner=runner, kind=RunnerDeviceKey.SOFTWARE,
                                           status=RunnerDeviceKey.ACTIVE).first())
     if key is None:
@@ -428,56 +858,79 @@ def _runner_key(fleet: RunnerFleet, runner: Runner, jwk: dict, name: str,
     return key
 
 
-def _attach_vault(fleet: RunnerFleet, runner: Runner) -> None:
-    """Serve a new member from its credential set's vault for the fleet's tree — made
-    with the fleet's first member there, since a vault for runners is made attached to
-    one (`credential_sets.attach_member`)."""
+def _attach_vault(holder, runner: Runner) -> None:
+    """Serve a new member runner from its tree's credential set's vault for that tree —
+    made with the tree's first runner there, since a vault for runners is made attached
+    to one (`credential_sets.attach_member`)."""
     from apps.agents.credentials.zk import ZkError  # noqa: PLC0415 — agents imports harness
 
+    if holder.credential_set is None:
+        return
     try:
-        credential_sets.attach_member(fleet.credential_set, runner, by=fleet.owner)
+        credential_sets.attach_member(holder.credential_set, runner, by=holder.owner)
     except ZkError as exc:
         # The member still runs; it reads no credentials until this is fixed, and
         # its health says so (`claude.credentials`).
-        logger.warning("fleet %s: could not attach %s to its credential vault: %s", fleet.name, runner.name, exc)
+        logger.warning("fleet %s: could not attach %s to its credential vault: %s", _label(holder), runner.name, exc)
 
 
-def _give_wraps(fleet: RunnerFleet, key: RunnerDeviceKey) -> int:
-    """Hand a new member the fleet's copy of each vault key. The copy is wrapped to
-    the fleet's ECDH key, which the member's key IS (and only the fleet's role can
-    use), so it opens there: ciphertext copied from one row to another, never
-    opened here. A copy for an older key version is skipped — the vault was
-    rotated, and its next holder gives the live members the new one."""
+def _of_holder(runner: Runner, holder) -> bool:
+    fleet = _fleet_of(holder)
+    tree_id = None if holder is fleet else holder.pk
+    return runner.fleet_id == fleet.pk and runner.fleet_tree_id == tree_id
+
+
+def _give_wraps(holder, key: RunnerDeviceKey) -> int:
+    """Hand a new member runner its tree's copy of each vault key. The copy is wrapped
+    to the tree's ECDH key, which the runner's key IS (and only the fleet's role can
+    use, and the member's broker serves to this tree's runner only), so it opens there:
+    ciphertext copied from one row to another, never opened here. Only to a runner of
+    THAT tree. A copy for an older key version is skipped — the vault was rotated, and
+    its next holder gives the live runners the new one."""
     from apps.agents.models import Vault, VaultKeyWrap  # noqa: PLC0415 — agents imports harness
 
-    fleet_jkt = device_keys.thumbprint(fleet.ecdh_public_jwk) if fleet.ecdh_public_jwk else ""
-    if not fleet_jkt or key.ecdh_jkt != fleet_jkt:
+    holder_jkt = _key_jkt(holder.ecdh_public_jwk)
+    if getattr(holder, "lost_since", None) is not None:
+        return 0  # a held tree: its runners get nothing new until its rights are back
+    runner = key.runner
+    if (not holder_jkt or key.ecdh_jkt != holder_jkt or not _of_holder(runner, holder)
+            or runner.owner_id != holder.owner_id or runner.status == Runner.RETIRED
+            or key.status != RunnerDeviceKey.ACTIVE):
         return 0
     given = 0
-    for vault_id, copy in (fleet.vault_wraps or {}).items():
+    for vault_id, copy in (holder.vault_wraps or {}).items():
         vault = Vault.objects.filter(pk=vault_id).first()
         if vault is None or vault.kv != copy.get("kv"):
             continue
         _, made = VaultKeyWrap.objects.get_or_create(
             vault=vault, kv=vault.kv, kind=VaultKeyWrap.DEVICE, device_key=key,
-            defaults={"wrap": copy["wrap"], "created_by": fleet.owner})
+            defaults={"wrap": copy["wrap"], "created_by": holder.owner})
         given += made
     return given
 
 
-def refresh_wraps(fleet: RunnerFleet) -> None:
-    """Keep the fleet's copy of each vault key at that vault's current version,
-    from any member that holds it — so the fleet keeps it when no member is left,
-    and a member that joins after a rotation gets the new key."""
+def refresh_wraps(holder) -> None:
+    """Keep a tree's copy of each vault key at that vault's current version, from any
+    of the tree's runners that holds it — so the tree keeps it when no member is left,
+    and a runner that joins after a rotation gets the new key. A tree's copies are read
+    only from its own runners' keys holding its own ECDH key."""
     from apps.agents.models import VaultKeyWrap  # noqa: PLC0415 — agents imports harness
 
-    if not fleet.ecdh_public_jwk:
+    if not holder.ecdh_public_jwk or holder.owner is None:
         return
-    jkt = device_keys.thumbprint(fleet.ecdh_public_jwk)
-    copies = dict(fleet.vault_wraps or {})
+    jkt = device_keys.thumbprint(holder.ecdh_public_jwk)
+    fleet = _fleet_of(holder)
+    tree = None if holder is fleet else holder
+    copies = dict(holder.vault_wraps or {})
     changed = False
+    # Only from the tree's CURRENT owner's live runners: a retired runner's wraps, or
+    # an earlier approver's, are never handed to whoever approves the tree next.
     rows = (VaultKeyWrap.objects.filter(kind=VaultKeyWrap.DEVICE, device_key__runner__fleet=fleet,
+                                        device_key__runner__fleet_tree=tree,
+                                        device_key__runner__owner_id=holder.owner_id,
+                                        device_key__status=RunnerDeviceKey.ACTIVE,
                                         device_key__ecdh_jkt=jkt, kv=F("vault__kv"))
+            .exclude(device_key__runner__status=Runner.RETIRED)
             .select_related("vault").order_by("vault_id", "-created_at"))
     for w in rows:
         have = copies.get(str(w.vault_id))
@@ -485,12 +938,13 @@ def refresh_wraps(fleet: RunnerFleet) -> None:
             copies[str(w.vault_id)] = {"kv": w.kv, "wrap": w.wrap}
             changed = True
     if changed:
-        RunnerFleet.objects.filter(pk=fleet.pk).update(vault_wraps=copies)
-        fleet.vault_wraps = copies
-    # Members that joined before the fleet had a copy get theirs now.
-    for key in RunnerDeviceKey.objects.filter(runner__fleet=fleet, status=RunnerDeviceKey.ACTIVE,
-                                              ecdh_jkt=jkt).exclude(runner__status=Runner.RETIRED):
-        _give_wraps(fleet, key)
+        type(holder).objects.filter(pk=holder.pk).update(vault_wraps=copies)
+        holder.vault_wraps = copies
+    # Runners that joined before the tree had a copy get theirs now.
+    for key in (RunnerDeviceKey.objects.select_related("runner")
+                .filter(runner__in=_members_of(holder), status=RunnerDeviceKey.ACTIVE, ecdh_jkt=jkt)
+                .exclude(runner__status=Runner.RETIRED)):
+        _give_wraps(holder, key)
 
 
 # ── routing: a member is routed as its fleet ────────────────────────────────
@@ -501,12 +955,12 @@ def refresh_wraps(fleet: RunnerFleet) -> None:
 _A_FIELDS = ("rank", "enabled", "strict")
 
 
-def _stored_routing(fleet: RunnerFleet) -> dict:
-    """The fleet's copy, keeping only the fields a routing row still has. A copy saved
-    while routing rows carried `turn_mode` (now `TurnModeRule`'s) would otherwise
-    fail to write back and look changed on every tick."""
+def _stored_routing(holder) -> dict:
+    """A tree's copy (the fleet's, or a `RunnerFleetTree`'s), keeping only the fields a
+    routing row still has. A copy saved while routing rows carried `turn_mode` (now
+    `TurnModeRule`'s) would otherwise fail to write back and look changed on every tick."""
     out = {}
-    for key, fields in (fleet.routing or {}).items():
+    for key, fields in (holder.routing or {}).items():
         if json.loads(key)[0] == "a":
             fields = {f: fields[f] for f in _A_FIELDS if f in fields}
         out[key] = fields
@@ -546,24 +1000,26 @@ def _put_routes(runner: Runner, want: dict) -> int:
     return n
 
 
-def _current_routing(fleet: RunnerFleet, *, exclude: Runner | None = None) -> dict:
-    """What a joining member is given: a live member's rows (they may hold a change
-    the next tick has not carried yet), else the fleet's own copy."""
-    sibling = (fleet.members.exclude(status=Runner.RETIRED).exclude(pk=getattr(exclude, "pk", None))
+def _current_routing(holder, *, exclude: Runner | None = None) -> dict:
+    """What a joining runner is given: a live runner's rows OF THE SAME TREE (they may
+    hold a change the next tick has not carried yet), else that tree's own copy. Never
+    another tree's: its agents and workspaces are another organisation's."""
+    sibling = (_members_of(holder).exclude(status=Runner.RETIRED).exclude(pk=getattr(exclude, "pk", None))
                .order_by("-power_changed_at").first())
-    return _routes_of(sibling) if sibling is not None else _stored_routing(fleet)
+    return _routes_of(sibling) if sibling is not None else _stored_routing(holder)
 
 
-def sync_routing(fleet: RunnerFleet, members: list[Runner]) -> list[str]:
-    """Carry each member's routing changes to every member, against the fleet's copy:
-    a route a member has that the copy lacks or holds differently is added or
-    changed for all; a route the copy has that a member lacks was taken off it, so
-    it is taken off all (a change elsewhere to the same route loses to the removal).
-    A member that joined was given the copy, so it differs only where a person
-    changed something."""
+def sync_routing(holder, members: list[Runner]) -> list[str]:
+    """Carry each of one tree's runners' routing changes to every runner of that tree,
+    against the tree's copy: a route a runner has that the copy lacks or holds
+    differently is added or changed for all; a route the copy has that a runner lacks
+    was taken off it, so it is taken off all (a change elsewhere to the same route
+    loses to the removal). A runner that joined was given the copy, so it differs only
+    where a person changed something. `members` are that tree's runners only."""
+    members = [m for m in members if _of_holder(m, holder)]
     if not members:
         return []
-    base = _stored_routing(fleet)
+    base = _stored_routing(holder)
     seen = {m.pk: _routes_of(m) for m in members}
     want = dict(base)
     removed = set()
@@ -579,9 +1035,9 @@ def sync_routing(fleet: RunnerFleet, members: list[Runner]) -> list[str]:
         for m in members:
             if seen[m.pk] != want and _put_routes(m, want):
                 did.append(f"routed {m.name} as the fleet")
-        if want != (fleet.routing or {}):  # the raw copy, so a stale field is dropped too
-            RunnerFleet.objects.filter(pk=fleet.pk).update(routing=want)
-            fleet.routing = want
+        if want != (holder.routing or {}):  # the raw copy, so a stale field is dropped too
+            type(holder).objects.filter(pk=holder.pk).update(routing=want)
+            holder.routing = want
     return did
 
 
@@ -683,6 +1139,21 @@ def tick(now: dt.datetime | None = None) -> dict[str, list[str]]:
     return done
 
 
+def _instances(runners: list[Runner]) -> dict[str, list[Runner]]:
+    """Member runners by their instance: one machine, every tree's runner on it. The
+    scaler counts, drains and stops MACHINES — never one runner of a machine whose
+    other runner is busy."""
+    out: dict[str, list[Runner]] = {}
+    for r in runners:
+        out.setdefault(r.instance_id, []).append(r)
+    return out
+
+
+def _holders(fleet: RunnerFleet) -> list:
+    """The fleet's own tree and each other tree that is not retired."""
+    return [fleet, *fleet.trees.exclude(status=RunnerFleetTree.RETIRED).select_related("owner", "fleet")]
+
+
 def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
     did: list[str] = []
     aws = get(fleet.region)
@@ -700,28 +1171,56 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
         return did
     # A retired fleet's group is deleted by `fleet.sh down`: every member left with it.
     in_group = {i["id"]: i for i in group["instances"]} if group else {}
+    # 0. each tree's copy of each vault key, from the runners still here: a member that
+    # left since the last tick is retired below, and its copies with it, so a key
+    # rotated onto it alone would otherwise be lost to every later member.
+    for holder in _holders(fleet):
+        refresh_wraps(holder)
+    # A tree that lost a right is held now (its runners claim nothing), and retired
+    # only once the grace has run out.
+    held, checked = check_trees(fleet, now)
+    did += checked
     members = list(fleet.members.exclude(status=Runner.RETIRED)
-                   .select_related("owner", "fleet").prefetch_related("declared_flags", "enrollments"))
+                   .select_related("owner", "fleet", "fleet_tree")
+                   .prefetch_related("declared_flags", "enrollments"))
 
-    # 1. what AWS says each member is
+    # 1. what AWS says each member is — per MACHINE, the same for all its runners
     live: list[Runner] = []
-    for m in members:
-        inst = in_group.get(m.instance_id)
-        if inst is None:
-            _retire_gone(m, now)
-            did.append(f"retired {m.name} (its instance left the group)")
+    machine_power: dict[str, str] = {}
+    for iid, runners in _instances(members).items():
+        inst = in_group.get(iid)
+        for m in runners:
+            if inst is None:
+                _retire_gone(m, now)
+                did.append(f"retired {m.name} (its instance left the group)")
+            elif m.fleet_tree_id and m.fleet_tree.status != RunnerFleetTree.ACTIVE:
+                _retire_gone(m, now, note="retired: its workspace tree left the fleet")
+                did.append(f"retired {m.name} (its tree left the fleet)")
+        runners = [m for m in runners if inst is not None and m.status != Runner.RETIRED
+                   and not (m.fleet_tree_id and m.fleet_tree.status != RunnerFleetTree.ACTIVE)]
+        if not runners:
             continue
         power = power_of(inst["lifecycle"])
-        if m.power == Runner.POWER_DRAINING and power == Runner.POWER_ON:
+        if power == Runner.POWER_ON and any(m.power == Runner.POWER_DRAINING for m in runners
+                                            if m.fleet_tree_id not in held):
             power = Runner.POWER_DRAINING  # the scaler's own state, until it acts on it
         elif power == Runner.POWER_ON and not inst["protected"]:
             # In service and unprotected: one back from the warm pool. Protected
             # again, so the only member AWS can ever scale in is one canopy-web drained.
-            aws.protect(fleet.group_name, m.instance_id, True)
-        _set_power(m, power, now)
-        live.append(m)
-    # Routing before demand: a member is counted only for work routed to it.
-    did += sync_routing(fleet, live)
+            aws.protect(fleet.group_name, iid, True)
+        for m in runners:
+            # A held tree's runner is up but takes nothing; the machine's own power
+            # (`machines` below) is read from its other runners and from AWS.
+            mine = power
+            if m.fleet_tree_id in held and power in (Runner.POWER_ON, Runner.POWER_DRAINING):
+                mine = Runner.POWER_HELD
+            _set_power(m, mine, now)
+        machine_power[iid] = power
+        live += runners
+    # Routing before demand: a runner is counted only for work routed to it. Each
+    # tree's runners are routed as THAT tree, never another's.
+    for holder in _holders(fleet):
+        did += sync_routing(holder, live)
     # 2. fail over the chats of members that are gone FIRST: a moved turn is then
     # counted against the member it moved to, not as demand for one more.
     did += fail_over(fleet, now)
@@ -729,13 +1228,17 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
         return did  # retired: canopy-web no longer sizes its group
     f = facts(live, now)
 
-    # 3. grow
-    in_service = [m for m in live if m.power in (Runner.POWER_ON, Runner.POWER_DRAINING)]
-    coming = [m for m in live if m.power == Runner.POWER_WAKING]
+    # 3. grow — by machines: one more member is one more runner for every tree
+    machines = _instances(live)
+    in_service = {i: rs for i, rs in machines.items()
+                  if machine_power[i] in (Runner.POWER_ON, Runner.POWER_DRAINING)}
+    coming = [i for i, rs in machines.items() if machine_power[i] == Runner.POWER_WAKING]
     # Members AWS has not joined yet (launching, still installing) count as coming too.
-    unjoined = sum(1 for i in in_group if i not in {m.instance_id for m in live}
+    unjoined = sum(1 for i in in_group if i not in machines
                    and power_of(in_group[i]["lifecycle"]) == Runner.POWER_WAKING)
-    starving = set().union(*(f[m.pk].starving for m in live)) if live else set()
+    # Work only a held tree's runners could take grows nothing: a new member's runner
+    # for that tree would be held too.
+    starving = set().union(*(f[m.pk].starving for m in live if m.power != Runner.POWER_HELD)) if live else set()
     desired = group["desired"]
     want = desired
     if starving:
@@ -755,8 +1258,9 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
     elif not starving:
         did += _shrink(fleet, aws, in_service, f, desired, now)
 
-    # 5. the fleet's copy of each vault key
-    refresh_wraps(fleet)
+    # 5. each tree's copy of each vault key
+    for holder in _holders(fleet):
+        refresh_wraps(holder)
     return did
 
 
@@ -766,50 +1270,77 @@ def _idle(fx: Facts, now: dt.datetime) -> bool:
     return fx.idle_since is None or now - fx.idle_since >= idle_stop_after()
 
 
-def _shrink(fleet: RunnerFleet, aws: Aws, in_service: list[Runner], f: dict, desired: int,
+def _busy(runners: list[Runner], f: dict) -> bool:
+    """Work keeps a machine up: what any runner on it runs, and what an unheld one could
+    take (a held runner takes nothing, so work waiting for it does not count)."""
+    return any(f[r.pk].executing or (f[r.pk].queued and r.power != Runner.POWER_HELD) for r in runners)
+
+
+def _shrink(fleet: RunnerFleet, aws: Aws, in_service: dict[str, list[Runner]], f: dict, desired: int,
             now: dt.datetime) -> list[str]:
+    """`in_service`: each machine in service, with every runner on it. A machine is
+    drained, and stopped, with ALL its runners: the claim refuses each of them while
+    it drains, and any one with work puts the machine back — including a leaving
+    runner that still owes a handoff (or holds work no move carried): the warm pool
+    would stop it under that work."""
     from apps.canopy_sessions.runner_leave import holds_work  # noqa: PLC0415 — canopy_sessions imports harness
 
     did: list[str] = []
-    # A leaving member that still owes a handoff (or holds work no move carried) is
-    # not parked: the warm pool would stop it under that work.
-    leaving = set(RunnerLeave.objects.filter(runner__in=in_service).values_list("runner_id", flat=True))
-    holding = {m.pk for m in in_service if m.pk in leaving and holds_work(m)}
-    draining = [m for m in in_service if m.power == Runner.POWER_DRAINING]
-    for m in draining:
-        fx = f[m.pk]
-        if (fx.executing or fx.queued or m.pk in holding or len(in_service) <= fleet.min_members
+    runners = [r for rs in in_service.values() for r in rs]
+    leaving = set(RunnerLeave.objects.filter(runner__in=runners).values_list("runner_id", flat=True))
+    holding = {r.pk for r in runners if r.pk in leaving and holds_work(r)}
+    draining = [i for i, rs in in_service.items() if any(r.power == Runner.POWER_DRAINING for r in rs)]
+    for iid in draining:
+        rs = in_service[iid]
+        if (_busy(rs, f) or any(r.pk in holding for r in rs) or len(in_service) <= fleet.min_members
                 or desired <= fleet.min_members):
-            _set_power(m, Runner.POWER_ON, now)
-            did.append(f"undrained {m.name}")
+            for r in rs:
+                if r.power != Runner.POWER_HELD:  # a held tree's runner stays held
+                    _set_power(r, Runner.POWER_ON, now)
+            did.append(f"undrained {', '.join(r.name for r in rs)}")
             continue
         # Still idle a whole tick after the claim stopped giving it work: lift its
         # protection and take one off the group — the one unprotected instance is
         # the one AWS scales in, back into the warm pool.
-        aws.protect(fleet.group_name, m.instance_id, False)
+        aws.protect(fleet.group_name, iid, False)
         aws.set_desired(fleet.group_name, desired - 1)
         minutes = int(idle_stop_after().total_seconds() // 60)
-        _set_power(m, Runner.POWER_STOPPED, now,
-                   note=f"stopped by canopy-web after {minutes} min idle — the fleet starts a member when work arrives")
+        note = f"stopped by canopy-web after {minutes} min idle — the fleet starts a member when work arrives"
+        for r in rs:
+            _set_power(r, Runner.POWER_STOPPED, now, note=note)
+        names = ", ".join(r.name for r in rs)
         activity.emit(activity.RUNNER_FLEET_SCALED, workspace=fleet.workspace_id, surface="runner",
                       ref=str(fleet.pk), meta={"fleet": fleet.name, "from": desired, "to": desired - 1,
-                                               "member": m.name})
-        did.append(f"desired {desired} → {desired - 1}: {m.name} back to the warm pool")
+                                               # The machine, never another tree's runner name.
+                                               "instance": iid})
+        did.append(f"desired {desired} → {desired - 1}: {names} back to the warm pool")
         return did  # one member per tick
     if draining or len(in_service) <= fleet.min_members:
         return did
-    idle = [m for m in in_service if m.power == Runner.POWER_ON and m.live_status == Runner.ONLINE
-            and _idle(f[m.pk], now) and m.pk not in holding]
+    idle = [i for i, rs in in_service.items()
+            if all(_idle(f[r.pk], now) if r.power == Runner.POWER_ON and r.live_status == Runner.ONLINE
+                   # A held runner takes nothing: it keeps a machine up only while it
+                   # still runs what it had before it was held.
+                   else (r.power == Runner.POWER_HELD and not f[r.pk].executing) for r in rs)
+            and any(r.power == Runner.POWER_ON for r in rs)
+            and not any(r.pk in holding for r in rs)]
     if idle:
-        m = min(idle, key=lambda r: f[r.pk].idle_since or now)
-        _set_power(m, Runner.POWER_DRAINING, now)
-        did.append(f"draining {m.name}")
+        # The machine whose LAST runner to do anything did it longest ago.
+        def last_active(i):
+            seen = [f[r.pk].idle_since for r in in_service[i] if f[r.pk].idle_since is not None]
+            return max(seen) if seen else now - idle_stop_after() * 100
+        iid = min(idle, key=last_active)
+        for r in in_service[iid]:
+            if r.power != Runner.POWER_HELD:
+                _set_power(r, Runner.POWER_DRAINING, now)
+        did.append(f"draining {', '.join(r.name for r in in_service[iid])}")
     return did
 
 
-def _retire_gone(m: Runner, now: dt.datetime) -> None:
-    """Its instance is no longer in the group (terminated, or detached by hand): the
-    runner is retired, and what it was running is queued again (`requeue_lost`)."""
+def _retire_gone(m: Runner, now: dt.datetime, *, note: str = "retired: its instance left the fleet's group") -> None:
+    """Its instance is no longer in the group (terminated, or detached by hand), or its
+    tree left the fleet: the runner is retired, and what it was running is queued
+    again (`requeue_lost`)."""
     from .turn_close import close_turn  # noqa: PLC0415 — closing imports the services stack
 
     for turn in Turn.objects.filter(claimed_by=m, status__in=list(EXECUTING)):
@@ -819,12 +1350,17 @@ def _retire_gone(m: Runner, now: dt.datetime) -> None:
                        auto_debug=False)
     with transaction.atomic():
         Runner.objects.filter(pk=m.pk).update(
-            status=Runner.RETIRED, power=Runner.POWER_STOPPED, power_changed_at=now,
-            status_note="retired: its instance left the fleet's group")
+            status=Runner.RETIRED, power=Runner.POWER_STOPPED, power_changed_at=now, status_note=note)
+        m.status = Runner.RETIRED
         # As the retire route does: a retired runner's rows would be listed by the
         # Runners tab and 422 its next save. The fleet keeps its routing (`routing`).
         RunnerAssignment.objects.filter(runner=m).delete()
         WorkspaceRunnerOrder.objects.filter(runner=m).delete()
+        # A retired runner holds no vault key: its copies go, so nothing can ever hand
+        # them on (the tree keeps its own copy while it is approved, `refresh_wraps`).
+        from apps.agents.models import VaultKeyWrap  # noqa: PLC0415 — agents imports harness
+
+        VaultKeyWrap.objects.filter(kind=VaultKeyWrap.DEVICE, device_key__runner=m).delete()
 
 
 def requeue_lost(turn: Turn) -> bool:
@@ -868,17 +1404,20 @@ def _gone(r: Runner, now: dt.datetime) -> bool:
 
 
 def fail_over(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
-    """Move each chat that is bound to a gone member and has a turn waiting to the
-    live member with the most room. `placement.move_queued_turns` does the move: a real
-    transfer, carrying the work when the old member still answers and the history
-    when it does not. Acts as the fleet's owner, who administers every member."""
+    """Move each chat that is bound to a gone member runner and has a turn waiting to
+    the live runner OF THE SAME TREE with the most room — never to another tree's
+    runner, whose owner, vault and organisation are another's.
+    `placement.move_queued_turns` does the move: a real transfer, carrying the work
+    when the old member still answers and the history when it does not. Acts as the
+    owner of that tree's runners (the fleet's owner for its own tree), who
+    administers every one of them."""
     from apps.canopy_sessions import placement as session_placement  # noqa: PLC0415 — canopy_sessions imports harness
     from apps.canopy_sessions.models import RunnerBinding  # noqa: PLC0415 — as above
 
     from . import initiator as who  # noqa: PLC0415 — initiator imports the agents stack
     from . import sensitivity  # noqa: PLC0415 — as above
 
-    members = list(fleet.members.select_related("fleet"))
+    members = list(fleet.members.select_related("fleet", "owner"))
     gone = {m.pk for m in members if _gone(m, now)}
     if not gone:
         return []
@@ -900,11 +1439,16 @@ def fail_over(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
         session = b.session
         if sensitivity.is_sensitive(session):
             continue  # a sealed conversation is moved by its own people
-        target = min(targets, key=lambda m: load[m.pk])
+        mine = [m for m in targets if m.fleet_tree_id == b.runner.fleet_tree_id
+                and m.owner_id == b.runner.owner_id]
+        if not mine:
+            continue  # the grow step brings a member, with a runner for this tree
+        target = min(mine, key=lambda m: load[m.pk])
+        owner = b.runner.owner
         try:
             moved = session_placement.move_queued_turns(
-                session=session, placement=str(target.id), user=fleet.owner,
-                initiator=who.for_user(fleet.owner, via="fleet", assurance=""))
+                session=session, placement=str(target.id), user=owner,
+                initiator=who.for_user(owner, via="fleet", assurance=""))
         except (LookupError, ValueError, RuntimeError) as exc:
             logger.info("fleet %s: could not move session %s off %s: %s",
                         fleet.name, session.pk, b.runner.name if b.runner else "?", exc)
