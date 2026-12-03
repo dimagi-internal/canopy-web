@@ -11,15 +11,16 @@ from ninja import Router
 from apps.agents.models import AgentProject
 from apps.agents.services.projects import may_read_project
 from apps.api.auth import session_auth
-from apps.api.errors import TYPE_NOT_FOUND, ProblemError, refusals
+from apps.api.errors import TYPE_FORBIDDEN, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError, refusals
 from apps.api.route_gates import gate
+from apps.events import audit
 from apps.workspaces.gates import membership_or_404
 
 from . import actor as actor_mod
-from . import eligibility, learning_reads, reading, registry, targets
+from . import associate, eligibility, learning_reads, reading, registry, targets
 from .api_manage import WHY, may_manage_target, target_out
-from .models import PROJECT, BrainCapability, BrainRun, BrainSource, BrainTarget, SourceLink
-from .schemas import ProjectLearningOut
+from .models import PROJECT, BrainCapability, BrainRun, BrainSource, BrainTarget, ProjectSignature, SourceLink
+from .schemas import ProjectLearningNamesIn, ProjectLearningOut
 
 router = Router(auth=session_auth, tags=["brain"])
 
@@ -58,6 +59,16 @@ def readiness(project: AgentProject) -> dict:
                         for code, n in blocked.most_common()]}
 
 
+def _project(request: HttpRequest, slug: str, handle: str) -> AgentProject:
+    """A workspace project the caller reads, or 404."""
+    m = membership_or_404(request.user, slug)
+    project = (AgentProject.objects.filter(workspace=m.workspace, handle=handle.lower(),
+                                           visibility=AgentProject.WORKSPACE).select_related("agent").first())
+    if project is None or not may_read_project(request.user, project):
+        raise ProblemError(404, "No such project", type_=TYPE_NOT_FOUND)
+    return project
+
+
 @router.get("/brain/workspaces/{slug}/projects/{handle}/learning/",
             response={200: ProjectLearningOut, **refusals(403, 404)},
             summary="Whether a project is set up for learning, and what stops a session being read")
@@ -67,11 +78,10 @@ def project_learning(request: HttpRequest, slug: str, handle: str) -> dict:
     may run them, its targets (its own, and joint ones that include it) with what each has due, how many sessions are
     tied to it and how many a run may read, why the rest are not read (counts by reason), and whether you may aim a
     learner at it. Its lead and admins may, and a member agent of it working for one of them."""
-    m = membership_or_404(request.user, slug)
-    project = (AgentProject.objects.filter(workspace=m.workspace, handle=handle.lower(),
-                                           visibility=AgentProject.WORKSPACE).select_related("agent").first())
-    if project is None or not may_read_project(request.user, project):
-        raise ProblemError(404, "No such project", type_=TYPE_NOT_FOUND)
+    return _out(request, _project(request, slug, handle))
+
+
+def _out(request: HttpRequest, project: AgentProject) -> dict:
     actor = actor_mod.resolve(request)[0]
     can = actor is not None and may_manage_target(actor, project.workspace_id, project)
     reads = learning_reads.effective(project.workspace_id)
@@ -87,5 +97,34 @@ def project_learning(request: HttpRequest, slug: str, handle: str) -> dict:
         last = BrainRun.objects.filter(target=t).order_by("-pk").first()
         manages = actor is not None and may_manage_target(actor, t.workspace_id, t.project)
         aimed.append({**target_out(t, can_manage=manages, last=last), "due": _due(t), "why_not": targets.why_not(t)})
+    sig = ProjectSignature.objects.filter(project=project).first()
     return {"workspace": project.workspace_id, "project": project.handle, "learning_reads": reads.on,
-            "can_manage": can, "learners": learners, "targets": aimed, "sessions": readiness(project)}
+            "can_manage": can, "names": list(sig.name_terms) if sig is not None else [], "learners": learners, "targets": aimed, "sessions": readiness(project)}
+
+
+@router.put("/brain/workspaces/{slug}/projects/{handle}/learning/names",
+            response={200: ProjectLearningOut, **refusals(403, 404, 422)},
+            summary="Name the words that mark a session as this project's (its lead and admins)")
+@gate("brain.manage", setting=True)  # a manager of its workspace or above, or the project's (may_manage_target)
+def set_project_names(request: HttpRequest, slug: str, handle: str, payload: ProjectLearningNamesIn) -> dict:
+    """How a project with no linked sessions yet finds them: the words its work goes by (`MBW`, `mother baby wellness`),
+    the whole list each time. A session whose title, branch or working folder has one as whole words, and which everyone
+    in it agreed to for project learning, becomes a candidate of the project within minutes; a run of
+    `project-link-judge` aimed at the project then rules on it. Nothing a session says is looked at."""
+    project = _project(request, slug, handle)
+    actor = actor_mod.of(request)
+    if not may_manage_target(actor, project.workspace_id, project):
+        raise ProblemError(403, f"Only the lead and admins of {project.handle}, or the owners and admins of "
+                           f"{project.workspace_id}, name its sessions", type_=TYPE_FORBIDDEN)
+    names = sorted({" ".join(n.split()).lower() for n in payload.names} - {""})
+    bad = [n for n in names if not 2 <= len(n) <= 60 or n in associate._STOP_TERMS]
+    if bad:
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION,
+                           detail=f"too short, too long or too common to mark one project: {', '.join(bad)}")
+    was = ProjectSignature.objects.filter(project=project).first()
+    before = list(was.name_terms) if was is not None else []
+    associate.set_names(project, names)
+    actor_mod.note(request, actor)
+    audit.note_change(scope=f"project:{project.pk}/learning_names", before={"names": before}, after={"names": names},
+                      workspace=project.workspace, summary=f"{actor.label} named the sessions of {project.address}")
+    return _out(request, project)

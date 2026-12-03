@@ -8,7 +8,7 @@ from django.test import Client
 
 from apps.agents.models import Agent, AgentProject, ProjectShare
 from apps.brain import associate, context, reading, registry, sources
-from apps.brain.models import BrainCapability, BrainTarget, LearningConsent
+from apps.brain.models import BrainCapability, BrainTarget, LearningConsent, SourceLink
 from apps.canopy_sessions.models import Session
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
@@ -148,3 +148,35 @@ def test_a_reader_sees_it_but_may_not_manage_and_an_outsider_finds_nothing(w):
     assert _ready(w["editor"]).json()["can_manage"] is False
     assert _ready(user("stranger")).status_code == 404
     assert _ready(w["lead"], "nope").status_code == 404
+
+
+def _name(u, *names, handle="kc"):
+    return _client(u).put(f"/api/brain/workspaces/connect/projects/{handle}/learning/names", {"names": list(names)},
+                          content_type="application/json")
+
+
+def test_naming_a_project_finds_its_sessions_as_candidates(w):
+    """A new project has no linked session, so nothing to learn from: its lead names it and the judge has work."""
+    def titled(who, title):
+        s = Session.objects.create(workspace=w["connect"], created_by=who, origin=Session.ORIGIN_WEB, title=title)
+        sources.for_session(s)
+        return s
+    pulse, _ = titled(w["alice"], "KC Pulse metric"), titled(w["alice"], "Quick backcheck of visits")
+    titled(w["quiet"], "KC follow-up")                                    # they have not agreed: never looked at
+    associate.run_due()
+    r = _name(w["lead"], "KC", " Kangaroo  Care ")
+    assert r.status_code == 200, r.content
+    assert r.json()["names"] == ["kangaroo care", "kc"]
+    associate.run_due()
+    assert _ready(w["lead"]).json()["sessions"]["candidate"] == 1
+    assert [x.source.session_id for x in SourceLink.objects.filter(subject=str(w["kc"].pk))] == [pulse.pk]
+    assert _name(w["lead"]).json()["names"] == []
+    associate.run_due()
+    assert not SourceLink.objects.filter(subject=str(w["kc"].pk)).exists()
+
+
+def test_who_may_name_a_project_and_what_marks_one(w):
+    assert _name(w["editor"], "kc").status_code == 403
+    assert _name(user("stranger"), "kc").status_code == 404
+    assert _name(w["lead"], "app").status_code == 422
+    assert _name(w["jj"], "kc").status_code == 200

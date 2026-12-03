@@ -585,9 +585,16 @@ class ProjectLearningSessions(StrictModel):
     blocked: list[ProjectLearningBlocked] = Field(description="Why the other core ones are not read, by count.")
 
 
+class ProjectLearningNamesIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    names: list[str] = Field(max_length=20, description="The words the project's work goes by, each 2 to 60 characters.")
+
+
 class ProjectLearningOut(StrictModel):
     workspace: str
     project: str
+    names: list[str] = Field(default_factory=list, description="The words that mark a session as maybe this project's.")
     learning_reads: bool = Field(description="Whether learners may read this workspace's sessions at all.")
     can_manage: bool = Field(description="Whether you may aim a learner at this project.")
     learners: list[ProjectLearningLearner]

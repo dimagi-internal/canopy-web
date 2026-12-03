@@ -402,7 +402,7 @@ run is about `system` and that workspace, a project target's about the project, 
 spans them; its findings are the target project's. `reading.joinable` holds at add and each read: active projects of one
 workspace, and every reader of the target's project already reads each included one. Make an umbrella project for it, so
 each project's own target runs as before. `GET /api/brain/workspaces/{slug}/projects/{handle}/learning/`
-(`api_project.py`) tells a project's readers whether it is set up: operators, targets, sessions due, why the rest are not.
+(`api_project.py`) tells a project's readers whether it is set up; `PUT …/learning/names` is how a new one finds sessions.
 
 **Operators operate where they live.** Each operator runs its learner only in its own workspace and below
 (`registry.placed`), so a learner can have an operator per organisation and none holds another's words. A target is

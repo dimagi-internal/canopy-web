@@ -21515,6 +21515,29 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/workspaces/{slug}/projects/{handle}/learning/names": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Name the words that mark a session as this project's (its lead and admins)
+         * @description How a project with no linked sessions yet finds them: the words its work goes by (`MBW`, `mother baby wellness`),
+         *     the whole list each time. A session whose title, branch or working folder has one as whole words, and which everyone
+         *     in it agreed to for project learning, becomes a candidate of the project within minutes; a run of
+         *     `project-link-judge` aimed at the project then rules on it. Nothing a session says is looked at.
+         */
+        readonly put: operations["set_project_names"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/workspaces/{slug}/graph": {
         readonly parameters: {
             readonly query?: never;
@@ -57208,6 +57231,11 @@ export interface components {
             /** Project */
             readonly project: string;
             /**
+             * Names
+             * @description The words that mark a session as maybe this project's.
+             */
+            readonly names?: readonly string[];
+            /**
              * Learning Reads
              * @description Whether learners may read this workspace's sessions at all.
              */
@@ -57325,6 +57353,14 @@ export interface components {
              * @default
              */
             readonly why_not: string;
+        };
+        /** ProjectLearningNamesIn */
+        readonly ProjectLearningNamesIn: {
+            /**
+             * Names
+             * @description The words the project's work goes by, each 2 to 60 characters.
+             */
+            readonly names: readonly string[];
         };
         /** GraphEdgeOut */
         readonly GraphEdgeOut: {
@@ -87642,6 +87678,60 @@ export interface operations {
             };
             /** @description Not Found */
             readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly set_project_names: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly handle: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProjectLearningNamesIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProjectLearningOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
