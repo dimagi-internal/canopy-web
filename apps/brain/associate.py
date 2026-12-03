@@ -22,6 +22,7 @@ from __future__ import annotations
 import datetime as dt
 import fnmatch
 import logging
+import re
 from collections import Counter
 from dataclasses import dataclass
 
@@ -122,13 +123,18 @@ def signals_of(activity: dict, sig: ProjectSignature) -> dict:
     return {"own": sorted(set(own)), "cross": sorted(set(cross)), "edits": edits, "excluded": excluded, "mcp": mcp}
 
 
+def named(term: str, text: str) -> bool:
+    """Is `term` in `text` (both lower case) as whole words: `kc` is in `ada/kc-pulse`, never in `backcheck`."""
+    return bool(term) and re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", text) is not None
+
+
 def weak_hits(session, sig: ProjectSignature) -> list[str]:
     """Name terms in the session's title, branches and working folders, and branch patterns: the
     weak signals. Never a message."""
     act = session.activity or {}
     branches = list(act.get("branches") or [])
     hay = " ".join([session.title or "", *branches, *(act.get("cwds") or [])]).lower()
-    hits = [t for t in (sig.name_terms or []) if t and t.lower() in hay]
+    hits = [t for t in (sig.name_terms or []) if named((t or "").lower(), hay)]
     hits += [f"branch matches {pat}" for pat in (sig.branch_patterns or [])
              if any(fnmatch.fnmatch(b, pat) for b in branches)]
     return hits
@@ -443,6 +449,16 @@ def _mcp_prefix(tool: str) -> str:
         return ""
     words = parts[2].split("_")
     return "_".join(words[:2]) + "_" if len(words) > 2 else ""
+
+
+def set_names(project: AgentProject, names) -> ProjectSignature:
+    """The words that mark a session as maybe this project's (`weak_hits`), as its people give them, and another look
+    at the workspace's sources. A word makes a `candidate` only: the judge, or a person, makes it `core`."""
+    sig, _ = ProjectSignature.objects.get_or_create(project=project)
+    sig.name_terms = sorted(set(names))
+    sig.save(update_fields=["name_terms", "updated_at"])
+    due_again(session__workspace_id=project.workspace_id)
+    return sig
 
 
 def seed_signature(project: AgentProject, *, min_sessions: int = 2) -> ProjectSignature:

@@ -21492,6 +21492,52 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/workspaces/{slug}/projects/{handle}/learning/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Whether a project is set up for learning, and what stops a session being read
+         * @description For a project you read: whether learning reads are on there, the learners that can run for it and which agents
+         *     may run them, its targets (its own, and joint ones that include it) with what each has due, how many sessions are
+         *     tied to it and how many a run may read, why the rest are not read (counts by reason), and whether you may aim a
+         *     learner at it. Its lead and admins may, and a member agent of it working for one of them.
+         */
+        readonly get: operations["project_learning"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/workspaces/{slug}/projects/{handle}/learning/names": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Name the words that mark a session as this project's (its lead and admins)
+         * @description How a project with no linked sessions yet finds them: the words its work goes by (`MBW`, `mother baby wellness`),
+         *     the whole list each time. A session whose title, branch or working folder has one as whole words, and which everyone
+         *     in it agreed to for project learning, becomes a candidate of the project within minutes; a run of
+         *     `project-link-judge` aimed at the project then rules on it. Nothing a session says is looked at.
+         */
+        readonly put: operations["set_project_names"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/workspaces/{slug}/graph": {
         readonly parameters: {
             readonly query?: never;
@@ -21690,7 +21736,9 @@ export interface paths {
          *     workspace or above; empty for the nearest one), with `cron` and `timezone` (daily at 06:00 UTC by default), listed
          *     beside the agent's other schedules, firing as its accountable admin's standing request. A system learner takes a
          *     workspace or a project, a project learner a project. Refused when no operator of it lives in that workspace or above
-         *     (or several are as near and none is named), nobody answers for it, or it is aimed there already.
+         *     (or several are as near and none is named), nobody answers for it, or it is aimed there already. `includes` makes it
+         *     a joint target: other projects whose sessions its runs read too, to find what spans them (the findings are
+         *     `project`'s). You must be able to aim a learner at each of them.
          */
         readonly post: operations["add_learning_target"];
         readonly delete?: never;
@@ -56577,6 +56625,11 @@ export interface components {
              * @description Words the people in this source asked every reader to be shown.
              */
             readonly directives: readonly string[];
+            /**
+             * Projects
+             * @description In a joint run, which of its projects this session is tied to, by handle.
+             */
+            readonly projects?: readonly string[];
             /** @description Why it was served when it was: its triage verdict. */
             readonly triage?: components["schemas"]["BrainReadTriage"] | null;
         };
@@ -57082,6 +57135,233 @@ export interface components {
              */
             readonly duplicate: number;
         };
+        /** BrainBudgetToday */
+        readonly BrainBudgetToday: {
+            /** Runs */
+            readonly runs: number;
+            /** Outputs */
+            readonly outputs: number;
+            /** Tokens */
+            readonly tokens: number;
+        };
+        /** BrainTargetBudget */
+        readonly BrainTargetBudget: {
+            /** Max Sources Per Run */
+            readonly max_sources_per_run: number;
+            /** Max Outputs Per Run */
+            readonly max_outputs_per_run: number;
+            /** Max Runs Per Day */
+            readonly max_runs_per_day: number;
+            /** Max Outputs Per Day */
+            readonly max_outputs_per_day: number;
+            /** Max Tokens Per Day */
+            readonly max_tokens_per_day?: number | null;
+            /**
+             * Lookback Days
+             * @description Its runs read only sessions active in this many days.
+             */
+            readonly lookback_days?: number | null;
+            /**
+             * Fade Days
+             * @description An open finding of no known type no run re-saw in this many days is faded.
+             * @default 21
+             */
+            readonly fade_days: number;
+            /**
+             * Fade Days By Type
+             * @description This target's own fade windows by finding type, over the defaults.
+             */
+            readonly fade_days_by_type?: {
+                readonly [key: string]: number;
+            };
+            /**
+             * Fade Windows
+             * @description The fade window of each finding type here (its body's `type`, else its `signal`): the defaults with this target's own.
+             */
+            readonly fade_windows?: {
+                readonly [key: string]: number;
+            };
+            /**
+             * Dismiss Cooldown Days
+             * @description A repeat of a finding dismissed this recently folds into it and stays dismissed; after it, a repeat is a new finding.
+             * @default 60
+             */
+            readonly dismiss_cooldown_days: number;
+            readonly today: components["schemas"]["BrainBudgetToday"];
+        };
+        /** BrainTargetRun */
+        readonly BrainTargetRun: {
+            /** Id */
+            readonly id: number;
+            /** State */
+            readonly state: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+        };
+        /** ProjectLearningBlocked */
+        readonly ProjectLearningBlocked: {
+            /** Reason */
+            readonly reason: string;
+            /** Sessions */
+            readonly sessions: number;
+            /** Explanation */
+            readonly explanation: string;
+        };
+        /** ProjectLearningLearner */
+        readonly ProjectLearningLearner: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /** Enabled */
+            readonly enabled: boolean;
+            /**
+             * Operators
+             * @description The agents that may run it for this project (named on add).
+             */
+            readonly operators: readonly string[];
+        };
+        /** ProjectLearningOut */
+        readonly ProjectLearningOut: {
+            /** Workspace */
+            readonly workspace: string;
+            /** Project */
+            readonly project: string;
+            /**
+             * Names
+             * @description The words that mark a session as maybe this project's.
+             */
+            readonly names?: readonly string[];
+            /**
+             * Learning Reads
+             * @description Whether learners may read this workspace's sessions at all.
+             */
+            readonly learning_reads: boolean;
+            /**
+             * Can Manage
+             * @description Whether you may aim a learner at this project.
+             */
+            readonly can_manage: boolean;
+            /** Learners */
+            readonly learners: readonly components["schemas"]["ProjectLearningLearner"][];
+            /**
+             * Targets
+             * @description Its own targets, and joint ones that include it.
+             */
+            readonly targets: readonly components["schemas"]["ProjectLearningTarget"][];
+            readonly sessions: components["schemas"]["ProjectLearningSessions"];
+        };
+        /** ProjectLearningSessions */
+        readonly ProjectLearningSessions: {
+            /**
+             * Core
+             * @description Sessions tied to the project: what its learning reads.
+             */
+            readonly core: number;
+            /** Adjacent */
+            readonly adjacent: number;
+            /**
+             * Candidate
+             * @description Weakly tied: what the link judge (`project-link-judge`) rules on.
+             */
+            readonly candidate: number;
+            /**
+             * Eligible
+             * @description Of the core ones, how many everyone in them agreed to.
+             */
+            readonly eligible: number;
+            /**
+             * Blocked
+             * @description Why the other core ones are not read, by count.
+             */
+            readonly blocked: readonly components["schemas"]["ProjectLearningBlocked"][];
+        };
+        /** ProjectLearningTarget */
+        readonly ProjectLearningTarget: {
+            /** Id */
+            readonly id: number;
+            /** Learner */
+            readonly learner: string;
+            /**
+             * Workspace
+             * @description The workspace it covers, with the ones below it; a project target's own.
+             */
+            readonly workspace: string;
+            /**
+             * Project
+             * @description A workspace project's handle, or empty for a workspace target.
+             * @default
+             */
+            readonly project: string;
+            /**
+             * Includes
+             * @description A joint target's other projects, by handle.
+             */
+            readonly includes?: readonly string[];
+            /** Label */
+            readonly label: string;
+            /**
+             * Schedule Id
+             * @description Its schedule: a normal canopy schedule on the operator agent.
+             */
+            readonly schedule_id: number;
+            /**
+             * Agent
+             * @description The operator agent whose schedules list it.
+             */
+            readonly agent: string;
+            /** Cron */
+            readonly cron: string;
+            /** Timezone */
+            readonly timezone: string;
+            /**
+             * Enabled
+             * @description Whether its schedule is on.
+             */
+            readonly enabled: boolean;
+            /**
+             * Created By
+             * @description Who aimed the learner here.
+             * @default
+             */
+            readonly created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            readonly last_run?: components["schemas"]["BrainTargetRun"] | null;
+            /**
+             * Can Manage
+             * @description Whether you may run it now or take it away.
+             * @default false
+             */
+            readonly can_manage: boolean;
+            /** @description Its budget and what it spent today (UTC). */
+            readonly budget?: components["schemas"]["BrainTargetBudget"] | null;
+            /**
+             * Due
+             * @description Sessions its next run would read.
+             */
+            readonly due: number;
+            /**
+             * Why Not
+             * @description Why a run of it cannot start now, or empty.
+             * @default
+             */
+            readonly why_not: string;
+        };
+        /** ProjectLearningNamesIn */
+        readonly ProjectLearningNamesIn: {
+            /**
+             * Names
+             * @description The words the project's work goes by, each 2 to 60 characters.
+             */
+            readonly names: readonly string[];
+        };
         /** GraphEdgeOut */
         readonly GraphEdgeOut: {
             /** Source */
@@ -57212,15 +57492,6 @@ export interface components {
             readonly notes: readonly string[];
             /** Truncated */
             readonly truncated: boolean;
-        };
-        /** BrainBudgetToday */
-        readonly BrainBudgetToday: {
-            /** Runs */
-            readonly runs: number;
-            /** Outputs */
-            readonly outputs: number;
-            /** Tokens */
-            readonly tokens: number;
         };
         /** BrainCascadeCounts */
         readonly BrainCascadeCounts: {
@@ -57462,51 +57733,6 @@ export interface components {
             /** Cascade */
             readonly cascade: readonly components["schemas"]["BrainCascadeCounts"][];
         };
-        /** BrainTargetBudget */
-        readonly BrainTargetBudget: {
-            /** Max Sources Per Run */
-            readonly max_sources_per_run: number;
-            /** Max Outputs Per Run */
-            readonly max_outputs_per_run: number;
-            /** Max Runs Per Day */
-            readonly max_runs_per_day: number;
-            /** Max Outputs Per Day */
-            readonly max_outputs_per_day: number;
-            /** Max Tokens Per Day */
-            readonly max_tokens_per_day?: number | null;
-            /**
-             * Lookback Days
-             * @description Its runs read only sessions active in this many days.
-             */
-            readonly lookback_days?: number | null;
-            /**
-             * Fade Days
-             * @description An open finding of no known type no run re-saw in this many days is faded.
-             * @default 21
-             */
-            readonly fade_days: number;
-            /**
-             * Fade Days By Type
-             * @description This target's own fade windows by finding type, over the defaults.
-             */
-            readonly fade_days_by_type?: {
-                readonly [key: string]: number;
-            };
-            /**
-             * Fade Windows
-             * @description The fade window of each finding type here (its body's `type`, else its `signal`): the defaults with this target's own.
-             */
-            readonly fade_windows?: {
-                readonly [key: string]: number;
-            };
-            /**
-             * Dismiss Cooldown Days
-             * @description A repeat of a finding dismissed this recently folds into it and stays dismissed; after it, a repeat is a new finding.
-             * @default 60
-             */
-            readonly dismiss_cooldown_days: number;
-            readonly today: components["schemas"]["BrainBudgetToday"];
-        };
         /** BrainTargetOut */
         readonly BrainTargetOut: {
             /** Id */
@@ -57524,6 +57750,11 @@ export interface components {
              * @default
              */
             readonly project: string;
+            /**
+             * Includes
+             * @description A joint target's other projects, by handle.
+             */
+            readonly includes?: readonly string[];
             /** Label */
             readonly label: string;
             /**
@@ -57565,18 +57796,6 @@ export interface components {
             readonly can_manage: boolean;
             /** @description Its budget and what it spent today (UTC). */
             readonly budget?: components["schemas"]["BrainTargetBudget"] | null;
-        };
-        /** BrainTargetRun */
-        readonly BrainTargetRun: {
-            /** Id */
-            readonly id: number;
-            /** State */
-            readonly state: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            readonly created_at: string;
         };
         /** LearningReadsChange */
         readonly LearningReadsChange: {
@@ -57840,6 +58059,11 @@ export interface components {
              * @default
              */
             readonly project: string;
+            /**
+             * Includes
+             * @description A joint target's other projects, by handle: the run reads their sessions too, and emits what spans them.
+             */
+            readonly includes?: readonly string[];
             /** Schedule Id */
             readonly schedule_id: number;
         };
@@ -58098,6 +58322,11 @@ export interface components {
              * @default
              */
             readonly operator: string;
+            /**
+             * Includes
+             * @description A joint target: the handles of other projects there whose sessions its runs read too. Every one, and `project`, must be a project everyone in the workspace reads, and one you may aim a learner at.
+             */
+            readonly includes?: readonly string[];
         };
         /** BrainTargetOperatorIn */
         readonly BrainTargetOperatorIn: {
@@ -87386,6 +87615,101 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["BrainOutputOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly project_learning: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly handle: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProjectLearningOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly set_project_names: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly handle: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProjectLearningNamesIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProjectLearningOut"];
                 };
             };
             /** @description Forbidden */

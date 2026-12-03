@@ -411,6 +411,9 @@ class BrainTarget(models.Model):
     #: A workspace project; null for a workspace target.
     project = models.ForeignKey("agents.AgentProject", null=True, blank=True, on_delete=models.CASCADE,
                                 related_name="+")
+    #: A joint target's other projects (`targets.joint_refusal`): its runs also read the sessions `core`-tied to these,
+    #: and what they find is `project`'s. Judged again at each read (`targets.projects_read`).
+    includes = models.ManyToManyField("agents.AgentProject", blank=True, related_name="+")
     #: Its schedule, on the agent that operates this target: one of its learner's operators, placed here or above.
     schedule = models.OneToOneField("harness.AgentSchedule", on_delete=models.CASCADE, related_name="brain_target")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
