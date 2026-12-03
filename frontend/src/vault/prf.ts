@@ -124,13 +124,26 @@ export async function touchWithPrf(serverOptions: Record<string, unknown>, prfIn
     throw e instanceof DOMException && e.name === 'NotAllowedError' ? new DOMException(PASSKEY_UNSUCCESSFUL, e.name) : e
   })) as PublicKeyCredential | null
   if (!asserted) throw new Error('No passkey was used')
-  const ext = asserted.getClientExtensionResults() as { prf?: { results?: { first?: BufferSource } } }
-  const first = ext.prf?.results?.first
-  const prf = !first ? null
-    : first instanceof ArrayBuffer ? new Uint8Array(first).slice()
-      : new Uint8Array((first as ArrayBufferView).buffer, (first as ArrayBufferView).byteOffset,
-        (first as ArrayBufferView).byteLength).slice()
-  return { cred: asserted.id, prf, credential: stripPrfResults(credentialToJSON(asserted)) }
+  const ext = asserted.getClientExtensionResults() as { prf?: { results?: { first?: unknown } } }
+  return { cred: asserted.id, prf: prfBytes(ext.prf?.results?.first),
+           credential: stripPrfResults(credentialToJSON(asserted)) }
+}
+
+/** A PRF output is 32 bytes. */
+export const PRF_LENGTH = 32
+
+/**
+ * The PRF result as bytes, or null when there is no usable one. Browsers give an ArrayBuffer (or a
+ * view of one); the 1Password browser extension gives a plain array of 32 numbers. A plain array has
+ * no `.buffer`, and reading it as a view gave ZERO bytes, which sealed vault keys with an empty
+ * secret. Anything that is not exactly 32 bytes is refused, so that can never happen again.
+ */
+export function prfBytes(first: unknown): Uint8Array | null {
+  let out: Uint8Array | null = null
+  if (first instanceof ArrayBuffer) out = new Uint8Array(first).slice()
+  else if (ArrayBuffer.isView(first)) out = new Uint8Array(first.buffer, first.byteOffset, first.byteLength).slice()
+  else if (Array.isArray(first) && first.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) out = Uint8Array.from(first)
+  return out && out.length === PRF_LENGTH ? out : null
 }
 
 /** Assert a passkey with PRF, and step up with the same touch. */

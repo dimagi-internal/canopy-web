@@ -3,6 +3,7 @@ import { registerThisDevice, type PasskeyOut } from '@/api/passkeys'
 import { } from '@/auth/webauthn'
 import {
   getKeyset,
+  putKeyset,
   reportVaultClient,
   type VaultKeysetOut,
 } from '@/api/vault'
@@ -11,9 +12,11 @@ import { assertWithPrf, PASSKEY_DID_NOT_OPEN, PrfUnsupportedError, WRONG_PASSPHR
 import { rememberSelf } from './trust'
 import {
   importPrivateScalar,
+  openEmptyPrfSeal,
   openUserKey,
   openUserKey2skd,
   parseSecretKeyCode,
+  sealUserKey,
   secretKeyCode,
   type AnySeal,
   type PassphraseSeal,
@@ -85,13 +88,47 @@ export const prfSeals = (ks: VaultKeysetOut) => ((ks.seals ?? []) as unknown as 
 const passSeals = (ks: VaultKeysetOut) =>
   ((ks.seals ?? []) as unknown as AnySeal[]).filter((s): s is PassphraseSeal => s.alg === '2skd')
 
+/** The keyset a seal came from, so a seal made with an empty PRF output can be re-sealed in place. */
+export interface HealableKeyset { public_jwk?: unknown; seals?: unknown }
+
 /** Open a passkey's seal, or say it did not open. Chrome's own error (`OperationError`) has an EMPTY
- *  message, which a page showing `e.message` draws as nothing at all. */
-export async function openPasskeySeal(seal: UserKeySeal, userId: string, prf: Uint8Array): Promise<Uint8Array> {
+ *  message, which a page showing `e.message` draws as nothing at all.
+ *
+ *  A seal made while canopy misread the 1Password browser extension's PRF result was keyed with an
+ *  EMPTY output, so the real output does not open it (and its key was never secret). When the real
+ *  output fails and the empty one opens it, the key is re-sealed under the real output at once
+ *  (`ks` given; best effort, retried on the next unlock if the write is refused) and the browser
+ *  reports it, with no secret, to the server log. */
+export async function openPasskeySeal(seal: UserKeySeal, userId: string, prf: Uint8Array,
+                                      ks?: HealableKeyset): Promise<Uint8Array> {
+  let cause: unknown
   try {
     return await openUserKey(seal, userId, prf)
   } catch (e) {
-    throw new Error(PASSKEY_DID_NOT_OPEN, { cause: e })
+    cause = e
+  }
+  let scalar: Uint8Array
+  try {
+    scalar = await openEmptyPrfSeal(seal, userId)
+  } catch {
+    throw new Error(PASSKEY_DID_NOT_OPEN, { cause })
+  }
+  if (ks) await healEmptyPrfSeal(ks, seal, userId, scalar, prf)
+  return scalar
+}
+
+async function healEmptyPrfSeal(ks: HealableKeyset, seal: UserKeySeal, userId: string, scalar: Uint8Array,
+                                prf: Uint8Array): Promise<void> {
+  const report = (outcome: 'ok' | 'failed', error: string) =>
+    reportVaultClient({ stage: 'heal_empty_prf_seal', method: 'passkey', outcome, error, asked: ['passkey'] })
+  try {
+    const fresh = await sealUserKey(scalar, userId, seal.cred, prf)
+    const seals = ((ks.seals ?? []) as AnySeal[]).map((s) => (s.alg === 'prf' && s.cred === seal.cred ? fresh : s))
+    await putKeyset({ public_jwk: ks.public_jwk as Record<string, unknown>,
+                      seals: seals as unknown as Record<string, unknown>[] })
+    report('ok', `re-sealed an empty-PRF seal (cred=${seal.cred.slice(0, 8)})`)
+  } catch (e) {
+    report('failed', `empty-PRF seal opened but not re-sealed: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`)
   }
 }
 
@@ -130,7 +167,7 @@ export async function openScalar(ks: VaultKeysetOut, prompt: UnlockPrompt): Prom
       throw new PrfUnsupportedError()
     }
     try {
-      return await openPasskeySeal(seal, ks.user_id, touch.prf)
+      return await openPasskeySeal(seal, ks.user_id, touch.prf, ks)
     } catch (e) {
       fail('passkey', sealError(e))
       throw e
@@ -208,7 +245,7 @@ export async function unlockWithTouch(ks: VaultKeysetOut, touch: PrfAssertion): 
     return null
   }
   try {
-    return opened(ks, await openPasskeySeal(seal, ks.user_id, touch.prf))
+    return opened(ks, await openPasskeySeal(seal, ks.user_id, touch.prf, ks))
   } catch (e) {
     reportUnlockFailure(sealError(e))
     throw e

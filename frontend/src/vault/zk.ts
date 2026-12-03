@@ -361,8 +361,14 @@ export async function prfInput(userId: string): Promise<Bytes> {
 
 export const userKeyInfo = (userId: string, cred: string) => `canopy-vault/v1/user-key|${userId}|${cred}`
 
+/** A passkey seal is keyed by its 32-byte PRF output, never by anything shorter. */
+function requirePrf32(prfOut: Uint8Array): void {
+  if (prfOut.length !== 32) throw new Error(`A passkey's PRF output must be 32 bytes, got ${prfOut.length}`)
+}
+
 export async function sealUserKey(scalar: Uint8Array, userId: string, cred: string, prfOut: Uint8Array,
                                   opts: { salt?: Uint8Array; nonce?: Uint8Array } = {}): Promise<UserKeySeal> {
+  requirePrf32(prfOut)
   const salt = opts.salt ?? randomBytes(16)
   const nonce = opts.nonce ?? randomBytes(12)
   const info = userKeyInfo(userId, cred)
@@ -372,9 +378,21 @@ export async function sealUserKey(scalar: Uint8Array, userId: string, cred: stri
 }
 
 export async function openUserKey(seal: UserKeySeal, userId: string, prfOut: Uint8Array): Promise<Bytes> {
+  requirePrf32(prfOut)
+  return openSealWith(seal, userId, prfOut)
+}
+
+async function openSealWith(seal: UserKeySeal, userId: string, ikm: Uint8Array): Promise<Bytes> {
   const info = userKeyInfo(userId, seal.cred)
-  const kek = await hkdf(prfOut, unb64u(seal.s), info)
+  const kek = await hkdf(ikm, unb64u(seal.s), info)
   return gcmDecrypt(kek, unb64u(seal.n), unb64u(seal.ct), enc.encode(info))
+}
+
+/** Open a seal made with an EMPTY PRF output: what canopy made when the 1Password browser extension
+ *  returned its PRF result as a plain array. Such a seal protects nothing (its key derives from
+ *  stored, public values), so it is opened only to re-seal it at once under the real output. */
+export async function openEmptyPrfSeal(seal: UserKeySeal, userId: string): Promise<Bytes> {
+  return openSealWith(seal, userId, new Uint8Array(0))
 }
 
 // ---- 4c. the person's recovery code -----------------------------------------------------------

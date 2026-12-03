@@ -13,7 +13,7 @@
 import { rememberSelf } from './trust'
 import type { Unlocked, UnlockChoice, UnlockPrompt } from './operations'
 import { rememberedSecretKey } from './operations'
-import { PrfUnsupportedError, WRONG_PASSPHRASE } from './prf'
+import { prfBytes, PrfUnsupportedError, WRONG_PASSPHRASE } from './prf'
 import { openPasskeySeal } from './userKey'
 import { requirePasskeysHere } from '@/auth/passkeyHere'
 import {
@@ -47,12 +47,9 @@ async function prfLocally(ks: KeysetInHand, seals: UserKeySeal[]): Promise<{ cre
     },
   })) as PublicKeyCredential | null
   if (!asserted) throw new Error('No passkey was used')
-  const first = (asserted.getClientExtensionResults() as { prf?: { results?: { first?: BufferSource } } })
-    .prf?.results?.first
-  if (!first) throw new PrfUnsupportedError()
-  const prf = first instanceof ArrayBuffer ? new Uint8Array(first).slice()
-    : new Uint8Array((first as ArrayBufferView).buffer, (first as ArrayBufferView).byteOffset,
-      (first as ArrayBufferView).byteLength).slice()
+  const prf = prfBytes((asserted.getClientExtensionResults() as { prf?: { results?: { first?: unknown } } })
+    .prf?.results?.first)
+  if (!prf) throw new PrfUnsupportedError()
   return { cred: asserted.id, prf }
 }
 
@@ -77,6 +74,7 @@ export async function unlockLocally(ks: KeysetInHand, prompt: UnlockPrompt): Pro
       const touch = await prfLocally(ks, byPasskey)
       const seal = byPasskey.find((s) => s.cred === touch.cred)
       if (!seal) throw new Error('That passkey does not hold your vault key.')
+      // No `ks`: this panel cannot write the keyset, so an empty-PRF seal is healed in canopy itself.
       return await done(await openPasskeySeal(seal, ks.user_id, touch.prf))
     } catch (e) {
       if (!byPass.length) throw e

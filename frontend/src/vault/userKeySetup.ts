@@ -10,6 +10,7 @@ import { assertWithPrf, PrfUnsupportedError } from './prf'
 import { rememberSelf } from './trust'
 import {
   generateKeyPair,
+  openEmptyPrfSeal,
   openUserKey,
   openUserKeyRecovery,
   parseRecoveryCode,
@@ -121,7 +122,10 @@ export async function recoverVaultKey(code: string, how: { passkey: true } | { p
     // A synced passkey can answer differently on another device (1Password on Android vs on a Mac).
     // Replacing its seal with this device's answer would lock out the device it was made on.
     const old = prfSeals(ks).find((s) => s.cred === touch.cred)
-    if (old && !(await openUserKey(old, ks.user_id, touch.prf).then(() => true, () => false))) {
+    const opens = async (open: () => Promise<unknown>) => open().then(() => true, () => false)
+    // A seal keyed with an EMPTY PRF output (the old 1Password-extension misread) is replaced: that heals it.
+    if (old && !(await opens(() => openUserKey(old, ks.user_id, touch.prf!))) &&
+        !(await opens(() => openEmptyPrfSeal(old, ks.user_id)))) {
       throw new Error(PASSKEY_ANSWERS_DIFFERENTLY_HERE)
     }
     const added = await sealUserKey(scalar, ks.user_id, touch.cred, touch.prf)
