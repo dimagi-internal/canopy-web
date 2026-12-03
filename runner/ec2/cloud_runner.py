@@ -1171,6 +1171,49 @@ def _reap(path: pathlib.Path) -> bool:
     return True
 
 
+def _yield_to_turns() -> bool:
+    """Must the sweep stop for a running turn? Yes, unless the disk is at fail: a box
+    that always has a turn running would otherwise never be swept, and turns die on a
+    full disk (cloud-ec2-live held 7 of 20 slots busy at 96% with no sweep at all). What
+    it may then remove is as old as ever, and nothing a process stands in (`_in_use`)."""
+    return bool(_in_flight_ids()) and _disk_pct() < DISK_FAIL_PCT
+
+
+def _process_dirs() -> set[pathlib.Path] | None:
+    """The working directory of every process this user runs; None if it cannot be read."""
+    out: set[pathlib.Path] = set()
+    try:
+        pids = [d for d in pathlib.Path("/proc").iterdir() if d.name.isdigit()]
+    except OSError:
+        return None
+    for pid in pids:
+        with contextlib.suppress(OSError):           # gone, or another user's
+            out.add(pathlib.Path(os.readlink(pid / "cwd")))
+    return out or None
+
+
+def _in_use(path: pathlib.Path, cutoff: float) -> bool:
+    """While a turn runs: does a process stand in `path`, or was it just handed to a turn
+    (`_mark_used`)? True when that cannot be told. Always False with no turn running."""
+    if not _in_flight_ids():
+        return False
+    dirs = _process_dirs()
+    if dirs is None:
+        return True
+    try:
+        resolved = path.resolve()
+        return os.lstat(path).st_mtime >= cutoff or any(d.is_relative_to(resolved) for d in dirs)
+    except OSError:
+        return True
+
+
+def _mark_used(path: pathlib.Path) -> None:
+    """A turn is being given this directory: the sweep's clock starts again, so it is not
+    removed in the moments before the turn's own process stands in it."""
+    with contextlib.suppress(OSError):
+        os.utime(path)
+
+
 def _remove_tree(path: pathlib.Path) -> None:
     if path.is_dir() and not path.is_symlink():
         shutil.rmtree(path, ignore_errors=True)
@@ -1335,7 +1378,7 @@ def _remove_dependency_dirs(path: pathlib.Path, now: float) -> tuple[int, list[s
     touched: dict[pathlib.Path, bool] = {}
     freed, removed = 0, []
     for dep in _dependency_dirs(path):
-        if _in_flight_ids():
+        if _yield_to_turns():
             break
         # Idle is asked of the checkout the dir belongs to, not all of `path`: a
         # scratch dir holding six checkouts kept every one's .venv (1.2 GB each)
@@ -1353,6 +1396,8 @@ def _remove_dependency_dirs(path: pathlib.Path, now: float) -> tuple[int, list[s
         except OSError:
             continue
         size = _entry_bytes(dep)
+        if _in_use(owner, cutoff) or _in_use(path, cutoff):
+            continue
         if _reap(dep):
             with contextlib.suppress(OSError):
                 os.utime(parent, ns=(st.st_atime_ns, st.st_mtime_ns))
@@ -1385,7 +1430,8 @@ def _session_transcript_fresh(path: pathlib.Path, cutoff: float) -> bool:
 def sweep_scratch(*, now: float | None = None) -> dict:
     """One pass: remove abandoned scratch and idle chat worktrees; keep — and report
     in the `scratch` check — any holding git work that exists nowhere else. Stops
-    the moment a turn is running. Never raises."""
+    the moment a turn is running, unless the disk is at fail (`_yield_to_turns`).
+    Never raises."""
     now = time.time() if now is None else now
     freed, removed, kept = 0, [], []
     deps_freed, deps_removed = 0, []
@@ -1399,7 +1445,7 @@ def sweep_scratch(*, now: float | None = None) -> dict:
         survivors: list[pathlib.Path] = []
         stopped = False
         for path, max_age in _scratch_candidates(now):
-            if _in_flight_ids():
+            if _yield_to_turns():
                 _log("disk sweep: a turn started; stopping here")
                 stopped = True
                 break
@@ -1416,13 +1462,16 @@ def sweep_scratch(*, now: float | None = None) -> dict:
                 survivors.append(path)
                 continue
             size = _entry_bytes(path)
+            if _in_use(path, cutoff):                # asked last, right before it goes
+                survivors.append(path)
+                continue
             if _reap(path):
                 freed += size
                 removed.append(str(path))
                 _log(f"disk sweep: removed {path} ({size / 2**20:.0f} MB)")
         # What stays loses its installed dependencies once idle long enough.
         for path in survivors if not stopped else []:
-            if _in_flight_ids():
+            if _yield_to_turns():
                 _log("disk sweep: a turn started; stopping here")
                 break
             f, r = _remove_dependency_dirs(path, now)
@@ -1473,17 +1522,19 @@ def _start_hygiene(target) -> None:
 
 
 def maybe_sweep_disk(*, now: float | None = None) -> bool:
-    """Start a disk sweep if one is due AND no turn is running: every
+    """Start a disk sweep if one is due AND no turn is running (or the disk is at fail,
+    when it runs beside them: `_yield_to_turns`): every
     SWEEP_INTERVAL_SECONDS, or SWEEP_PRESSURE_SECONDS after the last when the disk
     is at warn — and then the caches are pruned too. Called from the claiming
     thread after a heartbeat; the sweep itself runs on its own thread, re-checks
-    for a running turn before each removal, and stops if one started. True when a
-    sweep was started. `DISK_SWEEP=0` turns it off."""
+    for a running turn before each removal, and stops if one started. The caches are
+    pruned only between turns: a running one may be using them. True when a sweep was
+    started. `DISK_SWEEP=0` turns it off."""
     if os.environ.get("DISK_SWEEP", "1") == "0":
         return False
     now = time.time() if now is None else now
     running = _SWEEP_STATE["thread"]
-    if (running is not None and running.is_alive()) or _in_flight_ids() or bootstrap_running():
+    if (running is not None and running.is_alive()) or _yield_to_turns() or bootstrap_running():
         return False
     full = _disk_pct() >= DISK_WARN_PCT
     last = _SWEEP_STATE["at"]
@@ -7995,6 +8046,7 @@ def _ensure_session_worktree(clone: pathlib.Path, path: pathlib.Path,
     Best-effort throughout; a failure leaves a plain directory, which is what
     every session got before."""
     if path.exists():
+        _mark_used(path)
         if not (path / ".git").exists():
             return
         try:
@@ -9303,6 +9355,7 @@ def _turn_cwd(turn: dict, turn_id: str, env: dict | None = None) -> pathlib.Path
     project = "" if slug else (turn.get("project") or "")
     if session_id:
         path = pathlib.Path(WORK_DIR) / "sessions" / _safe_session_dirname(session_id)
+        _mark_used(path)
         clone = pathlib.Path(AGENT_ROOT) / slug if slug else None
         if clone is not None and (clone / ".git").exists() and getattr(_TURN_ENV, "lean", False):
             # A lean page turn loads no agent plugin (nothing to refresh), and trusts a
