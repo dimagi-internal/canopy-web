@@ -174,11 +174,15 @@ The stack parameter `Runners` lists them (`cloud_runner.parse_runners`); `up.sh 
 ### The AWS broker (`canopy-aws-broker`)
 
 A runner's turn cannot reach the instance role (it reads the runner seed secrets). `runner/ec2/aws_broker.py`
-(root, uid from `SO_PEERCRED`) assumes ONLY the read-only roles it names and hands the runner an hour of keys
-in `credential_process` shape; its module docstring is the spec. **It never vends a fenced role**
-(`labs-readwrite`, `labs-config`): the agent a runner names is a claim, so a fenced role comes only from
-canopy-web, which checks the agent and the live grant a person approved for it (`apps/agents/api_aws.py`,
-`apps/agents/aws_grants.py`). The canopy CLI asks `canopy aws credentials --role`; for a fenced role the agent
+(root, uid from `SO_PEERCRED`) assumes the read-only role for it and hands back an hour of keys in
+`credential_process` shape; its module docstring is the spec. **Only an agent with a runner of its own gets
+one** (`agent:<slug>`, and the agent must be listed for the role in `aws_broker.ROLES`): there the uid IS the
+agent. A tree runner is always refused, because all its agents share one uid. The AWS side agrees
+separately: the role's trust names only the devops box's instance role. So no long-lived key is on the box
+or in canopy-web, and neither canopy-web nor another agent's runner can get the role this way.
+**It never vends a write role** (`labs-readwrite`, `labs-config`): those need the live grant a person approved
+(`apps/agents/api_aws.py`, `apps/agents/aws_grants.py`). The canopy CLI asks `canopy aws credentials --role`,
+which tries this broker first; for a fenced role the agent does not stand for it
 first asks `canopy aws request --role <name> --reason "..."`, and a workspace owner approves it with a passkey.
 **A sealed grant never passes through canopy-web usable** (`apps/agents/aws_sealed.py`): the approver's browser
 makes the session with the role's own key and seals it to the machines that run the agent, and `canopy aws

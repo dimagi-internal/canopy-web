@@ -235,9 +235,9 @@ step1_tooling() {
     warn "uv not on PATH — cannot install/verify the canopy CLI"
   fi
 
-  # The read-only labs profile (`aws ... --profile labs-read`): its keys come from
-  # canopy-aws-broker on this box (runner/ec2/aws_broker.py) via `canopy aws
-  # credentials`, so a turn needs no SSO for metrics, alarms or ECS/ALB/RDS state.
+  # The read-only labs profile (`aws ... --profile labs-read`): `canopy aws
+  # credentials` gets its keys, on Ada's and Hal's own runners from canopy-aws-broker
+  # (runner/ec2/aws_broker.py), so a turn needs no SSO.
   # Idempotent; a canopy CLI that predates the name writes the old `labs-observe`.
   # `labs-readwrite` is not written here: an agent that may have it adds it itself
   # (`canopy aws profile --role labs-readwrite`), and its keys come from canopy-web.

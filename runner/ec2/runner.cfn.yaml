@@ -193,8 +193,9 @@ Resources:
         - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
       Policies:
         # canopy-aws-broker (runner/ec2/aws_broker.py, root): one hour of connect-labs'
-        # read-only, non-sensitive observability role for a runner's turn. That role's
-        # trust policy names these instance roles too (infra/labs-observe-readonly.yml).
+        # read-only role for an agent that has a runner of its own here. That role's trust
+        # (infra/labs-observe-readonly.yml) names the devops box's instance role only, so on
+        # any other box this statement lets nothing in.
         - PolicyName: assume-labs-observe
           PolicyDocument:
             Version: '2012-10-17'

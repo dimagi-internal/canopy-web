@@ -51,8 +51,9 @@ any other agent gets it only while it holds a LIVE GRANT (`AgentAwsRoleRequest`,
    who approved it, a workspace owner or a superuser — or withdraws a pending request (also by
    whoever asked). Keys already handed out last until their own expiry.
 
-canopy-web is the ONLY source of every role; a cloud runner's box broker vends none, because it
-cannot verify which agent is asking and so cannot honour an approval.
+A cloud machine's box broker (`runner/ec2/aws_broker.py`) vends labs-read too, only to a standing agent
+that has a runner of its own there (the kernel says which agent asks); never a write role, because
+it cannot honour an approval.
 
 Sealed delivery (`aws_sealed.py`) runs beside this route: a grant filed `delivery: sealed` is never
 vended here (`aws_grants.live_grant` reads custodial grants only); its session is made in the
