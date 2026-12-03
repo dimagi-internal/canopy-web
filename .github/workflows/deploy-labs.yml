@@ -81,6 +81,7 @@ env:
 permissions:
   id-token: write
   contents: read
+  issues: read   # the guard reads the deploy hold
 
 jobs:
   guard:
@@ -112,6 +113,22 @@ jobs:
           fi
           echo "Deploy requested by: $SESSION"
           echo "Reason: $REASON"
+
+      # A deploy ships main's tip, so after a rollback the next one, from any session,
+      # would ship the same bad commit again. An open issue labelled `deploy-hold` (the
+      # rollback below opens one; anyone may open one by hand to freeze deploys) refuses
+      # every deploy until it is closed. Unreadable issues refuse too: dispatch again.
+      - name: Refuse while a deploy hold is open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          HOLD=$(gh issue list --label deploy-hold --state open --json title,url \
+            --jq '.[] | "\(.title): \(.url)"')
+          if [ -n "$HOLD" ]; then
+            echo "::error::Deploys are on hold. Once main no longer has the problem, close the issue and dispatch again. ${HOLD//$'\n'/; }"
+            exit 1
+          fi
 
       # A workflow_dispatch pins github.sha to main's tip AT DISPATCH TIME, and
       # the image is tagged with it — so "merge a PR and kick a deploy" in one
@@ -314,6 +331,10 @@ jobs:
     runs-on: ubuntu-latest
     # Rollout (~11 min) + the post-deploy watch (~6 min) + a rollback if it trips (~10 min).
     timeout-minutes: 45
+    permissions:
+      id-token: write
+      contents: read
+      issues: write   # a tripped watch opens the deploy hold
     steps:
       - uses: actions/checkout@v7
         with:
@@ -633,6 +654,25 @@ jobs:
             echo "::warning::Post-deploy watch could not run (exit $RC); not rolling back."
           fi
 
+      # Before the rollback, so a rollback that hangs or fails still leaves the hold;
+      # never in its way.
+      - name: Hold further deploys
+        if: ${{ steps.watch.outputs.tripped == 'true' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ needs.guard.outputs.sha }}
+          LIVE: ${{ needs.guard.outputs.live_sha || 'unknown' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create deploy-hold --color B60205 \
+            --description "Open: deploy-labs.yml refuses every deploy" 2>/dev/null || true
+          gh issue create --label deploy-hold --title "Deploy hold: ${SHA:0:9} was rolled back" --body \
+          "The post-deploy watch tripped on $SHA and the service was rolled back (live before it: $LIVE): $RUN_URL
+
+          While this issue is open every deploy is refused, because main still has that commit. Revert or fix it on main, then close this issue and deploy."
+
       # The rollback is the one ecs update-service outside CloudFormation: it
       # leaves the stack's ImageTag on the release that tripped, and the next
       # deploy's change set moves the service on from there as usual.
@@ -659,7 +699,7 @@ jobs:
             echo "The post-deploy watch tripped on \`${{ needs.guard.outputs.sha }}\` (details above)."
             echo "The service was rolled back to \`$PREV\` (live commit before this deploy: \`${{ needs.guard.outputs.live_sha || 'unknown' }}\`) and is $STATE."
             echo ""
-            echo "Migrations this deploy ran stay applied. The next deploy rolls forward through CloudFormation as usual; fix forward with a new commit."
+            echo "Migrations this deploy ran stay applied. Further deploys are on hold (the open \`deploy-hold\` issue): fix or revert on main, close it, then deploy."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "::error::Rolled back to $PREV ($STATE). The deploy of ${{ needs.guard.outputs.sha }} failed its post-deploy watch."
           exit 1
