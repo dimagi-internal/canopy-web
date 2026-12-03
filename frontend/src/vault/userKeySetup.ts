@@ -10,6 +10,7 @@ import { assertWithPrf, PrfUnsupportedError } from './prf'
 import { rememberSelf } from './trust'
 import {
   generateKeyPair,
+  openUserKey,
   openUserKeyRecovery,
   parseRecoveryCode,
   passphraseProblem,
@@ -37,6 +38,12 @@ type Jwk = { x?: string; y?: string }
 // passphrase's, made here from the open scalar; canopy-web never sees the code.
 
 const sealsOf = (ks: VaultKeysetOut) => (ks.seals ?? []) as unknown as AnySeal[]
+
+/** Recovery with a passkey whose answer on this device does not open its existing seal. */
+export const PASSKEY_ANSWERS_DIFFERENTLY_HERE =
+  'Your passkey answers differently on this device than on the one your vault key was set up on, so using ' +
+  'it here would lock that device out. Nothing was changed. Choose a new passphrase instead, or recover on ' +
+  'the computer you set your key up on.'
 
 export function hasRecoveryCode(ks: VaultKeysetOut | null | undefined): boolean {
   return Boolean(ks?.exists) && sealsOf(ks!).some((s) => s.alg === 'recovery')
@@ -111,6 +118,12 @@ export async function recoverVaultKey(code: string, how: { passkey: true } | { p
   if ('passkey' in how) {
     const touch = await assertWithPrf(ks.prf_input)
     if (!touch.prf) throw new PrfUnsupportedError()
+    // A synced passkey can answer differently on another device (1Password on Android vs on a Mac).
+    // Replacing its seal with this device's answer would lock out the device it was made on.
+    const old = prfSeals(ks).find((s) => s.cred === touch.cred)
+    if (old && !(await openUserKey(old, ks.user_id, touch.prf).then(() => true, () => false))) {
+      throw new Error(PASSKEY_ANSWERS_DIFFERENTLY_HERE)
+    }
     const added = await sealUserKey(scalar, ks.user_id, touch.cred, touch.prf)
     const keep = sealsOf(ks).filter((s) => !(s.alg === 'prf' && s.cred === touch.cred))
     return { keyset: await putKeyset({ public_jwk: pub, seals: [...keep, added] as unknown as Record<string, unknown>[] }) }
