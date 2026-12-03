@@ -107,7 +107,7 @@ def test_there_is_no_separate_page_permission_switch(w):
 
 
 def test_an_act_as_token_never_reaches_the_switch():
-    assert act_as.excluded("/api/agents/ace/test-vault-key") is not None
+    assert act_as.excluded("/api/agents/ace/test-vault-key", "GET") is not None
 
 
 # --- confirming -------------------------------------------------------------------
