@@ -176,14 +176,14 @@ The stack parameter `Runners` lists them (`cloud_runner.parse_runners`); `up.sh 
 A runner's turn cannot reach the instance role (it reads the runner seed secrets). `runner/ec2/aws_broker.py`
 (root, uid from `SO_PEERCRED`) assumes ONLY the read-only roles it names and hands the runner an hour of keys
 in `credential_process` shape; its module docstring is the spec. **It never vends a fenced role**
-(`labs-readwrite`, `labs-config`): the agent a runner names is a claim, so a fenced role comes only from
-canopy-web, which checks the agent and the live grant a person approved for it (`apps/agents/api_aws.py`,
-`apps/agents/aws_grants.py`). The canopy CLI asks `canopy aws credentials --role`; for a fenced role the agent
-first asks `canopy aws request --role <name> --reason "..."`, and a workspace owner approves it with a passkey.
-**A sealed grant never passes through canopy-web usable** (`apps/agents/aws_sealed.py`): the approver's browser
-makes the session with the role's own key and seals it to the machines that run the agent, and `canopy aws
-credentials` opens it with the box's key (`POST /api/agents/{slug}/aws-credentials/sealed`); a standing agent's
-box holds the role key sealed to it and asks STS itself. Set up and migration: `docs/runbooks/aws-sealed-keys.md`.
+(`labs-readwrite`, `labs-config`): the agent a runner names is a claim, so a fenced role comes only through
+canopy-web, which checks the agent and the live grant a person approved for it (`apps/agents/aws_grants.py`).
+**No agent key passes through canopy-web usable** (`apps/agents/aws_sealed.py`): for a grant, the agent first
+asks `canopy aws request --role <name> --reason "..."`, and a holder of the role's sealed key approves it with
+a passkey, their browser making the session with the role's own key and sealing it to the machines that run
+the agent; a standing agent's box holds the role key sealed to it and asks STS itself. `canopy aws
+credentials --role` opens either with the box's key (`POST /api/agents/{slug}/aws-credentials/sealed`).
+canopy-web's own task role assumes no labs role. Set up: `docs/runbooks/aws-sealed-keys.md`.
 
 ### The job broker (`canopy-job-broker`)
 

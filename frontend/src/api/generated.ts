@@ -8700,32 +8700,6 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
-    readonly "/api/agents/{slug}/aws-credentials": {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path?: never;
-            readonly cookie?: never;
-        };
-        readonly get?: never;
-        readonly put?: never;
-        /**
-         * At most an hour of a named AWS role, as this agent
-         * @description Short-lived AWS keys for ONE role named in canopy-web's settings (`labs-read` = read-only,
-         *     `labs-readwrite` = admin minus guardrails, `labs-config` = app secrets; all fenced), with
-         *     the agent stamped on the session (`SourceIdentity=canopy-agent-<slug>`). A fenced role goes to
-         *     the agents listed for it, and to another agent only while it holds a live grant a person
-         *     approved (`POST /api/agents/{slug}/aws-role-requests`), for at most the grant's remaining time.
-         *     404 for a role name canopy-web does not vend; 403 for a browser session, or `approval_required`
-         *     (with `request_with`) for a fenced role and no live grant; 502 when AWS refused.
-         */
-        readonly post: operations["agent_aws_credentials"];
-        readonly delete?: never;
-        readonly options?: never;
-        readonly head?: never;
-        readonly patch?: never;
-        readonly trace?: never;
-    };
     readonly "/api/agents/{slug}/aws-credentials/sealed": {
         readonly parameters: {
             readonly query?: never;
@@ -8739,7 +8713,7 @@ export interface paths {
          * This agent's sealed AWS credentials for a role, for its machine to open
          * @description What this agent's machine can open for `role`: its standing key (`kind: key`, with what to
          *     ask STS), or the session an approver sealed to it for its live sealed grant (`kind: session`).
-         *     404 `no_sealed_source` when neither exists (use `POST aws-credentials`); 409 `session_pending`
+         *     404 `no_sealed_source` when neither exists (with `request_with`: ask for a grant); 409 `session_pending`
          *     while a sealed grant waits for its approver's browser to hand the session over.
          */
         readonly post: operations["agent_aws_sealed_credentials"];
@@ -8858,11 +8832,12 @@ export interface paths {
         /**
          * Ask a person to let this agent take a fenced AWS role
          * @description File a request for a role in `settings.CANOPY_AWS_ROLE_AGENTS` (a fenced role), with the
-         *     reason and how long it should last. It files an approval (kind `agent.aws_role`) that an owner of
-         *     the agent's workspace or a canopy superuser approves on its page (`approval_url`) with a passkey;
-         *     then `POST aws-credentials` vends the role to this agent until the grant ends. 404 for a role
-         *     canopy-web does not vend; 422 for a role vended on ask (none today: every role is fenced) or one
-         *     this agent already gets with no approval. While a request for the same role is pending, asking again returns it (200).
+         *     reason and how long it should last. It files an approval (kind `agent.aws_role`) that a holder of
+         *     the role's sealed key approves on its page (`approval_url`) with one passkey touch, their browser
+         *     making the agent's keys; then `POST aws-credentials/sealed` hands them to this agent's machine.
+         *     404 for a role canopy-web does not know; 422 for a role with no sealed key yet, one vended on ask
+         *     (none today: every role is fenced) or one this agent already gets with no approval. While a
+         *     request for the same role is pending, asking again returns it (200).
          */
         readonly post: operations["request_aws_role"];
         readonly delete?: never;
@@ -8883,7 +8858,7 @@ export interface paths {
         readonly post?: never;
         /**
          * Revoke a grant, or withdraw a request still waiting
-         * @description An approved grant: revoked at once, so `aws-credentials` refuses the role from now (keys already
+         * @description An approved grant: revoked at once, so `aws-credentials/sealed` hands out nothing from now (keys already
          *     handed out last until their own expiry, at most an hour). By the person who approved it, an owner
          *     of the agent's workspace, or a canopy superuser. A pending request: withdrawn, with its approval,
          *     by those people or whoever asked. 409 for one already closed.
@@ -38745,32 +38720,6 @@ export interface components {
              */
             readonly session_minutes: number;
         };
-        /**
-         * AwsCredentialsOut
-         * @description The AWS CLI's `credential_process` output, version 1.
-         */
-        readonly AwsCredentialsOut: {
-            /**
-             * Version
-             * @default 1
-             */
-            readonly Version: number;
-            /** Accesskeyid */
-            readonly AccessKeyId: string;
-            /** Secretaccesskey */
-            readonly SecretAccessKey: string;
-            /** Sessiontoken */
-            readonly SessionToken: string;
-            /** Expiration */
-            readonly Expiration: string;
-            /** Rolearn */
-            readonly RoleArn: string;
-        };
-        /** AwsCredentialsIn */
-        readonly AwsCredentialsIn: {
-            /** Role */
-            readonly role: string;
-        };
         /** AwsSealedCredentialsOut */
         readonly AwsSealedCredentialsOut: {
             /**
@@ -38921,7 +38870,7 @@ export interface components {
             readonly status: string;
             /**
              * Delivery
-             * @default custodial
+             * @default sealed
              */
             readonly delivery: string;
             /** Sealed Session Expires At */
@@ -38980,11 +38929,11 @@ export interface components {
             readonly minutes: number;
             /**
              * Delivery
-             * @description `sealed`: the approver's browser makes the keys from the role's sealed key and seals them to this agent's machines, so canopy-web never holds them (`POST aws-credentials/sealed`); needs the role's sealed key.
-             * @default custodial
-             * @enum {string}
+             * @description Always `sealed`: the approver's browser makes the keys from the role's sealed key and seals them to this agent's machines, so canopy-web never holds them (`POST aws-credentials/sealed`).
+             * @default sealed
+             * @constant
              */
-            readonly delivery: "custodial" | "sealed";
+            readonly delivery: "sealed";
         };
         /**
          * AwsSealingOut
@@ -71521,32 +71470,6 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["GoogleMintOut"];
-                };
-            };
-        };
-    };
-    readonly agent_aws_credentials: {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path: {
-                readonly slug: string;
-            };
-            readonly cookie?: never;
-        };
-        readonly requestBody: {
-            readonly content: {
-                readonly "application/json": components["schemas"]["AwsCredentialsIn"];
-            };
-        };
-        readonly responses: {
-            /** @description OK */
-            readonly 200: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content: {
-                    readonly "application/json": components["schemas"]["AwsCredentialsOut"];
                 };
             };
         };

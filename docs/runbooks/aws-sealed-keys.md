@@ -1,16 +1,14 @@
-# Sealed AWS role keys: set up, migrate, retire the custodial path
+# Sealed AWS role keys: set up, approve, rotate
 
 The rules are `apps/agents/aws_sealed.py`'s module docstring. In short: each labs agent role
-(`labs-read`, `labs-readwrite`, `labs-config`) gets its own IAM user that may only assume that
+(`labs-read`, `labs-readwrite`, `labs-config`) has its own IAM user that may only assume that
 role. canopy-web stores that user's access key only sealed in a person's browser, so it carries
-the key but cannot use it. An approver's browser opens the key on a passkey touch, asks AWS STS
-for the agent's session itself and seals the session to the agent's machines. A standing agent's
-machines hold their own sealed copy and ask STS themselves.
+the key but cannot use it, and canopy-web's own task role can assume no labs role at all. An
+approver's browser opens the key on a passkey touch, asks AWS STS for the agent's session itself
+and seals the session to the agent's machines. A standing agent's machines hold their own sealed
+copy and ask STS themselves.
 
-Both paths run side by side until the custodial one is retired: a grant's `delivery` is
-`custodial` (canopy-web's task role assumes the role, `apps/agents/api_aws.py`) or `sealed`.
-
-## 1. Deploy the users and trust (connect-labs)
+## 1. The users and trust (connect-labs)
 
 From connect-labs, with a labs admin login:
 
@@ -18,7 +16,7 @@ From connect-labs, with a labs admin login:
 aws cloudformation deploy --stack-name labs-jj-canopy-sealed-keys \
   --template-file infra/canopy-sealed-keys.yml --capabilities CAPABILITY_NAMED_IAM \
   --region us-east-1 --profile labs
-# then redeploy the three role stacks, whose trust now names each role's own user
+# and the three role stacks, whose trust names each role's own user
 #   (infra/labs-agent-readwrite.yml, labs-agent-config.yml, labs-observe-readonly.yml; see infra/README.md)
 ```
 
@@ -33,8 +31,8 @@ aws iam create-access-key --user-name canopy-sealed-labs-readwrite --profile lab
 
 - **Sealed to:** *The people who approve grants* for a fenced role (`labs-readwrite`,
   `labs-config`). Tick the other superusers who should hold it, and check each one's
-  fingerprint with them. Only a holder can approve a sealed grant (`aws_sealed.may_mint`), so
-  pick at least two.
+  fingerprint with them. Only a holder can approve a grant (`aws_sealed.may_mint`), so pick at
+  least two. A role with no approvers' key cannot be requested.
 - **Sealed to:** *<agent>'s machines* for each agent standing for a role (`labs-read`: Ada and
   Hal). Only machines whose keys someone you trust vouched for are sealed to. A machine that
   joins later needs the key sealed again from this page.
@@ -47,37 +45,26 @@ public keys and registers it as you (`api_aws_sealed.put_aws_sealed_key` accepts
 place of your browser's step-up). The secret then briefly exists in that box's memory, never
 printed and never sent unsealed.
 
-## 3. Migrate
+## 3. Asking and approving
 
-- The canopy CLI asks `canopy aws request --delivery auto` by default: sealed when the role has an
-  approvers' key, custodial otherwise. `canopy aws credentials` tries the sealed source first
-  (`POST /api/agents/{slug}/aws-credentials/sealed`) and falls back to canopy-web's own route.
-  Update the CLI on every runner (`canopy update`).
-- Approving a sealed grant: the approval page makes the keys in your browser, with ONE passkey
-  touch that both approves and opens your vault key; the approval carries the sealed keys, so a
-  grant is never approved without them. A vault key with no passkey seal asks for its passphrase
-  first, then the touch. Each set of keys lasts an hour at most (the roles' MaxSessionDuration),
-  so keys taken off a runner stop working soon; a longer grant gets new keys from the same page
-  with **Make new keys for this grant**.
-- Watch CloudTrail: a sealed session's `AssumeRole` is made by `user/canopy-sealed/…`, a custodial
-  one by `role/canopy-web-task-role`. Each carries the session tag `delivery=sealed` or no tag.
-
-## 4. Retire the custodial path (a week later)
-
-Once CloudTrail shows no `AssumeRole` by `canopy-web-task-role` on the three roles for a week:
-
-1. connect-labs: drop `BrokerRoleName` from the three roles' trust, and canopy-web: drop the
-   `assume-labs-*` statements from `deploy/aws/canopy-web-task-role.cfn.yaml`. canopy-web then
-   cannot reach labs at all.
-2. canopy-web: make `sealed` the only delivery, then remove `POST aws-credentials`,
-   `aws_grants.live_grant` and `api_aws.sts_client` and their tests; the CLI drops its fallback.
+- An agent asks with `canopy aws request --role <r> --reason "..."`; `canopy aws credentials`
+  (the AWS CLI's `credential_process`) opens what canopy-web hands its machine
+  (`POST /api/agents/{slug}/aws-credentials/sealed`) with the box's key.
+- Approving: the approval page makes the keys in your browser, with ONE passkey touch that both
+  approves and opens your vault key; the approval carries the sealed keys, so a grant is never
+  approved without them. A vault key with no passkey seal asks for its passphrase first, then the
+  touch. Each set of keys lasts an hour at most (the roles' MaxSessionDuration), so keys taken off
+  a runner stop working soon; a longer grant gets new keys from the same page with **Make new keys
+  for this grant**.
+- CloudTrail: every agent session's `AssumeRole` is made by `user/canopy-sealed/…`, with
+  SourceIdentity `canopy-agent-<slug>` and the session tags `agent`, `caller`, `delivery`.
 
 ## Rotating or revoking a key
 
 Make a new access key, seal it on `/aws-keys` (replaces the stored one), then deactivate the old
 key in IAM. Removing a holder is the same: re-seal without them, then rotate, because they could
-have kept a copy. Sessions already handed out last until their own expiry. AWS's "revoke active
-sessions" on a role ends them early.
+have kept a copy. Sessions already handed out last until their own expiry (an hour at most).
+AWS's "revoke active sessions" on a role ends them early.
 
 ## Honest limits
 

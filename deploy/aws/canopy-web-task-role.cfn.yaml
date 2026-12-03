@@ -29,9 +29,9 @@ AWSTemplateFormatVersion: '2010-09-09'
 #   ECS Exec (EnableExecuteCommand)    ssmmessages -> EcsExec here
 #   apps/contacts/embeddings.py        bedrock InvokeModel on embedding models
 #                                      -> memory-embeddings here
-#   apps/agents/api_aws.py             sts AssumeRole on labs-jj-observe-readonly
-#                                      (labs-read) and labs-jj-agent-readwrite
-#                                      (labs-readwrite) -> assume-labs-observe here
+#   (none)                             no sts:AssumeRole on the labs agent roles: an agent's
+#                                      AWS session is made with the role's own key, which
+#                                      canopy-web carries only sealed (apps/agents/aws_sealed.py)
 #   apps/connections/server_key.py     kms DeriveSharedSecret + GetPublicKey on
 #                                      canopy-web's connection key -> the KEY POLICY in
 #                                      canopy-web-connections-key.cfn.yaml names this role
@@ -116,30 +116,6 @@ Resources:
                 Effect: Allow
                 Action: [s3:PutObject, s3:GetObject, s3:DeleteObject]
                 Resource: !Sub arn:${AWS::Partition}:s3:::${AttachmentsBucketName}/*
-        # AWS keys vended to agents (apps/agents/api_aws.py, settings.CANOPY_AWS_ROLES):
-        # one hour of connect-labs' read-only, non-sensitive observability role
-        # (labs-read), its agent read-write role (labs-readwrite) or its app-secrets
-        # role (labs-config), stamped with
-        # the agent. Each role's trust names this role too (connect-labs
-        # infra/labs-observe-readonly.yml, infra/labs-agent-readwrite.yml and
-        # infra/labs-agent-config.yml,
-        # BrokerRoleName).
-        - PolicyName: assume-labs-observe
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              - Sid: VendLabsObserve
-                Effect: Allow
-                Action: [sts:AssumeRole, sts:SetSourceIdentity, sts:TagSession]
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/labs-jj-observe-readonly
-              - Sid: VendLabsReadWrite
-                Effect: Allow
-                Action: [sts:AssumeRole, sts:SetSourceIdentity, sts:TagSession]
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/labs-jj-agent-readwrite
-              - Sid: VendLabsConfig
-                Effect: Allow
-                Action: [sts:AssumeRole, sts:SetSourceIdentity, sts:TagSession]
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/labs-jj-agent-config
         # Memory search by meaning (apps/contacts/embeddings.py): embedding
         # models only, never a generating model. Inert until
         # HCP_EMBEDDINGS_MODEL is set in canopy-web.cfn.yaml.

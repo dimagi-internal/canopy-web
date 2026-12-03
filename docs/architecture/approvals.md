@@ -56,12 +56,10 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   only by `POST /api/agents/{slug}/aws-role-requests` (`apps/approvals/api_aws_roles.py`) for a role in
   `settings.CANOPY_AWS_ROLE_AGENTS`; its one param is the server-made `AgentAwsRoleRequest`, so the
   preview (agent, role and ARN, `settings.CANOPY_AWS_ROLE_SUMMARIES`, duration) is the server's. Only an
-  owner of the agent's workspace or a canopy superuser may approve it, never an agent's login and never
-  an agent's admin as such (`kinds/agent_aws_role.py::AgentAwsRole.may_approve`). Approving makes a grant
-  that `aws-credentials` vends under until it ends or is revoked; the rules are
-  `apps/agents/api_aws.py`'s module docstring. A request filed with `delivery: sealed` (`aws_sealed.py`)
-  may be approved only by someone who also holds the role's sealed key (`may_approve` asks
-  `aws_sealed.may_mint`); its card's `client_step` (`Kind.client_step`, `aws.sealed_session`) has
+  owner of the agent's workspace or a canopy superuser who also holds the role's sealed key may approve
+  it (`may_approve` asks `aws_sealed.may_mint`), never an agent's login and never an agent's admin as
+  such (`kinds/agent_aws_role.py::AgentAwsRole.may_approve`); the rules are `apps/agents/aws_sealed.py`'s
+  module docstring. Its card's `client_step` (`Kind.client_step`, `aws.sealed_session`) has
   the page make the session in the approver's browser on the approval's one passkey touch, which
   also opens their vault key (`frontend/src/aws/sealedSession.ts::approveSealedGrant`), and send it
   as the approval's attachment.

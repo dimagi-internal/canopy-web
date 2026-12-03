@@ -1,8 +1,8 @@
 """`/api/agents/{slug}/aws-role-requests` — an agent asks for a fenced AWS role; a person approves it.
 
-The rules are `apps/agents/api_aws.py`'s module docstring. Asking files an approval of kind
-`agent.aws_role` (`kinds/agent_aws_role.py`), approved on its page with a passkey by an owner of the
-agent's workspace or a canopy superuser. The approved request is the grant `aws-credentials` reads.
+The rules are `apps/agents/aws_sealed.py`'s module docstring. Asking files an approval of kind
+`agent.aws_role` (`kinds/agent_aws_role.py`), approved on its page with a passkey by a holder of the
+role's sealed key. The approved request is the grant `aws-credentials/sealed` hands out.
 """
 from __future__ import annotations
 
@@ -43,10 +43,10 @@ class AwsRoleRequestIn(StrictModel):
     minutes: int = Field(default=AgentAwsRoleRequest.DEFAULT_MINUTES, ge=AgentAwsRoleRequest.MIN_MINUTES,
                          le=AgentAwsRoleRequest.MAX_MINUTES,
                          description="How long the grant lasts once approved (15 to 480; default 60).")
-    delivery: Literal["custodial", "sealed"] = Field(
-        default="custodial", description="`sealed`: the approver's browser makes the keys from the role's sealed "
-                                         "key and seals them to this agent's machines, so canopy-web never holds "
-                                         "them (`POST aws-credentials/sealed`); needs the role's sealed key.")
+    delivery: Literal["sealed"] = Field(
+        default="sealed", description="Always `sealed`: the approver's browser makes the keys from the role's "
+                                      "sealed key and seals them to this agent's machines, so canopy-web never "
+                                      "holds them (`POST aws-credentials/sealed`).")
 
 
 class AwsRoleRequestOut(StrictModel):
@@ -56,7 +56,7 @@ class AwsRoleRequestOut(StrictModel):
     reason: str
     minutes: int
     status: str = Field(description="pending | approved | declined | cancelled | expired | revoked")
-    delivery: str = "custodial"
+    delivery: str = "sealed"
     #: A sealed grant: whether its approver's browser has handed over a live session, and until when.
     sealed_session_expires_at: dt.datetime | None = None
     approval_id: int | None = None
@@ -100,11 +100,12 @@ def _owner_or_superuser(user, agent) -> bool:
 @gate("agent.work", "agent-login", kind="request")
 def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn):
     """File a request for a role in `settings.CANOPY_AWS_ROLE_AGENTS` (a fenced role), with the
-    reason and how long it should last. It files an approval (kind `agent.aws_role`) that an owner of
-    the agent's workspace or a canopy superuser approves on its page (`approval_url`) with a passkey;
-    then `POST aws-credentials` vends the role to this agent until the grant ends. 404 for a role
-    canopy-web does not vend; 422 for a role vended on ask (none today: every role is fenced) or one
-    this agent already gets with no approval. While a request for the same role is pending, asking again returns it (200)."""
+    reason and how long it should last. It files an approval (kind `agent.aws_role`) that a holder of
+    the role's sealed key approves on its page (`approval_url`) with one passkey touch, their browser
+    making the agent's keys; then `POST aws-credentials/sealed` hands them to this agent's machine.
+    404 for a role canopy-web does not know; 422 for a role with no sealed key yet, one vended on ask
+    (none today: every role is fenced) or one this agent already gets with no approval. While a
+    request for the same role is pending, asking again returns it (200)."""
     agent = agent_for_work(request, slug, allow_own_login=True,
                            forbidden=f"asking for an AWS role for {slug} needs the editor role or above, "
                                      "or the agent's own login")
@@ -119,9 +120,9 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
     if agent.slug in standing:
         raise HttpError(422, f"{agent.slug} already gets {payload.role} with no approval "
                              "(settings.CANOPY_AWS_ROLE_AGENTS)")
-    if payload.delivery == AgentAwsRoleRequest.SEALED and aws_sealed.holders_key(payload.role) is None:
-        raise HttpError(422, f"{payload.role} has no sealed key yet, so it can only be delivered by canopy-web "
-                             "(delivery custodial); a superuser registers one on the System page")
+    if aws_sealed.holders_key(payload.role) is None:
+        raise HttpError(422, f"{payload.role} has no sealed key yet, so nobody can make its keys; a superuser "
+                             "seals one on the Sealed AWS keys page (/aws-keys)")
     pending = (AgentAwsRoleRequest.objects.filter(agent=agent, role=payload.role, status=AgentAwsRoleRequest.PENDING,
                                                   delivery=payload.delivery)
                .select_related("approval", "agent").first())
@@ -167,7 +168,7 @@ def list_aws_role_requests(request: HttpRequest, slug: str, role: str = "") -> l
       "the grant's approver, an owner of the agent's workspace or a canopy superuser may revoke, and only "
       "they or whoever asked may withdraw a pending request; anyone else gets 403")
 def revoke_aws_role_request(request: HttpRequest, slug: str, request_id: int) -> AwsRoleRequestOut:
-    """An approved grant: revoked at once, so `aws-credentials` refuses the role from now (keys already
+    """An approved grant: revoked at once, so `aws-credentials/sealed` hands out nothing from now (keys already
     handed out last until their own expiry, at most an hour). By the person who approved it, an owner
     of the agent's workspace, or a canopy superuser. A pending request: withdrawn, with its approval,
     by those people or whoever asked. 409 for one already closed."""

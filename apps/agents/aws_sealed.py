@@ -1,27 +1,42 @@
-"""Sealed AWS roles: the labs role keys canopy-web carries but cannot use.
+"""Agents' labs AWS roles: each role's own key, and the sessions made with it, which canopy-web
+carries only sealed and cannot use.
 
-The custodial path (`api_aws.py`) assumes a role with canopy-web's own task role, so whoever
-runs code inside canopy-web can do the same, approval or not. Here each role has its OWN AWS
-access key (an IAM user, `canopy-sealed/<role>`, that may assume only that role; connect-labs
-`infra/canopy-sealed-keys.yml`), and canopy-web stores it only as a `zks1` value sealed in a
-person's browser (`AwsSealedKey`). Two holders:
+Why. An agent turn that needs labs AWS would otherwise need the `labs` SSO profile
+(AdministratorAccess, renewed by a person approving a device code). Instead it gets a role that
+can do one bounded thing. Only the names in `settings.CANOPY_AWS_ROLES` (name -> role ARN); what
+each can do is its line in `settings.CANOPY_AWS_ROLE_SUMMARIES`, which an approver reads:
+`labs-read` (alias `labs-observe`) is AWS ReadOnlyAccess with denies on secret values, KMS decrypt
+and exec; `labs-readwrite` is AdministratorAccess minus guardrails; `labs-config` creates and
+updates labs app secrets `labs-jj-app-*` without reading them (connect-labs
+`infra/labs-observe-readonly.yml`, `labs-agent-readwrite.yml`, `labs-agent-config.yml`).
 
-* **A fenced role's approvers** (`agent` null): the key is sealed to their vault keys. When one
-  approves a SEALED grant (`AgentAwsRoleRequest.delivery`), ONE passkey touch on the approval's
-  own challenge also opens their vault key; their browser opens the role key, asks AWS STS itself
-  for a session as the agent (`sts_request`), seals it to the agent's machines (`agent_devices`)
-  and sends it WITH the approval (`kinds/agent_aws_role.py::AgentAwsRole.attachment`), which stores
-  it on the grant (`sealed_session`) in the same transaction: a sealed grant is never approved
-  without its keys. `PUT …/sealed-session` only renews them. The approver must hold the key
-  (`may_mint`), so `agent.aws_role`'s approvers for a sealed grant are its holders who may approve.
-* **An agent standing for the role** (`agent` set, `settings.CANOPY_AWS_ROLE_AGENTS`): the key
-  is sealed to the machines that run that agent, which open it and ask STS themselves
-  (`canopy aws credentials`, the canopy CLI).
+How. Each role has its OWN AWS access key (an IAM user, `canopy-sealed/<role>`, that may assume
+only that role; connect-labs `infra/canopy-sealed-keys.yml`), stored only as a `zks1` value sealed
+in a person's browser (`AwsSealedKey`). canopy-web holds no AWS role of its own over these, so
+code running inside it can mint nothing. Two holders:
 
+* **A fenced role's approvers** (`agent` null): the key is sealed to their vault keys. An agent
+  (its own login, or a member who may work it) asks: `POST /api/agents/{slug}/aws-role-requests
+  {role, reason, minutes}` (15 to 480 minutes; `apps/approvals/api_aws_roles.py`), which files an
+  approval of kind `agent.aws_role` (`kinds/agent_aws_role.py`). Only an approver who holds the key
+  may approve (`may_mint`): never an agent, and an agent's own admins are not enough. ONE passkey
+  touch on the approval's own challenge also opens their vault key; their browser opens the role
+  key, asks AWS STS itself for a session as the agent (`sts_request`), seals it to the agent's
+  machines (`agent_devices`) and sends it WITH the approval (`AgentAwsRole.attachment`), stored on
+  the grant (`sealed_session`) in the same transaction. Each session lasts an hour at most
+  (`MAX_SESSION_SECONDS`) and never past the grant; `PUT …/sealed-session` renews it.
+  `DELETE …/aws-role-requests/{id}` revokes a grant at once, or withdraws a pending request.
+* **An agent standing for the role** (`agent` set, `settings.CANOPY_AWS_ROLE_AGENTS`): the key is
+  sealed to the machines that run that agent, which open it and ask STS themselves.
+
+The agent's machine reads either through `POST /api/agents/{slug}/aws-credentials/sealed`
+(`api_aws_sealed.py`) and opens it with its own key (`canopy aws credentials`, the canopy CLI).
 canopy-web checks each value's SHAPE and that it is sealed only to who it should be
 (`check_holders`, `check_devices`); it never decrypts anything. The browser, not this list,
 decides which device keys to trust: it seals only to keys endorsed by someone it trusts
 (`frontend/src/vault/trust.ts::assess`), so a canopy-web that names its own key gets nothing.
+Every session is stamped with the agent (`sts_request`): SourceIdentity `canopy-agent-<slug>`
+(sticky, so CloudTrail names the agent on every call) and tags `agent`, `caller`, `delivery`.
 """
 from __future__ import annotations
 

@@ -7,7 +7,7 @@ sealed credentials. The rules are `apps/agents/aws_sealed.py`'s module docstring
 * `POST /api/agents/{slug}/aws-credentials/sealed` — the agent's machine asks for what it can
   open: its standing key for the role, or the session an approver's browser sealed to it for a
   live grant. `canopy aws credentials` opens it with the machine's key and, for a standing key,
-  asks STS itself. 404 `no_sealed_source` sends it to the custodial `aws-credentials`.
+  asks STS itself. 404 `no_sealed_source` names how to ask for a grant.
 """
 from __future__ import annotations
 
@@ -230,7 +230,7 @@ class AwsSealedCredentialsOut(Schema):
 def agent_aws_sealed_credentials(request: HttpRequest, slug: str, payload: AwsSealedCredentialsIn):
     """What this agent's machine can open for `role`: its standing key (`kind: key`, with what to
     ask STS), or the session an approver sealed to it for its live sealed grant (`kind: session`).
-    404 `no_sealed_source` when neither exists (use `POST aws-credentials`); 409 `session_pending`
+    404 `no_sealed_source` when neither exists (with `request_with`: ask for a grant); 409 `session_pending`
     while a sealed grant waits for its approver's browser to hand the session over."""
     agent = agent_for_work(request, slug, allow_own_login=True,
                            forbidden=f"AWS credentials for {slug} need the editor role or above, "
@@ -255,5 +255,8 @@ def agent_aws_sealed_credentials(request: HttpRequest, slug: str, payload: AwsSe
         return AwsSealedCredentialsOut(kind="session", value_zk=grant.sealed_session,
                                        binding=aws_sealed.session_binding(grant), name=aws_sealed.SESSION_NAME,
                                        expires_at=grant.sealed_session_expires_at, grant=grant.pk)
-    raise ProblemError(404, "No sealed source", detail=f"{agent.slug} has no sealed key or sealed grant for {role}",
-                       members={"error": "no_sealed_source"})
+    request_with = f"POST /api/agents/{agent.slug}/aws-role-requests"
+    raise ProblemError(404, "No grant", detail=(f"{agent.slug} holds no live grant for {role}. Ask with {request_with} "
+                                                f"{{role, reason, minutes}} (canopy aws request --role {role} --reason "
+                                                "...); a holder of the role's sealed key approves it with a passkey."),
+                       members={"error": "no_sealed_source", "request_with": request_with})
