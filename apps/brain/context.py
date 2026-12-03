@@ -96,7 +96,10 @@ def block(run: BrainRun, *, accountable=None) -> dict:
                 "evidence, seen + 1); mint a new key only for a problem none of them is, and never two findings for "
                 "one problem in a run. Do not raise a dismissed finding again unless something changed (a repeat "
                 "of its key folds into it and stays dismissed). Every piece of evidence is {source, index, quote}: a "
-                "verbatim quote of a message you read, or the emit is refused. Stop at the budget. Anything else this turn makes in canopy is recorded "
+                "verbatim quote of a message you read, or the emit is refused. Pass each page's next_after back as `after` "
+                "(that is what counts it as read). If something stops your own reading (an answer that did not reach "
+                "you, a read refused, a rail in the way), say so with brain_report, never a finding. Stop at the "
+                "budget. Anything else this turn makes in canopy is recorded "
                 "against the sessions it read, so a removal can reach it."),
     }
 

@@ -8,7 +8,8 @@ may read (`outputs.visible_to`, the same legs as the Findings tab, never wider; 
   while nothing has been decided;
 * **open** and **faded**: the open or accepted findings now, split by whether a run re-saw them within the window of
   their type (`findings.faded`);
-* **came back**: findings made in the weeks that repeat one already done (`recurs_of`): a fix that did not hold.
+* **came back**: findings made in the weeks that repeat one already done (`recurs_of`): a fix that did not hold;
+* **runs** and **health**: its latest runs and how each went at reading what it was served (`health`).
 
 Counts only, never a finding's words."""
 from __future__ import annotations
@@ -17,7 +18,7 @@ import datetime as dt
 
 from django.utils import timezone
 
-from . import findings, outputs
+from . import findings, health, outputs
 from .api_manage import targets_out
 from .models import BrainOutput
 
@@ -77,6 +78,8 @@ def scorecard(user, pin: str, slugs, *, as_person: bool, acting=None, now=None) 
     by_target: dict[int, list] = {}
     for o in visible:
         by_target.setdefault(o.run.target_id, []).append(o)
+    runs = health.of_targets([t["id"] for t in aimed])
     return {"weeks": starts, "targets": [
         {"target": t["id"], "learner": t["learner"], "label": t["label"], "workspace": t["workspace"],
-         "project": t["project"], **of_target(by_target.get(t["id"], []), starts, now)} for t in aimed]}
+         "project": t["project"], **of_target(by_target.get(t["id"], []), starts, now),
+         **runs.get(t["id"], {"runs": [], "health": {}})} for t in aimed]}

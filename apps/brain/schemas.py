@@ -283,6 +283,27 @@ class BrainEmitIn(StrictModel):
                                 "problem as: it folds into that one (more evidence, `seen` + 1) whatever its key.")
 
 
+class BrainReportIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str = Field(description="`read` (an answer did not reach you, a read was refused), `tool` (a tool or rail "
+                      "was in the way), `budget` or `other`.")
+    detail: str = Field(max_length=500, description="What stopped the run, in a line: about the run, never what a "
+                        "session said. Scrubbed.")
+    sources: list[int] = Field(default_factory=list, description="The sources it concerns, by id, if any.")
+
+
+class BrainRunProblem(StrictModel):
+    kind: str
+    detail: str
+    sources: list[int] = Field(default_factory=list)
+
+
+class BrainReportOut(StrictModel):
+    run: int
+    problems: int = Field(description="How many problems the run has reported so far.")
+
+
 class BrainEmitOut(StrictModel):
     id: int
     state: str
@@ -810,6 +831,8 @@ class BrainRunState(StrictModel):
     hidden: int = Field(description="The ones you do not: a count only.")
     unreceived: int = Field(0, description="Sources served whose arrival the run never showed (it never asked past "
                             "their page or quoted them): they do not count as learned and are due again.")
+    health: str = Field("", description="How the run went at reading: `health.verdict`.")
+    problems: list[BrainRunProblem] = Field(default_factory=list, description="What its own turn reported stopped it.")
     context: BrainRunContext | None = Field(None, description="What the run was told when it started, without the ids "
                                             "of the sessions due (their count stays).")
 
@@ -870,6 +893,17 @@ class BrainScoreWeek(StrictModel):
     dismissed: int = 0
 
 
+class BrainRunHealth(StrictModel):
+    run: int
+    health: str = Field(description="`ok`, `running`, `failed`, `blind` (served sessions and none arrived), `partial` "
+                        "(some did not) or `troubled` (all arrived but it reported a problem): `health.verdict`.")
+    served: int = Field(0, description="Sources it was served.")
+    unreceived: int = Field(0, description="Served but never shown to arrive: not learned, due again.")
+    problems: list[BrainRunProblem] = Field(default_factory=list, description="What its own turn reported stopped it.")
+    created_at: dt.datetime
+    finished_at: dt.datetime | None = None
+
+
 class BrainTargetScore(StrictModel):
     target: int
     learner: str
@@ -886,6 +920,9 @@ class BrainTargetScore(StrictModel):
     open_now: int = Field(0, description="Open or accepted now and fresh.")
     faded_now: int = Field(0, description="Open or accepted now but faded: no run re-saw it within its type's window.")
     came_back: int = Field(0, description="Made in these weeks as a repeat of a finding already done.")
+    runs: list[BrainRunHealth] = Field(default_factory=list, description="Its latest runs, newest first: how each went "
+                                       "at reading what it was served.")
+    health: dict[str, int] = Field(default_factory=dict, description="How many of those runs had each verdict.")
 
 
 class BrainScorecardOut(StrictModel):

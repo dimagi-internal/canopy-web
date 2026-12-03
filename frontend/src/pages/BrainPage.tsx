@@ -35,7 +35,7 @@ import { Td, Th, Tr } from '@/components/DataTable'
 import { relativeAge } from '@/lib/relativeAge'
 import { scopedPath } from '@/lib/scopedLinks'
 import { Findings } from './BrainFindings'
-import { ScoreLegend, WeekBars } from './BrainFindingViz'
+import { RunDots, ScoreLegend, WeekBars } from './BrainFindingViz'
 import { HealthViews } from './health/HealthViews'
 
 // THE BRAIN of one workspace (/w/:workspace/brain): canopy learning in it and the workspaces below it, as the
@@ -750,7 +750,8 @@ function Scorecard({ ws }: { ws: string }): JSX.Element {
       title="Learner scorecard"
       note={<>The last eight weeks of each target&apos;s findings that you may see. Precision is the share of the decided
         ones that were taken up: (accepted + done) ÷ (accepted + done + dismissed). Came back: a finding seen again
-        after it was done.</>}
+        after it was done. Runs: its latest runs, one dot each, by whether it read all it was served (hover for what a
+        run reported).</>}
     >
       {error ? <p className="text-xs text-destructive">{error}</p> : !card ? <Empty>Loading…</Empty> : (
         <>
@@ -763,6 +764,7 @@ function Scorecard({ ws }: { ws: string }): JSX.Element {
                 <Th align="right">Open</Th>
                 <Th align="right">Faded</Th>
                 <Th align="right">Came back</Th>
+                <Th>Runs</Th>
               </Tr>
             </thead>
             <tbody>
@@ -778,6 +780,7 @@ function Scorecard({ ws }: { ws: string }): JSX.Element {
                   <Td numeric align="right">{t.open_now ?? 0}</Td>
                   <Td numeric align="right">{t.faded_now ?? 0}</Td>
                   <Td numeric align="right">{t.came_back ?? 0}</Td>
+                  <Td><RunDots runs={t.runs ?? []} /></Td>
                 </Tr>
               ))}
             </tbody>

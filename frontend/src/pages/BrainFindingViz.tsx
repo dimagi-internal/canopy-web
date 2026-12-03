@@ -129,3 +129,45 @@ export function ScoreLegend(): JSX.Element {
     </span>
   )
 }
+
+type RunHealth = NonNullable<BrainTargetScore['runs']>[number]
+
+/** How each verdict of a run's own reading is drawn (`health.verdict` on the server). */
+export const RUN_HEALTH: Record<string, { label: string; className: string }> = {
+  ok: { label: 'Read all it was served', className: 'fill-success' },
+  troubled: { label: 'Reported a problem', className: 'fill-warning' },
+  partial: { label: 'Some did not arrive', className: 'fill-warning' },
+  blind: { label: 'None arrived', className: 'fill-destructive' },
+  failed: { label: 'Its turn failed', className: 'fill-destructive' },
+  running: { label: 'Running', className: 'fill-muted-foreground' },
+}
+
+function runTitle(r: RunHealth): string {
+  const what = RUN_HEALTH[r.health]?.label ?? r.health
+  const lost = r.unreceived ? `, ${r.unreceived} of ${r.served} not read` : r.served ? `, ${r.served} read` : ''
+  const said = (r.problems ?? []).map((p) => `\n${p.kind}: ${p.detail}`).join('')
+  return `Run ${r.run}: ${what}${lost}${said}`
+}
+
+/** A target's latest runs, oldest to newest, one dot each by how it went at reading; the count of the ones that did
+ *  not go well is written beside them, so nothing is colour alone. */
+export function RunDots({ runs }: { runs: readonly RunHealth[] }): JSX.Element {
+  if (!runs.length) return <span className="text-xs text-muted-foreground">No runs yet</span>
+  const shown = [...runs].reverse()
+  const bad = runs.filter((r) => r.health === 'blind' || r.health === 'partial' || r.health === 'troubled').length
+  return (
+    <span className="inline-flex items-center gap-2">
+      <svg width={shown.length * 10} height="8" role="img"
+        aria-label={`${runs.length} latest runs, ${bad} did not read cleanly`}>
+        {shown.map((r, i) => (
+          <circle key={r.run} cx={i * 10 + 4} cy="4" r="3.5" className={RUN_HEALTH[r.health]?.className ?? 'fill-muted-foreground'}>
+            <title>{runTitle(r)}</title>
+          </circle>
+        ))}
+      </svg>
+      <span className={`text-xs tabular-nums ${bad ? 'text-destructive' : 'text-muted-foreground'}`}>
+        {bad ? `${bad} of ${runs.length} not clean` : 'clean'}
+      </span>
+    </span>
+  )
+}
