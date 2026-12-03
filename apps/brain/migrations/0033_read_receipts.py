@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('brain', '0029_joint_targets'),
+        ('brain', '0032_drop_target_includes'),
     ]
 
     operations = [

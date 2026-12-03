@@ -317,7 +317,7 @@ def read_whole(run: BrainRun, *, source: int, index: int | None = None, turn_id:
                          "title": redact.redact_text(src.session.title or "")[0], "started_at": src.session.created_at,
                          "messages": got.messages, "truncated": got.truncated, "next_index": got.next_after,
                          "whole": True, "directives": _directives(src, run.capability.purpose_class),
-                         "projects": _tied_to(run, src)}]}
+                         "projects": tied_to(run, src)}]}
 
 
 def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_id: str = "",
