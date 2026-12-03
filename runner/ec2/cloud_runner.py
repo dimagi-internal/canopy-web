@@ -8916,17 +8916,24 @@ echo "    cd \\"\\$(canopy-repo-worktree $repo)\\"" >&2
 exit 1
 """
 
+#: git runs post-checkout in a worktree it has just made, so this speaks before any work
+#: is done there. A checkout in the clone itself (the box's own) passes.
+_SHARED_CLONE_WORKTREE_HOOK = _SHARED_CLONE_HOOK.replace("#!/bin/sh\n", """#!/bin/sh
+[ "$(git rev-parse --absolute-git-dir)" = "$(cd "$(git rev-parse --git-common-dir)" && pwd -P)" ] && exit 0
+""", 1)
+
 
 def _guard_shared_clone(repo_dir: pathlib.Path) -> None:
-    """Refuse commits in a clone turns can find but must not work in. Its hooks
-    are its own: worktrees come from WORK_DIR/repos/.clones, never from here."""
+    """Refuse commits, and worktrees, in a clone turns can find but must not work in. Its
+    hooks are its own: worktrees come from WORK_DIR/repos/.clones, never from here."""
     hooks = repo_dir / ".git" / "hooks"
     if not hooks.is_dir():
         return
     try:
-        hook = hooks / "pre-commit"
-        hook.write_text(_SHARED_CLONE_HOOK)
-        hook.chmod(0o755)
+        for name, body in (("pre-commit", _SHARED_CLONE_HOOK), ("post-checkout", _SHARED_CLONE_WORKTREE_HOOK)):
+            hook = hooks / name
+            hook.write_text(body)
+            hook.chmod(0o755)
     except OSError as exc:
         _log(f"warn: could not guard {repo_dir}: {exc}")
 

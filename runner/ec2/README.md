@@ -231,8 +231,9 @@ alone and is RESET on every start (never merged into) to the commit in
 it loads, so the packages always match the `cloud_runner.py` running them and a
 rollback rolls them back too. Only a box with no stamp tracks origin/main (its
 `code_clone` check warns). A clone that cannot sync is still loaded as it was. `/opt/canopy-web` stays for the
-auto-updater, which only ever `git show`s from it, and its `pre-commit` hook
-refuses commits there (#1131).
+auto-updater, which only ever `git show`s from it, and its hooks refuse commits
+there (`pre-commit`) and worktrees made from it (`post-checkout`), naming the
+right command (#1131).
 
 **Where turns work on a repo.** Every checkout a turn works in is its own
 worktree of one shared bare clone per repo (`$WORK_DIR/repos/.clones/<repo>.git`),
