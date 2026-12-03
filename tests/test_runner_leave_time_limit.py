@@ -21,7 +21,7 @@ from apps.harness.models import AgentSchedule, Runner, RunnerLeave, Turn
 from apps.harness.turn_close import close_turn
 from apps.workspaces.models import WorkspaceMembership
 
-from .test_runner_leave import _bound_to, _session, _turn, ctx  # noqa: F401 — the fixture
+from .fixtures.runner_leave import _bound_to, _session, _turn, ctx  # noqa: F401 — the fixture
 
 pytestmark = pytest.mark.django_db
 _WORLD = ctx

@@ -117,7 +117,7 @@ def where_it_is(session: Session, *, source: str, turn: Turn, question: str | No
     ref, asker = as_run(turn)
     binding = getattr(session, "runner_binding", None)
     return harness_services.enqueue_turn(
-        session=session, origin=default_origin(session),
+        session=session, origin=default_origin(session), initiator=asker.pop("initiator"),
         idempotency_key=f"carry-on:{session.pk.hex}:{key}",
         prompt=brief(source=source, turn=turn, question=question, moved=False),
         origin_ref={**ref, "chat_session_id": str(session.pk),

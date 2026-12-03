@@ -285,7 +285,7 @@ def settle(h: SessionHandoff) -> SessionHandoff:
         if captured:
             origin_ref["handoff"] = {"id": str(h.id), "resume": resume}
 
-        def enqueue(key: str, ref: dict, **asker) -> Turn:
+        def enqueue(key: str, ref: dict, *, initiator, **asker) -> Turn:
             if resume:
                 ref = {**ref, "handoff": {**ref["handoff"], "cold_prompt": build_prompt(
                     h, source_name=source_name, target_name=target.name, resumed=False)}}
@@ -298,7 +298,7 @@ def settle(h: SessionHandoff) -> SessionHandoff:
                                     resumed=resume),
                 origin_ref=ref, pinned_runner=target,
                 parent={"session": session}, provenance_extra={"transfer_from": source_name},
-                requested_cli=h.to_cli, **asker,
+                requested_cli=h.to_cli, initiator=initiator, **asker,
             )[0]
 
         turn = None
