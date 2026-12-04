@@ -40,9 +40,11 @@ from ninja.errors import HttpError
 from pydantic import Field
 
 from apps.api.auth import session_auth
+from apps.api.errors import refusals
 from apps.api.route_gates import gate
 from apps.common.schemas import StrictModel
 
+from . import kinds
 from .models import AgentRun, AgentRunStep, AgentRunVerdict
 
 router = Router(auth=session_auth, tags=["agent-runs"])
@@ -155,6 +157,7 @@ def _doc_or_404(request, ext_id: str) -> AgentRun:
     run = (
         AgentRun.objects.select_related("agent", "project")
         .filter(ext_id=ext_id, agent__in=_visible_agents(request))
+        .filter(kinds.readable_q(request))
         .first()
     )
     if run is None:
@@ -274,7 +277,7 @@ def list_run_docs(
     project's repo."""
     qs = AgentRun.objects.select_related("agent", "project").filter(
         agent__in=_listed_agents(request)
-    ).exclude(ext_id__isnull=True)
+    ).filter(kinds.readable_q(request)).exclude(ext_id__isnull=True)
     if kind:
         qs = qs.filter(kind=kind)
     if subject:
@@ -290,11 +293,15 @@ def list_run_docs(
     return [_out(r) for r in qs.order_by("-created_at")[: max(1, min(limit, 500))]]
 
 
-@router.post("/", response={201: RunDocDetailOut}, summary="Start (or adopt) a run document")
+@router.post("/", response={201: RunDocDetailOut, **refusals(422)}, summary="Start (or adopt) a run document")
 @gate("agent.work", kind="content")
 def create_run_doc(request: HttpRequest, payload: RunDocCreateIn) -> Status:
+    """A kind another app starts through its own route (a recipe run) is a 422 here."""
     from apps.agents.models import AgentProject
 
+    if payload.kind in kinds.governed():
+        # Its owning app starts it, with the row that carries its access (`kinds`).
+        raise HttpError(422, f"a {payload.kind} run is started through its own route, not here")
     agent = _agent_for_write(request, payload.agent)
     project = None
     if payload.project:
@@ -338,6 +345,8 @@ def get_run_doc(request: HttpRequest, ext_id: str) -> RunDocDetailOut:
 def put_run_doc_state(request: HttpRequest, ext_id: str, payload: RunDocStateIn) -> RunDocDetailOut:
     run = _doc_or_404(request, ext_id)
     _agent_for_write(request, run.agent.slug)
+    if not kinds.may_write(request, run):
+        raise HttpError(403, f"changing this {run.kind} run is decided by its {run.kind}'s access")
     with transaction.atomic():
         run = _locked(run.pk).get()
         if not payload.force and payload.base_version is not None and payload.base_version != run.state_version:

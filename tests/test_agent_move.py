@@ -286,6 +286,8 @@ _NOT_THE_AGENTS = {
                                     "where they made it. A moved agent loses the membership the session ACL's "
                                     "tenant gate needs there, so it reads nothing until its new home's owner "
                                     "designates it, and the old owner can still list and remove the role",
+    "recipes.Recipe": "a workspace's recipe; `agent` is who runs it (and, when scoped to it, whose list "
+                      "reads it). It stays where it was made; its readers still need that workspace",
     "approvals.ApprovalRequest": "a decision about its SUBJECT workspace (who may approve it is that "
                                  "workspace's authority); `requested_by_agent` is who asked, kept as history",
 }

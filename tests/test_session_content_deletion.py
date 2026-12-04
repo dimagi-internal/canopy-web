@@ -768,6 +768,7 @@ OWN_RECORD = {  # a thing someone made and has its own delete; it only says whic
     "agents.AgentTask", "agent_tasks.AgentTask", "huddles.CheckinRun", "harness.RunnerDrill",
     "agents.AgentDefinitionRevision",  # a stored agent's definition; names the turn an agent's draft came from
     "contacts.PersonFact", "contacts.PersonAuditEvent", "contacts.PersonSearch",  # the person's memory page
+    "recipes.RecipeRun",  # a recipe's run, deleted with its own route or retention; `turn` is the one it dispatched
 }
 
 
