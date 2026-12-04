@@ -476,6 +476,23 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When you want the screens generated for the workspace.',
   },
   {
+    path: '/w/:workspace/recipes',
+    title: 'Recipes',
+    use: 'When you want to see how a piece of repeatable AI work has been iterated, or run it again.',
+  },
+  {
+    path: '/w/:workspace/recipes/:slug',
+    home: '/w/:workspace/recipes',
+    title: 'Recipe',
+    use: 'When you want one recipe\'s runs, how its numbers moved, and what each version changed.',
+  },
+  {
+    path: '/w/:workspace/recipes/:slug/runs/:extId',
+    home: '/w/:workspace/recipes',
+    title: 'Recipe run',
+    use: 'When you want to see what one run of a recipe was given, did and produced, or start the next one from it.',
+  },
+  {
     path: '/w/:workspace/apps',
     title: 'Apps',
     use: 'When you want the apps the workspace runs.',
@@ -749,6 +766,13 @@ export const SURFACES: SurfaceDescriptor[] = [
     group: 'Shared by link',
     title: 'DDD run release (public)',
     use: 'When someone sent you a link to a finished demo.',
+  },
+  {
+    path: '/w/:workspace/recipe-share/:token',
+    home: '/w/:workspace/recipes',
+    group: 'Shared by link',
+    title: 'Recipe run (public)',
+    use: 'When someone sent you a link to one run of a recipe.',
   },
   {
     path: '/w/:workspace/storyboard/:slug',

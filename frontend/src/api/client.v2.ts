@@ -143,6 +143,8 @@ const WS_SCOPED_API_PREFIXES = [
   "/api/huddles",
   // What people do with that tenant's projects and huddles.
   "/api/engagement",
+  // Recipes: a slug is per workspace, so the page's workspace names which one.
+  "/api/recipes",
 ];
 
 /**

@@ -102,6 +102,8 @@ export const NAV: NavEntry[] = [
       // Generated screens, each drawn in a sandbox: the workspace's own first,
       // then each project's (which also show on the project's page).
       { path: 'views', label: 'Views', tenant: true },
+      // One-off AI work made repeatable: each recipe's versions and scored runs.
+      { path: 'recipes', label: 'Recipes', tenant: true },
       { path: 'settings', label: 'Settings', tenant: true },
     ],
   },

@@ -95,6 +95,10 @@ import { lazySection, LazySection } from './components/LazySection'
 // Agent Workspace sections are lazy-loaded — each owns its data fetch and only
 // the active section's bundle is pulled in.
 const DynamicViewsPage = lazySection(() => import('./pages/DynamicViewsPage'))
+const RecipesPage = lazySection(() => import('./pages/recipes/RecipesPage'))
+const RecipePage = lazySection(() => import('./pages/recipes/RecipePage'))
+const RecipeRunPage = lazySection(() => import('./pages/recipes/RecipeRunPage'))
+const RecipeSharePage = lazySection(() => import('./pages/recipes/RecipeSharePage'))
 const DynamicViewPage = lazySection(() => import('./pages/DynamicViewPage'))
 const WorkspaceAppsPage = lazySection(() => import('./pages/WorkspaceAppsPage'))
 const WorkspaceAppPage = lazySection(() => import('./pages/WorkspaceAppPage'))
@@ -391,6 +395,10 @@ export const routeTable: RouteObject[] = [
       // AI-generated screens over the workspace's data, each drawn in a sandbox.
       { path: '/w/:workspace/views', element: <LazySection><DynamicViewsPage /></LazySection> },
       { path: '/w/:workspace/views/:id', element: <LazySection><DynamicViewPage /></LazySection> },
+      // One-off AI work made repeatable (apps/recipes): its versions and scored runs.
+      { path: '/w/:workspace/recipes', element: <LazySection><RecipesPage /></LazySection> },
+      { path: '/w/:workspace/recipes/:slug', element: <LazySection><RecipePage /></LazySection> },
+      { path: '/w/:workspace/recipes/:slug/runs/:extId', element: <LazySection><RecipeRunPage /></LazySection> },
       // Self-contained apps the workspace runs (apps/workspace_apps), drawn in the same sandbox.
       { path: '/w/:workspace/apps', element: <LazySection><WorkspaceAppsPage /></LazySection> },
       { path: '/w/:workspace/apps/store', element: <LazySection><WorkspaceAppStoreDetailPage /></LazySection> },
@@ -552,6 +560,8 @@ export const routeTable: RouteObject[] = [
       // One narrative, scene by scene, for an outsider. `?b=<board>` carries the
       // storyboard whose token gates it — the narrative itself has no token.
       { path: '/w/:workspace/narrative/:slug', element: <NarrativeReviewPage /> },
+      // One recipe run shared by link: the token is the path; the API returns no session or prompt.
+      { path: '/w/:workspace/recipe-share/:token', element: <LazySection><RecipeSharePage /></LazySection> },
       // A workspace app's PUBLIC pages (e.g. a careers page) — anyone, no login.
       // The public-apps API 404s unless the app is switched on AND made public.
       { path: '/w/:workspace/app/:appKey/l/:token', element: <LazySection><LinkAppPage /></LazySection> },

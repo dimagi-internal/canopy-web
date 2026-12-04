@@ -137,7 +137,8 @@ def _is_public(path: str) -> bool:
 
 # The public viewers, under their workspace — /w/<ws>/walkthrough/<id>,
 # /w/<ws>/review/<id>, /w/<ws>/share/<token>, /w/<ws>/storyboard/<slug>,
-# /w/<ws>/narrative/<slug> and /w/<ws>/ddd-release/<narrative>/<run> — and the
+# /w/<ws>/narrative/<slug>, /w/<ws>/ddd-release/<narrative>/<run> and
+# /w/<ws>/recipe-share/<token> (a shared recipe run) — and the
 # walkthrough's bytes (/w/<ws>/walkthrough/<id>/content): the ONLY address each
 # has. The SPA shell and the stream self-gate on their token:
 # the page reads self-gating APIs passing `ws`, and the stream 404s a row from
@@ -145,7 +146,7 @@ def _is_public(path: str) -> bool:
 # lists, plural) and every other tenant page stay behind the gate — the
 # trailing slash after the viewer name is load-bearing.
 _SCOPED_VIEWER = re.compile(
-    r"^/w/[^/]+/(walkthrough|review|share|storyboard|narrative|ddd-release|app)/"
+    r"^/w/[^/]+/(walkthrough|review|share|storyboard|narrative|ddd-release|recipe-share|app)/"
 )
 
 

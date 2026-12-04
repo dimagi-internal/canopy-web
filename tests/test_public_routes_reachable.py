@@ -29,6 +29,7 @@ from apps.common.middleware import (
     _is_invite_link,
     _is_public,
     _is_public_page,
+    _is_recipe_run_share_link,
     _is_scoped_viewer,
     _is_storyboard_link,
 )
@@ -52,6 +53,7 @@ def _allowlisted(path: str, method: str = "GET") -> bool:
         or _is_scoped_viewer(path)
         or _is_flat_artifact(path)
         or _is_ddd_release_link(request)
+        or _is_recipe_run_share_link(request)
         or _is_storyboard_link(request)
         or _is_invite_link(request)
     )
@@ -65,6 +67,9 @@ PUBLIC_PATHS = [
     "/w/connect/ddd-release/verified-monitoring/verified-monitoring-2026-07-26-001",
     "/w/connect/review/00000000-0000-0000-0000-000000000000/",
     "/w/connect/share/any-token",
+    # A shared recipe run: the page and the one anonymous read it makes.
+    "/w/connect/recipe-share/any-token",
+    "/api/recipes/shared/any-token/",
     "/w/connect/walkthrough/00000000-0000-0000-0000-000000000000",
     "/w/connect/walkthrough/00000000-0000-0000-0000-000000000000/content",
     # The retired flat addresses serve only "this link no longer works"; a
@@ -106,6 +111,10 @@ GATED_PATHS = [
     "/w/dimagi",
     "/w/dimagi/walkthroughs",
     "/w/dimagi/storyboards",
+    "/w/dimagi/recipes",
+    "/w/dimagi/recipes/rfi-outreach/runs/rfi-outreach-2026-12-04-001",
+    "/api/recipes/",
+    "/api/recipes/runs/rfi-outreach-2026-12-04-001/",
     "/w/dimagi/agents",
     "/w/dimagi/ddd/verified-monitoring",
     "/ddd/verified-monitoring",

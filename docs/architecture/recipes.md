@@ -12,7 +12,9 @@ building on earlier runs; shares one run by link; and lets runs go after sharing
 Code: `apps/recipes` (framework tier, L2 features — see `ARCHITECTURE.md`); start at its
 `models.py` docstring, then `access.py` (who), `services.py` (what happens) and `api.py`
 (the routes, `recipes_*`). Routes and bodies are `api.py` / `schemas.py` and the OpenAPI
-schema; there is no page yet.
+schema. The pages are `frontend/src/pages/recipes/`: the list, one recipe (its runs, a
+curve of one headline metric, its versions), one run, and the public shared run at
+`/w/<ws>/recipe-share/<token>`.
 
 ## Rules
 
@@ -66,6 +68,11 @@ schema; there is no page yet.
   tool) returns the request, steps, skills, artifacts, verdicts, diagnosis and headline —
   never a unit's session, the run's state or its prompt; sessions stay under the session
   ACL. A wrong, revoked or other-workspace token is a 404.
+- **A page shows an action only where the API says so.** `RecipeOut.may_write` /
+  `may_delete` and `RecipeRunOut.may_write` / `may_delete` are `access.may_write`,
+  `may_write_run` and `may_delete` for the caller; the pages never decide it themselves.
+  `RecipeRunShareOut.page_url` is the public viewer, a scoped viewer in
+  `apps/common/middleware.py::_SCOPED_VIEWER` like the other share pages.
 - **Runs go when asked.** A run's `delete_after` (or its recipe's
   `default_retention_days` at start) is enforced by `retention.sweep`, hourly on the
   off-request clock and by `manage.py recipe_run_sweep` (`--dry-run`); it deletes the
