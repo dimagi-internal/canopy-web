@@ -243,6 +243,27 @@ describe('vault page', () => {
     await waitFor(() => expect(api.attachWorkspaceVault).toHaveBeenCalledWith('v1', { workspace: 'connect', adds_people: 2 }))
   })
 
+  it('offers the key to the machines an attach leaves waiting', async () => {
+    api.attachWorkspaceVault.mockResolvedValue({ ...SHARED, adds: [] })
+    api.getWorkspaceVaultZk.mockResolvedValue({ pending: [
+      { kind: 'device', target: 'd1', runner: 'r1', runner_name: 'cloud-ec2-live', label: '' },
+      { kind: 'device', target: 'd2', runner: 'r2', runner_name: 'hal-mbp', label: '' },
+      { kind: 'member', target: '9', label: 'ann@dimagi.com' },
+    ] })
+    const c = ctx({ attachments: [] })
+    render(<MemoryRouter><VaultServedTab kind="agents" {...c} /></MemoryRouter>)
+    fireEvent.click(screen.getByLabelText('Give an agent Shared'))
+    fireEvent.click(await screen.findByText('otto'))
+    const give = await screen.findByTestId('ws-vault-give-machines')
+    expect(give.textContent).toBe('Give all 2 machines access')
+    fireEvent.click(give)
+    await waitFor(() => expect(ops.grantWorkspaceVaultPending).toHaveBeenCalled())
+    const only = ops.grantWorkspaceVaultPending.mock.calls[0][2]
+    expect([{ target: 'd1' }, { target: '9' }].map(only)).toEqual([true, false])
+    await waitFor(() => expect(screen.queryByTestId('ws-vault-give-machines')).toBeNull())
+    expect(c.reload).toHaveBeenCalled()
+  })
+
   it('gives nothing when the reader backs out of the confirm', async () => {
     confirm.mockReturnValueOnce(false)
     api.attachWorkspaceVault.mockResolvedValue({ ...SHARED, adds: [] })

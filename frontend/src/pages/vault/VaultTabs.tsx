@@ -435,7 +435,7 @@ const SERVED_TEXT: Record<ServedKind, { empty: string; add: string; pickLabel: (
 /** One Access tab for agents, projects or whole workspaces: who gets the vault's secrets, and a
  *  picker of real ones to add (the work board's agent and project pickers, never a typed string).
  *  Adding says first exactly what it gives. */
-export function VaultServedTab({ vault: v, onChange, kind }: VaultOutletContext & { kind: ServedKind }): JSX.Element {
+export function VaultServedTab({ vault: v, onChange, reload, unlock, kind }: VaultOutletContext & { kind: ServedKind }): JSX.Element {
   const { busy, run, errorLine } = useRun(onChange)
   const manages = managesVault(v)
   const directory = useDirectory(v.workspace)
@@ -452,13 +452,19 @@ export function VaultServedTab({ vault: v, onChange, kind }: VaultOutletContext 
     kind === 'agents' ? 'layered under the agent’s own secrets'
       : kind === 'projects' ? projectServing(a) : 'every agent in it, layered under its own secrets'
   const secrets = v.secrets.length ? v.secrets.join(', ') : 'nothing yet'
+  // The machines that wait for a copy of the key once something is attached: until they get
+  // one, the first agent to read the vault fails.
+  const [machines, setMachines] = useState<readonly ZkTargetOut[]>([])
   const attach = (to: { agent: string } | { project: string } | { workspace: string }, label: string) =>
     void run(async () => {
       const { adds } = await attachWorkspaceVault(v.vault_id, { ...to, dry_run: true })
       const joins = adds.length === 0 ? 'Nobody new becomes a member of this vault.'
         : `${plural(adds.length, 'person becomes a member', 'people become members')} of this vault and can open it: ${adds.join(', ')}.`
       if (!window.confirm(`Give ${label} ${v.name}?\n\nIt gets: ${secrets}.\n${joins}`)) return
-      return attachWorkspaceVault(v.vault_id, { ...to, adds_people: adds.length })
+      const next = await attachWorkspaceVault(v.vault_id, { ...to, adds_people: adds.length })
+      const zk = next.kv > 0 ? await getWorkspaceVaultZk(v.vault_id).catch(() => null) : null
+      setMachines(zk?.pending.filter((p) => p.kind === 'device') ?? [])
+      return next
     })
   const text = SERVED_TEXT[kind]
   const add = <span className={buttonClass + ' inline-block'}>{text.add}</span>
@@ -508,6 +514,23 @@ export function VaultServedTab({ vault: v, onChange, kind }: VaultOutletContext 
               {add}
             </WorkspacePicker>
           )}
+        </div>
+      )}
+      {machines.length > 0 && (
+        <div className="mt-3 text-[12px]" data-testid={`ws-vault-machines-${kind}`}>
+          <span className="text-warning">
+            {machines.map((p) => p.runner_name || p.label || 'a machine').join(', ')}{' '}
+            cannot open this vault yet, so agents there run without its secrets.
+          </span>{' '}
+          <button type="button" disabled={busy} data-testid="ws-vault-give-machines" className={buttonClass}
+            title="Your passkey gives these machines access to what is stored in this vault"
+            onClick={() => void run(async () => {
+              await grantWorkspaceVaultPending(v.vault_id, await unlock(), (t) => machines.some((m) => m.target === t.target))
+              setMachines([])
+              reload()
+            })}>
+            Give {machines.length === 1 ? 'it' : `all ${machines.length} machines`} access
+          </button>
         </div>
       )}
       {errorLine}
