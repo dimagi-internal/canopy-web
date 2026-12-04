@@ -245,7 +245,8 @@ def breadth_label(out: BrainOutput, sessions: int) -> str:
 
 def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judged: dict | None = None) -> BrainOutput:
     """Take a repeat into `out`: one more sighting, the newer words, and lineage to what this run read. Its status is
-    left as it is (a dismissed one stays dismissed), and so is a prediction still waiting to be marked."""
+    left as it is (a dismissed one stays dismissed), and so is a prediction still waiting to be marked. The run that
+    saw it last sending a new `link` only adds the link: no sighting, and the words stay."""
     from .emit import write_lineage  # noqa: PLC0415 — cycle: emit -> findings
 
     with transaction.atomic():
@@ -253,14 +254,18 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
         if locked.state != BrainOutput.ACTIVE:
             return locked                                        # withdrawn meanwhile: nothing to fold into
         last = locked.sightings[-1] if locked.sightings else {}
-        if not (judged and judged.get("link") and last.get("run") == run.pk):
+        link = (judged or {}).get("link")
+        own_link = bool(link) and last.get("run") == run.pk
+        if not own_link:
             # this run saying it again with the link of its own fix is not another sighting
             locked.seen += 1
             locked.last_seen_at = timezone.now()
             locked.sightings = sighted(locked.sightings, run, locked.last_seen_at)
-        if "merged_from" in (locked.body or {}) and isinstance(body, dict) and "merged_from" not in body:
-            body = {**body, "merged_from": locked.body["merged_from"]}
-        locked.title, locked.body = title or locked.title, body
+        if not (own_link and link != (locked.judgment or {}).get("link")):
+            # ... and a link that is new adds only itself: the finding keeps the words it has, however short the repeat
+            if "merged_from" in (locked.body or {}) and isinstance(body, dict) and "merged_from" not in body:
+                body = {**body, "merged_from": locked.body["merged_from"]}
+            locked.title, locked.body = title or locked.title, body
         if judged:
             locked.judgment = judgment.folded(judged, locked.judgment)
         locked.save(update_fields=["judgment", "seen", "last_seen_at", "sightings", "title", "body", "updated_at"])

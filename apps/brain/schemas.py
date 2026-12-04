@@ -296,7 +296,8 @@ class BrainJudgmentIn(StrictModel):
     question: str = Field("", max_length=400, description="With `owner`: the one decision, as a question a yes or no "
                           "answers, with what you recommend.")
     prediction: BrainPredictionIn
-    link: str = Field("", max_length=500, description="The PR or task acting on it, if there is one.")
+    link: str = Field("", max_length=500, description="The PR or task acting on it, if there is one: its full "
+                      "https:// address. Sent by the run that just emitted the finding, a new link is added and its words stay.")
 
     @model_validator(mode="after")
     def _fits(self):
@@ -305,7 +306,7 @@ class BrainJudgmentIn(StrictModel):
         if self.route == "owner" and not self.question.strip():
             raise ValueError("route owner needs its question: the one decision, answerable yes or no")
         if self.link and not self.link.startswith("https://"):
-            raise ValueError("link is an https address")
+            raise ValueError("link is a full https:// address, not a path: write the site in front of it")
         return self
 
 

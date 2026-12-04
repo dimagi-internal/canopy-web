@@ -47,6 +47,7 @@ A `finding` carries a **judgment** (`BrainOutput.judgment`, required by `brain_e
 `route`, the next step (`act`, an agent ships the fix; `digest`; `hold`; `owner`, a person decides one `question`), where
 high stakes are never `act`; a `prediction`, a claim with a `check_by` day within 90; and the `link` of the work on it.
 A repeat brings the newer judgment, but a prediction still waiting stays, so a finding seen every week is still checked.
+The run that saw it last adds the `link` of its own fix by emitting it again: no sighting, and the finding's words stay.
 
 A later run of the same learner, subject and workspace is told the predictions whose day has come (`predictions_due`) and
 marks each held or not with what showed it (`brain_mark_prediction`, `POST /api/brain/run/prediction`). A marked one is
