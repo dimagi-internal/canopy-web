@@ -134,9 +134,9 @@ def test_the_update_check_signs_in_with_the_device_key(monkeypatch, tmp_path):
 
     def fake_status(cfg, client):
         seen["bearer"] = client.token
-        return "current", "abc"
+        return "current", "abc", ""
 
-    monkeypatch.setattr("canopy_runner.update.update_status", fake_status)
+    monkeypatch.setattr("canopy_runner.update.check", fake_status)
     monkeypatch.setattr(runner_main.Config, "load",
                         lambda p: type("C", (), {"base_url": "https://canopy.test",
                                                  "token": "dead-pat", "runner_id": "r1"})())

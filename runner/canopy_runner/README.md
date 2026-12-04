@@ -268,7 +268,11 @@ What `pair` automates, for reference or a non-macOS box:
      that has been through CI, the merge queue and a deploy. A merged runner
      change reaches the fleet when canopy-web is deployed, not at merge.
    - It **never restarts mid-turn**: the daemon publishes an in-flight count
-     each tick and the updater defers while anything is in flight.
+     each tick and the updater defers while anything is in flight. On a box that
+     always has something in flight, the daemon stops taking new turns after half an
+     hour of that, for long enough to let the running ones end (15 minutes at most),
+     then updates. A turn that outlasts it keeps running, and the box claims again and
+     retries an hour later (`update.ClaimHold`).
    - It is a **separate** job on purpose. A runner that updated itself could
      ship a version that crash-loops on startup and then never update again —
      it would never heartbeat, never learn it was behind, and stay bricked.

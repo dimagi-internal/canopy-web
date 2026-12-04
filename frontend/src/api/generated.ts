@@ -50691,6 +50691,11 @@ export interface components {
             readonly loaded_plugins?: {
                 readonly [key: string]: unknown;
             } | null;
+            /**
+             * Capped Attempt
+             * @default
+             */
+            readonly capped_attempt: string;
         };
         /**
          * TurnAbortIn

@@ -197,11 +197,12 @@ def _laptop_health(cfg: Config) -> dict | None:
                          _shell_health()) if c]
     # What canopy this box runs (CLI and plugin), so the runner list can say who is behind.
     versions = {k: v for k, v in cli_refresh.versions().items() if v}
-    if not extra and not versions:
+    setting_up = {"setting_up": update_mod.HOLD.setting_up} if update_mod.HOLD.active else {}
+    if not extra and not versions and not setting_up:
         return report
     names = {c["name"] for c in extra}
     base = report or {"checks": [], "bootstrapped_at": 0}
-    return {**base, **versions, "checked_at": time.time(),
+    return {**base, **versions, **setting_up, "checked_at": time.time(),
             "checks": [c for c in base.get("checks") or [] if c.get("name") not in names] + extra}
 
 
@@ -631,13 +632,14 @@ def _clear_watch_failures(cfg: Config, client: Client) -> None:
 def _mark_in_flight(cfg: Config, *, extra: int = 0) -> None:
     """Publish how much work this runner is carrying, for the auto-updater.
 
-    Chat turns are bridged ACROSS ticks (chat_bridge.IN_FLIGHT), so the count is
+    Chat turns are bridged ACROSS ticks (chat_bridge.IN_FLIGHT), and desktop and
+    claude-cli turns run on threads of this process (desktop.in_flight), so the count is
     not derivable from anything the updater can see from outside the process —
     hence a marker file rather than, say, asking the server which turns it thinks
     are executing (that answer lags, and is wrong in exactly the crash cases)."""
     from . import update as update_mod
 
-    update_mod.mark_busy(cfg, len(chat_bridge.IN_FLIGHT) + extra)
+    update_mod.mark_busy(cfg, len(_active_turn_ids()) + extra)
 
 
 def _claim_and_execute(cfg: Config, client: Client, paused: set) -> str:
@@ -923,6 +925,12 @@ def _decide_and_claim(cfg: Config, client: Client, me, healthy: bool) -> str:
         # logged in" back. The server refuses this box too (`Runner.signed_out`),
         # but only once a heartbeat has carried the mark; this closes the gap.
         return "signed_out"
+    from . import update as update_mod
+
+    if update_mod.HOLD.check(cfg, len(_active_turn_ids())):
+        # A newer runner waits for an idle moment this busy box never has: take nothing
+        # new until what is in flight ends. Queued turns stay queued; always bounded.
+        return "updating"
     now = time.monotonic()
     if not _claim_due(client, now):
         return "idle"
@@ -1008,8 +1016,8 @@ def update_check(cfg_path: Path) -> int:
 
     cfg = Config.load(cfg_path)
     client = Client(cfg.base_url, RunnerCredential.for_config(cfg))
-    status, expected = update_mod.update_status(cfg, client)
-    update_mod.record(cfg, status, expected, installed=provenance.code_sha())
+    status, expected, why = update_mod.check(cfg, client)
+    update_mod.record(cfg, status, expected, installed=provenance.code_sha(), detail=why)
     print(f"{status} {expected or '-'}")
     return 0
 
@@ -1875,7 +1883,8 @@ def main() -> None:
         # degraded heartbeat already carry the reason, so logging it every tick would be the
         # per-tick spam the preflight is meant to avoid. "paused" is quiet for the same
         # reason: its transition is already a WARNING just above.
-        if result in ("idle", "cdp_down", "paused"):
+        # So is "updating" (update.ClaimHold logs when it starts and ends).
+        if result in ("idle", "cdp_down", "paused", "updating"):
             idle_streak += 1
             if idle_streak % max(1, (900 // max(cfg.poll_seconds, 1))) == 0:
                 logger.info("cycle: %s (x%d) — runner alive, nothing claimed", result, idle_streak)

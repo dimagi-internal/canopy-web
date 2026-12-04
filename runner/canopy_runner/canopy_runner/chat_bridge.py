@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import uuid
 from dataclasses import dataclass, field
 
 # The transcript core lives in canopy_transcript so the cloud runner shares it
@@ -47,6 +48,7 @@ from canopy_transcript import (  # noqa: F401
     stream_event,
     user_text as _user_text,
 )
+from canopy_transcript.usage_limit import limit_in_record
 
 # In-flight chat bridges, keyed by turn_id: {turn_id: LiveBridge}. Module-level so
 # execute.py can register one and main.py can pump it without an import cycle
@@ -261,6 +263,19 @@ class LiveBridge:
     tools_seen: set[str] = field(default_factory=set)
     tools_reported: bool = False
     held: list[str] = field(default_factory=list)
+    # This delivery of the turn, as the server knows it: a turn queued again is
+    # delivered again, so its transcript batches and its `capped` finish must not be
+    # mistaken for the first delivery's.
+    attempt: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    # The reader starts before the message was typed, so its prompt record will be read.
+    # Until it is, a usage-limit notice answers something else in this session.
+    awaiting_prompt: bool = False
+    # Claude Code's usage-limit notice, held back while it is all this turn has. With
+    # nothing `worked` it ends the turn `capped` and is never relayed as the reply.
+    cap_text: str = ""
+    worked: bool = False
+    # Ticks spent on reporting a capped turn (`chat_pump.finish_capped_bridge`).
+    cap_attempts: int = 0
 
     def add_rider(self, turn_id: str, prompt: str) -> None:
         """A follow-up was typed into this session mid-turn. The turn now runs
@@ -271,7 +286,7 @@ class LiveBridge:
         from .delivery import probe_of
 
         self.riders.append(Rider(turn_id=turn_id, probe=probe_of(prompt)))
-        if self.done_reason == "end_turn":
+        if self.done_reason in ("end_turn", "capped"):
             self.done_reason = ""
 
     @property
@@ -310,6 +325,8 @@ class LiveBridge:
         it consumes records like any step but is not a tick, so the backstops, which
         are counted in loop ticks, keep their meaning.
         """
+        if self.done_reason == "capped":
+            return   # settled: only its report is left
         if tick:
             self.ticks += 1
         if raw_lines and not self.transcript_truncated:
@@ -325,17 +342,32 @@ class LiveBridge:
         for rec in new_records:
             if self.required_tools and apply_tools_delta(self.tools_seen, rec):
                 self.tools_reported = True
-            texts = new_assistant_texts([rec], 0)
+            cap = limit_in_record(rec)
+            texts = [] if cap else new_assistant_texts([rec], 0)
+            if not cap and rec.get("type") == "assistant" and not is_resume_placeholder(rec):
+                self.worked = True   # text, thinking or a tool call: the agent started
+                self._release_cap()
             if texts:
                 self.collected.extend(texts)
                 (self.pending if self.tools_ready else self.held).extend(texts)
             if self.held and self.tools_ready:
                 self.pending.extend(self.held)
                 self.held.clear()
-            text = received_prompt(rec) if self.riders else None
+            text = received_prompt(rec) if self.riders or self.awaiting_prompt else None
             if text is not None:
+                self.awaiting_prompt = False
                 self._note_received(text)
-            if hands_back_to_human(rec) and not self.awaiting_riders:
+            if cap:
+                if self.awaiting_prompt:
+                    continue   # this session's earlier work hit it; ours is still to come
+                self.cap_text = cap
+                if not self.awaiting_riders:
+                    if not self.worked:
+                        self.done_reason = "capped"
+                        return
+                    self._release_cap()
+                    self.done_reason = "end_turn"
+            elif hands_back_to_human(rec) and not self.awaiting_riders:
                 self.done_reason = "end_turn" if self.tools_ready else "missing_tools"
         if self.done_reason == "missing_tools":
             self.held.clear()   # never relayed: it was written without the caller's tools
@@ -345,6 +377,15 @@ class LiveBridge:
                 self.done_reason = "idle"
             elif self.ticks >= MAX_TICKS:
                 self.done_reason = "max_ticks"
+            if self.done_reason:
+                self._release_cap()   # the only thing there is to show
+
+    def _release_cap(self) -> None:
+        """The turn has more than the notice, so the notice is part of its reply."""
+        if self.cap_text:
+            self.collected.append(self.cap_text)
+            self.pending.append(self.cap_text)
+            self.cap_text = ""
 
     @property
     def tools_ready(self) -> bool:
@@ -378,6 +419,9 @@ class LiveBridge:
                     + (", ".join(mcp) or "none")
                     + ". The canopy-web MCP did not authenticate as the caller; "
                     f"reply ({chars} chars) withheld, not relayed")
+        if self.done_reason == "capped":
+            return ("This runner's Claude credential reached its usage limit, so nothing was "
+                    f"done for this message: {self.cap_text.strip()[:300]}")
         if self.done_reason == "end_turn":
             return f"chat reply bridged ({chars} chars{rode})"
         return f"chat reply bridged ({chars} chars; ended on {self.done_reason}{rode})"

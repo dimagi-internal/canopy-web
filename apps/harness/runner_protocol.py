@@ -164,6 +164,19 @@ def finish(turn: Turn, payload: TurnFinishIn) -> Turn:
     (409); an already-terminal turn is an idempotent no-op."""
     if payload.status not in RUNNER_FINISH_STATUSES:
         raise ProtocolError(422, "Invalid finish", detail="finish status must be done|failed|cancelled")
+    status, note = payload.status, payload.result_note
+    if payload.capped_attempt and payload.status == Turn.FAILED:
+        # Before anything below is recorded on the turn: what this delivery would write
+        # (its session, its timings) belongs to the next one once it is queued again.
+        # The same attempt reported twice is one report: by then the turn is queued, or
+        # running somewhere else, and not this caller's to end.
+        if (services.requeue_capped(turn, attempt=payload.capped_attempt, note=note)
+                or services.capped_before(turn) == payload.capped_attempt):
+            return turn
+        if services.stop_asked(turn):
+            status = Turn.CANCELLED
+        else:
+            note = f"{note} — send it again once the limit resets."
     # Record the session BEFORE the terminal check: a re-reported finish is otherwise
     # a no-op, and this is the only moment the runner tells us which emdash session
     # the turn drove. Never blank an existing value — the first report wins.
@@ -183,7 +196,7 @@ def finish(turn: Turn, payload: TurnFinishIn) -> Turn:
     # requeue — a SUCCESSFUL finish that legitimately lands on QUEUED). Only the
     # executing case can produce the second, so that is what tells them apart.
     was_executing = turn.status in routing.EXECUTING
-    result = services.finish_turn(turn, status=payload.status, result_note=payload.result_note)
+    result = services.finish_turn(turn, status=status, result_note=note)
     if result.status not in Turn.TERMINAL and not was_executing:
         raise ProtocolError(409, "Turn not finishable", detail=f"status={result.status}")
     return result

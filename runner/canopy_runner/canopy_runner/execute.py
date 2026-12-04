@@ -29,6 +29,8 @@ from pathlib import Path
 from . import (caller, cdp_control, chat_bridge, chat_key, delivery, dialog, emdash, hooks,
                native_permissions, page_site, readiness, scoped_token, session_naming, startup_watch, transcript)
 from . import claude_trust, latency_marks, stored_agents, transfer, whois
+from canopy_transcript.usage_limit import limit_at_transcript_end
+
 from .client import ClientError
 from .tail import TailReader
 
@@ -388,6 +390,14 @@ def created_task(turn_id: str) -> str:
             del _CREATED_TURNS[key]
     entry = _CREATED_TURNS.get(turn_id)
     return entry[0] if entry else ""
+
+
+def forget_delivery(turn_ids) -> None:
+    """These turns' messages reached a session that did nothing with them (the usage
+    limit answered), so if canopy-web queues one again it is delivered again."""
+    for turn_id in turn_ids:
+        _TYPED_TURNS.pop(turn_id, None)
+        _CREATED_TURNS.pop(turn_id, None)
 
 
 def _note_created(turn_id: str, task: str) -> None:
@@ -1345,8 +1355,14 @@ def execute_chat_turn(cfg, client, runner_id: str, turn: dict, cancel_check=None
         # send — so none of it is skipped (the prompt record it re-reads is not an
         # assistant message, so nothing is emitted for it).
         reader.offset = pre_send[1]
+        from_before_send = True
     else:
+        from_before_send = False
         reader.seek_end()  # byte-equivalent of the old start_index snapshot, without re-reading
+        if created_here and limit_at_transcript_end(path) is not None:
+            # A capped login answers a new session within a second, before this line:
+            # the whole transcript is this turn's, so read the notice too.
+            reader.offset = 0
     # A caller's confined session answers only through its profile's tools. Seed what
     # the session already had (a reused session's startup deltas are behind the
     # reader), so the bridge can hold and fail an answer written without them.
@@ -1356,6 +1372,7 @@ def execute_chat_turn(cfg, client, runner_id: str, turn: dict, cancel_check=None
     chat_bridge.IN_FLIGHT[turn_id] = chat_bridge.LiveBridge(
         turn_id=turn_id, task=task, reader=reader, project=target,
         required_tools=required, tools_seen=seen, tools_reported=bool(deltas),
+        awaiting_prompt=from_before_send,
     )
     logger.info("chat turn=%s bridging from task=%s (agent=%s)", turn_id, task, target)
     return f"chat:{turn_id}:{task}"
