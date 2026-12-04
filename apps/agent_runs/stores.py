@@ -185,6 +185,50 @@ class DbRunStore:
         )
         return _verdict_to_schema(verdict, step_key)
 
+    def upsert_step(
+        self, agent: str, run_id: str, key: str, *,
+        title: str | None = None, ordinal: int | None = None, status: str | None = None,
+        error: str | None = None,
+    ) -> Step:
+        """Add a step to a run, or change one it has (by `key`). Moving to running
+        stamps `started_at`, to a terminal status `completed_at`, once each."""
+        from .models import AgentRun, AgentRunStep  # noqa: PLC0415 — the store loads before the app registry, like its other methods
+
+        run = AgentRun.objects.get(agent__slug=agent, pk=run_id)
+        step = AgentRunStep.objects.filter(run=run, key=key).first()
+        if step is None:
+            step = AgentRunStep(run=run, key=key, ordinal=run.steps.count() if ordinal is None else ordinal)
+        if title is not None:
+            step.title = title
+        if ordinal is not None:
+            step.ordinal = ordinal
+        if error is not None:
+            step.error = error
+        now = dt.datetime.now(dt.timezone.utc)
+        if status is not None:
+            step.status = status
+            if status == AgentRunStep.RUNNING and step.started_at is None:
+                step.started_at = now
+            if status in (AgentRunStep.COMPLETE, AgentRunStep.FAILED, AgentRunStep.SKIPPED):
+                step.started_at = step.started_at or now
+                step.completed_at = step.completed_at or now
+        step.save()
+        return _step_to_schema(step)
+
+    def record_artifact(
+        self, agent: str, run_id: str, step_key: str, *,
+        name: str, url: str = "", mime_type: str = "", size: int | None = None, role: str = "",
+    ) -> Artifact:
+        """Attach an artifact to a step; one with the same name on that step is updated."""
+        from .models import AgentRunArtifact, AgentRunStep  # noqa: PLC0415 — as upsert_step
+
+        step = AgentRunStep.objects.get(run__agent__slug=agent, run_id=run_id, key=step_key)
+        artifact, _ = AgentRunArtifact.objects.update_or_create(
+            step=step, name=name,
+            defaults={"url": url, "mime_type": mime_type, "size": size, "role": role},
+        )
+        return _artifact_to_schema(artifact, step_key)
+
     def fork(self, agent: str, run_id: str, at_step: str, mode: str = "keep-overrides-only", edits: dict | None = None) -> RunSummary:
         from django.db import transaction
 

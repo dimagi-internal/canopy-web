@@ -130,6 +130,7 @@ EXCLUDED: dict[str, str] = {
     "list_reporting": _REPORTING, "set_reporting": _REPORTING, "end_reporting": _REPORTING,
     "contact_token": _HOST,
     "public_stats": _ANON,
+    "recipes_run_shared": _ANON,
     "submit_beta_request": _ANON,
     "google_callback": "OAuth redirect target; Google's browser redirect calls it",
     "create_token": "minting credentials from a credential; mint a PAT in the web app",

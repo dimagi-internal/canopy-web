@@ -281,6 +281,13 @@ def _is_ddd_release_link(request) -> bool:
 
 
 
+def _is_recipe_run_share_link(request) -> bool:
+    # A shared recipe run's page payload (/api/recipes/shared/<token>/) self-enforces
+    # its token inside the handler (`recipes_run_shared`): one run, never a session.
+    # A wrong or revoked token 404s there. The rest of /api/recipes/ stays auth'd.
+    return request.method == "GET" and request.path.startswith("/api/recipes/shared/")
+
+
 class LoginRequiredMiddleware:
     """Require authentication for every request except the allowlist.
 
@@ -315,6 +322,7 @@ class LoginRequiredMiddleware:
             or _is_plugin_marketplace(request.path)
             or _is_flat_artifact(request.path)
             or _is_ddd_release_link(request)
+            or _is_recipe_run_share_link(request)
             or _is_runner_pairing_box_call(request)
             or _is_storyboard_link(request)
             or _is_invite_link(request)

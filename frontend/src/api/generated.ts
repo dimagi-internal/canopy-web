@@ -8576,7 +8576,10 @@ export interface paths {
          */
         readonly get: operations["list_run_docs"];
         readonly put?: never;
-        /** Start (or adopt) a run document */
+        /**
+         * Start (or adopt) a run document
+         * @description A kind another app starts through its own route (a recipe run) is a 422 here.
+         */
         readonly post: operations["create_run_doc"];
         readonly delete?: never;
         readonly options?: never;
@@ -9979,6 +9982,220 @@ export interface paths {
          *     its creator or the agent's admins.
          */
         readonly post: operations["cancel_agent_task"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/recipes/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * List recipes
+         * @description The recipes the caller may read: a recipe scoped to a project shows only to its
+         *     readers, one scoped to an agent only to those its access list lets in.
+         */
+        readonly get: operations["recipes_list"];
+        readonly put?: never;
+        /**
+         * Create a recipe
+         * @description A recipe in the workspace the request names (`/api/w/{ws}/…`, or your only one).
+         *     Scoped to a project, `project` names it and you must be on it; scoped to an agent,
+         *     `agent` names it and you need write on it. A slug already used in the workspace is
+         *     a 409; `runs` and `shared` are not slugs (422). `first_version` adds version 1.
+         */
+        readonly post: operations["recipes_create"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/recipes/shared/{token}/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * A shared recipe run's page (anonymous, by its share token)
+         * @description One run's page for whoever holds its share link: the request, steps, skills,
+         *     artifacts, verdicts and diagnosis. Never a session, the run's state or its prompt.
+         *     `ws` is the workspace the page's URL names; a run elsewhere, a wrong or revoked
+         *     token, all 404.
+         */
+        readonly get: operations["recipes_run_shared"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/recipes/runs/{ext_id}/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Read a recipe run
+         * @description A run: the request as sent, the prompt it was given, its units and the skills they
+         *     used, its steps, artifacts and verdicts (`run`), diagnosis and next change.
+         */
+        readonly get: operations["recipes_run_get"];
+        readonly put?: never;
+        readonly post?: never;
+        /**
+         * Delete a recipe run
+         * @description The run, with its steps, artifacts and verdicts. What it links to outside
+         *     canopy (a Drive doc, a sheet) is untouched. Its creator or the recipe's, while they
+         *     may change the recipe, or a workspace admin.
+         */
+        readonly delete: operations["recipes_run_delete"];
+        readonly options?: never;
+        readonly head?: never;
+        /**
+         * Record a recipe run's progress
+         * @description What the agent running it (its own login) or anyone who may change the recipe
+         *     records: units, diagnosis, next change, headline, the state document, and steps,
+         *     artifacts and verdicts (upserted on the run's own steps). `base_version` other than
+         *     the run's `state_version` is a 409; an artifact or verdict on a step the run does
+         *     not have is a 404.
+         */
+        readonly patch: operations["recipes_run_update"];
+        readonly trace?: never;
+    };
+    readonly "/api/recipes/runs/{ext_id}/copy": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Copy a recipe run into a new attempt
+         * @description A new attempt from run `ext_id`, on the same agent. `fresh` carries nothing of
+         *     any earlier run (a clean test); `builds_on` feeds in the outputs and diagnoses of
+         *     `builds_on` (default: the run copied), to extend and correct, not repeat. `version`
+         *     is a number or `latest`; `request_as_sent` replaces the request, `inputs` override the
+         *     copied run's. `dispatch` also queues a turn for the agent, under the same gates as
+         *     any agent turn (a 403 or 422 from them writes nothing).
+         */
+        readonly post: operations["recipes_run_copy"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/recipes/runs/{ext_id}/share": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Share a recipe run by link, or stop
+         * @description `rotate` mints a fresh share link (killing the old one); `revoke` stops sharing.
+         *     A link opens this one run's page to anyone who has it: the request, steps, skills,
+         *     artifacts, verdicts and diagnosis, never a session or the run's state.
+         */
+        readonly post: operations["recipes_run_share"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/recipes/{slug}/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Read a recipe with its versions
+         * @description A recipe and every version of its prompt. A slug in two of your workspaces is a
+         *     422: name the workspace (`/api/w/{ws}/recipes/…`).
+         */
+        readonly get: operations["recipes_get"];
+        readonly put?: never;
+        readonly post?: never;
+        /**
+         * Delete a recipe
+         * @description The recipe, its versions, and every run with its steps, artifacts and verdicts.
+         */
+        readonly delete: operations["recipes_delete"];
+        readonly options?: never;
+        readonly head?: never;
+        /**
+         * Change a recipe
+         * @description Its title, purpose, skill, reference, metrics, capture evidence and retention,
+         *     or its access: moving it to another scope needs you may change it under both the
+         *     old and the new. `default_retention_days: 0` clears it. The prompt is versioned:
+         *     add a version instead.
+         */
+        readonly patch: operations["recipes_update"];
+        readonly trace?: never;
+    };
+    readonly "/api/recipes/{slug}/versions": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Add a version of a recipe's prompt
+         * @description The next number (1, 2, …). Versions are append-only: say what changed and why
+         *     in `changes`.
+         */
+        readonly post: operations["recipes_version_add"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/recipes/{slug}/runs/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * List a recipe's runs
+         * @description Newest first.
+         */
+        readonly get: operations["recipes_runs_list"];
+        readonly put?: never;
+        /**
+         * Start a recipe run
+         * @description A new run, `<slug>-YYYY-MM-DD-NNN`, on `agent` (default the recipe's). `fresh`
+         *     carries nothing of earlier runs; `builds_on` names earlier runs of this recipe whose
+         *     outputs and diagnoses are fed into its prompt. `request_as_sent` defaults to the
+         *     version's request template rendered with `inputs`. `dispatch` also queues a turn for the agent,
+         *     under the same gates as any agent turn.
+         */
+        readonly post: operations["recipes_run_create"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -41064,6 +41281,601 @@ export interface components {
         readonly AgentTaskResultIn: {
             /** Result */
             readonly result: unknown;
+        };
+        /** RecipeOut */
+        readonly RecipeOut: {
+            /** Workspace */
+            readonly workspace: string;
+            /** Slug */
+            readonly slug: string;
+            /** Title */
+            readonly title: string;
+            /** Purpose */
+            readonly purpose: string;
+            /**
+             * Access Scope
+             * @enum {string}
+             */
+            readonly access_scope: "workspace" | "project" | "agent";
+            /** Project */
+            readonly project?: string | null;
+            /** Agent */
+            readonly agent?: string | null;
+            /** Skill */
+            readonly skill: string;
+            /** Reference */
+            readonly reference: {
+                readonly [key: string]: unknown;
+            };
+            /** Metrics */
+            readonly metrics: readonly unknown[];
+            /** Made From */
+            readonly made_from: {
+                readonly [key: string]: unknown;
+            };
+            /** Default Retention Days */
+            readonly default_retention_days?: number | null;
+            /** Latest Version */
+            readonly latest_version?: number | null;
+            /** Created By */
+            readonly created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            readonly updated_at: string;
+            /** May Write */
+            readonly may_write: boolean;
+        };
+        /** RecipeDetailOut */
+        readonly RecipeDetailOut: {
+            /** Workspace */
+            readonly workspace: string;
+            /** Slug */
+            readonly slug: string;
+            /** Title */
+            readonly title: string;
+            /** Purpose */
+            readonly purpose: string;
+            /**
+             * Access Scope
+             * @enum {string}
+             */
+            readonly access_scope: "workspace" | "project" | "agent";
+            /** Project */
+            readonly project?: string | null;
+            /** Agent */
+            readonly agent?: string | null;
+            /** Skill */
+            readonly skill: string;
+            /** Reference */
+            readonly reference: {
+                readonly [key: string]: unknown;
+            };
+            /** Metrics */
+            readonly metrics: readonly unknown[];
+            /** Made From */
+            readonly made_from: {
+                readonly [key: string]: unknown;
+            };
+            /** Default Retention Days */
+            readonly default_retention_days?: number | null;
+            /** Latest Version */
+            readonly latest_version?: number | null;
+            /** Created By */
+            readonly created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            readonly updated_at: string;
+            /** May Write */
+            readonly may_write: boolean;
+            /** Versions */
+            readonly versions: readonly components["schemas"]["RecipeVersionOut"][];
+        };
+        /** RecipeVersionOut */
+        readonly RecipeVersionOut: {
+            /** Number */
+            readonly number: number;
+            /** Prompt */
+            readonly prompt: string;
+            /** Request Template */
+            readonly request_template: string;
+            /** Changes */
+            readonly changes: string;
+            /** Created By */
+            readonly created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+        };
+        /** RecipeCreateIn */
+        readonly RecipeCreateIn: {
+            /** Slug */
+            readonly slug: string;
+            /** Title */
+            readonly title: string;
+            /**
+             * Purpose
+             * @default
+             */
+            readonly purpose: string;
+            /**
+             * Access Scope
+             * @default workspace
+             * @enum {string}
+             */
+            readonly access_scope: "workspace" | "project" | "agent";
+            /** Project */
+            readonly project?: string | null;
+            /** Agent */
+            readonly agent?: string | null;
+            /**
+             * Skill
+             * @default
+             */
+            readonly skill: string;
+            /** Reference */
+            readonly reference?: {
+                readonly [key: string]: unknown;
+            };
+            /** Metrics */
+            readonly metrics?: readonly unknown[];
+            /** Made From */
+            readonly made_from?: {
+                readonly [key: string]: unknown;
+            };
+            /** Default Retention Days */
+            readonly default_retention_days?: number | null;
+            readonly first_version?: components["schemas"]["RecipeVersionIn"] | null;
+        };
+        /** RecipeVersionIn */
+        readonly RecipeVersionIn: {
+            /** Prompt */
+            readonly prompt: string;
+            /**
+             * Request Template
+             * @default
+             */
+            readonly request_template: string;
+            /**
+             * Changes
+             * @default
+             */
+            readonly changes: string;
+        };
+        /**
+         * RecipeRunSharedOut
+         * @description One run's page for whoever holds its share link: no session, no state, no prompt.
+         */
+        readonly RecipeRunSharedOut: {
+            /** Workspace */
+            readonly workspace: string;
+            /** Recipe */
+            readonly recipe: string;
+            /** Recipe Title */
+            readonly recipe_title: string;
+            /** Version */
+            readonly version: number;
+            /** Ext Id */
+            readonly ext_id: string;
+            /** Request As Sent */
+            readonly request_as_sent: string;
+            /** Request As Sent By */
+            readonly request_as_sent_by: string;
+            /** Status */
+            readonly status: string;
+            /** Steps */
+            readonly steps: readonly components["schemas"]["Step"][];
+            /** Artifacts */
+            readonly artifacts: readonly components["schemas"]["Artifact"][];
+            /** Verdicts */
+            readonly verdicts: readonly components["schemas"]["Verdict"][];
+            /** Skills */
+            readonly skills: readonly components["schemas"]["SkillUse"][];
+            /** Units */
+            readonly units: readonly components["schemas"]["SharedUnit"][];
+            /** Diagnosis */
+            readonly diagnosis: string;
+            /** Next Change */
+            readonly next_change: string;
+            /** Headline */
+            readonly headline: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+        };
+        /**
+         * SharedUnit
+         * @description A unit as a share link shows it: never the session it ran in.
+         */
+        readonly SharedUnit: {
+            /** Unit */
+            readonly unit: string;
+            /** Skills */
+            readonly skills: readonly components["schemas"]["SkillUse"][];
+            /** Note */
+            readonly note: string;
+        };
+        /** SkillUse */
+        readonly SkillUse: {
+            /** Name */
+            readonly name: string;
+            /**
+             * N
+             * @default 1
+             */
+            readonly n: number;
+        };
+        /** RecipeRunOut */
+        readonly RecipeRunOut: {
+            /** Ext Id */
+            readonly ext_id: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Recipe */
+            readonly recipe: string;
+            /** Version */
+            readonly version: number;
+            /** Agent */
+            readonly agent: string;
+            /**
+             * Start
+             * @enum {string}
+             */
+            readonly start: "fresh" | "builds_on";
+            /** Builds On */
+            readonly builds_on: readonly string[];
+            /** Forked From */
+            readonly forked_from?: string | null;
+            /** Request As Sent */
+            readonly request_as_sent: string;
+            /** Request As Sent By */
+            readonly request_as_sent_by: string;
+            /** Status */
+            readonly status: string;
+            /** Headline */
+            readonly headline: {
+                readonly [key: string]: unknown;
+            };
+            /** Skills */
+            readonly skills: readonly components["schemas"]["SkillUse"][];
+            /** Delete After */
+            readonly delete_after?: string | null;
+            /** Shared */
+            readonly shared: boolean;
+            /** Turn Id */
+            readonly turn_id?: string | null;
+            /** Created By */
+            readonly created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            readonly updated_at: string;
+            /** Inputs */
+            readonly inputs: {
+                readonly [key: string]: unknown;
+            };
+            /** Prompt */
+            readonly prompt: string;
+            /** Units */
+            readonly units: readonly components["schemas"]["UnitIn"][];
+            /** Diagnosis */
+            readonly diagnosis: string;
+            /** Next Change */
+            readonly next_change: string;
+            /** State */
+            readonly state: {
+                readonly [key: string]: unknown;
+            };
+            /** State Version */
+            readonly state_version: number;
+            /** Share Token */
+            readonly share_token?: string | null;
+            readonly run: components["schemas"]["Run"];
+        };
+        /** UnitIn */
+        readonly UnitIn: {
+            /** Unit */
+            readonly unit: string;
+            /**
+             * Session Id
+             * @default
+             */
+            readonly session_id: string;
+            /** Skills */
+            readonly skills?: readonly components["schemas"]["SkillUse"][];
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
+        };
+        /** ArtifactWrite */
+        readonly ArtifactWrite: {
+            /** Step Key */
+            readonly step_key: string;
+            /** Name */
+            readonly name: string;
+            /**
+             * Url
+             * @default
+             */
+            readonly url: string;
+            /**
+             * Mime Type
+             * @default
+             */
+            readonly mime_type: string;
+            /** Size */
+            readonly size?: number | null;
+            /**
+             * Role
+             * @default
+             */
+            readonly role: string;
+        };
+        /** RecipeRunPatch */
+        readonly RecipeRunPatch: {
+            /** Request As Sent */
+            readonly request_as_sent?: string | null;
+            /** Request As Sent By */
+            readonly request_as_sent_by?: string | null;
+            /** Units */
+            readonly units?: readonly components["schemas"]["UnitIn"][] | null;
+            /** Diagnosis */
+            readonly diagnosis?: string | null;
+            /** Next Change */
+            readonly next_change?: string | null;
+            /** Headline */
+            readonly headline?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Delete After */
+            readonly delete_after?: string | null;
+            /**
+             * Clear Delete After
+             * @default false
+             */
+            readonly clear_delete_after: boolean;
+            /** State */
+            readonly state?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Base Version */
+            readonly base_version?: number | null;
+            /** Status */
+            readonly status?: string | null;
+            /** Steps */
+            readonly steps?: readonly components["schemas"]["StepWrite"][];
+            /** Artifacts */
+            readonly artifacts?: readonly components["schemas"]["ArtifactWrite"][];
+            /** Verdicts */
+            readonly verdicts?: readonly components["schemas"]["VerdictWrite"][];
+        };
+        /** StepWrite */
+        readonly StepWrite: {
+            /** Key */
+            readonly key: string;
+            /** Title */
+            readonly title?: string | null;
+            /** Ordinal */
+            readonly ordinal?: number | null;
+            /** Status */
+            readonly status?: ("pending" | "running" | "complete" | "failed" | "skipped") | null;
+            /** Error */
+            readonly error?: string | null;
+        };
+        /** VerdictWrite */
+        readonly VerdictWrite: {
+            /** Step Key */
+            readonly step_key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "judge" | "qa";
+            /** Score */
+            readonly score?: number | null;
+            /** Passed */
+            readonly passed?: boolean | null;
+            /** Criteria */
+            readonly criteria?: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Rationale
+             * @default
+             */
+            readonly rationale: string;
+        };
+        /** RecipeRunCopyIn */
+        readonly RecipeRunCopyIn: {
+            /**
+             * Start
+             * @default fresh
+             * @enum {string}
+             */
+            readonly start: "fresh" | "builds_on";
+            /** Builds On */
+            readonly builds_on?: readonly string[] | null;
+            /**
+             * Version
+             * @default latest
+             */
+            readonly version: number | "latest";
+            /** Request As Sent */
+            readonly request_as_sent?: string | null;
+            /** Inputs */
+            readonly inputs?: {
+                readonly [key: string]: unknown;
+            };
+            /** Delete After */
+            readonly delete_after?: string | null;
+            /**
+             * Dispatch
+             * @default false
+             */
+            readonly dispatch: boolean;
+        };
+        /** RecipeRunShareOut */
+        readonly RecipeRunShareOut: {
+            /** Shared */
+            readonly shared: boolean;
+            /** Share Token */
+            readonly share_token?: string | null;
+            /** Api Url */
+            readonly api_url?: string | null;
+        };
+        /** RecipeRunShareIn */
+        readonly RecipeRunShareIn: {
+            /**
+             * Action
+             * @default rotate
+             * @enum {string}
+             */
+            readonly action: "rotate" | "revoke";
+        };
+        /** RecipePatch */
+        readonly RecipePatch: {
+            /** Title */
+            readonly title?: string | null;
+            /** Purpose */
+            readonly purpose?: string | null;
+            /** Access Scope */
+            readonly access_scope?: ("workspace" | "project" | "agent") | null;
+            /** Project */
+            readonly project?: string | null;
+            /** Agent */
+            readonly agent?: string | null;
+            /** Skill */
+            readonly skill?: string | null;
+            /** Reference */
+            readonly reference?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Metrics */
+            readonly metrics?: readonly unknown[] | null;
+            /** Made From */
+            readonly made_from?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Default Retention Days */
+            readonly default_retention_days?: number | null;
+        };
+        /** RecipeRunSummaryOut */
+        readonly RecipeRunSummaryOut: {
+            /** Ext Id */
+            readonly ext_id: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Recipe */
+            readonly recipe: string;
+            /** Version */
+            readonly version: number;
+            /** Agent */
+            readonly agent: string;
+            /**
+             * Start
+             * @enum {string}
+             */
+            readonly start: "fresh" | "builds_on";
+            /** Builds On */
+            readonly builds_on: readonly string[];
+            /** Forked From */
+            readonly forked_from?: string | null;
+            /** Request As Sent */
+            readonly request_as_sent: string;
+            /** Request As Sent By */
+            readonly request_as_sent_by: string;
+            /** Status */
+            readonly status: string;
+            /** Headline */
+            readonly headline: {
+                readonly [key: string]: unknown;
+            };
+            /** Skills */
+            readonly skills: readonly components["schemas"]["SkillUse"][];
+            /** Delete After */
+            readonly delete_after?: string | null;
+            /** Shared */
+            readonly shared: boolean;
+            /** Turn Id */
+            readonly turn_id?: string | null;
+            /** Created By */
+            readonly created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            readonly updated_at: string;
+        };
+        /** RecipeRunStartIn */
+        readonly RecipeRunStartIn: {
+            /**
+             * Version
+             * @default latest
+             */
+            readonly version: number | "latest";
+            /** Agent */
+            readonly agent?: string | null;
+            /**
+             * Request As Sent
+             * @default
+             */
+            readonly request_as_sent: string;
+            /**
+             * Request As Sent By
+             * @default
+             */
+            readonly request_as_sent_by: string;
+            /** Inputs */
+            readonly inputs?: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Start
+             * @default fresh
+             * @enum {string}
+             */
+            readonly start: "fresh" | "builds_on";
+            /** Builds On */
+            readonly builds_on?: readonly string[];
+            /** Delete After */
+            readonly delete_after?: string | null;
+            /**
+             * Dispatch
+             * @default false
+             */
+            readonly dispatch: boolean;
         };
         /** PasskeyOut */
         readonly PasskeyOut: {
@@ -72367,6 +73179,15 @@ export interface operations {
                     readonly "application/json": components["schemas"]["RunDocDetailOut"];
                 };
             };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readonly get_run_doc: {
@@ -74345,6 +75166,396 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["AgentTaskCallOut"];
+                };
+            };
+        };
+    };
+    readonly recipes_list: {
+        readonly parameters: {
+            readonly query?: {
+                readonly scope?: string | null;
+                readonly agent?: string | null;
+                readonly project?: string | null;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["RecipeOut"][];
+                };
+            };
+        };
+    };
+    readonly recipes_create: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RecipeCreateIn"];
+            };
+        };
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RecipeDetailOut"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly recipes_run_shared: {
+        readonly parameters: {
+            readonly query?: {
+                readonly ws?: string;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly token: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RecipeRunSharedOut"];
+                };
+            };
+        };
+    };
+    readonly recipes_run_get: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly ext_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RecipeRunOut"];
+                };
+            };
+        };
+    };
+    readonly recipes_run_delete: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly ext_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description No Content */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    readonly recipes_run_update: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly ext_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RecipeRunPatch"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RecipeRunOut"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly recipes_run_copy: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly ext_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RecipeRunCopyIn"];
+            };
+        };
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RecipeRunOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly recipes_run_share: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly ext_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RecipeRunShareIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RecipeRunShareOut"];
+                };
+            };
+        };
+    };
+    readonly recipes_get: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RecipeDetailOut"];
+                };
+            };
+        };
+    };
+    readonly recipes_delete: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description No Content */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    readonly recipes_update: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RecipePatch"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RecipeDetailOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly recipes_version_add: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RecipeVersionIn"];
+            };
+        };
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RecipeVersionOut"];
+                };
+            };
+        };
+    };
+    readonly recipes_runs_list: {
+        readonly parameters: {
+            readonly query?: {
+                readonly limit?: number;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["RecipeRunSummaryOut"][];
+                };
+            };
+        };
+    };
+    readonly recipes_run_create: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RecipeRunStartIn"];
+            };
+        };
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RecipeRunOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

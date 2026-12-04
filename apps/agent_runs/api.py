@@ -24,7 +24,7 @@ from apps.api.pagination import Page, clamp_limit, paginate
 from apps.api.route_gates import gate
 from apps.common.schemas import StrictModel
 
-from . import resolver
+from . import kinds, resolver
 from .schemas import Gate, Run, RunMode, RunSummary, Step, StepStatus, Verdict, VerdictKind
 from .stores import RunStore
 
@@ -103,6 +103,36 @@ def _run_id_or_404(slug: str, run_id: str) -> None:
         raise HttpError(404, f"run '{run_id}' not found for agent '{slug}'")
 
 
+def _kind_gate(request, agent, run_id: str, *, write: bool = False, fork: bool = False) -> None:
+    """A run of a kind another app governs (`kinds`) is read and written by that app's
+    rule: 404 to a caller it does not let read the run, 403 to one it does not let
+    write it, 409 for a fork (the copy would be a plain run every reader of the agent
+    sees). A run of any other kind passes."""
+    if not kinds.governed():
+        return
+    from .models import AgentRun  # noqa: PLC0415 — beside the one question it answers
+
+    run = AgentRun.objects.filter(agent=agent, pk=run_id).first()
+    if run is None or run.kind not in kinds.governed():
+        return
+    if not kinds.may_read(request, run):
+        raise HttpError(404, f"run '{run_id}' not found for agent '{agent.slug}'")
+    if fork:
+        raise HttpError(409, f"a {run.kind} run is copied through its own route, not forked here")
+    if write and not kinds.may_write(request, run):
+        raise HttpError(403, f"changing this {run.kind} run is decided by its {run.kind}'s access")
+
+
+def _hidden_run_ids(request, agent) -> set[str]:
+    """The agent's runs whose kind's own rule does not let the caller read them."""
+    if not kinds.governed():
+        return set()
+    from .models import AgentRun  # noqa: PLC0415 — beside the one question it answers
+
+    return {str(pk) for pk in AgentRun.objects.filter(agent=agent).exclude(kinds.readable_q(request))
+            .values_list("pk", flat=True)}
+
+
 def _run_or_404(store: RunStore, slug: str, run_id: str) -> Run:
     try:
         return store.get_run(slug, run_id)
@@ -116,7 +146,8 @@ def _run_or_404(store: RunStore, slug: str, run_id: str) -> Run:
 def list_runs(request: HttpRequest, slug: str, limit: int = 100) -> Page[RunSummary]:
     limit = clamp_limit(limit)
     agent, store = _store_for(request, slug)
-    items = store.list_runs(agent.slug)
+    hidden = _hidden_run_ids(request, agent)
+    items = [r for r in store.list_runs(agent.slug) if r.id not in hidden]
     return paginate(items, offset=0, limit=limit)
 
 
@@ -149,6 +180,7 @@ def create_run(request: HttpRequest, slug: str, payload: RunCreateIn) -> Status:
 def get_run(request: HttpRequest, slug: str, run_id: str) -> Run:
     agent, store = _store_for(request, slug)
     _run_id_or_404(slug, run_id)
+    _kind_gate(request, agent, run_id)
     return _run_or_404(store, agent.slug, run_id)
 
 
@@ -157,6 +189,7 @@ def get_run(request: HttpRequest, slug: str, run_id: str) -> Run:
 def list_steps(request: HttpRequest, slug: str, run_id: str) -> list[Step]:
     agent, store = _store_for(request, slug)
     _run_id_or_404(slug, run_id)
+    _kind_gate(request, agent, run_id)
     _run_or_404(store, agent.slug, run_id)  # 404 if the run doesn't exist
     return store.list_steps(agent.slug, run_id)
 
@@ -168,6 +201,7 @@ def record_gate(request: HttpRequest, slug: str, run_id: str, step_key: str,
                 payload: GateDecisionIn) -> Status:
     agent, store = _store_for(request, slug, write=True)
     _run_id_or_404(slug, run_id)
+    _kind_gate(request, agent, run_id, write=True)
     decided_by = payload.decided_by or getattr(request.user, "email", "")
     try:
         gate = store.record_gate(
@@ -186,6 +220,7 @@ def record_verdict(request: HttpRequest, slug: str, run_id: str, step_key: str,
                    payload: VerdictIn) -> Status:
     agent, store = _store_for(request, slug, write=True)
     _run_id_or_404(slug, run_id)
+    _kind_gate(request, agent, run_id, write=True)
     try:
         verdict = store.record_verdict(
             agent.slug, run_id, step_key,
@@ -202,6 +237,7 @@ def record_verdict(request: HttpRequest, slug: str, run_id: str, step_key: str,
 def fork_run(request: HttpRequest, slug: str, run_id: str, payload: RunForkIn) -> Status:
     agent, store = _store_for(request, slug, write=True)
     _run_id_or_404(slug, run_id)
+    _kind_gate(request, agent, run_id, fork=True)
     try:
         summary = store.fork(
             agent.slug, run_id, payload.at_step,
