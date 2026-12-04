@@ -125,6 +125,7 @@ _PER_ENDPOINT_EXCLUSIONS: dict[tuple[str, str], tuple[list, str]] = {
     ("POST", "/api/brain/flags/{flag_id}/acknowledge"): (
         [positive_data_acceptance], _FLAT_PATH_NAMES_NO_WORKSPACE),
     ("DELETE", "/api/brain/targets/{target_id}"): ([positive_data_acceptance], _FLAT_PATH_NAMES_NO_WORKSPACE),
+    ("POST", "/api/brain/runs/{run_id}/reread"): ([positive_data_acceptance], _FLAT_PATH_NAMES_NO_WORKSPACE),
 }
 
 # Drive and Google sign-in are external services the CI box has no credentials for.
