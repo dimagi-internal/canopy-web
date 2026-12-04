@@ -1306,7 +1306,7 @@ class SessionOwnershipEvent(models.Model):
 
     CREATED, TAKE_OVER, HAND_OFF, HAND_BACK = "created", "take_over", "hand_off", "hand_back"
     CLOSED, REAPED, NEEDS_JUDGMENT, REFUSED = "closed", "reaped", "needs_judgment", "refused"
-    SETTLED, NUDGED = "settled", "nudged"
+    SETTLED, NUDGED, INVESTIGATED = "settled", "nudged", "investigated"
 
     session = models.ForeignKey(Session, on_delete=models.CASCADE, null=True, blank=True,
                                 related_name="ownership_events")

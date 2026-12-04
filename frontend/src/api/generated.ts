@@ -18690,9 +18690,10 @@ export interface paths {
          *     own scheduled, triggered or inbound work in auto mode, not a person's conversation)
          *     and was active since `since` (default 24h ago), optionally one `agent`'s: clearly done
          *     → archived (`settled`); its last reply asks a person something → handed to the person
-         *     who set up its trigger, else its agent's owner (`handed_off`); anything else
-         *     `left_open`. Never a session bound to a Slack thread. `dry_run: true` changes nothing.
-         *     409 `settle_paused` while it is off.
+         *     who set up its trigger, else its agent's owner (`handed_off`); its agent's process
+         *     exited mid-work, 15 quiet minutes ago or more → a failure investigation, once per
+         *     session (`investigated`); anything else `left_open`. Never a session bound to a Slack
+         *     thread. `dry_run: true` changes nothing. 409 `settle_paused` while it is off.
          */
         readonly post: operations["run_session_settle"];
         readonly delete?: never;
@@ -53247,7 +53248,8 @@ export interface components {
         /**
          * SweepRowOut
          * @description One session a sweep looked at. `title` is blank unless you may read the session.
-         *     `action`: reaped | needs_judgment | settled | handed_off | left_open | skipped | nudged.
+         *     `action`: reaped | needs_judgment | settled | handed_off | investigated | left_open | skipped |
+         *     nudged.
          */
         readonly SweepRowOut: {
             /**

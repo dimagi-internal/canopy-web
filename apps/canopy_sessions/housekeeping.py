@@ -9,7 +9,8 @@ runnable by hand with a dry run, each with a kill switch.
   (`settle_after_turn`, from `harness.turn_close.close_turn`) and on the clock as the
   backstop for a transcript that had not arrived yet (`settle_tick`). Never a session bound
   to a Slack thread: a plain reply into a closed thread is not delivered
-  (`slack.services._closed_notice`), so closing one would break the conversation.
+  (`slack.services._closed_notice`), so closing one would break the conversation. One whose
+  agent stopped mid-work is not done: it opens a failure investigation (`stopped_midwork`).
 * **Stale-handoff nudges** — `nudge_stale_handoffs`: a handoff open longer than
   `SESSION_HANDOFF_STALE` and untouched (`ownership.stale_handoffs`) gets ONE push to its
   person, and its attention row rises again (`attention.items` reads the nudge's time).
@@ -39,7 +40,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.links import scoped_path
 
-from . import access, control, ownership, staleness, transcript_read
+from . import access, control, ownership, staleness, stopped_midwork, transcript_read
 from .models import Session, SessionOwnershipEvent, SessionSweepSwitch
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,7 @@ _PAUSED = {REAPER: ownership.REAPER_PAUSED, SETTLE: ownership.SETTLE_PAUSED}
 
 #: What a settle or nudge row says it did (beside the reaper's `reaped` / `needs_judgment`).
 HANDED_OFF, LEFT_OPEN, SKIPPED, NUDGED = "handed_off", "left_open", "skipped", "nudged"
+INVESTIGATED = "investigated"
 BATCH = 200
 SETTLE_WINDOW = timedelta(hours=24)
 
@@ -249,8 +251,24 @@ def handoff_person(session: Session):
     return None
 
 
-def _settle_one(session: Session, *, dry_run: bool, actor, now) -> ownership.Row:
+def _stopped_row(session: Session, turn, *, may_open: bool, dry_run: bool, actor) -> ownership.Row:
+    """The row of a session that stopped mid-work (`stopped_midwork`), its investigation opened."""
+    if stopped_midwork.investigated(session, turn):
+        return ownership.Row(session, LEFT_OPEN, "it stopped mid-work: already under investigation")
+    if not may_open:
+        return ownership.Row(session, LEFT_OPEN, "it stopped mid-work: this run opened its most investigations")
+    if dry_run or stopped_midwork.investigate(session, turn, actor=actor):
+        return ownership.Row(session, INVESTIGATED, "it stopped mid-work with no closing reply")
+    return ownership.Row(session, LEFT_OPEN, "it stopped mid-work, and auto-debug takes no investigation for it")
+
+
+def _settle_one(session: Session, *, dry_run: bool, actor, now, may_investigate: bool = True) -> ownership.Row:
     try:
+        stopped, turn = stopped_midwork.judge(session, now)
+        if stopped == stopped_midwork.QUIETING:
+            return ownership.Row(session, LEFT_OPEN, "it stopped mid-work a moment ago")
+        if stopped:
+            return _stopped_row(session, turn, may_open=may_investigate, dry_run=dry_run, actor=actor)
         verdict, why = ownership.classify(session, empty_is_inert=False)
     except Exception:  # noqa: BLE001 — doubt leaves it open, never closes
         logger.exception("settle could not classify %s", session.pk)
@@ -308,7 +326,9 @@ def settle(*, dry_run: bool, session_ids=None, since=None, agent: str = "", work
     rows = rows.select_related("agent", "owner_agent", "runner_binding__runner").order_by("-_activity")[:BATCH]
     for session in rows:
         try:
-            out.append(_settle_one(session, dry_run=dry_run, actor=actor, now=now))
+            opened = sum(1 for r in out if r.action == INVESTIGATED)
+            out.append(_settle_one(session, dry_run=dry_run, actor=actor, now=now,
+                                   may_investigate=opened < stopped_midwork.MAX_PER_RUN))
         except Exception:  # noqa: BLE001 — one row must not stop the sweep
             logger.exception("settle could not settle %s", session.pk)
     return out

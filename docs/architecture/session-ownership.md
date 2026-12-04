@@ -103,6 +103,14 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   something → `handoff` to the person who set up its trigger, else its agent's owner
   (`housekeeping.handoff_person`), reason = the asking line; anything else, a failed turn or an
   error → left open, untouched.
+* **A session that stopped mid-work is investigated, never closed as done**
+  (`apps/canopy_sessions/stopped_midwork.py`). A laptop turn is done once its session is created, so
+  its end says nothing about the work. The same settle run opens one failure investigation per session
+  (`auto_debug.on_turn_troubled`, an `investigated` event) when its box says the agent's process has
+  exited, the transcript has arrived and ends in a tool call, and it has been quiet for
+  `stopped_midwork.QUIET_AFTER`. A person in it, a running tool or subagent, a waiting dialog, a
+  transcript still on its way, or a box that does not report its engine's state: not judged stopped.
+  At most `stopped_midwork.MAX_PER_RUN` a run, under auto-debug's own caps.
 * **Settling never breaks a conversation.** A web send into an archived session reopens it
   (`send.send_message` → `control.unarchive_session`); new mail reopens the thread's closed work
   session (`session_sync._reopen_for_mail`) and anchor (`mail_anchor.revive_for_mail`); a reopened

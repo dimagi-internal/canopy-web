@@ -542,3 +542,60 @@ def test_the_page_site_block_is_validated(cloud_runner):
     assert mod.page_site({"page_site": {"site": "a b", "withheld": ["X"]}}) == ("", frozenset())
     assert mod.page_site({"page_site": {"site": "connect-labs", "withheld": ["OK_1", "no;rm"]}}) == \
         ("connect-labs", frozenset({"OK_1"}))
+
+
+# ---- the env file reads back the same from a shell and from every parser ---------------
+
+ENV_VALUES = {
+    "PLAIN": "ace@example.com",
+    "URL": "https://x.example/a?b=1&c=2",
+    "SPACES": "FakeV1 fm2_abc=,fm2_d",
+    "SYMBOLS": 'p!a ss&$HOME#y`z`|"q"',
+    "QUOTED": '"a b"',
+    "APOSTROPHE": "it's here",
+    "ENDS_IN_APOSTROPHE": "the boys'",
+    "BACKSLASH": "a\\b c",
+    "EQUALS_FIRST": "=ls",
+    "EMPTY": "",
+    "JSON": json.dumps({"k": "a b", "pem": "-----X\nY\n"}),
+    "JSON_APOSTROPHE": json.dumps({"note": "it's $5"}),
+}
+
+
+def _same(name, got):
+    if name == "JSON_APOSTROPHE":
+        return json.loads(got) == json.loads(ENV_VALUES[name])
+    return got == ENV_VALUES[name]
+
+
+@pytest.fixture
+def env_file(off_disk, monkeypatch):
+    mod, _ = off_disk
+    monkeypatch.setattr(mod, "_turn_values", lambda slug, **k: dict(ENV_VALUES))
+    return mod, mod.write_turn_env("eva", TID)
+
+
+def test_sourcing_the_turn_env_file_prints_nothing_and_gives_the_values(env_file):
+    _, path = env_file
+    for name in ENV_VALUES:
+        r = subprocess.run(["bash", "-c", f'. "$0"; printf %s "${name}"', str(path)], capture_output=True, text=True)
+        assert r.stderr == "" and _same(name, r.stdout), name
+
+
+def test_a_parser_that_takes_one_quote_pair_off_reads_the_same_values(env_file):
+    mod, path = env_file
+    got = dict(line.split("=", 1) for line in path.read_text().splitlines() if not line.startswith("#"))
+    for name in ENV_VALUES:
+        assert _same(name, mod._unquoted(got[name])), name
+
+
+def test_the_turns_environment_keeps_a_values_own_apostrophe(env_file):
+    mod, _ = env_file
+    env = mod._agent_env("eva")
+    assert env["ENDS_IN_APOSTROPHE"] == "the boys'" and env["SYMBOLS"] == ENV_VALUES["SYMBOLS"]
+
+
+def test_a_value_no_plain_quote_pair_holds_is_left_for_parsers(cloud_runner):
+    assert cloud_runner._env_line("T", "fake_Ab1-_.:/@%+=,x") == "T=fake_Ab1-_.:/@%+=,x"
+    assert cloud_runner._env_line("T", "it's $5") == "T=it's $5"
+    assert cloud_runner._env_line("T", "a b\\") == "T=a b\\"
