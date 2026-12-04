@@ -24,6 +24,7 @@ sessions (`budget`): past it, nothing more is served and the answer says so (`do
 from __future__ import annotations
 
 import datetime as dt
+import json
 
 from django.db import transaction
 from django.db.models import CharField, Exists, F, Max, OuterRef, Q, Subquery
@@ -50,18 +51,18 @@ from .models import (
     SourceLink,
 )
 
-#: Sources one `brain_read` serves at most, and characters per call. A call's answer must fit in ONE tool result of
-#: the agent reading it: Claude Code refuses an MCP result past ~100k characters and spills it to a file under
-#: `~/.claude/projects`, which canopy's transcript rail (rightly) will not let the agent open, so an oversized page is
-#: recorded as read and never seen. JSON-escaping a page of tool calls adds a large share on top of its text, so the
-#: text budget sits well under that line (`tests/test_brain_run.py` pins the serialized size).
-MAX_SOURCES, MAX_CHARS = 5, 60_000
-#: The serialized answer a client can take in one tool result.
-CLIENT_RESULT_CHARS = 100_000
+#: The answer a client takes in one tool result, in characters of the SERIALIZED answer: Claude Code saves a longer MCP
+#: result to a file under `~/.claude/projects`, which canopy's transcript rail (rightly) will not let the agent open,
+#: so a page over it is served and never seen (its docs: "MCP output limits and warnings").
+CLIENT_RESULT_CHARS = 50_000
+#: Sources one `brain_read` serves at most, and what their rows may come to, each counted as it is sent (`sent_size`:
+#: its JSON, escapes and keys included). The rest of `CLIENT_RESULT_CHARS` is for what travels beside the rows
+#: (titles, directives, a judge's project, the budget).
+MAX_SOURCES, MAX_CHARS = 5, 40_000
 #: The digest a learner reads (`digest`): every row, in order, but a tool call or result shows only its head (an
 #: error result more of it) and a very long line of a person or agent is cut, each marked `clipped` with its full
 #: length. A learner looks for what happened between people and agents; a tool's raw payload is mostly bulk, and a
-#: whole one is a `whole` read away. A row read `whole` is still cut at `MAX_CHARS`, so no one row can overflow a call.
+#: whole one is a `whole` read away. Any row, `whole` too, is cut to what one call may send (`_fit`), so none overflows.
 TOOL_CLIP, ERROR_CLIP, TEXT_CLIP = 500, 2_000, 20_000
 #: The purpose of a run that decides which project sessions belong to (layer 3 of `associate`): it is served
 #: the title and the person's opening lines only (the core read's `opening` view), and the project's outcome and
@@ -251,11 +252,31 @@ def _directives(source: BrainSource, cls: str) -> list[str]:
     return sorted({d for c in rows if cls in (c.classes or []) for d in (c.directives or [])})
 
 
+def sent_size(row: dict) -> int:
+    """What a row adds to the answer as it is sent: its JSON, where a quote, a newline or a non-ASCII character costs
+    more than one character."""
+    return len(json.dumps(row, default=str)) + 2
+
+
 def _clip(row: dict, cap: int) -> dict:
     text = row["text"]
     if len(text) > cap:
         row["text"], row["clipped"] = text[:cap] + " …", len(text)
     return row
+
+
+def _fit(row: dict) -> dict:
+    """The row, cut until it alone fits a call (`sent_size` within `MAX_CHARS`)."""
+    if sent_size(row) <= MAX_CHARS:
+        return row
+    text, full = row["text"], row.get("clipped") or len(row["text"])
+    keep = min(len(text), MAX_CHARS)
+    row["clipped"] = full
+    while True:
+        row["text"] = text[:keep] + " …"
+        if not keep or sent_size(row) <= MAX_CHARS:
+            return row
+        keep = keep * 9 // 10
 
 
 def _is_error(m) -> bool:
@@ -267,15 +288,15 @@ def digest(row: dict, m) -> dict:
     if _is_error(m):
         row["error"] = True
     if m.role in (Message.TOOL_USE, Message.TOOL_RESULT):
-        return _clip(row, ERROR_CLIP if row.get("error") else TOOL_CLIP)
-    return _clip(row, TEXT_CLIP)
+        return _fit(_clip(row, ERROR_CLIP if row.get("error") else TOOL_CLIP))
+    return _fit(_clip(row, TEXT_CLIP))
 
 
 def whole(row: dict, m) -> dict:
     """The row whole, cut only where one row alone would overflow a call."""
     if _is_error(m):
         row["error"] = True
-    return _clip(row, MAX_CHARS)
+    return _fit(row)
 
 
 def acknowledge(run: BrainRun, *, after: int | None = None, index: int | None = None, sources=None) -> int:
@@ -306,7 +327,8 @@ def read_whole(run: BrainRun, *, source: int, index: int | None = None, turn_id:
     if src is None:
         raise NotDueError(f"source {source} is no longer open to this run")
     view = view_of(run)
-    got = transcript_read.read(src.session, view=view, scrub=True, after=index, max_chars=MAX_CHARS, shape=whole)
+    got = transcript_read.read(src.session, view=view, scrub=True, after=index, max_chars=MAX_CHARS, shape=whole,
+                               measure=sent_size)
     readers.record_read(reader=None, capability=run.capability.slug, purpose=run.purpose, session=src.session,
                         sources=[src], turn_id=turn_id)
     left = budget.run_left(run)
@@ -359,7 +381,7 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
             start = index if index is not None else resume_after(source)
             room = MAX_CHARS - used
             got = transcript_read.read(source.session, view=view, scrub=True, after=start, max_chars=room,
-                                       shape=digest)
+                                       shape=digest, measure=sent_size)
             if served and (got.truncated or got.chars > room):
                 page = page[:i]                         # the call is full: this one and the rest come next call
                 break

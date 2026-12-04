@@ -55,9 +55,11 @@ _PATTERNS: list[tuple[re.Pattern[str], Callable[[re.Match], str]]] = [
         _whole("private-key"),
     ),
     # Sensitive KEY = value / KEY: value assignments. Keep the name + operator.
+    # Tried only where a word starts: the name's leading `*` covers the rest of the word, and trying it again at every
+    # character makes one long unbroken string (a hex or base64 blob) take minutes.
     (
         re.compile(
-            r"((?:[A-Za-z0-9_]*"
+            r"(?<![A-Za-z0-9_])((?:[A-Za-z0-9_]*"
             r"(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY|PRIVATE[_-]?KEY|"
             r"ACCESS[_-]?KEY|CLIENT[_-]?SECRET)"
             r"[A-Za-z0-9_]*)\s*[:=]\s*)"

@@ -637,7 +637,7 @@ def _row(session, m, view: str, names: dict) -> dict:
 
 
 def read(session: Session, *, view: str = FULL, scrub: bool = False, after: int | None = None,
-         max_chars: int | None = None, limit: int | None = None, shape=None) -> ReadResult:
+         max_chars: int | None = None, limit: int | None = None, shape=None, measure=None) -> ReadResult:
     """THE read of a session's words, in a named view (`VIEWS`), oldest first.
 
     Each row is `{index, role, text, author, tool?}`: `author` is
@@ -645,14 +645,15 @@ def read(session: Session, *, view: str = FULL, scrub: bool = False, after: int 
     result (a call's text is its input). `scrub` runs `scrubbed` on every row.
     Pages by `after` (an exclusive turn_index) and `max_chars` / `limit`, never
     splitting a row: the first row of a page always comes, however long. `shape(row, message)`, when given, reshapes
-    each row (e.g. clips it) before it is counted against `max_chars`."""
+    each row (e.g. clips it) before it is counted against `max_chars`; `measure(row)` says what a row counts for
+    (default: the length of its text)."""
     out, chars, names = [], 0, {}
     last = None
     for m in view_rows(session, view, after=after):
         row = _row(session, scrubbed(m) if scrub else m, view, names)
         if shape is not None:
             row = shape(row, m)
-        size = len(row["text"])
+        size = measure(row) if measure is not None else len(row["text"])
         if out and ((max_chars is not None and chars + size > max_chars)
                     or (limit is not None and len(out) >= limit)):
             return ReadResult(view, out, True, chars, last)

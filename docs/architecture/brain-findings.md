@@ -61,5 +61,7 @@ A finding must quote a session the run read, so a run cannot write one about its
 that instead, as counts and kinds, never a session's words: each finished run gets a verdict (`health.verdict`:
 `blind` when none of what it was served arrived, `partial`, `troubled` when its own turn reported a problem with
 `brain_report`, `ok`; a failed turn is `failed` and has its own alert). The scorecard lists each target's latest runs
-with theirs, the runs list shows it per run, and while a target's latest finished run is unhealthy its accountable
-person holds a `learning_run_health` alert, which the next clean run ends.
+with theirs and the runs list shows it per run. An unhealthy run is looked into like a failed turn: its end opens a
+failure investigation and a debug turn (`health.investigate`, `auto_debug.on_turn_troubled`). While a target's latest
+finished run is unhealthy it has a `learning_run_health` alert, which the next clean run ends: the operator agent's and
+silent after one such run, the accountable person's after two in a row.

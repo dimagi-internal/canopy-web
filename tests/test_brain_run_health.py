@@ -1,6 +1,6 @@
 """Run health: how a learning run went at reading what it was served (`health`), told on its target's scorecard and
-the runs list, reported by the run itself (`brain_report`) when something stopped it, and raised to its accountable
-person while the target's latest run is unhealthy (`alerts_run_health`)."""
+the runs list, reported by the run itself (`brain_report`) when something stopped it, looked into by an agent at once
+(`health.investigate`), and raised to its accountable person only when the next run has trouble too (`alerts_run_health`)."""
 from __future__ import annotations
 
 import pytest
@@ -13,6 +13,9 @@ from apps.attention.models import Alert
 from apps.brain import alerts_run_health, health, reading, runs, sources, targets
 from apps.brain.models import BrainRun, LearningConsent
 from apps.canopy_sessions.models import Message, Session
+from apps.harness import auto_debug
+from apps.harness import services as harness
+from apps.harness.models import FailureInvestigation, Turn
 from tests.fixtures.brain_world import aim, brain_world, member, user
 
 pytestmark = pytest.mark.django_db
@@ -57,14 +60,62 @@ def _raised():
     return list(Alert.objects.filter(kind=alerts_run_health.KIND, status=Alert.OPEN))
 
 
-def test_a_run_whose_pages_never_arrived_is_blind_and_its_accountable_person_is_told(w):
+def _blind(w):
+    """A run served its sessions, whose answer is lost on the way, ending as its turn ends."""
     run = _start(w)
-    assert len(reading.read_next(run, limit=5)["sources"]) == 2      # served; the answer is lost on the way
-    runs.finish(run, ok=True)
+    assert len(reading.read_next(run, limit=5)["sources"]) == 2
+    turn = Turn.objects.get(chat_session_id=run.session_id)
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, started_at=timezone.now())
+    turn.refresh_from_db()
+    harness.finish_turn(turn, status=Turn.DONE, result_note="could not read")
+    return run
+
+
+def test_a_run_whose_pages_never_arrived_is_blind_and_an_agent_has_it_not_a_person(w):
+    _blind(w)
     row = health.of_targets([w["target"].pk])[w["target"].pk]["runs"][0]
     assert (row["health"], row["served"], row["unreceived"]) == (health.BLIND, 2, 2)
     [alert] = _raised()
-    assert alert.handler_user_id == w["owner"].pk and "read none of the 2 sessions" in alert.title
+    assert (alert.handler_agent_id, alert.handler_user_id) == (w["op"].pk, None)
+    assert "read none of the 2 sessions" in alert.title and "Nothing is needed" in alert.body
+
+
+def test_a_blind_run_starts_one_debug_turn_and_a_repeat_only_counts(w):
+    run = _blind(w)
+    [inv] = FailureInvestigation.objects.all()
+    [debug] = auto_debug.debug_turns()
+    assert f"Learning run {run.pk}" in debug.prompt and "did not do its job" in debug.prompt
+    assert f"target_id={w['target'].pk}" in debug.prompt
+    _blind(w)
+    inv.refresh_from_db()
+    assert inv.occurrences == 2 and auto_debug.debug_turns().count() == 1
+
+
+def test_a_clean_run_is_not_looked_into(w):
+    run = _start(w)
+    page = reading.read_next(run, limit=5)
+    reading.read_next(run, after=page["next_after"], limit=5)
+    turn = Turn.objects.get(chat_session_id=run.session_id)
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, started_at=timezone.now())
+    turn.refresh_from_db()
+    harness.finish_turn(turn, status=Turn.DONE, result_note="read them")
+    assert not FailureInvestigation.objects.exists()
+
+
+def test_two_bad_runs_in_a_row_go_to_the_accountable_person(w):
+    _blind(w)
+    _raised()
+    _blind(w)
+    [alert] = _raised()
+    assert alert.handler_user_id == w["owner"].pk and "Two runs in a row" in alert.body
+
+
+def test_a_person_the_investigation_was_handed_to_is_not_told_twice(w):
+    _blind(w)
+    _blind(w)
+    auto_debug.hand_off(FailureInvestigation.objects.get(), ask="the reading needs a decision", to=w["owner"])
+    [alert] = _raised()
+    assert alert.handler_user_id is None
 
 
 def test_a_clean_run_is_ok_and_ends_the_alert(w):

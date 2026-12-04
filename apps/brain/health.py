@@ -19,12 +19,13 @@ from django.db.models import Count, Q
 from django.utils import timezone
 
 from apps.common import redact
+from apps.harness import auto_debug
 
 from .models import BrainRun, BrainRunRead
 
 OK, RUNNING, FAILED, BLIND, PARTIAL, TROUBLED = "ok", "running", "failed", "blind", "partial", "troubled"
 VERDICTS = (OK, RUNNING, FAILED, BLIND, PARTIAL, TROUBLED)
-#: What is wrong enough to tell its accountable person (`alerts_run_health`); a failed turn has its own alert.
+#: What is wrong enough to look into (`investigate`) and to alert on (`alerts_run_health`); a failed turn has its own.
 UNHEALTHY = (BLIND, PARTIAL, TROUBLED)
 #: The kinds of trouble a run may report.
 KINDS = ("read", "tool", "budget", "other")
@@ -62,6 +63,37 @@ def of_run(run: BrainRun, counts: dict | None = None) -> dict:
             "problems": [{"kind": p.get("kind", "other"), "detail": p.get("detail", ""),
                           "sources": p.get("sources", [])} for p in (run.problems or [])],
             "created_at": run.created_at, "finished_at": run.finished_at}
+
+
+def what(row: dict) -> str:
+    """What was wrong with an unhealthy run (`of_run`), as the end of a sentence that starts with it."""
+    if row["health"] == BLIND:
+        return f"read none of the {row['served']} sessions it was served"
+    if row["health"] == PARTIAL:
+        return f"could not read {row['unreceived']} of the {row['served']} sessions it was served"
+    return "reported a problem with its own reading"
+
+
+def said(row: dict) -> str:
+    return "; ".join(f"{p['kind']}: {p['detail'].rstrip('.')}" for p in row["problems"])[:600]
+
+
+def investigate(run: BrainRun, turn) -> None:
+    """A run that ended normally and could not do its job of reading gets a debug turn, like a turn that failed
+    (`auto_debug.on_turn_troubled`): the fault is in canopy's own reading, so an agent looks before any person is told.
+    One investigation per class of trouble, whichever learner hit it. Counts, kinds and the run's scrubbed reports."""
+    row = of_run(run)
+    if row["health"] not in UNHEALTHY:
+        return
+    kinds = "reading" if row["unreceived"] else "+".join(sorted({p["kind"] for p in row["problems"]}))
+    note = f"Learning run {run.pk} of {run.capability.slug} {what(row)}."
+    if told := said(row):
+        note += f" The run said: {told}."
+    note += (" What it could not read does not count as learned, so the next run reads it again. The reading is "
+             "apps/brain/reading.py in canopy-web, the procedure canopy's brain-learn skill.")
+    if run.target_id:
+        note += f" Once the fix is live, run_learning_target with target_id={run.target_id} shows whether it holds."
+    auto_debug.on_turn_troubled(turn, kind=f"learning-run:{kinds}", note=note)
 
 
 def of_targets(target_ids) -> dict[int, dict]:
