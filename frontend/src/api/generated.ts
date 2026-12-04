@@ -10066,7 +10066,9 @@ export interface paths {
         /**
          * Record a recipe run's progress
          * @description What the agent running it (its own login) or anyone who may change the recipe
-         *     records: units, diagnosis, next change, headline, the state document, and steps,
+         *     records: its title, the person's request verbatim (`request_as_sent`, `request_source`),
+         *     the exact `prompt` the agent received, units (each may carry its own exact `prompt`),
+         *     diagnosis, next change, headline, the state document, and steps,
          *     artifacts and verdicts (upserted on the run's own steps). `base_version` other than
          *     the run's `state_version` is a 409; an artifact or verdict on a step the run does
          *     not have is a 404.
@@ -10089,8 +10091,9 @@ export interface paths {
          *     any earlier run (a clean test); `builds_on` feeds in the outputs and diagnoses of
          *     `builds_on` (default: the run copied), to extend and correct, not repeat. `version`
          *     is a number or `latest`; `request_as_sent` replaces the request, `inputs` override the
-         *     copied run's. `dispatch` also queues a turn for the agent, under the same gates as
-         *     any agent turn (a 403 or 422 from them writes nothing).
+         *     copied run's; `title` names the new run. Its prompt is composed from the version.
+         *     `dispatch` also queues a turn for the agent, under the same gates as any agent turn
+         *     (a 403 or 422 from them writes nothing).
          */
         readonly post: operations["recipes_run_copy"];
         readonly delete?: never;
@@ -10145,7 +10148,9 @@ export interface paths {
         readonly head?: never;
         /**
          * Change a recipe
-         * @description Its title, purpose, skill, reference, metrics, capture evidence and retention,
+         * @description Its title, purpose, where it stands (`standing`), skill, reference, metrics (each a
+         *     name, or an object with `key` and optionally `label`, `format`, `hint`,
+         *     `higher_is_better`), capture evidence and retention,
          *     or its access: moving it to another scope needs you may change it under both the
          *     old and the new. `default_retention_days: 0` clears it. The prompt is versioned:
          *     add a version instead.
@@ -10191,9 +10196,12 @@ export interface paths {
          * Start a recipe run
          * @description A new run, `<slug>-YYYY-MM-DD-NNN`, on `agent` (default the recipe's). `fresh`
          *     carries nothing of earlier runs; `builds_on` names earlier runs of this recipe whose
-         *     outputs and diagnoses are fed into its prompt. `request_as_sent` defaults to the
-         *     version's request template rendered with `inputs`. `dispatch` also queues a turn for the agent,
-         *     under the same gates as any agent turn.
+         *     outputs and diagnoses are fed into its prompt. `request_as_sent` is the person's own
+         *     message, verbatim, and `request_source` where and when it was sent; with no message
+         *     both stay blank. `prompt` is the exact text the agent received; left out, it is
+         *     composed from the version with `inputs` (and, on `dispatch`, replaced by what the
+         *     queued turn is told). `title` names the run. `dispatch` also queues a turn for the
+         *     agent, under the same gates as any agent turn.
          */
         readonly post: operations["recipes_run_create"];
         readonly delete?: never;
@@ -41291,6 +41299,13 @@ export interface components {
         readonly RecipeLastRunOut: {
             /** Ext Id */
             readonly ext_id: string;
+            /**
+             * Title
+             * @default
+             */
+            readonly title: string;
+            /** Version */
+            readonly version: number;
             /** Status */
             readonly status: string;
             /** Headline */
@@ -41313,6 +41328,11 @@ export interface components {
             readonly title: string;
             /** Purpose */
             readonly purpose: string;
+            /**
+             * Standing
+             * @default
+             */
+            readonly standing: string;
             /**
              * Access Scope
              * @enum {string}
@@ -41371,6 +41391,11 @@ export interface components {
             readonly title: string;
             /** Purpose */
             readonly purpose: string;
+            /**
+             * Standing
+             * @default
+             */
+            readonly standing: string;
             /**
              * Access Scope
              * @enum {string}
@@ -41451,6 +41476,11 @@ export interface components {
              */
             readonly purpose: string;
             /**
+             * Standing
+             * @default
+             */
+            readonly standing: string;
+            /**
              * Access Scope
              * @default workspace
              * @enum {string}
@@ -41509,10 +41539,20 @@ export interface components {
             readonly version: number;
             /** Ext Id */
             readonly ext_id: string;
+            /**
+             * Title
+             * @default
+             */
+            readonly title: string;
             /** Request As Sent */
             readonly request_as_sent: string;
             /** Request As Sent By */
             readonly request_as_sent_by: string;
+            /**
+             * Request Source
+             * @default
+             */
+            readonly request_source: string;
             /** Status */
             readonly status: string;
             /** Steps */
@@ -41533,6 +41573,8 @@ export interface components {
             readonly headline: {
                 readonly [key: string]: unknown;
             };
+            /** Metrics */
+            readonly metrics?: readonly unknown[];
             /**
              * Created At
              * Format: date-time
@@ -41565,6 +41607,11 @@ export interface components {
         readonly RecipeRunOut: {
             /** Ext Id */
             readonly ext_id: string;
+            /**
+             * Title
+             * @default
+             */
+            readonly title: string;
             /** Workspace */
             readonly workspace: string;
             /** Recipe */
@@ -41586,6 +41633,11 @@ export interface components {
             readonly request_as_sent: string;
             /** Request As Sent By */
             readonly request_as_sent_by: string;
+            /**
+             * Request Source
+             * @default
+             */
+            readonly request_source: string;
             /** Status */
             readonly status: string;
             /** Headline */
@@ -41597,6 +41649,11 @@ export interface components {
              * @default
              */
             readonly summary_line: string;
+            /**
+             * Next Change
+             * @default
+             */
+            readonly next_change: string;
             /** Skills */
             readonly skills: readonly components["schemas"]["SkillUse"][];
             /** Delete After */
@@ -41623,12 +41680,15 @@ export interface components {
             };
             /** Prompt */
             readonly prompt: string;
+            /**
+             * Prompt Exact
+             * @default false
+             */
+            readonly prompt_exact: boolean;
             /** Units */
             readonly units: readonly components["schemas"]["UnitIn"][];
             /** Diagnosis */
             readonly diagnosis: string;
-            /** Next Change */
-            readonly next_change: string;
             /** State */
             readonly state: {
                 readonly [key: string]: unknown;
@@ -41659,6 +41719,11 @@ export interface components {
              * @default
              */
             readonly note: string;
+            /**
+             * Prompt
+             * @default
+             */
+            readonly prompt: string;
         };
         /** ArtifactWrite */
         readonly ArtifactWrite: {
@@ -41686,10 +41751,16 @@ export interface components {
         };
         /** RecipeRunPatch */
         readonly RecipeRunPatch: {
+            /** Title */
+            readonly title?: string | null;
             /** Request As Sent */
             readonly request_as_sent?: string | null;
             /** Request As Sent By */
             readonly request_as_sent_by?: string | null;
+            /** Request Source */
+            readonly request_source?: string | null;
+            /** Prompt */
+            readonly prompt?: string | null;
             /** Units */
             readonly units?: readonly components["schemas"]["UnitIn"][] | null;
             /** Diagnosis */
@@ -41773,6 +41844,11 @@ export interface components {
              * @default latest
              */
             readonly version: number | "latest";
+            /**
+             * Title
+             * @default
+             */
+            readonly title: string;
             /** Request As Sent */
             readonly request_as_sent?: string | null;
             /** Inputs */
@@ -41813,6 +41889,8 @@ export interface components {
             readonly title?: string | null;
             /** Purpose */
             readonly purpose?: string | null;
+            /** Standing */
+            readonly standing?: string | null;
             /** Access Scope */
             readonly access_scope?: ("workspace" | "project" | "agent") | null;
             /** Project */
@@ -41838,6 +41916,11 @@ export interface components {
         readonly RecipeRunSummaryOut: {
             /** Ext Id */
             readonly ext_id: string;
+            /**
+             * Title
+             * @default
+             */
+            readonly title: string;
             /** Workspace */
             readonly workspace: string;
             /** Recipe */
@@ -41859,6 +41942,11 @@ export interface components {
             readonly request_as_sent: string;
             /** Request As Sent By */
             readonly request_as_sent_by: string;
+            /**
+             * Request Source
+             * @default
+             */
+            readonly request_source: string;
             /** Status */
             readonly status: string;
             /** Headline */
@@ -41870,6 +41958,11 @@ export interface components {
              * @default
              */
             readonly summary_line: string;
+            /**
+             * Next Change
+             * @default
+             */
+            readonly next_change: string;
             /** Skills */
             readonly skills: readonly components["schemas"]["SkillUse"][];
             /** Delete After */
@@ -41901,6 +41994,11 @@ export interface components {
             /** Agent */
             readonly agent?: string | null;
             /**
+             * Title
+             * @default
+             */
+            readonly title: string;
+            /**
              * Request As Sent
              * @default
              */
@@ -41910,6 +42008,13 @@ export interface components {
              * @default
              */
             readonly request_as_sent_by: string;
+            /**
+             * Request Source
+             * @default
+             */
+            readonly request_source: string;
+            /** Prompt */
+            readonly prompt?: string | null;
             /** Inputs */
             readonly inputs?: {
                 readonly [key: string]: unknown;

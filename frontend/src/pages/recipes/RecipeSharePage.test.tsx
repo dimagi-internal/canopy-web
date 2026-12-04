@@ -36,8 +36,12 @@ describe('RecipeSharePage', () => {
     expect(shared).toHaveBeenCalledWith('tok123', 'connect')
     expect(screen.getByText('Open data first')).toBeTruthy()
     expect(screen.getByText('79 rows')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Benin list' })).toBeTruthy()
-    expect(screen.getByText('harvest member lists')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: SHARED.title })).toBeTruthy()
+    expect(screen.getByTestId('request-source').textContent).toBe('Slack DM to ACE, 3 Dec 2026')
+    expect(screen.getByRole('link', { name: 'Combined list and scores' })).toBeTruthy()
+    expect(screen.getByText('Recall vs reference', { selector: 'dt' })).toBeTruthy()
+    expect(screen.getByText('47%', { selector: 'dd' })).toBeTruthy()
+    expect(screen.getByText(/Harvest member lists first/)).toBeTruthy()
   })
 
   it('links no session, shows no prompt and offers no action', async () => {
@@ -46,7 +50,7 @@ describe('RecipeSharePage', () => {
     await screen.findByTestId('request-bubble')
     expect(screen.queryByRole('link', { name: 'Open session' })).toBeNull()
     expect(screen.queryByText('Session')).toBeNull()
-    expect(screen.queryByTestId('version-prompt')).toBeNull()
+    expect(screen.queryByText(/Exact prompt/)).toBeNull()
     expect(screen.queryByText(/Prompt/)).toBeNull()
     for (const name of ['Run again', 'Share', 'Delete']) expect(screen.queryByRole('button', { name })).toBeNull()
     expect(document.querySelectorAll('a[href*="/sessions/"]')).toHaveLength(0)

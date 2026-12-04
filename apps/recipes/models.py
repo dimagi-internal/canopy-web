@@ -54,6 +54,8 @@ class Recipe(models.Model):
     slug = models.SlugField(max_length=80)
     title = models.CharField(max_length=200)
     purpose = models.CharField(max_length=300, blank=True, default="", help_text="One plain line.")
+    #: Where the work stands now, in a few plain sentences (the recipe page's "Where it stands").
+    standing = models.TextField(blank=True, default="", db_default="")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                                    on_delete=models.SET_NULL, related_name="recipes_created")
     access_scope = models.CharField(max_length=10, choices=SCOPE_CHOICES, default=WORKSPACE)
@@ -67,6 +69,9 @@ class Recipe(models.Model):
     skill = models.CharField(max_length=200, blank=True, default="", help_text='e.g. "ace:rfi-outreach-list".')
     reference = models.JSONField(default=dict, blank=True,
                                  help_text="What a run is scored against. A reference, not ground truth.")
+    #: The numbers a run is read by, in display order: a name, or an object with `key` and
+    #: optionally `label`, `format` (`schemas.METRIC_FORMATS`), `hint`, `higher_is_better`
+    #: and any other keys a capture keeps (`question`, `tool`).
     metrics = models.JSONField(default=list, blank=True)
     made_from = models.JSONField(default=dict, blank=True,
                                  help_text="Capture evidence: artifact, sessions, timeline, rules from corrections.")
@@ -153,16 +158,21 @@ class RecipeRun(models.Model):
     agent_run = models.OneToOneField(AgentRun, on_delete=models.CASCADE, related_name="recipe_run")
     recipe = models.ForeignKey(Recipe, on_delete=models.CASCADE, related_name="runs")
     version = models.ForeignKey(RecipeVersion, on_delete=models.RESTRICT, related_name="runs")
-    #: The prompt this run was given: its version's, rendered with `inputs`, plus the
-    #: earlier runs it builds on (`services.compose_prompt`).
+    #: The prompt this run was given. Exactly the text sent when `prompt_exact` (written by
+    #: whoever recorded the run, or the turn a dispatch queued); otherwise composed from its
+    #: version with `inputs` and the earlier runs it builds on (`services.compose_prompt`).
     prompt = models.TextField(blank=True, default="")
+    prompt_exact = models.BooleanField(default=False, db_default=False)
+    #: The person's own message, verbatim; blank when no person's message was recorded.
     request_as_sent = models.TextField(blank=True, default="")
-    #: Who sent the request, or "reconstructed" when it was written after the fact.
     request_as_sent_by = models.CharField(max_length=200, blank=True, default="")
+    #: Where and when it was sent, in a few words ("Slack DM to ACE, 3 Dec 2026").
+    request_source = models.CharField(max_length=300, blank=True, default="", db_default="")
     inputs = models.JSONField(default=dict, blank=True)
     start = models.CharField(max_length=10, choices=START_CHOICES, default=FRESH)
     builds_on = models.ManyToManyField("self", symmetrical=False, blank=True, related_name="built_upon_by")
-    #: Per unit of work: {unit, session_id, skills: [{name, n}], note}.
+    #: Per unit of work: {unit, session_id, skills: [{name, n}], note, prompt} (`prompt`: the
+    #: exact text that unit's agent received).
     units = models.JSONField(default=list, blank=True)
     diagnosis = models.TextField(blank=True, default="")
     next_change = models.TextField(blank=True, default="")

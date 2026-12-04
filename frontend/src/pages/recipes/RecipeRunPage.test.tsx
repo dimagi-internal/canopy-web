@@ -30,6 +30,11 @@ function page() {
   )
 }
 
+async function openMore() {
+  fireEvent.click(await screen.findByTestId('run-more'))
+  await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Delete…' })).toBeTruthy())
+}
+
 beforeEach(() => {
   getRun.mockImplementation((ext: string) => Promise.resolve(ext === RUN.ext_id ? RUN : { ...RUN, ext_id: ext, start: 'fresh', builds_on: [] }))
 })
@@ -39,40 +44,108 @@ afterEach(() => {
 })
 
 describe('RecipeRunPage', () => {
-  it('shows the request as sent, with inputs, the version prompt and the runs it built on folded beneath', async () => {
+  it('reads top-down: its title, the ext id small, one line of what it found, then its metrics', async () => {
+    page()
+    const h1 = await screen.findByRole('heading', { level: 1 })
+    expect(h1.textContent).toBe(NEW_RUN.title)
+    expect(screen.getByTestId('run-ext-id').textContent).toBe(RUN.ext_id)
+    expect(screen.getByTestId('run-summary').textContent).toBe(RUN.summary_line)
+    const metrics = document.querySelector('header dl[aria-label="Metrics"]')!
+    // The recipe's metrics in its order, then what the run reports beyond them.
+    expect([...metrics.querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['Recall vs reference', 'Grounded', 'Rows', 'New rows'])
+    expect(metrics.querySelector('[data-metric="grounded"] dd')?.textContent).toBe('92%')
+    expect(metrics.querySelector('[data-metric="rows"] dd')?.textContent).toBe('—')
+  })
+
+  it('names an untitled run by its number and version', async () => {
+    getRun.mockResolvedValue({ ...RUN, title: '' })
+    page()
+    expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Run 2 · v2')
+  })
+
+  it('shows the message exactly as sent with where it was sent, and the exact prompt the agent received', async () => {
     page()
     expect((await screen.findByTestId('request-bubble')).textContent).toBe('Can you list partners in Benin?')
     expect(screen.getByText('Sent by Lilianna')).toBeTruthy()
-    expect(screen.getByTestId('version-prompt').textContent).toBe(RECIPE.versions[1].prompt)
+    expect(screen.getByTestId('request-source').textContent).toBe('Slack DM to ACE, 3 Dec 2026')
+    const exact = screen.getByTestId('run-prompt')
+    expect(within(exact).getByText('Exact prompt')).toBeTruthy()
+    expect(within(exact).getByText('The exact text the agent received.')).toBeTruthy()
+    expect(exact.querySelector('pre')?.textContent).toBe('EXACT PROMPT the orchestrator sent')
+    // The version's prompt template is never shown as what was sent.
+    expect(document.body.textContent).not.toContain(RECIPE.versions[1].prompt)
+    expect(screen.queryByTestId('composed-prompt')).toBeNull()
     expect(screen.getByText(/"country": "Benin"/)).toBeTruthy()
     expect(screen.getByRole('link', { name: OLD_RUN.ext_id }).getAttribute('href'))
       .toBe(`/w/connect/recipes/rfi-outreach/runs/${OLD_RUN.ext_id}`)
     expect(screen.getAllByText('Builds on 1 run').length).toBeGreaterThan(0)
   })
 
-  it('shows the steps, each unit with its skills and session, and the output', async () => {
+  it('says no message was recorded rather than inventing one, and labels a composed prompt as composed', async () => {
+    getRun.mockResolvedValue({ ...RUN, request_as_sent: '', request_as_sent_by: '', request_source: '', prompt_exact: false, prompt: 'Find partners.\nOpen data first.' })
+    page()
+    expect((await screen.findByTestId('request-bubble')).textContent).toBe('No person’s message recorded for this run.')
+    expect(screen.queryByText(/Sent by/)).toBeNull()
+    expect(screen.queryByTestId('run-prompt')).toBeNull()
+    expect(screen.getByText('Prompt composed from version 2')).toBeTruthy()
+    expect(screen.getByText(/Not recorded as the text the agent received/)).toBeTruthy()
+  })
+
+  it('shows each unit with its tools, its own files, its session and its exact prompt', async () => {
     page()
     expect(await screen.findByText('Open data first')).toBeTruthy()
-    const unit = screen.getByText('benin').closest('tr')!
+    expect(screen.getByText('Tools and skills used')).toBeTruthy()
+    const unit = screen.getByText('Benin', { selector: 'td' }).closest('tr')!
     expect(within(unit).getByText('79 rows')).toBeTruthy()
     expect(within(unit).getByText('×3')).toBeTruthy()
     expect(within(unit).getByRole('link', { name: 'Open session' }).getAttribute('href')).toBe('/w/connect/sessions/sess-123')
-    expect(screen.getByRole('link', { name: 'Benin list' }).getAttribute('href')).toBe('https://docs.google.com/spreadsheets/d/2')
-    expect(within(screen.getByRole('table', { name: 'Verdicts' })).getByText('passed')).toBeTruthy()
-    expect(screen.getByText('harvest member lists')).toBeTruthy()
+    expect(within(unit).getByRole('link', { name: 'v2 Benin' }).getAttribute('href')).toBe('https://docs.google.com/spreadsheets/d/2')
+    expect(within(unit).getByTestId('unit-prompt-Benin').querySelector('pre')?.textContent).toBe('Benin unit prompt, exactly')
+    // "Niger" is not "Nigeria": that file is no unit's, and Niger recorded no prompt.
+    const niger = screen.getByText('Niger', { selector: 'td' }).closest('tr')!
+    expect(within(niger).queryByRole('link')).toBeNull()
+    expect(within(niger).queryByText('Exact prompt')).toBeNull()
+  })
+
+  it('shows the combined output as Results, the other files folded, and scores by metric name', async () => {
+    page()
+    const results = await screen.findByTestId('run-results')
+    expect(within(results).getByRole('link', { name: 'Combined list and scores' })).toBeTruthy()
+    const more = within(results).getByText('Per-unit files (1)')
+    expect(more.closest('details')?.open).toBe(false)
+    expect(within(results).getByRole('link', { name: 'v2 Nigeria' })).toBeTruthy()
+    expect(document.body.textContent).not.toContain('unit-output')
+    const scores = screen.getByRole('table', { name: 'Scores' })
+    expect([...scores.querySelectorAll('th')].map((t) => t.textContent)).toEqual(['Metric', 'Score', 'Why'])
+    const rows = [...scores.querySelectorAll('tbody tr')].map((r) => [...r.querySelectorAll('td')].map((c) => c.textContent))
+    expect(rows).toEqual([
+      ['Recall vs reference', '47%', 'recall vs reference'],
+      ['Universe estimate', '—', 'about 2,000 applicants'],
+    ])
+    expect(screen.getByText(/Harvest member lists first/)).toBeTruthy()
   })
 
   it('hides the actions when the API says the viewer may not write or delete', async () => {
     getRun.mockResolvedValue({ ...RUN, may_write: false, may_delete: false })
     page()
     await screen.findByTestId('request-bubble')
-    for (const name of ['Run again', 'Share', 'Delete']) expect(screen.queryByRole('button', { name })).toBeNull()
+    for (const name of ['Run again', 'Share', 'Delete', 'More actions']) expect(screen.queryByRole('button', { name })).toBeNull()
   })
 
-  it('offers delete without run again when only deleting is allowed', async () => {
+  it('keeps Delete in the overflow menu, never beside Run again and Share', async () => {
+    page()
+    await screen.findByRole('button', { name: 'Run again' })
+    expect(screen.getByRole('button', { name: 'Share' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: 'Delete…' })).toBeNull()
+    await openMore()
+    expect(screen.getByRole('menuitem', { name: 'Delete…' })).toBeTruthy()
+  })
+
+  it('offers the overflow menu without run again when only deleting is allowed', async () => {
     getRun.mockResolvedValue({ ...RUN, may_write: false, may_delete: true })
     page()
-    expect(await screen.findByRole('button', { name: 'Delete' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'More actions' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull()
   })
 
@@ -134,7 +207,8 @@ describe('RecipeRunPage', () => {
   it('deletes after a confirmation and returns to the recipe', async () => {
     del.mockResolvedValue(undefined)
     page()
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+    await openMore()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete…' }))
     const dialog = await screen.findByRole('dialog')
     expect(del).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete the run' }))

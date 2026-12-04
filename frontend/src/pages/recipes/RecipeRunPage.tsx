@@ -1,6 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Button, CopyButton, Dialog, DialogContent, DialogTitle, Segmented } from 'canopy-ui/ui'
+import { MoreHorizontal } from 'lucide-react'
+import {
+  Button,
+  CopyButton,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Segmented,
+} from 'canopy-ui/ui'
 import {
   copyRecipeRun,
   deleteRecipeRun,
@@ -16,27 +28,31 @@ import { errorText } from '@/api/problem'
 import { withBase } from '@/lib/basePath'
 import { scopedPath, useScopedPath } from '@/lib/scopedLinks'
 import {
-  ArtifactList,
   Block,
   DiagnosisAndNext,
-  HeadlineNumbers,
+  ExactPrompt,
+  MetricValues,
   RequestBubble,
+  RunFiles,
   RunStatus,
   SkillChips,
   StartBadge,
   StepsList,
   UnitsTable,
   VerdictScorecard,
-  metricNames,
+  runTitle,
   shortDate,
+  sortArtifacts,
+  specsFor,
 } from './recipeParts'
 
 /**
- * One run of a recipe, top to bottom: the request as a person would have sent it (with
- * its inputs, the version's prompt and the runs it built on folded beneath), what
- * happened (its steps, and each unit with the skills it used and its session), and the
- * output (artifacts, verdicts, diagnosis, next change). "Run again", "Share" and
- * "Delete" show only where the API says the viewer may.
+ * One run of a recipe, read top to bottom: its title and one line of what it found, its
+ * metrics, the person's message exactly as sent (or a plain "none recorded") with the
+ * exact prompt the agent received, what happened (its steps, and each unit with its
+ * tools, files, session and exact prompt), and the output (results, scores, what it found
+ * and what to change next). "Run again" and "Share" are secondary buttons and "Delete" is
+ * in the "⋯" menu, each only where the API says the viewer may.
  */
 export default function RecipeRunPage() {
   const { slug = '', extId = '', workspace = '' } = useParams()
@@ -79,35 +95,42 @@ export function RunView({
   onShared: (shared: boolean, token: string | null) => void
 }) {
   const scoped = useScopedPath()
-  const version = recipe.versions.find((v) => v.number === run.version)
   const inputs = Object.entries(run.inputs ?? {})
+  const specs = useMemo(() => specsFor(recipe.metrics, [run.headline]), [recipe.metrics, run.headline])
+  const files = useMemo(() => sortArtifacts(run.run.artifacts ?? [], run.units.map((u) => u.unit)), [run.run.artifacts, run.units])
+  const title = runTitle(run, runs)
   return (
-    <div className="mx-auto max-w-5xl p-6">
+    <div className="mx-auto max-w-5xl p-4 sm:p-6">
       <nav className="mb-2 text-[12px] text-muted-foreground">
         <Link className="hover:underline" to={scoped('/recipes')}>Recipes</Link>
         {' / '}
         <Link className="hover:underline" to={scoped(`/recipes/${recipe.slug}`)}>{recipe.title}</Link>
       </nav>
-      <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="font-mono text-xl font-semibold">{run.ext_id}</h1>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">
-            <span>v{run.version}</span>
-            <StartBadge start={run.start} buildsOn={run.builds_on} />
-            <RunStatus status={run.status} />
-            <span>
-              started by {run.created_by || 'someone'} · {shortDate(run.created_at)} · on {run.agent}
-            </span>
+      <header className="mb-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="break-words text-xl font-semibold">{title}</h1>
+            <p className="m-0 mt-0.5 break-all font-mono text-[11px] text-muted-foreground" data-testid="run-ext-id">{run.ext_id}</p>
           </div>
-          <div className="mt-2">
-            <HeadlineNumbers headline={run.headline} metrics={metricNames(recipe.metrics)} limit={6} />
-          </div>
+          <RunActions run={run} runs={runs} onShared={onShared} />
         </div>
-        <RunActions run={run} runs={runs} onShared={onShared} />
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">
+          <span>v{run.version}</span>
+          <StartBadge start={run.start} buildsOn={run.builds_on} />
+          <RunStatus status={run.status} />
+          <span>
+            started by {run.created_by || 'someone'} · {shortDate(run.created_at)} · on {run.agent}
+          </span>
+        </div>
+        {run.summary_line && <p className="m-0 mt-3 text-[14px] text-foreground-secondary" data-testid="run-summary">{run.summary_line}</p>}
+        <div className="mt-3">
+          <MetricValues headline={run.headline} specs={specs} extras />
+        </div>
       </header>
 
       <Block title="The request" id="run-request">
-        <RequestBubble text={run.request_as_sent} by={run.request_as_sent_by} />
+        <RequestBubble text={run.request_as_sent} by={run.request_as_sent_by} source={run.request_source} />
+        {run.prompt_exact && run.prompt && <ExactPrompt text={run.prompt} testId="run-prompt" />}
         <details className="mt-3 text-[13px]">
           <summary className="cursor-pointer text-[12px] text-primary">How it was run</summary>
           <dl className="mt-2 space-y-2">
@@ -116,7 +139,7 @@ export function RunView({
               <dd className="m-0">
                 {run.start === 'builds_on' ? (
                   <>
-                    Built on{' '}
+                    Given the outputs and diagnoses of{' '}
                     {run.builds_on.map((ext, i) => (
                       <span key={ext}>
                         {i > 0 && ', '}
@@ -125,7 +148,7 @@ export function RunView({
                     ))}
                   </>
                 ) : (
-                  'Fresh: nothing of earlier runs'
+                  'Started fresh: no earlier runs were given to this run'
                 )}
                 {run.forked_from && (
                   <>
@@ -145,14 +168,19 @@ export function RunView({
                 )}
               </dd>
             </div>
-            <div>
-              <dt className="text-muted-foreground">Prompt of version {run.version}</dt>
-              <dd className="m-0">
-                <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-2 text-[12px]" data-testid="version-prompt">
-                  {version?.prompt ?? run.prompt}
-                </pre>
-              </dd>
-            </div>
+            {!run.prompt_exact && run.prompt && (
+              <div>
+                <dt className="text-muted-foreground">Prompt composed from version {run.version}</dt>
+                <dd className="m-0">
+                  <p className="m-0 mb-1 text-[12px] text-muted-foreground">
+                    Built from the version’s prompt and this run’s inputs. Not recorded as the text the agent received.
+                  </p>
+                  <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-2 text-[12px]" data-testid="composed-prompt">
+                    {run.prompt}
+                  </pre>
+                </dd>
+              </div>
+            )}
           </dl>
         </details>
       </Block>
@@ -161,15 +189,15 @@ export function RunView({
         <StepsList steps={run.run.steps} />
         {run.skills.length > 0 && (
           <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
-            Skills used <SkillChips skills={run.skills} />
+            Tools and skills used <SkillChips skills={run.skills} />
           </div>
         )}
-        <UnitsTable units={run.units} sessionHref={(id) => scoped(`/sessions/${encodeURIComponent(id)}`)} />
+        <UnitsTable units={run.units} files={files.byUnit} sessionHref={(id) => scoped(`/sessions/${encodeURIComponent(id)}`)} />
       </Block>
 
       <Block title="The output" id="run-output">
-        <ArtifactList artifacts={run.run.artifacts} />
-        <VerdictScorecard verdicts={run.run.verdicts} />
+        <RunFiles results={files.results} rest={files.rest} />
+        <VerdictScorecard verdicts={run.run.verdicts} specs={specs} />
         <DiagnosisAndNext diagnosis={run.diagnosis} nextChange={run.next_change} />
       </Block>
     </div>
@@ -181,15 +209,27 @@ function RunActions({ run, runs, onShared }: { run: RecipeRun; runs: RecipeRunSu
   if (!run.may_write && !run.may_delete) return null
   const close = () => setOpen(null)
   return (
-    <div className="flex shrink-0 gap-2">
+    <div className="flex shrink-0 items-center gap-2">
       {run.may_write && (
         <>
-          <Button size="sm" onClick={() => setOpen('again')}>Run again</Button>
+          <Button size="sm" variant="outline" onClick={() => setOpen('again')}>Run again</Button>
           <Button size="sm" variant="outline" onClick={() => setOpen('share')}>Share</Button>
         </>
       )}
       {run.may_delete && (
-        <Button size="sm" variant="destructive" onClick={() => setOpen('delete')}>Delete</Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            aria-label="More actions"
+            title="More actions"
+            data-testid="run-more"
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border bg-card text-foreground-secondary hover:bg-muted sm:min-h-8 sm:min-w-8"
+          >
+            <MoreHorizontal aria-hidden="true" className="size-4" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem className="text-destructive" onClick={() => setOpen('delete')}>Delete…</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
       {open === 'again' && <RunAgainDialog run={run} runs={runs} onClose={close} />}
       {open === 'share' && <ShareDialog run={run} onClose={close} onShared={onShared} />}
@@ -273,8 +313,8 @@ export function RunAgainDialog({ run, runs, onClose }: { run: RecipeRun; runs: R
               {earlier.map((r) => (
                 <label key={r.ext_id} className="flex items-center gap-2">
                   <input type="checkbox" checked={buildsOn.includes(r.ext_id)} onChange={() => toggle(r.ext_id)} />
-                  <span className="font-mono text-[12px]">{r.ext_id}</span>
-                  <span className="text-[12px] text-muted-foreground">v{r.version}</span>
+                  <span className="text-[12px]">{runTitle(r, earlier)}</span>
+                  <span className="font-mono text-[11px] text-muted-foreground">{r.ext_id}</span>
                 </label>
               ))}
             </fieldset>
@@ -377,7 +417,7 @@ function DeleteDialog({ run, onClose }: { run: RecipeRun; onClose: () => void })
   return (
     <Dialog open onOpenChange={(o: boolean) => !o && onClose()}>
       <DialogContent aria-modal="true" className="block w-[calc(100%-2rem)] max-w-md bg-card p-4">
-        <DialogTitle className="mb-2 text-sm font-semibold text-foreground">Delete {run.ext_id}?</DialogTitle>
+        <DialogTitle className="mb-2 text-sm font-semibold text-foreground">Delete {run.title?.trim() || run.ext_id}?</DialogTitle>
         <p className="mb-3 text-[13px] text-muted-foreground">
           The run goes, with its steps, artifacts and verdicts. Documents it links to outside canopy stay where they are.
         </p>

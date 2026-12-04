@@ -74,12 +74,13 @@ def _run_tallies(recipes: list[Recipe]) -> dict[int, tuple[int, RecipeLastRunOut
                       .values("pk")[:1])
     rows = list(Recipe.objects.filter(pk__in=ids).annotate(n=Count("runs"), newest=newest)
                 .values_list("pk", "n", "newest"))
-    last = {run.pk: run for run in RecipeRun.objects.select_related("agent_run")
+    last = {run.pk: run for run in RecipeRun.objects.select_related("agent_run", "recipe", "version")
             .filter(pk__in=[pk for _, _, pk in rows if pk])}
     out: dict[int, tuple[int, RecipeLastRunOut | None]] = {}
     for pk, n, newest_pk in rows:
         run = last.get(newest_pk)
-        out[pk] = (n, RecipeLastRunOut(ext_id=run.agent_run.ext_id or "", status=run.agent_run.status or RUNNING,
+        out[pk] = (n, RecipeLastRunOut(ext_id=run.agent_run.ext_id or "", title=services.run_title(run),
+                                       version=run.version.number, status=run.agent_run.status or RUNNING,
                                        headline=run.headline or {}, created_at=run.created_at)
                    if run is not None else None)
     return out
@@ -92,7 +93,8 @@ def _recipe_out(request, r: Recipe, *, detail: bool = False, tally=None):
     run_count, last_run = tally if tally is not None else _run_tallies([r]).get(r.pk, (0, None))
     user = access._user(request)
     data = dict(
-        workspace=r.workspace_id, slug=r.slug, title=r.title, purpose=r.purpose, access_scope=r.access_scope,
+        workspace=r.workspace_id, slug=r.slug, title=r.title, purpose=r.purpose, standing=r.standing,
+        access_scope=r.access_scope,
         project=r.project.address if r.project_id else None, agent=r.agent.slug if r.agent_id else None,
         skill=r.skill, reference=r.reference or {}, metrics=r.metrics or [], made_from=r.made_from or {},
         default_retention_days=r.default_retention_days, latest_version=latest,
@@ -127,12 +129,14 @@ def _first_line(*texts: str, limit: int = 200) -> str:
 def _run_fields(run: RecipeRun) -> dict:
     ar = run.agent_run
     return dict(
-        ext_id=ar.ext_id or "", workspace=run.recipe.workspace_id, recipe=run.recipe.slug,
+        ext_id=ar.ext_id or "", title=services.run_title(run), workspace=run.recipe.workspace_id,
+        recipe=run.recipe.slug,
         version=run.version.number, agent=ar.agent.slug, start=run.start,
         builds_on=sorted(run.builds_on.values_list("agent_run__ext_id", flat=True)),
         forked_from=ar.forked_from.ext_id if ar.forked_from_id and ar.forked_from else None,
-        request_as_sent=run.request_as_sent, request_as_sent_by=run.request_as_sent_by, status=ar.status or RUNNING,
-        headline=run.headline or {}, summary_line=_first_line(run.diagnosis, run.next_change),
+        request_as_sent=run.request_as_sent, request_as_sent_by=run.request_as_sent_by,
+        request_source=run.request_source, status=ar.status or RUNNING, headline=run.headline or {},
+        summary_line=_first_line(run.diagnosis, run.next_change), next_change=run.next_change,
         skills=_skills(run.units), delete_after=run.delete_after,
         shared=bool(run.share_token), turn_id=str(run.turn_id) if run.turn_id else None,
         created_by=_email(run.created_by), created_at=run.created_at, updated_at=run.updated_at,
@@ -148,8 +152,8 @@ def _run_out(request, run: RecipeRun) -> RecipeRunOut:
     user = access._user(request)
     writer = access.may_write_run(user, run)
     return RecipeRunOut(
-        **_run_fields(run), inputs=run.inputs or {}, prompt=run.prompt, units=run.units or [],
-        diagnosis=run.diagnosis, next_change=run.next_change, state=ar.state or {},
+        **_run_fields(run), inputs=run.inputs or {}, prompt=run.prompt, prompt_exact=run.prompt_exact,
+        units=run.units or [], diagnosis=run.diagnosis, state=ar.state or {},
         state_version=ar.state_version, share_token=run.share_token if writer else None,
         may_write=writer, may_delete=access.may_delete(user, run.recipe, run),
         run=DbRunStore().get_run(ar.agent.slug, str(ar.pk)),
@@ -238,17 +242,20 @@ def _enqueue(request, run: RecipeRun, workspace, initiator, routing) -> None:
     from apps.harness.models import Turn  # noqa: PLC0415 — as above
 
     ext_id = run.agent_run.ext_id
+    sent = services.dispatch_prompt(run)
     turn, _created = harness.enqueue_turn(
         agent=run.agent_run.agent, workspace=workspace, origin=Turn.ORIGIN_API,
-        idempotency_key=f"recipe-run:{ext_id}", prompt=services.dispatch_prompt(run),
+        idempotency_key=f"recipe-run:{ext_id}", prompt=sent,
         origin_ref={"recipe_run": ext_id}, routing=routing, enqueued_by=request.user, initiator=initiator,
     )
-    run.turn = turn
-    run.save(update_fields=["turn", "updated_at"])
+    # What the turn was told is the run's exact prompt.
+    run.turn, run.prompt, run.prompt_exact = turn, sent, True
+    run.save(update_fields=["turn", "prompt", "prompt_exact", "updated_at"])
 
 
 def _start(request, recipe: Recipe, *, version, agent_slug, inputs, start, builds_on, request_as_sent,
-           request_as_sent_by, delete_after, dispatch, forked_from=None) -> RecipeRun:
+           request_as_sent_by, delete_after, dispatch, forked_from=None, title="", request_source="",
+           prompt=None) -> RecipeRun:
     access.require_write(request, recipe)
     agent = _run_agent(request, recipe, agent_slug)
     gates = _dispatch_gates(request, agent) if dispatch else None
@@ -258,7 +265,7 @@ def _start(request, recipe: Recipe, *, version, agent_slug, inputs, start, build
                 recipe, version=services.version_named(recipe, version), agent=agent, inputs=inputs,
                 start=start, builds_on=builds_on, request_as_sent=request_as_sent,
                 request_as_sent_by=request_as_sent_by, delete_after=delete_after, by=request.user,
-                forked_from=forked_from,
+                forked_from=forked_from, title=title, request_source=request_source, prompt=prompt,
             )
             if gates is not None:
                 _enqueue(request, run, *gates)
@@ -305,7 +312,8 @@ def recipes_create(request: HttpRequest, payload: RecipeCreateIn) -> Status:
     if payload.slug in RESERVED_SLUGS:
         raise HttpError(422, f"'{payload.slug}' is not a recipe slug: it names a route")
     recipe = Recipe(
-        workspace=ws, slug=payload.slug, title=payload.title, purpose=payload.purpose, skill=payload.skill,
+        workspace=ws, slug=payload.slug, title=payload.title, purpose=payload.purpose, standing=payload.standing,
+        skill=payload.skill,
         reference=payload.reference, metrics=payload.metrics, made_from=payload.made_from,
         default_retention_days=payload.default_retention_days, created_by=request.user,
     )
@@ -342,13 +350,14 @@ def recipes_run_shared(request: HttpRequest, token: str, ws: str = "") -> Recipe
     read = DbRunStore().get_run(ar.agent.slug, str(ar.pk))
     return RecipeRunSharedOut(
         workspace=run.recipe.workspace_id, recipe=run.recipe.slug, recipe_title=run.recipe.title,
-        version=run.version.number, ext_id=ar.ext_id or "", request_as_sent=run.request_as_sent,
-        request_as_sent_by=run.request_as_sent_by, status=ar.status or RUNNING, steps=read.steps,
+        version=run.version.number, ext_id=ar.ext_id or "", title=services.run_title(run),
+        request_as_sent=run.request_as_sent, request_as_sent_by=run.request_as_sent_by,
+        request_source=run.request_source, status=ar.status or RUNNING, steps=read.steps,
         artifacts=read.artifacts, verdicts=read.verdicts, skills=_skills(run.units),
         units=[SharedUnit(unit=u.get("unit", ""), skills=u.get("skills") or [], note=u.get("note", ""))
                for u in run.units or []],
         diagnosis=run.diagnosis, next_change=run.next_change, headline=run.headline or {},
-        created_at=run.created_at,
+        metrics=run.recipe.metrics or [], created_at=run.created_at,
     )
 
 
@@ -368,7 +377,9 @@ def recipes_run_get(request: HttpRequest, ext_id: str) -> RecipeRunOut:
 @gate("content.write", "project-member", "agent-edit", "agent-login", kind="content")  # `access.may_write_run`
 def recipes_run_update(request: HttpRequest, ext_id: str, payload: RecipeRunPatch) -> RecipeRunOut:
     """What the agent running it (its own login) or anyone who may change the recipe
-    records: units, diagnosis, next change, headline, the state document, and steps,
+    records: its title, the person's request verbatim (`request_as_sent`, `request_source`),
+    the exact `prompt` the agent received, units (each may carry its own exact `prompt`),
+    diagnosis, next change, headline, the state document, and steps,
     artifacts and verdicts (upserted on the run's own steps). `base_version` other than
     the run's `state_version` is a 409; an artifact or verdict on a step the run does
     not have is a 404."""
@@ -384,6 +395,8 @@ def recipes_run_update(request: HttpRequest, ext_id: str, payload: RecipeRunPatc
                                      f"not {payload.base_version}")
             ar.state = payload.state
             ar.state_version += 1
+        if payload.title is not None:
+            ar.label = payload.title or run.recipe.title
         if payload.status is not None:
             ar.status = payload.status
             ar.completed_at = None if payload.status == RUNNING else (ar.completed_at or timezone.now())
@@ -400,8 +413,11 @@ def recipes_run_update(request: HttpRequest, ext_id: str, payload: RecipeRunPatc
                                      passed=v.passed, criteria=v.criteria, rationale=v.rationale)
         except ObjectDoesNotExist:
             raise HttpError(404, f"run '{ext_id}' has no such step: add it in `steps` first") from None
-        fields = {k: getattr(payload, k) for k in ("request_as_sent", "request_as_sent_by", "diagnosis", "next_change",
-                                                   "headline") if getattr(payload, k) is not None}
+        fields = {k: getattr(payload, k) for k in ("request_as_sent", "request_as_sent_by", "request_source",
+                                                   "diagnosis", "next_change", "headline")
+                  if getattr(payload, k) is not None}
+        if payload.prompt is not None:
+            fields["prompt"], fields["prompt_exact"] = payload.prompt, bool(payload.prompt)
         if payload.units is not None:
             fields["units"] = [u.model_dump() for u in payload.units]
         if payload.delete_after is not None:
@@ -423,8 +439,9 @@ def recipes_run_copy(request: HttpRequest, ext_id: str, payload: RecipeRunCopyIn
     any earlier run (a clean test); `builds_on` feeds in the outputs and diagnoses of
     `builds_on` (default: the run copied), to extend and correct, not repeat. `version`
     is a number or `latest`; `request_as_sent` replaces the request, `inputs` override the
-    copied run's. `dispatch` also queues a turn for the agent, under the same gates as
-    any agent turn (a 403 or 422 from them writes nothing)."""
+    copied run's; `title` names the new run. Its prompt is composed from the version.
+    `dispatch` also queues a turn for the agent, under the same gates as any agent turn
+    (a 403 or 422 from them writes nothing)."""
     source = access.run_or_404(request, ext_id)
     recipe = source.recipe
     builds = (payload.builds_on if payload.builds_on is not None else [ext_id]) \
@@ -436,6 +453,8 @@ def recipes_run_copy(request: HttpRequest, ext_id: str, payload: RecipeRunCopyIn
         request_as_sent=source.request_as_sent if payload.request_as_sent is None else payload.request_as_sent,
         request_as_sent_by=_email(request.user) if payload.request_as_sent is not None else source.request_as_sent_by,
         delete_after=payload.delete_after, dispatch=payload.dispatch, forked_from=source.agent_run,
+        title=payload.title,
+        request_source="" if payload.request_as_sent is not None else source.request_source,
     )
     return Status(201, _run_out(request, run))
 
@@ -482,13 +501,15 @@ def recipes_get(request: HttpRequest, slug: str) -> RecipeDetailOut:
 @router.patch("/{slug}/", response={200: RecipeDetailOut, **refusals(422)}, summary="Change a recipe")
 @gate("content.write", "project-member", "agent-edit", setting=True)  # it can change who may read it
 def recipes_update(request: HttpRequest, slug: str, payload: RecipePatch) -> RecipeDetailOut:
-    """Its title, purpose, skill, reference, metrics, capture evidence and retention,
+    """Its title, purpose, where it stands (`standing`), skill, reference, metrics (each a
+    name, or an object with `key` and optionally `label`, `format`, `hint`,
+    `higher_is_better`), capture evidence and retention,
     or its access: moving it to another scope needs you may change it under both the
     old and the new. `default_retention_days: 0` clears it. The prompt is versioned:
     add a version instead."""
     recipe = access.recipe_or_404(request, slug)
     access.require_write(request, recipe)
-    for field in ("title", "purpose", "skill", "reference", "metrics", "made_from"):
+    for field in ("title", "purpose", "standing", "skill", "reference", "metrics", "made_from"):
         value = getattr(payload, field)
         if value is not None:
             setattr(recipe, field, value)
@@ -542,14 +563,17 @@ def recipes_runs_list(request: HttpRequest, slug: str, limit: int = 50) -> list[
 def recipes_run_create(request: HttpRequest, slug: str, payload: RecipeRunStartIn) -> Status:
     """A new run, `<slug>-YYYY-MM-DD-NNN`, on `agent` (default the recipe's). `fresh`
     carries nothing of earlier runs; `builds_on` names earlier runs of this recipe whose
-    outputs and diagnoses are fed into its prompt. `request_as_sent` defaults to the
-    version's request template rendered with `inputs`. `dispatch` also queues a turn for the agent,
-    under the same gates as any agent turn."""
+    outputs and diagnoses are fed into its prompt. `request_as_sent` is the person's own
+    message, verbatim, and `request_source` where and when it was sent; with no message
+    both stay blank. `prompt` is the exact text the agent received; left out, it is
+    composed from the version with `inputs` (and, on `dispatch`, replaced by what the
+    queued turn is told). `title` names the run. `dispatch` also queues a turn for the
+    agent, under the same gates as any agent turn."""
     recipe = access.recipe_or_404(request, slug)
     run = _start(
         request, recipe, version=payload.version, agent_slug=payload.agent, inputs=payload.inputs,
         start=payload.start, builds_on=_runs_of(recipe, payload.builds_on), request_as_sent=payload.request_as_sent,
         request_as_sent_by=payload.request_as_sent_by or _email(request.user), delete_after=payload.delete_after,
-        dispatch=payload.dispatch,
+        dispatch=payload.dispatch, title=payload.title, request_source=payload.request_source, prompt=payload.prompt,
     )
     return Status(201, _run_out(request, run))
