@@ -28,7 +28,7 @@ describe('RecipesPage', () => {
   it('lists each recipe with its scope, latest version, run count and newest run', async () => {
     const row = { ...RECIPE, versions: undefined }
     list.mockResolvedValue([
-      { ...row, last_run: { ext_id: 'rfi-outreach-2026-12-03-001', status: 'complete', headline: { recall: 0.47, grounded: 0.92 }, created_at: '2026-12-03T10:00:00Z' } },
+      { ...row, last_run: { ext_id: 'rfi-outreach-2026-12-03-001', title: '', version: 2, status: 'complete', headline: { recall: 0.47, grounded: { value: 0.92, scope: 'Benin+Liberia' } }, created_at: '2026-12-03T10:00:00Z' } },
       { ...row, slug: 'quiet', title: 'Quiet one', access_scope: 'workspace', project: null, run_count: 0, last_run: null, latest_version: 1 },
       { ...row, slug: 'elsewhere', title: 'In another workspace', workspace: 'other' },
     ])
@@ -39,8 +39,14 @@ describe('RecipesPage', () => {
     expect(within(row1).getByText('Project outreach')).toBeTruthy()
     expect(within(row1).getByText('v2')).toBeTruthy()
     expect(within(row1).getByText('2')).toBeTruthy()
-    expect(within(row1).getByText('recall')).toBeTruthy()
-    expect(within(row1).getByText('0.47')).toBeTruthy()
+    // The recipe's labels and formats, in its order; a metric the run lacks reads "—".
+    expect(within(row1).getByRole('link', { name: 'Run 2 · v2' })).toBeTruthy()
+    const metrics = row1.querySelectorAll('dt')
+    expect([...metrics].map((d) => d.textContent)).toEqual(['Recall vs reference', 'Grounded', 'Rows'])
+    expect(within(row1).getByText('47%')).toBeTruthy()
+    expect(within(row1).getByText('Benin+Liberia')).toBeTruthy()
+    expect(within(row1).getByText('Recall vs reference').getAttribute('title')).toBe('share of the reference rows the run found')
+    expect(row1.querySelector('[data-metric="rows"] dd')?.textContent).toBe('—')
     const row2 = screen.getByRole('link', { name: 'Quiet one' }).closest('tr')!
     expect(within(row2).getByText('Workspace')).toBeTruthy()
     expect(within(row2).getByText('not run yet')).toBeTruthy()

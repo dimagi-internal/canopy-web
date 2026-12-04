@@ -279,7 +279,7 @@ class TestWrite:
 
 
 class TestRuns:
-    def test_create_mints_the_ext_id_and_renders_the_ask(self, w):
+    def test_create_mints_the_ext_id_and_composes_the_prompt(self, w):
         r = _recipe(w)
         c = _client(w["editor"])
         first = _post(c, f"{URL}{r.slug}/runs/", {"inputs": {"n": 12}})
@@ -287,8 +287,10 @@ class TestRuns:
         assert first.status_code == 201, first.content
         a, b = first.json(), second.json()
         assert a["ext_id"] == f"rfi-outreach-{_today()}-001" and b["ext_id"] == f"rfi-outreach-{_today()}-002"
-        assert a["request_as_sent"] == "Can you list 12 partners for the RFI?"
-        assert a["prompt"] == "Find 12 partners." and a["version"] == 1 and a["agent"] == "hal"
+        # No person sent a message, so none is made up from the version's template.
+        assert a["request_as_sent"] == "" and a["request_as_sent_by"] == "" and a["request_source"] == ""
+        assert a["prompt"] == "Find 12 partners." and a["prompt_exact"] is False
+        assert a["version"] == 1 and a["agent"] == "hal"
         ar = AgentRun.objects.get(ext_id=a["ext_id"])
         assert (ar.kind, ar.subject) == ("recipe", "rfi-outreach")
 
@@ -379,6 +381,111 @@ class TestCopy:
         turn = Turn.objects.get(pk=resp.json()["turn_id"])
         assert turn.origin_ref["recipe_run"] == resp.json()["ext_id"]
         assert "recipes_run_update" in turn.prompt and "sheets.example" not in turn.prompt
+        # What the turn was told is recorded as the run's exact prompt.
+        assert resp.json()["prompt"] == turn.prompt and resp.json()["prompt_exact"] is True
+
+
+# ---- what was sent, titles, where a recipe stands, metrics ------------------
+
+
+class TestWhatWasSent:
+    def test_create_records_the_message_its_source_and_the_exact_prompt(self, w):
+        r = _recipe(w)
+        resp = _post(_client(w["editor"]), f"{URL}{r.slug}/runs/", {
+            "request_as_sent": "can you do Benin + Liberia?", "request_as_sent_by": "Lilianna",
+            "request_source": "Slack DM to ACE, 3 Dec 2026", "prompt": "EXACT text sent to the agent",
+            "title": "Benin and Liberia, blind",
+        })
+        assert resp.status_code == 201, resp.content
+        out = resp.json()
+        assert out["request_as_sent"] == "can you do Benin + Liberia?" and out["request_as_sent_by"] == "Lilianna"
+        assert out["request_source"] == "Slack DM to ACE, 3 Dec 2026"
+        assert out["prompt"] == "EXACT text sent to the agent" and out["prompt_exact"] is True
+        assert out["title"] == "Benin and Liberia, blind"
+        assert AgentRun.objects.get(ext_id=out["ext_id"]).label == "Benin and Liberia, blind"
+
+    def test_update_sets_the_exact_prompt_source_title_and_unit_prompts(self, w):
+        run = _run(w, _recipe(w))
+        ext = run.agent_run.ext_id
+        assert _client(w["editor"]).get(f"{URL}runs/{ext}/").json()["prompt_exact"] is False
+        resp = _patch(_client(w["login"]), f"{URL}runs/{ext}/", {
+            "prompt": "what the orchestrator sent", "request_source": "Email to ACE, 2 Dec 2026",
+            "request_as_sent": "Please redo Benin", "title": "Benin redo",
+            "units": [{"unit": "Benin", "prompt": "Benin's exact prompt"}],
+        })
+        assert resp.status_code == 200, resp.content
+        out = resp.json()
+        assert out["prompt"] == "what the orchestrator sent" and out["prompt_exact"] is True
+        assert out["request_source"] == "Email to ACE, 2 Dec 2026" and out["request_as_sent"] == "Please redo Benin"
+        assert out["title"] == "Benin redo" and out["units"][0]["prompt"] == "Benin's exact prompt"
+        listed = _client(w["editor"]).get(f"{URL}{run.recipe.slug}/runs/").json()[0]
+        assert listed["title"] == "Benin redo" and listed["request_source"] == "Email to ACE, 2 Dec 2026"
+
+    def test_a_cleared_title_falls_back_to_none_of_its_own(self, w):
+        run = _run(w, _recipe(w), title="Named")
+        ext = run.agent_run.ext_id
+        assert _client(w["editor"]).get(f"{URL}runs/{ext}/").json()["title"] == "Named"
+        out = _patch(_client(w["editor"]), f"{URL}runs/{ext}/", {"title": ""}).json()
+        assert out["title"] == ""
+        # The generic run pages still read the recipe's title as the label.
+        assert AgentRun.objects.get(ext_id=ext).label == "RFI outreach list"
+
+    def test_a_copy_takes_its_title_and_composes_its_prompt(self, w):
+        source = _run(w, _recipe(w), request_as_sent="list partners", request_source="Slack, 1 Dec",
+                      prompt="exact one")
+        resp = _post(_client(w["editor"]), f"{URL}runs/{source.agent_run.ext_id}/copy",
+                     {"start": "fresh", "title": "Second try"})
+        assert resp.status_code == 201, resp.content
+        out = resp.json()
+        assert out["title"] == "Second try" and out["prompt"] == "Find 10 partners." and out["prompt_exact"] is False
+        assert out["request_as_sent"] == "list partners" and out["request_source"] == "Slack, 1 Dec"
+        edited = _post(_client(w["editor"]), f"{URL}runs/{source.agent_run.ext_id}/copy",
+                       {"start": "fresh", "request_as_sent": "my own words"}).json()
+        assert edited["request_source"] == ""
+
+    def test_a_shared_run_carries_its_title_source_and_the_recipes_metrics(self, w):
+        recipe = _recipe(w)
+        recipe.metrics = [{"key": "recall", "label": "Recall", "format": "percent"}]
+        recipe.save()
+        run = _run(w, recipe, title="Blind v3", request_as_sent="go", request_source="Slack DM, 3 Dec")
+        token = _post(_client(w["editor"]), f"{URL}runs/{run.agent_run.ext_id}/share", {}).json()["share_token"]
+        out = Client().get(f"{URL}shared/{token}/?ws=labs").json()
+        assert out["title"] == "Blind v3" and out["request_source"] == "Slack DM, 3 Dec"
+        assert out["metrics"] == [{"key": "recall", "label": "Recall", "format": "percent"}]
+
+
+class TestRecipeFields:
+    def test_standing_is_set_and_returned(self, w):
+        r = _recipe(w)
+        resp = _patch(_client(w["editor"]), f"{URL}{r.slug}/", {"standing": "v3 ran on 12 countries."})
+        assert resp.status_code == 200, resp.content
+        assert resp.json()["standing"] == "v3 ran on 12 countries."
+        assert _client(w["viewer"]).get(URL).json()[0]["standing"] == "v3 ran on 12 countries."
+
+    def test_metrics_carry_labels_formats_and_hints_and_keep_other_keys(self, w):
+        r = _recipe(w)
+        metrics = [{"key": "recall", "label": "Recall", "format": "percent", "hint": "share found",
+                    "higher_is_better": True, "question": "Did it find them?", "tool": "recipe-eval"},
+                   "rows"]
+        resp = _patch(_client(w["editor"]), f"{URL}{r.slug}/", {"metrics": metrics})
+        assert resp.status_code == 200, resp.content
+        assert resp.json()["metrics"] == metrics
+
+    @pytest.mark.parametrize("bad", [
+        [{"key": "recall", "format": "ratio"}],
+        [{"label": "no key"}],
+        [{"key": "x", "higher_is_better": "yes"}],
+        [3],
+    ])
+    def test_a_malformed_metric_is_refused(self, w, bad):
+        r = _recipe(w)
+        assert _patch(_client(w["editor"]), f"{URL}{r.slug}/", {"metrics": bad}).status_code == 422
+
+    def test_the_last_run_carries_its_title_and_version(self, w):
+        r = _recipe(w)
+        _run(w, r, title="First look")
+        last = _client(w["editor"]).get(URL).json()[0]["last_run"]
+        assert last["title"] == "First look" and last["version"] == 1
 
 
 # ---- sharing and retention --------------------------------------------------
@@ -389,7 +496,8 @@ class TestShare:
         recipe = _recipe(w, scope="project", project=w["mine"])
         run = _run(w, recipe)
         other = _run(w, recipe)
-        run.units = [{"unit": "kenya", "session_id": "secret-session", "skills": [{"name": "s", "n": 1}], "note": ""}]
+        run.units = [{"unit": "kenya", "session_id": "secret-session", "skills": [{"name": "s", "n": 1}], "note": "",
+                      "prompt": "unit-prompt-words"}]
         run.save()
         run.agent_run.state = {"private": "state-words"}
         run.agent_run.save()
@@ -400,7 +508,7 @@ class TestShare:
         assert anon.status_code == 200, anon.content
         body = anon.content.decode()
         assert run.agent_run.ext_id in body and other.agent_run.ext_id not in body
-        for hidden in ("secret-session", "state-words", "Find 10"):
+        for hidden in ("secret-session", "state-words", "Find 10", "unit-prompt-words"):
             assert hidden not in body
         assert Client().get(f"{URL}shared/{token}/?ws=elsewhere").status_code == 404
         assert Client().get(f"{URL}shared/not-the-token/").status_code == 404

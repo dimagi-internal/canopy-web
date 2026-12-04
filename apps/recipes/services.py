@@ -117,11 +117,21 @@ def dispatch_prompt(run: RecipeRun) -> str:
 # ---- runs -------------------------------------------------------------------
 
 
+def run_title(run: RecipeRun) -> str:
+    """The run's own title, kept in its `AgentRun.label`. A run started with none carries
+    the recipe's title there (what the generic run pages show), which is no title of its own."""
+    label = (run.agent_run.label or "").strip()
+    return "" if label == run.recipe.title.strip() else label
+
+
 def start_run(recipe: Recipe, *, version: RecipeVersion, agent, inputs: dict, start: str,
               builds_on: list[RecipeRun], request_as_sent: str, request_as_sent_by: str,
-              delete_after: dt.datetime | None, by, forked_from: AgentRun | None = None) -> RecipeRun:
+              delete_after: dt.datetime | None, by, forked_from: AgentRun | None = None,
+              title: str = "", request_source: str = "", prompt: str | None = None) -> RecipeRun:
     """A new run: its `AgentRun` (kind `recipe`, ext_id `<slug>-YYYY-MM-DD-NNN`, minted
-    race-safe) and its `RecipeRun`, with the prompt it is given composed now."""
+    race-safe) and its `RecipeRun`. `prompt`, when given, is the exact text the agent
+    received; otherwise it is composed now from the version. `request_as_sent` is only
+    ever a person's real message: nothing is filled in when there is none."""
     if start == RecipeRun.FRESH and builds_on:
         raise RecipeError("a fresh run builds on nothing: leave builds_on empty, or start builds_on")
     if start == RecipeRun.BUILDS_ON and not builds_on:
@@ -132,19 +142,22 @@ def start_run(recipe: Recipe, *, version: RecipeVersion, agent, inputs: dict, st
         raise RecipeError("that version is another recipe's")
     if delete_after is None and recipe.default_retention_days:
         delete_after = timezone.now() + dt.timedelta(days=recipe.default_retention_days)
-    prompt = compose_prompt(version, inputs, builds_on)
+    exact = bool(prompt)
+    if not exact:
+        prompt = compose_prompt(version, inputs, builds_on)
     for _attempt in range(5):
         ext_id = next_ext_id(recipe.slug)
         try:
             with transaction.atomic():
                 agent_run = AgentRun.objects.create(
                     agent=agent, project=recipe.project, kind=RUN_KIND, ext_id=ext_id, subject=recipe.slug,
-                    label=recipe.title, mode=AgentRun.AUTO, status="running", forked_from=forked_from,
+                    label=title or recipe.title, mode=AgentRun.AUTO, status="running", forked_from=forked_from,
                 )
                 run = RecipeRun.objects.create(
-                    agent_run=agent_run, recipe=recipe, version=version, prompt=prompt, inputs=inputs,
-                    start=start, request_as_sent=request_as_sent or render(version.request_template, inputs),
-                    request_as_sent_by=request_as_sent_by, delete_after=delete_after,
+                    agent_run=agent_run, recipe=recipe, version=version, prompt=prompt, prompt_exact=exact,
+                    inputs=inputs, start=start, request_as_sent=request_as_sent,
+                    request_as_sent_by=request_as_sent_by if request_as_sent else "",
+                    request_source=request_source if request_as_sent else "", delete_after=delete_after,
                     created_by=by if getattr(by, "is_authenticated", False) else None,
                 )
                 if builds_on:

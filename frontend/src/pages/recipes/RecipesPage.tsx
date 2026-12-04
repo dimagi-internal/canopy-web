@@ -5,12 +5,13 @@ import { listRecipes, type Recipe } from '@/api/recipes'
 import { errorText } from '@/api/problem'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { useScopedPath } from '@/lib/scopedLinks'
-import { HeadlineNumbers, metricNames, shortDate } from './recipeParts'
+import { MetricValues, shortDate, specsFor } from './recipeParts'
 
 /**
  * A workspace's recipes: one-off AI work captured so it can be run again
  * (docs/architecture/recipes.md). One row each, with how far it has been iterated
- * (its latest version and how many runs) and what its newest run scored. The API lists
+ * (its latest version and how many runs) and what its newest run scored, on the recipe's
+ * own metrics (labelled and formatted as the recipe says, "—" where a run lacks one). The API lists
  * only the recipes the viewer's list lets them read.
  */
 export default function RecipesPage() {
@@ -72,10 +73,11 @@ export default function RecipesPage() {
                 <Td density="tight">
                   {r.last_run ? (
                     <>
-                      <Link className="font-mono text-[12px] hover:underline" to={scoped(`/recipes/${r.slug}/runs/${r.last_run.ext_id}`)}>
-                        {shortDate(r.last_run.created_at)}
+                      <Link className="text-[12px] font-medium hover:underline" to={scoped(`/recipes/${r.slug}/runs/${r.last_run.ext_id}`)}>
+                        {r.last_run.title?.trim() || `Run ${r.run_count ?? 1} · v${r.last_run.version}`}
                       </Link>
-                      <HeadlineNumbers headline={r.last_run.headline} metrics={metricNames(r.metrics)} limit={2} />
+                      <span className="ml-1 text-[11px] text-muted-foreground">{shortDate(r.last_run.created_at)}</span>
+                      <MetricValues headline={r.last_run.headline} specs={specsFor(r.metrics, [r.last_run.headline])} limit={3} />
                     </>
                   ) : (
                     <span className="text-muted-foreground">not run yet</span>
