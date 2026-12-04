@@ -148,6 +148,19 @@ def test_a_clone_with_commits_on_no_remote_is_kept_and_named(box):
     assert str(clone) in check["detail"] and "needrestart" in check["detail"]
 
 
+def test_looking_at_a_kept_clone_does_not_make_it_look_used(box):
+    """Once its work is pushed, it goes on the next sweep, not a week after the last one."""
+    cr, scratch, _, origin, _ = box
+    clone = _clone(origin, scratch / "ada-kept")
+    _git("switch", "-qc", "work", cwd=clone)
+    (clone / "new.py").write_text("x\n")
+    _commit(clone, "only here")
+    _age(clone)
+
+    assert cr.sweep_scratch()["kept"]
+    assert not cr._touched_since(clone, time.time() - DAY), _seen(cr, clone)
+
+
 def test_a_branch_not_checked_out_still_counts(box):
     """`git log --branches --not --remotes`: an unpushed branch the clone has
     switched away from is as unrecoverable as the checked-out one."""

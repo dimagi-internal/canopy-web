@@ -9439,8 +9439,11 @@ def _session_cwds_file() -> pathlib.Path:
 
 
 def _git_out(*args: str, timeout: float = 30) -> str | None:
+    # No optional locks: a plain `git status` rewrites `.git/index`, and the disk sweep
+    # reads mtimes to tell an idle checkout from one in use.
     try:
-        r = subprocess.run(["git", *args], capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(["git", *args], capture_output=True, text=True, timeout=timeout,
+                           env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
     except Exception:  # noqa: BLE001
         return None
     return r.stdout if r.returncode == 0 else None
