@@ -16,7 +16,9 @@ from apps.canopy_sessions.models import RunnerBinding
 from apps.harness import claim, routing, services
 from apps.harness import turn_status as ts
 from apps.harness.models import Runner, RunnerAssignment, RunnerDrill, Turn
-from tests.test_midturn_delivery import _ctx, _running, _send
+from tests.fixtures.midturn import midturn_ctx as _ctx
+from tests.fixtures.midturn import running_turn as _running
+from tests.fixtures.midturn import send_message as _send
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

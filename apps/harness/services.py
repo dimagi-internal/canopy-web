@@ -31,6 +31,7 @@ from .claim import DEFAULT_LEASE_SECONDS
 from .ledger import append_events
 from .models import Runner, RunnerDrill, Turn, TurnEvent
 from .routing import EXECUTING, MIDTURN_FAILED
+from .turn_agent_tokens import revoke_for_turn
 
 logger = logging.getLogger(__name__)
 
@@ -793,8 +794,6 @@ def finish_turn(
         raise ValueError(f"finish status must be done|failed|missed|cancelled, got {status!r}")
     # Whatever happens below — terminal, or back to the queue — the turn stops
     # executing on its runner, so the agent logins issued for it die now.
-    from .turn_agent_tokens import revoke_for_turn
-
     revoke_for_turn(turn.pk)
     if sensitivity.is_sensitive(turn):
         result_note = sensitivity.withheld_note(result_note)  # every path below stores it
@@ -1018,8 +1017,6 @@ def requeue_capped(turn: Turn, *, attempt: str, note: str = "") -> bool:
             or stop_asked(turn)
             or RunnerDrill.objects.filter(turn=turn).exists()):
         return False
-    from .turn_agent_tokens import revoke_for_turn
-
     if sensitivity.is_sensitive(turn):
         note = sensitivity.withheld_note(note)
     with transaction.atomic():
