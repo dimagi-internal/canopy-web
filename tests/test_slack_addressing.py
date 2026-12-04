@@ -65,7 +65,7 @@ def test_a_refused_ask_says_why_instead_of_cancelled(slack, installation, hal):
 
     (line,) = _public(slack)
     assert "Not run" in line and "`hal`" in line and "Cancelled." not in line
-    (note,) = _private(slack)
+    note, _unlinked = _private(slack)
     assert "`hal` didn't run this" in note
     assert "didn't name an agent" not in note          # it was named
 
@@ -79,7 +79,7 @@ def test_an_unnamed_ask_routed_to_the_threads_agent_says_so_when_refused(slack, 
             ts="1700000000.000900", thread_ts=THREAD)
     turn = Turn.objects.get()
     assert turn.chat_session == session and turn.status == Turn.CANCELLED
-    (note,) = _private(slack)
+    note, _unlinked = _private(slack)
     assert "didn't name an agent, so it went to `hal`" in note
     assert "canopy doesn't answer messages itself" in note
 
