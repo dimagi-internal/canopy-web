@@ -332,7 +332,7 @@ def test_a_session_that_cannot_move_keeps_the_machine_until_it_is_tried_again(w,
     w.tick()
     w.tick()
     row = w.row()
-    assert "1 session(s) cannot move: it has no Codex login" in row.problem and ("desired", 1) not in aws.calls
+    assert "1 session cannot move: it has no Codex login" in row.problem and ("desired", 1) not in aws.calls
     monkeypatch.setattr(runner_leave, "_movable", real)
     w.tick()
     assert w.row().status == Row.DRAINING, "refused once, kept until someone asks"
@@ -353,7 +353,7 @@ def test_work_that_is_never_stopped_is_a_problem_once_it_is_well_past_the_limit(
     w.tick()
     assert w.row().problem == ""
     w.tick(dt.timedelta(minutes=30) + fleet_replacements.DRAIN_GRACE + dt.timedelta(minutes=1))
-    assert "1 run(s) still going" in w.row().problem and w.row().status == Row.DRAINING
+    assert "1 run still going" in w.row().problem and w.row().status == Row.DRAINING
 
 
 def test_a_held_trees_sessions_keep_the_machine(w, aws):
@@ -515,7 +515,22 @@ def test_another_owners_runner_is_counted_and_never_described(w, aws, monkeypatc
     Runner.objects.filter(instance_id=NEW, fleet_tree=w.tree).update(owner=mo)
     w.tick()
     w.tick()
-    assert w.row().problem.startswith("1 session(s) cannot move.")
+    assert w.row().problem.startswith("1 session cannot move.")
     assert RunnerLeave.objects.get(runner=w.old[1]).started_by_id == mo.pk
     mine = {r["workspace"]: r["mine"] for r in w.c.get(f"{FLEETS}{w.fleet.pk}/replacements").json()[0]["runners"]}
     assert mine == {"dimagi": True, "marshellis": False}
+
+
+def test_a_leave_names_only_the_sessions_its_reader_may_read(w):
+    """Whoever administers a runner may empty it without reading its people's sessions."""
+    mo = User.objects.create_user("mo", "mo@dimagi.com", "pw")
+    WorkspaceMembership.objects.create(user=mo, workspace=w.ws, role=WorkspaceMembership.EDITOR)
+    mine, _ = w.session(w.old[0], "mine")
+    theirs, _ = w.session(w.old[0], "theirs")
+    Session.objects.filter(pk=theirs.pk).update(created_by=mo)
+    w.starting()
+    w.machine(NEW)
+    w.tick()
+    rows = {s["session_id"]: s for s in w.c.get(f"/api/harness/runners/{w.old[0].pk}/leave").json()["sessions"]}
+    assert (rows[str(mine.pk)]["title"], rows[str(mine.pk)]["workspace"]) == ("mine", "dimagi")
+    assert (rows[str(theirs.pk)]["title"], rows[str(theirs.pk)]["workspace"]) == ("", "")

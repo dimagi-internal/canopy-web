@@ -393,6 +393,10 @@ def _look_for_another(view: View, row: Row, why: str) -> tuple[list[str], bool]:
     return [f"{lost}, taking over from {row.instance_id}, {why}"], False
 
 
+def _n(n: int, what: str) -> str:
+    return f"{n} {what}" if n == 1 else f"{n} {what}s"
+
+
 def _tally(row: Row, report: dict) -> None:
     """Add a leave's sessions to the row's: the record outlives the leaves."""
     sessions = dict(row.sessions or {})
@@ -418,12 +422,12 @@ def _standing(fleet: RunnerFleet, row: Row, old: list[Runner], reports: list, no
     if refused:
         whys = {s["why"] for r, rep in reports if r.owner_id == fleet.owner_id
                 for s in rep["sessions"] if s["state"] == RunnerLeave.REFUSED and s["why"]}
-        problems.append(f"{refused} session(s) cannot move" + (f": {'; '.join(sorted(whys))}" if whys else ""))
+        problems.append(f"{_n(refused, 'session')} cannot move" + (f": {'; '.join(sorted(whys))}" if whys else ""))
     if kept:
-        problems.append(f"{kept} moved session(s) left work here that exists nowhere else")
+        problems.append(f"{_n(kept, 'moved session')} left work here that exists nowhere else")
     ends = [rep["deadline"] for _r, rep in reports if rep.get("deadline")]
     if not problems and ends and now >= max(ends) + DRAIN_GRACE:
-        problems.append(f"still not empty well past its time limit ({running} run(s) still going, {left} session(s) "
+        problems.append(f"still not empty well past its time limit ({_n(running, 'run')} still going, {_n(left, 'session')} "
                         "to move): a sensitive conversation or a job is never stopped")
     if not problems:
         return {"note": note}

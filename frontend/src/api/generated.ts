@@ -48894,6 +48894,16 @@ export interface components {
         readonly RunnerLeaveSessionOut: {
             /** Session Id */
             readonly session_id: string;
+            /**
+             * Title
+             * @default
+             */
+            readonly title: string;
+            /**
+             * Workspace
+             * @default
+             */
+            readonly workspace: string;
             /** State */
             readonly state: string;
             /**

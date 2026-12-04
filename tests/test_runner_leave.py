@@ -80,7 +80,7 @@ def test_a_busy_session_moves_when_its_turn_ends_and_a_queued_message_runs_on_th
     running = _turn(s, status=Turn.RUNNING, claimed_by=ctx.old)
     out = _leave(ctx)
     assert (out["moved"], out["remaining"]) == (0, 1)
-    assert "executing" in out["sessions"][0]["why"]
+    assert "still going" in out["sessions"][0]["why"]
     assert _bound_to(s) == ctx.old.id
 
     # A message sent now, pinned to the box ("wait"): the leaving box does not take it.
