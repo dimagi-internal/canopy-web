@@ -65,6 +65,15 @@ class RecipePatch(StrictModel):
     default_retention_days: int | None = Field(default=None, ge=0, le=3650)
 
 
+class RecipeLastRunOut(StrictModel):
+    """The newest run, as a recipe's row shows it."""
+
+    ext_id: str
+    status: str
+    headline: dict
+    created_at: dt.datetime
+
+
 class RecipeOut(StrictModel):
     workspace: str
     slug: str
@@ -83,6 +92,10 @@ class RecipeOut(StrictModel):
     created_at: dt.datetime
     updated_at: dt.datetime
     may_write: bool
+    # Whether the caller may delete the recipe (`access.may_delete`).
+    may_delete: bool
+    run_count: int = 0
+    last_run: RecipeLastRunOut | None = None
 
 
 class RecipeDetailOut(RecipeOut):
@@ -192,6 +205,8 @@ class RecipeRunShareOut(StrictModel):
     share_token: str | None = None
     # The anonymous read of this one run (`recipes_run_shared`).
     api_url: str | None = None
+    # The page a person opens: `/w/<ws>/recipe-share/<token>`, the public viewer.
+    page_url: str | None = None
 
 
 class RecipeRunSummaryOut(StrictModel):
@@ -207,6 +222,8 @@ class RecipeRunSummaryOut(StrictModel):
     request_as_sent_by: str
     status: str
     headline: dict
+    # One line for a run strip: the first line of its diagnosis, else of its next change.
+    summary_line: str = ""
     skills: list[SkillUse]
     delete_after: dt.datetime | None = None
     shared: bool
@@ -225,6 +242,10 @@ class RecipeRunOut(RecipeRunSummaryOut):
     state: dict
     state_version: int
     share_token: str | None = None
+    # What the caller may do with this run: copy, record or share it (`access.may_write_run`),
+    # and delete it (`access.may_delete`).
+    may_write: bool
+    may_delete: bool
     # Steps, artifacts and verdicts: the agent-run read model.
     run: Run
 

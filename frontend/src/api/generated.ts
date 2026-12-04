@@ -41284,6 +41284,25 @@ export interface components {
             /** Result */
             readonly result: unknown;
         };
+        /**
+         * RecipeLastRunOut
+         * @description The newest run, as a recipe's row shows it.
+         */
+        readonly RecipeLastRunOut: {
+            /** Ext Id */
+            readonly ext_id: string;
+            /** Status */
+            readonly status: string;
+            /** Headline */
+            readonly headline: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+        };
         /** RecipeOut */
         readonly RecipeOut: {
             /** Workspace */
@@ -41333,6 +41352,14 @@ export interface components {
             readonly updated_at: string;
             /** May Write */
             readonly may_write: boolean;
+            /** May Delete */
+            readonly may_delete: boolean;
+            /**
+             * Run Count
+             * @default 0
+             */
+            readonly run_count: number;
+            readonly last_run?: components["schemas"]["RecipeLastRunOut"] | null;
         };
         /** RecipeDetailOut */
         readonly RecipeDetailOut: {
@@ -41383,6 +41410,14 @@ export interface components {
             readonly updated_at: string;
             /** May Write */
             readonly may_write: boolean;
+            /** May Delete */
+            readonly may_delete: boolean;
+            /**
+             * Run Count
+             * @default 0
+             */
+            readonly run_count: number;
+            readonly last_run?: components["schemas"]["RecipeLastRunOut"] | null;
             /** Versions */
             readonly versions: readonly components["schemas"]["RecipeVersionOut"][];
         };
@@ -41557,6 +41592,11 @@ export interface components {
             readonly headline: {
                 readonly [key: string]: unknown;
             };
+            /**
+             * Summary Line
+             * @default
+             */
+            readonly summary_line: string;
             /** Skills */
             readonly skills: readonly components["schemas"]["SkillUse"][];
             /** Delete After */
@@ -41597,6 +41637,10 @@ export interface components {
             readonly state_version: number;
             /** Share Token */
             readonly share_token?: string | null;
+            /** May Write */
+            readonly may_write: boolean;
+            /** May Delete */
+            readonly may_delete: boolean;
             readonly run: components["schemas"]["Run"];
         };
         /** UnitIn */
@@ -41751,6 +41795,8 @@ export interface components {
             readonly share_token?: string | null;
             /** Api Url */
             readonly api_url?: string | null;
+            /** Page Url */
+            readonly page_url?: string | null;
         };
         /** RecipeRunShareIn */
         readonly RecipeRunShareIn: {
@@ -41819,6 +41865,11 @@ export interface components {
             readonly headline: {
                 readonly [key: string]: unknown;
             };
+            /**
+             * Summary Line
+             * @default
+             */
+            readonly summary_line: string;
             /** Skills */
             readonly skills: readonly components["schemas"]["SkillUse"][];
             /** Delete After */

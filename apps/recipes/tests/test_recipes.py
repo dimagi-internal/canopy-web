@@ -428,3 +428,62 @@ class TestRetention:
         assert not RecipeRun.objects.filter(pk=gone.pk).exists()
         assert not AgentRun.objects.filter(pk=gone.agent_run_id).exists()
         assert RecipeRun.objects.filter(pk=kept.pk).exists()
+
+
+# ---- what a page needs to draw: permissions and run tallies ------------------
+
+
+class TestPagePayload:
+    """The recipe pages draw "Run again", "Share" and "Delete" only where the API says the
+    viewer may, and the list shows each recipe's run count and newest run."""
+
+    def test_a_run_says_whether_the_viewer_may_write_or_delete_it(self, w):
+        run = _run(w, _recipe(w))
+        ext = run.agent_run.ext_id
+        creator = _client(w["editor"]).get(f"{URL}runs/{ext}/").json()
+        assert (creator["may_write"], creator["may_delete"]) == (True, True)
+        other_editor = _client(w["editor2"]).get(f"{URL}runs/{ext}/").json()
+        assert (other_editor["may_write"], other_editor["may_delete"]) == (True, False)
+        admin = _client(w["admin"]).get(f"{URL}runs/{ext}/").json()
+        assert admin["may_delete"] is True
+        viewer = _client(w["viewer"]).get(f"{URL}runs/{ext}/").json()
+        assert (viewer["may_write"], viewer["may_delete"]) == (False, False)
+
+    def test_a_recipe_says_whether_the_viewer_may_delete_it(self, w):
+        _recipe(w)
+        assert _client(w["editor"]).get(f"{URL}rfi-outreach/").json()["may_delete"] is True
+        assert _client(w["editor2"]).get(f"{URL}rfi-outreach/").json()["may_delete"] is False
+        assert _client(w["viewer"]).get(f"{URL}rfi-outreach/").json()["may_delete"] is False
+
+    def test_the_list_carries_each_recipes_run_count_and_newest_run(self, w):
+        recipe = _recipe(w)
+        _recipe(w, slug="quiet")
+        _run(w, recipe)
+        newest = _run(w, recipe)
+        newest.headline = {"partners": 12}
+        newest.save()
+        rows = {r["slug"]: r for r in _client(w["viewer"]).get(URL).json()}
+        assert rows["rfi-outreach"]["run_count"] == 2
+        assert rows["rfi-outreach"]["last_run"]["ext_id"] == newest.agent_run.ext_id
+        assert rows["rfi-outreach"]["last_run"]["headline"] == {"partners": 12}
+        assert rows["quiet"]["run_count"] == 0 and rows["quiet"]["last_run"] is None
+        detail = _client(w["viewer"]).get(f"{URL}rfi-outreach/").json()
+        assert detail["run_count"] == 2 and detail["last_run"]["ext_id"] == newest.agent_run.ext_id
+
+    def test_a_run_row_carries_one_line_of_its_diagnosis(self, w):
+        recipe = _recipe(w)
+        run = _run(w, recipe)
+        run.diagnosis = "\n  hit the search cap on applicants\nsecond line"
+        run.next_change = "harvest member lists"
+        run.save()
+        quiet = _run(w, recipe)
+        quiet.next_change = "x" * 300
+        quiet.save()
+        rows = {r["ext_id"]: r for r in _client(w["viewer"]).get(f"{URL}rfi-outreach/runs/").json()}
+        assert rows[run.agent_run.ext_id]["summary_line"] == "hit the search cap on applicants"
+        assert len(rows[quiet.agent_run.ext_id]["summary_line"]) == 200
+
+    def test_a_share_names_the_page_a_person_opens(self, w):
+        run = _run(w, _recipe(w))
+        out = _post(_client(w["editor"]), f"{URL}runs/{run.agent_run.ext_id}/share", {}).json()
+        assert out["page_url"].endswith(f"/w/labs/recipe-share/{out['share_token']}")

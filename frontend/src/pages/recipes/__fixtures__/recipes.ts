@@ -1,0 +1,121 @@
+// Shared test data for the recipe pages' tests (not shown to anyone).
+import type { RecipeDetail, RecipeRun, RecipeRunShared, RecipeRunSummary } from '@/api/recipes'
+
+export const RECIPE: RecipeDetail = {
+  workspace: 'connect',
+  slug: 'rfi-outreach',
+  title: 'RFI outreach list',
+  purpose: 'Build a grounded outreach list per country',
+  access_scope: 'project',
+  project: 'connect/outreach',
+  agent: 'ace',
+  skill: 'ace:rfi-outreach-list',
+  reference: {},
+  metrics: ['recall', 'grounded'],
+  made_from: { artifact: 'https://docs.google.com/spreadsheets/d/1', rules_from_corrections: ['every row needs a source'] },
+  default_retention_days: null,
+  latest_version: 2,
+  created_by: 'eddie@dimagi.com',
+  created_at: '2026-12-01T10:00:00Z',
+  updated_at: '2026-12-03T10:00:00Z',
+  may_write: true,
+  may_delete: true,
+  run_count: 2,
+  last_run: null,
+  versions: [
+    { number: 1, prompt: 'Find partners.\nOne agent per country.', request_template: 'Can you list partners?', changes: 'first capture', created_by: 'eddie@dimagi.com', created_at: '2026-12-01T10:00:00Z' },
+    { number: 2, prompt: 'Find partners.\nOpen data first.', request_template: '', changes: 'open data before search', created_by: 'eddie@dimagi.com', created_at: '2026-12-02T10:00:00Z' },
+  ],
+}
+
+const SUMMARY_BASE = {
+  workspace: 'connect',
+  recipe: 'rfi-outreach',
+  agent: 'ace',
+  forked_from: null,
+  request_as_sent: 'Can you list partners in Benin?',
+  request_as_sent_by: 'Lilianna',
+  status: 'complete',
+  skills: [{ name: 'web-search', n: 3 }],
+  delete_after: null,
+  shared: false,
+  turn_id: null,
+  created_by: 'eddie@dimagi.com',
+  updated_at: '2026-12-03T10:00:00Z',
+}
+
+export const OLD_RUN: RecipeRunSummary = {
+  ...SUMMARY_BASE,
+  ext_id: 'rfi-outreach-2026-12-02-001',
+  version: 1,
+  start: 'fresh',
+  builds_on: [],
+  headline: { recall: 0.4, grounded: 0.89 },
+  summary_line: 'hit the search cap',
+  created_at: '2026-12-02T10:00:00Z',
+}
+
+export const NEW_RUN: RecipeRunSummary = {
+  ...SUMMARY_BASE,
+  ext_id: 'rfi-outreach-2026-12-03-001',
+  version: 2,
+  start: 'builds_on',
+  builds_on: ['rfi-outreach-2026-12-02-001'],
+  headline: { recall: 0.47, grounded: 0.92 },
+  summary_line: 'open data beat search on applicants',
+  created_at: '2026-12-03T10:00:00Z',
+}
+
+export const RUN: RecipeRun = {
+  ...NEW_RUN,
+  inputs: { country: 'Benin' },
+  prompt: 'COMPOSED PROMPT with earlier runs',
+  units: [
+    { unit: 'benin', session_id: 'sess-123', skills: [{ name: 'web-search', n: 3 }], note: '79 rows' },
+  ],
+  diagnosis: 'open data beat search on applicants',
+  next_change: 'harvest member lists',
+  state: {},
+  state_version: 0,
+  share_token: null,
+  may_write: true,
+  may_delete: true,
+  run: {
+    id: '1',
+    agent_slug: 'ace',
+    label: '',
+    mode: 'review',
+    status: 'complete',
+    current_phase: '',
+    current_step: '',
+    forked_from: null,
+    session_link: '',
+    created_at: null,
+    completed_at: null,
+    steps: [{ key: 'stage-0', ordinal: 0, title: 'Open data first', status: 'complete', started_at: null, completed_at: null, error: '' }],
+    artifacts: [{ step_key: 'stage-0', name: 'Benin list', url: 'https://docs.google.com/spreadsheets/d/2', mime_type: '', size: null, role: 'output', ref: '', path: '' }],
+    verdicts: [{ step_key: 'stage-0', kind: 'judge', score: 0.47, passed: true, criteria: {}, rationale: 'recall vs reference', evaluated_at: null }],
+    decisions: [],
+    gates: [],
+  },
+} as unknown as RecipeRun
+
+export const SHARED: RecipeRunShared = {
+  workspace: 'connect',
+  recipe: 'rfi-outreach',
+  recipe_title: 'RFI outreach list',
+  version: 2,
+  ext_id: RUN.ext_id,
+  request_as_sent: RUN.request_as_sent,
+  request_as_sent_by: 'Lilianna',
+  status: 'complete',
+  steps: RUN.run.steps ?? [],
+  artifacts: RUN.run.artifacts ?? [],
+  verdicts: RUN.run.verdicts ?? [],
+  skills: RUN.skills,
+  units: [{ unit: 'benin', skills: [{ name: 'web-search', n: 3 }], note: '79 rows' }],
+  diagnosis: RUN.diagnosis,
+  next_change: RUN.next_change,
+  headline: RUN.headline,
+  created_at: RUN.created_at,
+}

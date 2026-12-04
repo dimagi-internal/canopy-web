@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Count, OuterRef, Subquery
 from django.http import HttpRequest
 from django.utils import timezone
 from ninja import Router, Status
@@ -30,6 +31,7 @@ from .schemas import (
     RESERVED_SLUGS,
     RecipeCreateIn,
     RecipeDetailOut,
+    RecipeLastRunOut,
     RecipeOut,
     RecipePatch,
     RecipeRunCopyIn,
@@ -63,17 +65,40 @@ def _version_out(v) -> RecipeVersionOut:
                             created_by=_email(v.created_by), created_at=v.created_at)
 
 
-def _recipe_out(request, r: Recipe, *, detail: bool = False):
+def _run_tallies(recipes: list[Recipe]) -> dict[int, tuple[int, RecipeLastRunOut | None]]:
+    """Each recipe's run count and newest run, read in two queries for the whole list."""
+    ids = [r.pk for r in recipes]
+    if not ids:
+        return {}
+    newest = Subquery(RecipeRun.objects.filter(recipe=OuterRef("pk")).order_by("-created_at", "-pk")
+                      .values("pk")[:1])
+    rows = list(Recipe.objects.filter(pk__in=ids).annotate(n=Count("runs"), newest=newest)
+                .values_list("pk", "n", "newest"))
+    last = {run.pk: run for run in RecipeRun.objects.select_related("agent_run")
+            .filter(pk__in=[pk for _, _, pk in rows if pk])}
+    out: dict[int, tuple[int, RecipeLastRunOut | None]] = {}
+    for pk, n, newest_pk in rows:
+        run = last.get(newest_pk)
+        out[pk] = (n, RecipeLastRunOut(ext_id=run.agent_run.ext_id or "", status=run.agent_run.status or RUNNING,
+                                       headline=run.headline or {}, created_at=run.created_at)
+                   if run is not None else None)
+    return out
+
+
+def _recipe_out(request, r: Recipe, *, detail: bool = False, tally=None):
     versions = list(r.versions.all()) if detail else None
     latest = (versions[-1].number if versions else None) if detail else \
         r.versions.order_by("-number").values_list("number", flat=True).first()
+    run_count, last_run = tally if tally is not None else _run_tallies([r]).get(r.pk, (0, None))
+    user = access._user(request)
     data = dict(
         workspace=r.workspace_id, slug=r.slug, title=r.title, purpose=r.purpose, access_scope=r.access_scope,
         project=r.project.address if r.project_id else None, agent=r.agent.slug if r.agent_id else None,
         skill=r.skill, reference=r.reference or {}, metrics=r.metrics or [], made_from=r.made_from or {},
         default_retention_days=r.default_retention_days, latest_version=latest,
         created_by=_email(r.created_by), created_at=r.created_at, updated_at=r.updated_at,
-        may_write=access.may_write(access._user(request), r),
+        may_write=access.may_write(user, r), may_delete=access.may_delete(user, r),
+        run_count=run_count, last_run=last_run,
     )
     if detail:
         return RecipeDetailOut(**data, versions=[_version_out(v) for v in versions])
@@ -91,6 +116,14 @@ def _skills(units: list) -> list[SkillUse]:
     return [SkillUse(name=k, n=v) for k, v in sorted(totals.items(), key=lambda kv: (-kv[1], kv[0]))]
 
 
+def _first_line(*texts: str, limit: int = 200) -> str:
+    for text in texts:
+        line = next((ln.strip() for ln in (text or "").splitlines() if ln.strip()), "")
+        if line:
+            return line if len(line) <= limit else line[: limit - 1].rstrip() + "…"
+    return ""
+
+
 def _run_fields(run: RecipeRun) -> dict:
     ar = run.agent_run
     return dict(
@@ -99,7 +132,8 @@ def _run_fields(run: RecipeRun) -> dict:
         builds_on=sorted(run.builds_on.values_list("agent_run__ext_id", flat=True)),
         forked_from=ar.forked_from.ext_id if ar.forked_from_id and ar.forked_from else None,
         request_as_sent=run.request_as_sent, request_as_sent_by=run.request_as_sent_by, status=ar.status or RUNNING,
-        headline=run.headline or {}, skills=_skills(run.units), delete_after=run.delete_after,
+        headline=run.headline or {}, summary_line=_first_line(run.diagnosis, run.next_change),
+        skills=_skills(run.units), delete_after=run.delete_after,
         shared=bool(run.share_token), turn_id=str(run.turn_id) if run.turn_id else None,
         created_by=_email(run.created_by), created_at=run.created_at, updated_at=run.updated_at,
     )
@@ -111,11 +145,13 @@ def _run_summary(run: RecipeRun) -> RecipeRunSummaryOut:
 
 def _run_out(request, run: RecipeRun) -> RecipeRunOut:
     ar = run.agent_run
-    writer = access.may_write_run(access._user(request), run)
+    user = access._user(request)
+    writer = access.may_write_run(user, run)
     return RecipeRunOut(
         **_run_fields(run), inputs=run.inputs or {}, prompt=run.prompt, units=run.units or [],
         diagnosis=run.diagnosis, next_change=run.next_change, state=ar.state or {},
         state_version=ar.state_version, share_token=run.share_token if writer else None,
+        may_write=writer, may_delete=access.may_delete(user, run.recipe, run),
         run=DbRunStore().get_run(ar.agent.slug, str(ar.pk)),
     )
 
@@ -126,6 +162,7 @@ def _share_out(run: RecipeRun) -> RecipeRunShareOut:
     return RecipeRunShareOut(
         shared=True, share_token=run.share_token,
         api_url=links.public_url(f"/api/recipes/shared/{run.share_token}/?ws={run.recipe.workspace_id}"),
+        page_url=links.scoped_url(run.recipe.workspace_id, f"/recipe-share/{run.share_token}"),
     )
 
 
@@ -248,7 +285,9 @@ def recipes_list(request: HttpRequest, scope: str | None = None, agent: str | No
     if project:
         ws, _, handle = project.rpartition("/")
         qs = qs.filter(project__handle=handle, **({"project__workspace_id": ws} if ws else {}))
-    return [_recipe_out(request, r) for r in qs.order_by("workspace_id", "slug")]
+    recipes = list(qs.order_by("workspace_id", "slug"))
+    tallies = _run_tallies(recipes)
+    return [_recipe_out(request, r, tally=tallies.get(r.pk, (0, None))) for r in recipes]
 
 
 @router.post("/", response={201: RecipeDetailOut, **refusals(409, 422)}, summary="Create a recipe")
