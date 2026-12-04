@@ -104,6 +104,22 @@ def test_a_run_adds_the_link_of_its_own_fix_without_counting_a_sighting(w):
     assert again.seen == 2 and len(again.sightings) == 2 and again.judgment["link"].endswith("/pull/3")
 
 
+def test_a_short_repeat_that_adds_a_link_leaves_the_finding_s_words(w):
+    run, [src] = _run(w)
+    first = _emit(run, src)
+
+    def short(url, text):
+        return emit.emit(run, kind="finding", title="with its link", source_ids=[src], key="deploy:ecs-role",
+                         body={"what_happened": text}, judged=_j(link=url))
+
+    linked = short("https://github.com/x/y/pull/2", "fixed in the PR")
+    assert linked.pk == first.pk and linked.judgment["link"].endswith("/pull/2")
+    assert (linked.title, linked.body, linked.seen) == (first.title, first.body, 1)
+    # the link it already has is no news, so what differs is the words: they are taken, still as one sighting
+    assert short("https://github.com/x/y/pull/2", "said better").body["what_happened"] == "said better"
+    assert BrainOutput.objects.get(pk=first.pk).seen == 1
+
+
 def test_a_later_run_is_told_what_is_due_marks_it_once_and_the_scorecard_counts_it(w):
     run, [src] = _run(w)
     a, b, gone = _emit(run, src, key="a"), _emit(run, src, key="b"), _emit(run, src, key="c")

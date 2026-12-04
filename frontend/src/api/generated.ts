@@ -57315,7 +57315,7 @@ export interface components {
             readonly prediction: components["schemas"]["BrainPredictionIn"];
             /**
              * Link
-             * @description The PR or task acting on it, if there is one.
+             * @description The PR or task acting on it, if there is one: its full https:// address. Sent by the run that just emitted the finding, a new link is added and its words stay.
              * @default
              */
             readonly link: string;
