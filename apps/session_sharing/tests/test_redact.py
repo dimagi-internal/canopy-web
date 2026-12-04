@@ -99,3 +99,13 @@ def test_canopy_and_cloud_credentials_in_agent_work_are_scrubbed():
         assert marker in out and n >= 1, (text, out)
     out, _ = redact.redact_text("see https://canopy.dimagi.com/w/x/projects/y and a:b")
     assert "redacted" not in out                                       # a plain URL is left alone
+
+
+def test_one_long_unbroken_string_is_scrubbed_in_linear_time():
+    import time  # noqa: PLC0415
+
+    from apps.common.redact import redact_text  # noqa: PLC0415
+
+    started = time.monotonic()
+    assert redact_text("a1" * 200_000 + " MY_TOKEN=abcdefgh")[1] == 1
+    assert time.monotonic() - started < 10

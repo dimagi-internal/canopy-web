@@ -1,14 +1,20 @@
-"""Alert source `learning_run_health`: a target's latest learning run could not do its job of reading.
+"""Alert source `learning_run_health`: a target's learning runs could not do their job of reading.
 
 One `action` alert per target whose latest finished run is `blind`, `partial` or `troubled` (`health.verdict`): it was
-served sessions it never showed arriving, or its own turn reported what stopped it (`brain_report`). Held by the
-target's accountable person (its schedule's creator, else the learner's accountable admin), on the brain page. It is a
-true condition, not an event: the next run of the target that reads cleanly ends it, and a new bad run raises it again
-(its fingerprint is the run). A failed turn is told by `harness.alerts.turn_failure`, not here. Counts, kinds and the
-run's own one-line reports; never a word of a session."""
+served sessions it never showed arriving, or its own turn reported what stopped it (`brain_report`). WHO HAS IT:
+
+* after one such run, the target's operator AGENT: on the brain page, and nobody is notified. What was not read is
+  due again, and a debug turn is already looking at why (`health.investigate`);
+* after two in a row it is not healing, and it is the accountable PERSON's (the target's schedule's creator, else the
+  learner's accountable admin), who is told once, unless the investigation is with a person already.
+
+It is a true condition, not an event: the next run of the target that reads cleanly ends it, and a new bad run raises
+it again (its fingerprint is the run). A failed turn is told by `harness.alerts.turn_failure`, not here. Counts, kinds
+and the run's own one-line reports; never a word of a session."""
 from __future__ import annotations
 
 from apps.attention.alerts import DISMISS, Action, Raise
+from apps.harness.models import FailureInvestigation, Turn
 
 from . import actor as actor_mod
 from . import health, registry, targets
@@ -29,46 +35,48 @@ def _accountable(t: BrainTarget):
     return who if who is not None and who.is_active else None
 
 
-def _what(row: dict) -> str:
-    if row["health"] == health.BLIND:
-        return f"read none of the {row['served']} sessions it was served"
-    if row["health"] == health.PARTIAL:
-        return f"could not read {row['unreceived']} of the {row['served']} sessions it was served"
-    return "reported a problem with its own reading"
+def _with_a_person(run: BrainRun) -> bool:
+    """Is the investigation this run's trouble opened with a person, who was told when it was handed to them?"""
+    turns = {str(pk) for pk in Turn.objects.filter(chat_session_id=run.session_id).values_list("pk", flat=True)}
+    return bool(turns) and any(turns & set(ids or []) for ids in FailureInvestigation.objects.filter(
+        status=FailureInvestigation.ESCALATED).values_list("turn_ids", flat=True))
 
 
 def reconcile(now) -> list[Raise]:
     out: list[Raise] = []
     aimed = list(BrainTarget.objects.filter(schedule__enabled=True)
-                 .select_related("capability", "schedule__created_by", "project", "group"))
-    latest = {}
+                 .select_related("capability", "schedule__created_by", "schedule__agent", "project", "group"))
+    latest = {t.pk: list(BrainRun.objects.filter(target=t).exclude(state=BrainRun.OPEN).order_by("-pk")
+                         .only("pk", "target_id", "session_id", "state", "problems", "created_at", "finished_at")[:2])
+              for t in aimed}
+    counts = health.reads_of(r.pk for got in latest.values() for r in got)
     for t in aimed:
-        run = (BrainRun.objects.filter(target=t).exclude(state=BrainRun.OPEN).order_by("-pk")
-               .only("pk", "target_id", "state", "problems", "created_at", "finished_at").first())
-        if run is not None:
-            latest[t.pk] = run
-    counts = health.reads_of(r.pk for r in latest.values())
-    for t in aimed:
-        run = latest.get(t.pk)
-        if run is None:
+        rows = [health.of_run(r, counts) for r in latest[t.pk]]
+        if not rows or rows[0]["health"] not in health.UNHEALTHY:
             continue
-        row = health.of_run(run, counts)
-        if row["health"] not in health.UNHEALTHY:
-            continue
-        who = _accountable(t)
-        said = "; ".join(f"{p['kind']}: {p['detail']}" for p in row["problems"])[:600]
+        run, row, name = latest[t.pk][0], rows[0], f"{t.capability.name} for {targets.label(t)}"
+        again = len(rows) > 1 and rows[1]["health"] in health.UNHEALTHY
+        person = _accountable(t) if again and not _with_a_person(run) else None
+        agent = t.operator
+        told = health.said(row)
+        told = f" The run said: {told}." if told else ""
+        if person is not None:
+            body = (f"Two runs in a row had trouble, so this is not fixing itself. Ask {agent.name} to find out why "
+                    f"and fix it, or turn this learning off on the brain page. Nothing is lost: what was not read is "
+                    f"read by the next run that can.{told}")
+        else:
+            body = f"Nothing is needed from a person. What it could not read is read again by the next run.{told}"
         out.append(Raise(
             subject_key=f"brain-target:{t.pk}",
             workspace=t.workspace_id,
-            title=f"{t.capability.name} for {targets.label(t)}: run {run.pk} {_what(row)}",
-            body=("What it could not read does not count as learned, so the next run reads it again. "
-                  + (f"The run said: {said}. " if said else "")
-                  + "If it keeps happening, the reading itself needs fixing: see the run on the brain page."),
+            title=f"{name}: run {run.pk} {health.what(row)}",
+            body=body,
             url=brain_path(t.workspace_id),
             scopes=(f"workspace:{t.workspace_id}",),
             fingerprint=f"brain-run:{run.pk}:{row['health']}",
-            handler_user=getattr(who, "pk", None),
-            ask="A learning run you answer for could not read what it was served.",
+            handler_user=getattr(person, "pk", None),
+            handler_agent=None if person is not None else agent.pk,
+            ask=f"{name} has failed to read its sessions twice in a row." if person is not None else "",
         ))
     return out
 

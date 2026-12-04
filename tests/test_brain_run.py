@@ -416,6 +416,7 @@ def test_a_session_larger_than_a_call_pages_across_calls_without_splitting_a_row
     LearningConsent.objects.create(user=w["carol"], classes=["individual"])
     run = runs.start(w["pace"], subject=w["carol"])
     monkeypatch.setattr(reading, "MAX_CHARS", 100)
+    monkeypatch.setattr(reading, "sent_size", lambda row: len(row["text"]))
     got, after, index, calls = [], 0, None, 0
     while True:
         page = reading.read_next(run, after=after, index=index, limit=5)
@@ -450,6 +451,24 @@ def test_every_page_of_a_big_session_fits_in_one_tool_result(w):
         if page["done"]:
             break
     assert rows == 120 and calls > 1
+
+
+@pytest.mark.parametrize("text", ['"\\n' * 30_000, "é" * 60_000, "x" * 200_000], ids=["escapes", "accents", "long"])
+@pytest.mark.parametrize("closer", [False, True], ids=["digest", "whole"])
+def test_no_one_row_overflows_a_tool_result(w, text, closer):
+    run, src = _one_session_run(w, [(Message.USER, text, None), (Message.USER, "after it", None)])
+    page = reading.read_next(run, limit=5)
+    if closer:
+        page = reading.read_whole(run, source=src.pk)
+    assert len(json.dumps(page, default=str)) < reading.CLIENT_RESULT_CHARS
+    assert page["sources"][0]["messages"][0]["clipped"] == len(text)
+
+
+def test_many_short_rows_fit_a_tool_result(w):
+    # Each row's keys and author cost more than its words.
+    run, _src = _one_session_run(w, [(Message.USER, "ok", None)] * 1_500)
+    page = reading.read_next(run, limit=5)
+    assert page["next_index"] is not None and len(json.dumps(page, default=str)) < reading.CLIENT_RESULT_CHARS
 
 
 def _one_session_run(w, rows):
@@ -550,6 +569,7 @@ def test_one_read_serves_at_most_the_call_budget_and_never_splits_a_source(w, mo
     LearningConsent.objects.create(user=w["carol"], classes=["individual"])
     run = runs.start(w["pace"], subject=w["carol"])
     monkeypatch.setattr(reading, "MAX_CHARS", 100)
+    monkeypatch.setattr(reading, "sent_size", lambda row: len(row["text"]))
     first = reading.read_next(run, limit=5)
     assert [s["title"] for s in first["sources"]] == ["s2", "s1"]   # newest first; 40 + 40 chars, a third would pass 100
     assert sum(len(m["text"]) for s in first["sources"] for m in s["messages"]) <= 100 and first["done"] is False

@@ -21453,7 +21453,7 @@ export interface paths {
          * @description For a turn in a learning run: what got in the way of its own work, which a finding cannot carry (a finding
          *     quotes a session it read). An answer that did not reach you, a read refused, a tool or rail in the way. One line
          *     about the run, never a session's words, with the sources it concerns. It is kept on the run, shown with it and on
-         *     its target's scorecard, and tells the run's accountable person (the `learning_run_health` alert).
+         *     its target's scorecard, and an agent looks into it; the run's accountable person hears if the next run has trouble too.
          */
         readonly post: operations["brain_report"];
         readonly delete?: never;

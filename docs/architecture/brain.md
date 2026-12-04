@@ -289,7 +289,7 @@ follows the operator's turn mode and rails. What makes it a learning run:
   that grew by `reading.REREAD_ROWS` rows past where its last clean read stopped (`BrainRunRead.through`) is due again
   and served from there (`read_before`). Each through the core read (`transcript_read.read`) in the feature's
   scope (`reading.view_of`; a judge never wider than `opening`), secrets scrubbed, never cut by speaker. One call serves
-  at most `reading.MAX_CHARS`, one tool result (`reading.CLIENT_RESULT_CHARS`); a larger source
+  at most `reading.MAX_CHARS` of rows as sent (their JSON), so one tool result (`reading.CLIENT_RESULT_CHARS`); a larger source
   pages (`next_index`), never splitting a row. Rows come as a digest (`reading.digest`; `read_whole` on asking). The directives of the people in a source travel with it, and the sources removed since the feature learned
   from them are named once (`revoked`, from `RevocationNotice`). Every source served is recorded (`BrainRunRead`, a
   `brain.read` event).

@@ -17,7 +17,7 @@ from apps.harness import services as harness_services
 from apps.harness.models import Turn
 from apps.harness.signals import session_content_deleted, turn_closed
 
-from . import associate, cascade, runs, sources
+from . import associate, cascade, health, runs, sources
 from .models import BrainRun, BrainSource
 
 
@@ -91,7 +91,7 @@ def _cascade_content_deletion(sender, session, **kwargs):
 @receiver(turn_closed, dispatch_uid="brain_run_ends_with_its_turn")
 def _run_ends_with_its_turn(sender, turn, **kwargs):
     """A turn in a brain run's conversation reached an end: the run is over, and a clean end counts what it read as
-    learned (`runs.finish`)."""
+    learned (`runs.finish`). One that could not read is looked into at once (`health.investigate`)."""
     if turn.status not in Turn.TERMINAL or not turn.chat_session_id:
         return
     if harness_services.cut_off_for_move(turn):
@@ -99,3 +99,5 @@ def _run_ends_with_its_turn(sender, turn, **kwargs):
     run = BrainRun.objects.filter(session_id=turn.chat_session_id, state=BrainRun.OPEN).select_related("capability").first()
     if run is not None:
         runs.finish(run, ok=turn.status == Turn.DONE)
+        if turn.status == Turn.DONE:
+            health.investigate(BrainRun.objects.select_related("capability").get(pk=run.pk), turn)
