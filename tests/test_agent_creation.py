@@ -654,6 +654,34 @@ def test_the_turns_own_login_names_its_asker_with_no_header(editor, ws):
     assert Agent.objects.get(slug="trellis").owner == editor
 
 
+def test_an_emailed_laptop_turns_login_makes_whoever_wrote_the_owner(editor, ws):
+    """A colleague emails an agent to set up a new one. On a laptop the turn is already finished, and filed on the mail
+    thread's conversation while the session its runner opened is another row: the session's login still names them."""
+    import uuid
+
+    from apps.canopy_sessions.models import RunnerBinding, Session
+    from apps.harness import turn_agent_tokens
+    from apps.harness.models import Turn
+    from tests.token_helpers import bearer_client
+
+    owner = a_member(ws, email="own@dimagi.com", role=WorkspaceMembership.EDITOR)
+    login = a_member(ws, email="ada@dimagi-ai.com", role=WorkspaceMembership.EDITOR)
+    ada = Agent.objects.create(slug="ada", name="Ada", workspace=ws, owner=owner, user=login)
+    laptop = Runner.objects.create(name="mbp", kind=Runner.EMDASH, owner=owner, workspace=ws,
+                                   last_heartbeat_at=timezone.now(), status=Runner.ONLINE)
+    thread, opened = (Session.objects.create(workspace=ws, agent=ada, status=Session.ACTIVE) for _ in range(2))
+    RunnerBinding.objects.create(session=opened, runner=laptop, session_key="c-mail-1")
+    turn = Turn.objects.create(chat_session=thread, origin=Turn.ORIGIN_EMAIL, prompt="/ada:turn",
+                               idempotency_key=uuid.uuid4().hex, status=Turn.DONE, claimed_by=laptop,
+                               session_key="c-mail-1", initiator_kind="user", initiator_via="email",
+                               initiator_assurance="dmarc", initiator_user=editor)
+    token = turn_agent_tokens.issue_for_session(turn, laptop, opened)["token"]
+    r = bearer_client(token).post("/api/agents/", {"slug": "trellis", "name": "Trellis", "workspace": "scouts"},
+                                  content_type="application/json")
+    assert r.status_code == 201, r.content
+    assert Agent.objects.get(slug="trellis").owner == editor
+
+
 def test_an_agent_updating_itself_needs_no_owner(ws):
     viewer = a_member(ws, email="v@dimagi.com", role=WorkspaceMembership.VIEWER)
     login, _ = _agent_turn(ws, viewer)
