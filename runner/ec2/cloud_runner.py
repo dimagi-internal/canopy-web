@@ -84,6 +84,7 @@ import pty
 import re
 import secrets
 import select
+import shlex
 import shutil
 import signal
 import socket
@@ -4874,6 +4875,39 @@ def _turn_env_dir(turn_id: str, *, create: bool = True) -> pathlib.Path | None:
     return root / str(turn_id)
 
 
+def _env_line(name: str, value: str) -> str:
+    """`NAME=value`, quoted only when a shell would not read the bare value back: the rule
+    of the canopy CLI's `cred_cli._env_line`, whose env files have the same readers.
+
+    The file is sourced by shells and parsed by small readers that take one matching outer
+    quote pair off and keep the rest (each agent's `bin/_env.py`, canopy's
+    `agent_env_file`), so only one plain pair is written, never `shlex.quote`'s `'"'"'`
+    form. A value no plain pair holds for both (an apostrophe together with `"`, `$`, a
+    backtick, a backslash or `!`; a trailing backslash) is written bare: parsers read it."""
+    if not value or (shlex.quote(value) == value and not value.startswith("=")):
+        return f"{name}={value}"
+    if "'" in value and value[0] in "{[":
+        try:
+            json.loads(value)
+        except ValueError:
+            pass
+        else:
+            value = value.replace("'", "\\u0027")  # the same JSON, with no apostrophe in it
+    if "'" not in value:
+        return f"{name}={value}" if value.endswith("\\") else f"{name}='{value}'"
+    if not any(c in value for c in '"$`\\!'):
+        return f'{name}="{value}"'
+    return f"{name}={value}"
+
+
+def _unquoted(value: str) -> str:
+    """`value` with one matching outer quote pair taken off (`_env_line`'s reader)."""
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        return value[1:-1]
+    return value
+
+
 def write_turn_env(slug: str, turn_id: str, *, withheld=frozenset()) -> pathlib.Path | None:
     """`<root>/<turn>/env` (dir 0700, file 0600) holding `slug`'s env for ONE turn.
     The turn gets its path as `CANOPY_AGENT_ENV_FILE`; `remove_turn_env` deletes it in
@@ -4890,7 +4924,7 @@ def write_turn_env(slug: str, turn_id: str, *, withheld=frozenset()) -> pathlib.
         os.chmod(d, 0o700)
         path = d / "env"
         body = f"# {slug} credentials for one turn ({turn_id[:8]}), removed when it ends.\n" + \
-            "".join(f"{k}={v}\n" for k, v in values.items()
+            "".join(f"{_env_line(k, v)}\n" for k, v in values.items()
                     if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k) and "\n" not in v)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as fh:
@@ -5104,7 +5138,7 @@ def _agent_env(slug: str | None) -> dict:
             continue  # GitHub is the owner's, issued per turn — never the agent's .env
         if key in withheld:
             continue  # its own login at the site this page turn is held on (`page_site`)
-        value = value.strip().strip('"').strip("'")
+        value = _unquoted(value)
         # An agent .env provisioned before canopy moved names its OLD address;
         # left alone it would send every CLI call this turn makes there.
         if key in ("CANOPY_WEB_API_URL", "CANOPY_BASE_URL") and value.rstrip("/") in FORMER_BASES:

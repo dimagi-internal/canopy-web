@@ -68,7 +68,9 @@ canopy-web, silent. Then exactly one of:
 
 A turn can also end DONE and not have done its job, and then the app that owns the job
 says so: `on_turn_troubled` (a learning run that could not read what it was served,
-`apps/brain/runs.py`). The same investigation, brakes and alert; only who noticed differs.
+`apps/brain/runs.py`; an unattended session whose agent stopped mid-work,
+`apps/canopy_sessions/stopped_midwork.py`). The same investigation, brakes and alert; only
+who noticed differs.
 
 The hook can never fail the finish that called it: `on_turn_failed` swallows
 and logs everything, inside a savepoint so a DB error does not poison the
@@ -233,17 +235,23 @@ def on_turn_failed(turn: Turn) -> None:
         logger.exception("auto-debug: could not handle the failure of turn %s", turn.pk)
 
 
-def on_turn_troubled(turn: Turn, *, kind: str, note: str) -> None:
+def on_turn_troubled(turn: Turn, *, kind: str, note: str) -> FailureInvestigation | None:
     """A turn ended DONE but did not do its job, as `note` says. `kind` names the class of
     trouble and is its fingerprint: the note's wording is free text, and one fault said
     three ways is still one thing to fix. `note` reaches the debugger and the alert's
-    readers, so the caller passes nothing a conversation said. Never raises."""
+    readers, so the caller passes nothing a conversation said. Returns the investigation it
+    was recorded on, None when none is kept for this turn. Never raises."""
     try:
         with transaction.atomic():
-            if getattr(settings, "CANOPY_AUTO_DEBUG", False) and not is_debug_turn(turn):
-                _investigate(turn, note, status="troubled", normalized=kind)
+            if not getattr(settings, "CANOPY_AUTO_DEBUG", False):
+                return None
+            if is_debug_turn(turn):
+                _debugger_failed(turn)   # it never starts another
+                return None
+            return _investigate(turn, note, status="troubled", normalized=kind)
     except Exception:  # noqa: BLE001
         logger.exception("auto-debug: could not handle the trouble of turn %s", turn.pk)
+    return None
 
 
 def _on_turn_failed(turn: Turn) -> None:
@@ -281,7 +289,7 @@ def _on_turn_failed(turn: Turn) -> None:
     _investigate(turn, note, status=turn.status)
 
 
-def _investigate(turn: Turn, note: str, *, status: str, normalized: str = "") -> None:
+def _investigate(turn: Turn, note: str, *, status: str, normalized: str = "") -> FailureInvestigation | None:
     """Record `note` against its investigation (its fingerprint is `normalized`, else the
     note with everything incidental taken out), and start a debug turn when one is due."""
     from . import runner_requirements as rr
@@ -289,16 +297,16 @@ def _investigate(turn: Turn, note: str, *, status: str, normalized: str = "") ->
     if rr.requirements_of(turn):
         # A conversation that must stay on sensitive-data runners: its note can quote what the
         # turn read, and the debugger runs wherever ada does. Never re-processed.
-        return
+        return None
     if turn_access.on_personal_project(turn):
         # The same reason: its note can quote the project, and neither the debugger nor
         # the people an investigation's alert reaches may read it.
-        return
+        return None
     debugger = debugger_agent()
     if debugger is None:
-        return
+        return None
     if not _in_tree(turn.tenant_slug, debugger.workspace_id):
-        return
+        return None
 
     agent_slug = _agent_of(turn)
     runner = _runner_name(turn)
@@ -342,6 +350,7 @@ def _investigate(turn: Turn, note: str, *, status: str, normalized: str = "") ->
     if wants_turn:
         _trigger(inv, turn, debugger, now, alert=alert)
         sync_alert(inv)
+    return inv
 
 
 def _recurred_after_fix(inv, runner, debugger, agent_slug: str = "") -> None:
