@@ -502,3 +502,15 @@ def test_a_caller_tokens_own_turn_caps_the_call(tenancy):
                    tool_globs=["*"]), pytest.raises(ToolError, match="403|act-as-you permission"):
         _call("set_turn_mode", {"slug": "hal", "turn_mode": "auto"})
     assert Agent.objects.get(slug="hal").turn_mode != "auto"
+
+
+def test_a_list_too_long_for_one_answer_arrives_short_and_says_so(tenancy):
+    for i in range(30):
+        Agent.objects.create(slug=f"bot-{i}", name=f"Bot {i}", workspace_id="dimagi", owner=tenancy["jj"],
+                             description="word " * 800)
+    with as_user(tenancy["jj"]):
+        got = _call("list_agents", {"workspace": "dimagi", "limit": 100})
+        whole = _call("get_agent", {"slug": "bot-1"})
+    assert len(json.dumps(got, ensure_ascii=False)) < 50_000
+    assert len(got["items"]) == got["total"] == 31 and "shortened" in got
+    assert "shortened" not in whole

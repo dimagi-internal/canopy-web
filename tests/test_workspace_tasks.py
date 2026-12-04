@@ -546,3 +546,22 @@ def test_a_project_spans_agents(w, project):
     _create(w["c"], project="dimagi/unga", assignee="agent:eva")
     assert {t["agent_slug"] for t in w["c"].get("/api/workspace-projects/dimagi/unga/").json()["tasks"]} == {"eva",
                                                                                                          "hal"}
+
+
+# ---- work an agent files with its own login ---------------------------------
+
+
+def test_a_task_an_agent_files_naming_nobody_is_its_own(w):
+    c = _agent_login(w, w["eva"], "eva-bot")
+    assert _create(c)["agent_slug"] == "eva"
+    assert _create(c, assignee="")["agent_slug"] is None
+    assert _create(c, assignee="agent:hal")["agent_slug"] == "hal"
+    assert _create(w["c"])["agent_slug"] is None  # a person's stays nobody's
+
+
+def test_an_agent_that_cannot_hold_work_there_still_files_the_task(w):
+    c = _agent_login(w, w["eva"], "eva-bot")
+    other = Workspace.objects.create(slug="connect", display_name="Connect", created_by=w["owner"])
+    login = User.objects.get(username="eva-bot")
+    WorkspaceMembership.objects.create(user=login, workspace=other, role=WorkspaceMembership.EDITOR)
+    assert _create(c, workspace="connect")["agent_slug"] is None

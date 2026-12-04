@@ -2350,10 +2350,15 @@ def _child_safe_env() -> dict:
 
     Credentials are preserved; only the markers that make a spawned agent behave
     as a CHILD of this process are dropped.
+
+    Sessions share one Playwright browser folder, and a `playwright install` in any of
+    them removes the browsers IT thinks unused, from under the others. Off here;
+    `prune_caches.py` removes the ones nobody has used for two weeks.
     """
     env = os.environ.copy()
     for marker in INHERITED_SESSION_MARKERS:
         env.pop(marker, None)
+    env.setdefault("PLAYWRIGHT_SKIP_BROWSER_GC", "1")
     return env
 
 
