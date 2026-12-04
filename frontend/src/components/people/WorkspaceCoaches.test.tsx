@@ -63,7 +63,8 @@ describe('WorkspaceCoachesSection', () => {
     listWorkspaceAgents.mockResolvedValue([{ slug: 'bailey', name: 'Bailey' }])
     addCoach.mockRejectedValue(new Error('this requires the owner role or above'))
     render(<WorkspaceCoachesSection slug="acme" canManage />)
-    fireEvent.change(await screen.findByLabelText('Agent to coach'), { target: { value: 'bailey' } })
+    await screen.findByRole('option', { name: 'Bailey' })      // the agents load after the form shows
+    fireEvent.change(screen.getByLabelText('Agent to coach'), { target: { value: 'bailey' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add agent' }))
     expect((await screen.findByRole('alert')).textContent).toContain('owner role')
   })

@@ -78,41 +78,45 @@ class UpdateError(Exception):
 # --- the decision ------------------------------------------------------------------
 
 
-def current_release(client, platform: str) -> Optional[dict]:
-    """The server's answer for this platform, or None when it is unknown (404, 503,
-    network, nonsense)."""
+def current_release(client, platform: str) -> tuple[Optional[dict], str]:
+    """(the server's answer for this platform, ""), or (None, why) when it is unknown
+    (404, 503, network, nonsense)."""
     path = f"{RELEASES_PATH}?platform={urllib.parse.quote(platform)}"
     try:
         _, body = client._call("GET", path)
     except ClientError as exc:
         if exc.status == 404:
             logger.info("self-update: no release built for the deployed runner (%s)", platform)
-        else:
-            logger.warning("self-update: could not ask canopy-web: %s", exc)
-        return None
+            return None, f"canopy-web named no {platform} build for the deployed runner"
+        logger.warning("self-update: could not ask canopy-web: %s", exc)
+        if exc.status in (401, 403):
+            return None, f"canopy-web refused this runner's token ({exc.status})"
+        return None, f"could not ask canopy-web for the current build: {str(exc)[:200]}"
     except Exception as exc:  # noqa: BLE001 — a timer must not crash on a bad answer
         logger.warning("self-update: could not ask canopy-web: %s", exc)
-        return None
+        return None, f"could not ask canopy-web for the current build: {str(exc)[:200]}"
+    incomplete = "canopy-web's answer named no complete build"
     if not isinstance(body, dict):
-        return None
+        return None, incomplete
     sha = str(body.get("sha") or "").strip()
     if not sha or not body.get("url") or not body.get("sha256"):
-        return None
-    return body
+        return None, incomplete
+    return body, ""
 
 
 def decide(cfg, client, *, installed: str, platform: str, now: Optional[float] = None
-           ) -> tuple[str, Optional[dict]]:
-    """(status, release) — update.update_status's rules against the release route."""
-    rel = current_release(client, platform)
+           ) -> tuple[str, Optional[dict], str]:
+    """(status, release, why it is unknown) — update.check's rules against the release
+    route."""
+    rel, why = current_release(client, platform)
     if rel is None or not installed:
-        return update.UNKNOWN, rel
+        return update.UNKNOWN, rel, why or update.NO_INSTALLED
     expected = str(rel["sha"]).strip()
     if expected == installed:
-        return update.CURRENT, rel
+        return update.CURRENT, rel, ""
     if update.in_flight(cfg, now=now):
-        return update.BUSY, rel
-    return update.STALE, rel
+        return update.BUSY, rel, ""
+    return update.STALE, rel, ""
 
 
 # --- download ----------------------------------------------------------------------
@@ -445,7 +449,7 @@ def run_self_update(config_path: Path, *, if_stale: bool = False, platform: str 
         client = client_factory(cfg)
     plat = platform or bundle.platform(executable)
     inst = provenance.code_sha() if installed is None else installed
-    status, rel = decide(cfg, client, installed=inst, platform=plat, now=now)
+    status, rel, why = decide(cfg, client, installed=inst, platform=plat, now=now)
     sha = str((rel or {}).get("sha") or "-")
     expected = str((rel or {}).get("sha") or "")
 
@@ -459,8 +463,7 @@ def run_self_update(config_path: Path, *, if_stale: bool = False, platform: str 
         # A dry look (no --if-stale) is a person's, not the updater's: what it
         # found must not stand in for the timer's last run.
         if if_stale:
-            record(status, f"canopy-web named no {plat} build for the deployed runner"
-                   if rel is None else "")
+            record(status, why)
         out(f"{status} {sha}")
         return 0
 

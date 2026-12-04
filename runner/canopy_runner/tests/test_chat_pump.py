@@ -300,7 +300,7 @@ def test_the_turns_raw_jsonl_is_retained_verbatim(monkeypatch):
     shipped = [line for _t, lines, _b in c.posts for line in lines]
     assert shipped == raw1 + raw2
     # batch_ids are sequential per turn, so a lost-ack retry dedupes server-side.
-    assert [b for _t, _l, b in c.posts] == ["t1:0", "t1:1"]
+    assert [b.split(":")[0::2] for _t, _l, b in c.posts] == [["t1", "0"], ["t1", "1"]]
 
 
 def test_a_failed_flush_keeps_the_lines_for_the_next_tick():

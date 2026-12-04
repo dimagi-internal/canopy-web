@@ -16,7 +16,9 @@ The question has three parts, and each is answered by whoever actually knows:
   exactly the boxes that are auto-updating correctly.
 - **Whether now is a safe moment** — the local in-flight marker the running
   daemon writes each tick. An update restarts the daemon, and a chat turn is
-  bridged across ticks, so restarting mid-turn strands a reply.
+  bridged across ticks, so restarting mid-turn strands a reply. A box that is
+  never idle gets its moment from `ClaimHold`: the daemon stops claiming for a
+  bounded while, so the turns it carries can end.
 
 None of this reaches a box whose macOS account is logged out: the updater is a
 LaunchAgent in the same login session as the daemon, so nothing here runs at all.
@@ -104,16 +106,36 @@ def _status_path(cfg) -> Path:
     return _busy_path(cfg).with_name("update-status.json")
 
 
+def _read_status(cfg) -> dict | None:
+    """The updater's last answer, or None when there is none this code can read."""
+    try:
+        raw = json.loads(_status_path(cfg).read_text())
+        return {**raw, "status": str(raw["status"]), "at": float(raw["at"]),
+                "busy_since": float(raw.get("busy_since") or 0)}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def record(cfg, status: str, expected: str, *, installed: str = "", detail: str = "",
            now: float | None = None) -> None:
-    """Remember the updater's answer for the daemon's heartbeat. Best-effort: a
-    failure here must never change what the updater does."""
+    """Remember the updater's answer for the daemon: its heartbeat reports it, and
+    `ClaimHold` reads `busy_since`, the first of an unbroken run of `busy` answers (an
+    `unknown` one between them does not break it). Best-effort: a failure here must never
+    change what the updater does."""
+    now = time.time() if now is None else now
     try:
+        busy_since = 0.0
+        if status in (BUSY, UNKNOWN):
+            last = _read_status(cfg)
+            if last and now - last["at"] <= UPDATER_SILENT_AFTER:
+                busy_since = last["busy_since"]
+            if status == BUSY:
+                busy_since = busy_since or now
         p = _status_path(cfg)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps({"status": status, "expected": expected or "",
                                  "installed": installed or "", "detail": detail,
-                                 "at": time.time() if now is None else now}))
+                                 "at": now, "busy_since": busy_since}))
     except OSError:
         pass
 
@@ -128,11 +150,10 @@ def health_check(cfg, *, now: float | None = None) -> dict | None:
     if hold.exists():
         return {"name": "update", "status": "warn",
                 "detail": f"updates are held ({hold}) — delete it to resume"}
-    try:
-        raw = json.loads(_status_path(cfg).read_text())
-        status, at = str(raw["status"]), float(raw["at"])
-    except (OSError, ValueError, KeyError, TypeError):
+    raw = _read_status(cfg)
+    if raw is None:
         return None
+    status, at = raw["status"], raw["at"]
     expected = str(raw.get("expected") or "")[:12] or "?"
     installed = str(raw.get("installed") or "")[:12] or "?"
     extra = str(raw.get("detail") or "")
@@ -145,15 +166,128 @@ def health_check(cfg, *, now: float | None = None) -> dict | None:
         result, text = "ok", f"current ({installed})"
     elif status == BUSY:
         result, text = "warn", f"behind: {installed} → {expected}, waiting for turns in flight to finish"
+        if HOLD.active:
+            text += " (taking no new work until they have)"
     elif status == STALE:
         result, text = "warn", f"behind: {installed} → {expected}, installing"
     elif status == FAILED:
         result, text = "fail", f"behind: {installed} → {expected}, the install failed"
-    else:  # unknown, held, anything newer than this code
+    elif status == UNKNOWN:
+        result, text = "warn", f"cannot tell whether {installed} is current"
+        extra = extra or "the updater gave no reason"
+    else:  # held, anything newer than this code
         result, text = "warn", f"{status}: installed {installed}, expected {expected}"
     if extra:
         text = f"{text}: {extra}"
     return {"name": "update", "status": result, "detail": f"{text} · checked {when}"[:2000]}
+
+
+# --- making a busy box's moment -----------------------------------------------
+
+#: How long `busy` must have held before the daemon stops claiming.
+HOLD_AFTER_BUSY_SECONDS = 30 * 60
+#: The longest a hold waits for the turns in flight. A longer turn keeps running, and
+#: the box goes back to claiming.
+HOLD_DRAIN_SECONDS = 15 * 60
+#: Once nothing is in flight, how long the updater has to say it is installing...
+HOLD_ANSWER_SECONDS = 5 * 60
+#: ...and to finish. The install ends by restarting this process, so a hold still here
+#: after that had no install.
+HOLD_INSTALL_SECONDS = 15 * 60
+#: After a hold that did not end in a restart, how long the box claims normally before
+#: the next one.
+HOLD_RETRY_SECONDS = 60 * 60
+#: How often a drained box asks the updater to run.
+HOLD_KICK_SECONDS = 60
+
+
+class ClaimHold:
+    """Stops this runner claiming for a bounded while, so a box that always has a turn
+    in flight still gets the idle moment its update needs.
+
+    It only ever withholds the claim: turns in flight run on, the install is still the
+    separate updater's, and that still defers while anything is in flight. Every hold
+    ends on its own clock, and the next one waits HOLD_RETRY_SECONDS, so a long turn (or
+    an updater that never installs) costs a pause in claiming, never a silent runner.
+    In memory on purpose: a restart is the thing it waits for."""
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self.started = self.drained = self.kicked = None
+        self.retry_at = 0.0
+
+    @property
+    def active(self) -> bool:
+        return self.started is not None
+
+    @property
+    def setting_up(self) -> str:
+        """What the heartbeat says about a box not asking for work (`Runner.setting_up`)."""
+        if not self.active:
+            return ""
+        return ("installing a newer runner" if self.drained is not None
+                else "finishing its running turns before it installs a newer runner")
+
+    def check(self, cfg, carrying: int, *, now: float | None = None) -> bool:
+        """Once a tick, before the claim: is claiming held now?"""
+        now = time.time() if now is None else now
+        if not self.active:
+            if now < self.retry_at or not carrying or not self._overdue(cfg, now):
+                return False
+            self.started = now
+            logger.warning("update: busy for over %d min — taking no new turns until the %d in "
+                           "flight finish (at most %d min)", HOLD_AFTER_BUSY_SECONDS // 60,
+                           carrying, HOLD_DRAIN_SECONDS // 60)
+            return True
+        if carrying and self.drained is None:
+            if now - self.started >= HOLD_DRAIN_SECONDS:
+                return self._release(now, f"{carrying} turn(s) still running")
+            return True
+        if self.drained is None:
+            self.drained = now
+            logger.info("update: nothing in flight — asking the updater to install")
+        answer = _read_status(cfg)
+        answered = answer["status"] if answer and answer["at"] >= self.drained else ""
+        if answered not in ("", BUSY, STALE):
+            return self._release(now, f"the updater answered {answered}")
+        installing = answered == STALE
+        if now - self.drained >= (HOLD_INSTALL_SECONDS if installing else HOLD_ANSWER_SECONDS):
+            return self._release(now, "the updater did not replace this runner")
+        if installing:
+            return True
+        if self.kicked is None or now - self.kicked >= HOLD_KICK_SECONDS:
+            self.kicked = now
+            try:
+                _kickstart_updater()
+            except Exception as exc:  # noqa: BLE001 — its own timer may still run it in time
+                logger.warning("update: could not start the updater: %s", exc)
+        return True
+
+    def _release(self, now: float, why: str) -> bool:
+        self.reset()
+        self.retry_at = now + HOLD_RETRY_SECONDS
+        logger.warning("update: claiming again — %s; next try in %d min", why,
+                       HOLD_RETRY_SECONDS // 60)
+        return False
+
+    @staticmethod
+    def _overdue(cfg, now: float) -> bool:
+        from . import provenance
+
+        last = _read_status(cfg)
+        if last is None or last["status"] != BUSY or not last["busy_since"]:
+            return False
+        if now - last["at"] > UPDATER_SILENT_AFTER or now - last["busy_since"] < HOLD_AFTER_BUSY_SECONDS:
+            return False
+        if _status_path(cfg).with_name("hold-updates").exists():
+            return False
+        # An answer from before this process was installed is about the code it replaced.
+        return last.get("expected") != provenance.code_sha()
+
+
+HOLD = ClaimHold()
 
 
 # --- the update doorbell -----------------------------------------------------
@@ -209,7 +343,14 @@ def nudge(cfg, expected_sha: str, *, now: float | None = None) -> bool:
 
 def update_status(cfg, client, *, installed_sha: str | None = None,
                   now: float | None = None) -> tuple[str, str]:
-    """(status, expected_sha).
+    """`check`'s (status, expected_sha), without the reason."""
+    return check(cfg, client, installed_sha=installed_sha, now=now)[:2]
+
+
+def check(cfg, client, *, installed_sha: str | None = None,
+          now: float | None = None) -> tuple[str, str, str]:
+    """(status, expected_sha, reason): the reason says why an `unknown` is unknown, and
+    is "" for every other status.
 
     - `current` — installed matches what the deployed server expects.
     - `stale`   — they differ and nothing is in flight: install `expected_sha`.
@@ -235,27 +376,36 @@ def update_status(cfg, client, *, installed_sha: str | None = None,
             expected = client.deployed_runner_sha()
             logger.warning("update check: canopy refused this runner's token (%s); comparing "
                            "with the deployed version %s instead", exc.status, expected[:12] or "?")
-            return _compare(cfg, installed, expected, now)
+            return _compare(cfg, installed, expected, now, no_expected=(
+                f"canopy-web refused this runner's token ({exc.status}), and its health check "
+                "named no deployed runner version"))
         logger.warning("update check: could not reach the control plane: %s", exc)
-        return UNKNOWN, ""
+        return UNKNOWN, "", f"could not reach canopy-web: {str(exc)[:200]}"
 
     mine = next((r for r in rows if str(r.get("id")) == str(cfg.runner_id)), None)
     if mine is None:
         # Retired, or not visible to this token. Either way we have no expectation
         # to compare against — and reinstalling would not fix it.
         logger.warning("update check: runner %s is not in the fleet list", cfg.runner_id)
-        return UNKNOWN, ""
+        return UNKNOWN, "", ("canopy-web does not list this runner for its token (retired, or "
+                             "paired by another account)")
 
-    return _compare(cfg, installed, (mine.get("expected_code_sha") or "").strip(), now)
+    return _compare(cfg, installed, (mine.get("expected_code_sha") or "").strip(), now,
+                    no_expected="canopy-web's deployment names no runner version")
 
 
-def _compare(cfg, installed: str, expected: str, now: float | None) -> tuple[str, str]:
+#: Why a box that cannot say what it runs is `unknown`.
+NO_INSTALLED = "this install does not record which version it is"
+
+
+def _compare(cfg, installed: str, expected: str, now: float | None, *,
+             no_expected: str) -> tuple[str, str, str]:
     if not expected or not installed:
-        return UNKNOWN, expected
+        return UNKNOWN, expected, no_expected if not expected else NO_INSTALLED
     if expected == installed:
-        return CURRENT, expected
+        return CURRENT, expected, ""
 
     carrying = in_flight(cfg, now=now)
     if carrying:  # a positive count; None (unknown/dead) deliberately does NOT block
-        return BUSY, expected
-    return STALE, expected
+        return BUSY, expected, ""
+    return STALE, expected, ""

@@ -30,7 +30,8 @@ from .channels import email as email_channel
 from .claim import DEFAULT_LEASE_SECONDS
 from .ledger import append_events
 from .models import Runner, RunnerDrill, Turn, TurnEvent
-from .routing import MIDTURN_FAILED
+from .routing import EXECUTING, MIDTURN_FAILED
+from .turn_agent_tokens import revoke_for_turn
 
 logger = logging.getLogger(__name__)
 
@@ -793,8 +794,6 @@ def finish_turn(
         raise ValueError(f"finish status must be done|failed|missed|cancelled, got {status!r}")
     # Whatever happens below — terminal, or back to the queue — the turn stops
     # executing on its runner, so the agent logins issued for it die now.
-    from .turn_agent_tokens import revoke_for_turn
-
     revoke_for_turn(turn.pk)
     if sensitivity.is_sensitive(turn):
         result_note = sensitivity.withheld_note(result_note)  # every path below stores it
@@ -923,7 +922,7 @@ def finish_turn(
     # runner vanished mid-flight, so nothing knows what the agent did, and neither
     # label is a claim about a finished reply.
     stop_ignored = (
-        status == Turn.DONE and turn.events.filter(kind="cancel_requested").exists()
+        status == Turn.DONE and stop_asked(turn)
     )
     if stop_ignored:
         result_note = (
@@ -983,6 +982,72 @@ def finish_turn(
             "detail": "your stop never reached the runner — this turn ran to completion",
         }}])
     return turn
+
+
+#: `origin_ref` key of a turn the Claude usage limit answered instead of the agent: the
+#: runner's id for that delivery. A turn carrying it is not queued again for the limit.
+CAPPED_ATTEMPT = "capped_attempt"
+
+
+def stop_asked(turn: Turn) -> bool:
+    return turn.events.filter(kind="cancel_requested").exists()
+
+
+def capped_before(turn: Turn) -> str:
+    """The delivery of `turn` that was queued again for the usage limit, or ""."""
+    return str((turn.origin_ref or {}).get(CAPPED_ATTEMPT) or "")
+
+
+def requeue_capped(turn: Turn, *, attempt: str, note: str = "") -> bool:
+    """Queue a turn again, as itself, whose only output was the Claude usage limit. False
+    (and nothing written) when it may not be; the caller then finishes it.
+
+    The runner vouches that the agent did nothing with the message, so running it again
+    repeats no work. Once only: `CAPPED_ATTEMPT` is written by the same UPDATE. And only
+    while the runner that hit the limit is paused (it pauses itself until the reset, before
+    it reports this), or its next claim would put the message straight back on the capped
+    login. Where it waits, and until when, is `turn_status`'s to say: its runner's
+    `unpause_at`, or another runner that can take it now.
+
+    Not a turn somebody asked to stop, a drill (the failure is its answer), or a rider on
+    its own. The follow-ups typed into this turn met the same limit, so they go back too."""
+    runner = Runner.objects.filter(pk=turn.claimed_by_id).first()
+    if (runner is None or not runner.paused or turn.rides_turn_id or turn.job
+            or capped_before(turn)
+            or stop_asked(turn)
+            or RunnerDrill.objects.filter(turn=turn).exists()):
+        return False
+    if sensitivity.is_sensitive(turn):
+        note = sensitivity.withheld_note(note)
+    with transaction.atomic():
+        riders = list(Turn.objects.filter(rides_turn=turn, status__in=list(EXECUTING)))
+        if not _back_in_queue(turn, runner, attempt, note):
+            return False
+        for rider in riders:
+            if not capped_before(rider):
+                _back_in_queue(rider, runner, attempt, note)
+        _finish_riders(turn, Turn.FAILED)   # one that had already been queued again once
+    for moved in (turn, *riders):
+        revoke_for_turn(moved.pk)
+    return True
+
+
+def _back_in_queue(turn: Turn, runner: Runner, attempt: str, note: str) -> bool:
+    ref = {**(turn.origin_ref or {}), CAPPED_ATTEMPT: attempt}
+    if turn.rides_turn_id:
+        ref[MIDTURN_FAILED] = True   # its turn is over: it waits its own
+    # Guarded on the claim this report is about, so a late one never moves another run.
+    moved = Turn.objects.filter(
+        pk=turn.pk, status__in=list(EXECUTING), claimed_by=runner, claimed_at=turn.claimed_at,
+    ).update(status=Turn.QUEUED, claimed_by=None, claimed_at=None, lease_expires_at=None,
+             started_at=None, rides_turn=None, session_key="", cli="", origin_ref=ref,
+             result_note=note)
+    turn.refresh_from_db()
+    if moved:
+        append_events(turn, [{"kind": "status", "payload": {
+            "status": Turn.QUEUED, "requeued_after": "usage_limit", "runner": runner.name,
+            "detail": note}}])
+    return bool(moved)
 
 
 def _finish_riders(turn: Turn, status: str | None = None) -> None:

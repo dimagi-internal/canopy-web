@@ -12,7 +12,7 @@ import time
 
 from . import chat_bridge, latency_marks
 from .cancel import CANCELLED_TURNS
-from .client import Client
+from .client import Client, ClientError
 from .config import Config
 from .failure_log import note_failure, note_success
 
@@ -131,6 +131,47 @@ def cancel_chat_bridge(cfg: Config, client: Client, bridge) -> None:
                   + (f": {err}" if err else "") + ")"))
 
 
+#: Ticks a capped turn may spend getting its pause and its finish to canopy-web (about
+#: a minute of 5 s ticks) before the turn is reported failed instead of waiting on.
+CAPPED_MAX_ATTEMPTS = 12
+
+
+def finish_capped_bridge(cfg: Config, client: Client, bridge) -> None:
+    """The usage limit answered instead of the agent: report the turn capped, so
+    canopy-web queues the same message again (`runner_protocol.finish`).
+
+    The pause comes first. canopy-web queues the message again only while this runner is
+    paused; otherwise the next claim would hand it straight back to the capped login. The
+    finish carries `bridge.attempt`, so re-sending one whose answer was lost never queues
+    the message twice. Either call failing leaves the bridge in flight for the next tick.
+    """
+    from . import execute, hooks
+
+    bridge.cap_attempts += 1
+    last = bridge.cap_attempts >= CAPPED_MAX_ATTEMPTS
+    try:
+        hooks.pause_for_usage_limit(cfg, client, bridge.cap_text)
+    except Exception as exc:  # noqa: BLE001 — retried; the server refuses to requeue without it
+        logger.warning("chat turn=%s: could not pause for the usage limit (attempt %d): %s",
+                       bridge.turn_id, bridge.cap_attempts, exc)
+        if not last:
+            return
+    # The agent did nothing with the message, so typing it again is its first delivery.
+    execute.forget_delivery([bridge.turn_id, *(r.turn_id for r in bridge.riders)])
+    try:
+        client.finish(bridge.turn_id, note=bridge.note, status="failed",
+                      emdash_task_id=bridge.task, capped_attempt=bridge.attempt)
+    except Exception as exc:  # noqa: BLE001 — a client hiccup must not wedge the loop
+        logger.warning("chat turn=%s: capped finish failed (attempt %d): %s",
+                       bridge.turn_id, bridge.cap_attempts, exc)
+        if not last and isinstance(exc, ClientError) and exc.transient:
+            return
+    chat_bridge.IN_FLIGHT.pop(bridge.turn_id, None)
+    CANCELLED_TURNS.discard(bridge.turn_id)
+    latency_marks.take(bridge.turn_id)
+    logger.info("chat turn=%s capped (task=%s): %s", bridge.turn_id, bridge.task, bridge.note)
+
+
 #: How often a runner with a chat reply in flight looks at its transcript between
 #: loop ticks (`main._wait`). A reply leaves for the person as soon as the agent hands
 #: the floor back, not when the next tick happens to come round (poll_seconds, 5s).
@@ -165,6 +206,8 @@ def pump_chat_bridges(cfg: Config, client: Client, *, fast: bool = False) -> Non
             new_records, raw_lines = [], []
         if fast and not new_records and not bridge.pending and not bridge.finished:
             continue
+        if fast and bridge.cap_attempts and bridge.done_reason == "capped":
+            continue   # its report is retried once a tick, not four times a second
         # A dialog up on this session means "waiting on a human", not "wedged" —
         # see LiveBridge.step. Read from the hook listener, so it costs nothing
         # and never touches emdash.
@@ -186,6 +229,9 @@ def pump_chat_bridges(cfg: Config, client: Client, *, fast: bool = False) -> Non
             # its final tick is exactly the part a cost aggregator needs (the
             # `result` line carries the turn's totals).
             flush_turn_transcript(client, bridge, final=True)
+            if bridge.done_reason == "capped":
+                finish_capped_bridge(cfg, client, bridge)
+                continue
             if bridge.done_reason == "missing_tools":
                 # FAILED, so a caller such as labs' worker-chat bridge hands the
                 # thread to a person; the error event says why on the client's stream.
@@ -209,13 +255,13 @@ def flush_turn_transcript(client: Client, bridge, *, final: bool = False) -> Non
     the FINAL flush an unshippable batch is dropped rather than holding the turn
     open, and says so in the log.
 
-    Batches carry `<turn>:<n>` as their batch_id so a lost-ack retry dedupes
+    Batches carry `<turn>:<attempt>:<n>` as their batch_id so a lost-ack retry dedupes
     server-side instead of double-appending (apps/harness/services.append_transcript).
     """
     if bridge.transcript_truncated or not bridge.raw_pending:
         return
     for batch in chat_bridge.chunk_raw_lines(bridge.raw_pending):
-        batch_id = f"{bridge.turn_id}:{bridge.raw_batches_sent}"
+        batch_id = f"{bridge.turn_id}:{bridge.attempt}:{bridge.raw_batches_sent}"
         try:
             still_open = client.post_transcript(bridge.turn_id, batch, batch_id)
         except Exception:  # noqa: BLE001

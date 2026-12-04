@@ -202,3 +202,28 @@ def _no_real_canopy_versions(monkeypatch, request):
         return
     from canopy_runner import cli_refresh
     monkeypatch.setattr(cli_refresh, "versions", lambda *a, **kw: {"canopy_version": "", "canopy_plugin_version": ""})
+
+
+@pytest.fixture(autouse=True)
+def _fresh_claim_hold():
+    """update.HOLD lives as long as the daemon: each test starts with none in force."""
+    from canopy_runner import update
+    update.HOLD.reset()
+    yield
+    update.HOLD.reset()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_update_state(monkeypatch, tmp_path):
+    """The in-flight marker and the updater's last answer fall back to ~/.canopy for a
+    config with no `state_path`. On a laptop running the real daemon a test writing there
+    would answer for its live updater."""
+    from pathlib import Path
+
+    from canopy_runner import update
+    real = update._busy_path
+
+    def busy_path(cfg):
+        p = real(cfg)
+        return tmp_path / "canopy-home" / p.name if p.parent == Path.home() / ".canopy" else p
+    monkeypatch.setattr(update, "_busy_path", busy_path)

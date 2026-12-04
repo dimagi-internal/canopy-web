@@ -81,7 +81,7 @@ describe('an app page', () => {
     act(() => setAssistant({ toggle: vi.fn() }))
     const slot = screen.getByTestId('app-canopy-ai')
     expect(slot.className).toContain('sm:hidden')
-    expect(within(slot).getByRole('button', { name: 'Canopy AI' })).toBeTruthy()
+    expect(await within(slot).findByRole('button', { name: 'Canopy AI' })).toBeTruthy()
     act(() => setAssistant(null))
     view.unmount()
     expect(hasInlineLauncher()).toBe(false)

@@ -574,6 +574,11 @@ class TurnFinishIn(Schema):
     # plugin cache after the claim installed the agent's clone. Optional; an older runner
     # sends none and the turn's `loaded_plugins` stays {} (not recorded).
     loaded_plugins: dict | None = None
+    # With status `failed`: the Claude usage limit was the turn's ONLY output (no text,
+    # no thinking, no tool call), so its message was not worked on and goes back in the
+    # queue, once (`services.requeue_capped`). The value is the runner's id for this
+    # delivery of the turn, so a finish re-sent after a lost answer is the same report.
+    capped_attempt: str = Field(default="", max_length=64)
 
     _legacy_key = model_validator(mode="after")(adopt_legacy_session_key)
 
