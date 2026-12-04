@@ -51,6 +51,9 @@ READERS: dict[str, str] = {
     "apps/canopy_sessions/send.py": CHAT,
     "apps/canopy_sessions/serializers.py": CHAT,
     "apps/canopy_sessions/services.py": CHAT,
+    "apps/canopy_sessions/stopped_midwork.py": ("the settle asks whether an unattended session's transcript ends in a "
+                                                "tool call (roles, times, and whether the box's last reply is stored), "
+                                                "to have it investigated; keeps and sends no word"),
     "apps/canopy_sessions/transcript_ingest.py": INGEST,
     "apps/canopy_sessions/transcript_read.py": CHAT,
     "apps/contacts/session_review_asks.py": PRESENCE,
