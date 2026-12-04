@@ -182,10 +182,12 @@ export async function deleteWorkspaceVaultSecret(vaultId: string, name: string):
     params: { path: { vault_id: vaultId, name } } }), 'Could not delete the secret')
 }
 
-export async function attachWorkspaceVault(vaultId: string, to: { agent?: string; workspace?: string; project?: string; runner?: string }):
+/** `dry_run` attaches nothing and answers who it would add (`adds`); attaching then takes their count. */
+export async function attachWorkspaceVault(vaultId: string, to: {
+  agent?: string; workspace?: string; project?: string; runner?: string; dry_run?: boolean; adds_people?: number }):
     Promise<WorkspaceVaultOut> {
   return need<WorkspaceVaultOut>(await apiV2.POST('/api/vaults/{vault_id}/attachments', {
-    params: { path: { vault_id: vaultId } }, body: to }), 'Could not attach the vault')
+    params: { path: { vault_id: vaultId } }, body: { dry_run: false, adds_people: 0, ...to } }), 'Could not attach the vault')
 }
 
 export async function detachWorkspaceVault(vaultId: string, attachmentId: number): Promise<WorkspaceVaultOut> {

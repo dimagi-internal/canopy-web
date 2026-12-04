@@ -61,11 +61,11 @@ def create(workspace, name: str, *, by) -> Vault:
     return v
 
 
-def attach(vault: Vault, *, agent: Agent | None = None, workspace=None, runner: Runner | None = None,
-           project=None, by=None) -> VaultAttachment:
-    """Serve one agent, every agent in `workspace` and below, every current member agent
-    of `project`, or one cloud runner. None may lie outside the vault's own workspace tree
-    below it (a project: its own workspace must lie in it), and a runner must share an
+def attachment(vault: Vault, *, agent: Agent | None = None, workspace=None, runner: Runner | None = None,
+               project=None) -> VaultAttachment:
+    """The attachment `attach` would make, checked but not saved: one agent, every agent
+    in `workspace` and below, every current member agent of `project`, or one cloud runner.
+    None may lie outside the vault's own workspace tree below it (a project: its own workspace must lie in it), and a runner must share an
     isolation boundary with every runner the vault already serves."""
     allowed = vault_members.vault_tree(vault)
     if sum(x is not None for x in (agent, workspace, runner, project)) != 1:
@@ -82,8 +82,15 @@ def attach(vault: Vault, *, agent: Agent | None = None, workspace=None, runner: 
     if where not in allowed:
         raise ZkError(422, "vault_bad_attachment",
                       f"{where} is not {vault.workspace_id} or a workspace below it")
-    row, _ = VaultAttachment.objects.get_or_create(vault=vault, agent=agent, workspace=workspace,
-                                                   runner=runner, project=project, defaults={"created_by": by})
+    return VaultAttachment(vault=vault, agent=agent, workspace=workspace, runner=runner, project=project)
+
+
+def attach(vault: Vault, *, agent: Agent | None = None, workspace=None, runner: Runner | None = None,
+           project=None, by=None) -> VaultAttachment:
+    """Serve one agent, workspace, project or runner from the vault (`attachment` is the rule)."""
+    target = {"agent": agent, "workspace": workspace, "runner": runner, "project": project}
+    attachment(vault, **target)
+    row, _ = VaultAttachment.objects.get_or_create(vault=vault, **target, defaults={"created_by": by})
     return row
 
 

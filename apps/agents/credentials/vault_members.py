@@ -92,21 +92,7 @@ def _linked(link: VaultLink, out: dict[int, Membership]) -> None:
             _add(out, lic.user, link.role, f"license:{link.agent.slug}")
         return
     if link.kind == VaultLink.ATTACHED:
-        # Everyone with full access to an agent attached by itself or through a workspace, as
-        # the link's role: an agent's admins run that agent, they do not manage the workspace's
-        # vault (its owners do, through their own link).
-        rows = list(VaultAttachment.objects.filter(vault=link.vault).select_related("project"))
-        agents = _agents_by_name(rows)
-        # One read of each workspace's members and of everyone's standing, for every agent:
-        # a vault attached to a whole workspace serves dozens, and a roster each re-read
-        # them per agent.
-        people = {ws: wsvc.effective_memberships(ws) for ws in {a.workspace_id for a in agents}}
-        standings = access.Standings([m.user for ms in people.values() for m in ms], agents) if agents else None
-        for agent in agents:
-            for row in access.roster(agent, people[agent.workspace_id], standings):
-                if row["access"] == access.FULL:
-                    _add(out, _UserRef(row["user_id"], row["email"]), link.role, f"attached:{agent.slug}")
-        _project_people(link, [r.project for r in rows if r.project_id], out)
+        _attached(link, list(VaultAttachment.objects.filter(vault=link.vault).select_related("project")), out)
         return
     wanted = {"owner"} if link.kind == VaultLink.WORKSPACE_OWNERS else {"owner", "admin"}
     source = f"{link.kind}:{link.workspace.slug}"
@@ -114,6 +100,33 @@ def _linked(link: VaultLink, out: dict[int, Membership]) -> None:
         if m.role in wanted:
             # A workspace's owners own its vault, as an agent's owner owns the agent's.
             _add(out, m.user, OWNER if m.role == "owner" else link.role, source)
+
+
+def _attached(link: VaultLink, rows: list[VaultAttachment], out: dict[int, Membership]) -> None:
+    """Everyone with full access to an agent attached by itself or through a workspace, as
+    the link's role: an agent's admins run that agent, they do not manage the workspace's
+    vault (its owners do, through their own link)."""
+    agents = _agents_by_name(rows)
+    # One read of each workspace's members and of everyone's standing, for every agent:
+    # a vault attached to a whole workspace serves dozens, and a roster each re-read
+    # them per agent.
+    people = {ws: wsvc.effective_memberships(ws) for ws in {a.workspace_id for a in agents}}
+    standings = access.Standings([m.user for ms in people.values() for m in ms], agents) if agents else None
+    for agent in agents:
+        for row in access.roster(agent, people[agent.workspace_id], standings):
+            if row["access"] == access.FULL:
+                _add(out, _UserRef(row["user_id"], row["email"]), link.role, f"attached:{agent.slug}")
+    _project_people(link, [r.project for r in rows if r.project_id], out)
+
+
+def joining(vault: Vault, row: VaultAttachment) -> list[str]:
+    """The emails of the people who are not members of `vault` and would be once `row` (an
+    attachment, saved or not) is attached."""
+    out: dict[int, Membership] = {}
+    for link in VaultLink.objects.filter(vault=vault, kind=VaultLink.ATTACHED).select_related("vault"):
+        _attached(link, [row], out)
+    new = set(out) - not_a_person(out) - member_ids(vault)
+    return sorted(out[uid].user.email or "" for uid in new)
 
 
 def _project_people(link: VaultLink, projects: list, out: dict[int, Membership]) -> None:

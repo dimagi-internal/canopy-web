@@ -452,11 +452,14 @@ export function VaultServedTab({ vault: v, onChange, kind }: VaultOutletContext 
     kind === 'agents' ? 'layered under the agent’s own secrets'
       : kind === 'projects' ? projectServing(a) : 'every agent in it, layered under its own secrets'
   const secrets = v.secrets.length ? v.secrets.join(', ') : 'nothing yet'
-  const attach = (to: { agent: string } | { project: string } | { workspace: string }, label: string) => {
-    const ok = window.confirm(
-      `Give ${label} ${v.name}?\n\nIt gets: ${secrets}.\nAnyone who can use it becomes a member of this vault.`)
-    if (ok) void run(() => attachWorkspaceVault(v.vault_id, to))
-  }
+  const attach = (to: { agent: string } | { project: string } | { workspace: string }, label: string) =>
+    void run(async () => {
+      const { adds } = await attachWorkspaceVault(v.vault_id, { ...to, dry_run: true })
+      const joins = adds.length === 0 ? 'Nobody new becomes a member of this vault.'
+        : `${plural(adds.length, 'person becomes a member', 'people become members')} of this vault and can open it: ${adds.join(', ')}.`
+      if (!window.confirm(`Give ${label} ${v.name}?\n\nIt gets: ${secrets}.\n${joins}`)) return
+      return attachWorkspaceVault(v.vault_id, { ...to, adds_people: adds.length })
+    })
   const text = SERVED_TEXT[kind]
   const add = <span className={buttonClass + ' inline-block'}>{text.add}</span>
 

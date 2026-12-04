@@ -16,7 +16,7 @@ from ninja import Router
 from ninja.errors import HttpError
 
 from apps.api.auth import session_auth
-from apps.api.errors import TYPE_CONFLICT, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError
+from apps.api.errors import TYPE_CONFLICT, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError, refusals
 from apps.api.route_gates import gate
 from apps.harness.models import Runner, RunnerDeviceKey
 from apps.harness.runners import can_administer_runner, vault_values_written
@@ -215,7 +215,7 @@ def remove_workspace_vault_member(request: HttpRequest, vault_id: uuid.UUID, use
     return _out(v, request.user)
 
 
-@router.post("/vaults/{vault_id}/attachments", response=WorkspaceVaultOut,
+@router.post("/vaults/{vault_id}/attachments", response={200: WorkspaceVaultOut, **refusals(409, 422)},
              summary="Serve an agent, a workspace's agents, a project's member agents or a cloud runner from a vault")
 @gate("vault-admin", setting=True, step_up=True)  # browser: + step-up; token allowed
 def attach_workspace_vault(request: HttpRequest, vault_id: uuid.UUID, payload: VaultAttachIn):
@@ -226,7 +226,11 @@ def attach_workspace_vault(request: HttpRequest, vault_id: uuid.UUID, payload: V
     to be an editor of the project's workspace too. A runner needs the
     caller to administer it too, and must share an isolation boundary with every runner
     the vault already serves (422 `vault_crosses_isolation`). Attaching makes the box
-    eligible for a copy of the key; a holder still has to grant it one."""
+    eligible for a copy of the key; a holder still has to grant it one.
+
+    Everyone with full access to what is attached becomes a member of the vault. `dry_run`
+    attaches nothing and answers with who that adds (`adds`); attaching then needs
+    `adds_people`, that count, and is a 409 `vault_adds_people` without it or if it changed."""
     v = _vault(request, vault_id, manage=True)
     if payload.runner and getattr(request, "act_as_grant", None) is not None:
         # An agent acting as its person sets up a vault's structure (`act_as.VAULT_STRUCTURE`),
@@ -243,11 +247,21 @@ def attach_workspace_vault(request: HttpRequest, vault_id: uuid.UUID, payload: V
     # only if they administer that agent; to anyone else it is as if the agent did not exist.
     if agent is not None and not agent.is_admin(request.user):
         raise ProblemError(404, "Not found", detail="no such agent or workspace", type_=TYPE_NOT_FOUND)
+    target = {"agent": agent, "workspace": ws, "runner": runner, "project": project}
     try:
-        workspace_vaults.attach(v, agent=agent, workspace=ws, runner=runner, project=project, by=request.user)
+        adds = vault_members.joining(v, workspace_vaults.attachment(v, **target))
+        if not payload.dry_run:
+            if adds and len(adds) != payload.adds_people:
+                raise ProblemError(
+                    409, "Vault", type_=TYPE_CONFLICT, members={"error": "vault_adds_people", "adds": adds},
+                    detail=f"this adds {len(adds)} people to the vault: {', '.join(adds)}. "
+                           f"Show the person who they are, then send adds_people={len(adds)}")
+            workspace_vaults.attach(v, **target, by=request.user)
     except ZkError as exc:
         raise _problem(exc) from exc
-    return _out(v, request.user)
+    out = _out(v, request.user)
+    out.adds = adds
+    return out
 
 
 def _editable_project(request: HttpRequest, address: str):

@@ -13826,6 +13826,10 @@ export interface paths {
          *     caller to administer it too, and must share an isolation boundary with every runner
          *     the vault already serves (422 `vault_crosses_isolation`). Attaching makes the box
          *     eligible for a copy of the key; a holder still has to grant it one.
+         *
+         *     Everyone with full access to what is attached becomes a member of the vault. `dry_run`
+         *     attaches nothing and answers with who that adds (`adds`); attaching then needs
+         *     `adds_people`, that count, and is a 409 `vault_adds_people` without it or if it changed.
          */
         readonly post: operations["attach_workspace_vault"];
         readonly delete?: never;
@@ -46847,6 +46851,11 @@ export interface components {
              *     }
              */
             readonly holders: components["schemas"]["VaultHoldersOut"];
+            /**
+             * Adds
+             * @default []
+             */
+            readonly adds: readonly string[];
         };
         /** VaultCreateIn */
         readonly VaultCreateIn: {
@@ -46863,6 +46872,16 @@ export interface components {
             readonly project?: string | null;
             /** Runner */
             readonly runner?: string | null;
+            /**
+             * Dry Run
+             * @default false
+             */
+            readonly dry_run: boolean;
+            /**
+             * Adds People
+             * @default 0
+             */
+            readonly adds_people: number;
         };
         /**
          * VaultLogEntryOut
@@ -79312,6 +79331,24 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["WorkspaceVaultOut"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
