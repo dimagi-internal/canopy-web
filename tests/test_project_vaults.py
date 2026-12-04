@@ -381,6 +381,28 @@ def test_a_vault_manager_who_edits_the_projects_workspace_attaches_it(w):
     assert _layers(w.hal) == []
 
 
+def test_attaching_says_who_it_adds_first_and_needs_their_count(w):
+    ann, bo = _user("ann"), _user("bo")
+    for u in (ann, bo):
+        _member(w.connect, u, WorkspaceMembership.EDITOR)
+    editors_run(w.hal)
+    url, c = f"/api/vaults/{w.vault.pk}/attachments", _client(w.jj)
+    preview = c.post(url, data={"agent": "hal", "dry_run": True}, content_type=J)
+    assert preview.status_code == 200, preview.content
+    adds = preview.json()["adds"]
+    assert {"ann@dimagi.com", "bo@dimagi.com"} <= set(adds) and "jj@dimagi.com" not in adds   # jj is one already
+    assert preview.json()["attachments"] == []
+    for count in ({}, {"adds_people": len(adds) - 1}):
+        r = c.post(url, data={"agent": "hal", **count}, content_type=J)
+        assert r.status_code == 409 and r.json()["error"] == "vault_adds_people" and r.json()["adds"] == adds
+    assert not VaultAttachment.objects.exists()
+    before = {m["email"] for m in preview.json()["members"]}
+    r = c.post(url, data={"agent": "hal", "adds_people": len(adds)}, content_type=J)
+    assert r.status_code == 200 and {m["email"] for m in r.json()["members"]} - before == set(adds)
+    # again: it adds nobody now, so it is a no-op whatever count is sent
+    assert c.post(url, data={"agent": "hal", "adds_people": len(adds)}, content_type=J).json()["adds"] == []
+
+
 def test_a_project_outside_the_vaults_tree_is_a_422(w):
     r = _attach(_client(w.jj), w.vault, "dimagi/canopy-support")
     assert r.status_code == 422 and r.json()["error"] == "vault_bad_attachment"

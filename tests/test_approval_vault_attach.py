@@ -67,6 +67,7 @@ def test_the_preview_names_the_vault_and_the_agent_and_says_a_passkey_is_needed(
         "vault_id": str(w.vault.pk), "agent": "budgy"})[1])
     assert "Budgy" in d.title and "Salesforce (Eva's account)" in d.title
     assert any("passkey" in line for line in d.plan)
+    assert any("become members of the vault: 1 who is not now" in line for line in d.plan)     # beth
 
 
 def test_only_a_manager_of_the_vault_who_also_administers_the_agent_may_approve(w):

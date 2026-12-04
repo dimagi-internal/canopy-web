@@ -52,6 +52,12 @@ afterEach(() => {
 })
 
 describe('workspace vault page', () => {
+  it('says at the top how many machines wait for the key, to whoever can give it', async () => {
+    show()
+    api.getWorkspaceVaultZk.mockResolvedValue({ pending: [{ kind: 'device', target: 'd1' }, { kind: 'member', target: '2' }] })
+    expect((await screen.findByTestId('vault-attention')).textContent).toContain('1 machine is waiting for the key')
+  })
+
   it('shows its managers a Log of changes and reads, and nobody else', async () => {
     show('/w/dimagi/vaults/v1/log')
     const rows = await screen.findAllByTestId('vault-log-row')

@@ -71,6 +71,12 @@ def _tell(installation, inbound: services.Inbound, text: str) -> None:
         _record(installation, inbound, "reply_failed", str(e), level=Event.ERROR)
 
 
+def _tell_unlinked(installation, inbound: services.Inbound, outcome: services.Outcome) -> None:
+    """Once per person: why agents treat them as an outside contact, and how to end it."""
+    if note := services.unlinked_note(outcome.turn):
+        _tell(installation, inbound, note)
+
+
 def _record(installation, inbound: services.Inbound, status: str, summary: str,
             level: str = "", outcome: services.Outcome | None = None) -> None:
     """Every message canopy did NOT turn into a turn leaves a row in the fleet log.
@@ -233,6 +239,7 @@ def events(request: HttpRequest) -> HttpResponse:
         _tell(installation, inbound, outcome.message)
     # A SENT message is acknowledged by its public status line in the thread
     # (apps/slack/status.py) — picked up, or blocked and why — so no private note.
+    _tell_unlinked(installation, inbound, outcome)
     return JsonResponse({"ok": True})
 
 
@@ -325,6 +332,7 @@ def commands(request: HttpRequest) -> HttpResponse:
                                # (events carry only its id) — kept for the caller envelope.
                                channel_name=str(post.get("channel_name") or ""))
     outcome = services.handle_message(inbound)
+    _tell_unlinked(installation, inbound, outcome)
     return _ephemeral(outcome.message)
 
 

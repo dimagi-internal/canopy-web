@@ -19,6 +19,7 @@ What this module decides, and nothing else:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -31,7 +32,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core import signing
-from django.db import transaction
+from django.db import IntegrityError, transaction
 
 from apps.agents import refusals, turn_context
 from apps.agents.models import Agent
@@ -49,7 +50,7 @@ from apps.workspaces import links
 from apps.workspaces import services as wsvc
 
 from . import audience, client, window
-from .models import SlackInstallation, SlackUserLink, SlackWorkspaceLink
+from .models import SlackInstallation, SlackUnlinkedNote, SlackUserLink, SlackWorkspaceLink
 from .relay import turn_destination
 
 logger = logging.getLogger(__name__)
@@ -558,6 +559,28 @@ def identity_reason(installation: SlackInstallation, slack_user_id: str, info: d
     if near is not None:
         out["account_email_unverified"] = near
     return out
+
+
+def unlinked_note(turn: Turn | None) -> str:
+    """What to tell the sender of `turn`, privately, or "": a full member of the connected Slack
+    whose address no canopy account has verified, so agents answer them as an outside contact.
+
+    Said at most once to a person, ever: the claim is written before the note is sent, so a
+    note Slack refuses is not tried again."""
+    why = ((turn.origin_ref or {}) if turn is not None else {}).get("slack_identity") or {}
+    if why.get("reason") != NO_VERIFIED_ACCOUNT:
+        return ""
+    team_id, slack_user_id, email = why["installed_team"], why["slack_user_id"], why["profile_email"]
+    try:
+        with transaction.atomic():
+            SlackUnlinkedNote.objects.create(team_id=team_id, slack_user_id=slack_user_id,
+                                             email_hash=hashlib.sha256(email.encode()).hexdigest())
+    except IntegrityError:
+        return ""
+    return (f"Canopy doesn't know your Slack account: no canopy account has {email} as a confirmed address, so "
+            "agents here answer you as an outside contact and can do less for you. To be recognised, sign in to "
+            f"canopy with that address ({public_url('/')}), then send `/canopy link` here. It has to be the same "
+            "address in Slack and in canopy. I'll only say this once.")
 
 
 def _email_miss(email: str) -> tuple[str, str, int | None]:

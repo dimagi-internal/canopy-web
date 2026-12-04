@@ -2542,6 +2542,59 @@ def test_an_unverified_account_email_names_the_near_miss(slack, installation, ha
     assert why["account_email_unverified"] == claimant.pk
 
 
+def _unlinked_notes(slack) -> list[dict]:
+    return [c for c in slack.said("chat.postEphemeral") if "doesn't know your Slack account" in c["text"]]
+
+
+def test_an_unlinked_colleague_is_told_once_ever_and_the_fix_it_names_works(slack, installation, hal, ws):
+    mention("hal hello")
+    _is_contact_turn(Turn.objects.get())
+    (note,) = _unlinked_notes(slack)
+    assert note["user"] == ALICE and "alice@dimagi.com" in note["text"] and "`/canopy link`" in note["text"]
+    # Not again: another message, the slash command, or after the Slack was reconnected.
+    mention("hal again", ts="1700000100.000100")
+    command("hal and again")
+    team, bot = installation.team_id, installation.bot_user_id
+    installation.delete()
+    fresh = SlackInstallation(team_id=team, team_name="Dimagi", bot_user_id=bot)
+    fresh.bot_token = "xoxb-test"
+    fresh.save()
+    fresh.links.create(workspace=ws)
+    mention("hal once more", ts="1700000200.000100")
+    assert len(_unlinked_notes(slack)) == 1
+
+    # What it says to do: sign in with that address, then `/canopy link`.
+    user = a_user("alice@dimagi.com")
+    wsvc.ensure_member(ws, user, WorkspaceMembership.EDITOR)
+    c = Client()
+    c.force_login(user)
+    url = urlparse(command("link").json()["text"].split()[-1])
+    assert c.get(f"/auth/slack/link/?{url.query}").status_code == 200
+    mention("hal me now", ts="1700000300.000100")
+    assert Turn.objects.order_by("created_at").last().enqueued_by == user
+
+
+def test_one_person_in_two_slacks_is_told_once(slack, installation, hal):
+    from apps.slack.models import SlackUnlinkedNote
+
+    mention("hal hello")
+    SlackUnlinkedNote.objects.update(team_id="T_OTHER", slack_user_id="U_OTHER")
+    mention("hal hello", ts="1700000100.000100")
+    assert len(_unlinked_notes(slack)) == 1
+
+
+def test_a_member_a_guest_and_a_non_member_account_are_not_told(slack, installation, hal, alice):
+    mention("hal hello")                                             # matched: a member
+    SlackUserLink.objects.all().delete()
+    slack.users[ALICE]["is_restricted"] = True
+    mention("hal hello", ts="1700000100.000100")                     # a guest
+    slack.users[ALICE]["is_restricted"] = False
+    WorkspaceMembership.objects.filter(user=alice).delete()
+    mention("hal hello", ts="1700000200.000100")                     # known, but not in this workspace
+    assert Turn.objects.filter(initiator_kind="contact").count() == 2
+    assert not _unlinked_notes(slack)
+
+
 def test_another_slack_team_is_named(slack, installation, hal, alice):
     slack.users[ALICE]["team_id"] = "T_PARTNER"
     mention("hal hello")

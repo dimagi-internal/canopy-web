@@ -293,6 +293,22 @@ class SlackUserLink(models.Model):
         return f"{self.slack_user_id} -> {self.user_id}"
 
 
+class SlackUnlinkedNote(models.Model):
+    """One person was told, once, that canopy does not know their Slack account
+    (`services.unlinked_note`). Never deleted and tied to no installation, so reconnecting a
+    Slack does not tell anyone twice; unique by address too, for a person in two Slacks."""
+
+    team_id = models.CharField(max_length=32)
+    slack_user_id = models.CharField(max_length=32)
+    email_hash = models.CharField(max_length=64, unique=True)
+    sent_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["team_id", "slack_user_id"], name="slack_unlinked_note_once"),
+        ]
+
+
 class SlackAudienceMember(models.Model):
     """A session participant the Slack conversation brought in (`apps/slack/audience.py`).
 

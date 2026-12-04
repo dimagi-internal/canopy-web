@@ -407,3 +407,13 @@ def test_newest_record_time_still_counts_non_conversational_turn_records(tmp_pat
 
 def test_newest_record_time_of_an_unreadable_file_is_none(tmp_path):
     assert transcript.newest_record_time(tmp_path / "missing.jsonl") is None
+
+
+def test_recent_messages_leave_out_claude_codes_resume_filler(tmp_path):
+    path = tmp_path / "t.jsonl"
+    path.write_text("\n".join(json.dumps(r) for r in [
+        {"type": "user", "message": {"role": "user", "content": "ship it"}},
+        {"type": "assistant", "message": {"model": "<synthetic>", "content": [
+            {"type": "text", "text": "No response requested."}]}},
+    ]))
+    assert transcript.read_recent_messages(path) == [{"role": "user", "text": "ship it"}]

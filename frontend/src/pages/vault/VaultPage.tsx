@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
-import { getWorkspaceVault, getWorkspaceVaultLog, type WorkspaceVaultOut } from '@/api/vault'
+import { getWorkspaceVault, getWorkspaceVaultLog, getWorkspaceVaultZk, type WorkspaceVaultOut } from '@/api/vault'
 import { ObjectPage } from '@/components/objectPage/ObjectPage'
 import { VaultLog } from '@/components/vault/VaultLog'
 import { VaultView } from '@/components/vault/VaultView'
@@ -50,6 +50,20 @@ export function VaultPage(): JSX.Element {
     load()
   }, [vaultId, load])
 
+  // The machines waiting for a copy of the key, for whoever can give them one. What the vault
+  // serves decides who waits, so ask again each time the vault is read or changed.
+  const [machinesWaiting, setMachinesWaiting] = useState(0)
+  useEffect(() => {
+    let live = true
+    setMachinesWaiting(0)
+    if (vault && managesVault(vault) && vault.kv > 0) {
+      getWorkspaceVaultZk(vault.vault_id)
+        .then((z) => { if (live) setMachinesWaiting(z.pending.filter((p) => p.kind === 'device').length) })
+        .catch(() => undefined)
+    }
+    return () => { live = false }
+  }, [vault])
+
   const back = (
     <Link to={scopedPath(workspace, '/settings/secrets')} className="text-primary hover:underline">All vaults →</Link>
   )
@@ -67,12 +81,13 @@ export function VaultPage(): JSX.Element {
 
   const ctx: VaultOutletContext = { vault, onChange: setVault, reload: load, unlock: unlocker.unlock }
   const machines = machineCount(vault)
-  const waitingRunners = vault.attachments.filter((a) => a.runner && a.access === 'waiting').length
+  const waitingRunners = Math.max(machinesWaiting, vault.attachments.filter((a) => a.runner && a.access === 'waiting').length)
   const waiting = vault.members.filter((m) => m.has_vault_key && !m.has_copy).length
   const noKey = vault.kv === 0
   // A vault with no key says so once, as its first step above the sections.
   const attention = [
     !noKey && waiting > 0 && `${waiting} ${waiting === 1 ? 'person is' : 'people are'} waiting for the key`,
+    machinesWaiting > 0 && `${machinesWaiting} ${machinesWaiting === 1 ? 'machine is' : 'machines are'} waiting for the key: give it to them under Access, Machines`,
   ].filter((a): a is string => Boolean(a))
   const agents = servedOf(vault, 'agents').length
   const projects = servedOf(vault, 'projects').length

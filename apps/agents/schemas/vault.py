@@ -207,6 +207,8 @@ class WorkspaceVaultOut(StrictModel):
     members: list[VaultMemberOut]
     you: str | None
     holders: VaultHoldersOut = VaultHoldersOut()
+    #: Answering an attach: the emails of the people it adds as members (a dry run: would add).
+    adds: list[str] = []
 
 
 class VaultCreateIn(StrictModel):
@@ -220,6 +222,10 @@ class VaultAttachIn(StrictModel):
     project: str | None = None
     #: A cloud runner's id: the vault then holds that box's Claude credentials.
     runner: str | None = None
+    #: Attach nothing; answer who it would add as members (`adds`).
+    dry_run: bool = False
+    #: How many people this adds, as the dry run counted them. Required when it adds anyone.
+    adds_people: int = 0
 
 
 class VaultAgentLinkOut(StrictModel):

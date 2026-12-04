@@ -50,6 +50,7 @@ from .rows import (
     compose_index,
     conversational_messages,
     end_index,
+    is_resume_placeholder,
     record_context,
     record_flags,
     record_usage,
@@ -92,7 +93,7 @@ __all__ = [
     "activity_for_hook", "emdash_task_candidates", "events_for_hook", "parse_emdash_worktree",
     "read_records", "resolve_cli_transcript",
     "resolve_emdash_transcript", "rows_for_hook",
-    "row_payload", "rows_for_record", "scrub", "tool_result_content", "tool_result_links", "user_text",
+    "is_resume_placeholder", "row_payload", "rows_for_record", "scrub", "tool_result_content", "tool_result_links", "user_text",
     "SIGNED_OUT_NOTE", "answered_at_transcript_end", "is_auth_required",
     "signed_out_at_transcript_end", "signed_out_in_record",
 ]

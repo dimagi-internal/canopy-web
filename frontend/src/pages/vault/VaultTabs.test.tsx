@@ -218,35 +218,60 @@ describe('vault page', () => {
   })
 
   it('gives an agent, project or workspace picked from real lists in the vault\u2019s tree, saying first what it gives', async () => {
-    api.attachWorkspaceVault.mockResolvedValue(SHARED)
+    api.attachWorkspaceVault.mockResolvedValue({ ...SHARED, adds: ['ann@dimagi.com', 'bo@dimagi.com'] })
+    api.getWorkspaceVaultZk.mockResolvedValue({ pending: [] })
     render(<MemoryRouter><VaultServedTab kind="agents" {...ctx({ attachments: [] })} /></MemoryRouter>)
     expect(screen.queryByRole('textbox')).toBeNull()
     fireEvent.click(screen.getByLabelText('Give an agent Shared'))
     expect(await screen.findByText('Ace')).toBeTruthy()
     expect(screen.queryByText('Stray')).toBeNull()
     fireEvent.click(await screen.findByText('otto'))
-    await waitFor(() => expect(api.attachWorkspaceVault).toHaveBeenCalledWith('v1', { agent: 'otto' }))
+    await waitFor(() => expect(api.attachWorkspaceVault).toHaveBeenCalledWith('v1', { agent: 'otto', adds_people: 2 }))
+    expect(api.attachWorkspaceVault.mock.calls[0]).toEqual(['v1', { agent: 'otto', dry_run: true }])
     expect(confirm.mock.calls[0][0]).toContain('Give otto Shared?')
     expect(confirm.mock.calls[0][0]).toContain('It gets: gog-oauth-client.')
+    expect(confirm.mock.calls[0][0]).toContain('2 people become members of this vault and can open it: ann@dimagi.com, bo@dimagi.com.')
     cleanup()
     render(<MemoryRouter><VaultServedTab kind="projects" {...ctx({ attachments: [] })} /></MemoryRouter>)
     fireEvent.click(screen.getByLabelText('Give a project Shared'))
     fireEvent.click(await screen.findByText('Canopy support'))
-    await waitFor(() => expect(api.attachWorkspaceVault).toHaveBeenCalledWith('v1', { project: 'dimagi/canopy-support' }))
+    await waitFor(() => expect(api.attachWorkspaceVault).toHaveBeenCalledWith('v1', { project: 'dimagi/canopy-support', adds_people: 2 }))
     cleanup()
     render(<MemoryRouter><VaultServedTab kind="workspaces" {...ctx({ attachments: [] })} /></MemoryRouter>)
     fireEvent.click(await screen.findByLabelText('Give a whole workspace Shared'))
     fireEvent.click(await screen.findByText('Connect'))
-    await waitFor(() => expect(api.attachWorkspaceVault).toHaveBeenCalledWith('v1', { workspace: 'connect' }))
+    await waitFor(() => expect(api.attachWorkspaceVault).toHaveBeenCalledWith('v1', { workspace: 'connect', adds_people: 2 }))
+  })
+
+  it('offers the key to the machines an attach leaves waiting', async () => {
+    api.attachWorkspaceVault.mockResolvedValue({ ...SHARED, adds: [] })
+    api.getWorkspaceVaultZk.mockResolvedValue({ pending: [
+      { kind: 'device', target: 'd1', runner: 'r1', runner_name: 'cloud-ec2-live', label: '' },
+      { kind: 'device', target: 'd2', runner: 'r2', runner_name: 'hal-mbp', label: '' },
+      { kind: 'member', target: '9', label: 'ann@dimagi.com' },
+    ] })
+    const c = ctx({ attachments: [] })
+    render(<MemoryRouter><VaultServedTab kind="agents" {...c} /></MemoryRouter>)
+    fireEvent.click(screen.getByLabelText('Give an agent Shared'))
+    fireEvent.click(await screen.findByText('otto'))
+    const give = await screen.findByTestId('ws-vault-give-machines')
+    expect(give.textContent).toBe('Give all 2 machines access')
+    fireEvent.click(give)
+    await waitFor(() => expect(ops.grantWorkspaceVaultPending).toHaveBeenCalled())
+    const only = ops.grantWorkspaceVaultPending.mock.calls[0][2]
+    expect([{ target: 'd1' }, { target: '9' }].map(only)).toEqual([true, false])
+    await waitFor(() => expect(screen.queryByTestId('ws-vault-give-machines')).toBeNull())
+    expect(c.reload).toHaveBeenCalled()
   })
 
   it('gives nothing when the reader backs out of the confirm', async () => {
     confirm.mockReturnValueOnce(false)
+    api.attachWorkspaceVault.mockResolvedValue({ ...SHARED, adds: [] })
     render(<MemoryRouter><VaultServedTab kind="agents" {...ctx({ attachments: [] })} /></MemoryRouter>)
     fireEvent.click(screen.getByLabelText('Give an agent Shared'))
     fireEvent.click(await screen.findByText('otto'))
     await waitFor(() => expect(confirm).toHaveBeenCalled())
-    expect(api.attachWorkspaceVault).not.toHaveBeenCalled()
+    expect(api.attachWorkspaceVault.mock.calls).toEqual([['v1', { agent: 'otto', dry_run: true }]])
   })
 
   it('does not offer what it already serves', async () => {

@@ -286,6 +286,16 @@ def record_flags(rec: dict) -> dict:
     return out
 
 
+def is_resume_placeholder(rec: dict) -> bool:
+    """Is this the line Claude Code writes itself when it resumes a session that was cut off
+    before it answered? It fills the gap before the next prompt, so drawn as a row it reads as
+    the agent's answer to the message that was cut off. Its model says who wrote it: a model
+    that writes the same words is still talking."""
+    message = rec.get("message")
+    return (rec.get("type") == "assistant" and isinstance(message, dict) and message.get("model") == "<synthetic>"
+            and assistant_text(message.get("content")).strip() == "No response requested.")
+
+
 def rows_for_record(rec: dict) -> list[dict]:
     """The chat rows one transcript record contributes, as
     [{"block","role","text","content"}] in block order.
@@ -297,7 +307,7 @@ def rows_for_record(rec: dict) -> list[dict]:
     kind = rec.get("type")
     if kind == "attachment":
         return _rows_for_queued_prompt(rec)
-    if kind not in ("user", "assistant"):
+    if kind not in ("user", "assistant") or is_resume_placeholder(rec):
         return []
     rows = _rows_for_record(kind, rec)
     if kind == "assistant" and rec.get("isApiErrorMessage"):

@@ -11,7 +11,7 @@ import uuid
 
 from apps.agents.credentials import vault_members, workspace_vaults
 from apps.agents.credentials.zk import ZkError
-from apps.agents.models import Agent, Vault
+from apps.agents.models import Agent, Vault, VaultAttachment
 from apps.common.schemas import StrictModel
 
 from . import Described, ExecError, Kind, KindError, register
@@ -54,6 +54,8 @@ class VaultAttachAgent(Kind):
     def describe(self, p: Params) -> Described:
         v, agent = _vault(p.vault_id), _agent(p.agent)
         name = agent.display_name
+        # How many, not who: whoever files this may not be allowed to read the agent's people.
+        joins = len(vault_members.joining(v, VaultAttachment(vault=v, agent=agent)))
         return Described(
             workspace=v.workspace_id,
             title=f"Give {name} the vault \"{v.name}\"",
@@ -61,7 +63,8 @@ class VaultAttachAgent(Kind):
                     f"to {name} would join that vault as a member.",
             plan=[f"The agent {name} ({agent.workspace_id}) is served from the vault \"{v.name}\" ({v.workspace_id})",
                   "Its turns read the vault's secrets, layered under the agent's own",
-                  "People with full access to the agent become members of the vault",
+                  f"People with full access to the agent become members of the vault: {joins} who "
+                  f"{'is' if joins == 1 else 'are'} not now",
                   "Approving needs your passkey, as attaching on the vault page does"],
             scopes=[f"vault:{v.pk}", f"agent:{agent.slug}", f"workspace:{v.workspace_id}"])
 

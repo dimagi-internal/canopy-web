@@ -206,6 +206,7 @@ def _user_text(content) -> str:
 # drift from the server's, and a skill body would render in the human's own bubble
 # on the tail path. Re-exported under these private names for callers and tests.
 from canopy_transcript import SYSTEM_NOISE_PREFIXES as _SYSTEM_NOISE_PREFIXES  # noqa: E402,F401
+from canopy_transcript import is_resume_placeholder as _is_resume_placeholder  # noqa: E402
 from canopy_transcript import is_system_noise as _is_system_noise  # noqa: E402
 
 
@@ -246,7 +247,7 @@ def read_recent_messages(path: Path, limit: int = 8) -> list[dict]:
         content = message.get("content", "") if isinstance(message, dict) else ""
         if kind == "assistant":
             text = _assistant_text(content)
-            if text:
+            if text and not _is_resume_placeholder(payload):
                 msgs.append({"role": "assistant", "text": text})
         elif kind == "user":
             text = _user_text(content)
