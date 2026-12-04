@@ -25,8 +25,6 @@ from .models import BrainRun, BrainRunRead
 
 OK, RUNNING, FAILED, BLIND, PARTIAL, TROUBLED = "ok", "running", "failed", "blind", "partial", "troubled"
 VERDICTS = (OK, RUNNING, FAILED, BLIND, PARTIAL, TROUBLED)
-#: What is wrong enough to look into (`investigate`) and to alert on (`alerts_run_health`); a failed turn has its own.
-UNHEALTHY = (BLIND, PARTIAL, TROUBLED)
 #: The kinds of trouble a run may report.
 KINDS = ("read", "tool", "budget", "other")
 MAX_PROBLEMS, MAX_DETAIL = 10, 500
@@ -71,21 +69,38 @@ def what(row: dict) -> str:
         return f"read none of the {row['served']} sessions it was served"
     if row["health"] == PARTIAL:
         return f"could not read {row['unreceived']} of the {row['served']} sessions it was served"
-    return "reported a problem with its own reading"
+    return "reported a problem with its own reading" if could_not_read(row) else "read its sessions and reported a problem"
+
+
+def could_not_read(row: dict) -> bool:
+    """Did something stop this run (`of_run`) reading? That is what `alerts_run_health` raises. A run that read what it
+    was served and also left notes (a tool in its way, where its budget ended) did its job."""
+    if row["health"] in (BLIND, PARTIAL):
+        return True
+    return row["health"] == TROUBLED and (not row["served"] or any(p["kind"] == "read" for p in row["problems"]))
+
+
+def needs_a_look(row: dict) -> bool:
+    """Is there something for an agent to fix (`investigate`)? Ending at its budget is how a run ends, so that alone is
+    not."""
+    return could_not_read(row) or (row["health"] == TROUBLED and any(p["kind"] != "budget" for p in row["problems"]))
 
 
 def said(row: dict) -> str:
-    return "; ".join(f"{p['kind']}: {p['detail'].rstrip('.')}" for p in row["problems"])[:600]
+    """The run's own reports in one line, what stopped its reading first and where its budget ended last."""
+    order = sorted(row["problems"], key=lambda p: {"read": 0, "budget": 2}.get(p["kind"], 1))
+    return "; ".join(f"{p['kind']}: {p['detail'].rstrip('.')}" for p in order)[:1500]
 
 
 def investigate(run: BrainRun, turn) -> None:
-    """A run that ended normally and could not do its job of reading gets a debug turn, like a turn that failed
+    """A run that ended normally and hit trouble (`needs_a_look`) gets a debug turn, like a turn that failed
     (`auto_debug.on_turn_troubled`): the fault is in canopy's own reading, so an agent looks before any person is told.
     One investigation per class of trouble, whichever learner hit it. Counts, kinds and the run's scrubbed reports."""
     row = of_run(run)
-    if row["health"] not in UNHEALTHY:
+    if not needs_a_look(row):
         return
-    kinds = "reading" if row["unreceived"] else "+".join(sorted({p["kind"] for p in row["problems"]}))
+    kinds = "reading" if row["unreceived"] else "+".join(sorted({p["kind"] for p in row["problems"]} - {"budget"})
+                                                         or ["budget"])
     note = f"Learning run {run.pk} of {run.capability.slug} {what(row)}."
     if told := said(row):
         note += f" The run said: {told}."

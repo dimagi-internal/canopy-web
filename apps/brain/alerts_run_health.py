@@ -1,7 +1,8 @@
 """Alert source `learning_run_health`: a target's learning runs could not do their job of reading.
 
-One `action` alert per target whose latest finished run is `blind`, `partial` or `troubled` (`health.verdict`): it was
-served sessions it never showed arriving, or its own turn reported what stopped it (`brain_report`). WHO HAS IT:
+One `action` alert per target whose latest finished run could not read (`health.could_not_read`): it was served sessions
+it never showed arriving, or its own turn reported that its reading was stopped (`brain_report`). A run that read what it
+was served and left notes raises nothing here. WHO HAS IT:
 
 * after one such run, the target's operator AGENT: on the brain page, and nobody is notified. What was not read is
   due again, and a debug turn is already looking at why (`health.investigate`);
@@ -52,10 +53,10 @@ def reconcile(now) -> list[Raise]:
     counts = health.reads_of(r.pk for got in latest.values() for r in got)
     for t in aimed:
         rows = [health.of_run(r, counts) for r in latest[t.pk]]
-        if not rows or rows[0]["health"] not in health.UNHEALTHY:
+        if not rows or not health.could_not_read(rows[0]):
             continue
         run, row, name = latest[t.pk][0], rows[0], f"{t.capability.name} for {targets.label(t)}"
-        again = len(rows) > 1 and rows[1]["health"] in health.UNHEALTHY
+        again = len(rows) > 1 and health.could_not_read(rows[1])
         person = _accountable(t) if again and not _with_a_person(run) else None
         agent = t.operator
         told = health.said(row)

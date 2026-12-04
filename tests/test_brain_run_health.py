@@ -141,8 +141,40 @@ def test_a_run_reports_what_stopped_it_scrubbed_and_it_shows_as_troubled(w):
     row = health.of_targets([w["target"].pk])[w["target"].pk]["runs"][0]
     assert row["health"] == health.TROUBLED and row["problems"][0]["kind"] == "tool"
     assert "ghp_" not in row["problems"][0]["detail"]
+    assert _raised() == []      # it read what it was served: the note is on the scorecard, and nobody is alerted
+
+
+def _read_with_notes(w, *kinds):
+    """A run that reads all it is served and leaves these notes, ending as its turn ends."""
+    run = _start(w)
+    page = reading.read_next(run, limit=5)
+    reading.read_next(run, after=page["next_after"], limit=5)
+    for k in kinds:
+        health.report(run, kind=k, detail=f"a {k} note")
+    turn = Turn.objects.get(chat_session_id=run.session_id)
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, started_at=timezone.now())
+    turn.refresh_from_db()
+    harness.finish_turn(turn, status=Turn.DONE, result_note="read them")
+    return run
+
+
+def test_a_run_that_read_after_a_blind_one_ends_the_alert_whatever_notes_it_left(w):
+    _blind(w)
+    assert len(_raised()) == 1
+    _read_with_notes(w, "tool", "budget")
+    assert _raised() == []
+
+
+def test_a_read_problem_is_alerted_on_even_when_every_page_arrived(w):
+    _read_with_notes(w, "read")
     [alert] = _raised()
-    assert "reported a problem" in alert.title and "transcript rail blocked" in alert.body
+    assert "reported a problem with its own reading" in alert.title and alert.handler_user_id is None
+
+
+@pytest.mark.parametrize("kinds,looked", [(["budget"], False), (["tool", "budget"], True), (["other"], True)])
+def test_an_agent_looks_at_a_note_about_a_tool_and_not_at_a_spent_budget(w, kinds, looked):
+    _read_with_notes(w, *kinds)
+    assert FailureInvestigation.objects.exists() is looked
 
 
 def test_a_report_is_refused_after_the_run_or_of_an_unknown_kind(w):
@@ -163,3 +195,8 @@ def test_the_scorecard_lists_a_target_s_runs_with_their_health(w):
     got = c.get(f"/api/w/{w['ws'].pk}/brain/scorecard").json()
     [t] = [x for x in got["targets"] if x["target"] == w["target"].pk]
     assert t["runs"][0]["health"] == "blind" and t["health"]["blind"] == 1
+
+
+def test_the_line_a_debugger_gets_puts_the_budget_note_last():
+    row = {"problems": [{"kind": k, "detail": k * 3} for k in ("budget", "tool", "read")]}
+    assert health.said(row) == "read: readreadread; tool: tooltooltool; budget: budgetbudgetbudget"
