@@ -57,6 +57,10 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   with an `owner_agent`). Each change clears `reap_state` and writes one event with actor, from,
   to, reason and time. A close or archive of an owned child is logged too
   (`ownership.note_closed`), which is how lineage-stats tells a close by the parent's own agent.
+* **A failed child tells its parent, once** (`apps/canopy_sessions/child_failed.py`). When a
+  `managed` child's turn ends `failed` or `lost`, its open parent gets one message as a turn there:
+  which child and how it ended, never its words. It is canopy's own message, accountable to the person
+  behind the parent's turn, and only while they can still write in the parent.
 * **The reaper never closes on doubt** (`ownership.reap`, on the off-request clock from
   `harness.sweeps.reap_orphan_sessions`). A candidate is `managed`, open, undecided, its parent
   turn over (or gone, `ownership.orphaned_q`), idle at least `SESSION_ORPHAN_TTL`. It is archived

@@ -53,6 +53,7 @@ SEND_PATHS = {
     "contact": SendPath(http=True, inline=True),
     "contact_app_view": SendPath(http=True, inline=True),
     "slack": SendPath(http=False, inline=False),
+    "canopy": SendPath(http=False, inline=False),   # canopy's own message (`child_failed`)
 }
 
 
