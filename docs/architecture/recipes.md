@@ -27,9 +27,10 @@ schema; there is no page yet.
   the workspace's members, a project's readers (`project_read_q`, so a personal project's
   lead and its agents' logins only), or an agent's access list (`turn_context.for_asker`
   not refused). It is always ANDed with membership of the recipe's workspace (guests
-  excluded). Changing needs `content.write` there AND, for a project, being on it
-  (`project_members.is_member`, or an agent of it); for an agent, `write` or `agent_edit`
-  on it, or being its admin. Deleting is the creator's, or a workspace admin's
+  excluded). Whoever may view the project or agent views the recipe; whoever may edit it
+  edits the recipe: a workspace recipe needs `content.write` there, a project one the
+  project's own rule (`agents.gates.may_edit_project`), an agent one an editor of the agent
+  (`access.may_edit_agent`) or its admin. Deleting is the creator's, or a workspace admin's
   (`retention.manage`). Unreadable is a 404, never a 403. A run inherits its recipe's
   access; the agent running it also writes it under its own login (`access.may_write_run`).
 - **Lists read once.** `access.readable_q` is one filter: an agent-scoped recipe's agents

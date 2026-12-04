@@ -4,15 +4,16 @@ A recipe's access is the list its `access_scope` names, always ANDed with the
 tenant scope (a member of the recipe's workspace, guests excluded as everywhere):
 
 * `workspace` — the workspace's members read it; `content.write` there changes it.
-* `project`   — the project's readers (`agents.services.project_read_q`, so a
-  personal project's lead and its agents' logins only) read it; changing it also
-  needs to be ON the project (its lead or a member, `project_members.is_member`)
-  or the login of an agent on it.
-* `agent`     — whoever the agent's access list lets in (THE rule,
-  `turn_context.for_asker`, not refused) reads it; changing it also needs `write`
-  or `agent_edit` on the agent (`access.may_edit_agent`), or being its admin.
+* `project`   — whoever may view the project reads it (`agents.services.project_read_q`,
+  so a personal project's lead and its agents' logins only); whoever may edit the
+  project changes it (`agents.gates.may_edit_project`, the project's own rule).
+* `agent`     — whoever may view the agent reads it (its access list, THE rule
+  `turn_context.for_asker`, not refused); whoever may edit the agent changes it
+  (an editor: `access.may_edit_agent`, or its admin).
 
-Every change needs `content.write` in the recipe's workspace first. Deleting a
+A workspace-scoped recipe's changes need `content.write` in its workspace; a
+project- or agent-scoped one follows that project's or agent's edit rule (and its
+reader must still be a member of the recipe's workspace). Deleting a
 recipe or a run is its creator's, or a workspace admin's (`retention.manage`:
 how long content is kept). A run inherits its recipe's access; the agent that
 runs it may also write it under its own login. Unreadable is a 404, never a 403.
@@ -22,11 +23,14 @@ judged once each from facts read in bulk (`standings.Standings`), never per row.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from django.db.models import Q
 from ninja.errors import HttpError
 
 from apps.agents import access as agent_access
-from apps.agents import project_members, roles, turn_context
+from apps.agents import gates as project_gates
+from apps.agents import turn_context
 from apps.agents.models import Agent
 from apps.agents.services import may_read_project, project_read_q
 from apps.agents.standings import Standings
@@ -85,21 +89,18 @@ def may_read(request, recipe: Recipe) -> bool:
 
 def may_write(user, recipe: Recipe) -> bool:
     """May `user` change the recipe: add a version, start, copy, update or share a run."""
-    if user is None or not perms.can(user, recipe.workspace_id, perms.CONTENT_WRITE):
+    if user is None:
         return False
     if recipe.access_scope == Recipe.WORKSPACE:
-        return True
+        return perms.can(user, recipe.workspace_id, perms.CONTENT_WRITE)
+    if not wsvc.is_member(user, recipe.workspace_id):
+        return False
     if recipe.access_scope == Recipe.PROJECT:
         project = recipe.project
-        if not may_read_project(user, project):
-            return False
-        on_it = [a for a in [project.agent, *project.member_agents.all()] if a is not None]
-        return project_members.is_member(project, user) or any(a.is_own_login(user) for a in on_it)
+        return may_read_project(user, project) and project_gates.may_edit_project(
+            SimpleNamespace(user=user), project)
     agent = recipe.agent
-    if agent.is_admin(user) or agent_access.may_edit_agent(user, agent):
-        return True
-    d = turn_context.for_asker(agent, user, verified=True, channel="canopy_web")
-    return not d.refused and roles.WRITE in d.held_permissions
+    return agent.is_admin(user) or agent_access.may_edit_agent(user, agent)
 
 
 def may_delete(user, recipe: Recipe, run: RecipeRun | None = None) -> bool:

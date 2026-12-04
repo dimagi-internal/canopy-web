@@ -230,21 +230,24 @@ class TestWrite:
         assert _post(c, "/api/w/labs/recipes/", {"slug": "runs", "title": "no"}).status_code == 422
         assert _post(_client(w["viewer"]), "/api/w/labs/recipes/", {"slug": "v", "title": "V"}).status_code == 403
 
-    def test_project_scope_writes_need_to_be_on_the_project(self, w):
+    def test_project_scope_writes_follow_the_projects_edit_rule(self, w):
         r = _recipe(w, scope="project", project=w["team"])
         body = {"prompt": "v2", "changes": "tighter"}
         assert _post(_client(w["editor2"]), f"{URL}{r.slug}/versions", body).status_code == 201  # a member
         assert _post(_client(w["editor"]), f"{URL}{r.slug}/versions", body).status_code == 201   # its lead
-        assert _post(_client(w["owner"]), f"{URL}{r.slug}/versions", body).status_code == 403   # not on it
-        assert _post(_client(w["viewer"]), f"{URL}{r.slug}/versions", body).status_code == 403
+        assert _post(_client(w["owner"]), f"{URL}{r.slug}/versions", body).status_code == 201    # an editor of its workspace
+        assert _post(_client(w["viewer"]), f"{URL}{r.slug}/versions", body).status_code == 403   # views, may not edit
 
-    def test_agent_scope_writes_need_write_on_the_agent(self, w):
+    def test_agent_scope_writes_need_an_editor_of_the_agent(self, w):
         r = _recipe(w, scope="agent")
         url = f"{URL}{r.slug}/versions"
         AgentGrant.objects.create(agent=w["hal"], kind=AgentGrant.PERSON, user=w["editor2"], role=roles.READ_ONLY)
-        assert _post(_client(w["editor2"]), url, {"prompt": "x"}).status_code == 403  # reads, may not write
+        assert _post(_client(w["editor2"]), url, {"prompt": "x"}).status_code == 403  # views, may not edit
         AgentGrant.objects.filter(user=w["editor2"]).delete()
         AgentGrant.objects.create(agent=w["hal"], kind=AgentGrant.PERSON, user=w["editor2"], role=roles.READ_WRITE)
+        assert _post(_client(w["editor2"]), url, {"prompt": "x"}).status_code == 403  # may use it, not edit it
+        AgentGrant.objects.filter(user=w["editor2"]).delete()
+        AgentGrant.objects.create(agent=w["hal"], kind=AgentGrant.PERSON, user=w["editor2"], role=roles.EDITOR)
         assert _post(_client(w["editor2"]), url, {"prompt": "x"}).status_code == 201
         assert _post(_client(w["owner"]), url, {"prompt": "y"}).status_code == 201
 
