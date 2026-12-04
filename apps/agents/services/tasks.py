@@ -307,13 +307,16 @@ def _task_workspace(agent: Agent | None, project, workspace: str) -> str:
 
 @transaction.atomic
 def create_tasks(agent: Agent | None, payloads: list[dict], *, workspace: str = "",
-                 by_user=None) -> list[AgentTask]:
+                 by_user=None, own_login: Agent | None = None) -> list[AgentTask]:
     """Create a batch of tasks, idempotent per `idempotency_key`.
 
     Through an agent's route (`agent` given, `workspace` not): the agent filed
     them, is their assignee unless the payload names one (`assignee`), and each
     carries its `T<n>` alias. Otherwise they are made in `workspace` by
-    `by_user`, assigned as the payload says.
+    `by_user`, assigned as the payload says. `own_login` is the agent whose own
+    login `by_user` is: a task that names no assignee is then its own, where it
+    can hold work there. Left to nobody it would be on no board, and no later
+    turn would pick it up.
 
     ONE outer transaction, so a batch that cannot route somebody's wait
     (`UnknownPersonError`) leaves nothing behind; each row keeps its own
@@ -386,6 +389,12 @@ def create_tasks(agent: Agent | None, payloads: list[dict], *, workspace: str = 
             assignee_agent, assignee_user = resolve_assignee(ws, p["assignee"], project)
         else:
             assignee_agent, assignee_user = (agent if via_agent else None), None
+            if own_login is not None and not via_agent:
+                try:
+                    assignee_agent, _ = resolve_assignee(ws, f"agent:{own_login.slug}", project)
+                    _refuse_outsiders(project, agent=assignee_agent)
+                except AssigneeError:
+                    assignee_agent = None  # nobody asked for it, so it is no reason to refuse the task
         _refuse_outsiders(project, agent=assignee_agent, people=(assignee_user, waiting_on))
         kind = _kind(p.get("kind"))
         if kind == AgentTask.IDEA:

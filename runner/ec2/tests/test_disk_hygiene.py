@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import time
 import subprocess
 import sys
 from collections import namedtuple
@@ -246,3 +247,28 @@ def test_the_volume_is_a_parameter_defaulting_to_40():
     assert "VolumeSize: !Ref VolumeSize" in text
     block = text[text.index("  VolumeSize:\n"):]
     assert "Default: 40" in block[:200]
+
+
+def test_downloads_nobody_used_for_two_weeks_go_and_the_rest_stay(tmp_path):
+    pc = _prune()
+    old = time.time() - 20 * 86400
+
+    def _dir(rel, when):
+        f = tmp_path / rel / "bin" / "tool"
+        f.parent.mkdir(parents=True)
+        f.write_text("x" * 100)
+        os.utime(f, (when, when))
+        return tmp_path / rel
+
+    stale = [_dir(".cache/ms-playwright/chromium-1200", old), _dir(".npm/_npx/aaa", old)]
+    used = _dir(".cache/ms-playwright/chromium-1255", old)
+    os.utime(used / "bin" / "tool", (time.time(), old))  # installed long ago, read today
+    links = _dir(".cache/ms-playwright/.links", old)     # Playwright's own record
+    empty = tmp_path / ".npm/_npx/bbb"
+    empty.mkdir()
+
+    pc.prune_unused(tmp_path, dry_run=True)
+    assert all(d.is_dir() for d in stale)
+    assert pc.prune_unused(tmp_path, dry_run=False) == 200
+    assert not any(d.exists() for d in stale)
+    assert used.is_dir() and links.is_dir() and empty.is_dir()

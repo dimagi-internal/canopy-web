@@ -23,6 +23,10 @@ every self-refresh, which turns may be running beside:
     cache past UV_MAX_MB is cleared outright with `uv cache clean`: venvs already
     made keep their files (uv hardlinks or copies them), and the next install
     downloads again. Bootstrap does not pass --idle — turns may run beside it.
+  * Playwright browsers and npx packages: one whose files nobody has read for
+    UNUSED_DAYS goes. Playwright's own collector is off in turns
+    (`cloud_runner._child_safe_env`): it ran whenever any session installed a
+    browser, and took ones other sessions were using.
   * pre-commit: `pre-commit gc`, which removes hook envs no config references.
 
 Stdlib only. Never raises out of main(): a prune that fails must not fail a
@@ -37,10 +41,14 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import time
 
 KEEP_NEWEST = 1
 NPM_MAX_MB = 500
 UV_MAX_MB = 2000
+UNUSED_DAYS = 14
+#: Folders of independent downloads, each used (or not) as a whole.
+BY_LAST_USE = (".cache/ms-playwright", ".npm/_npx")
 
 
 def _log(msg: str) -> None:
@@ -122,6 +130,39 @@ def prune_npm(home: pathlib.Path, *, max_mb: int, dry_run: bool) -> int:
     return max(0, size - dir_bytes(cache))
 
 
+def last_used(path: pathlib.Path) -> float:
+    """The latest read or write of any FILE under `path` (listing a folder is not use); now if one
+    cannot be asked or there is none, so what is unsure is kept."""
+    newest = 0.0
+    for root, _dirs, files in os.walk(path, onerror=lambda e: None):
+        for f in files:
+            try:
+                st = os.lstat(os.path.join(root, f))
+            except OSError:
+                return time.time()
+            newest = max(newest, st.st_atime, st.st_mtime)
+    return newest or time.time()
+
+
+def prune_unused(home: pathlib.Path, *, days: float = UNUSED_DAYS, dry_run: bool) -> int:
+    freed = 0
+    for rel in BY_LAST_USE:
+        top = home / rel
+        if not top.is_dir():
+            continue
+        for d in sorted(top.iterdir()):
+            if d.name.startswith(".") or d.is_symlink() or not d.is_dir():
+                continue
+            if time.time() - last_used(d) < days * 86400:
+                continue
+            size = dir_bytes(d)
+            _log(f"{'would remove' if dry_run else 'removing'} {d}, unused {days:g} days ({size / 2**20:.0f} MB)")
+            if not dry_run:
+                shutil.rmtree(d, ignore_errors=True)
+            freed += size
+    return freed
+
+
 def uv_cache_dir(home: pathlib.Path) -> pathlib.Path:
     env = os.environ.get("UV_CACHE_DIR")
     return pathlib.Path(env) if env else home / ".cache" / "uv"
@@ -165,7 +206,8 @@ def main(argv: list[str] | None = None) -> int:
     home = pathlib.Path(args.home)
     freed = 0
     for step in (lambda: prune_plugins(home, keep_newest=args.keep_newest, dry_run=args.dry_run),
-                 lambda: prune_npm(home, max_mb=args.npm_max_mb, dry_run=args.dry_run)):
+                 lambda: prune_npm(home, max_mb=args.npm_max_mb, dry_run=args.dry_run),
+                 lambda: prune_unused(home, dry_run=args.dry_run)):
         try:
             freed += step() or 0
         except Exception as exc:  # noqa: BLE001 — a prune must never fail bootstrap

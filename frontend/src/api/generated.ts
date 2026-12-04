@@ -10252,8 +10252,9 @@ export interface paths {
         /**
          * Create a task in a workspace
          * @description Filed by you, in `workspace` (default: its project's, else the one you
-         *     are pinned to, else your only one), assigned as `assignee` says (nobody
-         *     when omitted). `project` is an address (`<ws>/<handle>`) or a handle there.
+         *     are pinned to, else your only one), assigned as `assignee` says. Omitted, an
+         *     agent's own login files it for itself where it can hold work there, and a
+         *     person files it for nobody; `""` is nobody for both. `project` is an address (`<ws>/<handle>`) or a handle there.
          *     A reference that names nothing there — a `project`, a person, a `raised_by`
          *     turn — is a 422.
          */

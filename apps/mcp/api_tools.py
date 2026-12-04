@@ -46,9 +46,11 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token, get_http_headers
 from fastmcp.server.providers.openapi import OpenAPIProvider
 from fastmcp.server.providers.openapi.components import OpenAPITool
+from fastmcp.tools.base import ToolResult
 from fastmcp.utilities.openapi.director import RequestDirector
 from mcp.types import ToolAnnotations
 
+from . import list_answers
 from .audit import write_audit
 from .rate_limit import BRAIN_RUN_BUCKET, RateLimitError, check_write_limit
 
@@ -613,6 +615,10 @@ class CanopyAPITool(OpenAPITool):
             _current_call.reset(token)
         await write_audit(user_id=principal["user_id"], tool=self.name, workspace=workspace,
                           args_summary=summary, ok=True, **acting(principal))
+        if list_answers.is_list_tool(self.name, method) and isinstance(result.structured_content, dict):
+            short = list_answers.shorten(result.structured_content)
+            if short is not None:
+                return ToolResult(structured_content=short, meta=result.meta)
         return result
 
 

@@ -21,6 +21,7 @@ from apps.api.auth import session_auth
 from apps.api.errors import TYPE_VALIDATION, ProblemError, refusals
 from apps.api.pagination import DEFAULT_LIMIT_CAP, Page, clamp_limit, paginate
 from apps.api.route_gates import gate
+from apps.contacts.people import agent_of_login
 from apps.events import audit
 from apps.harness.models import Turn
 from apps.harness.turn_queries import visible_turns_qs
@@ -155,8 +156,9 @@ def list_fleet_tasks(request: HttpRequest, agent: str = "", project: str = "", s
 @gate("agent.work", kind="content")
 def create_task(request: HttpRequest, payload: TaskCreateIn) -> Status:
     """Filed by you, in `workspace` (default: its project's, else the one you
-    are pinned to, else your only one), assigned as `assignee` says (nobody
-    when omitted). `project` is an address (`<ws>/<handle>`) or a handle there.
+    are pinned to, else your only one), assigned as `assignee` says. Omitted, an
+    agent's own login files it for itself where it can hold work there, and a
+    person files it for nobody; `""` is nobody for both. `project` is an address (`<ws>/<handle>`) or a handle there.
     A reference that names nothing there — a `project`, a person, a `raised_by`
     turn — is a 422."""
     data = payload.model_dump(exclude_unset=True)
@@ -180,7 +182,8 @@ def create_task(request: HttpRequest, payload: TaskCreateIn) -> Status:
     if (data.get("assignee") or "").strip() and "@" not in data["assignee"]:
         agent_for_read(request, data["assignee"].removeprefix("agent:"), honor_pin=False)
     try:
-        [task] = services.create_tasks(None, [data], workspace=ws, by_user=request.user)
+        [task] = services.create_tasks(None, [data], workspace=ws, by_user=request.user,
+                                       own_login=agent_of_login(request.user))
     except services.UnknownPersonError as exc:
         raise HttpError(422, str(exc)) from exc
     except ValueError as exc:
