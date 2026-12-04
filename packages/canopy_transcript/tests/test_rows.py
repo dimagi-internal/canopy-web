@@ -464,3 +464,15 @@ def test_claude_codes_own_queued_notices_and_other_attachments_are_not_rows():
     assert ct.rows_for_record(QUEUED_TASK_NOTICE) == []
     assert ct.rows_for_record({"type": "attachment",
                                "attachment": {"type": "total_tokens_reminder"}}) == []
+
+
+def test_the_line_claude_code_writes_on_resume_is_not_the_agents_answer():
+    def rec(model, content):
+        return {"type": "assistant", "message": {"model": model, "role": "assistant", "content": content}}
+
+    said = [{"type": "text", "text": "No response requested."}]
+    assert rows_for_record(rec("<synthetic>", said)) == []
+    assert rows_for_record(rec("<synthetic>", "No response requested.")) == []
+    # A model's own words, and Claude Code's other notices (a usage cap), stay.
+    assert [r["text"] for r in rows_for_record(rec("claude-opus-5-5", said))] == ["No response requested."]
+    assert rows_for_record(rec("<synthetic>", [{"type": "text", "text": "You've hit your weekly limit"}]))

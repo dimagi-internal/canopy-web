@@ -219,3 +219,13 @@ def test_a_follow_up_reopens_a_turn_still_flushing_its_reply():
 
 def test_the_runner_reports_it_delivers_mid_turn():
     assert chat_bridge.MIDTURN_VERSION >= 1
+
+
+def test_claude_codes_resume_filler_neither_answers_nor_ends_a_turn():
+    filler = {"type": "assistant", "message": {
+        "model": "<synthetic>", "role": "assistant", "stop_reason": "stop_sequence",
+        "content": [{"type": "text", "text": "No response requested."}]}}
+    assert new_assistant_texts([filler], 0) == []
+    assert not chat_bridge.hands_back_to_human(filler)
+    said = {**filler, "message": {**filler["message"], "model": "claude-opus-5-5"}}
+    assert new_assistant_texts([said], 0) and chat_bridge.hands_back_to_human(said)

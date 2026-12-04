@@ -40,6 +40,7 @@ from canopy_transcript import (  # noqa: F401
     compose_index,
     conversational_messages,
     end_index,
+    is_resume_placeholder,
     read_records,
     row_payload,
     scrub,
@@ -66,7 +67,7 @@ def new_assistant_texts(records: list[dict], since: int) -> list[str]:
     """
     texts: list[str] = []
     for rec in records[since:]:
-        if rec.get("type") != "assistant":
+        if rec.get("type") != "assistant" or is_resume_placeholder(rec):
             continue
         msg = rec.get("message")
         content = msg.get("content", "") if isinstance(msg, dict) else ""
@@ -89,8 +90,8 @@ def hands_back_to_human(rec: dict) -> bool:
     A missing/None stop_reason is NOT an ending — a writer that omits the field
     leaves us on the idle backstop rather than ending the turn on every record.
     """
-    if rec.get("type") != "assistant":
-        return False
+    if rec.get("type") != "assistant" or is_resume_placeholder(rec):
+        return False   # Claude Code's own line, written BEFORE it takes the message
     msg = rec.get("message")
     reason = msg.get("stop_reason") if isinstance(msg, dict) else None
     return isinstance(reason, str) and reason != "tool_use"
