@@ -22,11 +22,27 @@ from apps.tokens.models import AppCredential, AppCredentialAgent
 from tests.token_helpers import pat_client
 
 from .helpers import _as, _json, _publish
-from .test_capabilities_pool import POOL, _grant_pool, _no_aws, _take
 
 pytestmark = pytest.mark.django_db
 
 RES = "/api/agents/ace/capabilities/test-worker/reservations"
+POOL = {
+    "version": 1, "name": "test-worker", "kind": "pool", "description": "Connect test workers.",
+    "slots": ["worker-1", "worker-2", "worker-3", "worker-4"],
+    "limits": {"max_lease_s": 14400, "idle_release_s": 900},
+}
+
+
+def _no_aws(region):
+    raise AssertionError(f"a pool capability must never call AWS (aws.get({region!r}))")
+
+
+def _grant_pool(c):
+    return _json(c, "put", "/api/capabilities/grants", {"agent": "ace", "capability": "test-worker"})
+
+
+def _take(c, **extra):
+    return _json(c, "post", "/api/capabilities/leases", {"agent": "ace", "capability": "test-worker", **extra})
 
 
 @pytest.fixture()
