@@ -58,7 +58,7 @@ from django.db.models import Q
 from django.utils import timezone
 from pydantic import ValidationError
 
-from . import aws
+from . import aws, reservations
 from .models import AgentCapability, CapabilityGrant, CapabilityLease
 
 logger = logging.getLogger(__name__)
@@ -342,7 +342,14 @@ def refresh_outputs(cap: AgentCapability, *, why: str, strict: bool = False) -> 
 
 # ---- acquire ------------------------------------------------------------------
 
-def acquire(agent, name: str, *, params: dict | None, turn_id=None, by=None) -> CapabilityLease:
+def acquire(agent, name: str, *, params: dict | None, turn_id=None, by=None, holder: str = "",
+            reservation: str | None = None, site: str = "", person: str = "",
+            refuse_if_held: bool = False) -> CapabilityLease:
+    """A new lease. `holder` labels it; `reservation` (a pool only) acts for that
+    reservation, so its slots may be handed out. `site`/`person`: a host site taking
+    it for one of its people (`site_leases.py`) — the person is who a reservation's
+    `holders` is checked against. `refuse_if_held`: a pool lease naming a slot that a
+    live lease holds is refused (409, naming the holder) instead of queued."""
     cap = active_capability(agent, name)
     if cap is None:
         declared = sorted(AgentCapability.objects.filter(agent=agent, retired_at__isnull=True)
@@ -362,6 +369,22 @@ def acquire(agent, name: str, *, params: dict | None, turn_id=None, by=None) -> 
         resolved = manifest_of(cap).resolve_params(params)
     except ValueError as e:
         raise CapabilityError(422, f"{name}: {e}") from e
+    acting = None
+    if is_pool(cap):
+        acting = reservations.resolve(
+            cap, reservation, email=person if site else (getattr(by, "email", "") or ""),
+            agent_login=(not site) and agent.is_own_login(by))
+        reservations.check_requested_slot(cap, resolved.get("slot"), acting)
+        if refuse_if_held and resolved.get("slot"):
+            held = CapabilityLease.objects.filter(capability=cap, slot=resolved["slot"],
+                                                  status__in=CapabilityLease.LIVE).select_related(
+                                                      "requested_by").first()
+            if held is not None:
+                since = held.ready_at or held.created_at
+                raise CapabilityError(409, f"{resolved['slot']} is held by {reservations.holder_of(held)} "
+                                           f"(lease {held.pk}, since {since:%Y-%m-%d %H:%M} UTC)")
+    elif reservation:
+        raise CapabilityError(422, f"{name} is not a pool capability: it has no reservations")
     turn = _turn_for(agent, turn_id)
     limits = effective_limits(cap, grant)
     now = timezone.now()
@@ -376,6 +399,7 @@ def acquire(agent, name: str, *, params: dict | None, turn_id=None, by=None) -> 
         # set when the machine is recorded, since it names the machine. A pool
         # lease has no objects at all.
         s3_base="" if is_pool(cap) else target(cap).lease_base(str(lease_id), ""),
+        holder=(holder or "").strip()[:120], reservation=acting.name if acting else "", site=site or "",
     )
     _event(lease, "lease.queued", f"{agent.slug}/{name} lease requested", turn_id=str(turn.pk) if turn else None)
     promote(cap)
@@ -498,6 +522,7 @@ def _assign_slots(cap: AgentCapability, grant: CapabilityGrant | None) -> list[t
     room = effective_limits(cap, grant)["max_concurrent"] - len(held & set(declared))
     free = [s for s in declared if s not in held]
     now = timezone.now()
+    reserved = reservations.reserved_slots(cap, now=now)
     done: list[tuple[CapabilityLease, str]] = []
     for lease in queued:
         want = (lease.params or {}).get("slot")
@@ -508,9 +533,24 @@ def _assign_slots(cap: AgentCapability, grant: CapabilityGrant | None) -> list[t
                 lease.refresh_from_db()
                 done.append((lease, CapabilityLease.FAILED))
             continue
+        if want and want in reserved and reserved[want].name != lease.reservation:
+            # Reserved for another use since it queued: it would wait for days.
+            reason = f"slot {want} is now held for {reservations.describe(reserved[want])}"
+            if CapabilityLease.objects.filter(pk=lease.pk, status=CapabilityLease.QUEUED).update(
+                    status=CapabilityLease.FAILED, ended_at=now, reason=reason[:500]):
+                lease.refresh_from_db()
+                done.append((lease, CapabilityLease.FAILED))
+            continue
         if room <= 0 or not free:
             continue
-        slot = want if want else free[0]
+        if want:
+            slot = want
+        else:
+            # Never another reservation's slot; its own reservation's first.
+            pick = reservations.candidate_slots(declared, free, reserved, lease.reservation)
+            if not pick:
+                continue
+            slot = pick[0]
         if slot not in free:
             continue  # asked for a held slot: it waits; the leases behind it do not
         try:

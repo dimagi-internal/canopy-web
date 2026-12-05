@@ -60,6 +60,15 @@ export function CapabilityRow({
           {cap.kind === 'pool' ? (
             <span>
               {slots.length} slot{slots.length === 1 ? '' : 's'}: {slots.join(', ')}
+              {(cap.reservations ?? []).map((r) => (
+                <span key={r.name} className="mt-1 block text-muted-foreground" data-testid={`reservation-${r.name}`}>
+                  Reserved for <code>{r.name}</code>: {r.slots.join(', ')}
+                  {r.reason ? ` (${r.reason})` : ''}, until {new Date(r.expires_at).toLocaleDateString()}
+                </span>
+              ))}
+              {(cap.sites ?? []).length > 0 && (
+                <span className="mt-1 block text-muted-foreground">Also checked out from: {(cap.sites ?? []).join(', ')}</span>
+              )}
             </span>
           ) : (
             <span>
@@ -256,7 +265,8 @@ export function LeaseTable({ leases }: { leases: CapabilityLeaseOut[] }) {
               </Td>
               <Td density="roomy" tone="secondary">{l.slot || l.instance_id || '—'}</Td>
               <Td density="roomy" tone="secondary">
-                {l.turn_id ? `turn ${l.turn_id.slice(0, 8)}` : `${l.agent} (no turn)`}
+                {l.held_by || (l.turn_id ? `turn ${l.turn_id.slice(0, 8)}` : `${l.agent} (no turn)`)}
+                {l.reservation && <span className="block text-muted-foreground">for {l.reservation}</span>}
               </Td>
               <Td density="roomy" tone="muted">{relativeAge(l.created_at)}</Td>
               <Td density="roomy" tone="muted">

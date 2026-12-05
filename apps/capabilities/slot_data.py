@@ -41,7 +41,7 @@ from django.db import transaction
 from apps.agents.credentials import vault_engine, zk, zk_endorse, zk_seal
 from apps.agents.credentials.zk import ZkError
 
-from . import services
+from . import reservations, services
 from .models import AgentCapability, CapabilityLease, CapabilitySlotData
 
 logger = logging.getLogger(__name__)
@@ -131,7 +131,7 @@ def _merge(current: dict[str, str], changes: dict | None) -> dict[str, str]:
 def held_by(cap: AgentCapability) -> dict[str, CapabilityLease]:
     """The live lease holding each slot."""
     return {lease.slot: lease for lease in
-            cap.leases.filter(status__in=CapabilityLease.LIVE).exclude(slot="")}
+            cap.leases.filter(status__in=CapabilityLease.LIVE).exclude(slot="").select_related("requested_by")}
 
 
 def masked(cap: AgentCapability, slot: str, row: CapabilitySlotData | None,
@@ -146,7 +146,15 @@ def masked(cap: AgentCapability, slot: str, row: CapabilitySlotData | None,
         "updated_by": (getattr(row.updated_by, "email", None) or None) if row else None,
         "held": holder is not None,
         "lease_id": str(holder.pk) if holder is not None else None,
+        "holder": _holder_label(holder),
+        "reservation": None,
     }
+
+
+def _holder_label(lease: CapabilityLease | None) -> str | None:
+    if lease is None:
+        return None
+    return reservations.holder_of(lease)
 
 
 def state(row: CapabilitySlotData | None) -> dict | None:
@@ -161,7 +169,12 @@ def listing(cap: AgentCapability) -> list[dict]:
     _require_pool(cap)
     rows = {r.slot: r for r in CapabilitySlotData.objects.filter(capability=cap).select_related("updated_by")}
     holders = held_by(cap)
-    return [masked(cap, s, rows.get(s), holders.get(s)) for s in declared_slots(cap)]
+    reserved = reservations.reserved_slots(cap)
+    out = [masked(cap, s, rows.get(s), holders.get(s)) for s in declared_slots(cap)]
+    for row in out:
+        r = reserved.get(row["slot"])
+        row["reservation"] = r.name if r else None
+    return out
 
 
 def put(cap: AgentCapability, slot: str, *, public: dict | None, secret: dict | None, by

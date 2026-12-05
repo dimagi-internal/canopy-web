@@ -48,8 +48,8 @@ from apps.passkeys import stepup
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
-from . import services, slot_data
-from .models import AgentCapability, CapabilityGrant, CapabilityLease
+from . import reservations, services, slot_data
+from .models import AgentCapability, CapabilityGrant, CapabilityLease, CapabilityReservation
 
 _ONE_STATUS = "|".join(["live", *(c for c, _ in CapabilityLease.STATUS_CHOICES)])
 #: `?status=`: one lease status, `live`, or a comma-separated list of them.
@@ -69,6 +69,11 @@ from .schemas import (
     CapabilityLeaseListOut,
     CapabilityLeaseOut,
     CapabilityOrphansOut,
+    CapabilityReservationIn,
+    CapabilityReservationOut,
+    CapabilityReservationsOut,
+    CapabilitySitesIn,
+    CapabilitySitesOut,
     CapabilitySlotDataIn,
     CapabilitySlotDataOut,
     CapabilitySlotsOut,
@@ -163,7 +168,16 @@ def _lease_out(lease: CapabilityLease, *, deliver_to=None) -> CapabilityLeaseOut
         idle_release_s=lease.idle_release_s, reason=lease.reason, ready_info=lease.ready_info or {},
         slot=lease.slot or None, out_prefix=services.out_prefix(lease),
         slot_data=slot_data.deliver(lease, deliver_to) if deliver_to is not None else None,
+        holder=lease.holder or "", reservation=lease.reservation or "", site=lease.site or "",
+        held_by=reservations.holder_of(lease),
     )
+
+
+def _reservation_out(r: CapabilityReservation) -> CapabilityReservationOut:
+    return CapabilityReservationOut(
+        name=r.name, slots=list(r.slots or []), reason=r.reason, holders=list(r.holders or []),
+        expires_at=r.expires_at, updated_at=r.updated_at,
+        updated_by=getattr(r.updated_by, "email", None) or None)
 
 
 def _grant_out(grant: CapabilityGrant) -> CapabilityGrantOut:
@@ -177,13 +191,15 @@ def _grant_out(grant: CapabilityGrant) -> CapabilityGrantOut:
 
 def _capability_out(cap: AgentCapability) -> AgentCapabilityOut:
     grant = services.grant_for(cap.agent, cap.name)
-    live = cap.leases.filter(status__in=CapabilityLease.LIVE).select_related("agent", "capability")
+    live = cap.leases.filter(status__in=CapabilityLease.LIVE).select_related("agent", "capability", "requested_by")
     return AgentCapabilityOut(
         name=cap.name, kind=cap.kind, description=(cap.manifest or {}).get("description", ""),
         region=cap.region, stack=cap.stack, manifest=cap.manifest or {},
         stack_outputs=cap.stack_outputs or {}, published_at=cap.published_at,
         grant=_grant_out(grant) if grant else None,
         limits=services.effective_limits(cap, grant), live_leases=[_lease_out(lease) for lease in live],
+        reservations=[_reservation_out(r) for r in reservations.live(cap)] if services.is_pool(cap) else [],
+        sites=list(cap.sites or []),
     )
 
 
@@ -355,6 +371,81 @@ def delete_capability_slot_data(request: HttpRequest, slug: str, name: str, slot
     return Status(204, None)
 
 
+# ---- pool reservations and sites ---------------------------------------------
+
+@agents_router.get("/{slug}/capabilities/{name}/reservations", response=CapabilityReservationsOut,
+                   summary="A pool capability's reservations in force")
+@gate("member")
+def list_capability_reservations(request: HttpRequest, slug: str, name: str) -> CapabilityReservationsOut:
+    """Slots set aside for a standing use (a demo's personas): an acquire that does
+    not name the reservation is never handed them. Only those in force (not expired)."""
+    cap = _declared(request, slug, name)
+    return CapabilityReservationsOut(agent=cap.agent.slug, pool=cap.name,
+                                     reservations=[_reservation_out(r) for r in reservations.live(cap)])
+
+
+@agents_router.put("/{slug}/capabilities/{name}/reservations/{reservation}",
+                   response={200: CapabilityReservationOut, **refusals(422)},
+                   summary="Reserve a pool's slots for a standing use (create, replace or renew)")
+@gate("agent.work", "agent-login", setting=True)  # sets which acquires may be handed which slots
+def set_capability_reservation(request: HttpRequest, slug: str, name: str, reservation: str,
+                               payload: CapabilityReservationIn) -> CapabilityReservationOut:
+    """Sets `slots` aside for days (`days`, default 14, or `expires_at`; at most 90):
+    an acquire that does not name `reservation` is never handed one of them, and
+    asking for one by slot is 409. `holders` (emails), when given, are the only
+    people who may act for it (the agent's own login always may). Replaces the
+    reservation whole; set it again to renew. 422 on a slot another reservation in
+    force holds. Live leases are untouched. For an editor of the agent's workspace,
+    or the agent's own login."""
+    agent = _agent_to_lease_for(request, slug)
+    cap = _declared(request, agent.slug, name)
+    try:
+        row, before = reservations.put(cap, reservation, slots=payload.slots, reason=payload.reason,
+                                       holders=payload.holders, days=payload.days,
+                                       expires_at=payload.expires_at, by=request.user)
+    except services.CapabilityError as e:
+        raise _refusal(e) from e
+    audit.note_change(scope=f"capability-reservation:{agent.slug}/{cap.name}/{reservation}", before=before,
+                      after=reservations.state(row), workspace=agent.workspace)
+    return _reservation_out(row)
+
+
+@agents_router.delete("/{slug}/capabilities/{name}/reservations/{reservation}", response={204: None},
+                      summary="End a pool reservation")
+@gate("agent.work", "agent-login", setting=True)
+def delete_capability_reservation(request: HttpRequest, slug: str, name: str, reservation: str):
+    """Its slots return to the pool at once. Live leases are untouched. Idempotent."""
+    agent = _agent_to_lease_for(request, slug)
+    cap = _declared(request, agent.slug, name)
+    before = reservations.delete(cap, reservation)
+    if before is not None:
+        audit.note_change(scope=f"capability-reservation:{agent.slug}/{cap.name}/{reservation}",
+                          before=before, after=None, workspace=agent.workspace)
+    return Status(204, None)
+
+
+@agents_router.put("/{slug}/capabilities/{name}/sites", response={200: CapabilitySitesOut, **refusals(422)},
+                   summary="Let host sites take a pool's leases for their people")
+@gate("integrations", "agent-login", setting=True)  # who else may hold the agent's slots
+def set_capability_sites(request: HttpRequest, slug: str, name: str,
+                         payload: CapabilitySitesIn) -> CapabilitySitesOut:
+    """The whole list of host sites (by name) that may check this pool's slots out
+    for a person working there (`POST /api/sites/capability-leases`, signed by the
+    site's own key). A site must also be allowed to offer the agent. Its leases
+    never carry slot data. For a workspace admin, or the agent's own login."""
+    cap = _declared(request, slug, name)
+    _slot_writer(request, cap)
+    if not services.is_pool(cap):
+        raise HttpError(422, f"{cap.name} is not a pool capability")
+    sites = sorted({s.strip() for s in payload.sites if s and s.strip()})
+    before = {"sites": list(cap.sites or [])}
+    cap.sites = sites
+    cap.save(update_fields=["sites"])
+    audit.note_change(scope=f"capability-sites:{cap.agent.slug}/{cap.name}", before=before,
+                      after={"sites": sites}, workspace=cap.agent.workspace)
+    return CapabilitySitesOut(agent=cap.agent.slug, pool=cap.name, sites=sites)
+
+
 # ---- grants -------------------------------------------------------------------
 
 @router.get("/grants", response=list[CapabilityGrantOut], summary="List capability grants")
@@ -421,11 +512,14 @@ def acquire_capability_lease(request: HttpRequest, payload: CapabilityLeaseIn) -
     lease is `ready` at once with `slot` (also `params.slot` and
     `ready_info.slot`); otherwise `queued` until a release frees one, oldest
     first. `params` may name one slot (`{"slot": "worker-2"}`) to wait for
-    exactly that one."""
+    exactly that one. A pool never hands out a slot a reservation holds unless the
+    acquire names it (`reservation`); naming such a slot without it is 409, naming
+    the reservation. `holder` labels the lease wherever it is listed."""
     agent = _agent_to_lease_for(request, payload.agent)
     try:
         lease = services.acquire(agent, payload.capability, params=payload.params,
-                                 turn_id=payload.turn_id, by=request.user)
+                                 turn_id=payload.turn_id, by=request.user, holder=payload.holder,
+                                 reservation=payload.reservation)
     except services.CapabilityError as e:
         raise _refusal(e) from e
     return _lease_out(lease, deliver_to=request.user)

@@ -207,3 +207,26 @@ and `tests/` pins them. In short, none of these may be relaxed:
 - **Never in a log.** No event, error, `__str__`/`repr`, MCP call-log row or settings-audit row carries a
   secret value: the audit stores the request body with `secret` redacted and a masked before/after
   (`secret_keys_written` records that a PIN rotated). Not a digest either: a PIN's hash is the PIN.
+
+### Reservations, holder labels, and a host site on the same lease
+
+One slot is one thing two holders must not share (a test account), so the pool lease is the **one lock**
+on it, whoever uses it — a device session, an agent's script, or a person on a host site. Read
+`apps/capabilities/reservations.py`'s and `apps/capabilities/site_leases.py`'s module docstrings first.
+
+- **Holder label.** `holder` on an acquire (≤120) is stored on the lease and shown wherever it is: lease
+  reads and lists, the slot listing, the capabilities page, and a 409 for a held slot
+  (`reservations.holder_of`). Display only; it authorizes nothing.
+- **Reservations** (`CapabilityReservation`, `…/capabilities/{name}/reservations/{reservation}`): slots set
+  aside for days (at most `reservations.MAX_DAYS`; set again to renew) for a standing use. Auto-assignment
+  never hands one out unless the acquire names the reservation, which takes its own slots first
+  (`reservations.candidate_slots`); naming a reserved slot without it is 409 naming the reservation; a lease
+  queued for a slot reserved since it queued fails. `holders` (emails) narrows who may act for it; the
+  agent's own login always may. A reservation holds no lease. Set by an editor or the agent's own login.
+- **A host site on the lease** (`POST /api/sites/capability-leases`, signed by the site's own key like
+  `/api/sites/contacts`): `list`, `acquire` (a named slot, never queued: 409 naming the holder),
+  `heartbeat`, `release` (only its own leases). Allowed only when the site may offer the agent
+  (`AppCredentialAgent`) AND the capability names it in `AgentCapability.sites`
+  (`…/capabilities/{name}/sites`, the agent's own login or a workspace admin). A site's lease has no
+  `requested_by`, so it never carries slot data; it idles out like any lease, so the site heartbeats while
+  its person works.

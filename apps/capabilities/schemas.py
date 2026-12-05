@@ -88,6 +88,56 @@ class CapabilityLeaseOut(StrictModel):
     #: user who acquired the lease, ONLY while it is `ready`, and only when the
     #: slot has data; null everywhere else (lists, releases, other callers, admins).
     slot_data: CapabilitySlotDeliveryOut | None = None
+    #: The holder's own label ("ACE session … — Edesia reset", "Jo in connect-web"), or "".
+    holder: str = ""
+    #: The reservation this pool lease acts for, or "".
+    reservation: str = ""
+    #: The host site that took it for one of its people, or "".
+    site: str = ""
+    #: Who holds it, in one line: the label, and the login or site that took it.
+    held_by: str = ""
+
+
+class CapabilityReservationOut(StrictModel):
+    name: str
+    slots: list[str]
+    reason: str
+    #: Who may act for it (emails); empty = anyone who may lease the agent and names it.
+    holders: list[str]
+    expires_at: dt.datetime
+    updated_at: dt.datetime
+    updated_by: str | None
+
+
+class CapabilityReservationIn(StrictModel):
+    """One reservation, created or replaced whole. Give `days` (default 14) or
+    `expires_at`; at most 90 days ahead. Set it again to renew."""
+
+    slots: list[str] = Field(min_length=1, max_length=200)
+    reason: str = Field(default="", max_length=300)
+    holders: list[str] = Field(default_factory=list, max_length=50)
+    days: float | None = Field(default=None, gt=0, le=90)
+    expires_at: dt.datetime | None = None
+
+
+class CapabilityReservationsOut(StrictModel):
+    agent: str
+    #: The pool capability's name.
+    pool: str
+    #: In force now, by name.
+    reservations: list[CapabilityReservationOut]
+
+
+class CapabilitySitesIn(StrictModel):
+    #: Host-site names that may take this pool's leases for their people (the whole list).
+    sites: list[str] = Field(default_factory=list, max_length=20)
+
+
+class CapabilitySitesOut(StrictModel):
+    agent: str
+    #: The pool capability's name.
+    pool: str
+    sites: list[str]
 
 
 class AgentCapabilityOut(StrictModel):
@@ -104,6 +154,10 @@ class AgentCapabilityOut(StrictModel):
     #: The manifest's limits lowered by the grant: what an acquire gets now.
     limits: dict[str, int]
     live_leases: list[CapabilityLeaseOut]
+    #: A pool's reservations in force; [] otherwise.
+    reservations: list[CapabilityReservationOut] = Field(default_factory=list)
+    #: Host sites that may take a pool's leases for their people.
+    sites: list[str] = Field(default_factory=list)
 
 
 class AgentCapabilitiesOut(StrictModel):
@@ -129,6 +183,10 @@ class CapabilityLeaseIn(StrictModel):
     params: dict[str, Any] = Field(default_factory=dict)
     #: Bind the lease to a turn (CANOPY_TURN_ID): it is released when the turn ends.
     turn_id: str | None = None
+    #: Who holds it, in your words: shown on every listing of the lease and in refusals.
+    holder: str = Field(default="", max_length=120)
+    #: A pool only: act for this reservation, so its slots may be handed to this lease.
+    reservation: str | None = Field(default=None, max_length=60)
 
 
 class CapabilityExecIn(StrictModel):
@@ -261,6 +319,10 @@ class CapabilitySlotDataOut(StrictModel):
     #: A live lease holds this slot now.
     held: bool
     lease_id: str | None
+    #: Who holds it (`held_by` of the lease), or null.
+    holder: str | None = None
+    #: The reservation in force that holds this slot aside, or null.
+    reservation: str | None = None
 
 
 class CapabilitySlotsOut(StrictModel):
