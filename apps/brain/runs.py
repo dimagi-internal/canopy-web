@@ -6,6 +6,13 @@ the operator's first turn, an ordinary full-profile turn set up by the learning 
 canopy's own (`initiator.system`), accountable to the canopy admin who registered the feature. Nothing a
 turn says starts one, and a run is never a person's chat: no participant, no creator.
 
+Its turn names the conversation it runs in (`origin_ref.chat_session_id` and `thread_key`, as a chat send does), so the
+box binds that sealed conversation and records the run there. Without it a cloud box takes the turn for a keyless
+agent turn and records a SECOND, runner-discovered session of its own (`<agent>:<turn id>`): one with no `brain_run`
+stamp, read by the agent's login and admins, listed in their IDE, open to learning, and missed by the cascade. When the
+run ends its conversation is archived (`finish`, `abandon_stale`): nobody attends it, and the turn-end settle never
+judges it (`canopy_sessions.housekeeping.candidates_q`).
+
 A feature with nobody active accountable for it is not started (its turn's token would stand for no one). One open
 run per feature and subject (`brain_one_open_run`); a run left open past `BRAIN_RUN_TIMEOUT_SECONDS` is abandoned
 (`abandon_stale`), so a run whose turn never ended does not hold its project for ever."""
@@ -18,8 +25,9 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.agents.models import AgentProject
+from apps.canopy_sessions import control
 from apps.canopy_sessions import services as session_services
-from apps.canopy_sessions.models import BRAIN_RUN_METADATA_KEY
+from apps.canopy_sessions.models import BRAIN_RUN_METADATA_KEY, Session
 from apps.harness import initiator as who
 from apps.harness import services as harness
 from apps.harness.models import Turn
@@ -163,7 +171,9 @@ def start(cap: BrainCapability, *, subject=None, purpose: str = "", scope: str =
     harness.enqueue_turn(
         session=session, origin=Turn.ORIGIN_API, prompt=prompt(cap, run, accountable=accountable),
         idempotency_key=f"brain-run:{run.pk}",
-        origin_ref={"brain_run": str(run.pk), **_schedule_ref(target, slot)},
+        # The conversation it runs in, named as a chat send names it (`canopy_sessions.send._merge_origin_ref`).
+        origin_ref={"brain_run": str(run.pk), **_schedule_ref(target, slot),
+                    "chat_session_id": str(session.pk), "thread_key": str(session.pk)},
         initiator=who.system(via="brain-run", accountable=accountable))
     return run
 
@@ -189,6 +199,14 @@ def finish(run: BrainRun, *, ok: bool) -> None:
             _close_rederivations(run)
     if moved:
         lineage.record_reported(run)       # what the turn said it made outside canopy, failed or not
+        _archive_conversation(run.session_id)
+
+
+def _archive_conversation(session_id) -> None:
+    """A run that is over leaves no open conversation behind: nobody attends one, and nothing more runs in it."""
+    session = Session.objects.filter(pk=session_id).first() if session_id else None
+    if session is not None:
+        control.archive_session(session, by="the learning system: the run is over")
 
 
 def reread(run: BrainRun, *, sources=None) -> int:
@@ -239,5 +257,27 @@ def abandon_stale(now=None) -> int:
     for turn in Turn.objects.filter(chat_session_id__in=[sid for _, sid in stale if sid],
                                     status__in=list(Turn.NON_TERMINAL)):
         harness.cancel_turn(turn, by="the learning system: the run timed out")
+    for _, sid in stale:
+        _archive_conversation(sid)
     return n
 
+
+
+def run_copies():
+    """The runner-discovered sessions a box made of a run's conversation before a run's turn named it
+    (`harness.session_sync._brain_run_conversation`): bound under the keyless `<agent>:<turn id>` of a turn that ran in
+    a run's conversation. Each holds what that run read with no `brain_run` stamp. `[(copy, run conversation)]`."""
+    from apps.canopy_sessions.models import RunnerBinding  # noqa: PLC0415 — only this repair reads bindings
+
+    turns = {str(t.pk): t.chat_session for t in Turn.objects.select_related("chat_session", "chat_session__agent")
+             .filter(chat_session__metadata__has_key=BRAIN_RUN_METADATA_KEY)}
+    out = []
+    for b in (RunnerBinding.objects.select_related("session", "session__agent")
+              .filter(session__origin=Session.ORIGIN_RUNNER, session__created_by__isnull=True,
+                      session__agent__isnull=False)
+              .exclude(session__metadata__has_key=BRAIN_RUN_METADATA_KEY)):
+        slug, _, tail = (b.thread_key or "").rpartition(":")
+        conversation = turns.get(tail)
+        if conversation is not None and slug == b.session.agent.slug and conversation.agent_id == b.session.agent_id:
+            out.append((b.session, conversation))
+    return out

@@ -277,14 +277,13 @@ follows the operator's turn mode and rails. What makes it a learning run:
 - **It is its own session with nothing carried over.** Its conversation has no creator and no participant, so no other
   turn of the operator, its asker or its login reads it (`tests/test_brain_full_profile.py`); it is never a learning
   source (`participants.sealed_reason`). On the box it is `isolated` (`harness.isolation`): the claim gives it only to
-  a runner whose code reports `isolated` at `ISOLATED_VERSION` on its heartbeat, which turns Claude Code's auto memory
-  off for it (`runner/ec2/cloud_runner.py` `ISOLATED_TURN_ENV`), so what it read never reaches the memory the agent's
-  other turns load, and deletes its Claude session (transcript, tool results, todos) once it ends and its rows have
-  shipped (`_isolated_forget_turn`), so no later turn reads it off the disk. A laptop runner does not report it and
-  takes none.
+  a runner reporting `isolated` at `ISOLATED_VERSION`, which turns auto memory off for it
+  (`runner/ec2/cloud_runner.py` `ISOLATED_TURN_ENV`) and deletes its Claude session once its rows have shipped
+  (`_isolated_forget_turn`), so no other turn reads it from memory or disk. A laptop takes none. Its turn names its conversation (`origin_ref.chat_session_id`), and no box makes an unstamped copy
+  (`harness.session_sync._brain_run_conversation`; `brain_purge_run_copies`). It is archived at its end.
 
 - **`brain_read`** serves the run's next eligible sources once each, best first by triage (below; ties most recently
-  active first by `reading.activity`, the session list's last-activity rule), only those active within its target's window (`budget.lookback_days`; an older session is never read and no run walks back
+  active first by `reading.activity`), only those active within its target's window (`budget.lookback_days`; an older session is never read and no run walks back
   through a backlog), leaving out what a clean run of the same feature already read for the same subject. A session
   that grew by `reading.REREAD_ROWS` rows past where its last clean read stopped (`BrainRunRead.through`) is due again
   and served from there (`read_before`). Each through the core read (`transcript_read.read`) in the feature's

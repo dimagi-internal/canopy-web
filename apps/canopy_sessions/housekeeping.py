@@ -9,7 +9,10 @@ runnable by hand with a dry run, each with a kill switch.
   (`settle_after_turn`, from `harness.turn_close.close_turn`) and on the clock as the
   backstop for a transcript that had not arrived yet (`settle_tick`). Never a session bound
   to a Slack thread: a plain reply into a closed thread is not delivered
-  (`slack.services._closed_notice`), so closing one would break the conversation. One whose
+  (`slack.services._closed_notice`), so closing one would break the conversation. Never a
+  learning run's own conversation (`access.is_brain_conversation`): the run archives it
+  itself when it ends (`brain.runs.finish`), and a hand-off would make the person it goes to
+  a participant of a conversation no one may read. One whose
   agent stopped mid-work is not done: it opens a failure investigation (`stopped_midwork`).
 * **Stale-handoff nudges** — `nudge_stale_handoffs`: a handoff open longer than
   `SESSION_HANDOFF_STALE` and untouched (`ownership.stale_handoffs`) gets ONE push to its
@@ -41,7 +44,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.links import scoped_path
 
 from . import access, control, ownership, staleness, stopped_midwork, transcript_read
-from .models import Session, SessionOwnershipEvent, SessionSweepSwitch
+from .models import BRAIN_RUN_METADATA_KEY, Session, SessionOwnershipEvent, SessionSweepSwitch
 
 logger = logging.getLogger(__name__)
 
@@ -208,10 +211,11 @@ def reaper_tick() -> list[ownership.Row]:
 
 def candidates_q() -> Q:
     """A top-level session nobody attended, open, not yet decided (or settled once and
-    reopened since), and not bound to a Slack thread."""
+    reopened since), not bound to a Slack thread, and not a learning run's own conversation."""
     return (Q(parent_session__isnull=True) & Q(parent_turn__isnull=True) & Q(ownership="")
             & ~Q(status=Session.ARCHIVED) & (Q(reap_state="") | Q(reap_state=ownership.SETTLED))
-            & ~Q(metadata__has_key="slack_thread") & staleness.unattended_q())
+            & ~Q(metadata__has_key="slack_thread") & ~Q(metadata__has_key=BRAIN_RUN_METADATA_KEY)
+            & staleness.unattended_q())
 
 
 def _why_not(session: Session) -> str:
@@ -224,6 +228,8 @@ def _why_not(session: Session) -> str:
         return f"already {session.ownership}"
     if "slack_thread" in (session.metadata or {}):
         return "bound to a Slack thread: a reply into a closed thread would not reach it"
+    if access.is_brain_conversation(session):
+        return "a learning run's own conversation: the run closes it, and no one is handed it"
     if session.reap_state:
         return f"already decided: {session.reap_state}"
     return "not unattended: a person's conversation or work, or not run in auto mode"
