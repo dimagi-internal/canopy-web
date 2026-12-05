@@ -25,7 +25,7 @@ from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.canopy_sessions import lifecycle
-from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionHandoff
+from apps.canopy_sessions.models import BRAIN_RUN_METADATA_KEY, Message, RunnerBinding, Session, SessionHandoff
 from apps.canopy_sessions.staleness import active
 from apps.workspaces import services as wsvc
 
@@ -108,6 +108,8 @@ def _thread_session(agent, project, workspace, thread_key, *, runner, turn=None)
         if not _session_is_this_threads(existing, agent, project, workspace, runner):
             raise ThreadSessionNotFound(thread_key)
         return existing
+    if (run_conversation := _brain_run_conversation(agent, thread_key, runner)) is not None:
+        return run_conversation
     home = workspace or (agent.workspace if agent else None)
     if home is None:
         raise ValueError("a new thread session needs an agent or a workspace")
@@ -133,6 +135,28 @@ def _thread_session(agent, project, workspace, thread_key, *, runner, turn=None)
 
     ownership.adopt_from_turn(session, turn)
     return session
+
+
+def _brain_run_conversation(agent, thread_key: str, runner):
+    """The learning run's own conversation, when `thread_key` is the keyless `<agent>:<turn id>` a box falls back to
+    for a run's turn (one that did not name its conversation). That turn is recorded there, never in a new
+    runner-discovered session: such a copy has no `brain_run` stamp, so the agent's login and admins would read it, it
+    would be listed, learned from, and missed by the cascade (`apps.brain.runs`). None for any other key."""
+    if agent is None:
+        return None
+    slug, _, tail = (thread_key or "").rpartition(":")
+    if slug != agent.slug:
+        return None
+    try:
+        turn_id = uuid.UUID(tail)
+    except ValueError:
+        return None
+    turn = (Turn.objects.select_related("chat_session")
+            .filter(pk=turn_id, claimed_by=runner, chat_session__agent=agent).first())
+    session = turn.chat_session if turn is not None else None
+    if session is not None and BRAIN_RUN_METADATA_KEY in (session.metadata or {}):
+        return session
+    return None
 
 
 def _adopt_turn_parent(session, turn) -> None:

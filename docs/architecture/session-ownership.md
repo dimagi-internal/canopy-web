@@ -102,7 +102,9 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   (`ownership.classify`): clearly done → archived, `reap_state=settled`; its last reply asks
   something → `handoff` to the person who set up its trigger, else its agent's owner
   (`housekeeping.handoff_person`), reason = the asking line; anything else, a failed turn or an
-  error → left open, untouched.
+  error → left open, untouched. Never a learning run's own conversation (`housekeeping.candidates_q`):
+  no one may read it, so a hand-off (which makes its person a participant) would open it, and the run
+  archives it itself when it ends (`apps/brain/runs.py::finish`).
 * **A session that stopped mid-work is investigated, never closed as done**
   (`apps/canopy_sessions/stopped_midwork.py`). A laptop turn is done once its session is created, so
   its end says nothing about the work. The same settle run opens one failure investigation per session

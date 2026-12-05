@@ -146,8 +146,10 @@ def test_a_paused_reaper_blocks_the_tick_and_an_apply(w, ada_operates):
 # --- the turn-end settle ------------------------------------------------------------
 
 def _unattended(w, *, reply="Report filed; nothing else to do.", status=Turn.DONE, slack=False,
-                schedule_by=None, mode="auto", origin=Turn.ORIGIN_API):
+                schedule_by=None, mode="auto", origin=Turn.ORIGIN_API, brain_run=False):
     meta = {"slack_thread": "T:C:1"} if slack else {}
+    if brain_run:
+        meta["brain_run"] = "7"
     s = Session.objects.create(workspace=w["ws"], agent=w["hal"], title="hal: nightly", metadata=meta)
     ref = {}
     if schedule_by is not None:
@@ -219,7 +221,8 @@ def test_a_classification_error_is_fail_safe(w, monkeypatch):
 
 @pytest.mark.parametrize("kw,why", [({"mode": "manual"}, "not unattended"),
                                     ({"origin": Turn.ORIGIN_CANOPY_WEB_CHAT}, "not unattended"),
-                                    ({"slack": True}, "Slack thread")])
+                                    ({"slack": True}, "Slack thread"),
+                                    ({"brain_run": True}, "learning run")])
 def test_a_persons_conversation_or_a_slack_thread_is_never_settled(w, kw, why):
     s, _ = _unattended(w, **kw)
     assert housekeeping.settle(dry_run=False) == []
@@ -396,3 +399,11 @@ def test_a_line_cut_by_the_tail_window_is_never_the_reason():
 def test_a_heading_reason_carries_the_ask_under_it():
     reply = "Turn done.\n\n**Needs your go**\n- Approve FR-0024 triage and plan v1 (drafts parked).\n- Nothing else."
     assert "Approve FR-0024 triage" in ownership.asking_line(reply)
+
+
+def test_a_learning_run_that_asks_something_is_never_handed_to_anyone(w):
+    """A run's conversation is read by no one (`apps.brain.runs`): a hand-off would make the person a participant."""
+    s, _ = _unattended(w, reply="Which repo did you mean?", brain_run=True)
+    assert housekeeping.settle(dry_run=False) == []
+    s.refresh_from_db()
+    assert (s.ownership, s.handoff_to, s.participants.exists()) == ("", None, False)

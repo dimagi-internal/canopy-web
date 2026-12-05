@@ -224,6 +224,62 @@ def test_a_run_closes_when_its_runner_finishes_the_turn(w, status, state):
     harness_services.finish_turn(turn, status=status)
     run.refresh_from_db()
     assert (run.state, run.finished_at is not None) == (state, True)
+    assert run.session.status == Session.ARCHIVED                     # nobody attends it, nothing more runs in it
+
+
+def test_a_stale_run_s_conversation_is_archived_with_it(w, settings):
+    run, turn, _raw = _start(w)
+    settings.BRAIN_RUN_TIMEOUT_SECONDS = 0
+    assert runs.abandon_stale(now=timezone.now() + timezone.timedelta(seconds=1)) == 1
+    run.session.refresh_from_db()
+    assert run.session.status == Session.ARCHIVED
+
+
+# ---- the run's conversation is the only record of it ----------------------------------------------
+
+def test_the_run_s_turn_names_its_conversation_as_a_chat_send_does(w):
+    """A box keys a turn with no `chat_session_id` as a keyless agent turn and records its own session for it."""
+    run, turn, _raw = _start(w)
+    assert turn.origin_ref["chat_session_id"] == turn.origin_ref["thread_key"] == str(run.session.pk)
+
+
+def _keyless_record(w, turn):
+    """What a box that missed the conversation's name records: the agent turn's `<agent>:<turn id>`."""
+    from apps.harness import session_sync  # noqa: PLC0415 — as the other lazy imports here
+
+    return session_sync.record_session(w["operator"], f"{w['operator'].slug}:{turn.pk}", runner=w["box"],
+                                       session_key="claude-1")
+
+
+def test_a_box_never_records_a_copy_of_a_run_s_conversation(w):
+    run, turn, _raw = _start(w)
+    before = Session.objects.count()
+    binding = _keyless_record(w, turn)
+    assert binding.session_id == run.session.pk and Session.objects.count() == before
+    assert not Session.objects.filter(origin=Session.ORIGIN_RUNNER, agent=w["operator"]).exists()
+
+
+def test_the_copies_boxes_made_before_are_found_and_their_words_deleted(w):
+    from django.core.management import call_command  # noqa: PLC0415
+
+    from apps.canopy_sessions.models import RunnerBinding  # noqa: PLC0415
+
+    run, turn, _raw = _start(w)
+    copy = Session.objects.create(workspace=w["ws"], agent=w["operator"], origin=Session.ORIGIN_RUNNER,
+                                  title="Learning: Pace")
+    RunnerBinding.objects.create(session=copy, runner=w["box"], thread_key=f"{w['operator'].slug}:{turn.pk}")
+    Message.objects.create(session=copy, role=Message.ASSISTANT, turn_index=0, plaintext="what alice said")
+    unrelated = Session.objects.create(workspace=w["ws"], agent=w["operator"], origin=Session.ORIGIN_RUNNER)
+    RunnerBinding.objects.create(session=unrelated, runner=w["box"], thread_key=f"{w['operator'].slug}:{uuid.uuid4()}")
+    assert runs.run_copies() == [(copy, run.session)]
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE, finished_at=timezone.now())
+
+    call_command("brain_purge_run_copies")                            # a dry run deletes nothing
+    assert Message.objects.filter(session=copy).exists()
+    call_command("brain_purge_run_copies", "--apply")
+    copy.refresh_from_db()
+    assert copy.content_deleted_at is not None and copy.status == Session.ARCHIVED
+    assert not Message.objects.filter(session=copy).exists()
 
 
 # ---- reading ---------------------------------------------------------------------------------------
