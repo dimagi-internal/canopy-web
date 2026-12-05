@@ -236,7 +236,7 @@ def test_the_listing_is_masked_for_everyone(pool, tenancy, who):
     assert one["updated_by"] == "jj@dimagi.com" and one["held"] is False
     assert body["slots"][1] == {"slot": "worker-2", "declared": True, "public": {}, "secret_keys": [],
                                 "updated_at": None, "updated_by": None,
-                                "held": False, "lease_id": None}
+                                "held": False, "lease_id": None, "holder": None, "reservation": None}
 
 
 def test_the_listing_says_who_holds_a_slot(pool, tenancy):

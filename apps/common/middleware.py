@@ -51,6 +51,7 @@ PUBLIC_PATH_PREFIXES = (
     "/api/sites/resources-updated",  # auth=None — self-enforces: a JWS signed by the site's own registered key, naming only that site's resource URIs (apps/host_grants/resources_updated.py)
     "/api/sites/agents",         # auth=None — self-enforces: a request signed by the site's own registered key (apps/host_grants/api.py)
     "/api/sites/sign-offs",      # auth=None — self-enforces: a request signed by the site's own registered key (apps/host_grants/sign_offs_api.py); the approver's /api/sign-offs/ stays behind login
+    "/api/sites/capability-leases",  # auth=None — self-enforces: a request signed by the site's own registered key, for a pool the agent named that site on (apps/capabilities/site_leases.py)
     "/api/sites/contacts",       # auth=None — self-enforces: a request signed by the site's own registered key, writing only that site's own people (apps/host_grants/contact_records_api.py); also /erase
     "/api/sites/runner-attestations",  # auth=None — self-enforces: a request signed by the site's own registered key, carrying a runner's single-use device-key proof (apps/host_grants/runner_attestations_api.py)
     "/api/runner-sessions/",     # auth=None — self-enforces: an approved device key's proof (apps/harness/api_runner_sessions.py)

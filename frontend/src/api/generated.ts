@@ -9622,6 +9622,80 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/agents/{slug}/capabilities/{name}/reservations": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * A pool capability's reservations in force
+         * @description Slots set aside for a standing use (a demo's personas): an acquire that does
+         *     not name the reservation is never handed them. Only those in force (not expired).
+         */
+        readonly get: operations["list_capability_reservations"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/agents/{slug}/capabilities/{name}/reservations/{reservation}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Reserve a pool's slots for a standing use (create, replace or renew)
+         * @description Sets `slots` aside for days (`days`, default 14, or `expires_at`; at most 90):
+         *     an acquire that does not name `reservation` is never handed one of them, and
+         *     asking for one by slot is 409. `holders` (emails), when given, are the only
+         *     people who may act for it (the agent's own login always may). Replaces the
+         *     reservation whole; set it again to renew. 422 on a slot another reservation in
+         *     force holds. Live leases are untouched. For an editor of the agent's workspace,
+         *     or the agent's own login.
+         */
+        readonly put: operations["set_capability_reservation"];
+        readonly post?: never;
+        /**
+         * End a pool reservation
+         * @description Its slots return to the pool at once. Live leases are untouched. Idempotent.
+         */
+        readonly delete: operations["delete_capability_reservation"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/agents/{slug}/capabilities/{name}/sites": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Let host sites take a pool's leases for their people
+         * @description The whole list of host sites (by name) that may check this pool's slots out
+         *     for a person working there (`POST /api/sites/capability-leases`, signed by the
+         *     site's own key). A site must also be allowed to offer the agent. Its leases
+         *     never carry slot data. For a workspace admin, or the agent's own login.
+         */
+        readonly put: operations["set_capability_sites"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/capabilities/grants": {
         readonly parameters: {
             readonly query?: never;
@@ -9695,7 +9769,9 @@ export interface paths {
          *     lease is `ready` at once with `slot` (also `params.slot` and
          *     `ready_info.slot`); otherwise `queued` until a release frees one, oldest
          *     first. `params` may name one slot (`{"slot": "worker-2"}`) to wait for
-         *     exactly that one.
+         *     exactly that one. A pool never hands out a slot a reservation holds unless the
+         *     acquire names it (`reservation`); naming such a slot without it is 409, naming
+         *     the reservation. `holder` labels the lease wherever it is listed.
          */
         readonly post: operations["acquire_capability_lease"];
         readonly delete?: never;
@@ -12817,6 +12893,37 @@ export interface paths {
          *     not be deleted: what is done stays done, and sending again finishes the rest.
          */
         readonly post: operations["erase_contacts"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/sites/capability-leases": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * A host site checks an agent's pool slot out for one of its people, signed
+         * @description One lock per slot, whoever holds it: a site (connect-labs) takes the same lease
+         *     a device session does when one of its people checks the slot out there.
+         *
+         *     The body is a compact JWS signed by the site's own key (`Content-Type:
+         *     application/jwt`): `typ` `canopy-capability-lease+jwt`, `iss` = its host-site name,
+         *     `aud` = this URL, at most 60 s, single-use `jti`, optional `canopy_workspace`, and
+         *     `op` (`list` | `acquire` | `heartbeat` | `release`), `agent`, `capability`;
+         *     `acquire` adds `slot`, `holder`, and optionally `person` (email) and `reservation`;
+         *     `heartbeat`/`release` add `lease_id`. The site must be allowed to offer the agent
+         *     and named in the capability's `sites`. An acquire on a held or reserved slot is
+         *     409 naming the holder or reservation; it is never queued. A site's lease never
+         *     carries slot data. Errors: `{"code", "detail"}` with the HTTP status.
+         */
+        readonly post: operations["site_capability_lease"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -40756,6 +40863,10 @@ export interface components {
             };
             /** Live Leases */
             readonly live_leases: readonly components["schemas"]["CapabilityLeaseOut"][];
+            /** Reservations */
+            readonly reservations?: readonly components["schemas"]["CapabilityReservationOut"][];
+            /** Sites */
+            readonly sites?: readonly string[];
         };
         /** CapabilityGrantOut */
         readonly CapabilityGrantOut: {
@@ -40840,6 +40951,49 @@ export interface components {
             /** Out Prefix */
             readonly out_prefix: string;
             readonly slot_data?: components["schemas"]["CapabilitySlotDeliveryOut"] | null;
+            /**
+             * Holder
+             * @default
+             */
+            readonly holder: string;
+            /**
+             * Reservation
+             * @default
+             */
+            readonly reservation: string;
+            /**
+             * Site
+             * @default
+             */
+            readonly site: string;
+            /**
+             * Held By
+             * @default
+             */
+            readonly held_by: string;
+        };
+        /** CapabilityReservationOut */
+        readonly CapabilityReservationOut: {
+            /** Name */
+            readonly name: string;
+            /** Slots */
+            readonly slots: readonly string[];
+            /** Reason */
+            readonly reason: string;
+            /** Holders */
+            readonly holders: readonly string[];
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            readonly expires_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            readonly updated_at: string;
+            /** Updated By */
+            readonly updated_by: string | null;
         };
         /**
          * CapabilitySlotDeliveryOut
@@ -40997,6 +41151,10 @@ export interface components {
             readonly held: boolean;
             /** Lease Id */
             readonly lease_id: string | null;
+            /** Holder */
+            readonly holder?: string | null;
+            /** Reservation */
+            readonly reservation?: string | null;
         };
         /** CapabilitySlotsOut */
         readonly CapabilitySlotsOut: {
@@ -41024,6 +41182,49 @@ export interface components {
                 readonly [key: string]: string | null;
             } | null;
         };
+        /** CapabilityReservationsOut */
+        readonly CapabilityReservationsOut: {
+            /** Agent */
+            readonly agent: string;
+            /** Pool */
+            readonly pool: string;
+            /** Reservations */
+            readonly reservations: readonly components["schemas"]["CapabilityReservationOut"][];
+        };
+        /**
+         * CapabilityReservationIn
+         * @description One reservation, created or replaced whole. Give `days` (default 14) or
+         *     `expires_at`; at most 90 days ahead. Set it again to renew.
+         */
+        readonly CapabilityReservationIn: {
+            /** Slots */
+            readonly slots: readonly string[];
+            /**
+             * Reason
+             * @default
+             */
+            readonly reason: string;
+            /** Holders */
+            readonly holders?: readonly string[];
+            /** Days */
+            readonly days?: number | null;
+            /** Expires At */
+            readonly expires_at?: string | null;
+        };
+        /** CapabilitySitesOut */
+        readonly CapabilitySitesOut: {
+            /** Agent */
+            readonly agent: string;
+            /** Pool */
+            readonly pool: string;
+            /** Sites */
+            readonly sites: readonly string[];
+        };
+        /** CapabilitySitesIn */
+        readonly CapabilitySitesIn: {
+            /** Sites */
+            readonly sites?: readonly string[];
+        };
         /** CapabilityGrantIn */
         readonly CapabilityGrantIn: {
             /** Agent */
@@ -41047,6 +41248,13 @@ export interface components {
             };
             /** Turn Id */
             readonly turn_id?: string | null;
+            /**
+             * Holder
+             * @default
+             */
+            readonly holder: string;
+            /** Reservation */
+            readonly reservation?: string | null;
         };
         /** CapabilityLeaseListOut */
         readonly CapabilityLeaseListOut: {
@@ -74897,6 +75105,124 @@ export interface operations {
             };
         };
     };
+    readonly list_capability_reservations: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly name: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["CapabilityReservationsOut"];
+                };
+            };
+        };
+    };
+    readonly set_capability_reservation: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly name: string;
+                readonly reservation: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["CapabilityReservationIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["CapabilityReservationOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly delete_capability_reservation: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly name: string;
+                readonly reservation: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description No Content */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    readonly set_capability_sites: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly name: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["CapabilitySitesIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["CapabilitySitesOut"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly list_capability_grants: {
         readonly parameters: {
             readonly query?: {
@@ -79319,6 +79645,28 @@ export interface operations {
                 content: {
                     readonly "application/json": components["schemas"]["ContactErasuresOut"];
                 };
+            };
+        };
+    };
+    readonly site_capability_lease: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/jwt": string;
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

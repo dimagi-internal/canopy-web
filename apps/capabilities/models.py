@@ -57,6 +57,12 @@ class AgentCapability(models.Model):
                                      null=True, blank=True, related_name="+")
     #: Set when a publish no longer lists it; cleared if a later publish does.
     retired_at = models.DateTimeField(null=True, blank=True)
+    #: Host sites (their names) that may take this POOL's leases themselves, for a
+    #: person working there (`site_leases.py`): a site checks a slot out when one of
+    #: its people does. Set by the agent's own login or a workspace admin; never by the
+    #: manifest, so a republish keeps it. The site must also be allowed to offer the
+    #: agent (`tokens.AppCredentialAgent`).
+    sites = models.JSONField(default=list, blank=True)
 
     class Meta:
         constraints = [
@@ -151,6 +157,16 @@ class CapabilityLease(models.Model):
     #: to ready); "" while queued and for an ec2-ephemeral lease. A queued pool
     #: lease that asked for a particular slot carries it in `params.slot`.
     slot = models.CharField(max_length=40, blank=True, default="")
+    #: Who holds it, in the holder's words ("ACE session 3f2a… — Edesia demo
+    #: reset", "Jo Bloggs in connect-web"): shown wherever the lease is.
+    #: Display only; never authorizes anything.
+    holder = models.CharField(max_length=120, blank=True, default="")
+    #: The reservation a pool lease acts for (`CapabilityReservation.name`), which let
+    #: it take that reservation's slots; "" for an ordinary lease.
+    reservation = models.CharField(max_length=60, blank=True, default="")
+    #: The host site that took this lease for one of its people (`site_leases.py`),
+    #: "" for a lease a canopy login took. Only that site heartbeats or releases it.
+    site = models.CharField(max_length=100, blank=True, default="")
 
     class Meta:
         ordering = ["created_at"]
@@ -214,3 +230,35 @@ class CapabilitySlotData(models.Model):
 
     def __repr__(self) -> str:
         return f"<CapabilitySlotData {self.capability_id}/{self.slot}>"
+
+
+class CapabilityReservation(models.Model):
+    """Some of a `pool`'s slots set aside for one standing use (a demo's personas) for
+    days, not hours: an acquire that does not name the reservation is never handed
+    one of them, and naming one of them by slot is refused (409, naming it). A lease
+    acting for the reservation (`reservation` on the acquire) may take them. Past
+    `expires_at` it no longer holds anything (renew by setting it again).
+
+    `holders`, when not empty, narrows who may act for it to those people (emails);
+    the agent's own login always may. A reservation holds no lease: the slots stay
+    free for the people acting for it to check out."""
+
+    capability = models.ForeignKey(AgentCapability, on_delete=models.CASCADE, related_name="reservations")
+    name = models.CharField(max_length=60)
+    slots = models.JSONField(default=list)
+    reason = models.CharField(max_length=300, blank=True, default="")
+    holders = models.JSONField(default=list, blank=True)
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                   null=True, blank=True, related_name="+")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["capability", "name"], name="cap_reservation_unique"),
+        ]
+        ordering = ["capability_id", "name"]
+
+    def __str__(self) -> str:
+        return f"reservation:{self.capability_id}/{self.name}"
