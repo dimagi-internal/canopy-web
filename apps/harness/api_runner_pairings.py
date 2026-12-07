@@ -48,7 +48,7 @@ from apps.workspaces.models import Workspace
 
 from . import device_keys
 from .api_device_keys import ECDH_STORES
-from .models import PAIRING_APPROVAL_GRACE, Runner, RunnerDeviceKey, RunnerPairing
+from .models import PAIRING_APPROVAL_GRACE, PrivateRunner, Runner, RunnerDeviceKey, RunnerPairing
 from .schemas import (
     RunnerPairedOut,
     RunnerPairingApprovedOut,
@@ -118,6 +118,45 @@ def _proven_jkt(request: HttpRequest) -> str:
         raise _refuse(f"proof: {exc}") from exc
 
 
+def _computer_key(key: RunnerDeviceKey | None) -> bool:
+    """This key is a computer's (`Runner.COMPUTER`: the machine was registered for
+    plain Claude Code first, e.g. by `canopy agent use`), active on a live one.
+
+    The runner app on that machine pairs with the same key. It is not that runner
+    already, so the pairing goes ahead, and the claim hands the key over to the
+    runner it makes (`_take_over_computer_key`). Answering `reattached` would give
+    the app a computer's id, whose token never opens the runner protocol
+    (`runner_auth._COMPUTER_RULES`)."""
+    return (key is not None and key.status == RunnerDeviceKey.ACTIVE
+            and key.runner.kind == Runner.COMPUTER and key.runner.status != Runner.RETIRED)
+
+
+def _take_over_computer_key(key: RunnerDeviceKey, runner: Runner) -> RunnerDeviceKey:
+    """Move a computer's device key to the runner its runner app just paired as.
+
+    One machine, one object with two powers (`PrivateRunner.runner`): the person's
+    registration of this machine now names the new runner, which is private (its
+    token keeps opening their direct sessions here, `runner_auth._PRIVATE_RULES`),
+    and the computer's key holder retires. The key row moves rather than being
+    re-made, so every vault wrap sealed to it stays readable. Call inside the
+    claim's transaction, with `key` locked."""
+    from . import local_turns
+
+    computer = key.runner
+    key.runner = runner
+    key.save(update_fields=["runner"])
+    registration = PrivateRunner.objects.filter(runner=computer).first()
+    local_turns.retire_computer_runner(computer)
+    if registration is not None:
+        registration.runner = runner
+        registration.retired_at = None
+        registration.save(update_fields=["runner", "retired_at"])
+    if not runner.private:
+        runner.private = True
+        runner.save(update_fields=["private"])
+    return key
+
+
 def _paired_out(status: str, key: RunnerDeviceKey) -> RunnerPairedOut:
     return RunnerPairedOut(status=status, runner_id=key.runner_id, name=key.runner.name,
                            workspace=key.runner.workspace_id or "", device_key_id=key.pk)
@@ -154,7 +193,7 @@ def create_runner_pairing(request: HttpRequest, payload: RunnerPairingIn):
             raise HttpError(422, f"ecdh_public_jwk: {exc}") from exc
 
     existing = RunnerDeviceKey.objects.select_related("runner").filter(jkt=jkt).first()
-    if existing is not None:
+    if existing is not None and not _computer_key(existing):
         if existing.status == RunnerDeviceKey.ACTIVE and existing.runner.status != Runner.RETIRED:
             # A reinstall on a box whose key survived: it is already that runner.
             return Status(200, _paired_out("reattached", existing))
@@ -230,6 +269,13 @@ def claim_runner_pairing(request: HttpRequest, pairing_id: uuid.UUID, payload: R
             # A box whose token stopped working gets its OWN runner back (approved by
             # that runner's owner): same id, routing, sessions — only a key is added.
             runner = _reconnect_for(locked, owner)
+            # This machine's key may already be its owner's computer (plain Claude
+            # Code first): the runner made here takes it over. Anyone else's is refused.
+            held = (RunnerDeviceKey.objects.select_for_update().select_related("runner")
+                    .filter(jkt=locked.jkt).first())
+            if held is not None and not (_computer_key(held) and held.runner.owner_id == owner.pk
+                                         and runner is None):
+                raise _refuse(f"pairing {pairing.pk}: key {held.pk} is another runner's")
             if runner is None:
                 runner = Runner.objects.create(
                     name=locked.name, kind=Runner.EMDASH,
@@ -242,15 +288,18 @@ def claim_runner_pairing(request: HttpRequest, pairing_id: uuid.UUID, payload: R
                 runner.platform = locked.platform
                 runner.save(update_fields=["platform"])
             ecdh_jkt = device_keys.thumbprint(locked.ecdh_public_jwk) if locked.ecdh_public_jwk else ""
-            key = RunnerDeviceKey.objects.create(
-                runner=runner, kind=locked.kind, public_jwk=locked.public_jwk, jkt=locked.jkt,
-                label=f"{locked.hostname or locked.name} ({locked.kind})", status=RunnerDeviceKey.ACTIVE,
-                created_by=owner, approved_by=owner, approved_at=locked.approved_at,
-                # The ECDH key the approver saw is approved with it.
-                ecdh_public_jwk=locked.ecdh_public_jwk, ecdh_jkt=ecdh_jkt, ecdh_store=locked.ecdh_store,
-                ecdh_approved_at=locked.approved_at if ecdh_jkt else None,
-                ecdh_approved_by=owner if ecdh_jkt else None,
-            )
+            if held is not None:
+                key = _take_over_computer_key(held, runner)
+            else:
+                key = RunnerDeviceKey.objects.create(
+                    runner=runner, kind=locked.kind, public_jwk=locked.public_jwk, jkt=locked.jkt,
+                    label=f"{locked.hostname or locked.name} ({locked.kind})", status=RunnerDeviceKey.ACTIVE,
+                    created_by=owner, approved_by=owner, approved_at=locked.approved_at,
+                    # The ECDH key the approver saw is approved with it.
+                    ecdh_public_jwk=locked.ecdh_public_jwk, ecdh_jkt=ecdh_jkt, ecdh_store=locked.ecdh_store,
+                    ecdh_approved_at=locked.approved_at if ecdh_jkt else None,
+                    ecdh_approved_by=owner if ecdh_jkt else None,
+                )
             locked.consumed_at, locked.runner = timezone.now(), runner
             locked.save(update_fields=["consumed_at", "runner"])
     except IntegrityError:
