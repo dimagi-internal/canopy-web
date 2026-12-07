@@ -454,3 +454,95 @@ def test_an_agent_writing_about_limits_still_streams(cr, monkeypatch):
     events = []
     cr.execute_prompt("do it", "turn-abcdef12", events.append)
     assert events[0] == [{"kind": "assistant", "payload": {"text": prose}}, tool]
+
+
+# --- every turn starts from the top ------------------------------------------
+#
+# The box can be on its LAST credential when a turn starts (a concurrent turn
+# failed over there earlier) while a probe has found one above it answering. The
+# turn must try that one, not only the last, before calling the box exhausted.
+
+def _probe(cr, label, status, reset=None):
+    import time as _time
+    cr._record_probe({"label": label, "status": status, "detail": "",
+                      "reset": reset, "at": _time.time()})
+
+
+def test_a_turn_starts_from_the_top_not_where_the_box_was_left(cr, monkeypatch):
+    import time as _time
+    monkeypatch.setattr(cr, "_notify_api_key_fallback", lambda *a, **k: None)
+    cr._PROBES.clear()
+    _probe(cr, "subscription-1", "capped", reset=_time.time() + 3600)
+    _probe(cr, "subscription-2", "ok")
+    cr._apply_claude_credential(2)          # left on the last one
+    seen = []
+
+    def fake_once(prompt, turn_id, emit, **kw):
+        seen.append(cr._claude_cred_label())
+        return True, "did the work", "s"
+
+    monkeypatch.setattr(cr, "_execute_once", fake_once)
+    ok, _, _ = cr.execute_prompt("p", "turn-abcdef12", lambda e: None)
+    assert ok is True
+    assert seen == ["subscription-2"], "the first credential that may work, from the top"
+
+
+def test_failing_over_from_the_last_credential_tries_the_ones_above(cr, monkeypatch):
+    monkeypatch.setattr(cr, "_notify_api_key_fallback", lambda *a, **k: None)
+    cr._PROBES.clear()
+    # No probe yet says anything about subscription-1 or -2: both worth trying.
+    seen = []
+
+    def fake_once(prompt, turn_id, emit, **kw):
+        label = cr._claude_cred_label()
+        seen.append(label)
+        return (True, "done", "s") if label == "subscription-2" else (False, CAP_TEXT, "")
+
+    monkeypatch.setattr(cr, "_execute_once", fake_once)
+    ok, _, _ = cr.execute_prompt("p", "turn-abcdef12", lambda e: None)
+    assert ok is True
+    assert seen == ["subscription-1", "subscription-2"]
+
+
+def test_a_credential_known_capped_is_skipped_but_named_and_parks_the_box(cr, monkeypatch):
+    import time as _time
+    calls = _capture_pause(cr, monkeypatch)
+    cr._PROBES.clear()
+    later = _time.time() + 7200
+    _probe(cr, "subscription-1", "capped", reset=later)
+    _probe(cr, "api-key", "capped", reset=later + 600)
+    monkeypatch.setattr(cr, "_cap_reset_epoch", lambda text: _time.time() + 3600)
+    seen = []
+
+    def fake_once(prompt, turn_id, emit, **kw):
+        seen.append(cr._claude_cred_label())
+        return False, CAP_TEXT, ""
+
+    monkeypatch.setattr(cr, "_execute_once", fake_once)
+    ok, text, _ = cr.execute_prompt("p", "turn-abcdef12", lambda e: None)
+    assert ok is False
+    assert seen == ["subscription-2"], "known-capped credentials cost no attempt"
+    assert "subscription-1 (known capped)" in text and "api-key (known capped)" in text
+    assert [c for c in calls if c[1] == "/runners/rid-1/pause"], "still parks until the earliest reset"
+
+
+def test_every_credential_known_unusable_still_asks_the_first(cr, monkeypatch):
+    import time as _time
+    monkeypatch.setattr(cr, "_notify_api_key_fallback", lambda *a, **k: None)
+    monkeypatch.setattr(cr, "_reload_claude_credentials", lambda: False)
+    monkeypatch.setattr(cr, "_park_until_cap_resets", lambda *a, **k: "later")
+    monkeypatch.setattr(cr, "_notify_out_of_usage", lambda *a, **k: None)
+    cr._PROBES.clear()
+    for label in ("subscription-1", "subscription-2", "api-key"):
+        _probe(cr, label, "capped", reset=_time.time() + 3600)
+    cr._apply_claude_credential(2)
+    seen = []
+
+    def fake_once(prompt, turn_id, emit, **kw):
+        seen.append(cr._claude_cred_label())
+        return True, "the reset came early", "s"
+
+    monkeypatch.setattr(cr, "_execute_once", fake_once)
+    ok, _, _ = cr.execute_prompt("p", "turn-abcdef12", lambda e: None)
+    assert ok is True
+    assert seen == ["subscription-1"]
