@@ -27,7 +27,7 @@ from apps.api.route_gates import gate
 from apps.harness import clis, routing, routing_audit, turn_asker
 from apps.harness import runners as harness_runners
 from apps.harness.actors import ACTORLESS_ORIGINS, actor_of, normalize_actor
-from apps.harness.models import Runner, RunnerAssignment, Turn, agent_turns_q
+from apps.harness.models import Runner, RunnerAssignment, Turn, WorkspaceRunnerOrder, agent_turns_q
 from apps.harness.routing import (
     agents_with_own_order,
     cannot_serve,
@@ -100,6 +100,12 @@ def _runners_for_routing(request: HttpRequest, agent, ids, already) -> dict:
 
     A box the caller neither administers nor can otherwise see answers "unknown",
     never "forbidden": a guessed UUID must not learn that a runner exists.
+
+    One more way to pass: the agent's own admin may name a box from the workspace
+    order the agent follows (`_offered_by_workspace_order`). That order already sends
+    the agent's work there, so naming it in the agent's own list re-ranks a box
+    without giving the agent a new one, and an agent's owner can put their own laptop
+    first and keep the fleet's cloud box behind it without asking the box's owner.
     """
 
     ids = list(ids)
@@ -124,8 +130,9 @@ def _runners_for_routing(request: HttpRequest, agent, ids, already) -> dict:
     seen = set(Runner.objects.filter(id__in=[r.id for r in candidates])
                .filter(runner_read_q(request)).values_list("id", flat=True))
     refused = []
+    offered = _offered_by_workspace_order(request, agent)
     for r in candidates:
-        if harness_runners.can_administer_runner(request.user, r):
+        if harness_runners.can_administer_runner(request.user, r) or r.id in offered:
             by_id[r.id] = r
         elif r.id in seen:
             refused.append(r.name)
@@ -144,13 +151,35 @@ def _runners_for_routing(request: HttpRequest, agent, ids, already) -> dict:
         raise HttpError(
             403,
             f"you don't administer runner(s) {', '.join(sorted(refused))}, so you can't send "
-            f"{agent.slug}'s work there — ask the runner's owner to do it or to grant you admin. "
+            f"{agent.slug}'s work there — ask the runner's owner to do it or to grant you admin, "
+            "or a workspace admin to put it in the workspace's runner order (an agent's admin "
+            "may then name it in the agent's own order). "
             "(To change only whether work runs manual or auto, you need no runner: that is a "
             f"turn-mode rule, PUT /api/agents/{agent.slug}/turn-mode-rules.)",
         )
     _refuse_runners_that_cannot_hold(agent, [by_id[rid] for rid in added])
     _refuse_runners_serving_others(agent, [by_id[rid] for rid in added])
     return by_id
+
+
+def _offered_by_workspace_order(request: HttpRequest, agent) -> set:
+    """Runner ids an agent admin may name in the agent's own order without
+    administering them: the enabled rows of the workspace order the agent follows
+    when it has none of its own (`default_order_source`, its own workspace or the
+    nearest above it with one).
+
+    A workspace admin wrote that order (`runners.route`), every box on it serves that
+    workspace, and the agent's work already goes there, so naming one re-ranks it and
+    adds nothing the agent did not have. The box must still be trusted with the agent
+    (`_refuse_runners_that_cannot_hold`). Empty for anyone who is not the agent's
+    admin, and for a workspace with no order."""
+    if not agent.is_admin(turn_asker.subject(request.user)):
+        return set()
+    source = default_order_source(agent)
+    if source is None:
+        return set()
+    return set(WorkspaceRunnerOrder.objects.filter(workspace_id=source, enabled=True)
+               .values_list("runner_id", flat=True))
 
 
 def _refuse_runners_serving_others(agent, runners) -> None:
