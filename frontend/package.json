@@ -30,7 +30,7 @@
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-markdown": "^10.1.0",
-    "react-router-dom": "^7.13.2",
+    "react-router-dom": "^7.18.5",
     "remark-breaks": "^4.0.0",
     "remark-gfm": "^4.0.1",
     "sucrase": "^3.35.0",
@@ -61,12 +61,20 @@
     "jsdom": "^29.1.1",
     "openapi-fetch": "^0.17.0",
     "openapi-typescript": "^7.13.0",
-    "shadcn": "^4.1.1",
+    "shadcn": "^4.24.1",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.57.0",
     "vite": "^8.0.1",
     "vite-plugin-pwa": "^1.3.0",
     "vitest": "^4.1.7",
     "zod": "^4.6.5"
+  },
+  "overrides": {
+    "@tailwindcss/typography": {
+      "postcss-selector-parser": "^6.1.5"
+    },
+    "workbox-build": {
+      "glob": "^15.0.2"
+    }
   }
 }
