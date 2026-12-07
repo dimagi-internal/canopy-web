@@ -842,6 +842,13 @@ export async function addAgentDefault(workspace: string, line: AccessLineIn): Pr
   return unwrap(res, 'addAgentDefault') as unknown as AccessLineOut
 }
 
+// Members inherit agent access: on, the workspace's members reach every agent in it and below by
+// their workspace role (any member reads, editor or above drives). Off by default; the owner's call.
+export async function setMembersInherit(workspace: string, on: boolean): Promise<AgentDefaultsOut> {
+  const res = await apiV2.PUT('/api/workspaces/{slug}/members-inherit', { params: { path: { slug: workspace } }, body: { on } })
+  return unwrap(res, 'setMembersInherit') as unknown as AgentDefaultsOut
+}
+
 export async function removeAgentDefault(workspace: string, id: number): Promise<void> {
   const res = await apiV2.DELETE('/api/workspaces/{slug}/agent-defaults/{line_id}', {
     params: { path: { slug: workspace, line_id: id } },

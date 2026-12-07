@@ -7075,6 +7075,29 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/workspaces/{slug}/members-inherit": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Turn 'members inherit agent access' on or off (the workspace owner)
+         * @description On: every member of this workspace reaches every agent in it and below by their workspace role
+         *     (any member reads, editor or above drives the whole agent), as two default lines only this setting
+         *     changes. Off by default. It gives write, so only the workspace owner may change it (403 otherwise);
+         *     a default a person already wrote for the same people is refused (422), never taken over.
+         */
+        readonly put: operations["set_members_inherit"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/workspaces/{slug}/agent-roles": {
         readonly parameters: {
             readonly query?: never;
@@ -35051,6 +35074,11 @@ export interface components {
              */
             readonly can_edit: boolean;
             /**
+             * Managed
+             * @default
+             */
+            readonly managed: string;
+            /**
              * Warning
              * @default
              */
@@ -35392,6 +35420,16 @@ export interface components {
              * @default false
              */
             readonly can_give_write: boolean;
+            /**
+             * Members Inherit
+             * @default false
+             */
+            readonly members_inherit: boolean;
+        };
+        /** MembersInheritIn */
+        readonly MembersInheritIn: {
+            /** On */
+            readonly on: boolean;
         };
         /** AgentRoleOut */
         readonly AgentRoleOut: {
@@ -71452,6 +71490,32 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    readonly set_members_inherit: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["MembersInheritIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AgentDefaultsOut"];
+                };
             };
         };
     };
