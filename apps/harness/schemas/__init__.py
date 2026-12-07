@@ -39,6 +39,7 @@ from .credentials import (  # noqa: F401
     RunnerCredentialEntryOut,
     RunnerCredentialOut,
     RunnerCredentialPatchIn,
+    RunnerCredentialRecheckOut,
     RunnerCredentialResolveOut,
     RunnerCredentialStatusOut,
     RunnerEnrollmentIn,

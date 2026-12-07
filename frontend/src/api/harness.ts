@@ -85,6 +85,19 @@ export async function unpauseRunner(runnerId: string): Promise<RunnerOut> {
   return toRunner(unwrap(res, 'unpauseRunner'))
 }
 
+export type CredentialRecheck = components['schemas']['RunnerCredentialRecheckOut']
+
+/** "Check again": after a subscription's usage was reset, the runner tests its Claude
+ *  credentials now instead of waiting for the reset it recorded. A cloud runner (and
+ *  every runner on its credential set) asks within `within_seconds` and lifts its own
+ *  cap pause if one answers; a laptop's usage-cap pause is lifted. */
+export async function recheckRunnerCredentials(runnerId: string): Promise<CredentialRecheck> {
+  const res = await apiV2.POST('/api/harness/runners/{runner_id}/credentials/recheck', {
+    params: { path: { runner_id: runnerId } },
+  })
+  return unwrap(res, 'recheckRunnerCredentials') as CredentialRecheck
+}
+
 // The session runtime a laptop runner opens NEW sessions in.
 // The runner picks it up off its next heartbeat; live sessions stay where they are.
 export type RunnerEngine = 'emdash' | 'claude-desktop' | 'claude-cli'

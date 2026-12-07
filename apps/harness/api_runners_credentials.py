@@ -38,6 +38,7 @@ from .models import (
 from .schemas import (
     RunnerCredentialOut,
     RunnerCredentialPatchIn,
+    RunnerCredentialRecheckOut,
     RunnerCredentialResolveOut,
     RunnerCredentialStatusOut,
     RunnerGitHubReadinessOut,
@@ -66,6 +67,20 @@ def order_runner_credentials(request: HttpRequest, runner_id: uuid.UUID, payload
     except harness_runners.LoginOrderRefused as exc:
         raise HttpError(422, str(exc)) from exc
     return harness_runners.runner_credential_status(runner)
+
+
+@router.post("/runners/{runner_id}/credentials/recheck", response=RunnerCredentialRecheckOut,
+             summary="Have a runner test its Claude credentials again now")
+@gate("runner-admin", setting=True)
+def recheck_runner_credentials(request: HttpRequest, runner_id: uuid.UUID):
+    """For after a person reset or raised a Claude subscription's usage: the runner
+    stops waiting for the reset it recorded and tests its credentials again. A cloud
+    runner (and every runner on its credential set) asks each credential within
+    `within_seconds` and lifts its own cap pause if one answers; a laptop's
+    usage-cap pause is lifted. A person's own pause is never lifted. Each test spends
+    a little usage."""
+    runner = _list_admin_or_404(request, runner_id)
+    return harness_runners.recheck_credentials(runner, by=request.user)
 
 
 @router.patch("/runners/{runner_id}/credentials/{key}", response=RunnerCredentialStatusOut,

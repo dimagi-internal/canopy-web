@@ -15066,6 +15066,31 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runners/{runner_id}/credentials/recheck": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Have a runner test its Claude credentials again now
+         * @description For after a person reset or raised a Claude subscription's usage: the runner
+         *     stops waiting for the reset it recorded and tests its credentials again. A cloud
+         *     runner (and every runner on its credential set) asks each credential within
+         *     `within_seconds` and lifts its own cap pause if one answers; a laptop's
+         *     usage-cap pause is lifted. A person's own pause is never lifted. Each test spends
+         *     a little usage.
+         */
+        readonly post: operations["recheck_runner_credentials"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runners/{runner_id}/credentials/{key}": {
         readonly parameters: {
             readonly query?: never;
@@ -49120,6 +49145,27 @@ export interface components {
             readonly keys: readonly string[];
         };
         /**
+         * RunnerCredentialRecheckOut
+         * @description What "check again" set going (`runners.recheck_credentials`).
+         */
+        readonly RunnerCredentialRecheckOut: {
+            /**
+             * Rechecking
+             * @default []
+             */
+            readonly rechecking: readonly string[];
+            /**
+             * Unpaused
+             * @default false
+             */
+            readonly unpaused: boolean;
+            /**
+             * Within Seconds
+             * @default 0
+             */
+            readonly within_seconds: number;
+        };
+        /**
          * RunnerCredentialPatchIn
          * @description A new name for one token or API key. None leaves it unchanged. Anything else —
          *     a `value` above all — is refused: a value is sealed into the vault, never sent here.
@@ -82134,6 +82180,28 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["RunnerCredentialStatusOut"];
+                };
+            };
+        };
+    };
+    readonly recheck_runner_credentials: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerCredentialRecheckOut"];
                 };
             };
         };
