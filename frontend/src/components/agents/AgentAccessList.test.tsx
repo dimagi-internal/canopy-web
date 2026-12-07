@@ -11,6 +11,7 @@ const addAccessLine = vi.fn()
 const changeAccessLine = vi.fn()
 const removeAccessLine = vi.fn()
 const setInheritWorkspaceDefaults = vi.fn()
+const setAcceptTreeMembers = vi.fn()
 vi.mock('@/api/agents', async (orig) => ({
   ...(await orig<typeof import('@/api/agents')>()),
   getAccessList: (...a: unknown[]) => getAccessList(...a),
@@ -19,6 +20,7 @@ vi.mock('@/api/agents', async (orig) => ({
   changeAccessLine: (...a: unknown[]) => changeAccessLine(...a),
   removeAccessLine: (...a: unknown[]) => removeAccessLine(...a),
   setInheritWorkspaceDefaults: (...a: unknown[]) => setInheritWorkspaceDefaults(...a),
+  setAcceptTreeMembers: (...a: unknown[]) => setAcceptTreeMembers(...a),
 }))
 vi.mock('@/workspace/WorkspaceProvider', () => ({
   useWorkspace: () => ({
@@ -42,6 +44,8 @@ const line = (o: Partial<AccessLineOut>): AccessLineOut => ({
 
 const LIST = (o: Partial<AccessListOut> = {}): AccessListOut => ({
   inherit_workspace_defaults: true,
+  accept_tree_members: false,
+  tree_root: 'dimagi',
   can_edit: true,
   host_sites: [],
   lines: [
@@ -125,6 +129,25 @@ describe('AgentAccessList', () => {
     expect(within(inherited).getByRole('link', { name: 'change there' }).getAttribute('href')).toBe('/w/dimagi/settings/members')
     // never the raw words
     expect(document.body.textContent).not.toMatch(/manual_only|subject_key/)
+  })
+
+  it('lets an agent admin accept members from across its workspace tree, off by default', async () => {
+    setAcceptTreeMembers.mockResolvedValue(LIST({ accept_tree_members: true }))
+    show()
+    const box = (await screen.findByRole('checkbox', { name: /Accept members from across the dimagi tree/ })) as HTMLInputElement
+    expect(box.checked).toBe(false)
+    fireEvent.click(box)
+    await waitFor(() => expect(setAcceptTreeMembers).toHaveBeenCalledWith('ace', true))
+  })
+
+  it('shows a line the tree setting keeps without the controls to change it', async () => {
+    getAccessList.mockResolvedValue(LIST({
+      accept_tree_members: true,
+      lines: [line({ id: 9, kind: 'workspace', who: 'Everyone in dimagi or any workspace below it (the agent accepts members from across its workspace tree)', role: 'read_write', include_below: true, can_edit: false, managed: 'tree_members' })],
+    }))
+    show()
+    const row = (await screen.findAllByTestId('access-line'))[0]
+    expect(within(row).queryByRole('button', { name: /^Remove / })).toBeNull()
   })
 
   it('changes a role, flips the approval flag, and removes a line', async () => {

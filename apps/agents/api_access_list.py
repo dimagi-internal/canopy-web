@@ -33,7 +33,7 @@ from .schemas import (
     AccessRoleOut,
     AgentDefaultsOut,
     HostSiteChoiceOut,
-    MembersInheritIn,
+    TreeMembersIn,
 )
 
 router = Router(tags=["agents"])
@@ -159,6 +159,7 @@ def get_access_list(request: HttpRequest, slug: str) -> AccessListOut:
     lines = [_out(ln, can_edit=admin and ln.agent_id is not None) for ln in grants.lines_for(agent)]
     return AccessListOut(
         inherit_workspace_defaults=agent.inherit_workspace_defaults,
+        accept_tree_members=member_access.is_on(agent), tree_root=member_access.tree_root(agent),
         lines=lines, implicit=_implicit(agent), roles=_roles_out(agent.workspace_id), can_edit=admin,
         host_sites=_host_sites(agent))
 
@@ -194,6 +195,9 @@ def _own_line(agent: Agent, line_id: int) -> AgentGrant:
     line = AgentGrant.objects.filter(pk=line_id, agent=agent).select_related("user").first()
     if line is None:
         raise HttpError(404, "no such line on this agent's own list (inherited lines are changed on the workspace)")
+    if line.managed:
+        raise HttpError(409, "this line is kept by the setting 'Accept members from across its workspace tree': "
+                             "turn that off instead")
     return line
 
 
@@ -277,8 +281,7 @@ def list_agent_defaults(request: HttpRequest, slug: str) -> AgentDefaultsOut:
     return AgentDefaultsOut(
         lines=[_out(ln, can_edit=manage) for ln in
                AgentGrant.objects.filter(workspace=ws).select_related("user", "granted_by")],
-        roles=_roles_out(ws.slug), can_edit=manage, can_give_write=perms.can(request.user, ws, perms.OWN),
-        members_inherit=member_access.is_on(ws))
+        roles=_roles_out(ws.slug), can_edit=manage, can_give_write=perms.can(request.user, ws, perms.OWN))
 
 
 def _require_default_rights(request: HttpRequest, ws: Workspace, role: str) -> None:
@@ -311,9 +314,6 @@ def remove_agent_default(request: HttpRequest, slug: str, line_id: int):
     line = AgentGrant.objects.filter(pk=line_id, workspace=ws).select_related("user").first()
     if line is None:
         raise HttpError(404, "no such default line")
-    if line.managed:
-        raise HttpError(409, "this line is kept by the workspace setting 'Members inherit agent access': "
-                             "turn that off instead")
     _require_default_rights(request, ws, line.role)
     audit.note_change(scope=f"agent-defaults:{ws.slug}", before=_summary(line), after=None,
                       summary=f"removed {grants.describe(line)} from every agent in {ws.slug}")
@@ -321,27 +321,27 @@ def remove_agent_default(request: HttpRequest, slug: str, line_id: int):
     return Status(204, None)
 
 
-@defaults_router.put("/{slug}/members-inherit", response=AgentDefaultsOut,
-                     summary="Turn 'members inherit agent access' on or off (the workspace owner)")
-@gate("members.manage", setting=True)
-def set_members_inherit(request: HttpRequest, slug: str, payload: MembersInheritIn) -> AgentDefaultsOut:
-    """On: every member of this workspace reaches every agent in it and below by their workspace role
-    (any member reads, editor or above drives the whole agent), as two default lines only this setting
-    changes. Off by default. It gives write, so only the workspace owner may change it (403 otherwise);
-    a default a person already wrote for the same people is refused (422), never taken over."""
-    ws = _workspace_or_404(request, slug)
-    _require_default_rights(request, ws, roles.READ_WRITE)
-    before = member_access.is_on(ws)
+
+@router.put("/{slug}/accept-tree-members", response=AccessListOut,
+            summary="Say whether this agent accepts members from across its workspace tree (an agent admin)")
+@gate("agent-admin", setting=True)
+def set_accept_tree_members(request: HttpRequest, slug: str, payload: TreeMembersIn) -> AccessListOut:
+    """Off by default. On, every member of any workspace in this agent's tree reaches it by their role
+    there (any member reads, one who may direct agent work drives it), as two lines on its own list that
+    only this setting changes. A line a person already wrote for the same people is refused (422), never
+    taken over."""
+    agent = agent_for_admin(request, slug)
+    before = member_access.is_on(agent)
     if payload.on:
         try:
-            member_access.turn_on(ws, request.user)
+            member_access.turn_on(agent, request.user)
         except grants.LineError as exc:
             raise HttpError(422, str(exc)) from exc
     else:
-        member_access.turn_off(ws)
+        member_access.turn_off(agent)
     if before != payload.on:
-        audit.note_change(scope=f"agent-defaults:{ws.slug}", before={"members_inherit": before},
-                          after={"members_inherit": payload.on},
-                          summary=f"members of {ws.slug} {'now' if payload.on else 'no longer'} inherit access "
-                                  f"to every agent in {ws.slug} and below")
-    return list_agent_defaults(request, slug)
+        audit.note_change(scope=f"access-list:{agent.slug}", before={"accept_tree_members": before},
+                          after={"accept_tree_members": payload.on},
+                          summary=f"{agent.slug} {'now accepts' if payload.on else 'no longer accepts'} members "
+                                  f"from across the {member_access.tree_root(agent)} workspace tree")
+    return get_access_list(request, slug)
