@@ -279,3 +279,66 @@ def test_someone_elses_box_in_the_parent_is_still_refused(tree):
     r = c.put("/api/w/connect/agents/echo/runners",
               {"runners": [{"runner_id": str(box.pk), "enabled": True}]}, content_type="application/json")
     assert r.status_code == 422
+
+
+def _amie_owns_muse(tree):
+    """Amie owns an agent in a division; the fleet's cloud box is jj's, in the parent's order."""
+    jj, dimagi, connect, (_jj_box, _hal_box, cloud) = tree
+    Runner.objects.filter(pk=cloud.pk).update(workspace_id="dimagi")
+    amie = _user("amie")
+    WorkspaceMembership.objects.create(workspace=connect, user=amie, role=WorkspaceMembership.EDITOR)
+    mac = _runner(amie, "amie-mbp", projects=("muse",))
+    Runner.objects.filter(pk=mac.pk).update(workspace_id="connect")
+    Agent.objects.create(slug="muse", name="Muse", workspace=connect, owner=amie)
+    c = Client()
+    c.force_login(amie)
+    return amie, c, mac, cloud
+
+
+def test_an_agents_owner_puts_their_box_ahead_of_the_box_the_workspace_order_offers(tree):
+    """The workspace order already sends Muse's work to jj's cloud box; Muse's owner
+    may name it in Muse's own order behind her laptop without administering it."""
+    _jj, dimagi, _connect, _boxes = tree
+    _amie, c, mac, cloud = _amie_owns_muse(tree)
+    _order(dimagi, cloud)
+    r = c.put("/api/w/connect/agents/muse/runners",
+              {"runners": [{"runner_id": str(mac.pk), "enabled": True},
+                           {"runner_id": str(cloud.pk), "enabled": True}]},
+              content_type="application/json")
+    assert r.status_code == 200, r.content
+    assert [x["runner_name"] for x in r.json()] == ["amie-mbp", "cloud-1"]
+
+
+def test_a_box_the_workspace_order_does_not_offer_still_needs_its_admin(tree):
+    _amie, c, mac, cloud = _amie_owns_muse(tree)
+    r = c.put("/api/w/connect/agents/muse/runners",
+              {"runners": [{"runner_id": str(mac.pk), "enabled": True},
+                           {"runner_id": str(cloud.pk), "enabled": True}]},
+              content_type="application/json")
+    assert r.status_code == 403, r.content
+    assert not RunnerAssignment.objects.filter(agent__slug="muse").exists()
+
+
+def test_a_disabled_row_of_the_workspace_order_offers_nothing(tree):
+    _jj, dimagi, _connect, _boxes = tree
+    _amie, c, _mac, cloud = _amie_owns_muse(tree)
+    WorkspaceRunnerOrder.objects.create(workspace=dimagi, runner=cloud, rank=0, enabled=False)
+    r = c.put("/api/w/connect/agents/muse/runners",
+              {"runners": [{"runner_id": str(cloud.pk), "enabled": True}]}, content_type="application/json")
+    assert r.status_code == 403, r.content
+
+
+def test_someone_who_is_not_the_agents_admin_is_not_offered_the_box(tree):
+    """An editor of the agent drives it but does not choose where it runs from
+    boxes they do not administer."""
+    _jj, dimagi, connect, _boxes = tree
+    _amie, _c, _mac, cloud = _amie_owns_muse(tree)
+    _order(dimagi, cloud)
+    ed = _user("ed")
+    WorkspaceMembership.objects.create(workspace=connect, user=ed, role=WorkspaceMembership.EDITOR)
+    c = Client()
+    c.force_login(ed)
+    r = c.put("/api/w/connect/agents/muse/runners",
+              {"runners": [{"runner_id": str(cloud.pk), "enabled": True}]}, content_type="application/json")
+    assert r.status_code == 403, r.content
+    assert not RunnerAssignment.objects.filter(agent__slug="muse").exists()
