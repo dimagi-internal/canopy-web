@@ -290,6 +290,73 @@ def test_a_known_key_in_any_other_state_is_never_re_paired(org, state):
     assert not RunnerPairing.objects.exists()
 
 
+# ---- a machine registered for plain Claude Code first ----------------------------------
+
+def _computer(key, owner, *, name="jons-mbp"):
+    """What `canopy agent use` leaves on a machine: a registration (`PrivateRunner`),
+    its computer key holder, and this machine's device key active on it."""
+    from apps.harness import local_turns
+
+    registration, _ = local_turns.register_private_runner(owner, name=name, host="Jons-MacBook-Pro.local")
+    computer = registration.runner
+    assert computer.kind == Runner.COMPUTER
+    jwk = device_keys.normalize_public_jwk(public_jwk(key))
+    dk = RunnerDeviceKey.objects.create(runner=computer, kind="secure-enclave", public_jwk=jwk,
+                                        jkt=device_keys.thumbprint(jwk), status=RunnerDeviceKey.ACTIVE)
+    return registration, computer, dk
+
+
+def test_the_runner_app_takes_over_its_computers_key(org):
+    from apps.harness import runner_auth
+    from apps.harness.models import PrivateRunner
+
+    key = _key()
+    registration, computer, dk = _computer(key, org["user"])
+    res = _open(key)
+    # Not `reattached`: a computer's id would give the app a token that opens no
+    # runner protocol at all (heartbeat 403).
+    assert res.status_code == 201, res.content
+    body = res.json()
+    _, secret = _secret(_approve(org["browser"], body["user_code"]))
+    paired = _claim(key, body["id"], secret)
+    assert paired.status_code == 201, paired.content
+    out = paired.json()
+
+    runner = Runner.objects.get(pk=out["runner_id"])
+    assert runner.kind == Runner.EMDASH and runner.owner == org["user"] and runner.private
+    # The same key row moved (so its vault wraps stay readable), not a second key.
+    assert out["device_key_id"] == str(dk.pk)
+    dk.refresh_from_db()
+    assert dk.runner == runner and dk.status == RunnerDeviceKey.ACTIVE
+    assert RunnerDeviceKey.objects.count() == 1
+    computer.refresh_from_db()
+    assert computer.status == Runner.RETIRED
+    assert PrivateRunner.objects.get(pk=registration.pk).runner == runner
+
+    # Its token now opens the runner protocol, and still its owner's direct sessions.
+    flags = {"private": runner.private, "computer": runner.kind == Runner.COMPUTER}
+    assert runner_auth.reaches("POST", f"/api/harness/runners/{runner.pk}/heartbeat", runner.pk, **flags)
+    assert runner_auth.reaches("POST", "/api/runner-device-keys", runner.pk, **flags)
+    assert runner_auth.reaches("POST", "/api/harness/local-turns", runner.pk, **flags)
+
+    # And the box is that runner from now on.
+    again = _open(key)
+    assert again.status_code == 200 and again.json()["status"] == "reattached"
+    assert again.json()["runner_id"] == str(runner.pk)
+
+
+def test_someone_elses_computer_key_is_never_taken_over(org):
+    key = _key()
+    stranger = _person("stranger")
+    _, computer, dk = _computer(key, stranger)
+    body = _open(key).json()
+    _, secret = _secret(_approve(org["browser"], body["user_code"]))
+    assert _claim(key, body["id"], secret).status_code == 401
+    dk.refresh_from_db()
+    assert dk.runner == computer
+    assert not Runner.objects.exclude(kind=Runner.COMPUTER).exists()
+
+
 # ---- who may approve --------------------------------------------------------------------
 
 def test_approve_needs_a_fresh_passkey_step_up(org):
