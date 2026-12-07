@@ -46,7 +46,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
-from . import device_keys
+from . import device_keys, local_turns
 from .api_device_keys import ECDH_STORES
 from .models import PAIRING_APPROVAL_GRACE, PrivateRunner, Runner, RunnerDeviceKey, RunnerPairing
 from .schemas import (
@@ -140,8 +140,6 @@ def _take_over_computer_key(key: RunnerDeviceKey, runner: Runner) -> RunnerDevic
     and the computer's key holder retires. The key row moves rather than being
     re-made, so every vault wrap sealed to it stays readable. Call inside the
     claim's transaction, with `key` locked."""
-    from . import local_turns
-
     computer = key.runner
     key.runner = runner
     key.save(update_fields=["runner"])
