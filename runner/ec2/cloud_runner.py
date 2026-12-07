@@ -6745,10 +6745,70 @@ class _CredentialNotices:
             self._emit(held)
 
 
+def _known_unusable(label: str, now: float) -> bool:
+    """What the box last proved says this credential cannot run a turn now: capped
+    with its reset still ahead, signed out, or out of credit. A credential never
+    asked, or one whose cap has reset, is worth trying."""
+    with _PROBES_LOCK:
+        p = dict(_PROBES.get(label) or {})
+    status = p.get("status")
+    if status == "capped":
+        return _probe_reset(p) > now
+    return status in ("dead", "no_credit")
+
+
+def _next_untried(attempted: list[str], now: float | None = None) -> int | None:
+    """The first credential, top to bottom, that this turn has not tried and that
+    is not known to be unusable; None when there is none.
+
+    From the TOP, never from where the box happens to be. `_CLAUDE_CRED_I` is one
+    value for the whole process: wherever the last failover (any concurrent turn's)
+    left it. Walking forward from it only ever moved DOWN the list, so a box parked
+    on its last credential tried that one alone and called every credential
+    exhausted, while one above it had just answered a probe (cloud-ec2-live,
+    2026-12-07: "exhausted (tried: token:3374cda1)" with token:1622a13c ok).
+    """
+    now = time.time() if now is None else now
+    for i, (label, _var, _value) in enumerate(_CLAUDE_CREDS):
+        if label not in attempted and not _known_unusable(label, now):
+            return i
+    return None
+
+
+def _skipped_as_unusable(attempted: list[str], resets: list[float], capped: list[str],
+                         dead: list[str], broke: list[str]) -> list[tuple[str, str]]:
+    """The credentials this turn skipped as known unusable, added to the turn's own
+    tallies (a capped one's future reset to `resets`); [(label, why)]."""
+    now = time.time()
+    out = []
+    for label, _var, _value in _CLAUDE_CREDS:
+        if label in attempted:
+            continue
+        with _PROBES_LOCK:
+            p = dict(_PROBES.get(label) or {})
+        status = p.get("status")
+        if status == "capped":
+            capped.append(label)
+            if _probe_reset(p) > now:
+                resets.append(_probe_reset(p))
+            out.append((label, "capped"))
+        elif status == "no_credit":
+            broke.append(label)
+            out.append((label, "out of credit"))
+        elif status == "dead":
+            dead.append(label)
+            out.append((label, "signed out"))
+    return out
+
+
 def _execute_down_the_cascade(prompt: str, turn_id: str, notices: _CredentialNotices,
                               cwd=None, agent_slug=None,
                               resume_session_id=None) -> tuple[bool, str, str]:
-    """`execute_prompt`'s loop; it drops `notices` each time it fails over."""
+    """`execute_prompt`'s loop; it drops `notices` each time it fails over.
+
+    Each turn starts at the first credential that may work (`_next_untried`) and
+    fails over to the next one it has not tried, so a credential above the one the
+    box was last on is never skipped."""
     emit = notices.emit
     original_resume = resume_session_id
     attempted: list[str] = []
@@ -6757,6 +6817,13 @@ def _execute_down_the_cascade(prompt: str, turn_id: str, notices: _CredentialNot
     dead_labels: list[str] = []
     broke_labels: list[str] = []  # out of credit: no reset, a person adds credit
     cap_line = ""                 # the first cap message, kept for the final note
+    if _CLAUDE_CREDS:
+        start = _next_untried([])
+        # Every credential known unusable: ask the first anyway. It is fresh
+        # evidence, and it is what a box with no probes did before.
+        start = 0 if start is None else start
+        if start != _CLAUDE_CRED_I:
+            _apply_claude_credential(start, turn_id=turn_id)
     while True:
         ok, text, session_id = _execute_once(
             prompt, turn_id, emit, cwd=cwd, agent_slug=agent_slug,
@@ -6830,7 +6897,10 @@ def _execute_down_the_cascade(prompt: str, turn_id: str, notices: _CredentialNot
                 _record_outcome(label, "dead", detail=_fault_line(text, _is_auth_required))
             _log(f"turn {turn_id[:8]}: {label} is not signed in")
             _notify_auth_required(label, turn_id)
-        if not _advance_claude_credential(turn_id=turn_id):
+        nxt = _next_untried(attempted)
+        if nxt is not None:
+            _apply_claude_credential(nxt, turn_id=turn_id)
+        else:
             # Before giving up: re-read the bundle. An operator who just ran
             # `canopy runner credential` to rescue a stuck box should not also
             # have to restart the service — the credentials are staged into this
@@ -6841,6 +6911,12 @@ def _execute_down_the_cascade(prompt: str, turn_id: str, notices: _CredentialNot
                 notices.drop()
                 resume_session_id = original_resume
                 continue
+            # The ones skipped as known unusable count too: a capped one's reset
+            # decides how long the box parks, and the note names every one.
+            skipped = _skipped_as_unusable(attempted, resets, capped_labels,
+                                           dead_labels, broke_labels)
+            if skipped:
+                attempted = attempted + [f"{lb} (known {why})" for lb, why in skipped]
             # Nothing left to fail over to. Say so in the turn's own text: the
             # bare cap message names a reset time but never says the fleet has
             # run out of credentials entirely, which is the thing a human has to
