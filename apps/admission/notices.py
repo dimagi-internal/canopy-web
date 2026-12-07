@@ -188,6 +188,9 @@ def fix_links(turn, rule, agent) -> list[dict]:
         {"label": f"The rejected turn ({turn.pk})",
          "url": wslinks.scoped_url(ws, f"/agents/{agent.slug}/turns")},
     ]
+    if getattr(turn, "capability", ""):
+        links.insert(1, {"label": f"{agent.name}'s access list (give them write to have it answer them)",
+                         "url": wslinks.scoped_url(ws, f"/agents/{agent.slug}/settings#operators")})
     if rule.reach:
         links.insert(1, {"label": "The runners (resume one, or check why it is down)",
                          "url": wslinks.public_url("/supervisor?tab=runners")})
@@ -225,6 +228,38 @@ def _reply_line(turn, rule) -> str:
     }.get(notice.status, f"none: {notice.detail}")
 
 
+def access_line(turn, agent) -> str:
+    """For a CONFINED turn: how its sender reaches the agent, and what would let it answer them.
+
+    The rule says only "confined"; the owner reading it needs the person's own case. A colleague
+    in a parent workspace reaches a division's agent through its read mode alone, and "not the
+    owner" sent the owner looking for the wrong cause. "" for an unconfined turn, or when the
+    access cannot be worked out (the notice still goes, without the line)."""
+    if not getattr(turn, "capability", ""):
+        return ""
+    try:
+        from apps.agents import turn_context  # noqa: PLC0415 — turn_context imports harness modules
+
+        ctx = turn_context.of_turn(turn, agent)
+    except Exception:  # noqa: BLE001 — a notice is never worth a crash in the claim path
+        logger.exception("admission: could not work out the access of turn %s", turn.pk)
+        return ""
+    profile = ctx.profile
+    if profile is None:
+        return ""
+    if profile.kind == turn_context.HOST_SITE:
+        what = f"the {profile.site or profile.name} host site"
+    elif profile.kind == turn_context.READ_MODE:
+        what = "its read mode"
+    else:
+        what = f"its {profile.name or profile.kind} entry"
+    via = ctx.standing.via or "no line on its access list gives them write"
+    return (f"they reach {agent.name} only through {what} ({via}), not the whole agent. A turn "
+            f"like that is never run in auto, so in manual it can only draft a reply. To have "
+            f"{agent.name} answer them, give them write on its access list, or send its email to "
+            f"a laptop someone watches.")
+
+
 def _owner_body(turn, rule, agent, detail: str = "") -> tuple[str, str]:
     from .rules import summary
 
@@ -247,6 +282,7 @@ def _owner_body(turn, rule, agent, detail: str = "") -> tuple[str, str]:
     lines += [
         f"Rule:    {rule.pk}: reject {summary(rule)}",
         f"Why:     {rule.reason}",
+        *([f"Access:  {access}"] if (access := access_line(turn, agent)) else []),
         *([f"Runners: {detail}"] if detail else []),
         f"Reply:   {_reply_line(turn, rule)}",
         "",

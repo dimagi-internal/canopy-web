@@ -138,6 +138,12 @@ def test_a_confined_manual_email_on_a_cloud_runner_is_rejected_not_run(
     assert "/w/connect/agents/hal/settings#running" in body
     # ...and says, in words, what the sender was told.
     assert "Reply:   none: automatic replies are off in this workspace" in body
+    # ...and why THIS sender was confined, with the fix, not "not the owner" (an owner read
+    # that as Hal refusing every non-owner when a Dimagi colleague reached only read mode).
+    assert "not the owner" not in body
+    assert "Access:  they reach Hal only through its read mode (" in body
+    assert "give them write on its access list" in body
+    assert "/w/connect/agents/hal/settings#operators" in body
     # ...and lands on their Waiting on you.
     task = hal.tasks.get(idempotency_key=f"admission:{turn.pk}")
     assert task.ask_kind == "review" and task.waiting_on_user == fleet["jj"]
@@ -781,3 +787,22 @@ def test_a_rejected_email_keeps_its_thread_wording_and_no_chat_link():
     with mock.patch("apps.admission.rules.summary", return_value="any turn"):
         _, body = notices._owner_body(*_rejected_turn())
     assert "open the thread yourself" in body
+
+
+def test_the_no_approver_reason_is_rewritten_only_where_nobody_edited_it(fleet):
+    """Migration 0015: the seeded confined-email reasons lose "not the owner"; an edited one stays."""
+    import importlib
+
+    from django.apps import apps as live_apps
+
+    mig = importlib.import_module("apps.admission.migrations.0015_rewrite_no_approver_reason")
+    cloud, laptop = _seeded(fleet["ws"]), _seeded(fleet["ws"], "email-confined-manual-laptop")
+    AdmissionRule.objects.filter(pk=cloud.pk).update(reason=mig.OLD.format(where="a cloud session"))
+    AdmissionRule.objects.filter(pk=laptop.pk).update(reason="our own words")
+
+    mig.rewrite(live_apps, None)
+    cloud.refresh_from_db()
+    laptop.refresh_from_db()
+    assert cloud.reason == defaults.DEFAULTS[0]["reason"] == mig.NEW.format(where="a cloud session")
+    assert laptop.reason == "our own words"
+    assert defaults.DEFAULTS[1]["reason"] == mig.NEW.format(where="a laptop session nobody is watching")

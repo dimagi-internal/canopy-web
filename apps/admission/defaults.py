@@ -7,9 +7,11 @@ delete it at `/w/:workspace/settings/admission-rules`, and nothing re-seeds it.
 """
 from __future__ import annotations
 
+#: A confined turn (read mode or a host site) is never raised to auto (`turn_mode._carried`),
+#: so in manual it can only draft. Not "not the owner": a member with write runs whole.
 _NO_APPROVER = (
-    "email from a caller who is not the owner runs in manual mode, and {where} has no one "
-    "to approve the reply."
+    "email from someone who may use only the agent's read mode or a host site runs in manual "
+    "mode (such a turn is never run in auto), and {where} has no one to approve the reply."
 )
 
 DEFAULTS: tuple[dict, ...] = (
