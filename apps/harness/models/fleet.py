@@ -401,6 +401,10 @@ class RunnerPairing(models.Model):
                                   related_name="+")
     #: The Runner.name the approver chose.
     name = models.CharField(max_length=63, blank=True, default="")
+    #: Who the approver said the runner works for: True = just them (a private runner),
+    #: False = their agents too (shared, takes routed turns). None until approved; a
+    #: reconnect keeps the runner's own setting.
+    private = models.BooleanField(null=True, blank=True)
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
                                     null=True, blank=True, related_name="+")
     approved_at = models.DateTimeField(null=True, blank=True)

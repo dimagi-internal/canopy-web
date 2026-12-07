@@ -8,6 +8,7 @@ import {
   RunnerPairingError,
   type RunnerPairingOut,
 } from '@/api/runnerPairings'
+import { RunnerWhoItServesOptions } from '@/components/supervisor/RunnerWhoItServes'
 
 const STATUS_TEXT: Record<RunnerPairingOut['status'], string> = {
   pending: 'Waiting for your approval.',
@@ -47,6 +48,8 @@ export function PairRunnerPage(): JSX.Element | null {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [workspace, setWorkspace] = useState('')
   const [name, setName] = useState('')
+  // Who the runner works for: just you (private) or your agents too (shared).
+  const [isPrivate, setIsPrivate] = useState(false)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
 
@@ -58,6 +61,7 @@ export function PairRunnerPage(): JSX.Element | null {
         if (cancelled) return
         setPairing(p)
         setName(p.suggested_name)
+        setIsPrivate(!!p.private_default)
         setWorkspace(p.workspaces[0]?.slug ?? '')
       })
       .catch((e: unknown) => {
@@ -91,7 +95,10 @@ export function PairRunnerPage(): JSX.Element | null {
     setBusy(true)
     setActionError(null)
     try {
-      const res = await approveRunnerPairing(code, { workspace, name: name.trim() })
+      const res = await approveRunnerPairing(
+        code,
+        pairing?.reconnect_name ? { workspace, name: name.trim() } : { workspace, name: name.trim(), private: isPrivate },
+      )
       // The computer's own loopback takes the one-time secret and finishes pairing.
       window.location.assign(res.redirect_url)
     } catch (e) {
@@ -187,9 +194,16 @@ export function PairRunnerPage(): JSX.Element | null {
                   Lowercase letters, digits and dashes, starting with a letter.
                 </span>
               </label>
+              <div className="flex flex-col gap-1 text-[13px]">
+                <span className="font-medium text-foreground">Who it works for</span>
+                <RunnerWhoItServesOptions value={isPrivate} onChange={setIsPrivate} disabled={busy} />
+                <span className="text-[12px] text-muted-foreground">
+                  You can change this later in the runner&apos;s Settings.
+                </span>
+              </div>
               <p className="m-0 text-[12px] text-muted-foreground">
-                Approving makes this computer your runner in that workspace. It signs in with its own key, holds no
-                token of yours, and serves nothing until you route work to it. You will be asked for your passkey.
+                Approving makes this computer your runner in that workspace. It signs in with its own key and holds no
+                token of yours. You will be asked for your passkey.
               </p>
             </>
           )}
