@@ -269,7 +269,7 @@ def claim_runner_pairing(request: HttpRequest, pairing_id: uuid.UUID, payload: R
             runner = _reconnect_for(locked, owner)
             # This machine's key may already be its owner's computer (plain Claude
             # Code first): the runner made here takes it over. Anyone else's is refused.
-            held = (RunnerDeviceKey.objects.select_for_update().select_related("runner")
+            held = (RunnerDeviceKey.objects.select_for_update(of=("self",)).select_related("runner")
                     .filter(jkt=locked.jkt).first())
             if held is not None and not (_computer_key(held) and held.runner.owner_id == owner.pk
                                          and runner is None):
