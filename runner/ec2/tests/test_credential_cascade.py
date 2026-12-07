@@ -456,11 +456,11 @@ def test_an_agent_writing_about_limits_still_streams(cr, monkeypatch):
     assert events[0] == [{"kind": "assistant", "payload": {"text": prose}}, tool]
 
 
-# --- every turn starts from the top (cloud-ec2-live, 2026-12-07) -------------
+# --- every turn starts from the top ------------------------------------------
 #
-# The box is on its LAST credential when a turn starts (a concurrent turn failed
-# over there earlier). Its probe has since found the one above it answering. The
-# turn used to try only the last one and call every credential exhausted.
+# The box can be on its LAST credential when a turn starts (a concurrent turn
+# failed over there earlier) while a probe has found one above it answering. The
+# turn must try that one, not only the last, before calling the box exhausted.
 
 def _probe(cr, label, status, reset=None):
     import time as _time

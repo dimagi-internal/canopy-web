@@ -6763,10 +6763,9 @@ def _next_untried(attempted: list[str], now: float | None = None) -> int | None:
 
     From the TOP, never from where the box happens to be. `_CLAUDE_CRED_I` is one
     value for the whole process: wherever the last failover (any concurrent turn's)
-    left it. Walking forward from it only ever moved DOWN the list, so a box parked
-    on its last credential tried that one alone and called every credential
-    exhausted, while one above it had just answered a probe (cloud-ec2-live,
-    2026-12-07: "exhausted (tried: token:3374cda1)" with token:1622a13c ok).
+    left it. Walking forward from it only moves DOWN the list, so a box parked on
+    its last credential would try that one alone and call every credential
+    exhausted while one above it answers a probe.
     """
     now = time.time() if now is None else now
     for i, (label, _var, _value) in enumerate(_CLAUDE_CREDS):
