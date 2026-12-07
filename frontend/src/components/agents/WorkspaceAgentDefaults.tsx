@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { addAgentDefault, listAgentDefaults, removeAgentDefault, type AccessLineOut, type AgentDefaultsOut } from '@/api/agents'
+import { addAgentDefault, listAgentDefaults, removeAgentDefault, setMembersInherit, type AccessLineOut, type AgentDefaultsOut } from '@/api/agents'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { AccessLineForm } from './AccessLineForm'
 import { lineWhat } from './accessWords'
@@ -38,6 +38,15 @@ export function WorkspaceAgentDefaults({ workspace }: { workspace: string }) {
     }
   }
 
+  const toggleInherit = async (on: boolean) => {
+    setError(null)
+    try {
+      setData(await setMembersInherit(workspace, on))
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Could not change that')
+    }
+  }
+
   return (
     <div className="mb-8 rounded-lg border border-border bg-card p-5" data-testid="agent-defaults">
       <h2 className="mb-1 text-sm font-semibold text-foreground">Default access for agents</h2>
@@ -45,6 +54,28 @@ export function WorkspaceAgentDefaults({ workspace }: { workspace: string }) {
         These people get these roles on every agent in this workspace and below, unless an agent opts out. An
         agent can add its own on top.
       </p>
+
+      {data !== null && (
+        <label className="mb-3 flex items-start gap-2 text-[12px] text-foreground" data-testid="members-inherit">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={data.members_inherit ?? false}
+            disabled={!data.can_give_write}
+            onChange={(e) => void toggleInherit(e.target.checked)}
+          />
+          <span>
+            <span className="font-medium">Members inherit agent access.</span>{' '}
+            <span className="text-muted-foreground">
+              Every member of this workspace reaches every agent in it and below by their role here: any
+              member can ask in read mode, an editor or above drives the whole agent. Off by default. If this
+              workspace approves access requests from your email domain, turning it on gives everyone at that
+              domain write on all of these agents.
+              {!data.can_give_write && ' Only a workspace owner can change it.'}
+            </span>
+          </span>
+        </label>
+      )}
 
       {data === null ? (
         error ? null : <div className="h-12 animate-pulse rounded-lg bg-muted" />
@@ -58,7 +89,7 @@ export function WorkspaceAgentDefaults({ workspace }: { workspace: string }) {
                 <Td density="compact-gap" tone="foreground">{l.who}</Td>
                 <Td density="compact-gap" tone="foreground">{lineWhat(l, data?.roles)}</Td>
                 <Td tone="muted">
-                  {l.manual_only ? 'needs approval before anything goes out' : ''}
+                  {l.managed ? 'kept by "Members inherit agent access"' : l.manual_only ? 'needs approval before anything goes out' : ''}
                 </Td>
                 <Td align="right">
                   {l.can_edit && (

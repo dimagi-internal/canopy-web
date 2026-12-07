@@ -37,7 +37,7 @@ const { AgentAccessList } = await import('./AgentAccessList')
 const line = (o: Partial<AccessLineOut>): AccessLineOut => ({
   id: 1, scope: 'agent', scope_workspace: null, kind: 'person', who: 'ann@dimagi.com', role: 'read_write', host_site: '', include_below: false, user_id: 9,
   subject_workspace: null, at_least: '', domain: '', verified: true, manual_only: false, note: '',
-  granted_by_email: null, granted_at: null, can_edit: true, warning: '', ...o,
+  granted_by_email: null, granted_at: null, can_edit: true, warning: '', managed: '', ...o,
 })
 
 const LIST = (o: Partial<AccessListOut> = {}): AccessListOut => ({

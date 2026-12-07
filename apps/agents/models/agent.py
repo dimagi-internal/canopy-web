@@ -442,6 +442,9 @@ class AgentGrant(models.Model):
     manual_only = models.BooleanField(default=False)
     #: What the line is for, in the words of whoever added it.
     note = models.CharField(max_length=300, blank=True, default="")
+    #: "" for a line a person wrote. Otherwise the workspace setting that keeps it
+    #: (`member_access.MEMBERS_INHERIT`): changed only by that setting, never by hand.
+    managed = models.CharField(max_length=40, blank=True, default="")
     #: `kind + the subject`, e.g. `person:12`, `workspace:connect:editor`, `domain:dimagi.com`.
     #: Computed on save; makes "one line per subject per scope" a plain unique constraint.
     subject_key = models.CharField(max_length=300, editable=False)

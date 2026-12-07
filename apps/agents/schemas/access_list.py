@@ -53,6 +53,8 @@ class AccessLineOut(StrictModel):
     granted_by_email: str | None = None
     granted_at: dt.datetime | None = None
     can_edit: bool = False
+    #: "" for a line a person wrote; else the workspace setting that keeps it (changed only there).
+    managed: str = ""
     # Advice only (never a refusal) when the line can never match as written, e.g. a verified
     # address at a domain whose mail cannot prove its senders. Set when the line is added.
     warning: str = ""
@@ -115,3 +117,10 @@ class AgentDefaultsOut(StrictModel):
     roles: list[AccessRoleOut]
     can_edit: bool = False          # a workspace admin
     can_give_write: bool = False    # the workspace owner: a default that lets people drive every agent
+    #: Members inherit agent access (`member_access`): on, the workspace's members reach every agent in
+    #: it and below by their workspace role. Off by default; the workspace owner turns it on.
+    members_inherit: bool = False
+
+
+class MembersInheritIn(StrictModel):
+    on: bool

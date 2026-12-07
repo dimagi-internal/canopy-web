@@ -19,10 +19,10 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
-from . import access, profile_settings, grants, rolecatalog, roles
+from . import access, grants, member_access, profile_settings, rolecatalog, roles
 from .gates import agent_for_admin, agent_for_read
-from .published_profiles import is_read_mode
 from .models import Agent, AgentGrant
+from .published_profiles import is_read_mode
 from .schemas import (
     AccessImplicitOut,
     AccessInheritIn,
@@ -33,6 +33,7 @@ from .schemas import (
     AccessRoleOut,
     AgentDefaultsOut,
     HostSiteChoiceOut,
+    MembersInheritIn,
 )
 
 router = Router(tags=["agents"])
@@ -53,7 +54,7 @@ def _out(line: AgentGrant, *, can_edit: bool, warning: str = "") -> AccessLineOu
         user_id=line.user_id, subject_workspace=line.subject_workspace_id, at_least=line.at_least,
         domain=line.domain, verified=line.verified, manual_only=line.manual_only, note=line.note,
         granted_by_email=getattr(line.granted_by, "email", None), granted_at=line.granted_at,
-        can_edit=can_edit)
+        can_edit=can_edit and not line.managed, managed=line.managed)
 
 
 def _can(permissions) -> list[str]:
@@ -276,7 +277,8 @@ def list_agent_defaults(request: HttpRequest, slug: str) -> AgentDefaultsOut:
     return AgentDefaultsOut(
         lines=[_out(ln, can_edit=manage) for ln in
                AgentGrant.objects.filter(workspace=ws).select_related("user", "granted_by")],
-        roles=_roles_out(ws.slug), can_edit=manage, can_give_write=perms.can(request.user, ws, perms.OWN))
+        roles=_roles_out(ws.slug), can_edit=manage, can_give_write=perms.can(request.user, ws, perms.OWN),
+        members_inherit=member_access.is_on(ws))
 
 
 def _require_default_rights(request: HttpRequest, ws: Workspace, role: str) -> None:
@@ -309,8 +311,37 @@ def remove_agent_default(request: HttpRequest, slug: str, line_id: int):
     line = AgentGrant.objects.filter(pk=line_id, workspace=ws).select_related("user").first()
     if line is None:
         raise HttpError(404, "no such default line")
+    if line.managed:
+        raise HttpError(409, "this line is kept by the workspace setting 'Members inherit agent access': "
+                             "turn that off instead")
     _require_default_rights(request, ws, line.role)
     audit.note_change(scope=f"agent-defaults:{ws.slug}", before=_summary(line), after=None,
                       summary=f"removed {grants.describe(line)} from every agent in {ws.slug}")
     line.delete()
     return Status(204, None)
+
+
+@defaults_router.put("/{slug}/members-inherit", response=AgentDefaultsOut,
+                     summary="Turn 'members inherit agent access' on or off (the workspace owner)")
+@gate("members.manage", setting=True)
+def set_members_inherit(request: HttpRequest, slug: str, payload: MembersInheritIn) -> AgentDefaultsOut:
+    """On: every member of this workspace reaches every agent in it and below by their workspace role
+    (any member reads, editor or above drives the whole agent), as two default lines only this setting
+    changes. Off by default. It gives write, so only the workspace owner may change it (403 otherwise);
+    a default a person already wrote for the same people is refused (422), never taken over."""
+    ws = _workspace_or_404(request, slug)
+    _require_default_rights(request, ws, roles.READ_WRITE)
+    before = member_access.is_on(ws)
+    if payload.on:
+        try:
+            member_access.turn_on(ws, request.user)
+        except grants.LineError as exc:
+            raise HttpError(422, str(exc)) from exc
+    else:
+        member_access.turn_off(ws)
+    if before != payload.on:
+        audit.note_change(scope=f"agent-defaults:{ws.slug}", before={"members_inherit": before},
+                          after={"members_inherit": payload.on},
+                          summary=f"members of {ws.slug} {'now' if payload.on else 'no longer'} inherit access "
+                                  f"to every agent in {ws.slug} and below")
+    return list_agent_defaults(request, slug)

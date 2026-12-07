@@ -15,6 +15,7 @@ from .access_list import (
     AccessListOut,
     AccessRoleOut,
     AgentDefaultsOut,
+    MembersInheritIn,
     HostSiteChoiceOut,
 )
 from .agent_card import (
@@ -412,6 +413,7 @@ __all__ = [
     "AgentCredentialsResolveOut",
     "AgentDefaultOrderOut",
     "AgentDefaultsOut",
+    "MembersInheritIn",
     "AgentDefinitionOut",
     "AgentDetailOut",
     "AgentGitHubCheckOut",
