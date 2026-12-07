@@ -7,6 +7,7 @@ import {
   getAccessList,
   getAgentAccess,
   removeAccessLine,
+  setAcceptTreeMembers,
   setInheritWorkspaceDefaults,
   type AccessLineOut,
   type AccessRoleOut,
@@ -122,7 +123,7 @@ export function AgentAccessList({
                 key={l.id}
                 line={l}
                 roles={data.roles}
-                editable={data.can_edit}
+                editable={data.can_edit && l.can_edit}
                 busy={busy}
                 onPatch={(patch) => void act(() => changeAccessLine(agentSlug, l.id, patch))}
                 onRemove={() => void act(() => removeAccessLine(agentSlug, l.id))}
@@ -168,6 +169,24 @@ export function AgentAccessList({
           onChange={(e) => void act(() => setInheritWorkspaceDefaults(agentSlug, e.target.checked))}
         />
         Also take {homeName || 'the workspace'}&rsquo;s default access
+      </label>
+
+      <label className="flex items-start gap-2 text-[12px] text-foreground" data-testid="accept-tree-members">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={data.accept_tree_members ?? false}
+          disabled={!data.can_edit || busy}
+          onChange={(e) => void act(() => setAcceptTreeMembers(agentSlug, e.target.checked))}
+        />
+        <span>
+          Accept members from across the {data.tree_root || 'workspace'} tree{' '}
+          <span className="text-muted-foreground">
+            (any member of a workspace in it can ask in read mode; an editor or above drives the whole
+            agent. If a workspace in the tree approves access requests from your email domain, that gives
+            everyone at the domain write here.)
+          </span>
+        </span>
       </label>
 
       {data.can_edit && (

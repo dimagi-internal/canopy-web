@@ -828,6 +828,13 @@ export async function setInheritWorkspaceDefaults(slug: string, inherit: boolean
   return unwrap(res, 'setInheritWorkspaceDefaults') as unknown as AccessListOut
 }
 
+// The agent accepts members from across its workspace tree: on, every member of any workspace in
+// its tree reaches it by their role there (any member reads, editor and up drives). Off by default.
+export async function setAcceptTreeMembers(slug: string, on: boolean): Promise<AccessListOut> {
+  const res = await apiV2.PUT('/api/agents/{slug}/accept-tree-members', { params: { path: { slug } }, body: { on } })
+  return unwrap(res, 'setAcceptTreeMembers') as unknown as AccessListOut
+}
+
 // A workspace's default lines: every agent in it and below inherits them unless it
 // opts out. Workspace admins change them; `editor` is the workspace owner's call.
 export type AgentDefaultsOut = Schemas['AgentDefaultsOut']
@@ -840,13 +847,6 @@ export async function listAgentDefaults(workspace: string): Promise<AgentDefault
 export async function addAgentDefault(workspace: string, line: AccessLineIn): Promise<AccessLineOut> {
   const res = await apiV2.POST('/api/workspaces/{slug}/agent-defaults', { params: { path: { slug: workspace } }, body: line })
   return unwrap(res, 'addAgentDefault') as unknown as AccessLineOut
-}
-
-// Members inherit agent access: on, the workspace's members reach every agent in it and below by
-// their workspace role (any member reads, editor or above drives). Off by default; the owner's call.
-export async function setMembersInherit(workspace: string, on: boolean): Promise<AgentDefaultsOut> {
-  const res = await apiV2.PUT('/api/workspaces/{slug}/members-inherit', { params: { path: { slug: workspace } }, body: { on } })
-  return unwrap(res, 'setMembersInherit') as unknown as AgentDefaultsOut
 }
 
 export async function removeAgentDefault(workspace: string, id: number): Promise<void> {

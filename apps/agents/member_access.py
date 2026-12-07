@@ -1,18 +1,21 @@
-"""Members inherit agent access: a workspace setting, OFF by default.
+"""An agent accepts members from across its workspace tree: an AGENT setting, OFF by default.
 
-On, every member of the workspace reaches every agent in it and below the way their
-workspace role says: any member gets `read_only` (read mode), an editor or above gets
-`read_write` (drives the whole agent). It is kept as two DEFAULT LINES on the workspace,
-marked `AgentGrant.managed = MEMBERS_INHERIT`, so the one resolver (`grants.resolve`) decides
-it, the envelope and the access page explain it, and an agent that opts out of its
-workspace's defaults (`Agent.inherit_workspace_defaults`) opts out of this too. The lines
-change only here: the defaults routes refuse to edit or remove a managed line by hand.
+An agent lives in one workspace (Hal in `connect`), but the people who should reach it are often
+members of another workspace in the same tree (the parent `dimagi`, or a sibling division). With
+this on, every member of any workspace in the agent's tree reaches it by their role there: any
+member gets `read_only` (read mode), a member who may direct agent work there (`perms.AGENT_WORK`,
+editor and up) gets `read_write` (drives the whole agent).
+
+It is kept as two lines on the agent's OWN access list, each naming "everyone in the tree's root,
+or any workspace below it" (`AgentGrant.include_below`) and marked `AgentGrant.managed =
+TREE_MEMBERS`, so the one resolver (`grants.resolve`) decides it and the envelope and the access
+page explain it. The lines change only here: the access-list routes refuse to edit or remove a
+managed line by hand. An agent admin turns it on, as they may add any line to the agent's list.
 
 Why off: workspace membership deliberately does not carry `editor` or `viewer` down the tree
-(`WorkspaceMembership.INHERITS_DOWN`), because an organisation that auto-approves access
-requests from its domain makes everyone at that domain an editor. Turning this on at such a
-workspace gives all of them write on every agent below it; the workspace owner decides that
-(`api_access_list._require_default_rights`: a default that gives write is the owner's).
+(`WorkspaceMembership.INHERITS_DOWN`), because an organisation that auto-approves access requests
+from its domain makes everyone at that domain an editor of it. Turning this on for an agent gives
+all of them write on it.
 """
 from __future__ import annotations
 
@@ -23,50 +26,57 @@ from apps.workspaces import permissions as perms
 from . import grants, rolecatalog, roles
 from .models import AgentGrant
 
-MEMBERS_INHERIT = "members_inherit"
+TREE_MEMBERS = "tree_members"
 
-#: (lowest workspace role that counts, the agent role it gives). "" = any member. Driving an agent
-#: follows the workspace capability for directing agent work (`perms.AGENT_WORK`), never a role name.
+#: (lowest workspace role that counts, the agent role it gives). "" = any member. Driving the agent
+#: follows the workspace capability for directing agent work, never a role name.
 LINES = (
     ("", roles.READ_ONLY),
     (perms.ROLES.lowest_with(perms.AGENT_WORK), roles.READ_WRITE),
 )
 
 
-def is_on(workspace) -> bool:
-    return AgentGrant.objects.filter(workspace=workspace, managed=MEMBERS_INHERIT).exists()
+def tree_root(agent) -> str:
+    """The slug of the root of the agent's workspace tree (its own workspace when it has no parent)."""
+    return ([agent.workspace_id, *agent.workspace.ancestor_slugs()])[-1]
 
 
-def _key(workspace, at_least: str) -> str:
-    return AgentGrant.key_of(AgentGrant.WORKSPACE, subject_workspace=workspace.pk, at_least=at_least)
+def is_on(agent) -> bool:
+    return AgentGrant.objects.filter(agent=agent, managed=TREE_MEMBERS).exists()
 
 
-def turn_on(workspace, actor) -> list[AgentGrant]:
-    """Write the two lines. Refuses (`grants.LineError`) when a person already wrote a default
-    for the same people: two lines for one subject cannot both live on the workspace, and
-    silently taking theirs over would change a line someone chose."""
-    keys = [_key(workspace, at_least) for at_least, _ in LINES]
+def _key(root: str, at_least: str) -> str:
+    return AgentGrant.key_of(AgentGrant.WORKSPACE, subject_workspace=root, at_least=at_least,
+                             include_below=True)
+
+
+def turn_on(agent, actor) -> list[AgentGrant]:
+    """Write the two lines. Refuses (`grants.LineError`) when a person already wrote a line for the
+    same people on this agent: two lines for one subject cannot both live on its list, and silently
+    taking theirs over would change a line someone chose."""
+    root = tree_root(agent)
+    keys = [_key(root, at_least) for at_least, _ in LINES]
     with transaction.atomic():
         clash = (AgentGrant.objects.select_for_update()
-                 .filter(workspace=workspace, subject_key__in=keys).exclude(managed=MEMBERS_INHERIT).first())
+                 .filter(agent=agent, subject_key__in=keys).exclude(managed=TREE_MEMBERS).first())
         if clash is not None:
             raise grants.LineError(
-                f"a default for {grants.describe(clash)} is already on this workspace; remove it first, "
+                f"{grants.describe(clash)} is already on {agent.slug}'s list; remove that line first, "
                 "then turn this on")
         out = []
         for at_least, role in LINES:
-            row = rolecatalog.role_for(workspace.slug, role)
+            row = rolecatalog.role_for(agent.workspace_id, role)
             if row is None:
-                raise grants.LineError(f"no role called {role!r} is available in {workspace.slug}")
+                raise grants.LineError(f"no role called {role!r} is available to {agent.slug}")
             line, _ = AgentGrant.objects.get_or_create(
-                workspace=workspace, subject_key=_key(workspace, at_least),
-                defaults={"kind": AgentGrant.WORKSPACE, "subject_workspace": workspace, "at_least": at_least,
-                          "role": role, "role_def": row, "verified": False, "managed": MEMBERS_INHERIT,
-                          "granted_by": actor,
-                          "note": "members inherit agent access (a workspace setting)"})
+                agent=agent, subject_key=_key(root, at_least),
+                defaults={"kind": AgentGrant.WORKSPACE, "subject_workspace_id": root, "at_least": at_least,
+                          "include_below": True, "role": role, "role_def": row, "verified": False,
+                          "managed": TREE_MEMBERS, "granted_by": actor,
+                          "note": "accepts members from across its workspace tree (an agent setting)"})
             out.append(line)
         return out
 
 
-def turn_off(workspace) -> int:
-    return AgentGrant.objects.filter(workspace=workspace, managed=MEMBERS_INHERIT).delete()[0]
+def turn_off(agent) -> int:
+    return AgentGrant.objects.filter(agent=agent, managed=TREE_MEMBERS).delete()[0]
