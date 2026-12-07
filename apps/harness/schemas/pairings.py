@@ -80,11 +80,19 @@ class RunnerPairingOut(Schema):
     # Set when this box asks to reconnect to a runner of YOURS: approving gives that
     # runner its key back, with its name and workspace, instead of making a new one.
     reconnect_name: str = ""
+    # Who the runner works for, as the approve form should start: true (just you, a
+    # private runner) when this computer is already yours for Claude Code (its key is
+    # your computer's), else false (your agents too).
+    private_default: bool = False
 
 
 class RunnerPairingApproveIn(Schema):
     workspace: str = Field(min_length=1, max_length=100)
     name: str = Field(pattern=RUNNER_NAME_PATTERN, max_length=63)
+    # Who the runner works for: true = just you (a private runner: your chats, what you
+    # pin to it, your Claude Code sessions there), false = your agents too (it also
+    # takes the agent turns routed to it, serving other people). Omitted: `private_default`.
+    private: bool | None = None
 
 
 class RunnerPairingApprovedOut(Schema):

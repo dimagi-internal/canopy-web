@@ -47764,6 +47764,11 @@ export interface components {
              * @default
              */
             readonly reconnect_name: string;
+            /**
+             * Private Default
+             * @default false
+             */
+            readonly private_default: boolean;
         };
         /** RunnerPairingWorkspaceOut */
         readonly RunnerPairingWorkspaceOut: {
@@ -47792,6 +47797,8 @@ export interface components {
             readonly workspace: string;
             /** Name */
             readonly name: string;
+            /** Private */
+            readonly private?: boolean | null;
         };
         /** RunnerPairingDeclinedOut */
         readonly RunnerPairingDeclinedOut: {

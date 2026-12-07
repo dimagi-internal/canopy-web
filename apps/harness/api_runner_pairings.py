@@ -132,27 +132,48 @@ def _computer_key(key: RunnerDeviceKey | None) -> bool:
 
 
 def _take_over_computer_key(key: RunnerDeviceKey, runner: Runner) -> RunnerDeviceKey:
-    """Move a computer's device key to the runner its runner app just paired as.
+    """Move a computer's device key to the runner its runner app just paired as, and
+    retire the computer's key holder. The key row moves rather than being re-made, so
+    every vault wrap sealed to it stays readable.
 
-    One machine, one object with two powers (`PrivateRunner.runner`): the person's
-    registration of this machine now names the new runner, which is private (its
-    token keeps opening their direct sessions here, `runner_auth._PRIVATE_RULES`),
-    and the computer's key holder retires. The key row moves rather than being
-    re-made, so every vault wrap sealed to it stays readable. Call inside the
-    claim's transaction, with `key` locked."""
+    What becomes of the person's registration of this machine follows who the runner
+    works for (`_apply_who_it_serves`). Call inside the claim's transaction, with `key`
+    locked."""
     computer = key.runner
     key.runner = runner
     key.save(update_fields=["runner"])
-    registration = PrivateRunner.objects.filter(runner=computer).first()
     local_turns.retire_computer_runner(computer)
-    if registration is not None:
-        registration.runner = runner
-        registration.retired_at = None
-        registration.save(update_fields=["runner", "retired_at"])
-    if not runner.private:
-        runner.private = True
-        runner.save(update_fields=["private"])
     return key
+
+
+def _apply_who_it_serves(runner: Runner, private: bool, registration: PrivateRunner | None = None) -> None:
+    """Make a just-paired runner private (just its owner) or shared (their agents too),
+    exactly as the runner's own switch does (`api_runners_settings.set_runner_private`).
+
+    Private: one machine, one object with two powers. The owner's registration of this
+    machine links to the runner (`local_turns.private_runner_for_runner`), so their
+    Claude Code sessions here sign in with the box's key (`runner_auth._PRIVATE_RULES`),
+    and the box takes no routed work. Shared: no registration names the box (its token
+    speaks for the fleet), and the owner's Claude Code sessions here sign in with their
+    own canopy login instead.
+
+    `registration`: the one this machine already had (its computer's, on a key
+    takeover). Private links exactly that one, never a namesake; shared leaves it
+    naming no runner."""
+    if runner.private != private:
+        runner.private = private
+        runner.save(update_fields=["private"])
+    if private and registration is not None:
+        PrivateRunner.objects.filter(runner=runner).exclude(pk=registration.pk).update(runner=None)
+        registration.runner, registration.retired_at = runner, None
+        registration.save(update_fields=["runner", "retired_at"])
+    elif private:
+        local_turns.private_runner_for_runner(runner)
+    else:
+        PrivateRunner.objects.filter(runner=runner).update(runner=None)
+        if registration is not None and registration.runner_id is not None:
+            registration.runner = None
+            registration.save(update_fields=["runner"])
 
 
 def _paired_out(status: str, key: RunnerDeviceKey) -> RunnerPairedOut:
@@ -266,7 +287,7 @@ def claim_runner_pairing(request: HttpRequest, pairing_id: uuid.UUID, payload: R
                 raise _refuse(f"pairing {pairing.pk} changed under the claim")
             # A box whose token stopped working gets its OWN runner back (approved by
             # that runner's owner): same id, routing, sessions — only a key is added.
-            runner = _reconnect_for(locked, owner)
+            runner = reconnect = _reconnect_for(locked, owner)
             # This machine's key may already be its owner's computer (plain Claude
             # Code first): the runner made here takes it over. Anyone else's is refused.
             held = (RunnerDeviceKey.objects.select_for_update(of=("self",)).select_related("runner")
@@ -286,7 +307,9 @@ def claim_runner_pairing(request: HttpRequest, pairing_id: uuid.UUID, payload: R
                 runner.platform = locked.platform
                 runner.save(update_fields=["platform"])
             ecdh_jkt = device_keys.thumbprint(locked.ecdh_public_jwk) if locked.ecdh_public_jwk else ""
+            registration = None
             if held is not None:
+                registration = PrivateRunner.objects.filter(runner=held.runner).first()
                 key = _take_over_computer_key(held, runner)
             else:
                 key = RunnerDeviceKey.objects.create(
@@ -298,6 +321,12 @@ def claim_runner_pairing(request: HttpRequest, pairing_id: uuid.UUID, payload: R
                     ecdh_approved_at=locked.approved_at if ecdh_jkt else None,
                     ecdh_approved_by=owner if ecdh_jkt else None,
                 )
+            if reconnect is None:
+                # Who it works for, as the approver chose (`RunnerPairing.private`); a
+                # pairing approved before the choice existed: just them when it took over
+                # their computer's key, else their agents too.
+                _apply_who_it_serves(runner, locked.private if locked.private is not None
+                                     else held is not None, registration)
             locked.consumed_at, locked.runner = timezone.now(), runner
             locked.save(update_fields=["consumed_at", "runner"])
     except IntegrityError:
@@ -367,7 +396,16 @@ def get_runner_pairing(request: HttpRequest, user_code: str):
         workspaces=_workspaces_for(request.user),
         runner_id=pairing.runner_id if pairing.approved_by_id == request.user.pk else None,
         reconnect_name=getattr(_reconnect_for(pairing, request.user), "name", ""),
+        private_default=_private_default(pairing, request.user),
     )
+
+
+def _private_default(pairing: RunnerPairing, user) -> bool:
+    """Whether the approve form should start on "just me": the computer asking is
+    already this person's for plain Claude Code (its key is their computer's), so its
+    owner has been using it for themselves. Anything else starts on "my agents too"."""
+    held = RunnerDeviceKey.objects.select_related("runner").filter(jkt=pairing.jkt).first()
+    return bool(user and _computer_key(held) and held.runner.owner_id == user.pk)
 
 
 def _refuse_finished(pairing: RunnerPairing) -> None:
@@ -418,12 +456,15 @@ def approve_runner_pairing(request: HttpRequest, user_code: str, payload: Runner
     now = timezone.now()
     first = pairing.approved_at is None
     pairing.workspace_id, pairing.name = slug, name
+    pairing.private = (None if reconnect is not None
+                       else payload.private if payload.private is not None
+                       else _private_default(pairing, request.user))
     pairing.approved_by, pairing.approved_at = request.user, now
     pairing.secret_hash = _secret_hash(raw)
     if first:
         pairing.expires_at = pairing.expires_at + PAIRING_APPROVAL_GRACE
-    pairing.save(update_fields=["workspace", "name", "approved_by", "approved_at", "secret_hash",
-                                "expires_at"])
+    pairing.save(update_fields=["workspace", "name", "private", "approved_by", "approved_at",
+                                "secret_hash", "expires_at"])
     activity.emit(activity.RUNNER_PAIRING_APPROVED, workspace=slug, actor=request.user, surface="runner",
                   ref=str(pairing.pk), meta={"name": name, "hostname": pairing.hostname,
                                              "platform": pairing.platform})

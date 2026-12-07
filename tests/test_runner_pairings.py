@@ -72,8 +72,8 @@ def _claim(key, pairing_id, secret=""):
                          HTTP_DPOP=make_dpop_proof(key, "POST", f"http://testserver{url}"))
 
 
-def _approve(client, code, *, workspace="connect", name="jj-jons-macbook-pro"):
-    return client.post(f"{PAIRINGS}{code}/approve", data={"workspace": workspace, "name": name},
+def _approve(client, code, *, workspace="connect", name="jj-jons-macbook-pro", **extra):
+    return client.post(f"{PAIRINGS}{code}/approve", data={"workspace": workspace, "name": name, **extra},
                        content_type="application/json")
 
 
@@ -343,6 +343,56 @@ def test_the_runner_app_takes_over_its_computers_key(org):
     again = _open(key)
     assert again.status_code == 200 and again.json()["status"] == "reattached"
     assert again.json()["runner_id"] == str(runner.pk)
+
+
+def test_a_computer_already_yours_for_claude_code_starts_on_just_me(org):
+    key = _key()
+    _computer(key, org["user"])
+    code = _open(key).json()["user_code"]
+    assert org["browser"].get(f"{PAIRINGS}{code}").json()["private_default"] is True
+    other = _key()
+    code = _open(other).json()["user_code"]
+    assert org["browser"].get(f"{PAIRINGS}{code}").json()["private_default"] is False
+
+
+def test_choosing_my_agents_too_on_your_claude_code_computer_makes_it_shared(org):
+    """The owner says the runner serves their agents' turns: shared, so it takes routed
+    work; the computer's key moves to it all the same, and no registration names it
+    (their Claude Code sessions there sign in with their own canopy login)."""
+    from apps.harness.models import PrivateRunner
+
+    key = _key()
+    registration, computer, dk = _computer(key, org["user"])
+    body = _open(key).json()
+    _, secret = _secret(_approve(org["browser"], body["user_code"], private=False))
+    out = _claim(key, body["id"], secret).json()
+    runner = Runner.objects.get(pk=out["runner_id"])
+    assert not runner.private and not runner.directed_only()
+    dk.refresh_from_db()
+    computer.refresh_from_db()
+    assert dk.runner == runner and computer.status == Runner.RETIRED
+    assert PrivateRunner.objects.get(pk=registration.pk).runner is None
+    assert not PrivateRunner.objects.filter(runner=runner).exists()
+
+
+def test_choosing_just_me_on_a_new_computer_makes_a_private_runner(org):
+    from apps.harness.models import PrivateRunner
+
+    key = _key()
+    body = _open(key).json()
+    _, secret = _secret(_approve(org["browser"], body["user_code"], private=True))
+    out = _claim(key, body["id"], secret).json()
+    runner = Runner.objects.get(pk=out["runner_id"])
+    assert runner.private and runner.directed_only()
+    assert PrivateRunner.objects.get(runner=runner).owner == org["user"]
+
+
+def test_a_new_computer_left_to_the_default_serves_your_agents(org):
+    key = _key()
+    body = _open(key).json()
+    _, secret = _secret(_approve(org["browser"], body["user_code"]))
+    out = _claim(key, body["id"], secret).json()
+    assert not Runner.objects.get(pk=out["runner_id"]).private
 
 
 def test_someone_elses_computer_key_is_never_taken_over(org):

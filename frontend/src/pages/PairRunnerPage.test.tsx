@@ -43,6 +43,7 @@ function pairing(over: Partial<RunnerPairingOut> = {}): RunnerPairingOut {
     ],
     runner_id: null,
     reconnect_name: '',
+    private_default: false,
     ...over,
   }
 }
@@ -99,7 +100,27 @@ describe('PairRunnerPage', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'jj-laptop' } })
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(assign).toHaveBeenCalledWith('http://127.0.0.1:53682/paired?pairing=x&secret=y'))
-    expect(approveRunnerPairing).toHaveBeenCalledWith('ABCD-EFGH', { workspace: 'dimagi', name: 'jj-laptop' })
+    expect(approveRunnerPairing).toHaveBeenCalledWith('ABCD-EFGH', { workspace: 'dimagi', name: 'jj-laptop', private: false })
+  })
+
+  it('asks who the runner works for, starting on "just me" for a computer already yours for Claude Code', async () => {
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    getRunnerPairing.mockResolvedValue(pairing({ private_default: true }))
+    approveRunnerPairing.mockResolvedValue({
+      status: 'approved', redirect_url: 'http://127.0.0.1:53682/paired?pairing=x&secret=y',
+    })
+    renderPage()
+    await screen.findByTestId('pairing-code')
+    const justMe = screen.getByRole('radio', { name: 'Just me (a private runner)' }) as HTMLInputElement
+    const myAgents = screen.getByRole('radio', { name: 'My agents too (a shared runner)' }) as HTMLInputElement
+    expect(justMe.checked).toBe(true)
+    expect(screen.getByText(/never runs work for anyone else/)).toBeTruthy()
+    fireEvent.click(myAgents)
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    await waitFor(() => expect(assign).toHaveBeenCalled())
+    expect(approveRunnerPairing).toHaveBeenCalledWith(
+      'ABCD-EFGH', { workspace: 'connect', name: 'jj-jons-macbook-pro', private: false })
   })
 
   it('reconnects a runner of yours whose sign-in died, with no name or workspace to pick', async () => {
@@ -112,6 +133,8 @@ describe('PairRunnerPage', () => {
     renderPage()
     expect((await screen.findByTestId('pairing-reconnect')).textContent).toMatch(/jj-mbp-cdp/)
     expect(screen.queryByRole('combobox')).toBeNull()
+    // A reconnect keeps the runner's own settings: no choice to make.
+    expect(screen.queryByTestId('runner-who-it-serves')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
     await waitFor(() => expect(assign).toHaveBeenCalled())
   })

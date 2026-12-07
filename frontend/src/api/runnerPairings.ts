@@ -25,7 +25,7 @@ export async function getRunnerPairing(code: string): Promise<RunnerPairingOut> 
  *  retries this call. */
 export async function approveRunnerPairing(
   code: string,
-  body: { workspace: string; name: string },
+  body: { workspace: string; name: string; private?: boolean },
 ): Promise<RunnerPairingApprovedOut> {
   const res = await apiV2.POST('/api/harness/runner-pairings/{user_code}/approve', {
     params: { path: { user_code: code } },
