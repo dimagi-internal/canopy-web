@@ -26,7 +26,7 @@ risky change of the workspace's own. Nothing here names an app.
 """
 from __future__ import annotations
 
-from .browser import acts_of
+from .browser import acts_of, tab_entries
 
 OUTSIDE = ("public", "link")
 
@@ -121,7 +121,9 @@ def changes(old: dict, new: dict) -> list[str]:
     if (old.get("connections") or []) != (new.get("connections") or []):
         out.append(_connection_change(old.get("connections") or [], new.get("connections") or []))
     # The browser extension: which tabs a page is offered on, and what it may read or hear there.
-    if (old.get("browser") or []) != (new.get("browser") or []):
+    # Home entries are left out: a page opened from the panel's list reaches no tab, and a member
+    # page is already theirs on canopy, so offering it in the panel widens nothing.
+    if tab_entries(old) != tab_entries(new):
         out.append("changes which browser tabs the app's pages open beside, or what they may read from them")
         added = sorted(_browser_acts(new) - _browser_acts(old))
         if added:
@@ -143,7 +145,7 @@ def changes(old: dict, new: dict) -> list[str]:
 
 
 def _browser_acts(m: dict) -> set[tuple]:
-    return {(e.get("adapter"), c) for e in m.get("browser") or [] for c in acts_of(e.get("adapter"), e.get("capabilities"))}
+    return {(e.get("adapter"), c) for e in tab_entries(m) for c in acts_of(e.get("adapter"), e.get("capabilities"))}
 
 
 def _bound_default(m: dict):

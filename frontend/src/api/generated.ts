@@ -4683,6 +4683,28 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/browser/home": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Your apps the browser extension's panel can show
+         * @description The installed, enabled apps you can use, in every workspace you are in, that have a page
+         *     for the browser extension's panel: a home page it opens from its list (no tab access),
+         *     or a page that opens beside a tab on the sites listed.
+         */
+        readonly get: operations["list_browser_home"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/local-apps/store/": {
         readonly parameters: {
             readonly query?: never;
@@ -31106,6 +31128,34 @@ export interface components {
             readonly events: readonly string[];
             /** Matches */
             readonly matches: readonly string[];
+        };
+        /**
+         * BrowserHomeAppOut
+         * @description One of your apps the browser extension's panel can show, for its list of apps.
+         */
+        readonly BrowserHomeAppOut: {
+            /** Workspace */
+            readonly workspace: string;
+            /** Workspace Name */
+            readonly workspace_name: string;
+            /** App Key */
+            readonly app_key: string;
+            /** App Name */
+            readonly app_name: string;
+            /** Pages */
+            readonly pages: readonly components["schemas"]["BrowserHomePageOut"][];
+            /** Tab Hosts */
+            readonly tab_hosts: readonly string[];
+        };
+        /**
+         * BrowserHomePageOut
+         * @description A page the panel opens from its list of apps, with no tab (a manifest `browser` home entry).
+         */
+        readonly BrowserHomePageOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Title */
+            readonly title: string;
         };
         /** LocalAppListingOut */
         readonly LocalAppListingOut: {
@@ -67842,6 +67892,26 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": readonly components["schemas"]["BrowserAppOut"][];
+                };
+            };
+        };
+    };
+    readonly list_browser_home: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["BrowserHomeAppOut"][];
                 };
             };
         };

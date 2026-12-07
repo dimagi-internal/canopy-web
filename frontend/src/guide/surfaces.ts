@@ -234,7 +234,7 @@ export const SURFACES: SurfaceDescriptor[] = [
     group: 'The browser extension',
     flat: 'personal/global: the browser extension\'s side panel lists your apps for a tab across every workspace you are in',
     title: 'Canopy side panel',
-    use: 'Opened by the Dimagi Canopy browser extension beside a tab, to use one of your apps on the page you are on.',
+    use: 'Opened by the Dimagi Canopy browser extension beside a tab, to use or pick one of your apps there.',
   },
   {
     path: '/ext/signed-in',
