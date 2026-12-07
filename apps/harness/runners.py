@@ -380,6 +380,54 @@ def swap_runner_logins(runner, *, updated_by=None):
     return runner.credential
 
 
+#: How a laptop runner words the pause it sets on itself when its Claude login hits
+#: a usage cap (`runner/canopy_runner/canopy_runner/hooks.py::pause_for_usage_limit`);
+#: pinned to that wording by `tests/test_runner_credential_recheck.py`.
+LAPTOP_CAP_PAUSE_PREFIX = "Claude usage cap"
+
+#: How often a cloud box re-reads its credential list
+#: (`runner/ec2/cloud_runner.py::CREDENTIAL_REREAD_SECONDS`): the longest a "check
+#: again" waits before the box tests its credentials.
+CLOUD_RECHECK_WITHIN_SECONDS = 300
+
+
+def recheck_credentials(runner, *, by=None) -> dict:
+    """Have the runner test its Claude credentials again now, without waiting for the
+    reset it recorded: for when a person reset or raised a subscription's usage.
+
+    A CLOUD box keeps what each credential last proved and asks a capped one again
+    only once its reset has passed, and it lifts its own cap pause only after a
+    credential answers. Unpausing it by hand does nothing: its next check finds
+    every credential still recorded as capped and pauses it again. So this moves the
+    list's stamp. A box that sees the stamp move with the same values forgets what
+    every credential proved and asks each again (`cloud_runner._reprobe`), within
+    one re-read (`CLOUD_RECHECK_WITHIN_SECONDS`), and then lifts its own pause if
+    one answers. On a credential set the stamp moves for every runner reading it
+    (`_touch`): N runners on one token share one cap, so all of them ask.
+
+    A LAPTOP has one login and no probe for a cap: it parks itself until the reset
+    the CLI named. Lifting that pause is the check: the next turn either works or
+    caps again and parks the box again. Only that pause is lifted, never a person's
+    (it has no scheduled unpause, or its note is not the cap's).
+    """
+    if runner.kind == Runner.CLOUD:
+        with transaction.atomic():
+            _lock_list(runner)
+            readers = list_readers(runner)
+            _touch(runner, by)
+        return {"rechecking": sorted(r.name for r in readers), "unpaused": False,
+                "within_seconds": CLOUD_RECHECK_WITHIN_SECONDS}
+    from . import services  # noqa: PLC0415 — services imports this module
+
+    with transaction.atomic():
+        locked = Runner.objects.select_for_update().get(pk=runner.pk)
+        capped = (locked.paused and locked.unpause_at is not None
+                  and locked.paused_note.startswith(LAPTOP_CAP_PAUSE_PREFIX))
+        if capped:
+            services.unpause(locked)
+    return {"rechecking": [runner.name] if capped else [], "unpaused": capped, "within_seconds": 0}
+
+
 def add_runner_login(runner, *, by=None):
     """Add a login at the END of the list and start signing it in.
 

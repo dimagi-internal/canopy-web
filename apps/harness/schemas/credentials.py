@@ -423,6 +423,18 @@ class RunnerCredentialStatusOut(Schema):
     updated_at: dt.datetime | None = None
 
 
+class RunnerCredentialRecheckOut(Schema):
+    """What "check again" set going (`runners.recheck_credentials`)."""
+
+    #: The runners that will test their credentials again: a cloud runner and every
+    #: other runner on its credential set; a laptop only when its cap pause was lifted.
+    rechecking: list[str] = []
+    #: A laptop's usage-cap pause was lifted.
+    unpaused: bool = False
+    #: The longest a cloud box takes to notice (one credential re-read); 0 for a laptop.
+    within_seconds: int = 0
+
+
 class TurnAgentTokenOut(Schema):
     """An agent login for ONE turn this runner holds: a token for the turn's
     `Agent.user`, revoked when the turn stops executing here, expiring at

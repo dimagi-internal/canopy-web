@@ -19,12 +19,16 @@ const pauseRunner = vi.fn<(id: string, note?: string) => Promise<RunnerOut>>()
 const unpauseRunner = vi.fn<(id: string) => Promise<RunnerOut>>()
 const setRunnerSessions = vi.fn<(r: RunnerOut, on: boolean) => Promise<RunnerOut>>()
 const retireRunner = vi.fn<(id: string) => Promise<void>>()
+const recheckRunnerCredentials = vi.fn<(id: string) => Promise<{ rechecking: string[]; unpaused: boolean; within_seconds: number }>>()
+const getRunner = vi.fn<(id: string) => Promise<RunnerOut>>()
 
 vi.mock('@/api/harness', () => ({
   pauseRunner,
   unpauseRunner,
   setRunnerSessions,
   retireRunner,
+  recheckRunnerCredentials,
+  getRunner,
   // The administrators panel reads on mount; who may administer a box is its own
   // component's subject (RunnerAdmins.test.tsx), so here it just has to resolve.
   listRunnerAdmins: vi.fn().mockResolvedValue([]),
@@ -205,6 +209,41 @@ describe('Settings — pause', () => {
       unpause_at: '2026-10-08T08:30:00Z',
     }))} />)
     expect(screen.getByTestId('runner-unpause-at').textContent).toContain('Resumes on its own')
+  })
+
+  it('offers Check again on a usage-cap pause, and a cloud box says when it will test', async () => {
+    recheckRunnerCredentials.mockResolvedValue({ rechecking: ['cloud-ec2-live'], unpaused: false, within_seconds: 300 })
+    render(<RunnerSettingsTab {...ctx(runner({
+      kind: 'cloud', paused: true, status: 'paused',
+      paused_note: '[box] Claude usage cap — resumes 2026-12-07T23:00:00Z',
+      unpause_at: '2026-12-07T23:00:00Z',
+    }))} />)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('runner-recheck'))
+    })
+    expect(recheckRunnerCredentials).toHaveBeenCalledWith('r1')
+    expect(screen.getByTestId('runner-recheck-result').textContent).toContain('within 5 minutes')
+  })
+
+  it('refreshes a laptop whose cap pause Check again lifted', async () => {
+    const fresh = runner()
+    recheckRunnerCredentials.mockResolvedValue({ rechecking: ['jj-mbp-cdp'], unpaused: true, within_seconds: 0 })
+    getRunner.mockResolvedValue(fresh)
+    const onChanged = vi.fn()
+    const c = ctx(runner({
+      paused: true, status: 'paused',
+      paused_note: 'Claude usage cap — resumes 2026-12-07T23:00Z', unpause_at: '2026-12-07T23:00:00Z',
+    }), { onChanged })
+    render(<RunnerSettingsTab {...c} />)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('runner-recheck'))
+    })
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(fresh))
+  })
+
+  it('offers no Check again on a person\'s pause', () => {
+    render(<RunnerSettingsTab {...ctx(runner({ paused: true, paused_note: 'token limit on this account', status: 'paused' }))} />)
+    expect(screen.queryByTestId('runner-recheck')).toBeNull()
   })
 
   it('offers Resume and the recorded reason once paused', async () => {
