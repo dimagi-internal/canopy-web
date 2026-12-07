@@ -48,7 +48,7 @@ export function RunnerPause({
       .then(async (r) => {
         setRechecked(r.within_seconds
           ? `${r.rechecking.join(', ')} will test ${r.rechecking.length > 1 ? 'their' : 'its'} credentials within ${Math.round(r.within_seconds / 60)} minutes and resume if one works.`
-          : r.unpaused ? 'Resumed. If the account is still capped, it pauses itself again on its next turn.'
+          : r.unpaused ? 'Resumed. If the account is still capped, it pauses itself again on its next run.'
             : 'Nothing to check: this pause is not a usage cap.')
         if (r.unpaused) onChanged?.(await getRunner(runner.id))
       })
