@@ -29,7 +29,7 @@ describe('RunnerPrivate', () => {
     render(<RunnerPrivate runner={shared} onChange={onChange} />)
     expect(myAgents().checked).toBe(true)
     expect(justMe().checked).toBe(false)
-    expect(screen.getByText(/takes the agent turns routed to it/)).toBeTruthy()
+    expect(screen.getByText(/takes the agent runs routed to it/)).toBeTruthy()
     expect(screen.queryByText('Test as a lower role')).toBeNull()
   })
 

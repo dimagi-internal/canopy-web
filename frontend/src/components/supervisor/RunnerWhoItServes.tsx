@@ -14,16 +14,15 @@ export const WHO_IT_SERVES = {
   private: {
     title: 'Just me (a private runner)',
     help:
-      'Runs only your own work: chats you start on it, turns you pin to it, and your Claude Code sessions on this '
-      + 'computer, which sign in with its key. It takes no agent turns routed to it, so it never runs work for '
-      + 'anyone else.',
+      'Runs only your own work: sessions you start or pin on it, and your Claude Code sessions on this computer, '
+      + 'which sign in with its key. It takes no agent runs routed to it, so it never runs work for anyone else.',
   },
   shared: {
     title: 'My agents too (a shared runner)',
     help:
-      'Also takes the agent turns routed to it, so it runs your agents’ work for other people: their emails, '
-      + 'schedules and chats. Your Claude Code sessions on this computer sign in with your own Canopy login instead '
-      + 'of its key.',
+      'Also takes the agent runs routed to it, so it does your agents’ work for other people: their emails, '
+      + 'schedules and sessions. Your Claude Code sessions on this computer sign in with your own Canopy login '
+      + 'instead of its key.',
   },
 } as const
 

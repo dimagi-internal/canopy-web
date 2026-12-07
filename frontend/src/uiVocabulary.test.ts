@@ -122,7 +122,6 @@ const NOT_YET: { path: string; rule: string; lines: number }[] = [
   { path: 'src/components/supervisor/RunnerDrills.tsx', rule: 'turn-label', lines: 1 },
   { path: 'src/components/supervisor/RunnerDrills.tsx', rule: 'turn-prose', lines: 1 },
   { path: 'src/components/supervisor/RunnerFlags.tsx', rule: 'turn-prose', lines: 1 },
-  { path: 'src/components/supervisor/RunnerPrivate.tsx', rule: 'turn-prose', lines: 1 },
   { path: 'src/components/supervisor/RunnerSessions.tsx', rule: 'turn-prose', lines: 1 },
   { path: 'src/components/supervisor/RunnerStatus.tsx', rule: 'turn-prose', lines: 1 },
   { path: 'src/components/supervisor/SessionFeed.tsx', rule: 'turn-prose', lines: 4 },
