@@ -468,6 +468,9 @@ Resources:
             # prefix; it is stripped on the way in and never generated. Do NOT
             # set FORCE_SCRIPT_NAME — that would put /canopy back on every URL.
             - { Name: CANOPY_STRIP_PREFIX, Value: /canopy }
+            # The Dimagi Canopy extension ids allowed to frame /ext/panel/: the Chrome Web Store
+            # listing first, then the unpacked dev build (its `key` pins that id).
+            - { Name: BROWSER_EXTENSION_IDS, Value: "eaoepjnnalggpigmhmbbkmpafeloaicl,lkbpnpoflndilnhefmhjpmdibdcopcfo" }
             - { Name: ALLOWED_HOSTS, Value: "canopy.dimagi.com,labs.connect.dimagi.com" }
             # OAuth login allowlist (comma-separated). This Environment block is
             # the SINGLE source of truth for the container's non-secret env: every
