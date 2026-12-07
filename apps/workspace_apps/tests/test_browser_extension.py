@@ -105,6 +105,60 @@ def test_a_template_update_changing_the_declaration_needs_an_admin():
     assert not any("browser tabs" in c for c in template_diff.changes(old, mf.validate(APP)))
 
 
+# --- home pages: opened from the panel's list of apps, never from a tab ---------------------
+
+def _with_homes(*homes):
+    m = copy.deepcopy(APP)
+    m["pages"].append({"slug": "today", "title": "Today", "code": "function View(){return <Card>t</Card>}"})
+    m["browser"] = m["browser"] + [dict(h) for h in homes]
+    return m
+
+
+def test_a_home_entry_is_kept_with_only_page_and_home():
+    m = mf.validate(_with_homes({"page": "today", "home": True}, {"page": "sellers", "home": True}))
+    assert m["browser"][2:] == [{"page": "today", "home": True}, {"page": "sellers", "home": True}]
+    assert [h["page"] for h in browser.home_pages(m)] == ["today", "sellers"]
+    # An app may declare only home pages.
+    only = _with_homes({"page": "today", "home": True})
+    only["browser"] = only["browser"][2:]
+    assert mf.validate(only)["browser"] == [{"page": "today", "home": True}]
+
+
+@pytest.mark.parametrize("home, why", [
+    ({"page": "today", "home": True, "matches": ["https://mail.google.com/*"]}, "takes only page and home"),
+    ({"page": "today", "home": True, "adapter": "gmail"}, "takes only page and home"),
+    ({"page": "today", "home": True, "capabilities": ["read_open_email"]}, "takes only page and home"),
+    ({"page": "today", "home": True, "events": []}, "takes only page and home"),
+    ({"page": "today", "home": False}, "must be true"),
+    ({"page": "today", "home": "yes"}, "must be true"),
+    ({"page": "jobs", "home": True}, "member page"),
+    ({"page": "nope", "home": True}, "member page"),
+])
+def test_a_bad_home_entry_is_refused_naming_why(home, why):
+    with pytest.raises(ValueError, match=why):
+        mf.validate(_with_homes(home))
+
+
+def test_a_page_is_a_home_page_once():
+    with pytest.raises(ValueError, match="already a home page"):
+        mf.validate(_with_homes({"page": "today", "home": True}, {"page": "today", "home": True}))
+
+
+def test_a_home_entry_never_matches_a_tab():
+    m = mf.validate(_with_homes({"page": "today", "home": True}, {"page": "gmail-panel", "home": True}))
+    # The Gmail page is offered on Gmail by its tab entry, with its capabilities; the home
+    # entries add nothing to what any URL matches.
+    assert [(e["page"], e["capabilities"]) for e in browser.entries_for(m, GMAIL)] == [
+        ("gmail-panel", ["read_open_email"]), ("sellers", ["compose_recipients"])]
+    assert browser.entries_for(m, "https://example.com/") == []
+
+
+def test_a_template_update_changing_only_home_pages_needs_no_admin():
+    old = mf.validate(APP)
+    new = mf.validate(_with_homes({"page": "today", "home": True}))
+    assert not any("browser" in c for c in template_diff.changes(old, new))
+
+
 def test_a_template_update_adding_an_act_says_so_and_a_read_does_not():
     old = mf.validate(APP)
     acts = template_diff.changes(old, mf.validate(_with(capabilities=["read_open_email", "fill_compose"])))
@@ -208,8 +262,54 @@ def test_a_guest_gets_only_the_app_and_role_their_scope_names(world):
     assert _apps(guest) == []
 
 
+def _home(user):
+    r = _client(user).get("/api/browser/home")
+    assert r.status_code == 200, r.content
+    return r.json()
+
+
+def test_the_panels_list_has_each_app_with_its_home_pages_for_your_roles(world):
+    _install(world, _with_homes({"page": "today", "home": True}, {"page": "sellers", "home": True}))
+    [row] = _home(world["viewer"])
+    assert (row["workspace"], row["app_key"], row["app_name"]) == ("dimagi", "sales", "Sales")
+    # The viewer is a member, not a seller: Today only.
+    assert row["pages"] == [{"slug": "today", "title": "Today"}]
+    assert row["tab_hosts"] == ["mail.google.com"]
+    assert [p["slug"] for p in _home(world["editor"])[0]["pages"]] == ["today", "sellers"]
+
+
+def test_an_app_with_only_tab_pages_is_listed_with_the_sites_it_opens_on(world):
+    _install(world)
+    [row] = _home(world["viewer"])
+    assert (row["app_key"], row["pages"], row["tab_hosts"]) == ("sales", [], ["mail.google.com"])
+
+
+def test_the_list_leaves_out_switched_off_apps_other_workspaces_and_apps_without_browser(world):
+    inst = _install(world, _with_homes({"page": "today", "home": True}))
+    plain = {**copy.deepcopy(APP), "key": "crm", "name": "CRM"}
+    del plain["browser"]
+    _install(world, plain)
+    assert [r["app_key"] for r in _home(world["viewer"])] == ["sales"]
+    assert _home(world["outsider"]) == []
+    inst.enabled = False
+    inst.save(update_fields=["enabled"])
+    assert _home(world["viewer"]) == []
+
+
+def test_a_guest_lists_only_the_app_and_pages_their_scope_names(world):
+    _install(world, _with_homes({"page": "today", "home": True}, {"page": "sellers", "home": True}))
+    guest = _user("guest")
+    WorkspaceMembership.objects.create(user=guest, workspace=world["ws"], role=WorkspaceMembership.GUEST,
+                                       scope={"apps": {"sales": "seller"}})
+    [row] = _home(guest)
+    assert row["pages"] == [{"slug": "sellers", "title": "Sellers"}]
+    WorkspaceMembership.objects.filter(user=guest).update(scope={"apps": {}})
+    assert _home(guest) == []
+
+
 def test_signed_out_is_a_401():
     assert Client().get("/api/browser/apps", {"url": GMAIL}).status_code == 401
+    assert Client().get("/api/browser/home").status_code == 401
 
 
 # --- framing -----------------------------------------------------------------------------

@@ -408,3 +408,11 @@ export async function listBrowserApps(url: string): Promise<BrowserApp[]> {
   const res = await apiV2.GET("/api/browser/apps", { params: { query: { url } } });
   return unwrap(res, "Failed to load the apps for this tab") as unknown as BrowserApp[];
 }
+
+export type BrowserHomeApp = components["schemas"]["BrowserHomeAppOut"];
+
+/** Your apps, across your workspaces, that the extension's panel can show, whatever the tab. */
+export async function listBrowserHome(): Promise<BrowserHomeApp[]> {
+  const res = await apiV2.GET("/api/browser/home");
+  return unwrap(res, "Failed to load your apps") as unknown as BrowserHomeApp[];
+}

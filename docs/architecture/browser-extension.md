@@ -14,11 +14,48 @@ connections ([`vault-connections.md`](vault-connections.md) § Calls from screen
 |---|---|
 | A page's `browser` declaration, the adapter registry, Chrome's match-pattern rule | `apps/workspace_apps/browser.py` (docstring), validated from `apps/workspace_apps/manifest.py::validate` |
 | Your apps for a tab: `GET /api/browser/apps` | `apps/workspace_apps/api_browser.py::list_browser_apps` |
+| Your apps for the panel's list, whatever the tab: `GET /api/browser/home` | `apps/workspace_apps/api_browser.py::list_browser_home` |
 | The allowed extensions, the framable panel shell | `settings.BROWSER_EXTENSION_IDS`, `apps/embedding/extension.py` |
-| The panel: signed out, picker, drawing the page | `frontend/src/ext/ExtPanelPage.tsx`, `ExtSignedInPage.tsx` |
+| The panel: signed out, the tab's page, drawing the page | `frontend/src/ext/ExtPanelPage.tsx`, `ExtSignedInPage.tsx` |
+| The panel's list of apps (nothing matched, or asked for) | `frontend/src/ext/AppPicker.tsx` |
 | Wire protocol v1 and the gate | `frontend/src/ext/extensionBridge.ts` (`ExtensionLink`, `BrowserGate`), `matchPattern.ts` |
 | `canopy.browser` in the sandbox | `frontend/src/dynamicViews/frame/main.tsx::browserApi`, answered in `DynamicViewFrame.tsx` |
 | `canopy.google` and the Local/Server switch | [`local-and-server-modes.md`](local-and-server-modes.md) |
+
+## The manifest's `browser` key
+
+A list of entries of two kinds. A **tab entry** offers a page beside a matching tab, with what it
+may ask of that tab's adapter. A **home entry** names a page the panel opens when the person picks
+the app from its list of apps, rather than because the tab matched:
+
+```json
+"browser": [
+  {"page": "gmail-panel", "matches": ["https://mail.google.com/*"], "adapter": "gmail",
+   "capabilities": ["read_open_email", "compose_recipients"],
+   "events": ["email_opened", "email_sent", "compose_recipients_changed"]},
+  {"page": "today", "home": true},
+  {"page": "settings", "home": true}
+]
+```
+
+A home entry has exactly `page` (a `member` page of the app) and `home: true`; `matches`, an
+adapter, capabilities or events on it fail validation, and a page is a home page at most once.
+The first home entry is what the app's row in the list opens; the others are offered beside it.
+A page may be both: opened by its tab entry it has that entry's access, opened from the list it
+has none. An app may declare only home entries. Home entries never take part in matching a URL,
+and a template update that changes only them needs no admin (a member page grants nothing new
+when it is also offered in the panel).
+
+## The panel's list of apps
+
+When no app has a page for the tab in front (a new tab, `chrome://`, any other site) the panel
+shows the person's apps that it can show (`GET /api/browser/home`, read the same way as
+`/api/browser/apps`: every organisation once, a guest's own apps, the page's role). Each row opens
+the app's first home page; an app with no home page says which sites its pages open beside and
+opens on canopy in a new tab. Links to canopy's apps and settings (new tab) are always there, so
+the panel is never a dead end. A bar above every app page gets to the list and back. A change of
+tab that brings a **different set** of matching pages takes the panel back to the tab's page; the
+same set (moving between Gmail emails) or none (another site) leaves the person where they went.
 
 ## Rules
 
@@ -32,6 +69,11 @@ connections ([`vault-connections.md`](vault-connections.md) § Calls from screen
   capability ever sends. The registry is the only source of the classification — never the
   extension's `hello`. `list_browser_apps` carries each row's `acts`; a page sees them as
   `canopy.browser.acts`.
+- **A page opened from the list never reaches the tab.** The panel draws it with no browser host
+  at all (`ExtPanelPage.tsx`, no declarations passed to `PanelApp`), so it has no
+  `canopy.browser`, whatever its tab entries say and whatever tab is in front, and a page it goes
+  to from there has none either. Only a declaration the server listed for the tab's own URL
+  (`GET /api/browser/apps`) ever builds a `BrowserGate`.
 - **The canopy page enforces it, never the sandboxed code.** `BrowserGate` relays a request
   only for a declared capability, and only while the extension's last `context` says the tab
   in front matches the page's patterns; an event reaches the page only if declared, from its
@@ -40,7 +82,7 @@ connections ([`vault-connections.md`](vault-connections.md) § Calls from screen
   `DynamicViewFrame.tsx` and `BrowserGate.request` refuses an act without it, `needs_click`
   ("This needs a click."), before anything reaches the extension — the same path for dynamic-view
   and bundle pages. `open` also needs an https URL; so does `canopy.open(url)` in the panel,
-  which goes through the same gate. A `layout: "full"` page fills the panel below the picker, unpadded
+  which goes through the same gate. A `layout: "full"` page fills the panel below the bar, unpadded
   (`ExtPanelPage.tsx`); `canopy.page.setParams` there changes only `app.params`, as the panel has no
   address bar.
 - **Origins on both hops.** The panel posts only to an allowed `chrome-extension://<id>` that is

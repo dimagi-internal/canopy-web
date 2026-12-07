@@ -25,6 +25,16 @@ The rules (`validate`):
   each host is within the adapter's `hosts`: a Gmail page can never be offered on
   another site, whatever it declares.
 
+A **home** entry names a page the panel opens when the person picks the app from its
+list rather than because the tab matched (a new tab, any other site):
+
+    {"page": "today", "home": true}
+
+It carries only `page` and `home`: no `matches`, adapter, capabilities or events,
+because a page opened this way has no tab. The panel draws it with no `canopy.browser`
+at all, whatever else the app declares for that page. An app's first home entry is
+the one its row in the panel's list opens; the others are offered beside it.
+
 The canopy page that hosts the panel checks every bridge call against this
 declaration and the tab's URL again before relaying it (`frontend/src/ext/`);
 the matcher there mirrors `matches` here.
@@ -92,19 +102,35 @@ def validate(raw, pages: list[dict]) -> list[dict] | None:
     if raw is None:
         return None
     if not isinstance(raw, list) or not raw:
-        _fail("browser", "must be a non-empty list of {page, matches, adapter, capabilities, events}")
+        _fail("browser", "must be a non-empty list of {page, matches, adapter, capabilities, events} "
+                         "or {page, home: true}")
     if len(raw) > MAX_ENTRIES:
         _fail("browser", f"at most {MAX_ENTRIES}")
     member_pages = {p["slug"] for p in pages if p["audience"] == "member"}
     out = []
+    homes: set[str] = set()
     for i, spec in enumerate(raw):
         where = f"browser[{i}]"
         if not isinstance(spec, dict):
             _fail(where, "must be an object")
+        page = spec.get("page")
+        if "home" in spec:
+            if spec["home"] is not True:
+                _fail(f"{where}.home", "must be true (leave it out for a page that opens beside a tab)")
+            extra = set(spec) - {"page", "home"}
+            if extra:
+                _fail(where, "a home page opens without a tab, so it takes only page and home, not "
+                             + ", ".join(sorted(extra)))
+            if page not in member_pages:
+                _fail(f"{where}.page", f"'{page}' must be a member page of this app")
+            if page in homes:
+                _fail(f"{where}.page", f"'{page}' is already a home page")
+            homes.add(page)
+            out.append({"page": page, "home": True})
+            continue
         unknown = set(spec) - {"page", "matches", "adapter", "capabilities", "events"}
         if unknown:
             _fail(where, f"unknown keys: {', '.join(sorted(unknown))}")
-        page = spec.get("page")
         if page not in member_pages:
             _fail(f"{where}.page", f"'{page}' must be a member page of this app")
         name = spec.get("adapter")
@@ -158,13 +184,47 @@ def matches(pattern: str, url: str) -> bool:
     return bool(_glob(m["path"]).match(target))
 
 
+def is_home(entry: dict) -> bool:
+    return entry.get("home") is True
+
+
+def tab_entries(manifest: dict) -> list[dict]:
+    """The entries that open beside a matching tab (each has `matches` and an adapter)."""
+    return [e for e in manifest.get("browser") or [] if not is_home(e)]
+
+
 def entries_for(manifest: dict, url: str) -> list[dict]:
-    """The app's `browser` entries whose patterns match `url`, with their page."""
+    """The app's tab entries whose patterns match `url`, with their page. A home entry
+    never matches a URL: it opens only from the panel's list of apps."""
     pages = {p["slug"]: p for p in manifest.get("pages") or []}
     out = []
-    for entry in manifest.get("browser") or []:
+    for entry in tab_entries(manifest):
         page = pages.get(entry["page"])
         if page and page["audience"] == "member" and any(matches(p, url) for p in entry["matches"]):
             out.append({**entry, "acts": acts_of(entry["adapter"], entry["capabilities"]),
                         "page_title": page["title"], "role": page["role"]})
+    return out
+
+
+def home_pages(manifest: dict) -> list[dict]:
+    """The app's home pages in declared order (the first is the app's default in the panel),
+    each with its title and role. Only member pages; never any tab capability."""
+    pages = {p["slug"]: p for p in manifest.get("pages") or []}
+    out = []
+    for entry in manifest.get("browser") or []:
+        page = pages.get(entry["page"])
+        if is_home(entry) and page and page["audience"] == "member":
+            out.append({"page": page["slug"], "page_title": page["title"], "role": page["role"]})
+    return out
+
+
+def tab_pages(manifest: dict) -> list[dict]:
+    """The app's pages that open beside a tab, each with its role and the hosts it opens on."""
+    pages = {p["slug"]: p for p in manifest.get("pages") or []}
+    out = []
+    for entry in tab_entries(manifest):
+        page = pages.get(entry["page"])
+        if page and page["audience"] == "member":
+            hosts = [m["host"] for p in entry["matches"] if (m := _PATTERN.match(p))]
+            out.append({"page": page["slug"], "role": page["role"], "hosts": hosts})
     return out

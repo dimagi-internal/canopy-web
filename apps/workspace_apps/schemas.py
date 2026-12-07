@@ -383,6 +383,25 @@ class BrowserAppOut(Schema):
     matches: list[str]
 
 
+class BrowserHomePageOut(Schema):
+    """A page the panel opens from its list of apps, with no tab (a manifest `browser` home entry)."""
+    slug: str
+    title: str
+
+
+class BrowserHomeAppOut(Schema):
+    """One of your apps the browser extension's panel can show, for its list of apps."""
+    workspace: str
+    workspace_name: str
+    app_key: str
+    app_name: str
+    #: Its home pages you can open, in declared order: the first is what picking the app opens.
+    #: Empty when the app declares none; its pages then open only beside a matching tab.
+    pages: list[BrowserHomePageOut]
+    #: The sites its pages open beside (`mail.google.com`), whichever tab is in front now.
+    tab_hosts: list[str]
+
+
 class AiCompleteIn(Schema):
     # Checked again, block by block, in ai.clean (the shapes are documented there and in
     # docs/architecture/app-ai.md); typed loosely here so a page's request reaches that one check.

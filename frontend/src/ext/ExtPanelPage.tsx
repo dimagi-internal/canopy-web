@@ -2,14 +2,19 @@
  * `/ext/panel/` — the Dimagi Canopy browser extension's side panel (the extension frames
  * this page; the server lets only the allowed extension origins do so,
  * apps/embedding/extension.py). It asks which of the person's apps have a page for the
- * tab in front of them (`GET /api/browser/apps`), offers a picker when several do, and
+ * tab in front of them (`GET /api/browser/apps`), offers a choice when several do, and
  * draws the chosen one in the same sandboxed frame an app page gets on canopy, with
  * `canopy.browser` relayed through the gate in `extensionBridge.ts`.
  * Design: docs/architecture/browser-extension.md.
  *
- * A page with `layout: "full"` fills the panel below the picker (shown only when several apps match),
- * with no padding, its frame scrolling itself. The panel has no address bar: `canopy.page.setParams`
- * only updates the page's own `app.params`.
+ * When nothing matches the tab it shows the list of apps (`AppPicker`, `GET /api/browser/home`),
+ * and the bar above an app page gets back to it. A page opened from that list (a manifest home
+ * page) is drawn with NO browser host: it gets no `canopy.browser`, whatever the tab, so a page
+ * opened without a URL match can never reach the tab's adapter. A change of tab that brings a
+ * different set of matching pages puts the panel back on the tab's page.
+ *
+ * A page with `layout: "full"` fills the panel below the bar, with no padding, its frame scrolling
+ * itself. The panel has no address bar: `canopy.page.setParams` only updates the page's own `app.params`.
  *
  * Signed out it cannot send the person to Google (a framed sign-in is refused), so it
  * asks the extension to open the sign-in in a tab and checks again when the panel gets
@@ -18,7 +23,7 @@
 import { bootstrapCsrf } from '@/api/csrf'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getMe, type MeOut } from '@/api/me'
-import { getInstalledApp, listBrowserApps, type BrowserApp, type InstalledApp } from '@/api/workspaceApps'
+import { getInstalledApp, listBrowserApps, listBrowserHome, type BrowserApp, type BrowserHomeApp, type InstalledApp } from '@/api/workspaceApps'
 import { loginHref } from '@/auth/loginHref'
 import { CanopyWordmark } from '@/brand/CanopyWordmark'
 import type { BrowserHost } from '@/dynamicViews/DynamicViewFrame'
@@ -28,6 +33,8 @@ import { scopedPath } from '@/lib/scopedLinks'
 import { ModeStore, modeKey } from './modeStore'
 import type { Mode } from '@/dynamicViews/protocol'
 import { BrowserGate, ExtensionLink, allowedOrigins, visibleContext, type Context } from './extensionBridge'
+import { AppPicker } from './AppPicker'
+import { LayoutGrid } from 'lucide-react'
 
 /** Where the sign-in tab lands: a page that says to come back here. */
 export const SIGNED_IN_PATH = '/ext/signed-in/'
@@ -37,6 +44,35 @@ type Session = { kind: 'checking' } | { kind: 'out' } | { kind: 'in'; me: MeOut 
 
 function appId(a: Pick<BrowserApp, 'workspace' | 'app_key' | 'page_slug'>): string {
   return `${a.workspace}/${a.app_key}/${a.page_slug}`
+}
+
+/** The page the panel draws: which app, which page, in which workspace. */
+type Target = Pick<BrowserApp, 'workspace' | 'workspace_name' | 'app_key' | 'page_slug'> & { app_name: string; page_title: string }
+
+/**
+ * What the panel shows. `tab`: the page the tab matched (or the list, when nothing did). `picker`: the
+ * list, asked for. `home`: a page opened from the list, which never gets the tab.
+ */
+type View = { kind: 'tab' } | { kind: 'picker'; from: View } | { kind: 'home'; target: Target }
+
+/** The tab's host, for a site (https), else null (a new tab, chrome://, a file). */
+export function siteHost(url: string | null): string | null {
+  if (!url) return null
+  try {
+    const u = new URL(url)
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.hostname : null
+  } catch {
+    return null
+  }
+}
+
+/** Open a canopy address in a new browser tab: through the extension, else as a plain new window. */
+function openInTab(link: ExtensionLink, url: string) {
+  try {
+    link.open(url)
+  } catch {
+    window.open(url, '_blank', 'noopener')
+  }
 }
 
 export function signInUrl(origin: string = window.location.origin): string {
@@ -149,30 +185,40 @@ function Shell({ children }: { children: React.ReactNode }) {
   )
 }
 
-interface SignedInProps {
+export interface SignedInProps {
   link: ExtensionLink
   context: Context | null
   listeners: React.MutableRefObject<Set<(event: string, data: unknown, tabId: number, adapter: string) => void>>
   me: MeOut
 }
 
-function SignedInPanel({ link, context, listeners, me }: SignedInProps) {
+export function SignedInPanel({ link, context, listeners, me }: SignedInProps) {
   const url = context?.tab?.url ?? null
   const [apps, setApps] = useState<BrowserApp[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [chosen, setChosen] = useState<string | null>(null)
+  const [view, setView] = useState<View>({ kind: 'tab' })
+  const [home, setHome] = useState<BrowserHomeApp[] | null>(null)
+  const [homeError, setHomeError] = useState<string | null>(null)
+  // The set of pages the last tab matched: a different set takes the panel back to the tab.
+  const matched = useRef<string>('')
 
   useEffect(() => {
     if (!url) {
       setApps([])
+      matched.current = ''
       return
     }
     let cancelled = false
     listBrowserApps(url).then(
       (rows) => {
-        if (!cancelled) {
-          setApps(rows)
-          setError(null)
+        if (cancelled) return
+        setApps(rows)
+        setError(null)
+        const key = rows.map(appId).join(',')
+        if (key !== matched.current) {
+          matched.current = key
+          if (rows.length) setView({ kind: 'tab' })
         }
       },
       (e) => {
@@ -185,41 +231,110 @@ function SignedInPanel({ link, context, listeners, me }: SignedInProps) {
   }, [url])
 
   const current = apps?.find((a) => appId(a) === chosen) ?? apps?.[0] ?? null
+  const showingList = view.kind === 'picker' || (view.kind === 'tab' && apps !== null && !current)
+
+  // The list is read each time it is shown, so a newly installed app appears without a reload.
+  useEffect(() => {
+    if (!showingList) return
+    let cancelled = false
+    listBrowserHome().then(
+      (rows) => {
+        if (!cancelled) {
+          setHome(rows)
+          setHomeError(null)
+        }
+      },
+      (e) => {
+        if (!cancelled) setHomeError(e instanceof Error ? e.message : String(e))
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [showingList])
 
   if (error) return <Shell><p className="text-sm text-destructive">{error}</p></Shell>
   if (!context) return <Shell><p className="text-sm text-muted-foreground">Waiting for the extension…</p></Shell>
-  if (apps === null) return <Shell><p className="text-sm text-muted-foreground">Loading…</p></Shell>
-  if (!current) {
+  if (apps === null && view.kind === 'tab') return <Shell><p className="text-sm text-muted-foreground">Loading…</p></Shell>
+
+  const openHome = (a: BrowserHomeApp, pageSlug: string) => {
+    const page = a.pages.find((p) => p.slug === pageSlug)
+    setView({ kind: 'home', target: { workspace: a.workspace, workspace_name: a.workspace_name, app_key: a.app_key,
+      app_name: a.app_name, page_slug: pageSlug, page_title: page?.title ?? pageSlug } })
+  }
+  const picker = (from: View | null) => (
+    <AppPicker
+      apps={home}
+      error={homeError}
+      noMatch={!from}
+      tabHost={siteHost(url)}
+      back={from ? { label: backLabel(from, current), onBack: () => setView(from) } : null}
+      onOpen={openHome}
+      onOpenCanopy={(u) => openInTab(link, u)}
+    />
+  )
+
+  if (view.kind === 'picker') return picker(view.from)
+  if (view.kind === 'home') {
+    const t = view.target
     return (
-      <Shell>
-        <p className="text-sm text-muted-foreground">None of your apps has a page for this tab.</p>
-      </Shell>
+      <div className="flex h-screen flex-col bg-background text-foreground">
+        <PanelBar onApps={() => setView({ kind: 'picker', from: view })}>
+          <span className="truncate">{t.app_name} · {t.page_title}</span>
+        </PanelBar>
+        {/* Opened from the list, not by the tab: no declarations, so no canopy.browser at all. */}
+        <PanelApp key={`home:${appId(t)}`} target={t} decls={[]} link={link} context={context} listeners={listeners} me={me} />
+      </div>
     )
   }
+  if (!current) return picker(null)
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
-      {apps.length > 1 && (
-        <div className="shrink-0 border-b border-border p-2">
-          <label className="sr-only" htmlFor="ext-app-picker">App</label>
-          <select id="ext-app-picker" className="w-full rounded-md border border-border bg-card px-2 py-1 text-sm"
-            value={appId(current)} onChange={(e) => setChosen(e.target.value)}>
-            {apps.map((a) => (
-              <option key={appId(a)} value={appId(a)}>{a.app_name} · {a.page_title} ({a.workspace_name})</option>
-            ))}
-          </select>
-        </div>
-      )}
-      <PanelApp key={appId(current)} entry={current} apps={apps} link={link} context={context} listeners={listeners} me={me} />
+      <PanelBar onApps={() => setView({ kind: 'picker', from: { kind: 'tab' } })}>
+        {apps && apps.length > 1 ? (
+          <>
+            <label className="sr-only" htmlFor="ext-app-picker">App</label>
+            <select id="ext-app-picker" className="w-full min-w-0 rounded-md border border-border bg-card px-2 py-0.5 text-xs"
+              value={appId(current)} onChange={(e) => setChosen(e.target.value)}>
+              {apps.map((a) => (
+                <option key={appId(a)} value={appId(a)}>{a.app_name} · {a.page_title} ({a.workspace_name})</option>
+              ))}
+            </select>
+          </>
+        ) : (
+          <span className="truncate">{current.app_name} · {current.page_title}</span>
+        )}
+      </PanelBar>
+      <PanelApp key={appId(current)} target={{ ...current }} decls={apps ?? []} link={link} context={context} listeners={listeners} me={me} />
+    </div>
+  )
+}
+
+function backLabel(from: View, current: BrowserApp | null): string {
+  if (from.kind === 'home') return from.target.app_name
+  return current?.app_name ?? 'the app'
+}
+
+/** The thin bar above an app page: the way to the list of apps, and which app this is. */
+export function PanelBar({ onApps, children }: { onApps: () => void; children: React.ReactNode }) {
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1 text-xs text-muted-foreground">
+      <button type="button" onClick={onApps} title="Your apps" aria-label="Your apps"
+        className="inline-flex shrink-0 items-center rounded p-1 hover:bg-muted hover:text-foreground">
+        <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+      <div className="flex min-w-0 flex-1 items-center">{children}</div>
     </div>
   )
 }
 
 interface PanelAppProps extends SignedInProps {
-  entry: BrowserApp
-  apps: BrowserApp[]
+  target: Target
+  /** The declarations the server listed for the tab in front; empty for a page opened from the list. */
+  decls: BrowserApp[]
 }
 
-function PanelApp({ entry, apps, link, context, listeners, me }: PanelAppProps) {
+function PanelApp({ target: entry, decls: apps, link, context, listeners, me }: PanelAppProps) {
   const [app, setApp] = useState<InstalledApp | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pageSlug, setPageSlug] = useState(entry.page_slug)
