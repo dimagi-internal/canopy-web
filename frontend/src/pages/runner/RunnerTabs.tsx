@@ -108,7 +108,7 @@ export function RunnerAccessTab({ runner, onChanged }: RunnerOutletContext): JSX
         </Section>
       )}
       {runner.can_manage && (
-        <Section id="private" title="Private">
+        <Section id="private" title="Who it works for">
           <div className="rounded-lg border border-border bg-card px-3">
             <RunnerPrivate runner={runner} onChange={onChanged} />
           </div>

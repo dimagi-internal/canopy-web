@@ -32,7 +32,7 @@ export function RunnerPrivate({
 
   return (
     <SettingRow
-      label="Who it works for"
+      label="Now"
       testId="runner-private"
       help={isPrivate ? WHO_IT_SERVES.private.title : WHO_IT_SERVES.shared.title}
       control={null}
