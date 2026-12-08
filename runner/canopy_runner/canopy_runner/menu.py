@@ -98,8 +98,16 @@ class Menu:
 
     @property
     def is_review(self) -> bool:
-        """The Submit tab, showing the answers back before they are sent."""
-        return _REVIEW in self.raw
+        """The Submit tab, showing the answers back before they are sent.
+
+        Newer builds dropped the "Ready to submit your answers?" line and show
+        only the answers above "1. Submit answers / 2. Cancel", so the button
+        itself, under a strip that has a Submit tab, is the other signal.
+        """
+        if _REVIEW in self.raw:
+            return True
+        return self.needs_submit and any(
+            normalise(o.label).startswith(normalise(SUBMIT_ANSWERS)) for o in self.options)
 
     @property
     def is_multi_select(self) -> bool:
@@ -175,6 +183,9 @@ def _parse_tabs(lines: list[str], first_option_line: int) -> tuple[list[str], in
     whole scrollback, and an agent that printed a ✔ earlier in the session must
     not be mistaken for the tab strip of the dialog now on screen.
     """
+    plain = _parse_plain_tabs(lines, first_option_line)
+    if plain is not None:
+        return plain
     for i in range(first_option_line - 1, -1, -1):
         line = lines[i]
         if not _TAB_MARK.search(line) or _OPTION.match(line):
@@ -184,6 +195,45 @@ def _parse_tabs(lines: list[str], first_option_line: int) -> tuple[list[str], in
         if labels:
             return labels, i
     return [], None
+
+
+# Columns between tabs on the plain strip; a header's own words are one space
+# apart, so two or more is the separator.
+_TAB_GAP = re.compile(r"\s{2,}")
+# What the plain strip draws in front of its tabs. Chrome, not a header.
+_STRIP_LEAD = "Ask"
+
+
+def _parse_plain_tabs(lines: list[str], first_option_line: int):
+    """The tab strip as Claude Code now draws it, or None.
+
+    "  Ask  Dec goals ✔   Comments   Submit": no box before a tab and no arrows,
+    only a ✔ AFTER a tab once it is answered. Before anything is answered the
+    strip carries no glyph at all, so the glyph search below finds nothing; once
+    one tab is ticked it finds the ✔ and splits the strip on it, which left
+    "Submit" welded to the tab before it and the driver stopping one step short
+    of submitting, every time.
+
+    Identified by place, not glyph: it is the first line under the rule that
+    opens the dialog, and its last tab is Submit. Prose that merely ends in the
+    word "Submit" is not the line directly under that rule.
+    """
+    for i in range(first_option_line - 1, -1, -1):
+        if not _RULE.match(lines[i].strip()):
+            continue
+        for j in range(i + 1, first_option_line):
+            text = lines[j].strip()
+            if not text:
+                continue
+            labels = [p.replace("✔", "").strip() for p in _TAB_GAP.split(text)]
+            labels = [p for p in labels if p]
+            if len(labels) < 2 or labels[-1] != SUBMIT_TAB:
+                return None
+            if labels[0] == _STRIP_LEAD:
+                labels = labels[1:]
+            return labels, j
+        return None
+    return None
 
 
 def _dialog_runs_to_the_bottom(lines: list[str], selected: int | None) -> bool:
@@ -422,7 +472,8 @@ def type_something_number(menu: "Menu") -> int | None:
     """The "Type something" row's number on this screen, or None once it has
     been filled in — the TUI replaces the label with the text you typed."""
     for option in menu.options:
-        if option.label.rstrip(".").casefold() == TYPE_SOMETHING:
+        # "Type something." on older builds, "Type something else" on newer.
+        if option.label.rstrip(".").casefold().startswith(TYPE_SOMETHING):
             return option.number
     return None
 
