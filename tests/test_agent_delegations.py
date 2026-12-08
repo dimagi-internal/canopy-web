@@ -469,12 +469,15 @@ def test_a_machine_holding_the_vault_key_but_unsigned_is_offered_to_the_vaults_m
     agent.save(update_fields=["zk_kv"])
     for k in (key, new):
         AgentVaultWrap.objects.create(agent=agent, kv=1, kind="device", device_key=k, wrap={})
-    # The owner does not own the runner, and is offered it all the same.
-    assert _sign_offers(agent, owner) == {key.ecdh_jkt: [], new.ecdh_jkt: ["echo"]}
+    # The owner does not own the runner, and is offered it all the same; the machine that
+    # already holds the token holds the vault key unsigned too, so it is offered as well
+    # (a writer, and the box's AWS broker, trust only a signed machine).
+    assert _sign_offers(agent, owner) == {key.ecdh_jkt: ["echo"], new.ecdh_jkt: ["echo"]}
 
-    AgentVaultEndorsement.objects.create(agent=agent, kind="device", target=new.ecdh_jkt, key_jkt=new.ecdh_jkt,
-                                         endorser=owner, endorser_jkt="x", sig="x")
-    assert _sign_offers(agent, owner)[new.ecdh_jkt] == []     # signed: a keeper passes it on
+    for k in (key, new):
+        AgentVaultEndorsement.objects.create(agent=agent, kind="device", target=k.ecdh_jkt, key_jkt=k.ecdh_jkt,
+                                             endorser=owner, endorser_jkt="x", sig="x")
+    assert _sign_offers(agent, owner) == {key.ecdh_jkt: [], new.ecdh_jkt: []}   # signed: nothing to click
 
 
 def test_a_reseal_to_anyone_else_or_dropping_a_holder_is_refused(agent, owner, github, machine, runner):

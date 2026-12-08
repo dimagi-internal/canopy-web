@@ -211,7 +211,7 @@ export function DeviceKeysTable({
                   <button
                     type="button"
                     data-testid={`device-key-sign-${k.id}`}
-                    title="A credential someone lent this agent has not reached this machine yet"
+                    title="This machine holds the agent's vault but nobody you trust signed for it: until someone does, lent credentials and the agent's AWS keys do not reach it"
                     onClick={() => void sign(k)}
                     disabled={busy !== null}
                     className="min-h-11 rounded-md bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40 sm:min-h-0"
