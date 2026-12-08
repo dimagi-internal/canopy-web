@@ -18800,7 +18800,9 @@ export interface paths {
          *     login may act on the conversation of a turn it is running, while that turn
          *     is in flight — post an update, or (after `detach_session_from_slack`) bind
          *     again, only in the conversation's own channel. To move the conversation to
-         *     a fresh thread in one step, use `start_new_slack_thread`.
+         *     a fresh thread in one step, use `start_new_slack_thread`. A SCHEDULED turn
+         *     (one a schedule fired) whose conversation has never been in Slack may
+         *     `bind` by `turn_id` into the `channel` it names.
          *
          *     A blank `summary`, or a bind that names no session, is a 422.
          *

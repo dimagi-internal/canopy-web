@@ -313,3 +313,49 @@ def test_the_new_thread_route_is_an_mcp_tool():
     from apps.mcp.server import mcp
 
     assert "start_new_slack_thread" in {t.name for t in asyncio.run(mcp._list_tools())}
+
+
+# ---- a scheduled turn binds its own conversation ------------------------------
+
+def _scheduled_turn(hal) -> Turn:
+    """A turn a schedule fired: its conversation was started by canopy and was never in Slack."""
+    from apps.harness import services
+
+    session = Session.objects.create(workspace=hal.workspace, agent=hal, title="morning")
+    turn, _ = services.enqueue_turn(session=session, origin=Turn.ORIGIN_CANOPY_SCHEDULER,
+                                    idempotency_key="sched-1", prompt="/hal:morning")
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING)
+    turn.refresh_from_db()
+    return turn
+
+
+def test_a_scheduled_turn_binds_its_conversation_into_the_channel_it_names(named, linked, hal_bot, hal):
+    hal.slack_enabled = True
+    hal.save(update_fields=["slack_enabled"])
+    turn = _scheduled_turn(hal)
+    named.ts_seq = [NEW_TS]
+    r = _post(hal_bot, SHARE, {"summary": "Your day.", "channel": "C1", "mode": "bind",
+                               "turn_id": str(turn.pk),
+                               "actions": [{"label": "Book 07:00", "reply": "book 07:00"}]})
+    assert r.status_code == 200, r.content
+    assert (r.json()["channel"], r.json()["ts"]) == ("C1", NEW_TS)
+    session = turn.chat_session
+    session.refresh_from_db()
+    assert session.metadata["slack_thread"] == f"slack:{TEAM}:C1:{NEW_TS}"
+
+
+def test_a_scheduled_bind_must_name_a_channel(named, linked, hal_bot, hal):
+    turn = _scheduled_turn(hal)
+    r = _post(hal_bot, SHARE, {"summary": "Your day.", "mode": "bind", "turn_id": str(turn.pk)})
+    assert r.status_code == 422 and "channel" in r.content.decode()
+
+
+def test_an_unscheduled_turn_still_cannot_bind_a_conversation_never_in_slack(named, linked, hal_bot, hal):
+    from apps.harness import services
+
+    session = Session.objects.create(workspace=hal.workspace, agent=hal, title="mail")
+    turn, _ = services.enqueue_turn(session=session, origin=Turn.ORIGIN_EMAIL, idempotency_key="e-2",
+                                    origin_ref={"from": "x@example.org", "subject": "hi"})
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING)
+    r = _post(hal_bot, SHARE, {"summary": "x", "channel": "C1", "mode": "bind", "turn_id": str(turn.pk)})
+    assert r.status_code == 422 and "never been in a Slack channel" in r.content.decode()

@@ -141,6 +141,15 @@ def resolve_turn_session(user, turn_id: str, *, visible=None) -> tuple[Session |
     return resolve_session(user, session_id=str(sid), visible=visible), False
 
 
+def _own_channel(session: Session, home: str, channel: str) -> str | None:
+    """The channel an agent's own re-bind goes to: its conversation's `home`, which `channel`
+    may name by id or cached name. None when `channel` names somewhere else."""
+    cached = ((session.metadata or {}).get(location.LOCATION_KEY) or {}).get("channel_name") or ""
+    if channel and channel.lstrip("#") not in {home, cached} - {""}:
+        return None
+    return home
+
+
 def conversation_channel(session: Session) -> str:
     """The channel this conversation lives (or last lived) in — the only one an
     agent may re-bind it to on its own say-so."""
@@ -286,7 +295,7 @@ def _record(installation, user, status: str, summary: str, payload: dict, *, ok:
 def share_session(user, *, channel: str, summary: str, mode: str = BROADCAST,
                   session: Session | None = None, workspace: str = "",
                   own_turn: bool = False, actions: list[dict] | None = None,
-                  exclusive: bool = False) -> ShareResult:
+                  exclusive: bool = False, scheduled: bool = False) -> ShareResult:
     """Post `summary` into `channel`; in BIND mode, give the session that thread.
 
     `session` is re-checked against what the caller can see — a caller that got
@@ -304,6 +313,11 @@ def share_session(user, *, channel: str, summary: str, mode: str = BROADCAST,
     which it cannot read. Such a caller may update the thread, and may BIND only
     back into the conversation's own channel: moving a person's conversation to
     a channel they never chose is theirs to ask for, not the agent's to do.
+
+    `scheduled` says that turn is a schedule firing (`Turn.ORIGIN_CANOPY_SCHEDULER`).
+    Its conversation was started by canopy, not by a person, and has never been
+    anywhere, so there is no one's choice of channel to override: the agent may
+    BIND it into the channel it names. Once bound, the rule above holds again.
 
     `actions` are reply buttons under the post (`choices.py`). They need a thread
     bound to a session for a click to reach, so a broadcast cannot carry them.
@@ -341,14 +355,17 @@ def share_session(user, *, channel: str, summary: str, mode: str = BROADCAST,
                 "An agent shares its own conversation only into that conversation's channel: "
                 "post an update to its thread, bind it again, or start a new thread there."))
         home = conversation_channel(session)
-        if not home:
+        if not home and scheduled:
+            if not channel:
+                return ShareResult(BAD_REQUEST, "Name a channel to bind this scheduled conversation to.")
+        elif not home:
             return ShareResult(BAD_REQUEST, "This conversation has never been in a Slack channel to go back to.")
-        cached = ((session.metadata or {}).get(location.LOCATION_KEY) or {}).get("channel_name") or ""
-        if channel and channel.lstrip("#") not in {home, cached} - {""}:
-            return ShareResult(BAD_REQUEST, (
-                f"An agent can only re-bind its conversation in the channel it was in (<#{home}>), "
-                f"not {channel}. Ask the person to share it elsewhere."))
-        channel = home
+        else:
+            asked, channel = channel, _own_channel(session, home, channel)
+            if channel is None:
+                return ShareResult(BAD_REQUEST, (
+                    f"An agent can only re-bind its conversation in the channel it was in (<#{home}>), "
+                    f"not {asked}. Ask the person to share it elsewhere."))
     if not channel:
         return ShareResult(BAD_REQUEST, "Name a channel to share to.")
     if mode == BIND and session is None:

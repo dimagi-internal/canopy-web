@@ -64,7 +64,9 @@ def share_session_to_slack(request: HttpRequest, payload: SlackShareIn):
     login may act on the conversation of a turn it is running, while that turn
     is in flight — post an update, or (after `detach_session_from_slack`) bind
     again, only in the conversation's own channel. To move the conversation to
-    a fresh thread in one step, use `start_new_slack_thread`.
+    a fresh thread in one step, use `start_new_slack_thread`. A SCHEDULED turn
+    (one a schedule fired) whose conversation has never been in Slack may
+    `bind` by `turn_id` into the `channel` it names.
 
     A blank `summary`, or a bind that names no session, is a 422.
 
@@ -102,7 +104,7 @@ def share_session_to_slack(request: HttpRequest, payload: SlackShareIn):
     result = share.share_session(request.user, channel=payload.channel, summary=payload.summary,
                                  mode=payload.mode, session=session, workspace=payload.workspace,
                                  own_turn=own, actions=[a.model_dump() for a in payload.actions],
-                                 exclusive=payload.exclusive)
+                                 exclusive=payload.exclusive, scheduled=own and _is_scheduled(payload.turn_id))
     if result.status in (share.SENSITIVE, share.CANNOT_WRITE):
         raise HttpError(403, result.message)
     if not result.ok:
@@ -110,6 +112,13 @@ def share_session_to_slack(request: HttpRequest, payload: SlackShareIn):
     return {"status": result.status, "message": result.message, "mode": payload.mode,
             "channel": result.channel_id, "ts": result.ts, "permalink": result.permalink,
             "session_id": result.session.pk if result.session else None}
+
+
+def _is_scheduled(turn_id: str) -> bool:
+    """Was `turn_id` fired by a schedule (`share.share_session`'s `scheduled`)?"""
+    from apps.harness.models import Turn  # noqa: PLC0415 — as `share.resolve_turn_session`
+
+    return Turn.objects.filter(pk=turn_id, origin=Turn.ORIGIN_CANOPY_SCHEDULER).exists()
 
 
 @router.post("/slack/detach", response={200: SlackDetachOut, **declared_refusals(422)},
