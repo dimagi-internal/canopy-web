@@ -253,6 +253,25 @@ def test_the_judge_reads_only_weak_candidates_short_with_the_projects_own_words(
     assert page["project"]["open_tasks"] == ["Fix the tender export"]
 
 
+def test_the_judge_reads_a_dispatched_sessions_brief_when_no_person_typed_in_it(w):
+    """An agent's dispatched task has no typed line, so the opening view is empty: the judge reads the brief the
+    program sent instead, cut as an opening line, and never the agent's replies."""
+    brief = "Task: KMC scale-photo AI review, coverage and what the gateway can return | Read-only " + "x " * 600
+    s = Session.objects.create(workspace=w["ws"], created_by=w["alice"], origin=Session.ORIGIN_WEB, title="Task: KMC")
+    Turn.objects.create(origin=Turn.ORIGIN_API, prompt=brief, chat_session=s,
+                        idempotency_key="dispatch-1")
+    Message.objects.create(session=s, role=Message.USER, turn_index=0, plaintext=brief)
+    Message.objects.create(session=s, role=Message.ASSISTANT, turn_index=1, plaintext="the agent's own reply")
+    sources.for_session(s)
+    _link(w, s, tier="candidate")
+    run, raw = _judge(w)
+    with as_token(raw):
+        page = _call("brain_read", {"limit": 5})
+    lines = page["sources"][0]["messages"]
+    assert [m["index"] for m in lines] == [0]
+    assert lines[0]["text"].startswith("Task: KMC scale-photo") and len(lines[0]["text"]) <= reading.JUDGE_LINE_CHARS
+
+
 def test_a_judges_ruling_is_a_link_with_a_confidence_and_a_model_and_never_beats_a_person(w):
     weak = _chat(w, w["alice"], "supply thing", "tender view")
     refused = _chat(w, w["alice"], "supply-ish", "something else")
