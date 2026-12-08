@@ -86,6 +86,19 @@ class RunnerDeviceKeyCreatedOut(Schema):
     ecdh_jkt: str = ""
 
 
+class RunnerDeviceKeyFleetOut(Schema):
+    """The runner fleet a key's runner is a member of: its machines are managed, and given
+    access to agents, on the fleet's page, never one key at a time."""
+
+    id: uuid.UUID
+    name: str
+    #: The fleet's own workspace: its page lives there.
+    workspace: str
+    #: Machines in it now (not retired), and how many of those are standing by (stopped).
+    machines: int = 0
+    standby: int = 0
+
+
 class RunnerDeviceKeyOut(Schema):
     """A device key and its state. Public material only — there is no secret."""
 
@@ -118,6 +131,8 @@ class RunnerDeviceKeyOut(Schema):
     last_used_at: dt.datetime | None = None
     #: The caller owns or administers this key's runner (may approve / revoke).
     can_manage: bool = False
+    #: Set when the key's runner is a member of a runner fleet.
+    fleet: RunnerDeviceKeyFleetOut | None = None
     #: On approve only: zero-knowledge agents the caller administers that this
     #: key now waits on a vault-key grant for (offer "Grant" right away).
     zk_pending_agents: list[str] = []

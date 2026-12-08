@@ -229,15 +229,15 @@ def list_runner_device_keys(request: HttpRequest, runner: uuid.UUID | None = Non
         qs = RunnerDeviceKey.objects.filter(
             Q(runner__owner=request.user) | Q(runner_id__in=admin_of),
         ).exclude(runner__status=Runner.RETIRED)
-    qs = qs.select_related("runner__owner", "approved_by").order_by("-created_at")
+    qs = qs.select_related("runner__owner", "runner__fleet", "approved_by").order_by("-created_at")
     # Read once for every key in the list: the agents, and the fleet's facts about which
     # box serves which (so no helper below rebuilds them per key and agent).
     everyone = list(Agent.objects.select_related("workspace", "owner"))
     facts = device_keys.serving_facts(everyone)
     agents = [a for a in sorted(everyone, key=lambda a: (a.name, a.slug)) if a.is_admin(request.user)]
-    out = []
+    out, fleets_seen = [], {}
     for k in qs:
-        row = key_out(k, can_manage=may_trust_device_keys(request.user, k.runner))
+        row = key_out(k, can_manage=may_trust_device_keys(request.user, k.runner), fleets_seen=fleets_seen)
         row.can_open = agents_key_opens(k, agents, facts=facts)
         # What it waits on a vault-key wrap for: for a key not yet approved, what
         # approving it will leave waiting, so the browser approves AND wraps in one

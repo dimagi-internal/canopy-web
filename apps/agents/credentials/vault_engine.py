@@ -17,6 +17,7 @@ build their store; the shared leaf helpers (`value_digest`) are also read by `ac
 from __future__ import annotations
 
 import hashlib
+import logging
 import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -25,6 +26,8 @@ from django.db import transaction
 
 # A module reference, not names: `zk` imports this module while it is still loading.
 from . import zk as _zk
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -231,6 +234,23 @@ def save_wraps(rows: list, user, store: Store) -> None:
     for w in rows:
         w.created_by = _by(user)
     store.wrap_model.objects.bulk_create(rows)
+    _share_with_fleets([w.device_key_id for w in rows if w.kind == "device"])
+
+
+def _share_with_fleets(device_key_ids: list) -> None:
+    """A copy made for one machine of a runner fleet reaches every machine of its tree
+    now (`fleets.share_device_wraps`): they all hold the one ECDH key the copy is
+    wrapped to. Best effort, in its own savepoint: the grant stands either way, and the
+    scaler's tick hands the copies on if this did not."""
+    if not device_key_ids:
+        return
+    from apps.harness import fleets  # noqa: PLC0415 — harness imports the vault modules
+
+    try:
+        with transaction.atomic():
+            fleets.share_device_wraps(device_key_ids)
+    except Exception:  # noqa: BLE001 — never turn a grant into an error
+        logger.exception("sharing a fleet member's vault copy failed")
 
 
 def _require_kv(store: Store, kv: int) -> None:
@@ -356,9 +376,13 @@ def rotate(store: Store, *, new_kv: int, wraps: list, values: list, user) -> Non
 # ---- the read a member's client grants and rotates from ----------------------------------
 
 def device_target(k) -> dict:
+    fleet = k.runner.fleet if k.runner.fleet_id else None
     return {"kind": "device", "target": str(k.pk), "runner": str(k.runner_id),
             "runner_name": k.runner.name, "label": k.label, "device_kind": k.kind,
-            "ecdh_jkt": k.ecdh_jkt, "public_jwk": k.ecdh_public_jwk, "ecdh_public_jwk": k.ecdh_public_jwk}
+            "ecdh_jkt": k.ecdh_jkt, "public_jwk": k.ecdh_public_jwk, "ecdh_public_jwk": k.ecdh_public_jwk,
+            # A fleet's machines are let in together, on the fleet's page.
+            "fleet_id": str(fleet.pk) if fleet else "", "fleet_name": fleet.name if fleet else "",
+            "fleet_workspace": fleet.workspace_id if fleet else ""}
 
 
 def member_target(ks) -> dict:

@@ -6,6 +6,7 @@ import { unwrap } from './problem'
 
 export type RunnerFleetOut = components['schemas']['RunnerFleetOut']
 export type RunnerFleetMachineOut = components['schemas']['RunnerFleetMachineOut']
+export type RunnerFleetAgentOut = components['schemas']['RunnerFleetAgentOut']
 export type RunnerFleetReplacementOut = components['schemas']['RunnerFleetReplacementOut']
 export type RunnerFleetRotationIn = components['schemas']['RunnerFleetRotationIn']
 export type RunnerFleetSizeIn = components['schemas']['RunnerFleetSizeIn']
@@ -25,6 +26,12 @@ export async function getRunnerFleet(id: string): Promise<RunnerFleetOut> {
 export async function listFleetMachines(id: string): Promise<RunnerFleetMachineOut[]> {
   const res = await apiV2.GET('/api/harness/runner-fleets/{fleet_id}/machines', fleetPath(id))
   return unwrap(res, 'listFleetMachines') as RunnerFleetMachineOut[]
+}
+
+/** The agents routed to the fleet, and whether its machines can open each one's secrets. */
+export async function listFleetAgents(id: string): Promise<RunnerFleetAgentOut[]> {
+  const res = await apiV2.GET('/api/harness/runner-fleets/{fleet_id}/agents', fleetPath(id))
+  return unwrap(res, 'listFleetAgents') as RunnerFleetAgentOut[]
 }
 
 export async function listFleetReplacements(id: string): Promise<RunnerFleetReplacementOut[]> {

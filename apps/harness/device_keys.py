@@ -274,7 +274,7 @@ def keys_for_agent(agent, facts=None):
     facts = facts or serving_facts([agent])
     runners = [r for r in facts.runners if runner_serves_agent(r, agent, facts)]
     return (RunnerDeviceKey.objects.filter(runner__in=runners)
-            .select_related("runner", "approved_by").order_by("-created_at"))
+            .select_related("runner__fleet", "approved_by").order_by("-created_at"))
 
 
 def revoke(key: RunnerDeviceKey, *, by) -> RunnerDeviceKey:

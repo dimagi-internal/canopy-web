@@ -13610,6 +13610,30 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runner-fleets/{fleet_id}/agents": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The agents a runner fleet runs, and whether it can open their secrets
+         * @description Each agent whose work can reach the fleet's runners (its runner list, a runner
+         *     rule, or the workspace runner order), for the organisations whose runners you own
+         *     there. `status`: `ready` — every machine can open its secrets; `waiting` — wrap its
+         *     vault key to `key` (one member) and every machine has it, now and after
+         *     replacements; `needs_person` — someone else in its vault acts first (`detail`).
+         */
+        readonly get: operations["list_runner_fleet_agents"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runner-fleets/{fleet_id}/replacements": {
         readonly parameters: {
             readonly query?: never;
@@ -37664,6 +37688,32 @@ export interface components {
             } | null;
         };
         /**
+         * RunnerDeviceKeyFleetOut
+         * @description The runner fleet a key's runner is a member of: its machines are managed, and given
+         *     access to agents, on the fleet's page, never one key at a time.
+         */
+        readonly RunnerDeviceKeyFleetOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /**
+             * Machines
+             * @default 0
+             */
+            readonly machines: number;
+            /**
+             * Standby
+             * @default 0
+             */
+            readonly standby: number;
+        };
+        /**
          * RunnerDeviceKeyOut
          * @description A device key and its state. Public material only — there is no secret.
          */
@@ -37755,6 +37805,7 @@ export interface components {
              * @default false
              */
             readonly can_manage: boolean;
+            readonly fleet?: components["schemas"]["RunnerDeviceKeyFleetOut"] | null;
             /**
              * Zk Pending Agents
              * @default []
@@ -37980,6 +38031,21 @@ export interface components {
              * @default
              */
             readonly email: string;
+            /**
+             * Fleet Id
+             * @default
+             */
+            readonly fleet_id: string;
+            /**
+             * Fleet Name
+             * @default
+             */
+            readonly fleet_name: string;
+            /**
+             * Fleet Workspace
+             * @default
+             */
+            readonly fleet_workspace: string;
         };
         /** ZkWrapOut */
         readonly ZkWrapOut: {
@@ -47206,6 +47272,44 @@ export interface components {
             readonly live_status: string;
             /** Open Sessions */
             readonly open_sessions: number;
+        };
+        /**
+         * RunnerFleetAgentOut
+         * @description One agent whose work can reach the fleet (routed to its runners through the agent's
+         *     runner list, a runner rule or the workspace runner order), and whether the fleet's
+         *     machines can open its zero-knowledge secrets (`fleet_agents.agents_of`).
+         */
+        readonly RunnerFleetAgentOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Status */
+            readonly status: string;
+            /**
+             * Can Give
+             * @default false
+             */
+            readonly can_give: boolean;
+            /** Key */
+            readonly key?: string | null;
+            /**
+             * Tree
+             * @default
+             */
+            readonly tree: string;
+            /**
+             * Detail
+             * @default
+             */
+            readonly detail: string;
+            /**
+             * Granters
+             * @default []
+             */
+            readonly granters: readonly string[];
         };
         /** RunnerFleetProblemOut */
         readonly RunnerFleetProblemOut: {
@@ -80622,6 +80726,28 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": readonly components["schemas"]["RunnerFleetMachineOut"][];
+                };
+            };
+        };
+    };
+    readonly list_runner_fleet_agents: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["RunnerFleetAgentOut"][];
                 };
             };
         };

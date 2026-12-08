@@ -6,15 +6,37 @@ from apps.agents.models import Agent
 from apps.passkeys.models import UserVaultKeyset
 
 from . import device_keys
-from .models import RunnerDeviceKey
+from .models import Runner, RunnerDeviceKey
 from .schemas import (
     DeviceKeyAgentOut,
     DeviceKeyVouchOut,
+    RunnerDeviceKeyFleetOut,
     RunnerDeviceKeyOut,
 )
 
 
-def key_out(key: RunnerDeviceKey, *, can_manage: bool) -> RunnerDeviceKeyOut:
+def fleet_of(runner: Runner, seen: dict | None = None) -> RunnerDeviceKeyFleetOut | None:
+    """The fleet a member runner belongs to, with how many machines it has now and how
+    many of them stand by; None for a runner that is no fleet's. `seen`: one read per
+    fleet for a list of many keys."""
+    if not runner.fleet_id:
+        return None
+    if seen is not None and runner.fleet_id in seen:
+        return seen[runner.fleet_id]
+    powers: dict[str, set] = {}
+    for iid, power in (Runner.objects.filter(fleet_id=runner.fleet_id).exclude(status=Runner.RETIRED)
+                       .values_list("instance_id", "power")):
+        powers.setdefault(iid, set()).add(power)
+    fleet = runner.fleet
+    out = RunnerDeviceKeyFleetOut(
+        id=fleet.pk, name=fleet.name, workspace=fleet.workspace_id, machines=len(powers),
+        standby=sum(1 for p in powers.values() if not p & {Runner.POWER_ON, Runner.POWER_WAKING, Runner.POWER_HELD}))
+    if seen is not None:
+        seen[runner.fleet_id] = out
+    return out
+
+
+def key_out(key: RunnerDeviceKey, *, can_manage: bool, fleets_seen: dict | None = None) -> RunnerDeviceKeyOut:
     return RunnerDeviceKeyOut(
         id=key.pk, runner=key.runner_id, runner_name=key.runner.name,
         runner_host=key.runner.host, runner_kind=key.runner.kind, jkt=key.jkt,
@@ -26,6 +48,7 @@ def key_out(key: RunnerDeviceKey, *, can_manage: bool) -> RunnerDeviceKeyOut:
         approved_at=key.approved_at,
         approved_by_email=(key.approved_by.email if key.approved_by_id else ""),
         revoked_at=key.revoked_at, last_used_at=key.last_used_at, can_manage=can_manage,
+        fleet=fleet_of(key.runner, fleets_seen),
     )
 
 

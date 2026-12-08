@@ -12,6 +12,7 @@ import { RecoveryCodeBox } from '@/components/vault/RecoveryCodeBox'
 import { keyFlowError } from '@/vault/prf'
 import { useUnlockPrompt } from '@/vault/UnlockPrompt'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { scopedPath } from '@/lib/scopedLinks'
 
 // Zero-knowledge for this agent (Canopy Vault Phase 2). With
 // it on, values are encrypted in a member's browser (or by the canopy CLI on a
@@ -166,6 +167,13 @@ export function AgentZkSection({
                 <tr key={`pending:${p.kind}:${p.target}`} data-testid={`zk-pending-${p.target}`}>
                   <Td density="cozy" tone="foreground">
                     {p.kind === 'device' ? p.runner_name || p.label || 'a machine' : p.email}
+                    {/* A fleet's machines are let in together, once, on the fleet's page. */}
+                    {p.kind === 'device' && p.fleet_id && p.fleet_workspace && (
+                      <a href={scopedPath(p.fleet_workspace, `/settings/topology/fleets/${p.fleet_id}#agents`)}
+                         className="ml-1 text-primary hover:underline" data-testid={`zk-pending-fleet-${p.target}`}>
+                        ({p.fleet_name} fleet: one approval lets every machine in)
+                      </a>
+                    )}
                   </Td>
                   <Td density="cozy" tone="muted">{KIND_LABEL[p.kind] ?? p.kind}</Td>
                   <Td density="cozy" align="right" className="text-warning">waiting</Td>

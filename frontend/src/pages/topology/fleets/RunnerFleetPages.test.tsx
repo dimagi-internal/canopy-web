@@ -6,12 +6,14 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { RunnerFleetMachineOut, RunnerFleetOut, RunnerFleetReplacementOut, RunnerLeaveOut } from '@/api/runnerFleets'
 
 const api = {
-  listRunnerFleets: vi.fn(), getRunnerFleet: vi.fn(), listFleetMachines: vi.fn(), listFleetReplacements: vi.fn(),
+  listRunnerFleets: vi.fn(), getRunnerFleet: vi.fn(), listFleetMachines: vi.fn(), listFleetReplacements: vi.fn(), listFleetAgents: vi.fn(),
   setFleetSize: vi.fn(), setFleetRotation: vi.fn(), replaceFleetMachine: vi.fn(), cancelFleetReplacement: vi.fn(), getRunnerLeave: vi.fn(),
 }
 const closeSession = vi.fn()
 vi.mock('@/api/runnerFleets', () => api)
 vi.mock('@/api/chat', () => ({ closeSession }))
+const { giveAccess } = vi.hoisted(() => ({ giveAccess: vi.fn() }))
+vi.mock('@/vault/operations', () => ({ giveAccess, unlockVaultKey: vi.fn() }))
 
 const { RunnerFleetPage } = await import('./RunnerFleetPage')
 const { RunnerFleetMachinePage } = await import('./RunnerFleetMachinePage')
@@ -58,6 +60,7 @@ beforeEach(() => {
   api.getRunnerFleet.mockResolvedValue(fleet())
   api.listFleetMachines.mockResolvedValue([machine(), machine({ instance_id: NEW, state: 'spare', in_service_since: null, disk_pct: null, runners: [] })])
   api.listFleetReplacements.mockResolvedValue([])
+  api.listFleetAgents.mockResolvedValue([])
   api.replaceFleetMachine.mockResolvedValue(replacement({ status: 'waiting' }))
   api.setFleetRotation.mockImplementation((_id, body) => Promise.resolve(fleet(body)))
   api.setFleetSize.mockImplementation((_id, body) => Promise.resolve(fleet(body)))
@@ -110,6 +113,34 @@ describe('the fleet page', () => {
     expect(history).toContain('Reached its age limit')
     expect(history).toContain('18 moved (2 stopped at the limit), 1 closed as finished, 1 could not move at first')
     expect(history).toContain('1 problem on the way')
+  })
+})
+
+describe("the fleet page's Agents", () => {
+  const agent = (over = {}) => ({ slug: 'ada', name: 'Ada', workspace: 'dimagi', status: 'waiting', can_give: true, key: 'k1',
+    tree: 'dimagi', detail: 'One approval covers every machine of the fleet, now and after replacements.', granters: [], ...over })
+
+  it('gives an agent access through ONE machine of the fleet, and says it covers them all', async () => {
+    api.listFleetAgents.mockResolvedValueOnce([agent(), agent({ slug: 'hal', name: 'Hal', status: 'ready', key: null, detail: '' }),
+      agent({ slug: 'eva', name: 'Eva', status: 'needs_person', can_give: false, detail: 'You hold no copy' })])
+      .mockResolvedValue([agent({ status: 'ready', key: null })])
+    giveAccess.mockResolvedValue({})
+    show()
+    const section = await screen.findByTestId('fleet-agents')
+    expect(section.textContent).toContain('one approval covers every machine, now and after replacements')
+    await screen.findByTestId('fleet-agent-ada')
+    expect(screen.getByTestId('fleet-agent-hal').textContent).toContain('Can open its secrets')
+    expect(screen.getByTestId('fleet-agent-eva').textContent).toContain('Needs a person in its vault to confirm')
+    expect(screen.queryByTestId('fleet-agent-give-eva')).toBeNull()
+    expect(screen.getByTestId('fleet-agent-ada').textContent).toContain('Waiting for you')
+    fireEvent.click(screen.getByTestId('fleet-agent-give-ada'))
+    await waitFor(() => expect(giveAccess).toHaveBeenCalledTimes(1))
+    const [slug, , only] = giveAccess.mock.calls[0]
+    expect(slug).toBe('ada')
+    expect(only({ kind: 'device', target: 'k1' })).toBe(true)
+    expect(only({ kind: 'device', target: 'k2' })).toBe(false)
+    expect(only({ kind: 'member', target: 'k1' })).toBe(false)
+    await waitFor(() => expect(screen.getByTestId('fleet-agent-ada').textContent).toContain('Can open its secrets'))
   })
 })
 

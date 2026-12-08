@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { approveRunnerDeviceKey, revokeRunnerDeviceKey, type RunnerDeviceKeyOut } from '@/api/deviceKeys'
 import { relativeAge } from '@/lib/relativeAge'
-import { approveAndGrant, giveAccess, unlockVaultKey, vouchForMyMachine } from '@/vault/operations'
-import { useUnlockPrompt } from '@/vault/UnlockPrompt'
+import { scopedPath } from '@/lib/scopedLinks'
+import { approveAndGrant, unlockVaultKey, vouchForMyMachine } from '@/vault/operations'
+import { useGiveAccess } from '@/vault/useGiveAccess'
 import { canOpenText, keyPlace, machineDescription } from './machineText'
 
 // The machines that may open agents' secrets (Canopy Vault). Each holds a key made inside its own hardware; approving one (a
@@ -25,17 +27,25 @@ export function DeviceKeysTable({
   // Zero-knowledge agents this key now waits on: offered
   // right after approving it, so the box can read them on its next turn.
   const [grant, setGrant] = useState<{ key: string; agents: string[]; done: string[] } | null>(null)
-  const unlocker = useUnlockPrompt()
+  const giver = useGiveAccess()
+  const unlocker = { prompt: giver.prompt, element: giver.element }
   // Revoked keys are history: out of the way unless asked for (or linked to).
   const [showRevoked, setShowRevoked] = useState(false)
   const revoked = keys.filter((k) => k.status === 'revoked' && k.id !== highlight)
-  const shown = showRevoked ? keys : keys.filter((k) => !revoked.includes(k))
+  const visible = showRevoked ? keys : keys.filter((k) => !revoked.includes(k))
+  // A runner fleet's machines are one row: they are managed, and let in to agents, on the
+  // fleet's page. A key of one that waits for a person's approval keeps its own row.
+  const fleets = fleetGroups(visible)
+  const shown = visible.filter((k) => !inFleetRow(k))
   // A link to one machine (a setup step's "Let … in", a box's approve_url) lands on
   // its row, not the top of a long Settings page.
   const marked = !!highlight && keys.some((k) => k.id === highlight)
+  const markedFleet = fleets.find((f) => f.keys.some((k) => k.id === highlight))?.fleet.id
   useEffect(() => {
-    if (marked) document.querySelector(`[data-testid="device-key-${highlight}"]`)?.scrollIntoView?.({ block: 'center' })
-  }, [marked, highlight])
+    if (!marked) return
+    const testid = markedFleet ? `device-key-fleet-${markedFleet}` : `device-key-${highlight}`
+    document.querySelector(`[data-testid="${testid}"]`)?.scrollIntoView?.({ block: 'center' })
+  }, [marked, markedFleet, highlight])
 
   const grantAll = async (g0 = grant) => {
     if (!g0) return
@@ -43,13 +53,9 @@ export function DeviceKeysTable({
     setBusy('grant')
     setError(null)
     try {
-      const unlock = () => unlockVaultKey(unlocker.prompt)
-      let me: Awaited<ReturnType<typeof unlock>> | null = null
-      const once = async () => (me = me ?? (await unlock()))
-      for (const slug of g0.agents.filter((a) => !g0.done.includes(a))) {
-        await giveAccess(slug, once)
-        setGrant((g) => (g ? { ...g, done: [...g.done, slug] } : g))
-      }
+      await giver.run(g0.agents.filter((a) => !g0.done.includes(a)), {
+        onDone: (slug) => setGrant((g) => (g ? { ...g, done: [...g.done, slug] } : g)),
+      })
       const row = keys.find((k) => k.id === g0.key)
       if (row) onChange({ ...row, zk_pending_agents: [] })
     } catch (e) {
@@ -140,6 +146,7 @@ export function DeviceKeysTable({
   return (
     <>
       <ul className="divide-y divide-border" data-testid="device-keys">
+        {fleets.map((f) => <FleetRow key={f.fleet.id} group={f} marked={f.fleet.id === markedFleet} />)}
         {shown.map((k) => {
           const opens = canOpenText(k)
           return (
@@ -230,7 +237,8 @@ export function DeviceKeysTable({
                     Approve
                   </button>
                 )}
-                {k.can_manage && k.status !== 'revoked' && (
+                {/* A fleet's machines are managed on the fleet's page, never one key at a time. */}
+                {k.can_manage && k.status !== 'revoked' && !k.fleet && (
                   <button
                     type="button"
                     onClick={() => {
@@ -283,5 +291,66 @@ export function DeviceKeysTable({
         </p>
       )}
     </>
+  )
+}
+
+type FleetOfKey = NonNullable<RunnerDeviceKeyOut['fleet']>
+
+interface FleetGroup {
+  fleet: FleetOfKey
+  keys: RunnerDeviceKeyOut[]
+}
+
+/** A key shown inside its fleet's one row: a fleet member's, with nothing of its own to approve. */
+function inFleetRow(k: RunnerDeviceKeyOut): boolean {
+  return !!k.fleet && k.status === 'active' && !k.ecdh_waiting
+}
+
+/** The fleets among `keys`, each with its members' keys, in the order first seen. */
+function fleetGroups(keys: readonly RunnerDeviceKeyOut[]): FleetGroup[] {
+  const out = new Map<string, FleetGroup>()
+  for (const k of keys) {
+    if (!inFleetRow(k)) continue
+    const f = k.fleet as FleetOfKey
+    const g = out.get(f.id) ?? { fleet: f, keys: [] }
+    g.keys.push(k)
+    out.set(f.id, g)
+  }
+  return [...out.values()]
+}
+
+function plural(n: number, one: string): string {
+  return `${n} ${one}${n === 1 ? '' : 's'}`
+}
+
+/** One row for a whole fleet: how many machines, and whether agents wait on it. Its link is
+ *  the fleet's page, where one approval lets every machine open an agent's secrets. */
+function FleetRow({ group, marked }: { group: FleetGroup; marked: boolean }) {
+  const { fleet, keys } = group
+  const waiting = [...new Set(keys.flatMap((k) => k.zk_pending_agents ?? []))].sort()
+  const opens = [...new Map(keys.flatMap((k) => k.can_open ?? []).map((a) => [a.slug, a.name || a.slug])).values()]
+  const page = scopedPath(fleet.workspace, `/settings/topology/fleets/${fleet.id}`)
+  const machines = `${plural(fleet.machines ?? 0, 'machine')}${fleet.standby ? ` (${fleet.standby} standby)` : ''}`
+  return (
+    <li data-testid={`device-key-fleet-${fleet.id}`}
+        className={`flex flex-col gap-2 py-2 sm:flex-row sm:items-center sm:justify-between ${marked ? 'rounded-md bg-primary/5 px-2' : ''}`}>
+      <div className="min-w-0 space-y-0.5">
+        <p className="text-[13px] text-foreground">
+          <Link to={page} className="font-medium text-primary hover:underline">{fleet.name}</Link>
+          <span className="text-muted-foreground">
+            {' · '}cloud fleet · {machines}{opens.length ? ` · can open ${opens.join(', ')}` : ''}
+          </span>
+        </p>
+        <p className="text-[12px]" data-testid={`device-key-fleet-status-${fleet.id}`}>
+          {waiting.length > 0 ? (
+            <Link to={`${page}#agents`} className="text-warning underline">
+              {waiting.length === 1 ? '1 agent' : `${waiting.length} agents`} waiting — open the fleet to give access
+            </Link>
+          ) : (
+            <span className="text-muted-foreground">Its machines are managed on the fleet&rsquo;s page</span>
+          )}
+        </p>
+      </div>
+    </li>
   )
 }

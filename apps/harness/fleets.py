@@ -95,7 +95,7 @@ from .models import (
     Turn,
     WorkspaceRunnerOrder,
 )
-from .routing import EXECUTING, blocking_turn, prime_machine_runners, runner_tenant_slugs_of
+from .routing import EXECUTING, ServingFacts, blocking_turn, prime_machine_runners, runner_tenant_slugs_of
 
 logger = logging.getLogger(__name__)
 
@@ -626,8 +626,9 @@ def join(*, fleet: RunnerFleet, caller_arn: str, name: str, host: str, capabilit
     except IntegrityError:
         raise refuse(f"{instance}: a concurrent join won, or its runner key is another runner's") from None
     _attach_vault(fleet, runner)
-    _give_wraps(fleet, runner_key or key)
+    # Routed first: an agent's copy goes only to a key that serves the agent.
     _put_routes(runner, _current_routing(fleet, exclude=runner))
+    _give_wraps(fleet, runner_key or key)
     activity.emit(activity.RUNNER_PAIRED, workspace=fleet.workspace_id, actor=owner, surface="runner",
                   ref=str(runner.pk), meta={"name": runner.name, "fleet": fleet.name})
     return Joined("joined", runner, runner_key)
@@ -828,8 +829,8 @@ def _join_tree(tree: RunnerFleetTree, *, name: str, entry, vouched: tuple[str, s
     except IntegrityError:
         raise refuse(f"{instance}: a concurrent join won, or {name}'s key is another runner's") from None
     _attach_vault(tree, runner)
-    _give_wraps(tree, key)
     _put_routes(runner, _current_routing(tree, exclude=runner))
+    _give_wraps(tree, key)
     activity.emit(activity.RUNNER_PAIRED, workspace=tree.workspace_id, actor=tree.owner, surface="runner",
                   ref=str(runner.pk), meta={"name": runner.name, "fleet": fleet.name, "tree": tree.workspace_id})
     return runner, key, True
@@ -888,40 +889,92 @@ def _of_holder(runner: Runner, holder) -> bool:
 
 
 def _give_wraps(holder, key: RunnerDeviceKey) -> int:
-    """Hand a new member runner its tree's copy of each vault key. The copy is wrapped
-    to the tree's ECDH key, which the runner's key IS (and only the fleet's role can
-    use, and the member's broker serves to this tree's runner only), so it opens there:
-    ciphertext copied from one row to another, never opened here. Only to a runner of
-    THAT tree. A copy for an older key version is skipped — the vault was rotated, and
-    its next holder gives the live runners the new one."""
+    """Hand a new member runner its tree's copy of each vault key (`_give`)."""
+    return _give(holder, [key])
+
+
+def _give(holder, keys) -> int:
+    """Hand member runners their tree's copy of each vault key: a workspace vault's
+    (the credential set's) and an agent's. The copy is wrapped to the tree's ECDH key,
+    which each runner's key IS (and only the fleet's role can use, and the member's
+    broker serves to this tree's runner only), so it opens there: ciphertext copied from
+    one row to another, never opened here. Only to runners of THAT tree. A copy for an
+    older key version is skipped — the vault was rotated, and its next holder gives the
+    live runners the new one. An agent's copy goes only to a key the agent's own rule
+    lets hold one (`zk.eligible_device_keys`), as a person's grant would."""
     from apps.agents.models import Vault, VaultKeyWrap  # noqa: PLC0415 — agents imports harness
 
     holder_jkt = _key_jkt(holder.ecdh_public_jwk)
     if getattr(holder, "lost_since", None) is not None:
         return 0  # a held tree: its runners get nothing new until its rights are back
-    runner = key.runner
-    if (not holder_jkt or key.ecdh_jkt != holder_jkt or not _of_holder(runner, holder)
-            or runner.owner_id != holder.owner_id or runner.status == Runner.RETIRED
-            or key.status != RunnerDeviceKey.ACTIVE):
+    keys = [k for k in keys
+            if holder_jkt and k.ecdh_jkt == holder_jkt and _of_holder(k.runner, holder)
+            and k.runner.owner_id == holder.owner_id and k.runner.status != Runner.RETIRED
+            and k.status == RunnerDeviceKey.ACTIVE]
+    copies = holder.vault_wraps or {}
+    if not keys or not copies:
         return 0
     given = 0
-    for vault_id, copy in (holder.vault_wraps or {}).items():
-        vault = Vault.objects.filter(pk=vault_id).first()
-        if vault is None or vault.kv != copy.get("kv"):
+    agent_copies: dict = {}
+    for vault in Vault.objects.filter(pk__in=list(copies)).select_related("agent"):
+        copy = copies[str(vault.pk)]
+        if vault.kind == Vault.AGENT:
+            agent = vault.agent
+            if agent is not None and agent.zk_kv and agent.zk_kv == copy.get("kv"):
+                agent_copies[agent] = copy
             continue
-        _, made = VaultKeyWrap.objects.get_or_create(
-            vault=vault, kv=vault.kv, kind=VaultKeyWrap.DEVICE, device_key=key,
-            defaults={"wrap": copy["wrap"], "created_by": holder.owner})
-        given += made
+        if vault.kv != copy.get("kv"):
+            continue
+        for key in keys:
+            _, made = VaultKeyWrap.objects.get_or_create(
+                vault=vault, kv=vault.kv, kind=VaultKeyWrap.DEVICE, device_key=key,
+                defaults={"wrap": copy["wrap"], "created_by": holder.owner})
+            given += made
+    if agent_copies:
+        given += _give_agent_copies(holder, keys, agent_copies)
+    return given
+
+
+def _give_agent_copies(holder, keys: list, copies: dict) -> int:
+    """`copies` ({agent: {"kv", "wrap"}}) to each of `keys` that lacks one at the
+    agent's current version and that the agent's vault lets hold it. Every member of
+    one tree is routed as the tree (`sync_routing`) and owned by its owner, so one
+    approval of a member is an approval of every member; the eligibility check is the
+    same one a person's grant passes, so a copy never reaches a key a grant could not."""
+    from apps.agents.credentials import zk  # noqa: PLC0415 — agents imports harness
+    from apps.agents.models import AgentVaultWrap  # noqa: PLC0415 — as above
+
+    have = set(AgentVaultWrap.objects.filter(kind=AgentVaultWrap.DEVICE, device_key__in=keys,
+                                             agent__in=list(copies), kv=F("agent__zk_kv"))
+               .values_list("agent_id", "device_key_id"))
+    missing = {a: [k for k in keys if (a.pk, k.pk) not in have] for a in copies}
+    missing = {a: ks for a, ks in missing.items() if ks}
+    if not missing:
+        return 0
+    facts = ServingFacts(list({k.runner_id: k.runner for k in keys}.values()), list(missing))
+    given = 0
+    for agent, ks in missing.items():
+        ok = set(zk.eligible_device_keys_qs(agent, facts).filter(pk__in=[k.pk for k in ks])
+                 .values_list("pk", flat=True))
+        for key in ks:
+            if key.pk not in ok:
+                continue
+            _, made = AgentVaultWrap.objects.get_or_create(
+                agent=agent, kv=agent.zk_kv, kind=AgentVaultWrap.DEVICE, device_key=key,
+                defaults={"wrap": copies[agent]["wrap"], "created_by": holder.owner})
+            given += made
     return given
 
 
 def refresh_wraps(holder) -> None:
     """Keep a tree's copy of each vault key at that vault's current version, from any
     of the tree's runners that holds it — so the tree keeps it when no member is left,
-    and a runner that joins after a rotation gets the new key. A tree's copies are read
-    only from its own runners' keys holding its own ECDH key."""
-    from apps.agents.models import VaultKeyWrap  # noqa: PLC0415 — agents imports harness
+    and a runner that joins after a rotation gets the new key — and hand it to every
+    live runner of the tree that lacks it. A tree's copies are read only from its own
+    runners' keys holding its own ECDH key. Workspace vaults (`VaultKeyWrap`) and
+    agents' vaults (`AgentVaultWrap`, keyed by the agent's `Vault`) alike."""
+    from apps.agents.credentials import vault_members  # noqa: PLC0415 — agents imports harness
+    from apps.agents.models import Agent, AgentVaultWrap, VaultKeyWrap  # noqa: PLC0415 — as above
 
     if not holder.ecdh_public_jwk or holder.owner is None:
         return
@@ -932,11 +985,10 @@ def refresh_wraps(holder) -> None:
     changed = False
     # Only from the tree's CURRENT owner's live runners: a retired runner's wraps, or
     # an earlier approver's, are never handed to whoever approves the tree next.
-    rows = (VaultKeyWrap.objects.filter(kind=VaultKeyWrap.DEVICE, device_key__runner__fleet=fleet,
-                                        device_key__runner__fleet_tree=tree,
-                                        device_key__runner__owner_id=holder.owner_id,
-                                        device_key__status=RunnerDeviceKey.ACTIVE,
-                                        device_key__ecdh_jkt=jkt, kv=F("vault__kv"))
+    mine = dict(device_key__runner__fleet=fleet, device_key__runner__fleet_tree=tree,
+                device_key__runner__owner_id=holder.owner_id, device_key__status=RunnerDeviceKey.ACTIVE,
+                device_key__ecdh_jkt=jkt)
+    rows = (VaultKeyWrap.objects.filter(kind=VaultKeyWrap.DEVICE, kv=F("vault__kv"), **mine)
             .exclude(device_key__runner__status=Runner.RETIRED)
             .select_related("vault").order_by("vault_id", "-created_at"))
     for w in rows:
@@ -944,14 +996,73 @@ def refresh_wraps(holder) -> None:
         if have is None or have.get("kv") != w.kv:
             copies[str(w.vault_id)] = {"kv": w.kv, "wrap": w.wrap}
             changed = True
+    agent_rows = (AgentVaultWrap.objects.filter(kind=AgentVaultWrap.DEVICE, kv=F("agent__zk_kv"),
+                                                agent__zk_kv__gt=0, **mine)
+                  .exclude(device_key__runner__status=Runner.RETIRED)
+                  .order_by("agent_id", "-created_at").values_list("agent_id", "kv", "wrap"))
+    newest: dict = {}
+    for agent_id, kv, wrap in agent_rows:
+        newest.setdefault(agent_id, (kv, wrap))
+    if newest:
+        vaults = dict(_agent_vaults(Agent.objects.filter(pk__in=list(newest)), vault_members))
+        for agent_id, (kv, wrap) in newest.items():
+            vid = vaults.get(agent_id)
+            have = copies.get(vid) if vid else None
+            if vid and (have is None or have.get("kv") != kv):
+                copies[vid] = {"kv": kv, "wrap": wrap}
+                changed = True
     if changed:
         type(holder).objects.filter(pk=holder.pk).update(vault_wraps=copies)
         holder.vault_wraps = copies
     # Runners that joined before the tree had a copy get theirs now.
-    for key in (RunnerDeviceKey.objects.select_related("runner")
-                .filter(runner__in=_members_of(holder), status=RunnerDeviceKey.ACTIVE, ecdh_jkt=jkt)
-                .exclude(runner__status=Runner.RETIRED)):
-        _give_wraps(holder, key)
+    _give(holder, list(RunnerDeviceKey.objects.select_related("runner")
+                       .filter(runner__in=_members_of(holder), status=RunnerDeviceKey.ACTIVE, ecdh_jkt=jkt)
+                       .exclude(runner__status=Runner.RETIRED)))
+
+
+def _agent_vaults(agents, vault_members):
+    """(agent id, its `Vault` id as text) — the vault made the first time it is needed."""
+    for agent in agents:
+        vault = vault_members.vault_for_agent(agent)
+        if vault is not None:
+            yield agent.pk, str(vault.pk)
+
+
+def share_device_wraps(device_key_ids) -> int:
+    """A person (or a keeper) just wrapped a vault key to these device keys. When one is
+    a fleet member runner's key carrying its tree's ECDH key, the tree takes the copy NOW
+    and every other live runner of the tree — the standby machines too — gets it at
+    once (`refresh_wraps`), not on the scaler's next tick: one approval covers every
+    machine of the fleet, now and after replacements. Returns how many trees it ran for."""
+    keys = (RunnerDeviceKey.objects.filter(pk__in=list(device_key_ids), runner__fleet__isnull=False,
+                                           status=RunnerDeviceKey.ACTIVE)
+            .exclude(ecdh_jkt="").select_related("runner__fleet__owner", "runner__fleet_tree__owner",
+                                                 "runner__fleet_tree__fleet"))
+    holders = {}
+    for key in keys:
+        holder = holder_of(key.runner)
+        if _key_jkt(holder.ecdh_public_jwk) == key.ecdh_jkt:
+            holders[(type(holder).__name__, holder.pk)] = holder
+    for holder in holders.values():
+        refresh_wraps(holder)
+    return len(holders)
+
+
+def agents_page_path(runner) -> str:
+    """The Agents section of the fleet page of a member runner (workspace-relative), or ""
+    for a runner that is no fleet's: where a person lets the whole fleet open an agent's
+    secrets with one approval."""
+    if not getattr(runner, "fleet_id", None):
+        return ""
+    return f"/settings/topology/fleets/{runner.fleet_id}#agents"
+
+
+def agents_page_url(runner) -> str:
+    """`agents_page_path`, absolute, at the fleet's own workspace; "" when not a member."""
+    from apps.workspaces import links as wslinks  # noqa: PLC0415 — workspaces imports harness
+
+    path = agents_page_path(runner)
+    return wslinks.scoped_url(runner.fleet.workspace_id, path) if path else ""
 
 
 # ── routing: a member is routed as its fleet ────────────────────────────────
@@ -1293,9 +1404,10 @@ def _retire_gone(m: Runner, now: dt.datetime, *, note: str = "retired: its insta
         WorkspaceRunnerOrder.objects.filter(runner=m).delete()
         # A retired runner holds no vault key: its copies go, so nothing can ever hand
         # them on (the tree keeps its own copy while it is approved, `refresh_wraps`).
-        from apps.agents.models import VaultKeyWrap  # noqa: PLC0415 — agents imports harness
+        from apps.agents.models import AgentVaultWrap, VaultKeyWrap  # noqa: PLC0415 — agents imports harness
 
         VaultKeyWrap.objects.filter(kind=VaultKeyWrap.DEVICE, device_key__runner=m).delete()
+        AgentVaultWrap.objects.filter(kind=AgentVaultWrap.DEVICE, device_key__runner=m).delete()
 
 
 def requeue_lost(turn: Turn) -> bool:
