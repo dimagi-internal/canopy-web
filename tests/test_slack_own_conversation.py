@@ -359,3 +359,41 @@ def test_an_unscheduled_turn_still_cannot_bind_a_conversation_never_in_slack(nam
     Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING)
     r = _post(hal_bot, SHARE, {"summary": "x", "channel": "C1", "mode": "bind", "turn_id": str(turn.pk)})
     assert r.status_code == 422 and "never been in a Slack channel" in r.content.decode()
+
+
+# ---- the agent's own login binds its unattended session by claude_session_id --
+
+def _laptop_turn(hal, origin: str, *, key: str, initiator=None) -> Turn:
+    """A live turn of hal's on a laptop box, whose session the runner bound to a Claude id."""
+    from apps.canopy_sessions.models import RunnerBinding
+    from apps.harness import services
+    from apps.harness.models import Runner
+
+    session = Session.objects.create(workspace=hal.workspace, agent=hal, origin=Session.ORIGIN_RUNNER,
+                                     title="daily")
+    box = Runner.objects.create(name=f"box-{key}", kind=Runner.EMDASH, host=f"mac-{key}")
+    RunnerBinding.objects.create(session=session, runner=box, session_key=key, emdash_project="hal",
+                                 transcript_id=f"claude-{key}")
+    turn, _ = services.enqueue_turn(session=session, origin=Turn.ORIGIN_CANOPY_SCHEDULER,
+                                    idempotency_key=key, prompt="/hal:daily")
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, origin=origin, initiator_user=initiator)
+    turn.refresh_from_db()
+    return turn
+
+
+def test_a_scheduled_laptop_turn_binds_its_own_session_by_claude_id(named, linked, hal_bot, hal):
+    turn = _laptop_turn(hal, Turn.ORIGIN_CANOPY_SCHEDULER, key="sched-laptop")
+    named.ts_seq = [NEW_TS]
+    r = _post(hal_bot, SHARE, {"summary": "Today's post.", "channel": "C1", "mode": "bind",
+                               "claude_session_id": "claude-sched-laptop"})
+    assert r.status_code == 200, r.content
+    session = turn.chat_session
+    session.refresh_from_db()
+    assert session.metadata["slack_thread"] == f"slack:{TEAM}:C1:{NEW_TS}"
+
+
+def test_a_session_a_person_started_is_still_refused_to_the_agent(named, linked, alice, hal_bot, hal):
+    _laptop_turn(hal, Turn.ORIGIN_CANOPY_WEB_CHAT, key="person", initiator=alice)
+    r = _post(hal_bot, SHARE, {"summary": "x", "channel": "C1", "mode": "bind",
+                               "claude_session_id": "claude-person"})
+    assert r.status_code == 403 and "only someone who may write" in r.content.decode()
