@@ -13,9 +13,20 @@ named beside each:
   agent (`agent:<slug>` in the stack's `Runners`), and that agent must be listed for the role.
   A runner that serves a workspace tree is always refused: all its agents share one uid, so
   nothing on the box can tell which of them asked;
+* **and a person vouched for that runner's key for that agent.** The request carries the
+  agent's device endorsements (`vouches`, from `GET /api/agents/{slug}/aws-credentials/vouches`),
+  and one of them must be a zk-v1 §7 signature by a key pinned in `VOUCHERS` over
+  `canopy-vault/v1/endorse|<AGENT_IDS[agent]>|device|<jkt>|<jkt>`, where `<jkt>` is the
+  thumbprint of THIS runner's own KMS ECDH key (runners.json `kms_key`, read from KMS here,
+  never from the request). It is the same signature the person makes when they give the agent's
+  vault to that runner. The broker checks it itself, on every request, so canopy-web (which
+  only relays it) cannot make one up. The key is KMS's and outlives the instance, so a
+  replaced machine that keeps its runner's key keeps its vouch. A vouch cannot be withdrawn by
+  deleting it from canopy-web: stop it by taking the runner off the machine, giving the runner
+  a new key, or changing `VOUCHERS`;
 * one JSON line per connection, one JSON line back:
 
-      {"role": "labs-read"}
+      {"role": "labs-read", "vouches": [{"key_jkt", "by_jkt", "sig"}, ...]}
           -> {"Version": 1, "AccessKeyId", "SecretAccessKey", "SessionToken",
               "Expiration", "RoleArn"}        (the AWS CLI's credential_process shape)
       not for this caller        -> {"error": "<reason>", "refused": true}
@@ -47,6 +58,7 @@ any runner.
 from __future__ import annotations
 
 import calendar
+import hashlib
 import json
 import os
 import pathlib
@@ -65,7 +77,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from kms_broker import (  # noqa: E402  (a sibling file in /opt/canopy-runner)
     ConnectionDeadline,
     Credentials,
+    Kms,
     _imds,
+    b64u,
+    b64u_decode,
     peer_uid,
     read_request,
     sigv4_headers,
@@ -82,6 +97,17 @@ ROLES: dict[str, tuple[str, frozenset[str]]] = {
     "labs-read": ("labs-jj-observe-readonly", frozenset({"ada", "hal"})),
     "labs-observe": ("labs-jj-observe-readonly", frozenset({"ada", "hal"})),
 }
+#: Whose vouch counts: vault public keys by their RFC 7638 thumbprint. Jonathan Jackson's
+#: (canopy user 7), the person who approves the agents' AWS grants.
+VOUCHERS: dict[str, dict] = {
+    "WWx6TS76cA9tIlca158Y5ALUoPiWtf2yEN1tUwgUyG4": {
+        "kty": "EC", "crv": "P-256",
+        "x": "hAZj9fIjmwqmfpSj_kLI2Smao8kfm-knvp86pay0QAs",
+        "y": "5Koi93KMJ2Lu6jNZkX4jcAq7zdpg7485nFQqXU9y-pA"},
+}
+#: canopy-web's id of each agent in `ROLES`: a vouch is signed over the agent's id, not its slug.
+AGENT_IDS: dict[str, str] = {"hal": "3", "ada": "5"}
+MAX_VOUCHES = 64
 SESSION_SECONDS = 3600
 REFRESH_BEFORE = 300
 MAX_CONNECTIONS = 16
@@ -199,11 +225,88 @@ class Cache:
             self._items[key] = value
 
 
+# ── a vouch: ECDSA P-256 / SHA-256 verification, stdlib only (it verifies public data, so
+# nothing here is secret and constant time does not matter) ─────────────────────────────
+
+_P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
+_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+_B = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
+_G = (0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296,
+      0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5)
+
+
+def _add(a, b):
+    if a is None:
+        return b
+    if b is None:
+        return a
+    (x1, y1), (x2, y2) = a, b
+    if x1 == x2:
+        if (y1 + y2) % _P == 0:
+            return None
+        lam = (3 * x1 * x1 - 3) * pow(2 * y1, -1, _P) % _P
+    else:
+        lam = (y2 - y1) * pow(x2 - x1, -1, _P) % _P
+    x3 = (lam * lam - x1 - x2) % _P
+    return x3, (lam * (x1 - x3) - y1) % _P
+
+
+def _mul(k: int, pt):
+    out = None
+    while k:
+        if k & 1:
+            out = _add(out, pt)
+        pt = _add(pt, pt)
+        k >>= 1
+    return out
+
+
+def p256_verify(jwk: dict, msg: bytes, sig: str) -> bool:
+    """Is `sig` (b64u IEEE P1363 r||s, as WebCrypto signs) the ECDSA P-256/SHA-256 signature
+    over `msg` by the public `jwk`? Never raises."""
+    try:
+        x = int.from_bytes(b64u_decode(jwk["x"]), "big")
+        y = int.from_bytes(b64u_decode(jwk["y"]), "big")
+        raw = b64u_decode(str(sig))
+    except Exception:  # noqa: BLE001
+        return False
+    if len(raw) != 64 or not (0 < x < _P and 0 < y < _P) or (y * y - x * x * x + 3 * x - _B) % _P:
+        return False
+    r, s = int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")
+    if not (0 < r < _N and 0 < s < _N):
+        return False
+    e = int.from_bytes(hashlib.sha256(msg).digest(), "big")
+    w = pow(s, -1, _N)
+    pt = _add(_mul(e * w % _N, _G), _mul(r * w % _N, (x, y)))
+    return pt is not None and pt[0] % _N == r
+
+
+def thumbprint(jwk: dict) -> str:
+    """RFC 7638 thumbprint of a P-256 public JWK (canopy's `jkt`)."""
+    canon = json.dumps({k: jwk[k] for k in ("crv", "kty", "x", "y")}, separators=(",", ":"), sort_keys=True)
+    return b64u(hashlib.sha256(canon.encode()).digest())
+
+
+def vouched(agent: str, jkt: str, vouches) -> bool:
+    """Did a pinned voucher sign "this key may read this agent" for `jkt` (zk-v1 §7)?"""
+    agent_id = AGENT_IDS.get(agent)
+    if not agent_id or not isinstance(vouches, list):
+        return False
+    msg = f"canopy-vault/v1/endorse|{agent_id}|device|{jkt}|{jkt}".encode()
+    for v in vouches[:MAX_VOUCHES]:
+        if not isinstance(v, dict) or v.get("key_jkt") != jkt:
+            continue
+        signer = VOUCHERS.get(str(v.get("by_jkt") or ""))
+        if signer and p256_verify(signer, msg, v.get("sig") or ""):
+            return True
+    return False
+
+
 def _refuse(why: str) -> dict:
     return {"error": why, "refused": True}
 
 
-def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache,
+def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache, kms,
            now: float | None = None) -> dict:
     """The reply to ONE request line from `uid`. Never raises."""
     runner = runners.get(uid)
@@ -228,6 +331,16 @@ def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache,
     role_name, agents = ROLES[role]
     if agent not in agents:
         return _refuse(f"{role} is not for {agent} on this machine")
+    kms_key = str(runner.get("kms_key") or "")
+    if not kms_key:
+        return _refuse(f"{agent}'s runner here has no key of its own, so nobody can have vouched for it")
+    try:
+        jkt = thumbprint(kms.public_key(kms_key))
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"could not read this runner's key: {str(exc)[:200]}"}
+    if not vouched(agent, jkt, req.get("vouches")):
+        return _refuse(f"nobody this machine trusts has vouched for {agent} on this runner (its key {jkt}): "
+                       "a person vouches when they give the agent's vault to the runner")
     name = str(runner.get("name") or runner.get("id") or uid)
     key = (uid, role, agent)
     now = time.time() if now is None else now
@@ -248,8 +361,8 @@ def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache,
 class Broker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
 
-    def __init__(self, path: str, sts, runners_loader=load_runners, uid_of=peer_uid):
-        self.sts, self.runners_loader, self.uid_of = sts, runners_loader, uid_of
+    def __init__(self, path: str, sts, kms, runners_loader=load_runners, uid_of=peer_uid):
+        self.sts, self.kms, self.runners_loader, self.uid_of = sts, kms, runners_loader, uid_of
         self.cache = Cache()
         self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         super().__init__(path, _Handler)
@@ -288,7 +401,8 @@ class _Handler(socketserver.BaseRequestHandler):
         except ConnectionDeadline:
             return
         reply = ({"error": "request too long"} if line is None
-                 else answer(line.strip(), uid, server.runners_loader(), server.sts, server.cache))
+                 else answer(line.strip(), uid, server.runners_loader(), server.sts, server.cache,
+                             server.kms))
         if "error" in reply:
             _log(f"uid {uid}: {reply['error']}")
         try:
@@ -304,7 +418,8 @@ def serve(path: str = SOCKET_PATH) -> None:
         os.unlink(path)
     except FileNotFoundError:
         pass
-    server = Broker(path, Sts())
+    creds = Credentials()
+    server = Broker(path, Sts(creds), Kms(creds))
     os.chmod(path, 0o666)   # any local process may CONNECT; only a runner uid is answered
     _log(f"listening on {path}; vends {', '.join(sorted(ROLES))}")
     server.serve_forever()

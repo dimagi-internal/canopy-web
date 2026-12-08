@@ -380,3 +380,52 @@ def test_a_superuser_registers_a_key_through_their_act_as_write_permission_but_n
         content_type=J, HTTP_AUTHORIZATION=f"Bearer {token}")
     assert r.status_code == 200, r.content
     assert AwsSealedKey.objects.get(role="labs-readwrite", agent=None).value_zk == value
+
+
+# --- vouches, for the box's AWS broker ----------------------------------------------------------
+
+
+def _broker():
+    import importlib.util
+    import pathlib
+    import sys
+
+    path = pathlib.Path(__file__).resolve().parent.parent / "runner" / "ec2" / "aws_broker.py"
+    sys.path.insert(0, str(path.parent))
+    spec = importlib.util.spec_from_file_location("aws_broker_for_vouches", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    return mod
+
+
+def test_the_agents_machine_reads_the_vouches_the_box_broker_accepts(w, monkeypatch):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+
+    from apps.agents.credentials import zk_endorse
+    from apps.agents.models import AgentVaultEndorsement
+
+    monkeypatch.setattr(zk, "member_ids", lambda agent, facts=None: {w.owner.pk})
+    row, _ = w.devices[w.hal.pk]
+    jj_jwk = UserVaultKeyset.objects.get(user=w.owner).public_jwk
+    r, s = decode_dss_signature(w.jj_priv.sign(
+        zk_endorse.endorse_msg(w.hal.pk, "device", row.ecdh_jkt, row.ecdh_jkt).encode(), ec.ECDSA(hashes.SHA256())))
+    AgentVaultEndorsement.objects.create(
+        agent=w.hal, kind="device", target=row.ecdh_jkt, key_jkt=row.ecdh_jkt, endorser=w.owner,
+        endorser_jkt=device_keys.thumbprint(jj_jwk), sig=ref.b64u(r.to_bytes(32, "big") + s.to_bytes(32, "big")))
+
+    res = pat_client(w.hal_login).get("/api/agents/hal/aws-credentials/vouches")
+    assert res.status_code == 200, res.content
+    body = res.json()
+    assert body["agent_id"] == str(w.hal.pk) and [v["key_jkt"] for v in body["vouches"]] == [row.ecdh_jkt]
+
+    broker = _broker()
+    monkeypatch.setattr(broker, "VOUCHERS", {device_keys.thumbprint(jj_jwk): jj_jwk})
+    monkeypatch.setattr(broker, "AGENT_IDS", {"hal": str(w.hal.pk)})
+    assert broker.thumbprint(row.ecdh_public_jwk) == row.ecdh_jkt
+    assert broker.vouched("hal", row.ecdh_jkt, body["vouches"])
+    other, _ = w.devices[w.ace.pk]
+    assert not broker.vouched("hal", other.ecdh_jkt, body["vouches"])
+
+    # Another agent's login reads nobody's vouches but its own.
+    assert pat_client(w.ace_login).get("/api/agents/hal/aws-credentials/vouches").status_code in (403, 404)

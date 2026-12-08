@@ -1479,7 +1479,8 @@ def test_broker_refuses_other_users(tmp_path, name):
         assert job_uid not in runners and 2001 in runners
         boom = SimpleNamespace(role_arn=lambda *a: pytest.fail("STS was called"),
                                assume=lambda *a, **k: pytest.fail("STS was called"))
-        reply = mod.answer(b'{"role":"labs-observe","agent":"eva"}', job_uid, runners, boom, mod.Cache())
+        kms = SimpleNamespace(public_key=lambda *a: pytest.fail("KMS was called"))
+        reply = mod.answer(b'{"role":"labs-observe","agent":"eva"}', job_uid, runners, boom, mod.Cache(), kms)
     assert "not a runner" in reply["error"], name
 
 
