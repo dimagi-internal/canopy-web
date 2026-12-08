@@ -466,6 +466,7 @@ def device_wrap_missing(agent, request, device_key) -> str:
             vault_alerts.raise_alert(
                 agent, "zk-wrap-missing", user=request.user, runner=device_key.runner,
                 request=request, turn_id=turn_id, route=route, recipients_override=to,
+                device_key=device_key.pk,
                 detail=(f"{_who(request)}'s machine {machine} "
                         f"({device_key.label or device_key.kind}) is approved, but it was never given "
                         f"{agent.slug}'s vault key (kv {agent.zk_kv}), so it cannot read {agent.slug}'s "
@@ -474,6 +475,19 @@ def device_wrap_missing(agent, request, device_key) -> str:
                         + ".")[:500])
     except Exception:  # noqa: BLE001 - an alert hiccup must not turn a 409 into a 500
         logging.getLogger(__name__).exception("zk wrap-missing alert failed for %s", agent.slug)
+    if route != "keeper":
+        try:
+            # The unified alert, now: the person is told by its blocking notice (one per
+            # machine, with the Confirm access button), not by a vault-alert email.
+            from apps.attention.alerts import raise_now  # noqa: PLC0415 — zk loads before the app registry
+
+            from .. import alerts_vault_key  # cycle: alerts_vault_key -> zk (wrap_route)  # noqa: PLC0415
+
+            raised = alerts_vault_key.raise_for(device_key, timezone.now())
+            if raised is not None:
+                raise_now(alerts_vault_key.KIND, raised)
+        except Exception:  # noqa: BLE001 - as above: the refusal stands whatever the alert does
+            logging.getLogger(__name__).exception("vault_key_missing alert failed for %s", agent.slug)
     if route == "keeper":
         return (f"this machine ({machine}) is confirmed for {agent.slug} and a keeper passes it the "
                 f"vault key (kv {agent.zk_kv}) within minutes; nothing to do, try again shortly")

@@ -31,6 +31,7 @@ export const KIND_LABEL: Record<string, string> = {
   turn_failure: 'Failed runs',
   unclaimable_turns: 'Stuck runs',
   device_key_pending: 'Device key',
+  vault_key_missing: 'Vault key',
   agent_cant_run: 'Agent routing',
   agent_token_expiring: 'Agent login',
   approval_request: 'Approval',

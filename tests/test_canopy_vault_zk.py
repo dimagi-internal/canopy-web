@@ -523,18 +523,34 @@ def _endorse(f, *, age=None):
         AgentVaultEndorsement.objects.update(created_at=timezone.now() - age)
 
 
-def test_a_wrap_wait_its_own_person_can_end_is_told_to_them_not_the_owner(fleet, mailoutbox):
+def _unified_tick(monkeypatch):
+    """Run the alert clock over the `vault_key_missing` source alone (its blocking notice
+    is the only mail a missing wrap sends)."""
+    from apps.attention import alerts
+
+    monkeypatch.setattr(alerts, "SOURCES", ["apps.agents.alerts_vault_key"])
+    monkeypatch.setattr(alerts, "send_to_user", lambda *a, **k: False)
+    alerts.tick(timezone.now())
+
+
+def test_a_wrap_wait_its_own_person_can_end_is_told_to_them_not_the_owner(fleet, mailoutbox, monkeypatch):
     """Its person holds a vault key, so only they act (Confirm access): the refusal tells
-    the session how, and the email names them as the reason, not ownership."""
+    the session how, and the one alert links them straight to the machine's row."""
+    from apps.attention.models import Alert
+
     assert _enable(fleet, wraps=[member_wrap(fleet), recovery_wrap(fleet)]).status_code == 200
     res = _resolve(fleet)
     assert res.status_code == 409 and "Confirm access" in res.json()["detail"]
-    alert = AgentCredentialAlert.objects.get()
-    assert alert.context["route"] == "person"
+    row = AgentCredentialAlert.objects.get()
+    assert row.context["route"] == "person" and row.context["device_key"] == str(fleet.device.pk)
+    assert row.notified == {"unified": "vault_key_missing"} and not mailoutbox
+    alert = Alert.objects.get(kind="vault_key_missing")
+    assert alert.title == "Confirm box so it can run Eva"
+    assert alert.url == f"/settings?device_key={fleet.device.pk}#your-runners"
+    _unified_tick(monkeypatch)
     (msg,) = mailoutbox
     assert msg.to == [fleet.user.email]
-    assert "Confirm access" in msg.body and "the machine is yours" in msg.body
-    assert "because you own" not in msg.body
+    assert "Confirm access" in msg.body and f"device_key={fleet.device.pk}" in msg.body
 
 
 def test_an_endorsed_machine_waits_for_a_keeper_and_nobody_is_emailed(fleet, mailoutbox):
@@ -545,22 +561,26 @@ def test_an_endorsed_machine_waits_for_a_keeper_and_nobody_is_emailed(fleet, mai
     assert not AgentCredentialAlert.objects.exists() and not mailoutbox
 
 
-def test_a_keeper_that_sits_on_an_endorsed_machine_reaches_the_owner(fleet, mailoutbox):
+def test_a_keeper_that_sits_on_an_endorsed_machine_reaches_the_owner(fleet, mailoutbox, monkeypatch):
     assert _enable(fleet, wraps=[member_wrap(fleet), recovery_wrap(fleet)]).status_code == 200
     _endorse(fleet, age=zk.KEEPER_GRACE * 2)
     assert _resolve(fleet).status_code == 409
     alert = AgentCredentialAlert.objects.get()
     assert alert.context["route"] == "admin"
+    _unified_tick(monkeypatch)
     (msg,) = mailoutbox
-    assert "Give access" in msg.body and "because you own" in msg.body
+    assert msg.to == [fleet.user.email]
+    assert "Give box access so it can run Eva" in msg.body and "security#cred-device-keys" in msg.body
 
 
-def test_a_machine_whose_person_has_no_vault_key_reaches_the_owner(fleet, mailoutbox):
+def test_a_machine_whose_person_has_no_vault_key_reaches_the_owner(fleet, mailoutbox, monkeypatch):
     assert _enable(fleet, wraps=[member_wrap(fleet), recovery_wrap(fleet)]).status_code == 200
     UserVaultKeyset.objects.filter(user=fleet.user).delete()
     res = _resolve(fleet)
     assert res.status_code == 409 and "an admin" in res.json()["detail"]
     assert AgentCredentialAlert.objects.get().context["route"] == "admin"
+    assert not mailoutbox
+    _unified_tick(monkeypatch)
     assert len(mailoutbox) == 1
 
 
