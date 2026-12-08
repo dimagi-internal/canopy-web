@@ -400,7 +400,40 @@ def resolve_payload(agent, device_key, wanted: set[str] | None) -> tuple[dict, d
     values = {c.name: c.value_zk for c in qs}
     w = (AgentVaultWrap.objects.filter(agent=agent, kv=agent.zk_kv, kind="device",
                                        device_key=device_key).first() if agent.zk_kv else None)
+    if w is None and agent.zk_kv:
+        w = fleet_copy(agent, device_key)
     return values, (w.wrap if w is not None else None)
+
+
+def fleet_copy(agent, device_key):
+    """A fleet member's copy of `agent`'s vault key, made from a sibling's: the wrap, or None.
+
+    Every member of one fleet tree holds the same ECDH key (the tree's KMS key, which only
+    the fleet's role can use), and a device wrap is bound to the ECDH key's thumbprint, not
+    to the device row. So once a person has given the agent's key to ANY member, it opens
+    on every other: the ciphertext is copied to this member's row, never opened, exactly as
+    `fleets._give_wraps` copies a workspace vault's. Only from an ACTIVE key of a live runner
+    of the SAME tree (fleet and tree) and owner, with the same ECDH thumbprint, at the
+    agent's current kv. Without it every new or replacement member was a new machine to
+    confirm, for every zero-knowledge agent (`vault_key_missing`)."""
+    runner = device_key.runner
+    if not device_key.ecdh_jkt or runner.fleet_id is None or device_key.status != RunnerDeviceKey.ACTIVE:
+        return None
+    sibling = (AgentVaultWrap.objects
+               .filter(agent=agent, kv=agent.zk_kv, kind=AgentVaultWrap.DEVICE,
+                       device_key__ecdh_jkt=device_key.ecdh_jkt,
+                       device_key__status=RunnerDeviceKey.ACTIVE,
+                       device_key__runner__fleet_id=runner.fleet_id,
+                       device_key__runner__fleet_tree_id=runner.fleet_tree_id,
+                       device_key__runner__owner_id=runner.owner_id)
+               .exclude(device_key=device_key).exclude(device_key__runner__status="retired")
+               .order_by("-created_at").first())
+    if sibling is None:
+        return None
+    wrap, _ = AgentVaultWrap.objects.get_or_create(
+        agent=agent, kv=agent.zk_kv, kind=AgentVaultWrap.DEVICE, device_key=device_key,
+        defaults={"wrap": sibling.wrap, "created_by": sibling.created_by})
+    return wrap
 
 
 def _who(request) -> str:

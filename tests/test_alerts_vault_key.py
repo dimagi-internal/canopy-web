@@ -129,3 +129,54 @@ def test_a_second_machine_inside_the_hour_is_still_recorded(box):
                                     route="person", device_key=other_key.pk) is not None
     assert {r.subject_key for r in src.reconcile(timezone.now())} == {
         f"vault_key:{box['key'].pk}", f"vault_key:{other_key.pk}"}
+
+
+# ---- a fleet member gets its sibling's copy (`zk.fleet_copy`) --------------------------------
+
+def _fleet_member(box, fleet, name, jkt, *, tree=None):
+    runner = Runner.objects.create(name=name, kind=Runner.CLOUD, owner=box["jj"], status=Runner.ONLINE,
+                                   workspace=box["ws"], last_heartbeat_at=timezone.now(), capabilities={},
+                                   fleet=fleet, fleet_tree=tree)
+    return RunnerDeviceKey.objects.create(runner=runner, kind=RunnerDeviceKey.SOFTWARE, jkt=f"s-{name}",
+                                          ecdh_jkt=jkt, status=RunnerDeviceKey.ACTIVE)
+
+
+def _fleet(box):
+    import uuid
+
+    from apps.harness.models import RunnerCredentialSet, RunnerFleet
+
+    n = uuid.uuid4().hex[:8]
+    cset = RunnerCredentialSet.objects.create(name=f"s-{n}", workspace=box["ws"], owner=box["jj"])
+    return RunnerFleet.objects.create(name=f"fleet-{n}", workspace=box["ws"], owner=box["jj"],
+                                      credential_set=cset, role_arn=f"arn:{n}", role_jkt=f"j-{n}",
+                                      group_name=f"g-{n}", region="us-east-1", status=RunnerFleet.ACTIVE)
+
+
+def test_a_new_fleet_member_gets_the_agents_key_its_sibling_holds(box):
+    from apps.agents.credentials import zk
+
+    ada = box["agents"][0]
+    fleet = _fleet(box)
+    first = _fleet_member(box, fleet, "dimagi-fleet-1-a", "fleet-ecdh")
+    AgentVaultWrap.objects.create(agent=ada, kv=1, kind=AgentVaultWrap.DEVICE, device_key=first,
+                                  wrap={"ct": "x"}, created_by=box["jj"])
+    second = _fleet_member(box, fleet, "dimagi-fleet-1-b", "fleet-ecdh")
+    _, wrap = zk.resolve_payload(ada, second, None)
+    assert wrap == {"ct": "x"}  # the same ciphertext: it opens on the fleet's one ECDH key
+    assert AgentVaultWrap.objects.filter(agent=ada, device_key=second).exists()
+
+
+def test_no_copy_across_a_different_ecdh_key_fleet_or_a_revoked_sibling(box):
+    from apps.agents.credentials import zk
+
+    ada = box["agents"][0]
+    fleet, other_fleet = _fleet(box), _fleet(box)
+    first = _fleet_member(box, fleet, "dimagi-fleet-1-a", "fleet-ecdh")
+    AgentVaultWrap.objects.create(agent=ada, kv=1, kind=AgentVaultWrap.DEVICE, device_key=first, wrap={"ct": "x"})
+    assert zk.fleet_copy(ada, _fleet_member(box, fleet, "b", "another-ecdh")) is None
+    assert zk.fleet_copy(ada, _fleet_member(box, other_fleet, "c", "fleet-ecdh")) is None
+    assert zk.fleet_copy(ada, box["key"]) is None  # not a fleet member at all
+    first.status = RunnerDeviceKey.REVOKED
+    first.save(update_fields=["status"])
+    assert zk.fleet_copy(ada, _fleet_member(box, fleet, "d", "fleet-ecdh")) is None
