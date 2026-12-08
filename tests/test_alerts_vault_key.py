@@ -56,7 +56,8 @@ def test_one_alert_per_machine_names_every_waiting_agent(box, mailoutbox):
     assert not mailoutbox  # the vault path no longer mails this kind itself
     (r,) = src.reconcile(timezone.now())
     assert r.subject_key == f"vault_key:{box['key'].pk}"
-    assert r.title == "Confirm dimagi-fleet-1 so it can run Ada and Hal"
+    # jj owns both agents, so his row grants directly: Give access, not Confirm access.
+    assert r.title == "Give dimagi-fleet-1 access so it can run Ada and Hal"
     assert r.url == f"/settings?device_key={box['key'].pk}#your-runners"
     assert "agent:ada" in r.scopes and "agent:hal" in r.scopes
     assert "turn t-1" in r.body
@@ -64,7 +65,7 @@ def test_one_alert_per_machine_names_every_waiting_agent(box, mailoutbox):
     a = Alert.objects.get(kind=src.KIND)
     assert a.severity == "blocking"
     (msg,) = mailoutbox  # one machine, one email, however many agents wait on it
-    assert msg.to == ["jj@dimagi.com"] and "Confirm access" in msg.body
+    assert msg.to == ["jj@dimagi.com"] and "Give access" in msg.body
 
 
 def test_only_the_machines_person_is_offered_confirm(box):
@@ -73,6 +74,7 @@ def test_only_the_machines_person_is_offered_confirm(box):
     a = Alert.objects.get(kind=src.KIND)
     mine = src.actions(a, box["jj"])
     assert [x.id for x in mine] == ["confirm", "dismiss"]
+    assert mine[0].label == "Give access"  # he manages ada's vault: his row grants, it does not vouch
     assert mine[0].closes and mine[0].href == f"/settings?device_key={box['key'].pk}#your-runners"
     assert src.actions(a, box["other"]) == []
 
@@ -180,3 +182,16 @@ def test_no_copy_across_a_different_ecdh_key_fleet_or_a_revoked_sibling(box):
     first.status = RunnerDeviceKey.REVOKED
     first.save(update_fields=["status"])
     assert zk.fleet_copy(ada, _fleet_member(box, fleet, "d", "fleet-ecdh")) is None
+
+
+def test_a_member_who_does_not_manage_the_agent_is_told_confirm_access(box):
+    member = _user("member")
+    WorkspaceMembership.objects.create(workspace=box["ws"], user=member, role=WorkspaceMembership.EDITOR)
+    box["runner"].owner = member
+    box["runner"].save(update_fields=["owner"])
+    _refuse(box, box["agents"][0])
+    (r,) = src.reconcile(timezone.now())
+    assert r.title == "Confirm dimagi-fleet-1 so it can run Ada"
+    alerts.tick(timezone.now())
+    a = Alert.objects.get(kind=src.KIND)
+    assert src.actions(a, member)[0].label == "Confirm access"

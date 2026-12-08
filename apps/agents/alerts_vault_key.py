@@ -30,6 +30,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 
+from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from apps.attention.alerts import DISMISS, Action, Raise
@@ -117,6 +118,21 @@ def _turn_line(row) -> str:
     return ""
 
 
+CONFIRM, GIVE = "Confirm access", "Give access"
+
+
+def row_label(key, agents) -> str:
+    """The button the machine's row shows its person for `agents` (`device_key_out`): an
+    agent whose vault they MANAGE is granted directly (Give access, `zk_pending_agents`);
+    one whose vault they are only a member of is signed for (Confirm access,
+    `zk_agents_to_vouch_for`). Naming the other one sends them looking for a button that
+    is not there."""
+    person = get_user_model().objects.filter(pk=vault_members.person_of_device(key)).first()
+    if person is not None and agents and all(a.is_admin(person) for a in agents):
+        return GIVE
+    return CONFIRM
+
+
 def raise_for(key, now, *, refusals=None) -> Raise | None:
     """The alert `key`'s machine needs now, or None when it waits on nobody."""
     wait = waiting(key, now, refusals=refusals)
@@ -129,9 +145,15 @@ def raise_for(key, now, *, refusals=None) -> Raise | None:
     names = _names(agents)
     one = len(agents) == 1
     if len(by_person) == len(agents):
-        title = f"Confirm {runner.name} so it can run {names}"
-        fix = ("Confirm access is one passkey touch on that machine's row in Settings → Your "
-               "runners; a keeper then gives it the key within minutes.")
+        label = row_label(key, by_person)
+        if label == GIVE:
+            title = f"Give {runner.name} access so it can run {names}"
+            fix = ("Give access is one passkey touch on that machine's row in Settings → Your "
+                   "runners.")
+        else:
+            title = f"Confirm {runner.name} so it can run {names}"
+            fix = ("Confirm access is one passkey touch on that machine's row in Settings → Your "
+                   "runners; a keeper then gives it the key within minutes.")
         url = approve_path(key)
     else:
         title = f"Give {runner.name} access so it can run {names}"
@@ -191,7 +213,8 @@ def actions(alert, user) -> list[Action]:
     wait = waiting(key, timezone.now())
     out: list[Action] = []
     if any(route == "person" for _, route, _ in wait) and vault_members.person_of_device(key) == user.pk:
-        out.append(Action("confirm", "Confirm access", True, href=approve_path(key)))
+        mine = [a for a, route, _ in wait if route == "person"]
+        out.append(Action("confirm", row_label(key, mine), True, href=approve_path(key)))
     give = next((a for a, route, _ in wait if route != "person" and a.is_admin(user)), None)
     if give is not None:
         out.append(Action("give", "Give access", True, href=agent_keys_path(give)))
