@@ -2,7 +2,9 @@
 
 Pinned here: which agent asks comes from the uid's entry in runners.json, so a runner that
 serves several agents, another agent's runner, an unlisted agent, an unknown uid and an
-unvended role all get a refusal and NO STS call; the session is stamped with the agent and
+unvended role all get a refusal and NO STS call; so does a request without a pinned voucher's
+signature over (this agent, THIS runner's KMS key), whether it is missing, forged, signed by
+someone else, for another agent or for another key; the session is stamped with the agent and
 the runner; keys are cached per uid; the STS request is a signed AssumeRole whose XML answer
 becomes credential_process JSON; the one-line framing over a real Unix socket; `--install`
 writes its unit; and the file stays stdlib-only (it runs on the box's system python3, as root).
@@ -10,6 +12,7 @@ writes its unit; and the file stays stdlib-only (it runs on the box's system pyt
 from __future__ import annotations
 
 import ast
+import base64
 import importlib.util
 import io
 import json
@@ -22,25 +25,72 @@ import threading
 import urllib.parse
 
 import pytest
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
 _DIR = pathlib.Path(__file__).resolve().parent.parent
 _PATH = _DIR / "aws_broker.py"
 
 RUNNERS = {
-    1001: {"id": "dimagi", "kind": "tree", "slug": "", "name": "cloud-ec2-2", "uid": 1001},
-    1002: {"id": "agent-hal", "kind": "agent", "slug": "hal", "name": "cloud-devops-agent-hal", "uid": 1002},
-    1003: {"id": "agent-eva", "kind": "agent", "slug": "eva", "name": "cloud-devops-agent-eva", "uid": 1003},
+    1001: {"id": "dimagi", "kind": "tree", "slug": "", "name": "cloud-ec2-2", "uid": 1001, "kms_key": "k-tree"},
+    1002: {"id": "agent-hal", "kind": "agent", "slug": "hal", "name": "cloud-devops-agent-hal", "uid": 1002,
+           "kms_key": "k-hal"},
+    1003: {"id": "agent-eva", "kind": "agent", "slug": "eva", "name": "cloud-devops-agent-eva", "uid": 1003,
+           "kms_key": "k-eva"},
     # A tree runner never counts as an agent's, whatever else its entry says.
-    1004: {"id": "odd", "kind": "tree", "slug": "hal", "name": "odd", "uid": 1004},
+    1004: {"id": "odd", "kind": "tree", "slug": "hal", "name": "odd", "uid": 1004, "kms_key": "k-hal"},
+    1005: {"id": "agent-ada", "kind": "agent", "slug": "ada", "name": "cloud-devops-agent-ada", "uid": 1005,
+           "kms_key": "k-ada"},
+    1006: {"id": "agent-ada2", "kind": "agent", "slug": "ada", "name": "keyless", "uid": 1006},
 }
 
 
-@pytest.fixture
-def ab():
+def _jwk(priv) -> dict:
+    n = priv.public_key().public_numbers()
+    b = lambda i: base64.urlsafe_b64encode(i.to_bytes(32, "big")).rstrip(b"=").decode()  # noqa: E731
+    return {"kty": "EC", "crv": "P-256", "x": b(n.x), "y": b(n.y)}
+
+
+def _sign(priv, msg: str) -> str:
+    r, s = decode_dss_signature(priv.sign(msg.encode(), ec.ECDSA(hashes.SHA256())))
+    return base64.urlsafe_b64encode(r.to_bytes(32, "big") + s.to_bytes(32, "big")).rstrip(b"=").decode()
+
+
+VOUCHER = ec.generate_private_key(ec.SECP256R1())
+STRANGER = ec.generate_private_key(ec.SECP256R1())
+KEYS = {name: _jwk(ec.generate_private_key(ec.SECP256R1())) for name in ("k-tree", "k-hal", "k-eva", "k-ada")}
+
+
+class FakeKms:
+    def __init__(self):
+        self.calls = []
+
+    def public_key(self, key_id):
+        self.calls.append(key_id)
+        return KEYS[key_id]
+
+
+def _load():
     spec = importlib.util.spec_from_file_location("aws_broker", _PATH)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)  # type: ignore[union-attr]
     return mod
+
+
+@pytest.fixture
+def ab(monkeypatch):
+    mod = _load()
+    jwk = _jwk(VOUCHER)
+    monkeypatch.setattr(mod, "VOUCHERS", {mod.thumbprint(jwk): jwk})
+    return mod
+
+
+def vouch(ab, agent, key="k-hal", signer=VOUCHER, by=None, agent_id=None):
+    jkt = ab.thumbprint(KEYS[key])
+    aid = agent_id or ab.AGENT_IDS[agent]
+    return {"key_jkt": jkt, "by_jkt": by or ab.thumbprint(_jwk(VOUCHER)),
+            "sig": _sign(signer, f"canopy-vault/v1/endorse|{aid}|device|{jkt}|{jkt}")}
 
 
 class FakeSts:
@@ -56,8 +106,12 @@ class FakeSts:
                 "Expiration": "2099-01-01T00:00:00Z", "RoleArn": role_arn}
 
 
-def _ask(ab, sts, cache, uid=1002, **req):
-    return ab.answer(json.dumps(req).encode(), uid, RUNNERS, sts, cache)
+def _ask(ab, sts, cache, uid=1002, kms=None, **req):
+    if "vouches" not in req:
+        agent = RUNNERS.get(uid, {}).get("slug") or "hal"
+        key = RUNNERS.get(uid, {}).get("kms_key") or "k-hal"
+        req["vouches"] = [vouch(ab, agent, key=key)] if agent in ab.AGENT_IDS else []
+    return ab.answer(json.dumps(req).encode(), uid, RUNNERS, sts, cache, kms or FakeKms())
 
 
 @pytest.mark.parametrize("uid, req, why", [
@@ -78,6 +132,79 @@ def test_refused_without_asking_aws(ab, uid, req, why):
     assert sts.calls == []
 
 
+def test_ada_gets_it_on_her_own_runner(ab):
+    sts = FakeSts()
+    assert "AccessKeyId" in _ask(ab, sts, ab.Cache(), uid=1005, role="labs-read")
+    assert sts.calls[0]["source_identity"] == "canopy-agent-ada"
+
+
+@pytest.mark.parametrize("vouches", [
+    pytest.param([], id="none"),
+    pytest.param(None, id="null"),
+    pytest.param("nope", id="not-a-list"),
+    pytest.param(lambda ab: [vouch(ab, "hal", signer=STRANGER)], id="forged-by-the-voucher's-name"),
+    pytest.param(lambda ab: [vouch(ab, "hal", signer=STRANGER, by=ab.thumbprint(_jwk(STRANGER)))],
+                 id="someone-not-pinned"),
+    pytest.param(lambda ab: [vouch(ab, "hal", agent_id="5")], id="for-another-agent"),
+    pytest.param(lambda ab: [vouch(ab, "hal", key="k-eva")], id="for-another-runner's-key"),
+    pytest.param(lambda ab: [{**vouch(ab, "hal"), "key_jkt": "x"}], id="names-another-key"),
+    pytest.param(lambda ab: [{**vouch(ab, "hal"), "sig": "AA"}], id="short-signature"),
+])
+def test_refused_without_a_vouch_for_this_agent_on_this_key(ab, vouches):
+    sts = FakeSts()
+    vouches = vouches(ab) if callable(vouches) else vouches
+    out = _ask(ab, sts, ab.Cache(), role="labs-read", vouches=vouches)
+    assert "vouched" in out["error"] and out["refused"] is True
+    assert sts.calls == []
+
+
+def test_a_runner_with_no_key_of_its_own_is_refused(ab):
+    sts = FakeSts()
+    out = _ask(ab, sts, ab.Cache(), uid=1006, role="labs-read", vouches=[vouch(ab, "ada", key="k-ada")])
+    assert out["refused"] is True and "no key of its own" in out["error"]
+    assert sts.calls == []
+
+
+def test_the_vouch_is_checked_even_with_keys_cached(ab):
+    sts, cache = FakeSts(), ab.Cache()
+    assert "AccessKeyId" in _ask(ab, sts, cache, role="labs-read")
+    assert _ask(ab, sts, cache, role="labs-read", vouches=[])["refused"] is True
+
+
+def test_one_good_vouch_among_junk_is_enough(ab):
+    sts = FakeSts()
+    vs = ["junk", {"key_jkt": 1}, vouch(ab, "hal", signer=STRANGER), vouch(ab, "hal")]
+    assert "AccessKeyId" in _ask(ab, sts, ab.Cache(), role="labs-read", vouches=vs)
+
+
+def test_a_kms_failure_is_an_error_not_a_refusal(ab):
+    class Down(FakeKms):
+        def public_key(self, key_id):
+            raise RuntimeError("KMS GetPublicKey answered 400 AccessDeniedException")
+
+    sts = FakeSts()
+    out = _ask(ab, sts, ab.Cache(), role="labs-read", kms=Down())
+    assert "AccessDenied" in out["error"] and "refused" not in out and sts.calls == []
+
+
+def test_the_pinned_voucher_is_jonathans_vault_key():
+    mod = _load()
+    ((jkt, jwk),) = mod.VOUCHERS.items()
+    assert mod.thumbprint(jwk) == jkt == "WWx6TS76cA9tIlca158Y5ALUoPiWtf2yEN1tUwgUyG4"
+    assert mod.AGENT_IDS == {"hal": "3", "ada": "5"}
+    assert set(mod.AGENT_IDS) == set().union(*(agents for _, agents in mod.ROLES.values()))
+
+
+def test_p256_verify_agrees_with_cryptography(ab):
+    jwk = _jwk(VOUCHER)
+    sig = _sign(VOUCHER, "hello")
+    assert ab.p256_verify(jwk, b"hello", sig)
+    assert not ab.p256_verify(jwk, b"hellO", sig)
+    assert not ab.p256_verify(_jwk(STRANGER), b"hello", sig)
+    assert not ab.p256_verify({**jwk, "y": jwk["x"]}, b"hello", sig)     # not on the curve
+    assert not ab.p256_verify(jwk, b"hello", "!!")
+
+
 def test_a_refusal_holds_when_the_agents_own_runner_has_keys_cached(ab):
     sts, cache = FakeSts(), ab.Cache()
     assert "AccessKeyId" in _ask(ab, sts, cache, role="labs-read")
@@ -87,7 +214,7 @@ def test_a_refusal_holds_when_the_agents_own_runner_has_keys_cached(ab):
 @pytest.mark.parametrize("line", [b"nope", b"[]", b"\xff"])
 def test_a_malformed_request_is_an_error(ab, line):
     sts = FakeSts()
-    assert "error" in ab.answer(line, 1002, RUNNERS, sts, ab.Cache())
+    assert "error" in ab.answer(line, 1002, RUNNERS, sts, ab.Cache(), FakeKms())
     assert sts.calls == []
 
 
@@ -158,14 +285,15 @@ def test_one_line_over_a_real_unix_socket(ab):
     sts = FakeSts()
     with tempfile.TemporaryDirectory(dir="/tmp") as d:
         path = os.path.join(d, "s")
-        server = ab.Broker(path, sts, runners_loader=lambda: RUNNERS, uid_of=lambda s: 1002)
+        server = ab.Broker(path, sts, FakeKms(), runners_loader=lambda: RUNNERS, uid_of=lambda s: 1002)
         server.cache = ab.Cache()
         t = threading.Thread(target=server.serve_forever, daemon=True)
         t.start()
         try:
             c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             c.connect(path)
-            c.sendall(b'{"role": "labs-read", "agent": "hal"}\n')
+            c.sendall(json.dumps({"role": "labs-read", "agent": "hal", "vouches": [vouch(ab, "hal")]}).encode()
+                      + b"\n")
             reply = json.loads(c.makefile().readline())
             c.close()
         finally:

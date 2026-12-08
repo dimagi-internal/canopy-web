@@ -177,8 +177,16 @@ A runner's turn cannot reach the instance role (it reads the runner seed secrets
 (root, uid from `SO_PEERCRED`) assumes the read-only role for it and hands back an hour of keys in
 `credential_process` shape; its module docstring is the spec. **Only an agent with a runner of its own gets
 one** (`agent:<slug>`, and the agent must be listed for the role in `aws_broker.ROLES`): there the uid IS the
-agent. A tree runner is always refused, because all its agents share one uid. The AWS side agrees
-separately: the role's trust names only the devops box's instance role. So no long-lived key is on the box
+agent. A tree runner is always refused, because all its agents share one uid. **And a person must have
+vouched for that runner for that agent**: the request carries the agent's device endorsements (`canopy aws
+credentials` reads them from `GET /api/agents/{slug}/aws-credentials/vouches`), and the broker itself verifies
+one signed by a key pinned in `aws_broker.VOUCHERS` over the agent's id (`AGENT_IDS`) and the thumbprint of
+the runner's own KMS key, read from KMS, never from the request (`aws_broker.vouched`). It is the vouch a person
+makes when they give the agent's vault to the runner; canopy-web only relays it and cannot make one. The KMS key
+outlives the instance (`ecdh-kms.cfn.yaml` retains it), so a replaced machine, or a fleet member using its
+fleet's key, needs no new vouch; deleting a vouch in canopy-web does not stop the broker, so withdraw it by
+taking the runner off the machine or giving it a new key. The AWS side agrees separately: the role's trust
+names only the instance roles allowed (`RunnerRoleNamePattern`). So no long-lived key is on the box
 or in canopy-web, and neither canopy-web nor another agent's runner can get the role this way.
 **It never vends a write role** (`labs-readwrite`, `labs-config`): those need the live grant a person approved
 (`apps/agents/api_aws.py`, `apps/agents/aws_grants.py`). The canopy CLI asks `canopy aws credentials --role`,

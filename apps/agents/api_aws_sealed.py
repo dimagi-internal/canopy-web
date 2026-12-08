@@ -257,3 +257,34 @@ def agent_aws_sealed_credentials(request: HttpRequest, slug: str, payload: AwsSe
                                        expires_at=grant.sealed_session_expires_at, grant=grant.pk)
     raise ProblemError(404, "No sealed source", detail=f"{agent.slug} has no sealed key or sealed grant for {role}",
                        members={"error": "no_sealed_source"})
+
+
+class AwsVouchOut(Schema):
+    #: The vouched machine's ECDH key thumbprint (`target` and `key_jkt` are the same for a device).
+    key_jkt: str
+    #: The voucher's vault key thumbprint, and their zk-v1 §7 signature (b64u P1363) over
+    #: `canopy-vault/v1/endorse|<agent_id>|device|<key_jkt>|<key_jkt>`.
+    by_jkt: str
+    sig: str
+    by_email: str = ""
+
+
+class AwsVouchesOut(Schema):
+    agent: str
+    agent_id: str
+    vouches: list[AwsVouchOut] = []
+
+
+@router.get("/{slug}/aws-credentials/vouches", response=AwsVouchesOut,
+            summary="Who vouched for the machines that run this agent, for its machine's AWS broker")
+# public signatures over public keys; the box's broker verifies them against keys it pins
+@gate("agent.work", "agent-login")
+def agent_aws_vouches(request: HttpRequest, slug: str):
+    """The people's signed vouches that each machine running this agent may read it (its device
+    endorsements). `canopy aws credentials` hands them to the machine's AWS broker, which gives
+    read-only keys only to a runner whose own key a person it trusts vouched for."""
+    agent = agent_for_work(request, slug, allow_own_login=True,
+                           forbidden=f"{slug}'s vouches need the editor role or above, or the agent's own login")
+    return AwsVouchesOut(agent=agent.slug, agent_id=str(agent.pk), vouches=[
+        AwsVouchOut(key_jkt=e["key_jkt"], by_jkt=e["by_jkt"], sig=e["sig"], by_email=e["by_email"])
+        for e in aws_sealed.agent_devices(agent)["endorsements"] if e["target"] == e["key_jkt"]])

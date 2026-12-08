@@ -8808,6 +8808,28 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/agents/{slug}/aws-credentials/vouches": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Who vouched for the machines that run this agent, for its machine's AWS broker
+         * @description The people's signed vouches that each machine running this agent may read it (its device
+         *     endorsements). `canopy aws credentials` hands them to the machine's AWS broker, which gives
+         *     read-only keys only to a runner whose own key a person it trusts vouched for.
+         */
+        readonly get: operations["agent_aws_vouches"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/aws/sealed-keys": {
         readonly parameters: {
             readonly query?: never;
@@ -39568,6 +39590,32 @@ export interface components {
         readonly AwsSealedCredentialsIn: {
             /** Role */
             readonly role: string;
+        };
+        /** AwsVouchOut */
+        readonly AwsVouchOut: {
+            /** Key Jkt */
+            readonly key_jkt: string;
+            /** By Jkt */
+            readonly by_jkt: string;
+            /** Sig */
+            readonly sig: string;
+            /**
+             * By Email
+             * @default
+             */
+            readonly by_email: string;
+        };
+        /** AwsVouchesOut */
+        readonly AwsVouchesOut: {
+            /** Agent */
+            readonly agent: string;
+            /** Agent Id */
+            readonly agent_id: string;
+            /**
+             * Vouches
+             * @default []
+             */
+            readonly vouches: readonly components["schemas"]["AwsVouchOut"][];
         };
         /** AwsSealedKeyOut */
         readonly AwsSealedKeyOut: {
@@ -73986,6 +74034,28 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["AwsSealedCredentialsOut"];
+                };
+            };
+        };
+    };
+    readonly agent_aws_vouches: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AwsVouchesOut"];
                 };
             };
         };
