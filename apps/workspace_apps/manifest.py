@@ -19,7 +19,8 @@ An app declares what it is, and can do nothing it did not declare:
   static files uploaded with the version (`bundles.py`), whose index (``id``, ``size``,
   ``files``) canopy writes, never the author. A bundle page has no code, slots or sources.
   A member page may say ``"layout": "full"``: drawn at the whole viewport with no canopy header
-  (the frame scrolls itself, so its ``position: fixed`` is the viewport's).
+  (the frame scrolls itself, so its ``position: fixed`` is the viewport's), or ``"chrome": "collapsible"``:
+  canopy's top bar and the app's header fold away as the person scrolls down (`_chrome`).
 * ``settings`` — the knobs a workspace sets without code (careers intro, email
   wording). ``fixtures`` seed a draft's test copy; ``scenarios`` are the
   plain-language checks a version must pass before it is published.
@@ -60,6 +61,10 @@ field): a ``create`` with a key the writer already has updates that record inste
 a personal collection, no link opens one, and its actions are members' own (no email, no ``then``).
 A ``json`` field holds any JSON value up to ``max_kb`` serialized; it is never matched, ordered,
 public, ``set`` or mailed, and its history records that it changed, never its value.
+
+``menu`` (optional) groups the member pages in the app's header: ``primary`` pages shown as tabs, and
+named ``groups`` shown as menus; a page it does not list goes under "More" (`_validate_menu`). Without
+it, canopy shows the tabs that fit and puts the rest under "More".
 
 ``browser`` says which member pages the browser extension's side panel shows, on
 which tab URLs, and what each may ask of the tab's adapter (`browser.py`).
@@ -799,6 +804,84 @@ def _layout(where: str, spec: dict, audience: str) -> dict:
     return {"layout": "full"} if layout == "full" else {}
 
 
+#: How canopy's own chrome (its top bar and the app's header) sits around a member page: "fixed" (the
+#: default) or "collapsible": it folds away as the person scrolls down and comes back on scroll up or
+#: from the header's toggle, whose choice canopy remembers per app (`frontend/src/workspaceApps/appChrome.ts`).
+PAGE_CHROMES = ("fixed", "collapsible")
+
+
+def _chrome(where: str, spec: dict, audience: str) -> dict:
+    """`{"chrome": "collapsible"}` for a member page that lets canopy's chrome fold away, else nothing."""
+    chrome = spec.get("chrome", "fixed")
+    if chrome not in PAGE_CHROMES:
+        _fail(f"{where}.chrome", "must be 'fixed' (the default) or 'collapsible'")
+    if chrome != "collapsible":
+        return {}
+    if audience != "member":
+        _fail(f"{where}.chrome", "only a member page is drawn inside canopy's chrome")
+    if spec.get("layout") == "full":
+        _fail(f"{where}.chrome", "a full-bleed page (\"layout\": \"full\") has no canopy chrome to collapse")
+    return {"chrome": "collapsible"}
+
+
+#: The app header's page menu (`_validate_menu`).
+MAX_MENU_PRIMARY = 12
+MAX_MENU_GROUPS = 6
+MAX_MENU_LABEL = 32
+
+
+def _validate_menu(raw, pages: list[dict]) -> dict | None:
+    """How the app's header groups its member pages: `{"primary": [slug…], "groups": [{"label", "pages"}]}`.
+
+    Each slug names a member page of the app, once. A page it does not list, or one a workspace adds,
+    is shown under "More"; a page the viewer cannot open, or one taken off the menu (`nav: false`), is
+    skipped where it is listed. None when undeclared or empty, so an app without it keeps its shape."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        _fail("menu", 'must be an object: {"primary": [page slugs], "groups": [{"label": …, "pages": [page slugs]}]}')
+    extra = sorted(set(raw) - {"primary", "groups"})
+    if extra:
+        _fail("menu", f"has only 'primary' and 'groups', not {', '.join(map(repr, extra))}")
+    member = {p["slug"] for p in pages if p["audience"] == "member"}
+    seen: set[str] = set()
+
+    def slugs(where: str, lst, cap: int, *, empty_ok: bool) -> list[str]:
+        if not isinstance(lst, list) or (not lst and not empty_ok):
+            _fail(where, "must be a list of page slugs" if empty_ok else "must be a non-empty list of page slugs")
+        if len(lst) > cap:
+            _fail(where, f"at most {cap}")
+        for s in lst:
+            if s not in member:
+                _fail(where, f"'{s}' is not a member page of this app")
+            if s in seen:
+                _fail(where, f"'{s}' is listed twice in the menu")
+            seen.add(s)
+        return list(lst)
+
+    primary = slugs("menu.primary", raw.get("primary", []), MAX_MENU_PRIMARY, empty_ok=True)
+    groups_raw = raw.get("groups", [])
+    if not isinstance(groups_raw, list):
+        _fail("menu.groups", "must be a list of {label, pages}")
+    if len(groups_raw) > MAX_MENU_GROUPS:
+        _fail("menu.groups", f"at most {MAX_MENU_GROUPS}")
+    groups, labels = [], set()
+    for i, g in enumerate(groups_raw):
+        where = f"menu.groups[{i}]"
+        if not isinstance(g, dict) or set(g) - {"label", "pages"}:
+            _fail(where, "must be {label, pages}")
+        label = g["label"].strip() if isinstance(g.get("label"), str) else ""
+        if not label or len(label) > MAX_MENU_LABEL:
+            _fail(f"{where}.label", f"must be 1-{MAX_MENU_LABEL} characters")
+        if label.casefold() in labels:
+            _fail(f"{where}.label", f"'{label}' is used twice")
+        labels.add(label.casefold())
+        groups.append({"label": label, "pages": slugs(f"{where}.pages", g.get("pages"), MAX_PAGES, empty_ok=False)})
+    if not primary and not groups:
+        return None
+    return {"primary": primary, "groups": groups}
+
+
 def _validate_pages(raw, roles: set[str], collections: dict, links: dict | None = None,
                     bundle: dict | None = None) -> list:
     if not isinstance(raw, list) or not raw:
@@ -856,7 +939,8 @@ def _validate_pages(raw, roles: set[str], collections: dict, links: dict | None 
         out.append({"slug": slug, "title": str(spec.get("title") or slug)[:120], "audience": audience,
                     "role": role, "nav": bool(spec.get("nav", True)), "code": code, "sources": sources,
                     "slots": list(slots), "fills": norm_fills, "origin": spec.get("origin", "template"),
-                    "forked": bool(spec.get("forked", False)), **_layout(where, spec, audience)})
+                    "forked": bool(spec.get("forked", False)), **_layout(where, spec, audience),
+                    **_chrome(where, spec, audience)})
     return out
 
 
@@ -879,7 +963,7 @@ def _bundle_page(where: str, spec: dict, slug: str, audience: str, role: str, bu
     return {"slug": slug, "title": str(spec.get("title") or slug)[:120], "audience": audience, "role": role,
             "nav": bool(spec.get("nav", True)), "kind": "bundle", "entry": entry, "code": "", "sources": [],
             "slots": [], "fills": {}, "origin": spec.get("origin", "template"), "forked": False,
-            **_layout(where, spec, audience)}
+            **_layout(where, spec, audience), **_chrome(where, spec, audience)}
 
 
 def _validate_settings(raw) -> dict:
@@ -1204,6 +1288,9 @@ def validate(raw) -> dict:
     ai = _validate_ai(raw.get("ai"))
     if ai is not None:  # likewise
         out["ai"] = ai
+    menu = _validate_menu(raw.get("menu"), pages)
+    if menu is not None:  # likewise
+        out["menu"] = menu
     browser_entries = browser.validate(raw.get("browser"), pages)
     if browser_entries is not None:  # likewise: only when declared
         out["browser"] = browser_entries

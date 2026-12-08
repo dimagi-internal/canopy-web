@@ -166,6 +166,33 @@ stay above it. The frame scrolls itself and ignores its content height (`Dynamic
 `position: fixed` inside it is the viewport's. In the extension's panel it fills the panel below the
 picker, unpadded. A draft's test copy and a switched-off app keep the normal page.
 
+## The app's header on canopy (`frontend/src/workspaceApps/AppHeader.tsx`)
+
+An installed app's page (`WorkspaceAppPage.tsx`) gets the whole width under canopy's top bar,
+unpadded (`AppLayout.tsx`, `appChrome.ts::isAppPagePath`): one compact row of the app's name, its page
+menu and its actions, then the frame. A bundle page is drawn edge to edge and at least the rest of the
+screen tall (the page measures where the frame starts and hands it to `DynamicViewFrame` as
+`--canopy-app-chrome`); a JSX page, drawn by the kit with no margin of its own, gets a narrow gutter.
+What the screen may do in your accounts is an info button there (`DeclaredConnectionsInfo`), not a line
+above the screen.
+
+- **Pages.** Wide, the pages are tabs; whatever does not fit the row folds into "More", measured on
+  every resize (`appNav.ts::fitCount`), and the page you are on always stays a tab (`splitTabs`). On a
+  phone they are one menu named after the current page, every page in it under its group: a scrolling
+  strip of a dozen tabs hides most of them with no sign they are there. Customize and the public pages
+  sit in a "…" menu there and Canopy AI is an icon, so none takes a page's place.
+- **`menu` (optional, top-level; `manifest.py::_validate_menu`).** `{"primary": [slugs], "groups":
+  [{"label", "pages": [slugs]}]}`: primary pages are tabs, each group a menu. Each slug is a member page,
+  listed once. A page it leaves out (one a workspace adds, say) goes under "More"; a listed page the
+  viewer cannot open, or one taken off the menu (`nav: false`), is skipped (`appNav.ts::buildMenu`).
+  Without it every page is a tab and the fitting alone decides what folds.
+- **`"chrome": "collapsible"` (a member page's; `manifest.py::_chrome`).** Canopy's top bar slides away
+  while the person scrolls down and comes back on scroll up (`appChrome.ts::nextAway`), and the app's
+  header sticks to the top as the thin bar. The header's toggle folds the top bar away until it is
+  toggled back, remembered per app in the browser (`appChrome.ts::foldedKey`). The page owns this state
+  and `AppLayout` only reads it, so no other page is affected. Not with `"layout": "full"` (there is no
+  chrome to collapse); a draft's test copy keeps the fixed chrome.
+
 ## Personal collections (a per-person store)
 
 A collection marked `"personal": true` holds each person's own records: settings, layouts and

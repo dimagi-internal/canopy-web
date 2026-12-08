@@ -654,8 +654,9 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
       referrerPolicy="no-referrer"
       className="block w-full border-0"
       // Full-bleed: the host's box is the viewport and the frame scrolls itself. Otherwise a bundle page, an
-      // existing UI that often lays itself out to the window, gets one; a JSX page is as tall as it draws.
-      style={fill ? { height: '100%', width: '100%' } : view.bundle ? { height, minHeight: 'calc(100vh - 12rem)' } : { height }}
+      // existing UI that often lays itself out to the window, gets one — the rest of the screen below the
+      // chrome its host measured (`--canopy-app-chrome`, WorkspaceAppPage); a JSX page is as tall as it draws.
+      style={fill ? { height: '100%', width: '100%' } : view.bundle ? { height, minHeight: 'calc(100dvh - var(--canopy-app-chrome, 12rem))' } : { height }}
       onLoad={() => {
         loads.current += 1
         // The first load is the frame; any later one means the view's code
