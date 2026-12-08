@@ -141,6 +141,12 @@ dev = [
 requires = ["setuptools>=68.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
+[tool.uv]
+# canopy-web runs on CPython only. Locking for PyPy too kept a vulnerable autobahn (via
+# daphne; patched from 26.7.1) in the lock: on PyPy, autobahn 26 pins a cbor2 that
+# webauthn's floor excludes.
+environments = ["platform_python_implementation == 'CPython'"]
+
 [tool.uv.sources]
 # The run-lifecycle core ships in-repo as a standalone installable package; wire
 # it as an editable path dep so `from canopy_agent_runs import ...` resolves under

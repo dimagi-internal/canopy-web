@@ -3,7 +3,9 @@ name = "canopy-kb"
 version = "0.2.0"
 description = "Knowledge bases: build a cited library from a curator's bundle, query it, and describe it as MCP tools (stdlib only; served per workspace project by canopy-web), plus the curator's toolkit (canopy_kb.prep, extra [prep])."
 readme = "README.md"
-requires-python = ">=3.11"
+# 3.11.5, not 3.11: soupsieve (beautifulsoup4's, in [prep]) is patched only from 4.0, which
+# needs 3.11.5; a lower floor makes the lock keep a vulnerable 2.x for older 3.11 patches.
+requires-python = ">=3.11.5"
 dependencies = []
 
 [project.optional-dependencies]
