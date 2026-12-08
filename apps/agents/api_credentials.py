@@ -19,6 +19,7 @@ from apps.api.errors import (
 from apps.api.route_gates import gate
 from apps.harness import acting_person, device_keys
 from apps.harness.device_key_out import agents_key_opens, key_out, zk_agents_waiting_on
+from apps.harness.models import RunnerDeviceKey
 from apps.harness.runners import may_trust_device_keys
 from apps.harness.schemas import DeviceKeyVouchOut, RunnerDeviceKeyOut
 from apps.passkeys import stepup
@@ -31,6 +32,7 @@ from .credentials import (
     vault_members,
     workspace_vaults,
     zk,
+    zk_endorse,
 )
 from .credentials.zk import ZkError
 from .gates import (
@@ -271,6 +273,11 @@ def agent_device_keys(request: HttpRequest, slug: str):
     manages = vault_members.is_admin(
         vault_members.role_of(vault_members.vault_for_agent(agent), request.user))
     unsigned = accounts.unsigned_waiting(agent) if manages else set()
+    # A machine that holds the vault key but that no current member signed for (a copy the
+    # CLI granted carries no signature): a writer seals nothing to it, and the box's AWS
+    # broker vends it nothing, until a manager signs.
+    signed = ({e["target"] for e in zk_endorse.endorsements(agent) if e["kind"] == "device"}
+              if manages and agent.zk_kv > 0 else None)
     out = []
     for k in device_keys.keys_for_agent(agent):
         row = key_out(k, can_manage=may_trust_device_keys(request.user, k.runner))
@@ -279,8 +286,10 @@ def agent_device_keys(request: HttpRequest, slug: str):
             # Approving it will also wrap these (one passkey touch);
             # an approved key lists what it still waits on ("Give access").
             row.zk_pending_agents = zk_agents_waiting_on(request.user, k, assume_active=not k.ecdh_ready)
+        unsigned_holder = (signed is not None and k.ecdh_jkt and k.ecdh_jkt not in signed
+                           and k.status == RunnerDeviceKey.ACTIVE)
         # One that still waits for the vault key is signed for by the grant itself.
-        if k.ecdh_jkt in unsigned and not zk.device_waits(agent, k):
+        if (k.ecdh_jkt in unsigned or unsigned_holder) and not zk.device_waits(agent, k):
             row.zk_sign_agents = [DeviceKeyVouchOut(slug=agent.slug, agent_id=str(agent.pk), kv=agent.zk_kv)]
         out.append(row)
     return out
