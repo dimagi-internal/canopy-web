@@ -13,7 +13,7 @@ The catalog: an approved version is an `AppTemplateVersion` of an `AppTemplate` 
 1. `canopy-runner app pack` makes a deterministic zip; `app submit` (or `POST /api/local-apps/submissions/`) sends it. The server never runs it: `package.read` checks limits, paths and the manifest, and `package.facts` lists what reaches the network or starts processes.
 2. Submitting files the approval. Its snapshot names the sha256, so what is approved is what ships. The review page (`/w/<ws>/apps/personal/review/<id>`) shows the diff from the last release. Approving needs a superuser who didn't submit it (`LocalAppRelease.may_approve`). A lone superuser can't submit, since nobody could approve, so an agent or another person does.
 3. Approving creates the immutable catalog version (`services.release`), and the app lists for everyone.
-4. Revoking (`POST …/submissions/<id>/revoke`, superuser) refuses Start and Canopy calls at once, and running copies stop at their next heartbeat (`services.stop_wanted`).
+4. Revoking (`POST …/submissions/<id>/revoke`, its submitter or a superuser) refuses Start and Canopy calls at once, and running copies stop at their next heartbeat (`services.stop_wanted`).
 
 ## Updates
 

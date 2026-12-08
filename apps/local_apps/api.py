@@ -434,6 +434,11 @@ def _may_read_submission(request: HttpRequest, sub: LocalAppSubmission) -> bool:
     return bool(request.user.is_superuser or sub.submitted_by_id == request.user.pk)
 
 
+def _may_revoke(request: HttpRequest, sub: LocalAppSubmission) -> bool:
+    """The login that submitted the version, or a superuser for anyone's."""
+    return bool(request.user.is_superuser or (sub.submitted_by_id and sub.submitted_by_id == request.user.pk))
+
+
 @router.get("/submissions/", response=list[LocalAppSubmissionOut], summary="Local app versions, newest first")
 @gate("superuser", "self")
 def list_local_app_submissions(request: HttpRequest) -> list[LocalAppSubmissionOut]:
@@ -467,7 +472,7 @@ def get_local_app_submission(request: HttpRequest, submission_id: int) -> LocalA
         manifest=sub.manifest,
         facts=sub.facts,
         revoked_reason=sub.revoked_reason,
-        can_revoke=bool(request.user.is_superuser and sub.released_at and not sub.revoked_at),
+        can_revoke=bool(_may_revoke(request, sub) and sub.released_at and not sub.revoked_at),
         **services.review(sub),
     )
 
@@ -475,15 +480,16 @@ def get_local_app_submission(request: HttpRequest, submission_id: int) -> LocalA
 @router.post(
     "/submissions/{submission_id}/revoke", response=LocalAppSubmissionOut, summary="Stop a released version everywhere"
 )
-@gate("superuser", setting=True)
+@gate("superuser", "self", setting=True)
 def revoke_local_app(request: HttpRequest, submission_id: int, payload: LocalAppRevokeIn) -> LocalAppSubmissionOut:
     """Start refuses it, Canopy calls for its runs are refused at once, and running
-    copies are told to stop at their next heartbeat. The reason is shown to people."""
-    if not request.user.is_superuser:
-        raise HttpError(403, "only a Canopy superuser can revoke a version")
+    copies are told to stop at their next heartbeat. The reason is shown to people.
+    The login that submitted a version may revoke it; a superuser may revoke any."""
     sub = LocalAppSubmission.objects.select_related("workspace", "approval").filter(pk=submission_id).first()
     if sub is None:
         raise HttpError(404, "no such submission")
+    if not _may_revoke(request, sub):
+        raise HttpError(403, "only the version's submitter or a Canopy superuser can revoke it")
     if not payload.reason.strip():
         raise HttpError(422, "say why: people whose copy stops are shown this")
     try:
