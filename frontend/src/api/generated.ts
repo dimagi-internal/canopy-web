@@ -4959,6 +4959,7 @@ export interface paths {
          * Stop a released version everywhere
          * @description Start refuses it, Canopy calls for its runs are refused at once, and running
          *     copies are told to stop at their next heartbeat. The reason is shown to people.
+         *     The login that submitted a version may revoke it; a superuser may revoke any.
          */
         readonly post: operations["revoke_local_app"];
         readonly delete?: never;

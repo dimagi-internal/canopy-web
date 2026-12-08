@@ -479,13 +479,27 @@ def test_revoking_stops_every_door(world):
     )
 
 
-def test_only_a_superuser_revokes(world):
+def test_the_submitter_revokes_their_own_version(world):
+    sub = released(world)
+    r = client(world["author"]).post(f"/api/local-apps/submissions/{sub.pk}/revoke", {"reason": "x"}, content_type=J)
+    assert r.status_code == 200, r.content
+    sub.refresh_from_db()
+    assert sub.revoked_at and sub.revoked_by == world["author"]
+
+
+def test_only_its_submitter_or_a_superuser_revokes(world):
     sub = released(world)
     assert (
-        client(world["author"])
+        client(world["other"])
         .post(f"/api/local-apps/submissions/{sub.pk}/revoke", {"reason": "x"}, content_type=J)
         .status_code
         == 403
+    )
+    assert (
+        client(world["root"])
+        .post(f"/api/local-apps/submissions/{sub.pk}/revoke", {"reason": "x"}, content_type=J)
+        .status_code
+        == 200
     )
 
 
