@@ -527,8 +527,8 @@ def device_wrap_missing(agent, request, device_key) -> str:
     if route == "person":
         return (f"this machine ({machine}) has not been given {agent.slug}'s vault key yet (kv "
                 f"{agent.zk_kv}). Its owner confirms it once: canopy-web Settings \u2192 Your runners "
-                f"\u2192 {machine} \u2192 Confirm access (passkey); a keeper then passes it the key "
-                "within minutes. Nobody else needs to act")
+                f"\u2192 {machine} \u2192 Give access or Confirm access, whichever its row shows (passkey). "
+                "Nobody else needs to act")
     return (f"this device holds no vault-key wrap at kv {agent.zk_kv}; an admin of {agent.slug} "
             "must grant it (its owner has been emailed)")
 

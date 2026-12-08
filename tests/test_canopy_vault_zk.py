@@ -545,12 +545,12 @@ def test_a_wrap_wait_its_own_person_can_end_is_told_to_them_not_the_owner(fleet,
     assert row.context["route"] == "person" and row.context["device_key"] == str(fleet.device.pk)
     assert row.notified == {"unified": "vault_key_missing"} and not mailoutbox
     alert = Alert.objects.get(kind="vault_key_missing")
-    assert alert.title == "Confirm box so it can run Eva"
+    assert alert.title == "Give box access so it can run Eva"  # jj manages eva's vault: his row says Give access
     assert alert.url == f"/settings?device_key={fleet.device.pk}#your-runners"
     _unified_tick(monkeypatch)
     (msg,) = mailoutbox
     assert msg.to == [fleet.user.email]
-    assert "Confirm access" in msg.body and f"device_key={fleet.device.pk}" in msg.body
+    assert "Give access" in msg.body and f"device_key={fleet.device.pk}" in msg.body
 
 
 def test_an_endorsed_machine_waits_for_a_keeper_and_nobody_is_emailed(fleet, mailoutbox):
