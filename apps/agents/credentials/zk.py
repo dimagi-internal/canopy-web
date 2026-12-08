@@ -400,7 +400,40 @@ def resolve_payload(agent, device_key, wanted: set[str] | None) -> tuple[dict, d
     values = {c.name: c.value_zk for c in qs}
     w = (AgentVaultWrap.objects.filter(agent=agent, kv=agent.zk_kv, kind="device",
                                        device_key=device_key).first() if agent.zk_kv else None)
+    if w is None and agent.zk_kv:
+        w = fleet_copy(agent, device_key)
     return values, (w.wrap if w is not None else None)
+
+
+def fleet_copy(agent, device_key):
+    """A fleet member's copy of `agent`'s vault key, made from a sibling's: the wrap, or None.
+
+    Every member of one fleet tree holds the same ECDH key (the tree's KMS key, which only
+    the fleet's role can use), and a device wrap is bound to the ECDH key's thumbprint, not
+    to the device row. So once a person has given the agent's key to ANY member, it opens
+    on every other: the ciphertext is copied to this member's row, never opened, exactly as
+    `fleets._give_wraps` copies a workspace vault's. Only from an ACTIVE key of a live runner
+    of the SAME tree (fleet and tree) and owner, with the same ECDH thumbprint, at the
+    agent's current kv. Without it every new or replacement member was a new machine to
+    confirm, for every zero-knowledge agent (`vault_key_missing`)."""
+    runner = device_key.runner
+    if not device_key.ecdh_jkt or runner.fleet_id is None or device_key.status != RunnerDeviceKey.ACTIVE:
+        return None
+    sibling = (AgentVaultWrap.objects
+               .filter(agent=agent, kv=agent.zk_kv, kind=AgentVaultWrap.DEVICE,
+                       device_key__ecdh_jkt=device_key.ecdh_jkt,
+                       device_key__status=RunnerDeviceKey.ACTIVE,
+                       device_key__runner__fleet_id=runner.fleet_id,
+                       device_key__runner__fleet_tree_id=runner.fleet_tree_id,
+                       device_key__runner__owner_id=runner.owner_id)
+               .exclude(device_key=device_key).exclude(device_key__runner__status="retired")
+               .order_by("-created_at").first())
+    if sibling is None:
+        return None
+    wrap, _ = AgentVaultWrap.objects.get_or_create(
+        agent=agent, kv=agent.zk_kv, kind=AgentVaultWrap.DEVICE, device_key=device_key,
+        defaults={"wrap": sibling.wrap, "created_by": sibling.created_by})
+    return wrap
 
 
 def _who(request) -> str:
@@ -466,6 +499,7 @@ def device_wrap_missing(agent, request, device_key) -> str:
             vault_alerts.raise_alert(
                 agent, "zk-wrap-missing", user=request.user, runner=device_key.runner,
                 request=request, turn_id=turn_id, route=route, recipients_override=to,
+                device_key=device_key.pk,
                 detail=(f"{_who(request)}'s machine {machine} "
                         f"({device_key.label or device_key.kind}) is approved, but it was never given "
                         f"{agent.slug}'s vault key (kv {agent.zk_kv}), so it cannot read {agent.slug}'s "
@@ -474,6 +508,19 @@ def device_wrap_missing(agent, request, device_key) -> str:
                         + ".")[:500])
     except Exception:  # noqa: BLE001 - an alert hiccup must not turn a 409 into a 500
         logging.getLogger(__name__).exception("zk wrap-missing alert failed for %s", agent.slug)
+    if route != "keeper":
+        try:
+            # The unified alert, now: the person is told by its blocking notice (one per
+            # machine, with the Confirm access button), not by a vault-alert email.
+            from apps.attention.alerts import raise_now  # noqa: PLC0415 — zk loads before the app registry
+
+            from .. import alerts_vault_key  # cycle: alerts_vault_key -> zk (wrap_route)  # noqa: PLC0415
+
+            raised = alerts_vault_key.raise_for(device_key, timezone.now())
+            if raised is not None:
+                raise_now(alerts_vault_key.KIND, raised)
+        except Exception:  # noqa: BLE001 - as above: the refusal stands whatever the alert does
+            logging.getLogger(__name__).exception("vault_key_missing alert failed for %s", agent.slug)
     if route == "keeper":
         return (f"this machine ({machine}) is confirmed for {agent.slug} and a keeper passes it the "
                 f"vault key (kv {agent.zk_kv}) within minutes; nothing to do, try again shortly")

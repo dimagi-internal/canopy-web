@@ -62,6 +62,12 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   `turn_failure` lifecycle, and stops the box still running it. The canopy plugin's
   credential guard calls it when a tool fails on credentials; agents use
   `canopy turn abort`.
+- **`vault_key_missing` is one alert per machine, not per agent** (`apps/agents/alerts_vault_key.py`):
+  an approved machine refused an agent's secrets for want of its vault key lists every agent
+  waiting on it, links its person straight to Confirm access on that machine's row (or an admin
+  to Give access), and closes when the key arrives. The vault refusal records the row
+  (`AgentCredentialAlert`) and raises this alert at once; it sends no email of its own
+  (`vault_alerts.UNIFIED`).
 - **`unclaimable_turns`'s diagnosis is fleet-wide** and `actions()` runs per viewer
   per read, so it is memoised per process (`MEMO_TTL_S` in `unclaimable.py`);
   `perform` re-checks on a fresh read.

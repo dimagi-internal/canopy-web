@@ -73,6 +73,9 @@ from ..models import Agent, AgentAdmin, AgentCredentialAlert
 logger = logging.getLogger(__name__)
 
 DEBOUNCE = dt.timedelta(hours=1)
+#: Kinds told through a unified alert (`apps/attention`) instead of this module's own
+#: email: kind -> the unified alert's kind.
+UNIFIED = {"zk-wrap-missing": "vault_key_missing"}
 #: `X-Canopy-Read-Purpose` a box sends when it refreshes an agent's credentials
 #: outside a turn (canopy `agent prepare --runner`).
 REFRESH_PURPOSE = "runner-refresh"
@@ -244,7 +247,8 @@ MAX_REPEATS = 20
 
 
 def raise_alert(agent, kind: str, *, detail: str, refs=(), user=None, runner=None,
-                turn_id: str = "", request=None, route: str = "", recipients_override=None):
+                turn_id: str = "", request=None, route: str = "", recipients_override=None,
+                device_key=None):
     """Record (and, unless one of this kind is open this hour, notify) an alert.
     Returns the new row, or None when it only counted against an open one.
 
@@ -253,7 +257,13 @@ def raise_alert(agent, kind: str, *, detail: str, refs=(), user=None, runner=Non
 
     `route` names who can act on it (kept in `context["route"]`, choosing the
     explanation); `recipients_override` emails those people instead of the owner — the
-    person who can end a wait, when it is not the owner (`zk.wrap_route`)."""
+    person who can end a wait, when it is not the owner (`zk.wrap_route`).
+
+    A `zk-wrap-missing` is recorded here but told through the unified alert
+    `vault_key_missing` (`apps/agents/alerts_vault_key.py`): one alert per machine with a
+    Confirm access button, resolved when the key arrives. So it is debounced per runner
+    as well as per agent (a second machine refused inside the hour is its own row, which
+    that alert reads), `device_key` names the refused key, and no email goes from here."""
 
     now = timezone.now()
     context = request_context(request, turn_id) if request is not None else {}
@@ -262,12 +272,15 @@ def raise_alert(agent, kind: str, *, detail: str, refs=(), user=None, runner=Non
         context["software"] = software
     if route:
         context["route"] = route
+    if device_key is not None:
+        context["device_key"] = str(device_key)
     with transaction.atomic():
         # Serialise per agent so two concurrent reads cannot both open an alert.
         Agent.objects.select_for_update().filter(pk=agent.pk).first()
-        open_ = (AgentCredentialAlert.objects
-                 .filter(agent=agent, kind=kind, created_at__gte=now - DEBOUNCE)
-                 .order_by("-created_at").first())
+        open_ = AgentCredentialAlert.objects.filter(agent=agent, kind=kind, created_at__gte=now - DEBOUNCE)
+        if kind in UNIFIED:
+            open_ = open_.filter(runner=runner)
+        open_ = open_.order_by("-created_at").first()
         if open_ is not None:
             repeats = list(open_.repeats or [])
             if len(repeats) < MAX_REPEATS:
@@ -280,7 +293,10 @@ def raise_alert(agent, kind: str, *, detail: str, refs=(), user=None, runner=Non
             user=user if getattr(user, "is_authenticated", False) else None,
             runner=runner, turn_id=(turn_id or "")[:120], context=context,
         )
-    alert.notified = _notify(agent, alert, to=recipients_override)
+    if kind in UNIFIED:
+        alert.notified = {"unified": UNIFIED[kind]}
+    else:
+        alert.notified = _notify(agent, alert, to=recipients_override)
     AgentCredentialAlert.objects.filter(pk=alert.pk).update(notified=alert.notified)
     _record_event(agent, alert)
     return alert
