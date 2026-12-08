@@ -94,9 +94,9 @@ def test_the_plain_strip_parses_before_any_tab_is_answered():
 
 
 def test_a_tick_on_the_strip_does_not_weld_submit_to_a_tab():
-    """The ✔ after an answered tab used to be read as a tab-box glyph, splitting
-    the strip into ["Ask  Dec goals", "Comments   Submit"] — no Submit tab, so
-    the driver stopped one step short of submitting."""
+    """The ✔ after an answered tab is a mark, not a tab-box glyph: read as one,
+    it would split the strip into ["Ask  Dec goals", "Comments   Submit"] with
+    no Submit tab, and the driver would stop one step short of submitting."""
     menu = find_menu(FIRST_TAB_TICKED)
     assert menu.tabs == ["Dec goals", "Comments", "Submit"]
     assert plan_step(menu, QUESTIONS, [[1, 2, 3], []]) == [TAB]
