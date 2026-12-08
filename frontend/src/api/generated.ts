@@ -18802,7 +18802,10 @@ export interface paths {
          *     again, only in the conversation's own channel. To move the conversation to
          *     a fresh thread in one step, use `start_new_slack_thread`. A SCHEDULED turn
          *     (one a schedule fired) whose conversation has never been in Slack may
-         *     `bind` by `turn_id` into the `channel` it names.
+         *     `bind` by `turn_id` into the `channel` it names; so may the agent's own
+         *     login naming that session by `claude_session_id`, and the same holds for a
+         *     turn the agent started itself. A session a person started still needs
+         *     someone who may write in it.
          *
          *     A blank `summary`, or a bind that names no session, is a 422.
          *

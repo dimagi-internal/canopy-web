@@ -199,6 +199,26 @@ def _slack_user(installation: SlackInstallation, user) -> str:
     return slack_id if link.user_id == user.pk else ""
 
 
+def _runs_unattended(user, session: Session) -> bool:
+    """Is `user` the login of the agent running a live turn in `session` that no
+    person started (a schedule fired it, or the agent started it itself)?
+
+    Such a session has no person's choice of channel to override, so the agent
+    may bind it as if it had named the turn by `turn_id` (`share_session`'s
+    `scheduled`). A turn a person started stays theirs: binding it still needs
+    someone who may write in the session.
+    """
+    from apps.harness.models import Turn  # noqa: PLC0415 — as `resolve_turn_session`
+
+    if not getattr(user, "is_authenticated", False):
+        return False
+    turns = (Turn.objects.filter(chat_session=session,
+                                 status__in=list(Turn.NON_TERMINAL - {Turn.QUEUED}))
+             .filter(Q(origin=Turn.ORIGIN_CANOPY_SCHEDULER) | Q(initiator_user=user))
+             .select_related("agent", "chat_session__agent"))
+    return any((agent := turn.acting_agent) is not None and agent.user_id == user.pk for turn in turns)
+
+
 def _agent_identity(user):
     """The agent this canopy user IS (`Agent.user`), or None for a person."""
     from apps.agents.models import Agent
@@ -318,6 +338,8 @@ def share_session(user, *, channel: str, summary: str, mode: str = BROADCAST,
     Its conversation was started by canopy, not by a person, and has never been
     anywhere, so there is no one's choice of channel to override: the agent may
     BIND it into the channel it names. Once bound, the rule above holds again.
+    An agent naming such a session another way (`claude_session_id`) is treated
+    the same, as is one it started itself (`_runs_unattended`).
 
     `actions` are reply buttons under the post (`choices.py`). They need a thread
     bound to a session for a click to reach, so a broadcast cannot carry them.
@@ -331,7 +353,12 @@ def share_session(user, *, channel: str, summary: str, mode: str = BROADCAST,
     if session is not None and not own_turn and mode == BIND:
         from apps.canopy_sessions import access  # noqa: PLC0415 — as `resolve_turn_session`
 
-        if not access.can_write(user, session):
+        if _runs_unattended(user, session):
+            # The agent's own login binding the session its own unattended turn
+            # is running in: the same act, and the same channel rules, as
+            # naming that turn by `turn_id`.
+            own_turn = scheduled = True
+        elif not access.can_write(user, session):
             return ShareResult(CANNOT_WRITE, (
                 "Binding gives a Slack thread this session, so its replies reach it: only someone who may "
                 "write in the session can. Share it as a broadcast instead."))
