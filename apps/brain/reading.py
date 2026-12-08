@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+from itertools import islice
 
 from django.db import transaction
 from django.db.models import CharField, Exists, F, Max, OuterRef, Q, Subquery
@@ -246,6 +247,31 @@ def view_of(run: BrainRun) -> str:
     return transcript_read.narrower(scope, transcript_read.OPENING) if run.purpose == JUDGE else scope
 
 
+def _brief(run: BrainRun, session, room: int):
+    """What a judge reads of a session no person typed in (an agent's dispatched task, a scheduled turn): the
+    opening view serves only a person's typed lines, so it is empty there, and the brief the program sent is what
+    says what the session is about. Served as the opening is, its first `JUDGE_LINES` prompts each cut to
+    `JUDGE_LINE_CHARS`, and only where the feature's scope reaches the conversation (a feature narrowed to what
+    people typed is never shown a program's words). None when there is nothing to serve."""
+    scope = run.capability.scope or transcript_read.FULL
+    if transcript_read.narrower(scope, transcript_read.CONVERSATION) != transcript_read.CONVERSATION:
+        return None
+
+    def opening_line(row, m):
+        return {**digest(row, m), "text": row["text"][:JUDGE_LINE_CHARS]}
+
+    prompts = list(islice((m for m in transcript_read.view_rows(session, transcript_read.CONVERSATION)
+                           if m.role == Message.USER), JUDGE_LINES))
+    messages = []
+    for m in prompts:                                   # each prompt alone: the agent's replies between are not served
+        messages += transcript_read.read(session, view=transcript_read.CONVERSATION, scrub=True,
+                                         after=m.turn_index - 1, limit=1, shape=opening_line).messages
+    chars = sum(map(sent_size, messages))
+    if not messages or chars > room:
+        return None
+    return transcript_read.ReadResult(transcript_read.OPENING, messages, False, chars, None)
+
+
 def _directives(source: BrainSource, cls: str) -> list[str]:
     users = list(source.participants.filter(user__isnull=False).values_list("user_id", flat=True))
     rows = LearningConsent.objects.filter(user_id__in=users, revoked_at__isnull=True)
@@ -382,6 +408,8 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
             room = MAX_CHARS - used
             got = transcript_read.read(source.session, view=view, scrub=True, after=start, max_chars=room,
                                        shape=digest, measure=sent_size)
+            if not got.messages and start is None and view == transcript_read.OPENING:
+                got = _brief(run, source.session, room) or got
             if served and (got.truncated or got.chars > room):
                 page = page[:i]                         # the call is full: this one and the rest come next call
                 break
