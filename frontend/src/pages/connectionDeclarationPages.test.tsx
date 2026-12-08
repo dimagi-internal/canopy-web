@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 const m = vi.hoisted(() => ({ getDynamicView: vi.fn(), getInstalledApp: vi.fn() }))
@@ -17,6 +17,7 @@ vi.mock('./DynamicViewsPage', () => ({ useCanEditViews: () => false }))
 import DynamicViewPage from './DynamicViewPage'
 import WorkspaceAppPage from './WorkspaceAppPage'
 import { hasInlineLauncher, setAssistant } from '@/widget/assistant'
+import { foldedKey } from '@/workspaceApps/appChrome'
 
 const CONNECTIONS = [{ provider: 'salesforce', as: 'viewer', reads: [{ method: 'GET', path: 'query' }], writes: [{ method: 'PATCH', path: 'sobjects/Lead/*' }] }]
 
@@ -43,9 +44,11 @@ describe('an app page', () => {
     </Routes></MemoryRouter>,
   )
 
-  it("says it on a member's page", async () => {
+  it("says it on a member's page, from an info button in the header", async () => {
     m.getInstalledApp.mockResolvedValue(app())
     open('/w/apps/crm')
+    const info = await screen.findByTestId('app-connections-info')
+    await act(async () => { fireEvent.click(info) })
     expect(await screen.findByText(/This screen can use your Salesforce:/)).toBeTruthy()
   })
 
@@ -54,6 +57,7 @@ describe('an app page', () => {
     open('/w/apps/crm?draft=2')
     await screen.findByTestId('frame')
     expect(screen.queryByText(/This screen can use/)).toBeNull()
+    expect(screen.queryByTestId('app-connections-info')).toBeNull()
   })
 
   it('a full-bleed page is the frame alone, over the whole viewport', async () => {
@@ -71,6 +75,31 @@ describe('an app page', () => {
     await screen.findByTestId('frame')
     expect(screen.queryByTestId('app-full-bleed')).toBeNull()
     expect(screen.getByText('TEST COPY')).toBeTruthy()
+  })
+
+  it('a collapsible page offers the toggle and remembers it for the app', async () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v) }, removeItem: (k: string) => { store.delete(k) } })
+    m.getInstalledApp.mockResolvedValue(app({ pages: [{ slug: 'home', title: 'Home', audience: 'member', nav: true, chrome: 'collapsible' }] }))
+    open('/w/apps/crm')
+    const toggle = await screen.findByRole('button', { name: "Hide canopy's top bar" })
+    expect(screen.getByTestId('app-header').className).toContain('sticky')
+    fireEvent.click(toggle)
+    expect(window.localStorage.getItem(foldedKey('w', 'crm'))).toBe('1')
+    expect(screen.getByRole('button', { name: "Show canopy's top bar" })).toBeTruthy()
+    vi.unstubAllGlobals()
+  })
+
+  it("a page that does not opt in, or a draft's test copy of one that does, has no toggle", async () => {
+    m.getInstalledApp.mockResolvedValue(app())
+    open('/w/apps/crm')
+    await screen.findByTestId('frame')
+    expect(screen.queryByTestId('app-chrome-toggle')).toBeNull()
+    cleanup()
+    m.getInstalledApp.mockResolvedValue(app({ draft: { number: 2 }, pages: [{ slug: 'home', title: 'Home', audience: 'member', nav: true, chrome: 'collapsible' }] }))
+    open('/w/apps/crm?draft=2')
+    await screen.findByTestId('frame')
+    expect(screen.queryByTestId('app-chrome-toggle')).toBeNull()
   })
 
   it('offers Canopy AI beside its tabs on a phone, and hides the floating bubble there', async () => {

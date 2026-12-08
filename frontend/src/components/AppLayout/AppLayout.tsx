@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useLayoutEffect, useState, useRef } from 'react'
 import { Outlet, Link, Navigate, matchPath, useLocation, useNavigationType, useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { ChevronDown, CircleHelp } from 'lucide-react'
@@ -29,6 +29,7 @@ import { KeyboardHelp } from '@/components/work/KeyboardHelp'
 import { ACCOUNT_ITEMS, HELP_ITEMS, activeHref, guestNav, isNavEntryActive, menuSections, resolveNav, switchWorkspacePath, type ResolvedNavEntry, type ResolvedNavItem } from './nav'
 import { CanopyWordmark } from '@/brand/CanopyWordmark'
 import { useAppBarHidden } from './appBarStore'
+import { isAppPagePath, useAppChrome } from '@/workspaceApps/appChrome'
 
 /** Most agents a menu item lists; the server holds the same limit. */
 const MENU_MAX_AGENTS = 12
@@ -616,6 +617,29 @@ function AppShell() {
     /\/sessions\/[^/]+/.test(location.pathname)
   // /ide can fold the app bar away for vertical room; its own ☰ brings it back.
   const appBarHidden = useAppBarHidden() && location.pathname.startsWith('/ide')
+  // An installed app's page takes the whole width, unpadded: its own header and frame lay it out
+  // (`WorkspaceAppPage`). One whose page asks for it lets this bar fold away (`appChrome.ts`): sticky,
+  // sliding up while the person scrolls down, gone while the app's toggle has folded it.
+  const appPage = isAppPagePath(location.pathname)
+  const chrome = useAppChrome()
+  const collapsible = appPage && chrome.collapsible
+  const chromeFolded = collapsible && chrome.folded
+  const chromeAway = collapsible && chrome.away && !mobileOpen
+  const headerRef = useRef<HTMLElement>(null)
+  // The bar's height, for the app header that sticks under it (`--canopy-header-h`).
+  useLayoutEffect(() => {
+    const el = headerRef.current
+    if (!collapsible || !el) return
+    const root = document.documentElement
+    const publish = () => root.style.setProperty('--canopy-header-h', `${el.offsetHeight}px`)
+    publish()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(publish)
+    observer?.observe(el)
+    return () => {
+      observer?.disconnect()
+      root.style.removeProperty('--canopy-header-h')
+    }
+  }, [collapsible, chromeFolded])
 
   return (
     <div
@@ -624,9 +648,17 @@ function AppShell() {
         fullBleed ? 'flex h-dvh flex-col overflow-hidden' : 'min-h-screen',
       )}
     >
-      {!appBarHidden && (
-      <header className="shrink-0 border-b border-border bg-background relative">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+      {!appBarHidden && !chromeFolded && (
+      <header
+        ref={headerRef}
+        data-testid="canopy-top-bar"
+        className={clsx(
+          'shrink-0 border-b border-border bg-background',
+          collapsible ? 'sticky top-0 z-30 transition-transform duration-200' : 'relative',
+          chromeAway && '-translate-y-full',
+        )}
+      >
+        <div className={clsx('mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3', appPage ? 'max-w-none' : 'max-w-7xl')}>
           {isAuthed ? (
             <Link to="/home" className="flex min-h-11 shrink-0 items-center text-lg font-semibold text-foreground sm:min-h-0"><CanopyWordmark /></Link>
           ) : (
@@ -746,6 +778,10 @@ function AppShell() {
         // scrolled past its own bottom. `dvh` also follows the mobile URL bar,
         // which `vh` does not.
         <main className="min-h-0 flex-1">{guestElsewhere ? <Navigate to={nav[0].kind === 'link' ? nav[0].item.href : '/home'} replace /> : <Outlet key={tenantKey ?? ''} />}</main>
+      ) : appPage ? (
+        // An app page: the whole width, no gutter or top padding of the shell's own (the app's header
+        // and frame set their own), so the app starts right under the bar.
+        <main className="w-full">{guestElsewhere ? <Navigate to={nav[0].kind === 'link' ? nav[0].item.href : '/home'} replace /> : <Outlet key={tenantKey ?? ''} />}</main>
       ) : (
         // `px-6` unconditionally, on top of the `p-6` several pages set for
         // themselves, spent 96px of a 375px screen on padding — a quarter of the

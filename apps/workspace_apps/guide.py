@@ -143,7 +143,12 @@ the app in a tab, from a click; canopy.page.setParams({board: "7"}) rewrites thi
 parameters in canopy's address bar with no reload (app.params follows; "draft" is canopy's own);
 canopy.clipboard.write(text) copies, from a click; canopy.download(name, mime, data) saves a file
 (text, ArrayBuffer, Uint8Array or Blob, up to 25 MB), from a click. A member page may declare
-"layout": "full" to be drawn at the whole viewport with no canopy header, its frame scrolling itself.
+"layout": "full" to be drawn at the whole viewport with no canopy header, its frame scrolling itself,
+or "chrome": "collapsible" to keep canopy's header but let it fold away as the person scrolls down
+(back on scroll up, or from the header's toggle, remembered per app). An app with many pages may
+declare a top-level "menu": {"primary": [slugs shown as tabs], "groups": [{"label": "Log", "pages":
+[slugs]}]}; a page it leaves out goes under "More". Without it canopy shows the tabs that fit and puts
+the rest under "More"; on a phone the pages are one menu named after the current page.
 An app whose manifest declares "ai": {"purpose": "<what its pages use the model for>"} may call
 canopy.ai.complete({model: "fast" | "smart", system, messages: [{role, content}], max_tokens,
 json_schema, tools, web_search, feature}) from a member page: canopy calls its own model as the

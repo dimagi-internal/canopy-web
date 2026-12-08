@@ -30579,6 +30579,7 @@ export interface components {
             readonly may_manage: boolean;
             /** Pages */
             readonly pages: readonly components["schemas"]["PageOut"][];
+            readonly menu?: components["schemas"]["MenuOut"] | null;
             /** Data Model */
             readonly data_model: {
                 readonly [key: string]: unknown;
@@ -30599,6 +30600,29 @@ export interface components {
             readonly manifest?: {
                 readonly [key: string]: unknown;
             } | null;
+        };
+        /** MenuGroupOut */
+        readonly MenuGroupOut: {
+            /** Label */
+            readonly label: string;
+            /** Pages */
+            readonly pages: readonly string[];
+        };
+        /**
+         * MenuOut
+         * @description How the app's header groups its member pages (`manifest.py::_validate_menu`).
+         */
+        readonly MenuOut: {
+            /**
+             * Primary
+             * @default []
+             */
+            readonly primary: readonly string[];
+            /**
+             * Groups
+             * @default []
+             */
+            readonly groups: readonly components["schemas"]["MenuGroupOut"][];
         };
         /** PageOut */
         readonly PageOut: {
@@ -30662,6 +30686,11 @@ export interface components {
              * @default page
              */
             readonly layout: string;
+            /**
+             * Chrome
+             * @default fixed
+             */
+            readonly chrome: string;
         };
         /**
          * BundleFileIn

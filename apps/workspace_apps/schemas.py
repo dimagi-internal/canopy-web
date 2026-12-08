@@ -124,6 +124,19 @@ class PageOut(Schema):
     bundle_url: str = ""
     #: "page" (inside canopy's header), or "full": the whole viewport, no canopy chrome.
     layout: str = "page"
+    #: "fixed" (canopy's top bar and the app's header stay), or "collapsible": they fold away on scroll.
+    chrome: str = "fixed"
+
+
+class MenuGroupOut(Schema):
+    label: str
+    pages: list[str]
+
+
+class MenuOut(Schema):
+    """How the app's header groups its member pages (`manifest.py::_validate_menu`)."""
+    primary: list[str] = []
+    groups: list[MenuGroupOut] = []
 
 
 class DraftInfoOut(Schema):
@@ -139,6 +152,8 @@ class InstallationOut(InstallationSummaryOut):
     may_maintain: bool
     may_manage: bool
     pages: list[PageOut]
+    #: The manifest's page menu, when it declares one; without it canopy fits what it can and folds the rest.
+    menu: MenuOut | None = None
     #: The collections' fields (labels, types, options) and the settings' values —
     #: what a page needs to draw fields it did not know about (an added question).
     data_model: dict[str, Any]

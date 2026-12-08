@@ -1,21 +1,22 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getInstalledApp, type InstalledApp } from '@/api/workspaceApps'
 import { useAuth } from '@/auth/AuthProvider'
 import type { DeclaredConnection } from '@/dynamicViews/connectionCalls'
-import { DeclaredConnections } from '@/dynamicViews/DeclaredConnections'
 import { useScopedPath } from '@/lib/scopedLinks'
 import { withParams } from '@/dynamicViews/frameOut'
 import { AppFrame } from '@/workspaceApps/AppFrame'
+import { AppHeader } from '@/workspaceApps/AppHeader'
+import { readFolded, setAppChrome, useScrollAway, writeFolded } from '@/workspaceApps/appChrome'
 import { SetupList } from '@/workspaceApps/SetupList'
 import { useWorkspaceList } from '@/workspace/WorkspaceProvider'
-import { CanopyAIButton } from '@/widget/CanopyAIButton'
 import { useInlineLauncher } from '@/widget/assistant'
 
 /**
- * One installed app, for a member: its member pages as tabs (the ones the
- * viewer's app roles reach), the current page drawn in the sandbox. A page's
- * parameters are the query string, so every screen is a copyable link.
+ * One installed app, for a member: its member pages (the ones the viewer's app roles reach) in a
+ * compact header (`AppHeader`), the current page drawn in the sandbox below it across the whole
+ * width `AppLayout` gives an app page. A page's parameters are the query string, so every screen is
+ * a copyable link.
  *
  * `?draft=<id>` opens a draft's TEST COPY instead (maintainers): the draft's
  * version of the app over sample records, where nothing is sent and nothing
@@ -30,8 +31,12 @@ import { useInlineLauncher } from '@/widget/assistant'
  * viewport above canopy's shell (its dialogs and the Canopy AI bubble stay above it), scrolling itself,
  * so `position: fixed` inside it is the viewport's. A draft's test copy keeps the header and banner.
  *
+ * A live member page with `chrome: "collapsible"` lets canopy's top bar fold away as the person
+ * scrolls down (back on scroll up), and its header carries a toggle that folds it away for good,
+ * remembered per app (`appChrome.ts`); the app header then sticks to the top as a thin bar.
+ *
  * On a phone the floating Canopy AI bubble would sit on the app's own rows, so the
- * page offers the panel from a small button beside its tabs instead
+ * header offers the panel from a small button instead
  * (`useInlineLauncher` hides the bubble below `sm` while it is mounted).
  */
 export default function WorkspaceAppPage() {
@@ -58,14 +63,42 @@ export default function WorkspaceAppPage() {
     }
   }, [workspace, appKey, draft])
 
-  if (error) return <div className="p-6 text-sm text-destructive">Couldn’t load the app: {error}</div>
-  if (!app) return <div className="p-6 text-sm text-muted-foreground">Loading…</div>
-
-  const memberPages = app.pages.filter((p) => p.audience === 'member')
-  const publicPages = app.pages.filter((p) => p.audience === 'public')
+  const memberPages = app?.pages.filter((p) => p.audience === 'member') ?? []
+  const publicPages = app?.pages.filter((p) => p.audience === 'public') ?? []
   // In a test copy, public pages are tabs too (previewed as a visitor).
   const tabs = draft ? [...memberPages, ...publicPages] : memberPages
   const page = tabs.find((p) => p.slug === pageSlug) ?? tabs.find((p) => p.nav) ?? tabs[0]
+  const fullBleed = !!app && !!page && page.layout === 'full' && page.audience === 'member' && !draft && app.enabled
+
+  // Canopy's chrome around the page: collapsible only where the live page asks for it.
+  const collapsible = !!app && !!page && page.chrome === 'collapsible' && page.audience === 'member'
+    && !draft && app.enabled && !fullBleed
+  const [folded, setFolded] = useState(false)
+  useEffect(() => { setFolded(collapsible && readFolded(workspace, appKey)) }, [collapsible, workspace, appKey])
+  const away = useScrollAway(collapsible && !folded)
+  useEffect(() => { setAppChrome(collapsible ? { collapsible: true, folded, away } : null) }, [collapsible, folded, away])
+  useEffect(() => () => setAppChrome(null), [])
+  const toggleFolded = useCallback(() => {
+    writeFolded(workspace, appKey, !folded)
+    setFolded(!folded)
+  }, [workspace, appKey, folded])
+
+  // How far down the frame starts, so a bundle page (laid out to its window) is at least the rest of
+  // the screen tall (`DynamicViewFrame`'s `--canopy-app-chrome`), not a guess at the chrome above it.
+  const frameBox = useRef<HTMLDivElement>(null)
+  const [chromeHeight, setChromeHeight] = useState<number | null>(null)
+  useLayoutEffect(() => {
+    const el = frameBox.current
+    if (!el) return
+    const measure = () => setChromeHeight(Math.max(0, Math.round(el.getBoundingClientRect().top + window.scrollY)))
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [app, page?.slug, folded])
+
+  if (error) return <div className="p-6 text-sm text-destructive">Couldn’t load the app: {error}</div>
+  if (!app) return <div className="p-6 text-sm text-muted-foreground">Loading…</div>
+
   const params = Object.fromEntries([...search.entries()].filter(([k]) => k !== 'draft'))
   const go = (slug: string, p: Record<string, string>) => {
     const qs = new URLSearchParams({ ...p, ...(draft ? { draft: String(draft) } : {}) }).toString()
@@ -103,66 +136,66 @@ export default function WorkspaceAppPage() {
     />
   )
   // shared-dialog-exception: not a dialog — the app's page itself, fixed to the viewport (layout "full").
-  if (page && page.layout === 'full' && page.audience === 'member' && !draft && app.enabled) {
+  if (page && fullBleed) {
     return <div className="fixed inset-0 z-40 bg-background" data-testid="app-full-bleed">{frameFor(page, true)}</div>
   }
 
+  // A collapsible page's header sticks: under canopy's top bar while it shows, at the very top once it
+  // has slid or been folded away (AppLayout publishes the bar's height as `--canopy-header-h`).
+  const headerStyle: CSSProperties | undefined = collapsible
+    ? { top: folded || away ? 0 : 'var(--canopy-header-h, 0px)' }
+    : undefined
+  const notices = draft || (app.may_maintain && !draft) || !app.enabled
   return (
-    <div className="mx-auto max-w-7xl p-6">
-      {draft && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-warning bg-warning/10 px-4 py-2 text-sm">
-          <div>
-            <span className="font-semibold">TEST COPY</span> — draft v{app.draft?.number}
-            {app.draft?.origin === 'upgrade' ? ` (template ${app.draft?.template_version})` : ''}. Sample data only; nothing you do
-            here reaches the live app or emails anyone.
-          </div>
-          <div className="flex gap-3">
-            <Link className="font-medium underline" to={scoped(`/apps/${app.key}/customize`)}>Back to the draft</Link>
-            <Link className="underline" to={scoped(`/apps/${app.key}`)}>Leave the test copy</Link>
-          </div>
-        </div>
-      )}
-      <header className="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <div className="text-xs text-muted-foreground"><Link className="hover:underline" to={scoped('/apps')}>Apps</Link></div>
-          <h1 className="text-2xl font-semibold">{app.name}</h1>
-        </div>
-        <nav className="flex flex-wrap items-center gap-1 text-sm">
-          {tabs.filter((p) => p.nav).map((p) => (
-            <Link key={p.slug} to={tabHref(p.slug)}
-              className={`rounded-md px-3 py-1.5 ${p.slug === page?.slug ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted'}`}>
-              {p.title}{p.audience === 'public' ? ' (public)' : ''}
-            </Link>
-          ))}
-          {!draft && publicPages.length > 0 && (
-            <a className="rounded-md px-3 py-1.5 text-muted-foreground hover:bg-muted" target="_blank" rel="noreferrer"
-              href={`${import.meta.env.BASE_URL.replace(/\/$/, '')}${scoped(`/app/${app.key}`)}`}>
-              Public pages{app.public ? '' : ' (not live)'} ↗
-            </a>
+    <div style={chromeHeight === null ? undefined : ({ '--canopy-app-chrome': `${chromeHeight}px` } as CSSProperties)}>
+      <AppHeader
+        appName={app.name}
+        appsHref={scoped('/apps')}
+        pages={tabs.filter((p) => p.nav)}
+        menu={draft ? null : app.menu}
+        active={page?.slug}
+        hrefFor={tabHref}
+        publicPages={!draft && publicPages.length > 0
+          ? { href: `${import.meta.env.BASE_URL.replace(/\/$/, '')}${scoped(`/app/${app.key}`)}`, live: app.public }
+          : null}
+        customize={app.may_maintain && !draft
+          ? { href: scoped(`/apps/${app.key}/customize`), label: `Customize${app.has_draft ? ' (draft open)' : app.upgrade_available ? ' (update available)' : ''}` }
+          : null}
+        connections={page?.audience === 'member' && !draft ? (app.connections as unknown as DeclaredConnection[] | undefined) : undefined}
+        collapse={collapsible ? { folded, onToggle: toggleFolded } : null}
+        style={headerStyle}
+        className={collapsible ? 'sticky z-20 transition-[top] duration-200' : undefined}
+      />
+      {notices && (
+        <div className="px-3 pt-3 sm:px-4">
+          {draft && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-warning bg-warning/10 px-4 py-2 text-sm">
+              <div>
+                <span className="font-semibold">TEST COPY</span> — draft v{app.draft?.number}
+                {app.draft?.origin === 'upgrade' ? ` (template ${app.draft?.template_version})` : ''}. Sample data only; nothing you do
+                here reaches the live app or emails anyone.
+              </div>
+              <div className="flex gap-3">
+                <Link className="font-medium underline" to={scoped(`/apps/${app.key}/customize`)}>Back to the draft</Link>
+                <Link className="underline" to={scoped(`/apps/${app.key}`)}>Leave the test copy</Link>
+              </div>
+            </div>
           )}
-          {app.may_maintain && !draft && (
-            <Link to={scoped(`/apps/${app.key}/customize`)}
-              className="ml-2 rounded-md border border-border px-3 py-1.5 font-medium hover:bg-muted">
-              Customize{app.has_draft ? ' (draft open)' : app.upgrade_available ? ' (update available)' : ''}
-            </Link>
+          {app.may_maintain && !draft && <SetupList workspace={workspace} appKey={app.key} />}
+          {!app.enabled && (
+            <div className="mb-3 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">This app is switched off: only those who manage apps can open it.</div>
           )}
-          <span className="ml-1 sm:hidden" data-testid="app-canopy-ai">
-            <CanopyAIButton />
-          </span>
-        </nav>
-      </header>
-      {app.may_maintain && !draft && <SetupList workspace={workspace} appKey={app.key} />}
-      {!app.enabled && (
-        <div className="mb-3 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">This app is switched off: only those who manage apps can open it.</div>
-      )}
-      {page?.audience === 'member' && !draft && (
-        <DeclaredConnections connections={app.connections as unknown as DeclaredConnection[] | undefined} className="mb-3" />
-      )}
-      {page ? frameFor(page) : (
-        <div className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
-          This app has no page for your role here. Ask a workspace admin for one of its roles.
         </div>
       )}
+      {/* A bundle page is its own UI and lays itself out edge to edge; a JSX page, drawn by canopy's
+          kit with no margin of its own, gets a narrow gutter. Neither is boxed into a max width. */}
+      <div ref={frameBox} className={page?.kind === 'bundle' ? '' : 'px-3 py-3 sm:px-4'}>
+        {page ? frameFor(page) : (
+          <div className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
+            This app has no page for your role here. Ask a workspace admin for one of its roles.
+          </div>
+        )}
+      </div>
     </div>
   )
 }
