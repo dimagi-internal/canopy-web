@@ -218,6 +218,7 @@ export default function WorkspaceAppCustomizePage() {
 
       {app.may_manage && <Publishers workspace={workspace} app={app} />}
       {mayGrant && <Maintainers workspace={workspace} app={app} />}
+      <OfferedAgents app={app} />
       {roleAllows(role, 'integrations') && <Privacy workspace={workspace} app={app} />}
     </div>
   )
@@ -635,6 +636,35 @@ function Settings({ m, busy, save }: { m: Manifest; busy: boolean; save: (ops: R
         Save {changed.length || ''} setting{changed.length === 1 ? '' : 's'} to the draft
       </button>
     </div>
+  )
+}
+
+/** The agents this app offers: an agent of the workspace with an entry for it, and the app roles its access
+ *  list offers that entry to (an `app_role` line). Whoever holds one of those roles reaches the agent here,
+ *  by email and in any chat, held to that entry. Changed on the agent's access page, by its admin. */
+function OfferedAgents({ app }: { app: InstalledApp }) {
+  const scoped = useScopedPath()
+  const agents = app.agents ?? []
+  if (agents.length === 0) return null
+  return (
+    <Section title="Agents this app offers">
+      <ul className="divide-y divide-border text-sm">
+        {agents.map((a) => (
+          <li key={a.slug} className="flex flex-wrap items-baseline justify-between gap-2 py-1.5">
+            <Link className="font-medium hover:underline" to={scoped(`/agents/${a.slug}/settings/roles`)}>{a.name}</Link>
+            <span className="text-muted-foreground">
+              {(a.to_app_roles ?? []).length > 0
+                ? `to everyone with the app role ${(a.to_app_roles ?? []).join(', ')}`
+                : 'to nobody by app role yet'}
+              {a.named_people ? ` · and ${a.named_people} named ${a.named_people === 1 ? 'person' : 'people'}` : ''}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-xs text-muted-foreground">
+        The agent's admin chooses which app roles reach it, on the agent's access page.
+      </p>
+    </Section>
   )
 }
 

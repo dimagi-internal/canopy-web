@@ -133,6 +133,28 @@ def test_access_list_lines_for_everyone_in_the_workspace_do_not_match_a_guest(wo
         assert grants.matches(line, grants.Identity(user=world["editor"], email="editor@dimagi.com", verified=True))
 
 
+def test_an_app_role_line_opens_the_one_app_entry_to_an_app_member_and_nothing_more(world):
+    """The second (and only other) line that names an app member: everyone holding an app role in one app,
+    opening only the agent's entry for that app. It matches them while they hold the role, and no longer."""
+    from apps.agents import app_entries, profile_settings, roles, turn_context  # noqa: PLC0415 — this case only
+
+    agent, guest = world["lead_agent"], world["guest"]
+    AgentGrant.objects.filter(agent=agent).delete()
+    profile_settings.set_app_entry(agent, "household", {}, by=world["owner"])
+    profile_settings.set_app_entry(agent, "secretapp", {}, by=world["owner"])
+    agent.refresh_from_db()
+    entry = app_entries.entry_for_app(agent.interface, "household")
+    r = _client(world["owner"]).post(f"/api/agents/{agent.slug}/access-list", {
+        "kind": "app_role", "app": "household", "app_role": "assistant", "host_site": entry}, content_type=J)
+    assert r.status_code == 201, r.content
+    ctx = turn_context.for_asker(agent, guest, verified=True)
+    assert (ctx.access, ctx.stamped, ctx.held_permissions) == ("confined", entry, [roles.use(entry)])
+    for other in ("ask", app_entries.entry_for_app(agent.interface, "secretapp")):
+        assert turn_context.for_asker(agent, guest, verified=True, requested=other).refused
+    WorkspaceMembership.objects.filter(user=guest, workspace=world["ws"]).update(scope={"apps": {"secretapp": "keeper"}})  # authz-exempt: the test moves her
+    assert turn_context.for_asker(agent, guest, verified=True).refused
+
+
 def test_mail_routes_treat_a_guest_as_a_non_member(world):
     from apps.mail import domains
     from apps.mail.models import MailDomain

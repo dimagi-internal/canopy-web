@@ -16,7 +16,12 @@ export const KIND_OPTIONS: { kind: LineKind; label: string }[] = [
   { kind: 'workspace', label: 'Everyone in a workspace' },
   { kind: 'domain', label: 'Anyone at an email domain (verified)' },
   { kind: 'contact', label: 'Any known visitor or sender' },
+  { kind: 'app_role', label: "Everyone with a role in one of the workspace's apps" },
 ]
+
+/** Kinds a line on ONE agent may name but a workspace default may not: an app-role line opens that
+ *  agent's own entry for the app. */
+export const AGENT_ONLY_KINDS: readonly LineKind[] = ['app_role']
 
 /** Lines that name people only by an address a message can claim: they can give read only or open a
  *  host site, never a role that drives the whole agent. */

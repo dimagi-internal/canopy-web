@@ -159,6 +159,10 @@ class Host(Protocol):
 
     def may_open(self, user, workspace: str, key: str) -> bool: ...
 
+    def line_roles(self, workspace: str, key: str) -> list[str]: ...
+
+    def holds_role(self, user, workspace: str, key: str, role: str) -> bool: ...
+
     def describe(self, workspace: str, key: str, user) -> dict: ...
 
     def query(self, workspace: str, key: str, user, *, collection: str, where: dict | None, order: str,
@@ -193,3 +197,17 @@ def installed(workspace: str, key: str) -> bool:
 def may_open(user, workspace: str, key: str) -> bool:
     """May `user` open the app's pages — a member of its workspace, or a guest whose scope names it?"""
     return _HOST is not None and getattr(user, "is_authenticated", False) and _HOST.may_open(user, workspace, key)
+
+
+def line_roles(workspace: str, key: str) -> list[str]:
+    """The app roles of an installed app that an `app_role` access line may name: the roles it declares
+    for people to hold (never `public`, `member` or `maintainer`). [] when no app is there."""
+    return _HOST.line_roles(workspace, key) if _HOST is not None else []
+
+
+def holds_role(user, workspace: str, key: str, role: str) -> bool:
+    """Does `user` hold app role `role` in the enabled app `key` right now — as a member of its workspace
+    (granted, or by the role's workspace capability) or as an app member whose scope names it? Read fresh
+    on every call, so taking the role or the app membership away cuts an `app_role` line off at once."""
+    return (_HOST is not None and getattr(user, "is_authenticated", False)
+            and _HOST.holds_role(user, workspace, key, role))

@@ -19,7 +19,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
-from . import access, grants, member_access, profile_settings, rolecatalog, roles
+from . import access, app_entries, grants, member_access, profile_settings, rolecatalog, roles
 from .gates import agent_for_admin, agent_for_read
 from .models import Agent, AgentGrant
 from .published_profiles import is_read_mode
@@ -52,7 +52,7 @@ def _out(line: AgentGrant, *, can_edit: bool, warning: str = "") -> AccessLineOu
         scope_workspace=line.workspace_id, kind=line.kind, who=grants.describe(line), role=line.role,
         host_site=line.capability, include_below=line.include_below,
         user_id=line.user_id, subject_workspace=line.subject_workspace_id, at_least=line.at_least,
-        domain=line.domain, verified=line.verified, manual_only=line.manual_only, note=line.note,
+        domain=line.domain, app=line.app, app_role=line.app_role, verified=line.verified, manual_only=line.manual_only, note=line.note,
         granted_by_email=getattr(line.granted_by, "email", None), granted_at=line.granted_at,
         can_edit=can_edit and not line.managed, managed=line.managed)
 
@@ -97,13 +97,19 @@ def _implicit(agent: Agent) -> list[AccessImplicitOut]:
     return out
 
 
-def _fields(payload: AccessLineIn, actor, home: str) -> dict:
+def _fields(payload: AccessLineIn, actor, home: str, *, agent: Agent | None = None) -> dict:
     try:
         fields = grants.check_line(
             actor, home=home, kind=payload.kind, role=payload.role, capability=payload.host_site,
             user_id=payload.user_id, email=payload.email, workspace=payload.workspace,
             at_least=payload.at_least, domain=payload.domain, verified=payload.verified,
-            include_below=payload.include_below)
+            include_below=payload.include_below, scope_is_workspace=agent is None,
+            app=payload.app, app_role=payload.app_role)
+        if fields["kind"] == AgentGrant.APP_ROLE and \
+                app_entries.app_of_entry(getattr(agent, "interface", None), fields["capability"]) != fields["app"]:
+            raise grants.LineError(f"{fields['capability']!r} is not this agent's entry for the app "
+                                   f"{fields['app']!r}: an app-role line opens only that app's entry "
+                                   "(add one under the agent's app entries first)")
     except grants.LineError as exc:
         raise HttpError(422, str(exc)) from exc
     # An approval gate is about driving the whole agent; a host-site line has nothing to gate.
@@ -116,7 +122,7 @@ def _create(scope: dict, fields: dict, actor) -> AgentGrant:
     line.subject_key = AgentGrant.key_of(
         line.kind, user_id=line.user_id, subject_workspace=line.subject_workspace_id,
         at_least=line.at_least, domain=line.domain, include_below=line.include_below,
-        site=line.capability)
+        site=line.capability, app=line.app, app_role=line.app_role)
     if AgentGrant.objects.filter(**scope, subject_key=line.subject_key).exists():
         raise HttpError(409, f"{grants.describe(line)} is already on the list — change that line instead")
     try:
@@ -176,14 +182,17 @@ def _host_sites(agent: Agent) -> list[HostSiteChoiceOut]:
 @gate("agent-admin", setting=True)
 def add_access_line(request: HttpRequest, slug: str, payload: AccessLineIn) -> Status:
     """A line says who has what: a person, everyone in a workspace (optionally also any workspace
-    below it), anyone at an email domain, or a known visitor or sender. What they get is a role
+    below it), anyone at an email domain, a known visitor or sender, or everyone who holds an app
+    role in one of the workspace's apps (`kind: "app_role"`, `app`, `app_role`: a workspace member or
+    an app member, read from the app each time; such a line opens only the agent's entry for that
+    app, `host_site`, never a role). What they get is a role
     (a key from `GET /api/workspaces/{ws}/agent-roles`: the built-ins read_only, read_write and editor,
     and any a workspace defined) or, rarely, one host site (`host_site`, a name from the list's
     `host_sites`). A line that names people only by address (domain, contact) can give a role that
     only reads or opens host sites, never one that drives or changes the agent.
     A line gives a role or one host site, not both and not neither (422)."""
     agent = agent_for_admin(request, slug)
-    line = _create({"agent": agent}, _fields(payload, request.user, agent.workspace_id), request.user)
+    line = _create({"agent": agent}, _fields(payload, request.user, agent.workspace_id, agent=agent), request.user)
     audit.note_change(scope=f"access-list:{agent.slug}", before=None, after=_summary(line),
                       summary=f"added {grants.describe(line)} as {line.role or 'the host site ' + line.capability} "
                               f"on {agent.slug}")

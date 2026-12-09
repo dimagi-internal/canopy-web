@@ -391,14 +391,18 @@ class AgentGrant(models.Model):
     A line sits on ONE agent, or on a workspace (`agent` null) where every agent in that
     workspace and below inherits it unless the agent opts out
     (`Agent.inherit_workspace_defaults`). `who` is a person, everyone in a workspace
-    (optionally at least some workspace role there), or anyone whose address is at a
-    domain. The highest role among a person's matching lines wins.
+    (optionally at least some workspace role there), anyone whose address is at a
+    domain, or everyone who holds one app role in one of the workspace's apps. The highest role among a person's matching lines wins.
     """
 
     PERSON, WORKSPACE, DOMAIN, CONTACT = "person", "workspace", "domain", "contact"
+    #: Everyone who holds one app role in one workspace app of the agent's own workspace: a workspace
+    #: member or an app member. It opens only the agent's entry for that app (`grants.check_line`).
+    APP_ROLE = "app_role"
     KIND_CHOICES = [(PERSON, "A person"), (WORKSPACE, "Everyone in a workspace"),
                     (DOMAIN, "Anyone at an email domain"),
-                    (CONTACT, "A visitor or sender canopy knows, who is not a member")]
+                    (CONTACT, "A visitor or sender canopy knows, who is not a member"),
+                    (APP_ROLE, "Everyone who holds an app role in one of the workspace's apps")]
 
     agent = models.ForeignKey(Agent, null=True, blank=True, on_delete=models.CASCADE,
                               related_name="grants")
@@ -425,6 +429,10 @@ class AgentGrant(models.Model):
     #: request always does.
     domain = models.CharField(max_length=253, blank=True, default="")
     verified = models.BooleanField(default=True)
+    #: `kind=app_role`: the app (its key, installed in `subject_workspace`, the agent's own workspace)
+    #: and the app role it declares; the line names whoever holds that role there, read fresh each time.
+    app = models.CharField(max_length=64, blank=True, default="")
+    app_role = models.CharField(max_length=40, blank=True, default="")
     workspace_delete_hint = "Remove the workspace's default access lines (Settings → Agent defaults) first."
 
     #: What the line grants: ONE role (`apps/agents/roles.py`) or, instead, ONE named host site
@@ -478,9 +486,11 @@ class AgentGrant(models.Model):
 
     @staticmethod
     def key_of(kind, *, user_id=None, subject_workspace=None, at_least="", domain="",
-               include_below=False, site="") -> str:
+               include_below=False, site="", app="", app_role="") -> str:
         if kind == AgentGrant.PERSON:
             key = f"person:{user_id}"
+        elif kind == AgentGrant.APP_ROLE:
+            key = f"app_role:{getattr(subject_workspace, 'pk', subject_workspace)}/{app}:{app_role}"
         else:
             d = (domain or "").lower()
             if kind == AgentGrant.WORKSPACE:
@@ -508,7 +518,7 @@ class AgentGrant(models.Model):
         self.subject_key = self.key_of(
             self.kind, user_id=self.user_id, subject_workspace=self.subject_workspace_id,
             at_least=self.at_least, domain=self.domain, include_below=self.include_below,
-            site=self.capability)
+            site=self.capability, app=self.app, app_role=self.app_role)
         if self.domain:
             self.domain = self.domain.lower()
         kwargs = self._link_role(kwargs)

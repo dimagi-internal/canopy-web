@@ -38,6 +38,9 @@ from .models import AppInstallation, AppRoleGrant
 
 #: The grant-only role that maintains an app, present in every app.
 MAINTAINER = "maintainer"
+#: App roles nobody is given by name, by an app member's scope or an agent's `app_role` access line:
+#: `public` is everyone, `member` is the whole workspace, `maintainer` runs the app.
+NOT_FOR_LINES = frozenset({MAINTAINER, "member", "public"})
 
 
 def roles_for(user, installation: AppInstallation, manifest: dict | None = None) -> set[str]:
@@ -140,7 +143,7 @@ def validate_guest_apps(workspace: str, entries: dict, by) -> dict:
         if inst is None:
             raise guests.ScopeError(f"no app {key!r} in {workspace!r}")
         declared = inst.manifest.get("roles") or {}
-        if not isinstance(role, str) or role in (MAINTAINER, "member", "public") or role not in declared:
+        if not isinstance(role, str) or role in NOT_FOR_LINES or role not in declared:
             raise guests.ScopeError(f"app {key!r} has no role {role!r} an app member can hold "
                                     f"(it declares: {', '.join(sorted(declared)) or 'none'})")
         if by is None or not may_maintain(by, inst):

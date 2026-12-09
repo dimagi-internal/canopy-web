@@ -32,7 +32,8 @@ from ninja import Body, File, Form, Router, Status
 from ninja.errors import HttpError
 from ninja.files import UploadedFile
 
-from apps.agents.models import Agent
+from apps.agents import app_entries
+from apps.agents.models import Agent, AgentGrant
 from apps.api.auth import session_auth
 from apps.api.errors import TYPE_RATE_LIMIT, ProblemError
 from apps.api.route_gates import gate
@@ -46,6 +47,7 @@ from . import ai as app_ai
 from . import tasks as app_tasks
 from .models import LIVE, AppInstallation, AppRoleGrant, AppVersion
 from .schemas import (
+    AppAgentOut,
     ActionIn,
     AiCompleteIn,
     BulkActionIn,
@@ -224,7 +226,32 @@ def _out(request: HttpRequest, inst: AppInstallation, space: str = LIVE) -> Inst
                            pages=[_page_out(m, p) for p in pages], menu=m.get("menu"),
                            data_model=_schema(m), settings=_settings(m),
                            draft=draft, connections=m.get("connections") or [],
-                           manifest=m if maintain else None)
+                           manifest=m if maintain else None, agents=_offered_agents(inst, maintain))
+
+
+def _offered_agents(inst: AppInstallation, maintain: bool) -> list[AppAgentOut]:
+    """The agents of the app's workspace with an entry bound to this app, and the app roles their own
+    `app_role` lines offer that entry to. The access list decides who reaches them; this only shows it."""
+    bound = {a: app_entries.entry_for_app(a.interface, inst.key)
+             for a in Agent.objects.filter(workspace_id=inst.workspace_id).only("pk", "slug", "name", "interface")}
+    bound = {a: e for a, e in bound.items() if e}
+    if not bound:
+        return []
+    lines = AgentGrant.objects.filter(agent__in=list(bound), capability__in=set(bound.values()),
+                                      kind__in=(AgentGrant.APP_ROLE, AgentGrant.PERSON))
+    to: dict[int, set] = {}
+    people: dict[int, int] = {}
+    entry_of = {a.pk: e for a, e in bound.items()}
+    for ln in lines.only("agent_id", "kind", "capability", "app", "app_role"):
+        if ln.capability != entry_of[ln.agent_id]:
+            continue
+        if ln.kind == AgentGrant.APP_ROLE and ln.app == inst.key:
+            to.setdefault(ln.agent_id, set()).add(ln.app_role)
+        elif ln.kind == AgentGrant.PERSON:
+            people[ln.agent_id] = people.get(ln.agent_id, 0) + 1
+    return [AppAgentOut(slug=a.slug, name=a.name, entry=e, to_app_roles=sorted(to.get(a.pk, ())),
+                        named_people=people.get(a.pk, 0) if maintain else None)
+            for a, e in sorted(bound.items(), key=lambda x: x[0].name.lower())]
 
 
 def _where(raw: str) -> dict:
