@@ -213,6 +213,23 @@ def test_a_workspace_cannot_add_then_steps_or_link_actions(world, hiring):
     assert r.status_code == 422 and "then" in r.json()["detail"]
 
 
+@pytest.mark.parametrize("spec,risk", [
+    ({"label": "Add a note", "role": "member", "op": "create", "collection": "note", "input": ["application", "body"]},
+     None),
+    ({"label": "Drop a note", "role": "member", "op": "delete", "collection": "note"}, None),
+])
+def test_an_added_action_is_stored_and_the_draft_still_reads(world, hiring, spec, risk):
+    """An add_action's `action` is its spec (a dict): judging its risk must not use it as a name."""
+    admin = _client(world["admin"])
+    admin.post(f"{BASE}/hiring/draft", {}, content_type=J)
+    r = admin.post(f"{BASE}/hiring/draft/ops", {"op": "add_action", "key": "x_extra", "action": spec}, content_type=J)
+    assert r.status_code < 300, r.content
+    draft = admin.get(f"{BASE}/hiring/draft")
+    assert draft.status_code == 200, draft.content
+    change = next(c for c in draft.json()["review"]["changes"] if c["op"] == "add_action")
+    assert change["risk"] == risk and spec["label"] in change["summary"]
+
+
 def test_files_of_an_anonymized_candidate_are_deleted(world, hiring, settings):
     settings.DEBUG = True  # no bucket here: the dev fallback keeps the bytes in the row
     editor = _client(world["editor"])
