@@ -551,7 +551,7 @@ jobs:
             tests/test_docs_evidence.py \
             tests/test_turn_context_words.py \
             tests/test_personal_project_never_leaks.py \
-            tests/test_guest_members_never_leak.py \
+            tests/test_app_members_never_leak.py \
             $CHANGED
 
   pr-guards:
