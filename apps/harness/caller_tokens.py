@@ -24,10 +24,9 @@ AFTER_FINISH = dt.timedelta(minutes=10)
 #: (runner execute.py: `finish(note="created session '<task>'")`), seconds after it
 #: starts; the work then runs for as long as it takes in that session, which reads
 #: canopy with this token (`~/.canopy/scoped/task/<task>.token`). So that turn's
-#: `finished_at` is the session's START, and AFTER_FINISH from it voided the token
-#: ten minutes into an hour's work (turn be67d1d8, 2026-12-09: the board note that
-#: closed a security hardening session 401'd and the session was aborted). A cloud
-#: runner finishes when the work does and never writes this note.
+#: `finished_at` is the session's START, and AFTER_FINISH from it would void the
+#: token minutes into the work. A cloud runner finishes when the work does and
+#: never writes this note.
 _HANDED_TO_SESSION = re.compile(r"^created session '[^']+'")
 #: The MCP server name as Claude Code mounts it — `mcp__<mount>canopy-web__<tool>`.
 _SERVER = "canopy-web__"
