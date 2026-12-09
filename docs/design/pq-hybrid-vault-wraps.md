@@ -40,3 +40,71 @@ Signatures (endorsements, DPoP `ES256` in `apps/harness/device_keys.py:33`, pass
 not HNDL: a forged signature tomorrow does not reopen yesterday's data. They move to ML-DSA
 in 2028-31. The one thing this design does now is make the ECDSA endorsement **bind the
 ML-KEM key**, so a server cannot swap it.
+
+## The construction
+
+One hybrid KEM, used everywhere `ecdh-es` is used today. Same encodings as zk-v1 (b64u
+without padding, X9.62 points). New spec file: `docs/vault/zk-v2/zk_v2_reference.py`, with
+vectors, written the way `zk_v1_reference.py` is.
+
+A recipient now has two public keys: the P-256 point `Q` it has today, and an ML-KEM-1024
+encapsulation key `ek` (1568 bytes). `kem_kt = b64u(SHA-256(ek))` names `ek`, as `jkt` names `Q`.
+
+```
+E          = fresh ephemeral P-256 key pair
+Z          = ECDH(E_priv, Q)                         (32 bytes, as today)
+(ss, kct)  = ML-KEM-1024.Encaps(ek)                  (ss 32 bytes, kct 1568 bytes)
+salt       = E_pub(65) || Q(65) || SHA-256(kct) || SHA-256(ek)
+info       = <the v1 info string with "/v1/" replaced by "/v2/">
+KEK        = HKDF-SHA256(ikm = Z || ss, salt, info, L = 32)
+wrap       = {"alg": "ecdh-es+mlkem1024", "epk": b64u(E_pub), "kct": b64u(kct),
+              "n": b64u(nonce12), "ct": b64u(AES-256-GCM(KEK, nonce, plaintext, aad = info))}
+```
+
+Why this shape:
+
+- `Z || ss` in one HKDF is the concatenation combiner NIST SP 800-56C r2 allows and that
+  TLS uses for X25519MLKEM768. If either secret stays unknown, KEK stays unknown.
+- The salt binds both public keys and the KEM ciphertext, so a wrap cannot be replayed to
+  a different `ek` or have its `kct` swapped. (zk-v1 §6 used an empty salt; v2 does not.)
+- `/v2/` in `info` means a v2 KEK can never equal a v1 KEK for the same inputs.
+- The `alg` string is the version. Readers dispatch on it; there is no silent default.
+
+### New formats
+
+- **Vault wrap** (device or member): the object above. `zk.py:106-109` and
+  `ecdh_es.check_wrap` (`apps/common/ecdh_es.py`) accept `alg` in `{"ecdh-es",
+  "ecdh-es+mlkem1024"}` and check `kct` is 1568 bytes. `ecdh_es.ALG` becomes a set.
+- **`zks2:`** = `"zks2:" + b64u(JSON {"v": 2, "alg": "ecdh-es+mlkem1024", "kv", "r": [
+  {"kind", "target", "kem_kt", "epk": JWK, "kct", "ct"}, ...]})`. `ct` is `nonce12 ||
+  AES-GCM(K, ..., aad = value aad)` as in v1. Unlike `zks1`, it names its algorithm.
+- **`cc2:`** = `"cc2:" + b64u(JSON {"c", "i", "r", "alg", "epk", "kct", "n", "ct"})`.
+  `cc1` already carries `"alg": "ecdh-es"`, so a new `alg` inside `cc1` would work too; we
+  bump the prefix anyway so that a v1-only reader refuses it by prefix and never
+  half-parses it.
+- **`cf2:` / `cfb2`**: the attachment name and blob, same change.
+- **Endorsement v2**: message `canopy-vault/v2/endorse|{agent_id}|{kind}|{target}|{key_jkt}|{kem_kt}`,
+  still ECDSA P-256 (`zk_endorse.py:33`). A writer seals a hybrid value only to a recipient
+  whose `kem_kt` is endorsed by a key it trusts (`frontend/src/vault/trust.ts::assess`).
+  Without this, a hostile server could substitute its own `ek` and quietly strip the
+  post-quantum half.
+
+Sizes: a wrap grows from about 200 bytes to about 2.3 KB. A `zks2` value sealed to 20
+recipients is about 45 KB. `AgentCredential.value_zk` and `Message.sealed` are `TextField`s,
+so no column changes. Check request-size limits on the routes that take wraps in bulk
+(enable, rotate, keeper grants).
+
+### Libraries
+
+- **Python (canopy-web, CLI, runner):** pyca `cryptography` already has ML-KEM.
+  `cryptography.hazmat.primitives.asymmetric.mlkem.MLKEM1024PrivateKey` exists in 50.0.1,
+  the version `uv.lock` pins; `generate()` and `public_key().encapsulate()` returned
+  `ss` 32 / `kct` 1568 bytes when tried for this doc. No new dependency.
+- **Browser:** WebCrypto has no ML-KEM. Use `@noble/post-quantum` (`ml_kem1024`,
+  pure TypeScript, deterministic key generation from a 64-byte seed). A WASM build of
+  a C implementation is the alternative if bundle size or speed is a problem. Pin the
+  version and run the zk-v2 vectors in `zk.test.ts`, as `zk_v1_vectors.json` is today.
+- **macOS Secure Enclave:** the Enclave holds only P-256 today, which is why the device
+  key is P-256 (`runner/canopy_runner/canopy_runner/device_proof.py`). Newer CryptoKit
+  releases add ML-KEM, including Enclave-backed keys; check what our fleet's macOS
+  versions support before relying on it. The fallback is below.
