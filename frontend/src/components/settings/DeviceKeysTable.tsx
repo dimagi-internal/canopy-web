@@ -301,9 +301,11 @@ interface FleetGroup {
   keys: RunnerDeviceKeyOut[]
 }
 
-/** A key shown inside its fleet's one row: a fleet member's, with nothing of its own to approve. */
+/** A key shown inside its fleet's one row: a fleet member's, with nothing of its own to
+ *  approve or sign for (a machine waiting on its person's Confirm access keeps its row). */
 function inFleetRow(k: RunnerDeviceKeyOut): boolean {
   return !!k.fleet && k.status === 'active' && !k.ecdh_waiting
+    && !(k.zk_vouch_agents ?? []).length && !(k.zk_sign_agents ?? []).length
 }
 
 /** The fleets among `keys`, each with its members' keys, in the order first seen. */

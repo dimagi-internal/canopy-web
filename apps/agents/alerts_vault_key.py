@@ -21,6 +21,9 @@ Who can end the wait, per agent (`zk.wrap_route`):
 * `admin` — only an admin's grant reaches it: action `give`, a link to the agent's
   approved machines (Security → Device keys), offered to the agent's admins.
 
+A runner fleet's machine is given access with its whole fleet, once, on the fleet page's
+Agents section (`give_path`), not machine by machine.
+
 Both close it (the next reconcile no longer reports it). Dismiss is offered to anyone
 who holds one of them. The fingerprint is the set of waiting agents, so a dismissed
 alert comes back when another agent starts waiting on the same machine.
@@ -35,7 +38,9 @@ from django.utils import timezone
 
 from apps.attention.alerts import DISMISS, Action, Raise
 from apps.harness.api_device_keys import approve_path
+from apps.harness.fleets import agents_page_path
 from apps.harness.models import RunnerDeviceKey
+from apps.workspaces import links as wslinks
 
 from .credentials import vault_members, zk
 from .models import Agent, AgentCredentialAlert, AgentVaultWrap
@@ -53,6 +58,16 @@ REFUSAL = "zk-wrap-missing"
 
 def agent_keys_path(agent) -> str:
     return f"/w/{agent.workspace_id}/agents/{agent.slug}/settings/security#cred-device-keys"
+
+
+def give_path(key, agent) -> str:
+    """Where `agent`'s admin gives `key`'s machine access: a runner fleet's machine is let in
+    with the whole fleet, once, on the fleet page's Agents section; any other machine from
+    the agent's approved machines."""
+    runner = key.runner
+    if runner.fleet_id:
+        return wslinks.scoped_path(runner.fleet.workspace_id, agents_page_path(runner))
+    return agent_keys_path(agent)
 
 
 def _route(agent, key) -> str:
@@ -146,7 +161,11 @@ def raise_for(key, now, *, refusals=None) -> Raise | None:
     one = len(agents) == 1
     if len(by_person) == len(agents):
         label = row_label(key, by_person)
-        if label == GIVE:
+        if label == GIVE and runner.fleet_id:
+            title = f"Give the {runner.fleet.name} fleet access so it can run {names}"
+            fix = ("Give access is one passkey touch in the fleet's Agents section, and it covers "
+                   "every machine of the fleet, now and after replacements.")
+        elif label == GIVE:
             title = f"Give {runner.name} access so it can run {names}"
             fix = ("Give access is one passkey touch on that machine's row in Settings → Your "
                    "runners.")
@@ -154,7 +173,7 @@ def raise_for(key, now, *, refusals=None) -> Raise | None:
             title = f"Confirm {runner.name} so it can run {names}"
             fix = ("Confirm access is one passkey touch on that machine's row in Settings → Your "
                    "runners; a keeper then gives it the key within minutes.")
-        url = approve_path(key)
+        url = give_path(key, by_person[0]) if label == GIVE and runner.fleet_id else approve_path(key)
     else:
         title = f"Give {runner.name} access so it can run {names}"
         fix = ("An admin of the agent gives it access from the agent's approved machines "
@@ -162,7 +181,7 @@ def raise_for(key, now, *, refusals=None) -> Raise | None:
                "Each agent's admin gives it access from that agent's approved machines (one "
                "passkey touch); Confirm access covers the ones its own person can sign for.")
         admin_agent = next(a for a, route, _ in wait if route != "person")
-        url = approve_path(key) if by_person else agent_keys_path(admin_agent)
+        url = approve_path(key) if by_person else give_path(key, admin_agent)
     body = (f"{runner.name} is approved but was never given "
             f"{'this agent' if one else 'these agents'}' vault key, so every turn it runs for "
             f"{'it' if one else 'them'} fails on its first secret read. {fix}{_turn_line(newest)}")
@@ -214,10 +233,12 @@ def actions(alert, user) -> list[Action]:
     out: list[Action] = []
     if any(route == "person" for _, route, _ in wait) and vault_members.person_of_device(key) == user.pk:
         mine = [a for a, route, _ in wait if route == "person"]
-        out.append(Action("confirm", row_label(key, mine), True, href=approve_path(key)))
+        label = row_label(key, mine)
+        href = give_path(key, mine[0]) if label == GIVE and key.runner.fleet_id else approve_path(key)
+        out.append(Action("confirm", label, True, href=href))
     give = next((a for a, route, _ in wait if route != "person" and a.is_admin(user)), None)
     if give is not None:
-        out.append(Action("give", "Give access", True, href=agent_keys_path(give)))
+        out.append(Action("give", "Give access", True, href=give_path(key, give)))
     if out:
         out.append(DISMISS)
     return out

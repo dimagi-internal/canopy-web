@@ -180,3 +180,11 @@ def test_a_fleet_members_key_says_which_fleet_on_the_security_page(world):
     fleet_rows = [r for r in rows if r["fleet"]]
     assert fleet_rows and {r["fleet"]["name"] for r in fleet_rows} == {"dimagi"}
     assert fleet_rows[0]["fleet"]["machines"] == 3 and fleet_rows[0]["fleet"]["standby"] == 1
+
+
+def test_a_fleet_machine_waiting_on_an_admin_is_sent_to_the_fleets_agents(world):
+    from apps.agents import alerts_vault_key
+
+    k1 = world["keys"][0]
+    path = alerts_vault_key.give_path(k1, world["ada"])
+    assert path == f"/w/{world['fleet'].workspace_id}/settings/topology/fleets/{world['fleet'].pk}#agents"
