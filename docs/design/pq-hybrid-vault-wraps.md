@@ -255,6 +255,24 @@ Target: phases 0-3 in Q1 2027, 4-6 in Q2 2027.
   today. One live drill proves the deployed task role can decrypt the seed and derive.
 - **Size.** Bulk routes accept a 50-holder rotate.
 
+## Client touch-points outside canopy-web
+
+The canopy CLI (repo `dimagi-internal/canopy`) is a reader and writer of every format here.
+Each place that hard-codes P-256 or `ecdh-es` must take the new `alg`:
+
+- `src/orchestrator/vault_zk.py:213` checks `alg != "ecdh-es"` on unwrap, and `:206` writes it.
+- `vault_zk.py:116,201,435` hard-code `SECP256R1` for public keys and ephemeral keys.
+- `vault_zk.py:413` recognises `zks1:` by prefix only.
+- `src/orchestrator/device_key.py:600-622`: `EcdhKey.derive` returns a 32-byte Z. It gains
+  `decapsulate(kct)`. Every store (Secure Enclave, TPM, software, KMS, broker) implements it,
+  and the curve checks at `device_key.py:637-689` and `device_key_kms.py:37,150` stay for the
+  P-256 half.
+- `src/orchestrator/connections/wire.py:136,179,427` check `crv == P-256`, statement `v == 1`
+  and plaintext `v == 1`.
+
+The CLI vectors under `tests/fixtures/vault_zk/` are copies of canopy-web's. Copy the v2
+vectors the same way.
+
 ## Out of scope
 
 - ML-DSA for endorsements, DPoP, JWTs and passkeys (2028-31).
