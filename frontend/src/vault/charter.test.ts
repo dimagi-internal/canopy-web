@@ -1,10 +1,11 @@
 // A fleet charter: signed with my vault key over the statement canopy-web and every keeper
 // rebuild; never signed for a key other than the one on the page; and the keepers' record
-// carried to a new vault key with me in it.
+// (signed, v2) carried to a new vault key with me in it.
 import { describe, expect, it, vi } from 'vitest'
 import type { ZkStateOut } from '@/api/vault'
 import { carryRecord } from './agentKeyOps'
-import { charterMsg, decryptValue, encryptValue, generateKeyPair, jkt, randomBytes, signCharter, verifySignature } from './zk'
+import { type RecordBody, type SignedRecord, myCharters, recordMsg, verifyRecord, writeRecord } from './record'
+import { charterMsg, decryptValue, generateKeyPair, jkt, randomBytes, signCharter, verifySignature } from './zk'
 
 describe('signCharter', () => {
   it('signs the statement every keeper rebuilds, with my key', async () => {
@@ -26,26 +27,69 @@ describe('signCharter', () => {
   })
 })
 
-describe('carryRecord', () => {
-  it('moves who the record trusted and still holds a copy to the new key, and adds me', async () => {
+describe('the signed record', () => {
+  const unlocked = async (userId: string) => {
+    const k = await generateKeyPair()
+    return { userId, publicJwk: k.publicJwk, privateKey: k.privateKey, scalar: k.scalar }
+  }
+  const putter = () => vi.fn<(b: { kv: number; expected_version: number; value: string }) => Promise<object>>(async () => ({}))
+
+  it('hashes the body to the same bytes canopy\'s keeper does', async () => {
+    const body = { binding: '42', seq: 3, charters: [{ sig: 's', by: '7', scope: 'tree' }],
+                   people: { 7: { jkt: 'abc', email: 'jé@x.org', role: 'admin', jwk: { kty: 'EC', crv: 'P-256', x: 'X', y: 'Y' } } } }
+    // orchestrator.vault_record.record_msg('42', 3, body), in Python.
+    expect(await recordMsg('42', 3, body as unknown as RecordBody))
+      .toBe('canopy-vault/v1/record|42|3|Nlim-qkgZMpyvwUTLoSwoXa_42tYWjaRLFwmJEp6O8M')
+  })
+
+  it('carries to a new key the people who still hold a copy, its charters and revocations, signed by me', async () => {
     const oldVk = randomBytes(32)
     const vk = randomBytes(32)
-    const me = await generateKeyPair()
-    const old = await encryptValue(oldVk, '42', '~keeper-pins', 1,
-      JSON.stringify({ v: 1, people: { 7: { jkt: 'jj' }, 8: { jkt: 'removed' } } }))
-    const before = { agent: 'a', agent_id: '42', kv: 1, wraps: [], pending: [],
-                     pins: { value: old, kv: 1, version: 3 } } as unknown as ZkStateOut
-    const after = { ...before, kv: 2, pins: { value: old, kv: 1, version: 3 } } as unknown as ZkStateOut
-    const put = vi.fn<(b: { kv: number; expected_version: number; value: string }) => Promise<object>>(async () => ({}))
-    const ok = await carryRecord(before, oldVk, vk,
-      { userId: '9', publicJwk: me.publicJwk, privateKey: me.privateKey, scalar: me.scalar }, put, async () => after,
-      new Set(['7']))
-    expect(ok).toBe(true)
+    const me = await unlocked('9')
+    const c = { tree_root: 't', fleet_id: 'f', ecdh_jkt: 'k', aws_account: '', role_arn: '', owner: '', issued_at: 'i',
+                scope: 'tree', by: '9', by_email: '', by_jkt: await jkt(me.publicJwk), by_public_jwk: me.publicJwk, sig: 'c1' }
+    const first = putter()
+    const s1 = { agent: 'a', agent_id: '42', kv: 1, wraps: [], pending: [], pins: { value: '', kv: 0, version: 0 } } as unknown as ZkStateOut
+    expect(await writeRecord(s1, oldVk, me, (b, rev) => {
+      b.people['7'] = { jkt: 'jj', email: '', role: 'member' }
+      b.people['8'] = { jkt: 'gone', email: '', role: 'member' }
+      b.charters.push(c, { ...c, sig: 'c2', ecdh_jkt: 'k2' })
+      rev.push('c2')
+    }, first, async () => s1)).toBe(true)
+    const old = first.mock.calls[0][0].value
+    const before = { ...s1, pins: { value: old, kv: 1, version: 1 } } as unknown as ZkStateOut
+    const after = { ...before, kv: 2 } as unknown as ZkStateOut
+    const put = putter()
+    expect(await carryRecord(before, oldVk, vk, me, put, async () => after, new Set(['7']))).toBe(true)
     const body = put.mock.calls[0][0]
-    expect([body.kv, body.expected_version]).toEqual([2, 3])
-    const people = JSON.parse(await decryptValue(vk, '42', '~keeper-pins', 2, body.value)).people
-    expect(people['7']).toEqual({ jkt: 'jj' })
-    expect(people['8']).toBeUndefined()   // left out of the new key: not carried
-    expect(people['9'].jkt).toBe(await jkt(me.publicJwk))
+    expect([body.kv, body.expected_version]).toEqual([2, 1])
+    const rec = JSON.parse(await decryptValue(vk, '42', '~keeper-pins', 2, body.value)) as SignedRecord
+    expect(await verifyRecord(rec, '42')).toBe(true)
+    expect(Object.keys(rec.body.people).sort()).toEqual(['7', '9'])      // 8 was left out of the new key
+    expect(rec.body.people['9'].role).toBe('admin')
+    expect(rec.body.charters.map((x) => x.sig)).toEqual(['c1'])          // c2 was revoked
+    expect(rec.revoked).toEqual(['c2'])
+  })
+
+  it('will not sign a record that does not name me as an owner or admin', async () => {
+    const vk = randomBytes(32)
+    const admin = await unlocked('7')
+    const other = await unlocked('8')
+    const s1 = { agent: 'a', agent_id: '42', kv: 1, wraps: [], pending: [], pins: { value: '', kv: 0, version: 0 } } as unknown as ZkStateOut
+    const put = putter()
+    expect(await writeRecord(s1, vk, admin, () => {}, put, async () => s1)).toBe(true)
+    const s2 = { ...s1, pins: { value: put.mock.calls[0][0].value, kv: 1, version: 1 } } as unknown as ZkStateOut
+    const put2 = putter()
+    expect(await writeRecord(s2, vk, other, () => {}, put2, async () => s2)).toBe(false)
+    expect(put2).not.toHaveBeenCalled()
+  })
+
+  it('takes into a new vault only my own approvals my key really signed', async () => {
+    const me = await unlocked('9')
+    const f = { tree_root: 't', fleet_id: 'f', ecdh_jkt: 'k', aws_account: '1', role_arn: 'r', owner: 'o', issued_at: 'i' }
+    const { by_jkt, sig } = await signCharter(me.scalar, me.publicJwk, { ...f, ecdh_jkt: await jkt(me.publicJwk) }, me.publicJwk)
+    const mine = { ...f, ecdh_jkt: await jkt(me.publicJwk), scope: 'tree', by: '9', by_email: '', by_jkt, sig }
+    const got = await myCharters(me, [mine, { ...mine, role_arn: 'swapped' }, { ...mine, by: '7' }])
+    expect(got.map((c) => c.sig)).toEqual([sig])
   })
 })

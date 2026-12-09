@@ -26,7 +26,8 @@ import {
 import { type Unlocked } from './userKey'
 import { hasRecoveryCode } from './userKeySetup'
 import { type Target, openVk, targetOf, wrapTo } from './agentVault'
-import { recordGranted, rotateWith, selfTarget } from './agentKeyOps'
+import { recordGranted, rotateWith, selfTarget, withMyCharters } from './agentKeyOps'
+import { addPeople, writeRecord } from './record'
 
 
 // ---- a workspace vault: a runner's own ----
@@ -56,9 +57,26 @@ export async function makeWorkspaceVaultKey(vaultId: string, me: Unlocked): Prom
   }
   const out = await enableWorkspaceVaultZk(vaultId, { kv, wraps, values: [] })
   // Its keepers' record starts with me and everyone this first key went to.
-  await recordGranted(out, vk, [selfTarget(me), ...state.pending], (b) => putWorkspaceVaultPins(vaultId, b),
-    () => getWorkspaceVaultZk(vaultId))
+  const people = addPeople([selfTarget(me), ...state.pending])
+  const charters = withMyCharters(me, { vault: vaultId })
+  await writeRecord(out, vk, me, async (body) => { await people(body); await charters(body) },
+    (b) => putWorkspaceVaultPins(vaultId, b), () => getWorkspaceVaultZk(vaultId))
   return out
+}
+
+/** Change a workspace vault's signed record from my own copy of its key (`writeRecord`).
+ *  False when I hold no copy, am not an admin it names, or the write failed. */
+export async function changeWorkspaceRecord(vaultId: string, me: Unlocked,
+                                            change: Parameters<typeof writeRecord>[3]): Promise<boolean> {
+  try {
+    const state = await getWorkspaceVaultZk(vaultId)
+    if (!state.kv) return false
+    const vk = await openVk(state, me)
+    return await writeRecord(state, vk, me, change, (b) => putWorkspaceVaultPins(vaultId, b),
+      () => getWorkspaceVaultZk(vaultId))
+  } catch {
+    return false
+  }
 }
 
 /** Give everyone and every machine waiting a copy of the vault's key, opened with mine. */
@@ -75,7 +93,7 @@ export async function grantWorkspaceVaultPending(
   const out = await addWorkspaceVaultWraps(vaultId, { kv: state.kv, wraps })
   // This grant is what confirms each person's key (a first one, or a new one): record it.
   await recordGranted(state, vk, [selfTarget(me), ...pending], (b) => putWorkspaceVaultPins(vaultId, b),
-    () => getWorkspaceVaultZk(vaultId))
+    () => getWorkspaceVaultZk(vaultId), me)
   return out
 }
 

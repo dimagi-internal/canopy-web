@@ -299,5 +299,36 @@ class FleetCharterIn(Schema):
     sig: str = Field(max_length=128)
 
 
+class FleetCharterRecordOut(Schema):
+    """One of your fleet approvals, as a vault's signed record holds it (the browser adds
+    your public key)."""
+
+    tree_root: str
+    fleet_id: str
+    ecdh_jkt: str
+    aws_account: str
+    role_arn: str
+    owner: str
+    issued_at: str
+    scope: str = "tree"
+    sig: str
+    by: str
+    by_email: str = ""
+    by_jkt: str
+
+
+class FleetCharterVaultOut(Schema):
+    """A vault of the organisation, for writing an approval into its signed record."""
+
+    kind: str
+    slug: str = ""
+    vault_id: str = ""
+    name: str
+    #: The caller's role in it: owner, admin, member, or "" (none).
+    role: str = ""
+    #: The caller holds a copy of its current key.
+    held: bool = False
+
+
 class FleetCharterWithdrawIn(Schema):
     tree: uuid.UUID | None = None

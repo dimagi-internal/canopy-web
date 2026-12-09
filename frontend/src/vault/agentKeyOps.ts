@@ -10,8 +10,8 @@ import {
   type ZkTargetOut,
   type ZkWrapIn,
 } from '@/api/vault'
-import { ApiError } from '@/api/problem'
 import type { } from './trust'
+import { getMyFleetCharters } from '@/api/runnerFleets'
 import {
   decryptValue,
   encryptValue,
@@ -22,6 +22,7 @@ import {
 } from './zk'
 
 import { type Unlock, type Unlocked } from './userKey'
+import { type PinsBody, type RecordBody, addCharters, addPeople, myCharters, readRecord, writeRecord } from './record'
 import { hasRecoveryCode } from './userKeySetup'
 
 import { type Target, freshRecovery, grantPending, openStored, openVk, prepareTurnOnZk, recipientsOf, targetOf, wrapTo } from './agentVault'
@@ -31,101 +32,84 @@ import { endorseQuietly } from './endorsements'
 
 type Jwk = { x?: string; y?: string }
 
-// ---- the keepers' record (canopy-web Vault.keeper_pins_zk) -------------------------------
+// ---- the keepers' record (canopy-web Vault.keeper_pins_zk; `record.ts`) ------------------
 //
-// Which key each person was given a vault's key on, kept in the vault under its own key
-// (name `~keeper-pins`), so every keeper refuses a key that changed. An owner or admin
-// granting someone here is what confirms their key — a first one, or one they started
-// over with — so the grant records it, and keepers trust it from then on.
+// Who the vault trusts, kept in the vault under its own key and signed by an owner or
+// admin, so every keeper refuses a key that changed and grants only what the record allows.
+// An owner or admin granting someone here is what confirms their key, so the grant records
+// it, with their role.
 
-const PINS_NAME = '~keeper-pins'
-
-type PinsBody = { kv: number; expected_version: number; value: string }
-
-/** Record each PERSON just granted to, with their key's thumbprint. Best effort: the
- *  grant stands either way; a record that does not open is left alone. */
+/** Record each PERSON just granted to, with their key's thumbprint and role (and me, who
+ *  signs). Best effort: the grant stands either way. */
 export async function recordGranted(state: ZkStateOut, vk: Uint8Array, granted: readonly ZkTargetOut[],
                                     put: (body: PinsBody) => Promise<unknown>,
-                                    reread: () => Promise<ZkStateOut>): Promise<boolean> {
-  const people = granted.filter((t) => t.kind === 'member' && t.target && t.public_jwk)
-  if (!people.length) return false
-  try {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const s = attempt ? await reread() : state
-      const rec = s.pins
-      let current: Record<string, unknown> = {}
-      if (rec?.value && rec.kv === s.kv) {
-        const parsed = JSON.parse(await decryptValue(vk, s.agent_id, PINS_NAME, s.kv, rec.value)) as
-          { people?: Record<string, unknown> }
-        current = { ...(parsed.people ?? {}) }
-      }
-      const now = new Date().toISOString()
-      for (const t of people) {
-        current[t.target!] = { jkt: await jkt(t.public_jwk as Jwk), email: t.email ?? '', pinned_at: now }
-      }
-      const value = await encryptValue(vk, s.agent_id, PINS_NAME, s.kv, JSON.stringify({ v: 1, people: current }))
-      try {
-        await put({ kv: s.kv, expected_version: rec?.version ?? 0, value })
-        return true
-      } catch (e) {
-        if (!(e instanceof ApiError && e.code === 'keeper_pins_stale')) return false
-      }
-    }
-  } catch {
-    // The record did not open (or the write failed): keepers report it; the grant stands.
-  }
-  return false
+                                    reread: () => Promise<ZkStateOut>, me?: Unlocked): Promise<boolean> {
+  if (!me || !granted.some((t) => t.kind === 'member')) return false
+  return writeRecord(state, vk, me, addPeople(granted), put, reread)
 }
 
-/** Me, as a waiting member would appear: a grant I make records my own key too, so a
- *  keeper knows the person who keeps the vault (and who may approve a fleet for it). */
+/** Me, as a waiting member would appear: a grant I make records my own key too. */
 export const selfTarget = (me: Unlocked): ZkTargetOut =>
-  ({ kind: 'member', target: me.userId, public_jwk: me.publicJwk, email: '' }) as unknown as ZkTargetOut
+  ({ kind: 'member', target: me.userId, public_jwk: me.publicJwk, email: '', role: 'admin' }) as unknown as ZkTargetOut
 
-/** After a new vault key (rotation, or the first one), carry the keepers' record over to it
- *  instead of letting it start empty: who it trusted under the old key AND still holds a copy
- *  of the new one (`keep`, the people this rotation wrapped to), plus me. Someone a rotation
- *  left out (the reason to rotate) is not carried. Best effort. */
+/** After a new vault key (rotation, or the first one), carry the record over to it instead
+ *  of letting it start empty: the people it held under the old key who still hold a copy of
+ *  the new one (`keep`, the people this rotation wrapped to), its charters and what it
+ *  revoked, plus me — signed by me under the new key. Someone a rotation left out (the
+ *  reason to rotate) is not carried. Best effort. */
 export async function carryRecord(oldState: ZkStateOut, oldVk: Uint8Array | null, vk: Uint8Array, me: Unlocked,
                                   put: (body: PinsBody) => Promise<unknown>,
                                   reread: () => Promise<ZkStateOut>,
-                                  keep: ReadonlySet<string> = new Set()): Promise<boolean> {
+                                  keep: ReadonlySet<string> = new Set(),
+                                  more: (body: RecordBody) => Promise<void> | void = () => {}): Promise<boolean> {
+  let carried: Awaited<ReturnType<typeof readRecord>> | null = null
   try {
-    let people: Record<string, unknown> = {}
-    const rec = oldState.pins
-    if (oldVk && rec?.value && rec.kv === oldState.kv) {
-      const parsed = JSON.parse(await decryptValue(oldVk, oldState.agent_id, PINS_NAME, oldState.kv, rec.value)) as
-        { people?: Record<string, unknown> }
-      people = Object.fromEntries(Object.entries(parsed.people ?? {}).filter(([uid]) => keep.has(uid)))
-    }
-    const fresh = await reread()
-    const next = fresh.pins
-    if (next?.value && next.kv === fresh.kv) {
-      const parsed = JSON.parse(await decryptValue(vk, fresh.agent_id, PINS_NAME, fresh.kv, next.value)) as
-        { people?: Record<string, unknown> }
-      people = { ...people, ...(parsed.people ?? {}) }
-    }
-    people[me.userId] = { jkt: await jkt(me.publicJwk as Jwk), email: '', pinned_at: new Date().toISOString() }
-    const value = await encryptValue(vk, fresh.agent_id, PINS_NAME, fresh.kv, JSON.stringify({ v: 1, people }))
-    await put({ kv: fresh.kv, expected_version: next?.version ?? 0, value })
-    return true
+    if (oldVk) carried = await readRecord(oldVk, oldState.agent_id, oldState.kv, oldState.pins)
+  } catch {
+    carried = null
+  }
+  // The old record's people are trusted for the new key only if this browser can vouch for
+  // it: a signed one I am an admin of, or an older unsigned one (members, as before).
+  const myJkt = await jkt(me.publicJwk as Jwk)
+  const mine = carried?.body.people[me.userId]
+  const trusted = carried && (!carried.signed || (mine && ['owner', 'admin'].includes(mine.role) && mine.jkt === myJkt))
+  try {
+    return await writeRecord(await reread(), vk, me, async (body, revoked) => {
+      await more(body)
+      if (!trusted || !carried) return
+      for (const [uid, p] of Object.entries(carried.body.people)) if (keep.has(uid)) body.people[uid] ??= p
+      for (const c of carried.body.charters) if (!body.charters.some((x) => x.sig === c.sig)) body.charters.push(c)
+      for (const r of carried.revoked) if (!revoked.includes(r)) revoked.push(r)
+    }, put, reread)
   } catch {
     return false
   }
 }
 
-/** Record me in an agent's keepers' record, from my own copy of its key: what lets a keeper
- *  act on a fleet approval I sign for the agent's organisation. Best effort; false when I
- *  hold no copy or the record could not be written. */
-export async function recordSelf(slug: string, me: Unlocked): Promise<boolean> {
+/** Change an agent's record from my own copy of its key (`change`, as `writeRecord`). False
+ *  when I hold no copy, am not an admin it names, or the write failed. */
+export async function changeAgentRecord(slug: string, me: Unlocked,
+                                        change: Parameters<typeof writeRecord>[3]): Promise<boolean> {
   try {
     const state = await getZkState(slug)
     if (!state.kv) return false
     const vk = await openVk(state, me)
-    return await recordGranted(state, vk, [selfTarget(me)], (b) => putAgentZkPins(slug, b), () => getZkState(slug))
+    return await writeRecord(state, vk, me, change, (b) => putAgentZkPins(slug, b), () => getZkState(slug))
   } catch {
     return false
   }
+}
+
+/** The record change that puts my own fleet approvals for this vault's organisation into a
+ *  vault's FIRST record, so a new agent reaches the fleets I approved with nobody asked. */
+export const withMyCharters = (me: Unlocked, q: { agent?: string; vault?: string }) => async (body: RecordBody) => {
+  const rows = await getMyFleetCharters(q).catch(() => [])
+  addCharters(await myCharters(me, rows))(body)
+}
+
+/** Record me in an agent's record, from my own copy of its key. */
+export async function recordSelf(slug: string, me: Unlocked): Promise<boolean> {
+  return changeAgentRecord(slug, me, () => {})
 }
 
 /**

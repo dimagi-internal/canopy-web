@@ -37,7 +37,7 @@ from apps.workspaces import services as wsvc
 from ..models import Agent, Vault, VaultAttachment, VaultKeyWrap, VaultLink, VaultSecret
 from . import vault_engine as engine
 from . import vault_members
-from .zk import ZkError, check_value_zk
+from .zk import ZkError, check_value_zk, settle_keeper_rotation
 
 
 def binding_id(vault: Vault) -> str:
@@ -458,6 +458,7 @@ def _store(vault: Vault, facts: _Facts | None = None) -> "engine.Store":
         eligible_members=members,
         lock=lambda: _store(_locked(vault)), save_kv=save_kv,
         device_scope=f"on a runner serving an agent {vault.name} is attached to, working for a member",
+        role_of=lambda uid: vault_members.role_in(vault, uid),
         member_scope=vault.name,
     )
 
@@ -543,11 +544,14 @@ def add_own_device_wraps(vault: Vault, *, kv: int, wraps: list, user) -> int:
     return add_wraps(vault, kv=kv, wraps=wraps, user=user, only_new=True)
 
 
-def rotate(vault: Vault, *, new_kv: int, wraps: list, values: list, user) -> None:
+def rotate(vault: Vault, *, new_kv: int, wraps: list, values: list, user, keeper: bool = False) -> None:
     """A fresh key for the vault, as an agent's vault rotates: every copy and every value
     replaced at once, and every current holder who still qualifies re-wrapped — so a
-    member or machine removed since keeps a copy that opens nothing written after."""
-    engine.rotate(_store(vault), new_kv=new_kv, wraps=wraps, values=values, user=user)
+    member or machine removed since keeps a copy that opens nothing written after.
+    `keeper`: as `vault_engine.rotate`."""
+    with transaction.atomic():
+        engine.rotate(_store(vault), new_kv=new_kv, wraps=wraps, values=values, user=user, keeper=keeper)
+        settle_keeper_rotation(Vault.objects.get(pk=vault.pk))
 
 
 def remove_secret(vault: Vault, name: str) -> bool:

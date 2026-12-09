@@ -12,6 +12,8 @@ export type RunnerFleetRotationIn = components['schemas']['RunnerFleetRotationIn
 export type RunnerFleetSizeIn = components['schemas']['RunnerFleetSizeIn']
 export type FleetCharterOfferOut = components['schemas']['FleetCharterOfferOut']
 export type FleetCharterIn = components['schemas']['FleetCharterIn']
+export type FleetCharterVaultOut = components['schemas']['FleetCharterVaultOut']
+export type FleetCharterRecordOut = components['schemas']['FleetCharterRecordOut']
 export type RunnerLeaveOut = components['schemas']['RunnerLeaveOut']
 export type RunnerLeaveSessionOut = components['schemas']['RunnerLeaveSessionOut']
 
@@ -78,6 +80,19 @@ export async function getRunnerLeave(runnerId: string): Promise<RunnerLeaveOut> 
 export async function getFleetCharter(id: string): Promise<FleetCharterOfferOut[]> {
   const res = await apiV2.GET('/api/harness/runner-fleets/{fleet_id}/charter', fleetPath(id))
   return unwrap(res, 'getFleetCharter') as FleetCharterOfferOut[]
+}
+
+/** Every vault of the organisation, and whether I can open it to write an approval into it. */
+export async function getFleetCharterVaults(id: string, tree: string | null): Promise<FleetCharterVaultOut[]> {
+  const res = await apiV2.GET('/api/harness/runner-fleets/{fleet_id}/charter/vaults',
+    { params: { path: { fleet_id: id }, query: tree ? { tree } : {} } })
+  return unwrap(res, 'getFleetCharterVaults') as FleetCharterVaultOut[]
+}
+
+/** My live fleet approvals for the organisation of an agent's vault or a workspace vault. */
+export async function getMyFleetCharters(q: { agent?: string; vault?: string }): Promise<FleetCharterRecordOut[]> {
+  const res = await apiV2.GET('/api/harness/runner-fleets/charters/mine', { params: { query: q } })
+  return unwrap(res, 'getMyFleetCharters') as FleetCharterRecordOut[]
 }
 
 /** Store my signature over the charter (asks for a passkey when the session needs one). */

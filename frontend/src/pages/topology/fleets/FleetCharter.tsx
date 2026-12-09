@@ -3,14 +3,16 @@ import { Button, StatusBadge } from 'canopy-ui/ui'
 
 import {
   getFleetCharter,
-  listFleetAgents,
+  getFleetCharterVaults,
   signFleetCharter,
   withdrawFleetCharter,
   type FleetCharterOfferOut,
 } from '@/api/runnerFleets'
 import { usePolled } from '@/hooks/usePolled'
-import { recordSelf } from '@/vault/agentKeyOps'
+import { changeAgentRecord } from '@/vault/agentKeyOps'
 import { unlockVaultKey } from '@/vault/operations'
+import { addCharter, type RecordCharter } from '@/vault/record'
+import { changeWorkspaceRecord } from '@/vault/workspaceVault'
 import { useUnlockPrompt } from '@/vault/UnlockPrompt'
 import { signCharter } from '@/vault/zk'
 
@@ -27,6 +29,7 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
+  const [remaining, setRemaining] = useState<string[]>([])
 
   if (!data && !error) return null
   const keyOf = (o: FleetCharterOfferOut) => o.tree ?? 'own'
@@ -43,13 +46,26 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
       if (!fresh || fresh.ecdh_jkt !== o.ecdh_jkt) throw new Error('The fleet key changed while you were comparing it. Compare it again.')
       const { by_jkt, sig } = await signCharter(me.scalar, me.publicJwk, fresh, fresh.ecdh_public_jwk as { x?: string; y?: string })
       await signFleetCharter(fleetId, { tree: o.tree ?? null, issued_at: fresh.issued_at, by_jkt, sig })
-      // Keepers act on my approval for a vault only once that vault's record knows my key:
-      // record it now in each vault of this fleet's agents I hold a copy of.
-      const agents = (await listFleetAgents(fleetId).catch(() => [])).filter((a) => a.tree === fresh.tree_root)
-      let recorded = 0
-      for (const a of agents) if (await recordSelf(a.slug, me)) recorded++
-      setNote(`Approved. Keepers will give the fleet each vault of ${fresh.tree_root}` +
-        (recorded ? ` (your key is recorded in ${recorded} of them).` : '.'))
+      // A keeper counts the approval for a vault only inside that vault's own signed record:
+      // write it into every vault of the organisation I can open.
+      const charter: RecordCharter = {
+        tree_root: fresh.tree_root, fleet_id: fresh.fleet_id, ecdh_jkt: fresh.ecdh_jkt, aws_account: fresh.aws_account,
+        role_arn: fresh.role_arn, owner: fresh.owner, issued_at: fresh.issued_at, scope: 'tree', by: me.userId,
+        by_email: '', by_jkt, by_public_jwk: { kty: 'EC', crv: 'P-256', x: me.publicJwk.x, y: me.publicJwk.y }, sig,
+      }
+      const vaults = await getFleetCharterVaults(fleetId, o.tree ?? null).catch(() => [])
+      const left: string[] = []
+      let written = 0
+      for (const v of vaults) {
+        const ok = v.held && ['owner', 'admin'].includes(v.role ?? '') && (v.kind === 'agent'
+          ? await changeAgentRecord(v.slug ?? '', me, addCharter(charter))
+          : await changeWorkspaceRecord(v.vault_id ?? '', me, addCharter(charter)))
+        if (ok) written++
+        else left.push(v.name)
+      }
+      setRemaining(left)
+      setNote(`Approved for ${written} of ${vaults.length} vaults of ${fresh.tree_root}.` +
+        (left.length ? ' An owner or admin who holds a copy of each vault below approves the fleet here too.' : ''))
       await refresh()
     } catch (e) {
       setFailed(e instanceof Error ? e.message : 'Could not approve the fleet')
@@ -75,8 +91,9 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
     <section aria-label="Organisation approval" data-testid="fleet-charter">
       <h3 className="text-[15px] font-semibold text-foreground">Approved for your organisation&rsquo;s vaults</h3>
       <p className="mb-2 mt-0.5 text-[12px] text-muted-foreground">
-        One approval lets the fleet open the secrets of every agent in the organisation, including agents added
-        later, with nobody asked again. Compare the fingerprint below with the one <code>fleet.sh up</code> printed
+        Approving writes the approval into every vault of the organisation you hold a copy of; keepers then give
+        those vaults to the fleet with nobody asked again. Withdrawing it gives each of them a fresh key without
+        the fleet. Compare the fingerprint below with the one <code>fleet.sh up</code> printed
         before you approve.
       </p>
       {!data && error && <p className="text-[13px] text-destructive">{error.message}</p>}
@@ -124,6 +141,11 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
       ))}
       {unlocker.element}
       {note && <p className="mt-1 text-[12px] text-muted-foreground" data-testid="fleet-charter-note">{note}</p>}
+      {remaining.length > 0 && (
+        <ul className="mt-1 list-disc pl-5 text-[12px] text-muted-foreground" data-testid="fleet-charter-remaining">
+          {remaining.map((n) => <li key={n}>{n}</li>)}
+        </ul>
+      )}
       {failed && <p className="mt-1 text-[12px] text-destructive" data-testid="fleet-charter-error">{failed}</p>}
     </section>
   )

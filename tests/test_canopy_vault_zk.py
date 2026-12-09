@@ -2415,3 +2415,68 @@ def test_a_keeper_reported_key_change_mails_the_holders_at_once_with_the_confirm
     assert "new vault key" in msg.subject
     assert f"/w/connect/people/{ed.pk}/confirm-vault-key" in msg.body
     assert "Keepers won't pass the key to a changed key until an admin confirms" in msg.body
+
+
+# ---- a keeper's rotation, after a fleet's approval ended ---------------------------------
+
+def test_a_vault_marked_for_rotation_is_rotated_by_a_keeper_without_the_fleet(fleet):
+    from apps.agents.models import Vault
+    from apps.harness import fleet_charters
+
+    assert _enable(fleet).status_code == 200
+    # Nothing due: a keeper may not rotate on its own say-so.
+    body = {"new_kv": 2, "wraps": [member_wrap(fleet, kv=2)], "values": zk_values(fleet, PLAIN, kv=2)}
+    res = fleet.client.post(_keeper_url(fleet, "/eva/rotate"), data=body, content_type="application/json")
+    assert res.status_code == 409 and res.json()["error"] == "zk_no_rotation_due"
+
+    assert fleet_charters.rotate_away("connect", fleet.device.ecdh_jkt) == 1
+    [work] = fleet.client.get(_keeper_url(fleet)).json()["agents"]
+    rot = work["rotate"]
+    assert rot["leave_out"] == [fleet.device.ecdh_jkt] and rot["path"].endswith("/eva/rotate")
+    assert set(rot["values"]) == set(PLAIN) and {w["kind"] for w in rot["wraps"]} == {"member", "device"}
+
+    nvk = os.urandom(32)
+    pins = ref.encrypt_value(nvk, _aid(fleet), "~keeper-pins", 2, "{}", os.urandom(12))
+    body = {"new_kv": 2, "wraps": [member_wrap(fleet, kv=2, vk=nvk)],
+            "values": zk_values(fleet, PLAIN, kv=2, vk=nvk), "pins": pins}
+    res = fleet.client.post(_keeper_url(fleet, "/eva/rotate"), data=body, content_type="application/json")
+    assert res.status_code == 200, res.content
+    fleet.agent.refresh_from_db()
+    v = Vault.objects.get(agent=fleet.agent)
+    assert fleet.agent.zk_kv == 2 and v.keeper_rotate == [] and v.keeper_pins_kv == 2
+    # The fleet's machine holds nothing of the new key, and now waits like anyone new.
+    assert not AgentVaultWrap.objects.filter(agent=fleet.agent, kv=2, kind="device").exists()
+
+
+def test_a_keeper_rotation_must_leave_the_person_a_copy(fleet):
+    from apps.harness import fleet_charters
+
+    assert _enable(fleet).status_code == 200
+    fleet_charters.rotate_away("connect", fleet.device.ecdh_jkt)
+    nvk = os.urandom(32)
+    body = {"new_kv": 2, "wraps": [device_wrap(fleet, kv=2, vk=nvk)], "values": zk_values(fleet, PLAIN, kv=2, vk=nvk)}
+    res = fleet.client.post(_keeper_url(fleet, "/eva/rotate"), data=body, content_type="application/json")
+    assert res.status_code == 422 and res.json()["error"] == "zk_caller_wrap_required"
+
+
+def test_a_persons_rotation_that_drops_the_fleet_settles_the_mark(fleet):
+    from apps.agents.models import Vault
+    from apps.harness import fleet_charters
+
+    assert _enable(fleet).status_code == 200
+    fleet_charters.rotate_away("connect", fleet.device.ecdh_jkt)
+    nvk = os.urandom(32)
+    # A person's rotation must re-wrap the machine (it still serves eva), so the mark stays.
+    res = fleet.client.post(f"{ZK}/rotate", data={"new_kv": 2, "wraps": [
+        member_wrap(fleet, kv=2, vk=nvk), device_wrap(fleet, kv=2, vk=nvk), recovery_wrap(fleet, kv=2, vk=nvk)],
+        "values": zk_values(fleet, PLAIN, kv=2, vk=nvk)}, content_type="application/json")
+    assert res.status_code == 200, res.content
+    assert Vault.objects.get(agent=fleet.agent).keeper_rotate == [fleet.device.ecdh_jkt]
+
+
+def test_pending_members_carry_their_role_for_the_record(fleet):
+    assert _enable(fleet).status_code == 200
+    user, _ = _editor_with_a_key(fleet)
+    [work] = fleet.client.get(_keeper_url(fleet)).json()["agents"]
+    [p] = work["pending"]
+    assert p["role"] in ("member", "admin", "owner") and p["target"] == str(user.pk)

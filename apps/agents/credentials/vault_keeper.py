@@ -78,19 +78,22 @@ def work(runner) -> list[dict]:
     facts = device_keys.serving_facts(agents) if agents else None
     for w in _held(runner, facts):
         agent = w.agent
+        vault = vault_members.vault_for_agent(agent)
         pending = zk.pending_targets(agent, facts)
-        if not pending:
+        due = bool(vault is not None and vault.keeper_rotate)
+        if not pending and not due:
             continue
         base = f"/api/harness/runners/{runner.pk}/vault-keeper/{agent.slug}"
         out.append({"agent": agent.slug, "agent_id": str(agent.pk), "kv": agent.zk_kv,
                     "device_key": str(w.device_key_id), "wrap": w.wrap, "pending": pending,
                     "endorsements": [{**e, "agent_id": str(agent.pk)} for e in zk_endorse.endorsements(agent, facts)],
-                    "pins": pins_of(vault_members.vault_for_agent(agent)), "pins_path": f"{base}/pins",
-                    "grant_path": f"{base}/wraps", **_charters(agent.workspace_id, pending)})
+                    "pins": pins_of(vault), "pins_path": f"{base}/pins",
+                    "grant_path": f"{base}/wraps", "withdrawn": fleet_charters.withdrawn_sigs(tree_root(agent.workspace_id)),
+                    "rotate": _rotation(vault, zk.state(agent, include_values=True), f"{base}/rotate") if due else None})
     for w in _held_workspace(runner):
         v = w.vault
         pending = workspace_vaults.pending_targets(v)
-        if not pending:
+        if not pending and not v.keeper_rotate:
             continue
         # A workspace vault has no endorsements of its own: a machine is vouched for by
         # the endorsement its approver made for an agent this vault serves, verified
@@ -110,16 +113,19 @@ def work(runner) -> list[dict]:
                     "device_key": str(w.device_key_id), "wrap": w.wrap, "pending": pending,
                     "endorsements": ends, "vault_id": str(v.pk),
                     "pins": pins_of(v), "pins_path": f"{base}/pins", "grant_path": f"{base}/wraps",
-                    **_charters(v.workspace_id, pending)})
+                    "withdrawn": fleet_charters.withdrawn_sigs(tree_root(v.workspace_id)),
+                    "rotate": (_rotation(v, workspace_vaults.state(v, include_values=True), f"{base}/rotate")
+                               if v.keeper_rotate else None)})
     return out
 
 
-def _charters(workspace_id: str, pending: list) -> dict:
-    """The organisation the vault is in, and the fleet charters (`fleet_charters`) a keeper
-    may let a waiting fleet machine in on: each naming that machine's exact ECDH key and
-    signed by a person the keeper must itself trust for this vault."""
-    root = tree_root(workspace_id)
-    return {"tree": root, "charters": fleet_charters.for_keeper(root, pending)}
+def _rotation(vault: Vault, state: dict, path: str) -> dict:
+    """What a keeper needs to give a marked vault a fresh key (`rotate`): the machines to
+    leave out, every current copy's holder with the key it is to (the keeper decides whom
+    it can vouch for), and every value's ciphertext to re-encrypt."""
+    return {"leave_out": list(vault.keeper_rotate or []), "path": path,
+            "wraps": [w for w in state["wraps"] if w["kv"] == state["kv"] and w["kind"] != "recovery"],
+            "values": state.get("values") or {}}
 
 
 def _held_workspace(runner) -> list[VaultKeyWrap]:
@@ -166,6 +172,36 @@ def grant(runner, slug: str, *, kv: int, wraps: list) -> int:
     n = zk.add_wraps(agent, kv=kv, wraps=wraps, user=runner.owner, only_new=True)
     _announce(vault_members.vault_for_agent(agent), wraps, runner)
     return n
+
+
+# ---- a keeper's rotation ---------------------------------------------------------------------
+
+def rotate(runner, vault: Vault, *, new_kv: int, wraps: list, values: list, pins: str) -> None:
+    """A keeper gives a vault marked for rotation (`Vault.keeper_rotate`: a fleet's approval
+    was withdrawn) a fresh key: its copies (only to holders the box vouches for itself;
+    anyone it leaves out shows as pending), every value re-encrypted, and the vault's
+    record carried to the new key (with the withdrawn charters revoked inside it). Only a
+    box that holds the current key may (403), and only while the mark is set (409)."""
+    held = ({w.agent_id for w in _held(runner)} if vault.kind == Vault.AGENT
+            else {w.vault_id for w in _held_workspace(runner)})
+    if (vault.agent_id if vault.kind == Vault.AGENT else vault.pk) not in held:
+        raise zk.ZkError(403, "zk_not_a_holder", "this runner holds no copy of that vault's current key")
+    if not vault.keeper_rotate:
+        raise zk.ZkError(409, "zk_no_rotation_due", "this vault is not waiting for a keeper to rotate it")
+    if pins:
+        zk.check_value_zk(pins, PINS_NAME)
+    with transaction.atomic():
+        if vault.kind == Vault.AGENT:
+            zk.rotate(vault.agent, new_kv=new_kv, wraps=wraps, values=values, user=runner.owner, keeper=True)
+        else:
+            workspace_vaults.rotate(vault, new_kv=new_kv, wraps=wraps, values=values, user=runner.owner,
+                                    keeper=True)
+        v = Vault.objects.select_for_update(of=("self",)).get(pk=vault.pk)
+        v.keeper_pins_zk, v.keeper_pins_kv = (pins, new_kv) if pins else ("", 0)
+        v.keeper_pins_version += 1
+        v.keeper_rotate = []
+        v.save(update_fields=["keeper_pins_zk", "keeper_pins_kv", "keeper_pins_version", "keeper_rotate"])
+    keeper_doorbell.ring(vault=v)
 
 
 # ---- the keepers' record ---------------------------------------------------------------------

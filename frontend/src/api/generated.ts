@@ -13434,6 +13434,30 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runner-fleets/charters/mine": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Your live fleet approvals for a workspace's organisation, to put in a new vault
+         * @description Each fleet approval you signed for the organisation an agent's vault (`agent`, its
+         *     slug) or a workspace vault (`vault`, its id) is in, with your signature: a browser
+         *     making a vault's first key writes them into its signed record, so a new agent reaches
+         *     the fleets you approved with nobody asked. The browser checks each one is signed by
+         *     your own key before it writes it. Empty for a vault that does not exist.
+         */
+        readonly get: operations["list_my_fleet_charters"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runner-fleets/trees/{tree_id}": {
         readonly parameters: {
             readonly query?: never;
@@ -13666,6 +13690,29 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runner-fleets/{fleet_id}/charter/vaults": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The organisation's vaults an approval of this fleet is written into
+         * @description Every vault of the organisation (agents' and workspace vaults) with a key: whether
+         *     you are its owner or admin and hold a copy of its current key. Approving writes the
+         *     approval into the signed record of each one you can open; the rest are listed so a
+         *     person who can open them does it.
+         */
+        readonly get: operations["get_runner_fleet_charter_vaults"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runner-fleets/{fleet_id}/charter/withdraw": {
         readonly parameters: {
             readonly query?: never;
@@ -13678,8 +13725,9 @@ export interface paths {
         /**
          * Withdraw approvals of a runner fleet for an organisation's vaults
          * @description Every live approval of this fleet's key for the organisation you may withdraw: yours,
-         *     or all of them if you own the fleet or administer the organisation. Copies of vault keys
-         *     already given stay until each vault's key is changed.
+         *     or all of them if you own the fleet or administer the organisation. Keepers stop giving
+         *     vaults to the fleet on it, and give every vault of the organisation the fleet holds a
+         *     copy of a fresh key without it.
          */
         readonly post: operations["withdraw_runner_fleet_charter"];
         readonly delete?: never;
@@ -14700,6 +14748,48 @@ export interface paths {
          *     for any target that is not waiting.
          */
         readonly post: operations["post_vault_keeper_workspace_wraps"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runners/{runner_id}/vault-keeper/{slug}/rotate": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * A keeper gives an agent's vault a fresh key after a fleet's approval ended
+         * @description `{new_kv, wraps, values, pins}`. Refused (403 `zk_not_a_holder`) unless this box
+         *     holds the agent's current key, and (409 `zk_no_rotation_due`) unless the vault is
+         *     marked for rotation. `granted` is how many copies of the new key were stored.
+         */
+        readonly post: operations["post_vault_keeper_rotate"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runners/{runner_id}/vault-keeper/vaults/{vault_id}/rotate": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * A keeper gives a workspace vault a fresh key after a fleet's approval ended
+         * @description As for an agent's vault.
+         */
+        readonly post: operations["post_vault_keeper_workspace_rotate"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -38131,6 +38221,11 @@ export interface components {
              */
             readonly email: string;
             /**
+             * Role
+             * @default
+             */
+            readonly role: string;
+            /**
              * Fleet Id
              * @default
              */
@@ -47283,6 +47378,43 @@ export interface components {
             readonly credential_set?: string | null;
         };
         /**
+         * FleetCharterRecordOut
+         * @description One of your fleet approvals, as a vault's signed record holds it (the browser adds
+         *     your public key).
+         */
+        readonly FleetCharterRecordOut: {
+            /** Tree Root */
+            readonly tree_root: string;
+            /** Fleet Id */
+            readonly fleet_id: string;
+            /** Ecdh Jkt */
+            readonly ecdh_jkt: string;
+            /** Aws Account */
+            readonly aws_account: string;
+            /** Role Arn */
+            readonly role_arn: string;
+            /** Owner */
+            readonly owner: string;
+            /** Issued At */
+            readonly issued_at: string;
+            /**
+             * Scope
+             * @default tree
+             */
+            readonly scope: string;
+            /** Sig */
+            readonly sig: string;
+            /** By */
+            readonly by: string;
+            /**
+             * By Email
+             * @default
+             */
+            readonly by_email: string;
+            /** By Jkt */
+            readonly by_jkt: string;
+        };
+        /**
          * RunnerFleetTreeApproveIn
          * @description Optional: one of your credential sets for the tree's runners to read. Omitted,
          *     they read the fleet's when you own the fleet, else a new set of yours.
@@ -47491,6 +47623,36 @@ export interface components {
             readonly by_jkt: string;
             /** Sig */
             readonly sig: string;
+        };
+        /**
+         * FleetCharterVaultOut
+         * @description A vault of the organisation, for writing an approval into its signed record.
+         */
+        readonly FleetCharterVaultOut: {
+            /** Kind */
+            readonly kind: string;
+            /**
+             * Slug
+             * @default
+             */
+            readonly slug: string;
+            /**
+             * Vault Id
+             * @default
+             */
+            readonly vault_id: string;
+            /** Name */
+            readonly name: string;
+            /**
+             * Role
+             * @default
+             */
+            readonly role: string;
+            /**
+             * Held
+             * @default false
+             */
+            readonly held: boolean;
         };
         /** FleetCharterWithdrawIn */
         readonly FleetCharterWithdrawIn: {
@@ -48707,56 +48869,9 @@ export interface components {
              * @default
              */
             readonly pins_path: string;
-            /**
-             * Tree
-             * @default
-             */
-            readonly tree: string;
-            /** Charters */
-            readonly charters?: readonly components["schemas"]["VaultKeeperCharterOut"][];
-        };
-        /**
-         * VaultKeeperCharterOut
-         * @description A fleet charter (`apps/harness/fleet_charters.py`): an admin's signed approval of a
-         *     fleet's ECDH key for every vault of their organisation. The keeper rebuilds the
-         *     statement from these fields, verifies `sig` with `by_public_jwk` (whose thumbprint must
-         *     be `by_jkt`), and counts it only when it trusts `by` for the vault it keeps.
-         */
-        readonly VaultKeeperCharterOut: {
-            /** Tree Root */
-            readonly tree_root: string;
-            /** Fleet Id */
-            readonly fleet_id: string;
-            /** Ecdh Jkt */
-            readonly ecdh_jkt: string;
-            /** Aws Account */
-            readonly aws_account: string;
-            /** Role Arn */
-            readonly role_arn: string;
-            /** Owner */
-            readonly owner: string;
-            /** Issued At */
-            readonly issued_at: string;
-            /**
-             * Scope
-             * @default tree
-             */
-            readonly scope: string;
-            /** Sig */
-            readonly sig: string;
-            /** By */
-            readonly by: string;
-            /**
-             * By Email
-             * @default
-             */
-            readonly by_email: string;
-            /** By Jkt */
-            readonly by_jkt: string;
-            /** By Public Jwk */
-            readonly by_public_jwk?: {
-                readonly [key: string]: unknown;
-            } | null;
+            /** Withdrawn */
+            readonly withdrawn?: readonly string[];
+            readonly rotate?: components["schemas"]["VaultKeeperRotateOut"] | null;
         };
         /**
          * VaultKeeperDelegatedOut
@@ -48809,6 +48924,22 @@ export interface components {
              */
             readonly runner_name: string;
         };
+        /**
+         * VaultKeeperRotateOut
+         * @description A vault waiting for a keeper to give it a fresh key (`Vault.keeper_rotate`).
+         */
+        readonly VaultKeeperRotateOut: {
+            /** Leave Out */
+            readonly leave_out: readonly string[];
+            /** Wraps */
+            readonly wraps: readonly components["schemas"]["ZkWrapOut"][];
+            /** Values */
+            readonly values: {
+                readonly [key: string]: string;
+            };
+            /** Path */
+            readonly path: string;
+        };
         /** VaultKeeperRefusalsOut */
         readonly VaultKeeperRefusalsOut: {
             /** Stored */
@@ -48854,6 +48985,20 @@ export interface components {
         readonly VaultKeeperGrantOut: {
             /** Granted */
             readonly granted: number;
+        };
+        /** VaultKeeperRotateIn */
+        readonly VaultKeeperRotateIn: {
+            /** New Kv */
+            readonly new_kv: number;
+            /** Wraps */
+            readonly wraps: readonly components["schemas"]["ZkWrapIn"][];
+            /** Values */
+            readonly values?: readonly components["schemas"]["ZkValueIn"][];
+            /**
+             * Pins
+             * @default
+             */
+            readonly pins: string;
         };
         /** RunnerDelegatedCheckOut */
         readonly RunnerDelegatedCheckOut: {
@@ -80774,6 +80919,29 @@ export interface operations {
             };
         };
     };
+    readonly list_my_fleet_charters: {
+        readonly parameters: {
+            readonly query?: {
+                readonly agent?: string;
+                readonly vault?: string;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["FleetCharterRecordOut"][];
+                };
+            };
+        };
+    };
     readonly get_runner_fleet_tree: {
         readonly parameters: {
             readonly query?: never;
@@ -81032,6 +81200,30 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": readonly components["schemas"]["FleetCharterOfferOut"][];
+                };
+            };
+        };
+    };
+    readonly get_runner_fleet_charter_vaults: {
+        readonly parameters: {
+            readonly query?: {
+                readonly tree?: string | null;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["FleetCharterVaultOut"][];
                 };
             };
         };
@@ -82249,6 +82441,60 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["ZkWrapsIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["VaultKeeperGrantOut"];
+                };
+            };
+        };
+    };
+    readonly post_vault_keeper_rotate: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["VaultKeeperRotateIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["VaultKeeperGrantOut"];
+                };
+            };
+        };
+    };
+    readonly post_vault_keeper_workspace_rotate: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+                readonly vault_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["VaultKeeperRotateIn"];
             };
         };
         readonly responses: {

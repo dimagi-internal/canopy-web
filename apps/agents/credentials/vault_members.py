@@ -244,6 +244,12 @@ def member_ids(vault: Vault | None) -> set[int]:
     return set(members(vault))
 
 
+def role_in(vault: Vault | None, user_id: int) -> str:
+    """`role_of` by user id: `owner`, `admin`, `member`, or "" (not a member)."""
+    m = members(vault).get(int(user_id))
+    return m.role if m is not None else ""
+
+
 def role_of(vault: Vault | None, user) -> str | None:
     """`owner`, `admin`, `member`, or None (not a member)."""
 
