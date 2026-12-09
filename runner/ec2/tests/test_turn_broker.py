@@ -82,7 +82,9 @@ def test_the_relay_unit_hides_the_brokers_and_has_no_privileges(tb):
 class _Box:
     def __init__(self, tb, root: pathlib.Path, runner_uid: int):
         self.calls: list = []
-        sock = tempfile.mktemp(prefix="tb-", dir="/tmp")
+        # A short path (a unix socket's is capped near 104 bytes), in a folder of our own.
+        self.dir = tempfile.mkdtemp(prefix="tb-", dir="/tmp")
+        sock = os.path.join(self.dir, "s")
         self.sock = sock
         me = os.getuid(), os.getgid()
 
@@ -115,7 +117,7 @@ class _Box:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
-        os.unlink(self.sock)
+        shutil.rmtree(self.dir, ignore_errors=True)
 
 
 @pytest.fixture
