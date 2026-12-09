@@ -37,6 +37,9 @@ class FakeSts:
 @pytest.fixture()
 def sts(monkeypatch, settings):
     settings.CANOPY_AWS_ROLES = {"labs-observe": ROLE_ARN}
+    # The custodial machinery itself, on a write role; the shipped sealed-only fence is pinned in
+    # tests/test_aws_role_requests.py.
+    settings.CANOPY_AWS_SEALED_ONLY_ROLES = []
     fake = FakeSts()
     monkeypatch.setattr(api_aws, "sts_client", lambda: fake)
     return fake

@@ -4,6 +4,7 @@ deployed by the pipeline — a hand-edit is the only way it changes."""
 from __future__ import annotations
 
 import importlib.util
+import json
 
 from tests.fixtures.cfn import AWS
 from tests.fixtures.cfn import load_template as _load
@@ -29,14 +30,12 @@ def test_the_role_carries_ecs_exec_attachments_and_embedding_models_only():
     t = _load("canopy-web-task-role.cfn.yaml")
     st = _statements(t["Resources"]["TaskRole"]["Properties"])
     assert set(st) == {"EcsExec", "AttachmentsObjects", "EmbeddingModels", "EmbeddingRetentionCheck",
-                       "VendLabsObserve", "VendLabsReadWrite", "VendLabsConfig"}
-    # apps/agents/api_aws.py: named roles only, never sts:AssumeRole on '*'.
+                       "VendLabsObserve"}
+    # apps/agents/api_aws.py: labs-read only, never sts:AssumeRole on '*'. The write roles
+    # (labs-readwrite, labs-config) are never assumed by canopy-web: they reach an agent sealed.
     assert st["VendLabsObserve"]["Resource"] == {
         "Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/labs-jj-observe-readonly"}
-    assert st["VendLabsReadWrite"]["Resource"] == {
-        "Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/labs-jj-agent-readwrite"}
-    assert st["VendLabsConfig"]["Resource"] == {
-        "Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/labs-jj-agent-config"}
+    assert "labs-jj-agent-" not in json.dumps(st)
     assert st["EmbeddingRetentionCheck"]["Action"] == "bedrock:GetModelInvocationLoggingConfiguration"
     assert all(a.startswith("ssmmessages:") for a in st["EcsExec"]["Action"])
     assert set(st["AttachmentsObjects"]["Action"]) == {"s3:PutObject", "s3:GetObject", "s3:DeleteObject"}

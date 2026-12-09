@@ -50,6 +50,8 @@ def sts(monkeypatch, settings):
     settings.CANOPY_AWS_ROLES = {"labs-read": READ_ARN, "labs-readwrite": RW_ARN, "labs-config": CONFIG_ARN}
     settings.CANOPY_AWS_ROLE_AGENTS = {"labs-readwrite": [], "labs-config": []}
     settings.CANOPY_AWS_ROLE_SUMMARIES = {"labs-config": "Create and update labs app secrets named labs-jj-app-*."}
+    # The custodial machinery itself, on the write roles; the shipped fence is pinned below.
+    settings.CANOPY_AWS_SEALED_ONLY_ROLES = []
     fake = FakeSts()
     monkeypatch.setattr(api_aws, "sts_client", lambda: fake)
     return fake
@@ -301,3 +303,23 @@ def test_the_shipped_settings_fence_every_role_and_write_roles_have_no_standing_
     assert live.CANOPY_AWS_ROLE_AGENTS["labs-read"] == ["ada", "hal"]
     for role in live.CANOPY_AWS_ROLES:
         assert live.CANOPY_AWS_ROLE_SUMMARIES.get(role), f"{role} has no summary for its approver"
+
+
+def test_the_write_roles_are_sealed_only(w, sts, settings):
+    """canopy-web's task role cannot assume labs-readwrite or labs-config, so neither is requested nor
+    vended custodially: not under a grant, not to a standing agent. They reach an agent sealed only."""
+    from config.settings import base as shipped
+
+    assert set(shipped.CANOPY_AWS_SEALED_ONLY_ROLES) == {"labs-readwrite", "labs-config"}
+    settings.CANOPY_AWS_SEALED_ONLY_ROLES = ["labs-readwrite", "labs-config"]
+    for role in ("labs-readwrite", "labs-config"):
+        r = _ask(pat_client(w.ace_login), role=role)
+        assert r.status_code == 422 and "sealed only" in r.json()["detail"], r.content
+        r = _creds(pat_client(w.ace_login), role=role)
+        assert r.status_code == 403 and r.json()["error"] == "sealed_only", r.content
+    # Not even an agent listed as standing for the role, nor one holding an old custodial grant.
+    settings.CANOPY_AWS_ROLE_AGENTS = {"labs-readwrite": ["hal"], "labs-config": []}
+    assert _creds(pat_client(w.hal_login), slug="hal", role="labs-readwrite").json()["error"] == "sealed_only"
+    assert sts.calls == []
+    # labs-read is untouched.
+    assert _creds(pat_client(w.ace_login), role="labs-read").status_code == 200

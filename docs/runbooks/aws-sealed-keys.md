@@ -64,6 +64,11 @@ printed and never sent unsealed.
 
 ## 4. Retire the custodial path (a week later)
 
+Done for the write roles (`labs-readwrite`, `labs-config`): `settings.CANOPY_AWS_SEALED_ONLY_ROLES`
+refuses a custodial request or vend for them, `deploy/aws/canopy-web-task-role.cfn.yaml` no longer
+allows assuming them, and their trust no longer names `canopy-web-task-role` (connect-labs). `labs-read`
+stays custodial for now.
+
 Once CloudTrail shows no `AssumeRole` by `canopy-web-task-role` on the three roles for a week:
 
 1. connect-labs: drop `BrokerRoleName` from the three roles' trust, and canopy-web: drop the

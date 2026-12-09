@@ -119,6 +119,10 @@ def request_aws_role(request: HttpRequest, slug: str, payload: AwsRoleRequestIn)
     if agent.slug in standing:
         raise HttpError(422, f"{agent.slug} already gets {payload.role} with no approval "
                              "(settings.CANOPY_AWS_ROLE_AGENTS)")
+    if payload.delivery == AgentAwsRoleRequest.CUSTODIAL and aws_grants.sealed_only(payload.role):
+        raise HttpError(422, f"{payload.role} is delivered sealed only: canopy-web cannot assume it itself. "
+                             f"Ask with delivery sealed (canopy aws request --role {payload.role} --reason ...); "
+                             "the approver's browser makes the keys with a passkey touch")
     if payload.delivery == AgentAwsRoleRequest.SEALED and aws_sealed.holders_key(payload.role) is None:
         raise HttpError(422, f"{payload.role} has no sealed key yet, so it can only be delivered by canopy-web "
                              "(delivery custodial); a superuser registers one on the System page")
