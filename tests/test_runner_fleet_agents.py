@@ -25,13 +25,12 @@ from apps.agents.models import Agent, AgentVaultWrap
 from apps.harness import fleets
 from apps.harness.models import Runner, RunnerAssignment, RunnerDeviceKey, RunnerFleet
 from apps.passkeys.models import UserVaultKeyset
-from tests.fixtures.runner_fleets import ECDH, FLEETS
+from tests.fixtures.runner_fleets import ECDH, FLEETS, FakeAws, approved_fleet, join_as_member, runner_jwk
 from tests.fixtures.runner_invitations import make_org
-
-from .test_runner_fleets import I1, I2, _approved_fleet, _join_as_member, _runner_jwk, aws  # noqa: F401
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fresh_cache")]
 
+I1, I2 = "i-0123456789abcdef0", "i-0fedcba9876543210"
 I3 = "i-0aaaaaaaaaaaaaaa3"
 I4 = "i-0bbbbbbbbbbbbbbb4"
 
@@ -51,18 +50,25 @@ def org():
     return make_org()
 
 
-def _member(sts, aws, instance) -> tuple[Runner, RunnerDeviceKey]:  # noqa: F811
+@pytest.fixture
+def aws(monkeypatch):
+    fake = FakeAws()
+    monkeypatch.setattr(fleets, "get", lambda region: fake)
+    return fake
+
+
+def _member(sts, aws, instance) -> tuple[Runner, RunnerDeviceKey]:
     aws.add(instance)
     cache.clear()
-    res = _join_as_member(sts, instance, _runner_jwk())
+    res = join_as_member(sts, instance, runner_jwk())
     assert res.status_code == 201, res.content
     runner = Runner.objects.get(pk=res.json()["runner_id"])
     return runner, RunnerDeviceKey.objects.get(pk=res.json()["device_keys"][runner.name])
 
 
 @pytest.fixture
-def world(org, sts, aws):  # noqa: F811
-    fleet = _approved_fleet(org)
+def world(org, sts, aws):
+    fleet = approved_fleet(org)
     one, k1 = _member(sts, aws, I1)
     two, k2 = _member(sts, aws, I2)
     spare, k3 = _member(sts, aws, I3)
@@ -106,13 +112,13 @@ def test_one_approval_reaches_every_machine_at_once_the_standby_one_too(world):
     assert RunnerFleet.objects.get(pk=world["fleet"].pk).vault_wraps[str(vault.pk)] == {"kv": 1, "wrap": wrap}
 
 
-def test_a_machine_that_joins_later_has_the_key_from_its_first_minute(world, sts, aws):  # noqa: F811
+def test_a_machine_that_joins_later_has_the_key_from_its_first_minute(world, sts, aws):
     wrap = _grant(world, world["keys"][0])
     _, k4 = _member(sts, aws, I4)
     assert _held(world["ada"], [k4]) == {k4.pk: wrap}
 
 
-def test_the_copy_survives_every_member_that_held_it(world, sts, aws):  # noqa: F811
+def test_the_copy_survives_every_member_that_held_it(world, sts, aws):
     wrap = _grant(world, world["keys"][0])
     for iid in (I1, I2, I3):
         del aws.instances[iid]
