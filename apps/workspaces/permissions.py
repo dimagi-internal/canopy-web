@@ -152,7 +152,7 @@ MINIMUM_ROLE: dict[str, str] = {
 #:
 #: A GUEST is not on the ladder: it holds no workspace permission, is no role an access-list
 #: line can name (`is_role`), and meets no floor, not even "any member" (`role_meets(_, "")`).
-#: `MINIMUM_ROLE` must never name it (`tests/test_guest_members_never_leak.py`).
+#: `MINIMUM_ROLE` must never name it (`tests/test_app_members_never_leak.py`).
 ROLES = RoleSet.ladder(
     "workspace", MINIMUM_ROLE,
     [(role, [c for c, minimum in MINIMUM_ROLE.items() if minimum == role])

@@ -338,7 +338,7 @@ def member_behind_email(agent, contact):
 
 
 def named_guest(agent, user) -> bool:
-    """Is `user` a GUEST of the agent's workspace (docs/architecture/access.md § Guests) whom the agent's own
+    """Is `user` a GUEST of the agent's workspace (docs/architecture/access.md § App members) whom the agent's own
     access list names by a person line? Then THEIR proven mail is theirs, as a member's is, so the line can match
     them: a guest is outside every workspace line, and a person line (which opens at most one entry for a guest,
     `grants._person`) is the only way they reach an agent. Every other check of `member_behind_email` still

@@ -1,6 +1,7 @@
-"""A guest reaches exactly the app their scope names, at its role, and nothing else of the workspace.
+"""An app member reaches exactly the app their scope names, at its role, and nothing else of the workspace.
 
-A guest (`WorkspaceMembership.GUEST`, docs/architecture/access.md § Guests) is listed in the
+An app member (role `app_member` to people and agents, stored as `WorkspaceMembership.GUEST`,
+docs/architecture/access.md § App members; called "guest" below, as the code does) is listed in the
 workspace and invited and removed like any member, but every membership reader answers None
 for them unless its caller opts in. This walks the real OpenAPI schema as a guest of the
 personal-project guard's workspace (`tests/test_personal_project_never_leaks.py`, whose world
@@ -19,6 +20,7 @@ import re
 
 import pytest
 from django.contrib.auth.models import User
+from django.core import mail
 
 from apps.agents import grants
 from apps.agents.models import AgentGrant
@@ -74,7 +76,7 @@ def world() -> dict:
         assert r.status_code == 200, r.content
     # The guest arrives the way a guest does: an invite with a scope, accepted.
     r = c.post(f"/api/workspaces/{ws.slug}/invites/",
-               {"email": "addy@jacksonhome.org", "role": "guest", "scope": {"apps": {"household": "assistant"}}},
+               {"email": "addy@jacksonhome.org", "role": "app_member", "scope": {"apps": {"household": "assistant"}}},
                content_type=J)
     assert r.status_code == 201, r.content
     guest = User.objects.create_user("addy", "addy@jacksonhome.org", "pw")
@@ -261,7 +263,9 @@ def test_the_shell_and_the_members_list_name_the_guest_for_what_they_are(world):
     assert _client(world["guest"]).get("/api/workspaces/").json() == []
     members = _client(world["owner"]).get("/api/workspaces/guardws/members/").json()
     row = next(m for m in members if m["email"] == "addy@jacksonhome.org")
-    assert (row["role"], row["label"]) == ("guest", "Guest: Household (assistant)")
+    assert (row["role"], row["label"]) == ("app_member", "App member: Household (assistant)")
+    # Stored as "guest": the rename is what people and agents see, never the permission it carries.
+    assert WorkspaceMembership.objects.get(user=world["guest"]).role == WorkspaceMembership.GUEST  # authz-exempt: the test's own check
     # A full member is never listed as a guest of the same workspace.
     assert _client(world["owner"]).get("/api/workspaces/guest-of").json() == []
 
@@ -273,7 +277,7 @@ def test_a_guest_invite_needs_a_scope_the_app_declares_and_an_inviter_who_runs_t
     owner, admin = _client(world["owner"]), _client(world["admin"])
     url = "/api/workspaces/guardws/invites/"
 
-    def invite(c, scope, role="guest", email="g2@jacksonhome.org"):
+    def invite(c, scope, role="app_member", email="g2@jacksonhome.org"):
         return c.post(url, {"email": email, "role": role, "scope": scope}, content_type=J)
 
     assert invite(owner, None).status_code == 422
@@ -287,15 +291,24 @@ def test_a_guest_invite_needs_a_scope_the_app_declares_and_an_inviter_who_runs_t
     # Managing members is not enough: the inviter must be able to run the app (an admin can).
     editor = _client(world["editor"])
     assert invite(editor, {"apps": {"household": "assistant"}}).status_code == 403
-    assert invite(admin, {"apps": {"household": "assistant"}}).status_code == 201
+    r = invite(admin, {"apps": {"household": "assistant"}})
+    assert r.status_code == 201 and r.json()["role"] == "app_member"
+    # The email says what they are invited to: the app and its role, never "as guest".
+    sent = next(m for m in reversed(mail.outbox) if m.to == ["g2@jacksonhome.org"])
+    assert "as an app member of Household (assistant)." in sent.body and "guest" not in sent.body
+    # `guest` stays an input alias of `app_member`, and makes the same stored row.
+    r = invite(admin, {"apps": {"household": "assistant"}}, role="guest", email="g3@jacksonhome.org")
+    assert r.status_code == 201 and r.json()["role"] == "app_member"
+    assert WorkspaceInvite.objects.get(email="g3@jacksonhome.org").role == WorkspaceMembership.GUEST
 
 
 def test_a_guest_is_removed_or_promoted_like_any_member(world):
     owner, guest = _client(world["owner"]), world["guest"]
     pk = guest.pk
     # A role change never makes a guest; promoting one drops the scope.
-    assert owner.patch(f"/api/workspaces/guardws/members/{world['editor'].pk}/", {"role": "guest"},
-                       content_type=J).status_code == 422
+    for role in ("guest", "app_member"):
+        assert owner.patch(f"/api/workspaces/guardws/members/{world['editor'].pk}/", {"role": role},
+                           content_type=J).status_code == 422
     r = owner.patch(f"/api/workspaces/guardws/members/{pk}/", {"role": "viewer"}, content_type=J)
     assert r.status_code == 200, r.content
     row = WorkspaceMembership.objects.get(user=guest, workspace=world["ws"])  # authz-exempt: the test's own check

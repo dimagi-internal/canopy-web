@@ -746,7 +746,7 @@ def readable_sessions(user, *, workspace_slugs=None, brain: bool = False):
 
 
 def _guest_app_q(user) -> Q:
-    """The one tenant leg a GUEST has (docs/architecture/access.md § Guests): conversations held in an app their
+    """The one tenant leg a GUEST has (docs/architecture/access.md § App members): conversations held in an app their
     scope names (`metadata.workspace_app`, server-stamped from that app's chat panel), in the workspace they are
     a guest of. Still narrowed by the legs (`visible_session_q`): their own, or one they were added to. Nothing
     for anyone who is not a guest anywhere."""

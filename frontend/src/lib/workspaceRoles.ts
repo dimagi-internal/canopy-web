@@ -97,6 +97,17 @@ export function mayManageMember(
   return true
 }
 
+/** An app member: in one or more of a workspace's apps, not the workspace
+ *  (docs/architecture/access.md § App members). The API says `app_member`; `guest` is its old name. */
+export function isAppMember(role: string | null | undefined): boolean {
+  return role === 'app_member' || role === 'guest'
+}
+
+/** A workspace role as people read it: "App member" for an app member, else the role itself. */
+export function memberRoleWord(role: string | null | undefined): string {
+  return isAppMember(role) ? 'App member' : (role ?? '')
+}
+
 /** The roles `actor` may hand out, lowest first. */
 export function grantableRoles(actor: string | null | undefined): WorkspaceRole[] {
   return ROLES_ASCENDING.filter((r) => mayManageMember(actor, null, r))

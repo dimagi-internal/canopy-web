@@ -16,7 +16,7 @@ from apps.api.auth import session_auth
 from apps.api.route_gates import gate
 from apps.canopy_sessions.models import Session as ChatSession
 from apps.workspaces import permissions as perms
-from apps.workspaces import services
+from apps.workspaces import guests, services
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.schemas import MemberAdminDetail, MemberAgentRef, MemberProfileOut, MemberWorkspaceRef
 
@@ -35,7 +35,7 @@ def get_member(request: HttpRequest, slug: str, user_id: int) -> MemberProfileOu
     if m is None:
         raise HttpError(404, f"workspace '{slug}' not found")
     ws = m.workspace
-    # A guest is listed on the members page, so their own page opens too (as "guest").
+    # An app member is listed on the members page, so their own page opens too (as "app_member").
     row = next((r for r in services.effective_memberships(ws, include_guests=True) if r.user_id == user_id), None)
     if row is None:
         raise HttpError(404, f"no member {user_id} in workspace '{slug}'")
@@ -69,7 +69,7 @@ def get_member(request: HttpRequest, slug: str, user_id: int) -> MemberProfileOu
         )
 
     return MemberProfileOut(
-        user_id=user_id, email=user.email, name=user.get_full_name(), role=row.role,
+        user_id=user_id, email=user.email, name=user.get_full_name(), role=guests.public_role(row.role),
         joined_at=row.joined_at, inherited=getattr(row, "inherited", False), kind=kind,
         is_you=user_id == request.user.id,
         agent=MemberAgentRef(slug=own_agent.slug, name=own_agent.name) if own_agent else None,

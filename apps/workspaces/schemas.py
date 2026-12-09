@@ -12,8 +12,9 @@ from apps.common.schemas import StrictModel
 from .models import SLUG_PATTERN
 
 Role = Literal["superuser", "owner", "admin", "editor", "viewer"]
-#: What an invite may grant: a role, or `guest` with a scope (`InviteCreateIn.scope`).
-InviteRole = Literal["superuser", "owner", "admin", "editor", "viewer", "guest"]
+#: What an invite may grant: a role, or `app_member` with a scope (`InviteCreateIn.scope`).
+#: `guest` is accepted as an alias of `app_member`.
+InviteRole = Literal["superuser", "owner", "admin", "editor", "viewer", "app_member", "guest"]
 
 
 class WorkspaceCreateIn(StrictModel):
@@ -147,8 +148,8 @@ class MemberOut(StrictModel):
     # An owner of a PARENT workspace, listed because they own this one too.
     # There is no row here to change or remove — the grant lives on the parent.
     inherited: bool = False
-    # A guest's scope (`{"apps": {key: app role}}`) and how it reads: "Guest: Household
-    # (assistant)". Empty for everyone else.
+    # An app member's scope (`{"apps": {key: app role}}`) and how it reads: "App member: Home
+    # (household)". Empty for everyone else.
     scope: dict = {}
     label: str = ""
     # The agent this account is the login of ("" for a person), so a member list
@@ -251,7 +252,7 @@ class InviteCreateIn(StrictModel):
     email: EmailStr = Field(max_length=200)
     # What accepting grants. Viewer unless the inviting admin picks otherwise.
     role: InviteRole = "viewer"
-    # Only with `role: "guest"`, and required then: what the guest is in for,
+    # Only with `role: "app_member"`, and required then: what the app member is in for,
     # `{"apps": {"<app key>": "<app role>"}}`. The inviter must also maintain each app.
     scope: dict | None = None
 
@@ -263,7 +264,7 @@ class InviteOut(StrictModel):
     id: int
     email: str
     role: str
-    # A guest invite's scope; empty for any other role.
+    # An app-member invite's scope; empty for any other role.
     scope: dict = {}
     token: str
     expires_at: dt.datetime
@@ -799,8 +800,8 @@ class WorkspaceAnalyticsOut(StrictModel):
 
 
 class GuestWorkspaceOut(StrictModel):
-    """A workspace the caller is ONLY a guest of, and what for: the shell shows them these
-    apps and nothing else of it."""
+    """A workspace the caller is ONLY an app member of, and what for: the shell shows them
+    these apps and nothing else of it."""
 
     slug: str
     display_name: str

@@ -24,7 +24,7 @@ import { MemberLearningModeSection } from '@/components/people/MemberLearningMod
 import { WorkspaceCoachesSection } from '@/components/people/WorkspaceCoaches'
 import { scopedPath } from '@/lib/scopedLinks'
 import { Td, Th, Tr } from '@/components/DataTable'
-import { grantableRoles, mayManageMember, roleAllows, ROLE_RANK, type Capability, type WorkspaceRole } from '@/lib/workspaceRoles'
+import { grantableRoles, isAppMember, mayManageMember, memberRoleWord, roleAllows, ROLE_RANK, type Capability, type WorkspaceRole } from '@/lib/workspaceRoles'
 import { emailOutcomeText, inviteExpiryLabel, isInviteOutstanding, isInvitePending, type EmailStatus } from './workspaceInvites'
 import { ApiError } from '@/api/problem'
 import { PageHeader } from '@/components/PageHeader'
@@ -65,7 +65,7 @@ const OUTBOUND: Record<WorkspaceRole, string> = {
   superuser: 'Run',
 }
 
-/** A guest (or any role this build does not know) sorts below a viewer. */
+/** An app member (or any role this build does not know) sorts below a viewer. */
 function roleRank(role: string): number {
   return role in ROLE_RANK ? ROLE_RANK[role as WorkspaceRole] : -1
 }
@@ -279,9 +279,9 @@ export function WorkspaceMembersPage(): JSX.Element | null {
                 m.role === 'owner' && !m.inherited && directOwnerCount === 1 && !hasInheritedOwner
               // A row I may act on: below me (an owner may act on anyone).
               const manageable = !m.inherited && mayManageMember(myRole, m.role)
-              // A guest is in for one app (their `label` says which): removed like anyone, never
-              // re-roled from here — a guest is made only by a guest invite.
-              const guest = m.role === 'guest'
+              // An app member is in for named apps (their `label` says which): removed like anyone,
+              // never re-roled from here — an app member is made only by an app-member invite.
+              const guest = isAppMember(m.role)
               return {
                 key: m.user_id,
                 name: m.display_name || m.email,
@@ -293,9 +293,10 @@ export function WorkspaceMembersPage(): JSX.Element | null {
                 role: m.role,
                 options: roleOptions(grantable),
                 editable: manageable && !guest,
+                roleLabel: guest ? 'App member' : undefined,
                 roleDisabled: isSoleOwner,
                 why: guest
-                  ? m.label || 'Guest'
+                  ? m.label || 'App member'
                   : m.inherited
                   ? 'via parent workspace'
                   : manageable && isSoleOwner
@@ -382,7 +383,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
                 return (
                   <TableRow key={inv.id}>
                     <TableCell className="whitespace-normal text-foreground">{inv.email}</TableCell>
-                    <TableCell className="capitalize">{inv.role}</TableCell>
+                    <TableCell className="capitalize">{memberRoleWord(inv.role)}</TableCell>
                     <TableCell className={live ? 'text-muted-foreground' : 'text-warning'}>
                       {inviteExpiryLabel(inv)}
                     </TableCell>

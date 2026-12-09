@@ -111,7 +111,7 @@ def offered_agent_ids(app, *, user=None, own_panel: bool = False) -> set | None:
 
 
 def _guest_app_agent_ids(user) -> set:
-    """For a GUEST (docs/architecture/access.md § Guests): the agents of a workspace they are only a guest of
+    """For a GUEST (docs/architecture/access.md § App members): the agents of a workspace they are only a guest of
     that have an entry for an app their scope names — what that app's chat panel offers them. The access list
     still decides whether any of them answers (`turn_context`)."""
     from apps.agents import app_entries  # noqa: PLC0415 — as above: this module imports no models at load

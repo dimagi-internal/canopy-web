@@ -185,10 +185,10 @@ class WorkspaceMembership(models.Model):
     #: and outside it for everything else. `services.membership` and every reader built on it
     #: answer None for a guest unless the caller opts in (`include_guests=True`), so the
     #: permission table never sees one (`permissions.ROLES` leaves it out) — see
-    #: docs/architecture/access.md § Guests.
+    #: docs/architecture/access.md § App members.
     GUEST = "guest"
     ROLE_CHOICES = [(SUPERUSER, "Superuser"), (OWNER, "Owner"), (ADMIN, "Admin"), (EDITOR, "Editor"),
-                    (VIEWER, "Viewer"), (GUEST, "Guest")]
+                    (VIEWER, "Viewer"), (GUEST, "App member")]
     # Total order — the single place role ORDERING lives. What each role may
     # DO is not here: that is `apps/workspaces/permissions.py`, which maps
     # every permission to the lowest role that holds it, and is the only thing

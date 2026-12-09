@@ -8,7 +8,7 @@ mode, a host site, a PAT: each is refused.
 
 **As the verified asker, with their own role.** Every call runs as the turn's initiator, who must be a canopy
 person (never an agent's login or a contact), active, and proven by THIS message (`caller_context.is_verified`).
-Their own app role decides what they may read and do (a guest's scoped role included), exactly as on the app's
+Their own app role decides what they may read and do (an app member's scoped role included), exactly as on the app's
 own page. The writes (`app_act`, `app_tasks_act`) are the one narrow exception to "an agent turn's caller token
 never writes" (docs/architecture/access-confinement-and-act-as.md § App entries): only the app's DECLARED
 actions, only this app, recorded as "<agent> for <person>". Each call is one audit row naming the turn and the
