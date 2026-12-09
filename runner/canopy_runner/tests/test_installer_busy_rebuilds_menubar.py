@@ -50,13 +50,16 @@ def box(tmp_path: Path):
     (repo / "assets" / "brand").mkdir(parents=True)
     (repo / "assets" / "brand" / "AppIcon.icns").write_text("icon")
     (repo / "assets" / "brand" / "menubar-mark.png").write_text("mark")
-    _git(repo, "init", "-q")
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "remote", "add", "origin", str(repo))  # its own GitHub: main is on main
     _git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "add", "-A")
     _git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "app")
     sha = _git(repo, "rev-parse", "HEAD")
 
     (home / ".canopy" / "runner.json").write_text("{}")
-    _fake(tools, "canopy-runner", f'echo "busy {sha}"\n')
+    expected = tmp_path / "expected"
+    expected.write_text(sha)
+    _fake(tools, "canopy-runner", f'echo "busy $(cat "{expected}")"\n')
     _fake(bin_dir, "uv", f'[ "$1 $2" = "tool dir" ] && echo "{tools}"\nexit 0\n')
     _fake(bin_dir, "uname", 'echo Darwin\n')
     _fake(bin_dir, "swiftc", 'exit 0\n')
@@ -71,6 +74,7 @@ def box(tmp_path: Path):
         )
         assert proc.returncode == 0, proc.stdout + proc.stderr
         return proc.stdout
+    run.repo, run.expected = repo, expected
     return run, built, calls, home
 
 
@@ -91,3 +95,19 @@ def test_busy_does_not_rebuild_an_app_that_is_already_current(box):
     out = run()
     assert "menu-bar app unchanged" in out
     assert built.read_text().count("built") == 1
+
+
+def test_busy_never_builds_from_a_sha_that_is_not_on_main(box):
+    # The control plane names the sha; only a commit on canopy-web's main is built.
+    run, built, _calls, _home = box
+    repo = run.repo
+    _git(repo, "checkout", "-q", "--detach")
+    (repo / "runner" / "menubar" / "Sources" / "main.swift").write_text("// not from main\n")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "pr head")
+    pr_head = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "update-ref", "refs/pull/1/head", pr_head)
+    _git(repo, "checkout", "-q", "main")
+    run.expected.write_text(pr_head)
+    out = run()
+    assert "REFUSING" in out
+    assert not built.exists()

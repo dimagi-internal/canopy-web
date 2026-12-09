@@ -214,6 +214,28 @@ CANOPY_WEB_REPO_URL = os.environ.get("CANOPY_WEB_REPO_URL", "https://github.com/
 #: while reporting ready. Nothing but this process writes here, and it is reset
 #: to origin/main on every start rather than merged into.
 RUNNER_SRC_DIR = os.environ.get("RUNNER_SRC_DIR", "/opt/canopy-runner/src")
+
+#: Which commits this box runs as code: only a full commit id that canopy-web's
+#: main contains. canopy-web names the sha (build-info's, which the updater took
+#: from `expected_code_sha`); it does not decide what counts as runner code. Main is
+#: fetched by this explicit refspec, never a server-named commit, and the sha is
+#: checked against it (`_commit_on_main`). The twin of update_runner.sh
+#: `trusted_commit`; a signed-release check later replaces both, not their callers.
+MAIN_REFSPEC = "+refs/heads/main:refs/remotes/origin/main"
+MAIN_REF = "refs/remotes/origin/main"
+_COMMIT_ID = re.compile(r"[0-9a-f]{40}")
+
+
+def _commit_on_main(git, sha: str) -> bool:
+    """Is `sha` a full commit id that the clone's origin/main contains? `git(*args)`
+    runs git in that clone and returns a CompletedProcess. False whenever it cannot
+    tell: fail closed."""
+    if not _COMMIT_ID.fullmatch(sha or ""):
+        return False
+    try:
+        return git("merge-base", "--is-ancestor", sha, MAIN_REF).returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
 POLL_SECONDS = int(os.environ.get("POLL_SECONDS", "15"))
 # App-level heartbeat cadence (keeps the lease + status fresh).
 HEARTBEAT_SECONDS = int(os.environ.get("HEARTBEAT_SECONDS", "20"))
@@ -4243,6 +4265,17 @@ def _git_root(*args: str, run=subprocess.run) -> subprocess.CompletedProcess:
                capture_output=True, text=True, timeout=300)
 
 
+def _broker_refs(run) -> list[str]:
+    """Where a broker's bytes come from: this runner's sha when main contains it,
+    then origin/main. A sha main does not contain is never read (`_commit_on_main`)."""
+    sha = build_info().get("sha") or ""
+    if sha and _commit_on_main(lambda *a: _git_root(*a, run=run), sha):
+        return [sha, MAIN_REF]
+    if sha:
+        _log(f"broker: {sha[:12]} is not on canopy-web's main; using origin/main")
+    return [MAIN_REF]
+
+
 def install_broker(*, run=subprocess.run) -> bool:
     """`/opt/canopy-runner/kms_broker.py` at the sha this runner was installed from
     (build-info), from the root-owned canopy-web clone (a public repo: no token)."""
@@ -4250,11 +4283,8 @@ def install_broker(*, run=subprocess.run) -> bool:
     repo = pathlib.Path(CANOPY_WEB_REPO_DIR)
     if not (repo / ".git").is_dir():
         run(["git", "clone", "--quiet", CANOPY_WEB_REPO_URL, str(repo)], capture_output=True, timeout=600)
-    sha = build_info().get("sha") or ""
-    if sha:
-        _git_root("fetch", "--quiet", "origin", sha, run=run)
-    _git_root("fetch", "--quiet", "origin", "main", run=run)
-    for ref in ([sha] if sha else []) + ["origin/main"]:
+    _git_root("fetch", "--quiet", "origin", MAIN_REFSPEC, run=run)
+    for ref in _broker_refs(run):
         res = _git_root("show", f"{ref}:runner/ec2/kms_broker.py", run=run)
         if res.returncode == 0 and res.stdout.strip():
             target.write_text(res.stdout)
@@ -4276,8 +4306,7 @@ def install_job_broker(*, run=subprocess.run) -> bool:
     try:
         if not (pathlib.Path(CANOPY_WEB_REPO_DIR) / ".git").is_dir():
             return False
-        sha = build_info().get("sha") or ""
-        for ref in ([sha] if sha else []) + ["origin/main"]:
+        for ref in _broker_refs(run):
             got = _git_root("show", f"{ref}:runner/ec2/job_broker.py", run=run)
             if got.returncode == 0 and got.stdout.strip():
                 JOB_BROKER_DIR.mkdir(mode=0o755, exist_ok=True)
@@ -4312,8 +4341,7 @@ def install_aws_broker(*, run=subprocess.run) -> bool:
         repo = pathlib.Path(CANOPY_WEB_REPO_DIR)
         if not (repo / ".git").is_dir():
             return False
-        sha = build_info().get("sha") or ""
-        for ref in ([sha] if sha else []) + ["origin/main"]:
+        for ref in _broker_refs(run):
             files = {n: _git_root("show", f"{ref}:runner/ec2/{n}", run=run)
                      for n in ("aws_broker.py", "kms_broker.py")}
             if all(r.returncode == 0 and r.stdout.strip() for r in files.values()):
@@ -9750,6 +9778,10 @@ def sync_runner_src() -> bool:
     box, and a rollback rolls the packages back with it. Only a box with no
     stamp (a hand install) tracks origin/main, and says so loudly.
 
+    Only main is fetched (MAIN_REFSPEC), and the sha is checked out only when main
+    contains it (`_commit_on_main`): a sha that is not on main is REFUSED, the clone
+    stays as it was, and the `code_clone` check fails saying so.
+
     Reset, not merged: this clone belongs to the runner alone, so there is no
     local work to protect, and `pull --ff-only` is exactly what fails on a
     clone left on a local branch. The packages are exposed WHENEVER the clone exists — a stale
@@ -9757,34 +9789,51 @@ def sync_runner_src() -> bool:
     health check instead of one journald line."""
     repo_dir = pathlib.Path(RUNNER_SRC_DIR)
     pinned = build_info().get("sha") or ""
-    ref = pinned or "main"
     label = f"deployed sha {pinned[:12]}" if pinned else "origin/main"
     if not pinned:
         _log(f"WARNING: {BUILD_INFO_FILE} names no sha — syncing {repo_dir} to origin/main, "
              "which may be code no deploy has shipped (and a rollback will not undo it)")
-    synced = False
+
+    def git(*args: str, check: bool = False, timeout: int = 120) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(repo_dir), *args], check=check, timeout=timeout,
+                              capture_output=True, text=True)
+
+    synced = refused = False
     try:
         if not (repo_dir / ".git").is_dir():
             repo_dir.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["git", "clone", "--quiet", "--depth", "1", CANOPY_WEB_REPO_URL,
-                            str(repo_dir)], check=True, timeout=180)
-        # A sha fetches like a branch (GitHub serves any reachable commit), so
-        # one path covers both; FETCH_HEAD is exactly what was asked for.
-        subprocess.run(["git", "-C", str(repo_dir), "fetch", "--quiet", "--depth", "1",
-                        CANOPY_WEB_REPO_URL, ref], check=True, timeout=120)
-        subprocess.run(["git", "-C", str(repo_dir), "checkout", "--quiet", "--force",
-                        "--detach", "FETCH_HEAD"], check=True, timeout=60)
-        synced = True
+            subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--single-branch",
+                            "--branch", "main", CANOPY_WEB_REPO_URL, str(repo_dir)],
+                           check=True, timeout=180)
+        git("fetch", "--quiet", CANOPY_WEB_REPO_URL, MAIN_REFSPEC, check=True)
+        target = MAIN_REF
+        if pinned:
+            on_main = _commit_on_main(git, pinned)
+            # The clone is shallow: deepen MAIN until it reaches the sha, never fetch the sha.
+            for deepen in (["--deepen=200"], ["--unshallow"]):
+                if on_main or git("rev-parse", "--is-shallow-repository").stdout.strip() != "true":
+                    break
+                git("fetch", "--quiet", *deepen, CANOPY_WEB_REPO_URL, MAIN_REFSPEC, check=True,
+                    timeout=600)
+                on_main = _commit_on_main(git, pinned)
+            refused = not on_main
+            target = pinned
+        if not refused:
+            git("checkout", "--quiet", "--force", "--detach", target, check=True, timeout=60)
+            synced = True
     except Exception as exc:  # noqa: BLE001
         _log(f"warn: could not sync {repo_dir} to {label}: {exc}")
         _set_check("code_clone", "fail" if not (repo_dir / ".git").is_dir() else "warn",
                    f"could not sync {repo_dir} to {label} ({exc}); "
                    + ("using the clone as it was" if (repo_dir / ".git").is_dir() else "no clone"))
+    if refused:
+        _log(f"REFUSING to check {repo_dir} out at {pinned[:64]!r}: not a commit on canopy-web's main")
+        _set_check("code_clone", "fail", f"refused {label}: not a commit on canopy-web's main; "
+                   f"{repo_dir} left as it was")
     if not (repo_dir / ".git").is_dir():
         return False
     if synced:
-        sha = subprocess.run(["git", "-C", str(repo_dir), "rev-parse", "--short", "HEAD"],
-                             capture_output=True, text=True, timeout=10).stdout.strip()
+        sha = git("rev-parse", "--short", "HEAD", timeout=10).stdout.strip()
         if pinned:
             _set_check("code_clone", "ok", f"{repo_dir} at {label}")
         else:
@@ -10493,13 +10542,11 @@ def ensure_updater_clone() -> bool:
     the `updater_clone` check, so a box that cannot update says so."""
     repo = pathlib.Path(CANOPY_WEB_REPO_DIR)
     if (repo / ".git").is_dir():
-        # Move origin/main, which is what the shim runs. The updater fetches the
-        # deployed commit BY SHA, which never moves origin/main, so a box kept
-        # running whatever update_runner.sh main held when it was last fetched by
-        # name — it would run a stale update_runner.sh for a day. The runner
-        # restarts on every update, so this keeps the updater current too.
+        # Move origin/main, which is what the shim runs (as root, on a box of
+        # several runners): only refs/heads/main, by an explicit refspec. The
+        # runner restarts on every update, so this keeps the updater current too.
         try:
-            subprocess.run(["git", "-C", str(repo), "fetch", "--quiet", "origin", "main"],
+            subprocess.run(["git", "-C", str(repo), "fetch", "--quiet", "origin", MAIN_REFSPEC],
                            check=True, timeout=120, capture_output=True)
         except Exception as exc:  # noqa: BLE001 — a stale updater beats no runner
             _log(f"warn: could not refresh origin/main in {repo}: {exc}")
@@ -15953,8 +16000,10 @@ def _update_check() -> None:
     when = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(float(at))) if at else "?"
     verdict = str(d["verdict"])
     detail = f"{verdict}: {d.get('detail') or ''}".strip().rstrip(":") + f" · checked {when}"
+    # `refused`: canopy-web named a commit that is not on main (update_runner.sh
+    # `trusted_commit`) and the box kept its code. Loud, because nothing else is.
     status = "ok" if verdict in ("current", "installed") else (
-        "fail" if verdict in ("failed",) else "warn")
+        "fail" if verdict in ("failed", "refused") else "warn")
     if verdict == "deferred" and time.time() - float(at or 0) < 3 * 3600:
         status = "ok"  # waiting on a pinned turn is the updater working, not a fault
     _set_check("update", status, detail)

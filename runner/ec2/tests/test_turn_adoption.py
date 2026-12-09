@@ -404,6 +404,12 @@ def test_the_updaters_decision_is_the_update_check(cr, tmp_path, monkeypatch):
     f.write_text(json.dumps({"verdict": "failed", "detail": "could not install", "at": time.time()}))
     cr._update_check()
     assert cr._HEALTH["update"]["status"] == "fail"
+    # A sha that is not on main, refused by the updater, is as loud as a failure.
+    f.write_text(json.dumps({"verdict": "refused", "detail": "ccc is not on canopy-web's main",
+                             "at": time.time()}))
+    cr._update_check()
+    assert cr._HEALTH["update"]["status"] == "fail"
+    assert "not on canopy-web's main" in cr._HEALTH["update"]["detail"]
 
 
 # ---- connections: an adopted turn keeps and refreshes its staged tokens ---------------
