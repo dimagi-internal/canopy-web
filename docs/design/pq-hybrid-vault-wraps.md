@@ -108,3 +108,63 @@ so no column changes. Check request-size limits on the routes that take wraps in
   key is P-256 (`runner/canopy_runner/canopy_runner/device_proof.py`). Newer CryptoKit
   releases add ML-KEM, including Enclave-backed keys; check what our fleet's macOS
   versions support before relying on it. The fallback is below.
+
+## Where the ML-KEM private keys live
+
+The rule stays the same as zk-v1: canopy-web never holds a private key it could use to open
+a vault. Each principal keeps its ML-KEM decapsulation key as a **64-byte seed** (FIPS 203
+`d || z`) next to its P-256 key, protected the same way.
+
+| Principal | P-256 key today | ML-KEM-1024 seed | Public half registered where |
+|---|---|---|---|
+| Person | browser-made scalar, sealed in `UserVaultKeyset.seals` under PRF / 2SKD / recovery KEKs (`apps/passkeys/models.py:51-69`) | in the **same seals**: the sealed plaintext becomes `scalar(32) \|\| seed(64)`, with seal `"v": 2`. Seals are AES-256-GCM, so they are already PQ-safe. | new `UserVaultKeyset.kem_public` (b64u `ek`) and `kem_kt` |
+| Machine, Secure Enclave | `se-ecdh.key` (`device_proof.py`) | an Enclave ML-KEM key where CryptoKit supports it; otherwise a seed file encrypted under a key the Enclave's P-256 key derives (local ECIES, never sent anywhere), mode 0600 | new `DeviceKey.kem_public` / `kem_kt` beside `ecdh_public_jwk` (`apps/harness/models/credentials.py:330`) |
+| Machine, TPM (Windows) | CNG key in the Platform Crypto Provider | seed sealed with DPAPI (CurrentUser), as `device_proof.py` already does for the software PEM | same |
+| Machine, software | `ecdh.pem`, 0600 | `mlkem.seed`, 0600 | same |
+| Cloud runner, `kms-broker` | one KMS `ECC_NIST_P256` key per runner (`runner/ec2/ecdh-kms.cfn.yaml:58`), used through `runner/ec2/kms_broker.py:200` | see "KMS keys" below | same, plus fleet rows (`apps/harness/models/fleet.py:95`) |
+| Sensitive conversation | `SessionKey` pair; private scalar exists only as `SessionKeyWrap`s (`conversation_keys.py:20`) | the conversation key becomes a hybrid pair; the wrapped plaintext is `scalar \|\| seed` | new `SessionKey.kem_public` |
+| canopy-web as a connection recipient | KMS `ECC_NIST_P256` key (`deploy/aws/canopy-web-connections-key.cfn.yaml:24`, `apps/connections/server_key.py`) | see below | statement v2 member `canopy_web_kem` |
+
+A person's ML-KEM key is made the next time they unlock their vault key in a browser
+(`frontend/src/vault/VaultSetupGate.tsx`): the browser generates a seed, re-seals the
+keyset with both halves, and posts `kem_public`. This needs no new passkey touch beyond the
+unlock. A person who never comes back keeps a classical-only keyset, and the vault page says so.
+
+A machine registers its ML-KEM key with the existing device-key routes
+(`apps/harness/api_device_keys.py:159-184`), and an approver's endorsement v2 covers it. An
+already-approved machine adds its ML-KEM key with one more approval; the approval page shows it
+as "adding post-quantum protection", not as a new machine.
+
+## KMS keys: canopy-web's connections key and cloud runners
+
+AWS KMS has ECDH key agreement on P-256 and, since 2025, ML-DSA signing keys. It has no ML-KEM
+key agreement at the time of writing. Check again before building this; if KMS adds it, use
+it and skip the rest of this section.
+
+Until then, each KMS-held P-256 key gets an **app-held ML-KEM-1024 seed, encrypted by a KMS
+symmetric key**:
+
+- A new `SYMMETRIC_DEFAULT` KMS key per use (`alias/canopy-web-connections-kem`; one per
+  runner in `ecdh-kms.cfn.yaml`). Its policy grants `kms:Decrypt` only to the role that
+  already holds `kms:DeriveSharedSecret` on the P-256 key (`canopy-web-task-role`; the
+  instance role used only by `kms_broker.py`).
+- The seed is generated once, encrypted with `kms:Encrypt` plus an encryption context naming
+  its purpose, and stored as ciphertext (Secrets Manager for canopy-web; the runner's
+  `/etc/canopy-runner` state for a broker). Only `ek` is published.
+- To open, the process calls `kms:Decrypt` once, keeps the seed in memory, and decapsulates
+  locally. `server_key.derive` (`server_key.py:132`) gets a sibling `decapsulate(kct)`; the
+  broker gets an op `{"op": "decap", "kct": ...}` next to `derive`.
+
+What this costs: today the P-256 private key never leaves KMS. The ML-KEM seed will be in
+process memory. That is acceptable because the KEK needs **both** secrets. Someone who
+reads the seed from memory still needs KMS to run `DeriveSharedSecret` for each envelope, and
+KMS logs that in CloudTrail. Someone who breaks P-256 later still needs the seed. Removing the
+grant from either key's policy still cuts canopy-web off at once.
+
+**Rotation.** KMS cannot rotate asymmetric keys in place, so the P-256 connections key cannot
+be rotated in place. The owner's grant statement names its thumbprint (`canopy_web`,
+`connections_v1_reference.py` §3), so changing it means every owner re-shares. The ML-KEM key
+has the same property. This rollout is that re-share: statement v2 adds `canopy_web_kem`, and
+each owner's next share signs both. Until an owner re-shares, their connection stays on the
+classical envelope and the connections page says so. The symmetric KMS key that wraps the seed
+can use KMS's automatic yearly rotation, which re-wraps nothing and changes no public key.
