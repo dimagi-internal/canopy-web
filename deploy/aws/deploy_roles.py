@@ -115,7 +115,10 @@ APPS = {
         "drift_buckets": ["labs-jj-canopy-web-attachments-858923557655"],
     },
     "ace-web": {
-        "sub": "repo:dimagi-internal/ace-web:*",
+        # main only (was `ace-web:*`, any branch/tag/PR). Every assumption in the
+        # 90 days to 2026-12-09 (538, from CloudTrail) came from main, and no
+        # ace-web workflow uses an `environment:`.
+        "sub": "repo:dimagi-internal/ace-web:ref:refs/heads/main",
         "stack": "ace-web",
         "secret_prefix": "ace-web/",
         "ecr": ["labs-jj-ace-web", "labs-jj-ace-web-frontend"],
@@ -125,7 +128,13 @@ APPS = {
         "metrics": False,
     },
     "connect-labs": {
-        "sub": "repo:dimagi-internal/connect-labs:*",
+        # main + pull_request (was `connect-labs:*`). CloudTrail, 90 days to
+        # 2026-12-09: 3430 from main, 2193 from pull_request (ci.yml), nothing
+        # else. Any other branch, tag or environment is now refused.
+        "sub": [
+            "repo:dimagi-internal/connect-labs:ref:refs/heads/main",
+            "repo:dimagi-internal/connect-labs:pull_request",
+        ],
         # No CloudFormation stack: connect-labs updates ECS directly.
         "stack": None,
         # Its 34 secrets have NO prefix, so there is nothing to scope to. Left
@@ -462,6 +471,11 @@ def policy_for(app: str, cfg: dict) -> dict:
     return {"Version": "2012-10-17", "Statement": st}
 
 
+def _subs(cfg: dict) -> list[str]:
+    """The OIDC subjects a role trusts: one string or a list, always one repo."""
+    return [cfg["sub"]] if isinstance(cfg["sub"], str) else list(cfg["sub"])
+
+
 def trust_for(cfg: dict) -> dict:
     return {
         "Version": "2012-10-17",
@@ -472,7 +486,7 @@ def trust_for(cfg: dict) -> dict:
             "Condition": {
                 "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"},
                 # ONE repo. This is the whole point.
-                "StringLike": {"token.actions.githubusercontent.com:sub": [cfg["sub"]]},
+                "StringLike": {"token.actions.githubusercontent.com:sub": _subs(cfg)},
             },
         }],
     }
@@ -485,7 +499,7 @@ def main() -> None:
         json.dump(trust_for(cfg), open(f"/tmp/role-{app}-trust.json", "w"), indent=2)
         n_star = sum(1 for s in pol["Statement"] if s["Resource"] == "*")
         print(f"{app:14} {len(pol['Statement']):2} statements  ({n_star} on * — all documented)  "
-              f"sub={cfg['sub'][:52]}")
+              f"sub={', '.join(_subs(cfg))[:90]}")
 
 
 if __name__ == "__main__":
