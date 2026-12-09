@@ -71,6 +71,14 @@ class UserVaultKeyset(models.Model):
     #: must let them in again, and keepers will not, since a changed key is what a
     #: swapped one looks like — so the people holding each key are told at once.
     replaced_at = models.DateTimeField(null=True, blank=True)
+    #: The person's key successions, oldest first: each a statement signed by the key it
+    #: replaced (`zk.succession_msg`), {user_id, old_jkt, new_jkt, old_jwk, issued_at, sig}.
+    #: Keepers follow them from the key they pinned to the current one, so a new key the
+    #: old one vouched for needs no admin. Capped at `zk.MAX_SUCCESSIONS`.
+    successions = models.JSONField(default=list, blank=True)
+    #: How the CURRENT key was set up: {how: "first"|"succession"|"fresh", seal:
+    #: "passkey"|"passphrase", at, browser}. What an admin confirming a new key is shown.
+    key_setup = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

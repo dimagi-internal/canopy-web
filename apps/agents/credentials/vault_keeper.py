@@ -41,6 +41,7 @@ from django.db import transaction
 from apps.harness import device_keys, fleet_charters
 from apps.harness.fleets import tree_root
 from apps.harness.models import RunnerDeviceKey
+from apps.passkeys.models import UserVaultKeyset
 
 from ..models import Agent, AgentVaultEndorsement, AgentVaultWrap, Vault, VaultKeyWrap
 from . import keeper_doorbell, vault_members, workspace_vaults, zk, zk_endorse
@@ -76,6 +77,8 @@ def work(runner) -> list[dict]:
         pk__in=AgentVaultWrap.objects.filter(kind=AgentVaultWrap.DEVICE, device_key__runner=runner,
                                              device_key__status=RunnerDeviceKey.ACTIVE).values("agent_id")))
     facts = device_keys.serving_facts(agents) if agents else None
+    # Who has key successions at all: one read a pass (few people ever replace a key).
+    succ = all_successions()
     for w in _held(runner, facts):
         agent = w.agent
         vault = vault_members.vault_for_agent(agent)
@@ -89,6 +92,7 @@ def work(runner) -> list[dict]:
                     "endorsements": [{**e, "agent_id": str(agent.pk)} for e in zk_endorse.endorsements(agent, facts)],
                     "pins": pins_of(vault), "pins_path": f"{base}/pins",
                     "grant_path": f"{base}/wraps", "withdrawn": fleet_charters.withdrawn_sigs(tree_root(agent.workspace_id)),
+                    "successions": successions_of(vault, succ),
                     "rotate": _rotation(vault, zk.state(agent, include_values=True), f"{base}/rotate") if due else None})
     for w in _held_workspace(runner):
         v = w.vault
@@ -114,9 +118,27 @@ def work(runner) -> list[dict]:
                     "endorsements": ends, "vault_id": str(v.pk),
                     "pins": pins_of(v), "pins_path": f"{base}/pins", "grant_path": f"{base}/wraps",
                     "withdrawn": fleet_charters.withdrawn_sigs(tree_root(v.workspace_id)),
+                    "successions": successions_of(v, succ),
                     "rotate": (_rotation(v, workspace_vaults.state(v, include_values=True), f"{base}/rotate")
                                if v.keeper_rotate else None)})
     return out
+
+
+def all_successions() -> dict[int, list]:
+    """{user id: key successions} of everyone who has any."""
+    return {uid: list(links) for uid, links in
+            UserVaultKeyset.objects.exclude(successions=[]).values_list("user_id", "successions") if links}
+
+
+def successions_of(vault: Vault | None, succ: dict[int, list] | None = None) -> dict[str, list]:
+    """{user id: their key successions}, for the vault's members who have any: each link
+    signed by the key it replaced (`zk.succession_msg`). A keeper follows them from the
+    key it pinned for a person to their current one, and trusts that key with no admin.
+    `succ`: `all_successions()`, read once for many vaults."""
+    succ = all_successions() if succ is None else succ
+    if not succ:
+        return {}
+    return {str(uid): succ[uid] for uid in vault_members.member_ids(vault) if uid in succ}
 
 
 def _rotation(vault: Vault, state: dict, path: str) -> dict:

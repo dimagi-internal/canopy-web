@@ -293,7 +293,8 @@ def vaults_for(user, root: str) -> list[dict]:
 
 def out(c: FleetCharter) -> dict:
     return {"id": str(c.pk), "tree_root": c.tree_root, "ecdh_jkt": c.ecdh_jkt, "fingerprint": fingerprint(c.ecdh_jkt),
-            "by_email": c.signer.email, "issued_at": c.issued_at, "created_at": c.created_at}
+            "by_email": c.signer.email, "issued_at": c.issued_at, "created_at": c.created_at,
+            "by_jkt": c.signer_jkt, "sig": c.sig}
 
 
 def holder_for(fleet: RunnerFleet, tree_id) -> object | None:

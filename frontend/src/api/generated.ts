@@ -42790,6 +42790,10 @@ export interface components {
              * @default false
              */
             readonly test_key: boolean;
+            /** Successions */
+            readonly successions?: readonly {
+                readonly [key: string]: unknown;
+            }[];
         };
         /** VaultKeysetPasskeyOut */
         readonly VaultKeysetPasskeyOut: {
@@ -42817,6 +42821,10 @@ export interface components {
              * @default false
              */
             readonly replace: boolean;
+            /** Succession */
+            readonly succession?: {
+                readonly [key: string]: unknown;
+            } | null;
         };
         /**
          * OwnTestKeyOut
@@ -47609,6 +47617,16 @@ export interface components {
              * Format: date-time
              */
             readonly created_at: string;
+            /**
+             * By Jkt
+             * @default
+             */
+            readonly by_jkt: string;
+            /**
+             * Sig
+             * @default
+             */
+            readonly sig: string;
         };
         /**
          * FleetCharterIn
@@ -48775,6 +48793,11 @@ export interface components {
              */
             readonly replaced: boolean;
             /**
+             * Key Setup
+             * @default
+             */
+            readonly key_setup: string;
+            /**
              * Confirm Url
              * @default
              */
@@ -48871,6 +48894,12 @@ export interface components {
             readonly pins_path: string;
             /** Withdrawn */
             readonly withdrawn?: readonly string[];
+            /** Successions */
+            readonly successions?: {
+                readonly [key: string]: readonly {
+                    readonly [key: string]: unknown;
+                }[];
+            };
             readonly rotate?: components["schemas"]["VaultKeeperRotateOut"] | null;
         };
         /**

@@ -25,6 +25,7 @@ key, the same rule `zk_notify` mails holders by.
 """
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import dataclass, field
 
 from django.contrib.auth import get_user_model
@@ -236,9 +237,39 @@ def person_key(person) -> dict:
     """The person's current vault key, as the confirm page shows it: thumbprint and when made."""
     k = _keysets([person.pk]).get(person.pk)
     if k is None:
-        return {"jkt": "", "key_changed_at": None, "replaced": False}
+        return {"jkt": "", "key_changed_at": None, "replaced": False, "setup": ""}
     jkt, replaced, made = k
-    return {"jkt": jkt, "key_changed_at": replaced or made, "replaced": replaced is not None}
+    return {"jkt": jkt, "key_changed_at": replaced or made, "replaced": replaced is not None,
+            "setup": setup_of(person.pk)}
+
+
+def setup_of(user_id: int) -> str:
+    """How `user_id`'s current vault key was set up, in words (`describe_setup`)."""
+    return describe_setup(UserVaultKeyset.objects.filter(user_id=user_id)
+                          .values_list("key_setup", flat=True).first() or {})
+
+
+SETUP_HOW = {"first": "their first vault key", "fresh": "a fresh start (they could not open their old key)",
+             "succession": "a new key vouched for by their old one"}
+
+
+def describe_setup(setup: dict) -> str:
+    """How a key was set up, in words an admin confirming it reads: "a fresh start (they
+    could not open their old key), sealed with a passkey, in Chrome on macOS, on Dec 9".
+    Empty for a key made before canopy-web kept this."""
+    if not isinstance(setup, dict) or setup.get("how") not in SETUP_HOW:
+        return ""
+    parts = [SETUP_HOW[setup["how"]]]
+    if setup.get("seal") in ("passkey", "passphrase"):
+        parts.append(f"sealed with a {setup['seal']}")
+    if setup.get("browser"):
+        parts.append(f"in {setup['browser']}")
+    try:
+        when = timezone.localtime(dt.datetime.fromisoformat(str(setup.get("at"))))
+        parts.append(f"on {when:%b %-d, %Y at %H:%M %Z}")
+    except (TypeError, ValueError):
+        pass
+    return ", ".join(parts)
 
 
 def confirm_path(user_id: int) -> str:

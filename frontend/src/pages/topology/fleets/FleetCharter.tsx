@@ -1,4 +1,5 @@
 import { useState, type JSX } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Button, StatusBadge } from 'canopy-ui/ui'
 
 import {
@@ -19,9 +20,11 @@ import { signCharter } from '@/vault/zk'
 const POLL_MS = 60_000
 
 /** One approval of the fleet for an organisation's vaults (`apps/harness/fleet_charters.py`).
- *  The person compares the fleet key's fingerprint with the one `fleet.sh up` printed, then
- *  signs with their own vault key. Keepers then give the fleet every vault of the
- *  organisation, agents made later included, and check the signature themselves. */
+ *  The primary path is `canopy fleet approve <fleet>` on the person's laptop: it reads the
+ *  fleet key from KMS with their own AWS sign-in and opens this page with that key's
+ *  thumbprint (`?kms=`, `&tree=`), and Approve signs only for that key. Comparing the
+ *  fingerprint by eye is the optional manual check. The person signs with their own vault
+ *  key; keepers then give the fleet every vault whose record holds the approval. */
 export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | null {
   const { data, error, refresh } = usePolled(() => getFleetCharter(fleetId), { ms: POLL_MS, deps: [fleetId] })
   const unlocker = useUnlockPrompt()
@@ -30,9 +33,14 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
   const [note, setNote] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [remaining, setRemaining] = useState<string[]>([])
+  const [params] = useSearchParams()
+  // The fleet key `canopy fleet approve` read from KMS, for the tree it names ("own": the fleet's own).
+  const kms = params.get('kms') ?? ''
+  const kmsTree = params.get('tree') ?? 'own'
 
   if (!data && !error) return null
   const keyOf = (o: FleetCharterOfferOut) => o.tree ?? 'own'
+  const fromKms = (o: FleetCharterOfferOut) => (kms && kmsTree === keyOf(o) ? kms : '')
 
   const approve = async (o: FleetCharterOfferOut) => {
     setBusy(keyOf(o))
@@ -44,6 +52,7 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
       // Sign what the page shows NOW (a fresh issued_at), after checking the key it names.
       const [fresh] = (await getFleetCharter(fleetId)).filter((x) => keyOf(x) === keyOf(o))
       if (!fresh || fresh.ecdh_jkt !== o.ecdh_jkt) throw new Error('The fleet key changed while you were comparing it. Compare it again.')
+      if (fromKms(o) && fresh.ecdh_jkt !== fromKms(o)) throw new Error('This is not the fleet key KMS holds. Nothing was approved.')
       const { by_jkt, sig } = await signCharter(me.scalar, me.publicJwk, fresh, fresh.ecdh_public_jwk as { x?: string; y?: string })
       await signFleetCharter(fleetId, { tree: o.tree ?? null, issued_at: fresh.issued_at, by_jkt, sig })
       // A keeper counts the approval for a vault only inside that vault's own signed record:
@@ -93,8 +102,9 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
       <p className="mb-2 mt-0.5 text-[12px] text-muted-foreground">
         Approving writes the approval into every vault of the organisation you hold a copy of; keepers then give
         those vaults to the fleet with nobody asked again. Withdrawing it gives each of them a fresh key without
-        the fleet. Compare the fingerprint below with the one <code>fleet.sh up</code> printed
-        before you approve.
+        the fleet. To approve, run <code>canopy fleet approve {'<fleet>'}</code> on your laptop: it reads the fleet
+        key from KMS with your own AWS sign-in and brings you back here to approve exactly that key. Comparing the
+        fingerprint below with the one <code>fleet.sh up</code> printed is an optional manual check.
       </p>
       {!data && error && <p className="text-[13px] text-destructive">{error.message}</p>}
       {data?.map((o) => (
@@ -110,15 +120,24 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
           <div className="mt-1 text-[12px] text-muted-foreground">
             AWS account {o.aws_account || 'unknown'} · role {o.role_arn} · owner {o.owner}
           </div>
-          {o.can_sign && !o.mine && (
+          {fromKms(o) && (fromKms(o) === o.ecdh_jkt
+            ? <p className="mt-2 text-[12px] text-foreground" data-testid="fleet-charter-kms-match">
+                Your laptop read this fleet&rsquo;s key from KMS with your AWS sign-in: it is this key.
+              </p>
+            : <p className="mt-2 text-[12px] text-destructive" data-testid="fleet-charter-kms-mismatch">
+                The key shown here is not the one your laptop read from KMS. Do not approve it.
+              </p>)}
+          {o.can_sign && !o.mine && !(fromKms(o) && fromKms(o) !== o.ecdh_jkt) && (
             <div className="mt-2 flex flex-wrap items-center gap-3">
-              <label className="flex items-center gap-2 text-[12px]">
-                <input type="checkbox" checked={!!matched[keyOf(o)]}
-                       onChange={(e) => setMatched({ ...matched, [keyOf(o)]: e.target.checked })}
-                       data-testid="fleet-charter-match" />
-                The fingerprint matches what <code>fleet.sh up</code> printed
-              </label>
-              <Button size="sm" disabled={!matched[keyOf(o)] || busy !== null} onClick={() => void approve(o)}
+              {!fromKms(o) && (
+                <label className="flex items-center gap-2 text-[12px]">
+                  <input type="checkbox" checked={!!matched[keyOf(o)]}
+                         onChange={(e) => setMatched({ ...matched, [keyOf(o)]: e.target.checked })}
+                         data-testid="fleet-charter-match" />
+                  I compared the fingerprint with what <code>fleet.sh up</code> printed
+                </label>
+              )}
+              <Button size="sm" disabled={!(fromKms(o) || matched[keyOf(o)]) || busy !== null} onClick={() => void approve(o)}
                       data-testid="fleet-charter-approve">
                 {busy === keyOf(o) ? 'Approving…' : `Approve for ${o.tree_root}`}
               </Button>

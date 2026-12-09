@@ -244,7 +244,8 @@ def _user(uid: int):
     return get_user_model().objects.filter(pk=uid, is_active=True).first()
 
 
-def _message(w: _Waiting, why: str, person: str, machine: str, new_key, fleet: str = "") -> tuple[str, str]:
+def _message(w: _Waiting, why: str, person: str, machine: str, new_key, fleet: str = "",
+             setup: str = "") -> tuple[str, str]:
     """(subject, the paragraph that says what happened and what to do)."""
     who = person or "Someone"
     keepers = ("A keeper (a canopy runner that holds the key) normally hands it over within a "
@@ -252,7 +253,9 @@ def _message(w: _Waiting, why: str, person: str, machine: str, new_key, fleet: s
     if why == _NEW_KEY:
         when = timezone.localtime(new_key).strftime("%b %-d")
         return (f"Canopy vault · {who} has a new vault key — confirm it's them before granting {w.what}",
-                f"{who} created a new vault key on {when} and needs {w.what}'s key again. Keepers won't "
+                f"{who} created a new vault key on {when}"
+                + (f" ({setup})" if setup else "") +
+                f" and needs {w.what}'s key again. Keepers won't "
                 f"pass the key to a changed key until an admin confirms it's really them, because a "
                 f"changed key is also what a swapped one would look like. Check the fingerprint the "
                 f"link shows with {who} directly (Slack or a call, not a reply to this email), then "
@@ -304,7 +307,10 @@ def _notify(w: _Waiting, notice, *, why: str, person: str = "", machine: str = "
 
     result: dict = {"emailed": [], "failed": [], "not_configured": False, "pushed": 0, "why": why}
     try:
-        subject, detail = _message(w, why, person, machine, new_key, fleet)
+        setup = ""
+        if why == _NEW_KEY and person_id is not None:
+            setup = keeper_refusals.setup_of(person_id)
+        subject, detail = _message(w, why, person, machine, new_key, fleet, setup)
         footer = ("You're getting this because the machine is yours and you hold the key. One notice "
                   "per machine." if why == _OWN_MACHINE else
                   f"You're getting this as an admin of {w.what}'s vault who holds its key — only an "

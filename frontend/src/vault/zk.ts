@@ -320,6 +320,41 @@ export interface CharterFields {
   owner: string; issued_at: string
 }
 
+/** What a person's OLD vault key signs to vouch for their new one (canopy-web
+ *  `zk.succession_msg`, canopy `vault_record.succession_msg`). */
+export const successionMsg = (userId: string, oldJkt: string, newJkt: string, issuedAt: string) =>
+  `canopy-vault/v1/succession|${userId}|${oldJkt}|${newJkt}|${issuedAt}`
+
+/** The old key's signature over the new one, for `PUT /api/vault/keyset` (`succession`). */
+export async function signSuccession(old: { userId: string; publicJwk: { x?: string; y?: string }; scalar: Uint8Array },
+                                     newPub: { x?: string; y?: string }): Promise<{ issued_at: string; sig: string }> {
+  const issued_at = new Date().toISOString()
+  const msg = successionMsg(old.userId, await jkt(old.publicJwk), await jkt(newPub), issued_at)
+  return { issued_at, sig: await signWithScalar(old.scalar, old.publicJwk, msg) }
+}
+
+/** Does `end` follow from `start` through `links` (each signed by the key it replaced)? */
+export async function successionReaches(start: string, end: string, userId: string,
+                                        links: readonly Record<string, unknown>[]): Promise<boolean> {
+  if (!start || !end) return false
+  let at = start
+  const seen = new Set([start])
+  while (at !== end) {
+    let next = ''
+    for (const l of links) {
+      if (String(l.user_id) !== userId || l.old_jkt !== at) continue
+      const oldJwk = l.old_jwk as { x?: string; y?: string }
+      if (!oldJwk || (await jkt(oldJwk)) !== at) continue
+      const msg = successionMsg(userId, at, String(l.new_jkt), String(l.issued_at))
+      if (await verifySignature(oldJwk, String(l.sig), msg)) { next = String(l.new_jkt); break }
+    }
+    if (!next || seen.has(next)) return false
+    seen.add(next)
+    at = next
+  }
+  return true
+}
+
 export const charterMsg = (f: CharterFields) =>
   `canopy-vault/v1/charter|${f.tree_root}|${f.fleet_id}|${f.ecdh_jkt}|${f.aws_account}|${f.role_arn}|${f.owner}` +
   `|scope=tree|${f.issued_at}`

@@ -39,6 +39,20 @@ def prf_input(user_id) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
+_BROWSERS = (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"),
+             ("Safari/", "Safari"))
+_SYSTEMS = (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Mac OS X", "macOS"),
+            ("Windows", "Windows"), ("CrOS", "ChromeOS"), ("Linux", "Linux"))
+
+
+def browser_of(user_agent: str) -> str:
+    """"Chrome on macOS" from a User-Agent: what an admin confirming a new key is told about
+    where it was made. Empty when it names nothing known."""
+    name = next((n for tag, n in _BROWSERS if tag in user_agent), "")
+    system = next((n for tag, n in _SYSTEMS if tag in user_agent), "")
+    return " on ".join(x for x in (name, system) if x)
+
+
 def _out(user) -> VaultKeysetOut:
     from apps.agents.credentials import login_test_key  # noqa: PLC0415 — agents imports passkeys
 
@@ -49,6 +63,7 @@ def _out(user) -> VaultKeysetOut:
         user_id=str(user.pk), prf_input=prf_input(user.pk), exists=ks is not None,
         public_jwk=ks.public_jwk if ks else None, seals=list(ks.seals) if ks else [],
         updated_at=ks.updated_at if ks else None,
+        successions=list(ks.successions or []) if ks else [],
         passkeys=[VaultKeysetPasskeyOut(credential_id=p.credential_id, label=p.label,
                                         prf_enabled=p.prf_enabled, sealed=p.credential_id in sealed)
                   for p in Passkey.objects.filter(user=user)],
@@ -115,7 +130,8 @@ def put_vault_keyset(request: HttpRequest, payload: VaultKeysetIn) -> VaultKeyse
         stepup.require_recent_step_up(request)
     try:
         zk.put_keyset(request.user, public_jwk=payload.public_jwk, seals=payload.seals,
-                      replace=payload.replace)
+                      replace=payload.replace, succession=payload.succession,
+                      browser=browser_of(request.META.get("HTTP_USER_AGENT", "")))
     except zk.ZkError as exc:
         vault_log.log("keyset_write_refused", request, level=logging.WARNING, code=exc.code, status=exc.status,
                       replace=payload.replace,

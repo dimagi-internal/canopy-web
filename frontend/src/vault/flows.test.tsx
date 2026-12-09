@@ -148,6 +148,27 @@ async function person() {
   return zk.generateKeyPair()
 }
 
+describe('Add a passkey to the vault key', () => {
+  it('seals the SAME key for the new passkey: no new key, nothing for an admin to confirm', async () => {
+    const me = await person()
+    const seal = await zk.sealUserKey(me.scalar, USER, 'cred-1', PRF_OUT)
+    api.getKeyset.mockResolvedValue(keysetOut({ exists: true, public_jwk: me.publicJwk, seals: [seal], passkeys: [
+      { credential_id: 'cred-1', label: 'mac', prf_enabled: true, sealed: true },
+      { credential_id: 'cred-2', label: 'phone', prf_enabled: true, sealed: false }] }))
+    api.putKeyset.mockImplementation(async (b) => keysetOut({ exists: true, ...b }))
+    prf.assertWithPrf.mockResolvedValueOnce({ cred: 'cred-1', prf: PRF_OUT })
+      .mockResolvedValueOnce({ cred: 'cred-2', prf: new Uint8Array(32).fill(3) })
+    render(<VaultKeyPanel />)
+    fireEvent.click(await screen.findByTestId('vault-key-add-passkey'))
+    await waitFor(() => expect(api.putKeyset).toHaveBeenCalled())
+    const body = api.putKeyset.mock.calls[0][0]
+    expect(body.public_jwk).toEqual(me.publicJwk)
+    expect(body.replace ?? false).toBe(false)
+    expect(body.seals.map((x: { cred?: string }) => x.cred)).toEqual(['cred-1', 'cred-2'])
+    expect(Array.from(await zk.openUserKey(body.seals[1], USER, new Uint8Array(32).fill(3)))).toEqual(Array.from(me.scalar))
+  })
+})
+
 describe('Create a new vault key', () => {
   // Someone who lost the passphrase + Secret Key: the only seal is a passphrase one, so the old key cannot open.
   const lockedOut = () => keysetOut({
@@ -185,12 +206,14 @@ describe('Create a new vault key', () => {
       .toContain('does not need your current passphrase, Secret Key or passkey, and nothing stored in any vault is deleted')
   })
 
-  it('with no private conversations the screen is the one confirm: no question and no browser dialog', async () => {
+  it('with no private conversations asks only whether the old key still opens, and no browser dialog', async () => {
     const confirm = vi.fn(() => true)
     vi.stubGlobal('confirm', confirm)
     await open()
+    expect((await screen.findByTestId('new-key-conversations')).textContent).toContain('Can you still unlock your current key?')
+    expect(createButton().disabled).toBe(true)
+    fireEvent.click(screen.getByTestId('new-key-without'))
     await whenReady()
-    expect(screen.queryByTestId('new-key-conversations')).toBeNull()
     expect(api.putKeyset).not.toHaveBeenCalled()
     fireEvent.click(createButton())
     await waitFor(() => expect(api.putKeyset).toHaveBeenCalled())
@@ -247,11 +270,40 @@ describe('Create a new vault key', () => {
     expect(Array.from(await zk.unwrapEcdhEs(stored.wrap, newPrivate, body.public_jwk, wrapInfo('c-1', USER))))
       .toEqual(Array.from(new Uint8Array(32).fill(5)))
     expect((await screen.findByTestId('vault-key-notice')).textContent).toContain('carried over to the new key')
+    // The old key signed for the new one: keepers follow it, no admin is asked.
+    const msg = zk.successionMsg(USER, await zk.jkt(me.publicJwk), await zk.jkt(body.public_jwk), body.succession.issued_at)
+    expect(await zk.verifySignature(me.publicJwk, body.succession.sig, msg)).toBe(true)
+  })
+
+  it('a key that can still be unlocked vouches for the new one even with no conversations to carry', async () => {
+    const me = await person()
+    const seal = await zk.sealUserKey(me.scalar, USER, 'cred-1', PRF_OUT)
+    await open(keysetOut({ exists: true, public_jwk: me.publicJwk, seals: [seal],
+                           passkeys: [{ credential_id: 'cred-1', label: 'mac', prf_enabled: true, sealed: true }] }))
+    fireEvent.click(await screen.findByTestId('new-key-carry'))
+    expect(screen.getByTestId('new-key-succession-note').textContent).toContain('nobody has to confirm it')
+    await whenReady()
+    fireEvent.click(createButton())
+    await waitFor(() => expect(api.putKeyset).toHaveBeenCalled())
+    const body = api.putKeyset.mock.calls[0][0]
+    expect(prf.assertWithPrf).toHaveBeenCalledTimes(2)          // once to open the old key, once for the new
+    const msg = zk.successionMsg(USER, await zk.jkt(me.publicJwk), await zk.jkt(body.public_jwk), body.succession.issued_at)
+    expect(await zk.verifySignature(me.publicJwk, body.succession.sig, msg)).toBe(true)
+  })
+
+  it('a fresh start sends no succession', async () => {
+    await open()
+    fireEvent.click(await screen.findByTestId('new-key-without'))
+    await whenReady()
+    fireEvent.click(createButton())
+    await waitFor(() => expect(api.putKeyset).toHaveBeenCalled())
+    expect(api.putKeyset.mock.calls[0][0].succession).toBeUndefined()
   })
 
   it('a passkey that gives no PRF: says nothing changed, then a new passphrase and Secret Key, never the old key', async () => {
     prf.assertWithPrf.mockResolvedValue({ cred: 'cred-1', prf: null })
     await open()
+    fireEvent.click(await screen.findByTestId('new-key-without'))
     await whenReady()
     fireEvent.click(createButton())
     expect((await screen.findByTestId('new-key-error')).textContent).toContain('nothing was changed')
@@ -273,6 +325,7 @@ describe('Create a new vault key', () => {
     await open(keysetOut({ exists: true, public_jwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' }, seals: [{ alg: '2skd' }],
                            passkeys: [{ credential_id: 'cred-1', label: 'app', prf_enabled: false, sealed: false }] }))
     expect(screen.getByTestId('new-key-passphrase')).toBeTruthy()
+    fireEvent.click(await screen.findByTestId('new-key-without'))
     typePassphrase()
     await whenReady()
     fireEvent.click(createButton())

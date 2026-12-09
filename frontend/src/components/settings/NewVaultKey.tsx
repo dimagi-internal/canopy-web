@@ -15,11 +15,13 @@ import { keyFlowError, PrfUnsupportedError } from '@/vault/prf'
 import { passphraseProblem } from '@/vault/zk'
 
 /**
- * "Create a new vault key": one screen, for someone who may have lost everything that
- * opens the current one. It says what the new key costs (which vaults, who can let them
- * back in), asks about private conversations only if they are in some, and works with a
- * passkey that gives no PRF output: then the new key is sealed by a new passphrase, and
- * the old key is never asked for.
+ * "Create a new vault key": one screen, for someone replacing their key, or who may have
+ * lost everything that opens the current one. It asks whether they can still unlock the
+ * current key: if so, the old key signs for the new one (a succession), keepers give the
+ * new key every vault the old one had, and nobody has to confirm it; their private
+ * conversations are carried over too. If not, it is a fresh start: it says what that costs
+ * (which vaults, who can let them back in), and works with a passkey that gives no PRF
+ * output (the new key is then sealed by a new passphrase, and the old key is never asked for).
  */
 
 type Carry = 'carry' | 'without'
@@ -69,11 +71,12 @@ export function NewVaultKey({ userId, passkeyOk, prompt, onCreated, onCancel }: 
   const problem = pass1 ? passphraseProblem(pass1) : null
   const mismatch = pass2 !== '' && pass1 !== pass2
   const passphraseReady = !withPassphrase || (pass1 !== '' && !problem && pass1 === pass2)
-  const ready = copies !== null && impact !== null && passphraseReady && (copies.length === 0 || carry !== null)
+  const ready = copies !== null && impact !== null && passphraseReady && carry !== null
 
   const create = async () => {
     if (!ready || copies === null) return
-    const carrying = copies.length > 0 && carry === 'carry'
+    const canUnlock = carry === 'carry'
+    const carrying = copies.length > 0 && canUnlock
     setBusy(true)
     setError('')
     let made = false
@@ -88,19 +91,23 @@ export function NewVaultKey({ userId, passkeyOk, prompt, onCreated, onCancel }: 
           + '“I can’t unlock it” to create the key without carrying them over.', { cause: e })
       }
     }
+    // Opened once: it carries the conversations over AND signs for the new key.
+    let old: Awaited<ReturnType<typeof unlockOld>> | null = null
+    const openOld = async () => (old ??= await unlockOld())
     const makeNew = async () => {
+      const vouch = canUnlock ? await openOld() : null
       if (withPassphrase) {
-        const out = await createVaultKeyWithPassphrase(pass1, true)
+        const out = await createVaultKeyWithPassphrase(pass1, true, vouch)
         made = true
         secretKey = out.secretKey
         return out
       }
-      const out = await createVaultKeyWithPasskey(true)
+      const out = await createVaultKeyWithPasskey(true, undefined, vouch)
       made = true
       return out
     }
     try {
-      const out = await replaceKeepingConversations(unlockOld, makeNew, copies, { carry: carrying || copies.length === 0 })
+      const out = await replaceKeepingConversations(openOld, makeNew, copies, { carry: carrying })
       onCreated(out.keyset, secretKey, noticeFor(out, carrying))
     } catch (e) {
       if (made) {
@@ -162,22 +169,35 @@ export function NewVaultKey({ userId, passkeyOk, prompt, onCreated, onCancel }: 
         </div>
       )}
 
-      {copies !== null && copies.length > 0 && (
+      {copies !== null && (
         <fieldset className="space-y-1" data-testid="new-key-conversations">
-          <legend className="whitespace-pre-line text-muted-foreground">{atStake(copies).trim()}</legend>
+          <legend className="whitespace-pre-line text-muted-foreground">
+            {copies.length > 0 ? atStake(copies).trim() : 'Can you still unlock your current key?'}
+          </legend>
           <label className="flex items-center gap-2 text-foreground">
             <input type="radio" name="new-key-carry" checked={carry === 'carry'} disabled={busy}
                    onChange={() => setCarry('carry')} data-testid="new-key-carry" />
-            I can unlock my current key, carry them over
+            {copies.length > 0
+              ? 'I can unlock my current key, carry them over'
+              : 'I can unlock my current key'}
           </label>
           <label className="flex items-center gap-2 text-foreground">
             <input type="radio" name="new-key-carry" checked={carry === 'without'} disabled={busy}
                    onChange={() => setCarry('without')} data-testid="new-key-without" />
-            I can&rsquo;t unlock it, create the key without carrying them over
+            {copies.length > 0
+              ? <>I can&rsquo;t unlock it, create the key without carrying them over</>
+              : <>I can&rsquo;t unlock it</>}
           </label>
+          {carry === 'carry' && (
+            <p className="text-muted-foreground" data-testid="new-key-succession-note">
+              Your current key signs for the new one, so you keep every vault: keepers pass each one on to the new key
+              and nobody has to confirm it.
+            </p>
+          )}
           {carry === 'without' && (
             <p className="text-muted-foreground" data-testid="new-key-without-note">
-              They stay as they are for everyone else. Anyone in each conversation can give you a fresh copy (People → Give key).
+              An owner or admin of each vault above confirms your new key before you get it back.
+              {copies.length > 0 && ' Your private conversations stay as they are for everyone else. Anyone in each conversation can give you a fresh copy (People → Give key).'}
             </p>
           )}
         </fieldset>

@@ -33,7 +33,8 @@ export async function getKeyset(): Promise<VaultKeysetOut> {
   return need<VaultKeysetOut>(res, 'Could not load your vault key')
 }
 
-export async function putKeyset(body: { public_jwk: Record<string, unknown>; seals: Record<string, unknown>[]; replace?: boolean }): Promise<VaultKeysetOut> {
+export async function putKeyset(body: { public_jwk: Record<string, unknown>; seals: Record<string, unknown>[]; replace?: boolean;
+                                        succession?: { issued_at: string; sig: string } }): Promise<VaultKeysetOut> {
   return need<VaultKeysetOut>(await apiV2.PUT('/api/vault/keyset', { body: { replace: false, ...body } as never }), 'Could not save your vault key')
 }
 
