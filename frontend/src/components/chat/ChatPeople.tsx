@@ -312,7 +312,7 @@ export function CannotTakeATurn({
             setError("");
             addLine(agent, {
               kind: "person", user_id: person.user_id, role: "read_only", host_site: "", email: null,
-              workspace: "", at_least: "", include_below: false, domain: "", verified: true, manual_only: false,
+              workspace: "", at_least: "", include_below: false, domain: "", app: "", app_role: "", verified: true, manual_only: false,
               note: "",
             })
               .then(() => listParticipants(sessionId))

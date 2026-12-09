@@ -489,3 +489,92 @@ def test_the_runner_writes_no_bash_or_read_beyond_the_entry(w):
     assert "mcp__plugin_canopy_canopy-web" not in rules["deny"]
     assert any(fnmatch.fnmatchcase("mcp__plugin_canopy_canopy-web__app_tasks_act", a)
                for a in rules["allow"] if a.startswith("mcp__"))
+
+
+# --- the app's access decides: an `app_role` line -----------------------------------------------------
+
+
+def _role_line(w, role="helper", app="chores", entry=None):
+    return _client(w["jon"]).post("/api/agents/bailey/access-list", {
+        "kind": "app_role", "app": app, "app_role": role, "host_site": entry or w["key"]}, content_type=J)
+
+
+def test_an_app_role_line_opens_only_that_apps_entry_and_names_only_a_role_the_app_gives(w):
+    r = _role_line(w)
+    assert r.status_code == 201, r.content
+    assert r.json()["who"] == "Everyone with the app role 'helper' in the 'chores' app"
+    assert (r.json()["app"], r.json()["app_role"], r.json()["role"]) == ("chores", "helper", "")
+    assert _role_line(w).status_code == 409                                    # one line per subject
+    base = "/api/agents/bailey/access-list"
+    # Never a role: it opens the app's entry and nothing else of the agent.
+    r = _client(w["jon"]).post(base, {"kind": "app_role", "app": "chores", "app_role": "family",
+                                      "role": "read_only"}, content_type=J)
+    assert r.status_code == 422
+    for role in ("public", "member", "maintainer", "nope"):
+        assert _role_line(w, role=role).status_code == 422, role
+    assert _role_line(w, app="nope").status_code == 422
+    assert _role_line(w, entry=w["garden_key"]).status_code == 422            # another app's entry
+    # Set on one agent, by its admin: never a workspace default, never by a member who is not an admin.
+    r = _client(w["jon"]).post("/api/workspaces/marshellis/agent-defaults", {
+        "kind": "app_role", "app": "chores", "app_role": "helper", "host_site": w["key"]}, content_type=J)
+    assert r.status_code == 422
+    assert _client(w["editor"]).post(base, {"kind": "app_role", "app": "chores", "app_role": "family",
+                                            "host_site": w["key"]}, content_type=J).status_code in (403, 404)
+
+
+def test_whoever_holds_the_app_role_reaches_the_entry_on_every_channel_and_never_more(w):
+    assert _role_line(w).status_code == 201
+    plain = _person("plain", "plain@marshellis.com")
+    M.objects.create(user=plain, workspace=w["ws"], role=M.VIEWER)           # in the workspace, not a helper
+    # An app member (addy) and a workspace member granted the role (viewer) alike, with no line naming them.
+    for person in (w["addy"], w["viewer"]):
+        for session in (_app_session(w, person), None):
+            ctx = _ask(w, person, session)
+            assert (ctx.access, ctx.stamped, ctx.profile.kind) == ("confined", w["key"], turn_context.APP_ENTRY)
+            assert ctx.held_permissions == [roles.use(w["key"])]
+        assert turn_context.for_asker(w["bailey"], person, verified=True, requested="ask").refused
+        assert turn_context.for_asker(w["bailey"], person, verified=True,
+                                      requested=w["garden_key"]).refused       # not the other app's entry
+    for person in (plain, w["stranger"]):
+        assert _ask(w, person).refused
+    # Only a proven asker matches.
+    line = AgentGrant.objects.get(agent=w["bailey"], kind=AgentGrant.APP_ROLE)
+    from apps.agents import grants  # noqa: PLC0415 — only these checks read the matcher directly
+    assert grants.matches(line, grants.Identity(user=w["addy"], email=w["addy"].email, verified=True))
+    assert not grants.matches(line, grants.Identity(user=w["addy"], email=w["addy"].email, verified=False))
+    # Her proven mail is hers, and runs in the entry.
+    turn = _email(w, "addy@jacksonhome.org", "role")
+    assert turn.initiator_user_id == w["addy"].pk and turn.capability == w["key"]
+
+
+def test_taking_the_app_role_or_the_app_membership_away_cuts_it_off_at_once(w):
+    assert _role_line(w).status_code == 201
+    assert not _ask(w, w["viewer"]).refused and not _ask(w, w["addy"]).refused
+    AppRoleGrant.objects.filter(installation=w["chores"], user=w["viewer"]).delete()
+    assert _ask(w, w["viewer"]).refused
+    M.objects.filter(user=w["addy"], workspace=w["ws"]).delete()  # authz-exempt: the test removes her
+    assert _ask(w, w["addy"]).refused
+    assert _email(w, "addy@jacksonhome.org", "gone").initiator_user_id is None
+    # A switched-off app offers nobody anything.
+    M.objects.create(user=w["addy"], workspace=w["ws"], role=M.GUEST, scope={"apps": {"chores": "helper"}})
+    assert not _ask(w, w["addy"]).refused
+    AppInstallation.objects.filter(pk=w["chores"].pk).update(enabled=False)
+    assert _ask(w, w["addy"]).refused
+
+
+def test_a_person_line_still_wins_beside_an_app_role_line(w):
+    assert _role_line(w).status_code == 201
+    _line(w["bailey"], w["viewer"], role="read_write")
+    ctx = _ask(w, w["viewer"])
+    assert ctx.access == "full"
+
+
+def test_the_apps_page_shows_which_agents_it_offers_and_to_which_roles(w):
+    assert _role_line(w).status_code == 201
+    _line(w["bailey"], w["editor"], capability=w["key"])
+    mine = _client(w["jon"]).get("/api/workspace-apps/marshellis/chores").json()["agents"]
+    assert mine == [{"slug": "bailey", "name": "Bailey", "entry": w["key"], "to_app_roles": ["helper"],
+                     "named_people": 1}]
+    hers = _client(w["addy"]).get("/api/workspace-apps/marshellis/chores").json()["agents"]
+    assert hers == [{"slug": "bailey", "name": "Bailey", "entry": w["key"], "to_app_roles": ["helper"],
+                     "named_people": None}]

@@ -42,4 +42,24 @@ describe('AccessLineForm with roles from the server', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     await waitFor(() => expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ kind: 'person', role: 'connector' })))
   })
+
+  it('an app-role line, on one agent only, opens the app entry and never offers a role', async () => {
+    const onAdd = vi.fn().mockResolvedValue(undefined)
+    render(<AccessLineForm roles={ROLES} workspaces={[['dimagi', 'Dimagi']]} onAdd={onAdd}
+      hostSites={[{ name: 'home_entry', site: '' }]} />)
+    fireEvent.change(screen.getByLabelText('Who'), { target: { value: 'app_role' } })
+    expect(screen.getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).toEqual(['host_site'])
+    fireEvent.change(screen.getByLabelText('App'), { target: { value: 'home' } })
+    fireEvent.change(screen.getByLabelText('App role'), { target: { value: 'assistant' } })
+    fireEvent.change(screen.getByLabelText('Host site'), { target: { value: 'home_entry' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await waitFor(() => expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'app_role', app: 'home', app_role: 'assistant', host_site: 'home_entry', role: undefined })))
+  })
+
+  it('a workspace default form does not offer an app-role line', () => {
+    render(<AccessLineForm roles={ROLES} workspaces={[['dimagi', 'Dimagi']]} onAdd={vi.fn()} />)
+    const kinds = Array.from((screen.getByLabelText('Who') as HTMLSelectElement).options).map((o) => o.value)
+    expect(kinds).not.toContain('app_role')
+  })
 })

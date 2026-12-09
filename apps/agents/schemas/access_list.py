@@ -11,7 +11,7 @@ from apps.common.schemas import StrictModel
 class AccessLineIn(StrictModel):
     """One line to add: who, and what they get: ONE role, or (rarely) ONE host site."""
 
-    kind: Literal["person", "workspace", "domain", "contact"]
+    kind: Literal["person", "workspace", "domain", "contact", "app_role"]
     role: str | None = None             # a role key from `GET .../agent-roles`; validated against the roles available here
     host_site: str = ""            # instead of a role: open just this host site (its name, from `host_sites`)
     user_id: int | None = None
@@ -20,6 +20,10 @@ class AccessLineIn(StrictModel):
     at_least: str = ""                  # ... who hold at least this workspace role ("" = any)
     include_below: bool = False         # ... or in any workspace below it (its own subtree)
     domain: str = ""                    # kind=domain/contact, or narrowing a workspace line
+    # kind=app_role: everyone who holds `app_role` in the app `app` of the agent's workspace. Such a line
+    # opens only the agent's entry for that app (`host_site`, an app entry bound to `app`), never a role.
+    app: str = ""
+    app_role: str = ""
     verified: bool = True
     manual_only: bool = False
     note: str = Field(default="", max_length=300)
@@ -47,6 +51,9 @@ class AccessLineOut(StrictModel):
     at_least: str = ""
     include_below: bool = False
     domain: str = ""
+    # kind=app_role: the app (its key) and the app role whose holders the line names.
+    app: str = ""
+    app_role: str = ""
     verified: bool = True
     manual_only: bool = False
     note: str = ""

@@ -75,6 +75,18 @@ class Host:
             return False
         return perms.can(user, workspace, perms.READ) or access.is_guest_of(user, inst)
 
+    def line_roles(self, workspace: str, key: str) -> list[str]:
+        inst = AppInstallation.objects.filter(workspace_id=workspace, key=key).only("manifest").first()
+        if inst is None:
+            return []
+        return sorted(r for r in (inst.manifest.get("roles") or {}) if r not in access.NOT_FOR_LINES)
+
+    def holds_role(self, user, workspace: str, key: str, role: str) -> bool:
+        inst = AppInstallation.objects.filter(workspace_id=workspace, key=key, enabled=True).first()
+        if inst is None or role in access.NOT_FOR_LINES:
+            return False
+        return role in access.roles_for(user, inst)
+
     def describe(self, workspace: str, key: str, user) -> dict:
         inst = _inst(workspace, key)
         roles = _roles(inst, user)

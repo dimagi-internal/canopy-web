@@ -2,7 +2,9 @@
 
 One list per agent says `(who, what)` — see
 `apps/agents/roles.py` for roles and permissions. `who` is a person, everyone in a workspace (optionally "at least editor"
-there, optionally also every workspace below it), or anyone whose address is at a domain. `what`
+there, optionally also every workspace below it), anyone whose address is at a domain, or everyone who holds one
+app role in one app of the agent's own workspace (`app_role`, which opens only the agent's entry for that app and
+is read fresh from the app every time, so the APP's access decides who reaches it). `what`
 is ONE role (`roles.py`) or, rarely, ONE named host site. A person's permissions are the union
 of the lines that name them; this module is the only thing that reads the lines.
 
@@ -26,7 +28,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, ancestor_chains
 
-from . import rolecatalog, roles
+from . import app_entries, rolecatalog, roles
 from .models import AgentGrant, AgentRole
 
 logger = logging.getLogger(__name__)
@@ -144,6 +146,11 @@ def matches(line: AgentGrant, asker: Identity) -> bool:
         if not asker.contact or (line.verified and not asker.verified):
             return False
         return not line.domain or asker.domain == line.domain
+    if line.kind == AgentGrant.APP_ROLE:
+        # A proven canopy user holding the app role in that app NOW (a member or an app member):
+        # never cached, so taking the role or the app membership away cuts the line off at once.
+        return (asker.user is not None and asker.verified
+                and app_entries.holds_role(asker.user, line.subject_workspace_id, line.app, line.app_role))
     return False
 
 
@@ -235,7 +242,8 @@ def lock_role_for(line) -> None:
 
 
 def check_line(actor, *, home, kind, role=None, capability=None, user_id=None, email=None, workspace="",
-               at_least="", domain="", verified=True, include_below=False, scope_is_workspace=False):
+               at_least="", domain="", verified=True, include_below=False, scope_is_workspace=False,
+               app="", app_role=""):
     """Validate one line a person is adding; returns the normalised field dict.
 
     A line grants ONE role or, rarely, ONE host site (stored in `capability`)."""
@@ -266,6 +274,20 @@ def check_line(actor, *, home, kind, role=None, capability=None, user_id=None, e
             raise LineError(f"{domain!r} is not a domain")
         fields.update(subject_workspace_id=workspace, at_least=at_least, domain=domain, verified=False,
                       include_below=bool(include_below))
+    elif kind == AgentGrant.APP_ROLE:
+        # The app's access decides WHO; the line still says WHAT, and only ever one app entry: never a role.
+        if scope_is_workspace:
+            raise LineError("an app-role line is set on one agent, for its entry for that app, not as a workspace default")
+        if not capability:
+            raise LineError("an app-role line opens the agent's entry for that app (`host_site`), never a role")
+        app, app_role = (app or "").strip(), (app_role or "").strip()
+        allowed = app_entries.line_roles(home, app) if app else []
+        if not app or not app_entries.installed(home, app):
+            raise LineError(f"no app {app!r} is installed in {home!r}")
+        if app_role not in allowed:
+            raise LineError(f"the app {app!r} has no role {app_role!r} a line can name "
+                            f"(it declares: {', '.join(allowed) or 'none'})")
+        fields.update(subject_workspace_id=home, app=app, app_role=app_role, verified=True)
     elif kind in ADDRESS_ONLY:
         if domain and not _DOMAIN.match(domain):
             raise LineError(f"{domain!r} is not a domain")
@@ -292,6 +314,8 @@ def describe(line: AgentGrant) -> str:
         return f"Everyone in {line.subject_workspace_id}{below}{floor}{d}{why}"
     if line.kind == AgentGrant.DOMAIN:
         return f"Anyone{d}{proof}"
+    if line.kind == AgentGrant.APP_ROLE:
+        return f"Everyone with the app role {line.app_role!r} in the {line.app!r} app"
     return f"A known visitor or sender{d}{proof}"
 
 

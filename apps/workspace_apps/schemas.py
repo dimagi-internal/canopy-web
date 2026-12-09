@@ -147,6 +147,19 @@ class DraftInfoOut(Schema):
     space: str
 
 
+class AppAgentOut(Schema):
+    """An agent this app offers: an agent of the app's workspace with an entry bound to it
+    (docs/architecture/host-sites.md § App entries)."""
+    slug: str
+    name: str
+    #: The agent's entry for this app.
+    entry: str
+    #: The app roles its `app_role` access lines offer it to: anyone holding one reaches the entry.
+    to_app_roles: list[str] = []
+    #: How many person lines name someone for the entry; told only to whoever maintains the app.
+    named_people: int | None = None
+
+
 class InstallationOut(InstallationSummaryOut):
     my_roles: list[str]
     may_maintain: bool
@@ -165,6 +178,8 @@ class InstallationOut(InstallationSummaryOut):
     connections: list[dict[str, Any]] = []
     #: The whole composed manifest, for someone who maintains the app; None otherwise.
     manifest: dict[str, Any] | None = None
+    #: The agents this app offers, and to which of its app roles.
+    agents: list[AppAgentOut] = []
 
 
 class PublicAppOut(Schema):

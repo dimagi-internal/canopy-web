@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react'
 import type { AccessLineIn, AccessRoleOut, HostSiteChoiceOut } from '@/api/agents'
 import {
   ADDRESS_ONLY_KINDS,
+  AGENT_ONLY_KINDS,
   AT_LEAST_OPTIONS,
   KIND_OPTIONS,
   assignable,
@@ -15,7 +16,8 @@ import {
 // ADD ONE LINE to an access list — an agent's own, or a workspace's defaults.
 //
 // A line says who has what: a person, everyone in a workspace (optionally also any workspace below
-// it), anyone at an email domain, or a known visitor or sender. What they get is ONE role or,
+// it), anyone at an email domain, a known visitor or sender, or (on one agent) everyone holding an app
+// role in one of the workspace's apps, which opens only that agent's entry for the app. What they get is ONE role or,
 // rarely, ONE host site (picked from the agent's own list). No role is
 // pre-selected: it is a choice, not a default. The server decides what it will take; a refusal (422) is shown here,
 // next to the form, in the server's own words. `canGiveWrite` is only a hint (a workspace's default
@@ -50,6 +52,8 @@ export function AccessLineForm({
   const [workspace, setWorkspace] = useState(workspaces[0]?.[0] ?? '')
   const [atLeast, setAtLeast] = useState('')
   const [domain, setDomain] = useState('')
+  const [app, setApp] = useState('')
+  const [appRole, setAppRole] = useState('')
   const [manualOnly, setManualOnly] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -58,8 +62,11 @@ export function AccessLineForm({
   const writeOff = addressOnly || !canGiveWrite
   const effectiveWorkspace = workspace || workspaces[0]?.[0] || ''
 
+  const appRoleLine = kind === 'app_role'
   const pickKind = (next: LineKind) => {
     setKind(next)
+    // An app-role line opens one entry, never a role.
+    if (next === 'app_role') setChoice('host_site')
     // A role that drives the whole agent is never offered for the address-only kinds: clear it
     // rather than leave a refused choice.
     if (ADDRESS_ONLY_KINDS.includes(next) && choice !== 'host_site' && drives(choice, roles)) {
@@ -82,7 +89,9 @@ export function AccessLineForm({
       email: kind === 'person' ? email.trim() : undefined,
       workspace: kind === 'workspace' ? effectiveWorkspace : '',
       at_least: kind === 'workspace' ? atLeast : '',
-      domain: kind === 'person' ? '' : domain.trim(),
+      domain: kind === 'person' || appRoleLine ? '' : domain.trim(),
+      app: appRoleLine ? app.trim() : '',
+      app_role: appRoleLine ? appRole.trim() : '',
     }
     try {
       await onAdd(line)
@@ -92,6 +101,8 @@ export function AccessLineForm({
       setManualOnly(false)
       setChoice('')
       setSite('')
+      setApp('')
+      setAppRole('')
       setIncludeBelow(false)
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not add that')
@@ -101,14 +112,15 @@ export function AccessLineForm({
   }
 
   const whoReady =
-    kind === 'person' ? email.trim() !== '' : kind === 'workspace' ? effectiveWorkspace !== '' : kind === 'domain' ? domain.trim() !== '' : true
+    kind === 'person' ? email.trim() !== '' : kind === 'workspace' ? effectiveWorkspace !== '' : kind === 'domain' ? domain.trim() !== ''
+      : appRoleLine ? app.trim() !== '' && appRole.trim() !== '' : true
   const ready = whoReady && (choice === 'host_site' ? site.trim() !== '' : choice !== '')
 
   return (
     <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-2" data-testid="access-line-form" aria-label="Add access">
       <div className="flex flex-wrap items-center gap-2">
         <select value={kind} onChange={(e) => pickKind(e.target.value as LineKind)} aria-label="Who" className={FIELD}>
-          {KIND_OPTIONS.map((k) => (
+          {KIND_OPTIONS.filter((k) => hostSites !== undefined || !AGENT_ONLY_KINDS.includes(k.kind)).map((k) => (
             <option key={k.kind} value={k.kind}>
               {k.label}
             </option>
@@ -147,7 +159,15 @@ export function AccessLineForm({
             </label>
           </>
         )}
-        {kind !== 'person' && (
+        {appRoleLine && (
+          <>
+            <input value={app} onChange={(e) => setApp(e.target.value)} placeholder="app, e.g. home"
+              aria-label="App" className={`${FIELD} w-32`} />
+            <input value={appRole} onChange={(e) => setAppRole(e.target.value)} placeholder="app role, e.g. assistant"
+              aria-label="App role" className={`${FIELD} w-44`} />
+          </>
+        )}
+        {kind !== 'person' && !appRoleLine && (
           <input
             value={domain}
             onChange={(e) => setDomain(e.target.value)}
@@ -160,7 +180,7 @@ export function AccessLineForm({
 
       <fieldset className="m-0 flex flex-col gap-0.5 border-0 p-0">
         <legend className="mb-0.5 p-0 text-[11px] text-muted-foreground">What they get</legend>
-        {assignable(roles).map((role) => {
+        {!appRoleLine && assignable(roles).map((role) => {
           const r = role.role
           const disabled = role.contains_write && writeOff
           return (
@@ -177,8 +197,10 @@ export function AccessLineForm({
         })}
         <label className="flex items-baseline gap-2 text-[12px] text-foreground">
           <input type="radio" name="access-role" value="host_site" checked={choice === 'host_site'} onChange={() => setChoice('host_site')} />
-          <span>One host site</span>
-          <span className="text-muted-foreground">(rare) they may use it only from that site, and nothing else</span>
+          <span>{appRoleLine ? "The agent's entry for that app" : 'One host site'}</span>
+          <span className="text-muted-foreground">
+            {appRoleLine ? 'only that app entry, never a role' : '(rare) they may use it only from that site, and nothing else'}
+          </span>
         </label>
         {choice === 'host_site' && hostSites !== undefined && (
           hostSites.length > 0 ? (

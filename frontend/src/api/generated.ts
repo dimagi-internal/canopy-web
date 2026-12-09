@@ -6905,7 +6905,10 @@ export interface paths {
         /**
          * Add a line to this agent's access list (an agent admin)
          * @description A line says who has what: a person, everyone in a workspace (optionally also any workspace
-         *     below it), anyone at an email domain, or a known visitor or sender. What they get is a role
+         *     below it), anyone at an email domain, a known visitor or sender, or everyone who holds an app
+         *     role in one of the workspace's apps (`kind: "app_role"`, `app`, `app_role`: a workspace member or
+         *     an app member, read from the app each time; such a line opens only the agent's entry for that
+         *     app, `host_site`, never a role). What they get is a role
          *     (a key from `GET /api/workspaces/{ws}/agent-roles`: the built-ins read_only, read_write and editor,
          *     and any a workspace defined) or, rarely, one host site (`host_site`, a name from the list's
          *     `host_sites`). A line that names people only by address (domain, contact) can give a role that
@@ -30575,6 +30578,26 @@ export interface components {
              */
             readonly updated_at: string;
         };
+        /**
+         * AppAgentOut
+         * @description An agent this app offers: an agent of the app's workspace with an entry bound to it
+         *     (docs/architecture/host-sites.md § App entries).
+         */
+        readonly AppAgentOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /** Entry */
+            readonly entry: string;
+            /**
+             * To App Roles
+             * @default []
+             */
+            readonly to_app_roles: readonly string[];
+            /** Named People */
+            readonly named_people?: number | null;
+        };
         /** DraftInfoOut */
         readonly DraftInfoOut: {
             /** Id */
@@ -30653,6 +30676,11 @@ export interface components {
             readonly manifest?: {
                 readonly [key: string]: unknown;
             } | null;
+            /**
+             * Agents
+             * @default []
+             */
+            readonly agents: readonly components["schemas"]["AppAgentOut"][];
         };
         /** MenuGroupOut */
         readonly MenuGroupOut: {
@@ -35207,6 +35235,16 @@ export interface components {
              */
             readonly domain: string;
             /**
+             * App
+             * @default
+             */
+            readonly app: string;
+            /**
+             * App Role
+             * @default
+             */
+            readonly app_role: string;
+            /**
              * Verified
              * @default true
              */
@@ -35325,7 +35363,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            readonly kind: "person" | "workspace" | "domain" | "contact";
+            readonly kind: "person" | "workspace" | "domain" | "contact" | "app_role";
             /** Role */
             readonly role?: string | null;
             /**
@@ -35357,6 +35395,16 @@ export interface components {
              * @default
              */
             readonly domain: string;
+            /**
+             * App
+             * @default
+             */
+            readonly app: string;
+            /**
+             * App Role
+             * @default
+             */
+            readonly app_role: string;
             /**
              * Verified
              * @default true
