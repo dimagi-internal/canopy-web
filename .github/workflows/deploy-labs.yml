@@ -185,6 +185,7 @@ jobs:
               --query "taskDefinition.containerDefinitions[?name=='${{ env.CONTAINER_NAME }}'].image | [0]" \
               --output text 2>/dev/null) || true
             LIVE="${IMAGE##*:}"
+            LIVE="${LIVE%%-r*}"  # a rebuild's tag is <sha>-r<run>-<attempt>
           fi
           echo "live_sha=$LIVE" >> "$GITHUB_OUTPUT"
           if [ "$LIVE" = "${{ steps.tip.outputs.sha }}" ]; then
@@ -206,6 +207,8 @@ jobs:
     timeout-minutes: 30
     needs: guard
     if: ${{ needs.guard.outputs.already_live != 'true' }}
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -295,6 +298,22 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      # ECR tags are immutable (only `latest` moves), so a tag names one image
+      # for good. The first build of a commit is `:<sha>`. A rebuild of the same
+      # commit (force, or a retry) is a new image -- it vendors canopy's current
+      # HEAD -- so it gets a tag of its own, and the deploy rolls that tag.
+      - name: Choose this build's tag
+        id: tag
+        run: |
+          SHA="${{ needs.guard.outputs.sha }}"
+          if aws ecr describe-images --repository-name "${{ env.ECR_REPO }}" --image-ids imageTag="$SHA" >/dev/null 2>&1; then
+            TAG="$SHA-r${{ github.run_id }}-${{ github.run_attempt }}"
+          else
+            TAG="$SHA"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Image tag: $TAG"
+
       - name: Build and push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -317,7 +336,7 @@ jobs:
             RUNNER_CLOUD_CODE_COMMITTED_AT=${{ steps.cloud_sha.outputs.committed_at }}
           tags: |
             ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPO }}:latest
-            ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPO }}:${{ needs.guard.outputs.sha }}
+            ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPO }}:${{ steps.tag.outputs.tag }}
           # Build cache lives in GitHub's cache, not ECR: a registry cache on a
           # GitHub-hosted runner is pulled OUT of AWS on every build, billed as
           # ECR internet egress (~8 GB/day, Oct 2026), and every cache push
@@ -420,7 +439,7 @@ jobs:
               d.pop(f, None)
           for c in d["containerDefinitions"]:
               if c["name"] == "${{ env.CONTAINER_NAME }}":
-                  c["image"] = "${{ env.ECR_REGISTRY }}/${{ env.ECR_REPO }}:${{ needs.guard.outputs.sha }}"
+                  c["image"] = "${{ env.ECR_REGISTRY }}/${{ env.ECR_REPO }}:${{ needs.build.outputs.tag }}"
           print(json.dumps(d))
           PY
 
@@ -527,7 +546,7 @@ jobs:
             --capabilities CAPABILITY_IAM \
             --no-fail-on-empty-changeset \
             --no-execute-changeset \
-            --parameter-overrides ImageTag="${{ needs.guard.outputs.sha }}"
+            --parameter-overrides ImageTag="${{ needs.build.outputs.tag }}"
 
           AFTER=$(newest_change_set) || exit 1
           if [ "$AFTER" = "$BEFORE" ] || [ "$AFTER" = "None" ]; then
@@ -797,7 +816,7 @@ jobs:
             echo "| Reason | $REASON |"
             echo "| Deployed by | $SESSION |"
             echo "| Ref | \`${{ github.ref_name }}\` @ \`${{ needs.guard.outputs.sha }}\` (dispatched at \`${{ github.sha }}\`) |"
-            echo "| Image | \`${{ env.ECR_REPO }}:${{ needs.guard.outputs.sha }}\` |"
+            echo "| Image | \`${{ env.ECR_REPO }}:${{ needs.build.outputs.tag }}\` |"
             echo "| Migration task definition | \`${{ steps.register-task.outputs.task-def-arn || 'none (not migrating)' }}\` |"
             echo "| Migrations | \`${{ inputs.skip_migrations == true && 'SKIPPED (emergency)' || (steps.pending.outputs.migrate == 'true' && 'ran automatically' || 'none pending (no migration changed since live)') }}\` |"
             echo "| Service | \`${{ env.ECS_SERVICE }}\` |"
