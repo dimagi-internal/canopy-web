@@ -63,9 +63,6 @@ def _derive(priv):
 def roles(settings):
     settings.CANOPY_AWS_ROLES = {"labs-read": READ_ARN, "labs-readwrite": RW_ARN}
     settings.CANOPY_AWS_ROLE_AGENTS = {"labs-read": ["hal"], "labs-readwrite": []}
-    # The custodial machinery itself, on a write role; the shipped sealed-only fence is pinned in
-    # tests/test_aws_role_requests.py.
-    settings.CANOPY_AWS_SEALED_ONLY_ROLES = []
 
 
 @pytest.fixture()

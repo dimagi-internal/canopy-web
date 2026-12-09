@@ -906,11 +906,6 @@ CANOPY_AWS_ROLE_AGENTS = env.json("CANOPY_AWS_ROLE_AGENTS", default={
     "labs-readwrite": [],
     "labs-config": [],
 })
-# Roles canopy-web never assumes itself: they reach an agent only SEALED (apps/agents/aws_sealed.py),
-# made in an approver's browser with the role's own key on a passkey touch. Their trust no longer
-# names canopy-web's task role (connect-labs infra/labs-agent-readwrite.yml, labs-agent-config.yml),
-# so a custodial request or vend for one is refused here rather than failing at AWS.
-CANOPY_AWS_SEALED_ONLY_ROLES = env.list("CANOPY_AWS_SEALED_ONLY_ROLES", default=["labs-readwrite", "labs-config"])
 CANOPY_AWS_STS_REGION = env("CANOPY_AWS_STS_REGION", default="us-east-1")
 MAIL_INBOUND_BUCKET = env("MAIL_INBOUND_BUCKET", default="")
 MAIL_INBOUND_TOPIC_ARN = env("MAIL_INBOUND_TOPIC_ARN", default="")

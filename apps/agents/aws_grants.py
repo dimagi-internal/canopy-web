@@ -31,11 +31,6 @@ def is_fenced(role: str) -> bool:
     return standing(role) is not None
 
 
-def sealed_only(role: str) -> bool:
-    """Is `role` delivered only sealed (`settings.CANOPY_AWS_SEALED_ONLY_ROLES`)? canopy-web's own
-    task role cannot assume it, so it is never vended custodially, to a standing agent or under a grant."""
-    return role in (getattr(settings, "CANOPY_AWS_SEALED_ONLY_ROLES", None) or [])
-
 
 def summary(role: str) -> str:
     """What the role can do, in one line (`settings.CANOPY_AWS_ROLE_SUMMARIES`)."""
