@@ -1,6 +1,6 @@
 # Cryptography inventory: canopy-web, connect-labs, ace-web, canopy
 
-As of 2026-12-09, from `origin/main` of each repo (canopy-web `43db9e9`, connect-labs `6c2ad0b`,
+As of December 2026, from `origin/main` of each repo (canopy-web `43db9e9`, connect-labs `6c2ad0b`,
 ace-web `4683448`, canopy `cc05a3c`). Built for the post-quantum (PQ) migration. The design
 for the biggest item is [`docs/design/pq-hybrid-vault-wraps.md`](../design/pq-hybrid-vault-wraps.md).
 
