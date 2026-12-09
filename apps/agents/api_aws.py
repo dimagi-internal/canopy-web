@@ -55,6 +55,10 @@ A cloud machine's box broker (`runner/ec2/aws_broker.py`) vends labs-read too, o
 that has a runner of its own there (the kernel says which agent asks); never a write role, because
 it cannot honour an approval.
 
+Sealed only (`settings.CANOPY_AWS_SEALED_ONLY_ROLES`: labs-readwrite, labs-config). canopy-web's
+task role cannot assume these (their trust does not name it), so this route refuses them with 403
+`sealed_only`, for a standing agent too; they reach an agent only sealed, below.
+
 Sealed delivery (`aws_sealed.py`) runs beside this route: a grant filed `delivery: sealed` is never
 vended here (`aws_grants.live_grant` reads custodial grants only); its session is made in the
 approver's browser with the role's own key and reaches the agent sealed to its machines
@@ -146,6 +150,15 @@ def agent_aws_credentials(request: HttpRequest, slug: str, payload: AwsCredentia
     if not role_arn:
         raise HttpError(404, f"canopy does not vend an AWS role named '{payload.role}'"
                              + (f" (it vends: {', '.join(sorted(roles))})" if roles else ""))
+    if aws_grants.sealed_only(payload.role):
+        raise ProblemError(
+            403, "This AWS role is delivered sealed only",
+            detail=(f"canopy-web cannot assume {payload.role} itself. Its keys come sealed to this agent's "
+                    f"machines: canopy aws credentials --role {payload.role} reads them "
+                    f"(POST /api/agents/{agent.slug}/aws-credentials/sealed), after a sealed grant a person "
+                    f"approved (canopy aws request --role {payload.role} --reason ...)."),
+            members={"error": "sealed_only",
+                     "request_with": f"POST /api/agents/{agent.slug}/aws-role-requests"})
     duration, grant = SESSION_SECONDS, None
     only = aws_grants.standing(payload.role)
     if only is not None and agent.slug not in only:
