@@ -192,7 +192,7 @@ export function resolveNav(opts: {
 }
 
 /** The whole header for a GUEST of `workspace`: one link per app their scope opens, and
- *  nothing else of the workspace (docs/architecture/access.md § Guests). */
+ *  nothing else of the workspace (docs/architecture/access.md § App members). */
 export function guestNav(workspace: string, appKeys: string[]): ResolvedNavEntry[] {
   return appKeys.map((key) => ({
     kind: 'link' as const,

@@ -1,6 +1,6 @@
 """The personal-project guard's world and its GET walk, shared by the suites that walk every route
 as someone who must not read it (`tests/test_personal_project_never_leaks.py`,
-`tests/test_guest_members_never_leak.py`). A sentinel naming its field is written into every text
+`tests/test_app_members_never_leak.py`). A sentinel naming its field is written into every text
 field the world holds, so a failure says which one leaked."""
 from __future__ import annotations
 

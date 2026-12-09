@@ -85,7 +85,7 @@ Vocabulary (closed — add to it deliberately, never in passing):
   project's vaults, so being an editor is not enough.
 * ``project-member`` — ``agents.project_members.is_member``: a person on the project.
 * ``app-guest`` — ``workspace_apps.access.is_guest_of``: a GUEST of the workspace whose scope names
-  THIS app, at the app role it names (docs/architecture/access.md § Guests). Beside ``member`` on
+  THIS app, at the app role it names (docs/architecture/access.md § App members). Beside ``member`` on
   the few app routes a guest uses; a guest meets no other label.
 * ``agent-login`` — the agent's OWN canopy login (``Agent.user``), i.e. the
   agent calling with its own PAT, whatever its workspace role.

@@ -1,12 +1,12 @@
-/** Guests: workspaces the caller is ONLY a guest of (docs/architecture/access.md § Guests).
+/** App members: workspaces the caller is ONLY an app member of (stored and routed as "guest") (docs/architecture/access.md § App members).
  *  Kept apart from ./workspaces so a page's mock of that module never has to know about it. */
 import { apiV2 } from './client.v2'
 import type { components } from './generated'
 
 export type GuestWorkspaceOut = components['schemas']['GuestWorkspaceOut']
 
-/** Each workspace the caller is only a guest of, with the apps it opens to them
- *  (`scope.apps`: app key -> app role). The shell shows a guest those apps and nothing else. */
+/** Each workspace the caller is only an app member of, with the apps it opens to them
+ *  (`scope.apps`: app key -> app role). The shell shows an app member those apps and nothing else. */
 export async function listGuestWorkspaces(): Promise<GuestWorkspaceOut[]> {
   const { data } = await apiV2.GET('/api/workspaces/guest-of')
   return (data as unknown as GuestWorkspaceOut[]) ?? []

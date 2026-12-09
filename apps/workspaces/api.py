@@ -139,7 +139,7 @@ def _target_role(slug: str, user_id: int) -> str | None:
 def _member_out(m: WorkspaceMembership, agent_slug: str = "") -> MemberOut:
     guest = m.role == WorkspaceMembership.GUEST
     return MemberOut(user_id=m.user_id, email=m.user.email, display_name=m.user.get_full_name().strip(),
-                     role=m.role, joined_at=m.joined_at,
+                     role=guests.public_role(m.role), joined_at=m.joined_at,
                      inherited=getattr(m, "inherited", False),
                      scope=(m.scope or {}) if guest else {},
                      label=guests.describe(m.workspace_id, m.scope) if guest else "",
@@ -155,7 +155,7 @@ def _agent_slugs(user_ids: list[int]) -> dict[int, str]:
 def _invite_out(inv: WorkspaceInvite, email_status: str | None = None, *,
                 with_token: bool = True) -> InviteOut:
     return InviteOut(
-        id=inv.id, email=inv.email, role=inv.role, scope=inv.scope or {}, token=inv.token if with_token else "",
+        id=inv.id, email=inv.email, role=guests.public_role(inv.role), scope=inv.scope or {}, token=inv.token if with_token else "",
         expires_at=inv.expires_at, accepted_at=inv.accepted_at, revoked_at=inv.revoked_at,
         created_at=inv.created_at, invited_by_email=inv.invited_by.email or None,
         last_emailed_at=inv.last_emailed_at, email_status=email_status,
@@ -230,18 +230,18 @@ def my_invites(request: HttpRequest) -> list[MyInviteOut]:
     return [
         MyInviteOut(
             token=inv.token, workspace_slug=inv.workspace.slug,
-            workspace_display_name=inv.workspace.display_name, role=inv.role, scope=inv.scope or {},
+            workspace_display_name=inv.workspace.display_name, role=guests.public_role(inv.role), scope=inv.scope or {},
             invited_by_email=inv.invited_by.email or None, expires_at=inv.expires_at,
         )
         for inv in invites.pending_invites_for(request.user.email)
     ]
 
 
-@router.get("/guest-of", response=list[GuestWorkspaceOut], summary="Workspaces I am only a guest of")
-@gate("self")  # the caller's own guest rows, and nothing of the workspace beyond its name
+@router.get("/guest-of", response=list[GuestWorkspaceOut], summary="Workspaces I am only an app member of")
+@gate("self")  # the caller's own app-member rows, and nothing of the workspace beyond its name
 def list_guest_workspaces(request: HttpRequest) -> list[GuestWorkspaceOut]:
-    """Each workspace you are in ONLY as a guest, with what you are in it for
-    (`{"apps": {key: role}}`). Open those apps at `/w/<slug>/apps/<key>`; nothing else of the
+    """Each workspace you are in ONLY as an app member, with what you are in it for
+    (`{"apps": {key: app role}}`). Open those apps at `/w/<slug>/apps/<key>`; nothing else of the
     workspace is yours to see. A workspace you are a full member of is not listed here."""
     scopes = services.guest_scopes(request.user)
     names = dict(Workspace.objects.filter(slug__in=scopes).values_list("slug", "display_name"))
@@ -528,8 +528,8 @@ def delete_workspace(request: HttpRequest, slug: str):
 def list_members(request: HttpRequest, slug: str) -> list[MemberOut]:
     """Everyone in the workspace. Owners of a parent workspace own this one
     too, and are listed with `inherited: true`; they are changed on the parent.
-    Guests are listed too (`role: "guest"`, `label` "Guest: Household (assistant)") — the
-    relationship is explicit — though a guest cannot read this list."""
+    App members are listed too (`role: "app_member"`, `label` "App member: Home (household)")
+    — the relationship is explicit — though an app member cannot read this list."""
     m = _membership_or_404(request.user, slug)
     rows = list(services.effective_memberships(m.workspace, include_guests=True))
     agents = _agent_slugs([row.user_id for row in rows])
@@ -632,21 +632,23 @@ def create_invite(request: HttpRequest, slug: str, payload: InviteCreateIn) -> S
     Inviting an address that already has an outstanding invite returns that
     invite and emails its link again (at most once a minute).
 
-    `role: "guest"` needs a `scope` (`{"apps": {"<app key>": "<app role>"}}`): accepting
-    makes them a guest who can open exactly those apps at those roles and nothing else of the
-    workspace. Inviting one needs, beside managing members, the right to maintain each app."""
+    `role: "app_member"` (alias `guest`) needs a `scope` (`{"apps": {"<app key>": "<app
+    role>"}}`): accepting makes them an app member, who can open exactly those apps at those
+    app roles and nothing else of the workspace; what they may do in an app is their app role.
+    Inviting one needs, beside managing members, the right to maintain each app."""
     m = _require(request.user, slug, perms.MEMBERS_MANAGE)
-    _require_may_manage(m, None, payload.role)
+    role = guests.stored_role(payload.role)
+    _require_may_manage(m, None, role)
     scope = None
-    if payload.role == WorkspaceMembership.GUEST:
+    if role == WorkspaceMembership.GUEST:
         try:
             scope = guests.validate_scope(slug, payload.scope, by=request.user)
         except guests.ScopeError as exc:
             raise HttpError(exc.status, str(exc)) from exc
     elif payload.scope:
-        raise HttpError(422, "only a guest invite carries a scope")
+        raise HttpError(422, "only an app-member invite carries a scope")
     inv = invites.create_invite(
-        workspace=m.workspace, email=payload.email, role=payload.role, invited_by=request.user,
+        workspace=m.workspace, email=payload.email, role=role, invited_by=request.user,
         scope=scope,
     )
     return Status(201, _invite_out(inv, notifications.email_invite(invite=inv)))
@@ -738,7 +740,7 @@ def preview_invite(request: HttpRequest, token: str) -> InvitePreviewOut:
         email_hint=hint,
         workspace_slug=inv.workspace.slug,
         workspace_display_name=inv.workspace.display_name,
-        role=inv.role,
+        role=guests.public_role(inv.role),
     )
 
 

@@ -11780,9 +11780,9 @@ export interface paths {
             readonly cookie?: never;
         };
         /**
-         * Workspaces I am only a guest of
-         * @description Each workspace you are in ONLY as a guest, with what you are in it for
-         *     (`{"apps": {key: role}}`). Open those apps at `/w/<slug>/apps/<key>`; nothing else of the
+         * Workspaces I am only an app member of
+         * @description Each workspace you are in ONLY as an app member, with what you are in it for
+         *     (`{"apps": {key: app role}}`). Open those apps at `/w/<slug>/apps/<key>`; nothing else of the
          *     workspace is yours to see. A workspace you are a full member of is not listed here.
          */
         readonly get: operations["list_guest_workspaces"];
@@ -12005,8 +12005,8 @@ export interface paths {
          * List members (member-only)
          * @description Everyone in the workspace. Owners of a parent workspace own this one
          *     too, and are listed with `inherited: true`; they are changed on the parent.
-         *     Guests are listed too (`role: "guest"`, `label` "Guest: Household (assistant)") — the
-         *     relationship is explicit — though a guest cannot read this list.
+         *     App members are listed too (`role: "app_member"`, `label` "App member: Home (household)")
+         *     — the relationship is explicit — though an app member cannot read this list.
          */
         readonly get: operations["list_members"];
         readonly put?: never;
@@ -12091,9 +12091,10 @@ export interface paths {
          *     Inviting an address that already has an outstanding invite returns that
          *     invite and emails its link again (at most once a minute).
          *
-         *     `role: "guest"` needs a `scope` (`{"apps": {"<app key>": "<app role>"}}`): accepting
-         *     makes them a guest who can open exactly those apps at those roles and nothing else of the
-         *     workspace. Inviting one needs, beside managing members, the right to maintain each app.
+         *     `role: "app_member"` (alias `guest`) needs a `scope` (`{"apps": {"<app key>": "<app
+         *     role>"}}`): accepting makes them an app member, who can open exactly those apps at those
+         *     app roles and nothing else of the workspace; what they may do in an app is their app role.
+         *     Inviting one needs, beside managing members, the right to maintain each app.
          */
         readonly post: operations["create_invite"];
         readonly delete?: never;
@@ -44284,8 +44285,8 @@ export interface components {
         };
         /**
          * GuestWorkspaceOut
-         * @description A workspace the caller is ONLY a guest of, and what for: the shell shows them these
-         *     apps and nothing else of it.
+         * @description A workspace the caller is ONLY an app member of, and what for: the shell shows them
+         *     these apps and nothing else of it.
          */
         readonly GuestWorkspaceOut: {
             /** Slug */
@@ -44557,7 +44558,7 @@ export interface components {
              * @default viewer
              * @enum {string}
              */
-            readonly role: "superuser" | "owner" | "admin" | "editor" | "viewer" | "guest";
+            readonly role: "superuser" | "owner" | "admin" | "editor" | "viewer" | "app_member" | "guest";
             /** Scope */
             readonly scope?: {
                 readonly [key: string]: unknown;

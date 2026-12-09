@@ -193,7 +193,7 @@ def grants_write(role) -> bool:
 def _person(actor, user_id, email, *, guest_home: str = ""):
     """The person a line names: someone in a workspace the actor can see. `guest_home`, for a line that opens
     one entry (never a role) on an agent of that workspace, also accepts a GUEST of it (docs/architecture/access.md
-    § Guests): a guest is outside every workspace line, so a line naming them is the only way they reach an agent,
+    § App members): a guest is outside every workspace line, so a line naming them is the only way they reach an agent,
     and it can open no more than that one entry."""
     User = get_user_model()
     user = (User.objects.filter(pk=user_id).first() if user_id

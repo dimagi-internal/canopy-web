@@ -22,7 +22,7 @@ Three tiers act on the app itself, beside its own roles:
   went live under, for the version's record.
 * GRANT (`members.manage`): give or take app roles by name.
 
-A GUEST of the workspace (`WorkspaceMembership.GUEST`, docs/architecture/access.md § Guests)
+A GUEST of the workspace (`WorkspaceMembership.GUEST`, docs/architecture/access.md § App members)
 is no member: `perms.can` answers no for them on every permission. `roles_for` opts in for them
 alone, and gives a guest exactly the app role their scope names for THIS app, beside `public`
 — never `member`, never a capability role, never a grant, and nothing in any other app.
@@ -141,10 +141,10 @@ def validate_guest_apps(workspace: str, entries: dict, by) -> dict:
             raise guests.ScopeError(f"no app {key!r} in {workspace!r}")
         declared = inst.manifest.get("roles") or {}
         if not isinstance(role, str) or role in (MAINTAINER, "member", "public") or role not in declared:
-            raise guests.ScopeError(f"app {key!r} has no role {role!r} a guest can hold "
+            raise guests.ScopeError(f"app {key!r} has no role {role!r} an app member can hold "
                                     f"(it declares: {', '.join(sorted(declared)) or 'none'})")
         if by is None or not may_maintain(by, inst):
-            raise guests.ScopeError(f"giving a guest app {key!r} needs the right to maintain it", status=403)
+            raise guests.ScopeError(f"making someone an app member of {key!r} needs the right to maintain it", status=403)
         out[key] = role
     return out
 

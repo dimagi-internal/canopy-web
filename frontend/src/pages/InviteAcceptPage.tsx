@@ -6,6 +6,7 @@ import { loginHref } from '@/auth/loginHref'
 import { getCsrfToken } from '@/api/base'
 import { acceptInvite, previewInvite, type InvitePreviewOut } from '@/api/workspaces'
 import { scopedPath } from '../lib/scopedLinks'
+import { memberRoleWord } from '@/lib/workspaceRoles'
 import { ApiError } from '@/api/problem'
 
 type ViewState =
@@ -133,7 +134,7 @@ export function InviteAcceptPage(): JSX.Element | null {
           You&apos;ve been invited to {preview.workspace_display_name}
         </h1>
         <p className="mb-6 text-sm text-muted-foreground">
-          as <span className="capitalize">{preview.role}</span>
+          as <span className="capitalize">{memberRoleWord(preview.role)}</span>
         </p>
         <a
           href={loginHref(currentPath)}
@@ -151,7 +152,7 @@ export function InviteAcceptPage(): JSX.Element | null {
         You&apos;ve been invited to {preview.workspace_display_name}
       </h1>
       <p className="mb-6 text-sm text-muted-foreground">
-        as <span className="capitalize">{preview.role}</span>
+        as <span className="capitalize">{memberRoleWord(preview.role)}</span>
       </p>
       <Button onClick={() => void handleAccept()} disabled={accepting}>
         {accepting ? 'Accepting…' : 'Accept invite'}

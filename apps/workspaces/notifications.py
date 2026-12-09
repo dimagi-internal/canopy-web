@@ -9,6 +9,7 @@ from django.core.mail import EmailMultiAlternatives
 from django.utils import timezone
 from django.utils.html import escape
 
+from . import guests
 from .links import base_url, invite_link
 from .models import Workspace, WorkspaceInvite, WorkspaceMembership
 
@@ -68,6 +69,9 @@ def email_invite(*, invite: WorkspaceInvite) -> str:
     """
     if recently_emailed(invite):
         return "throttled"
+    # An app member is in for named apps, not the workspace: say which, and at what app role.
+    as_what = (guests.describe(invite.workspace_id, invite.scope).replace("App member: ", "an app member of ", 1)
+               if invite.role == WorkspaceMembership.GUEST else invite.role)
     workspace = invite.workspace
     inviter = invite.invited_by
     inviter_name = (inviter.get_full_name() or "").strip() or inviter.email
@@ -76,7 +80,7 @@ def email_invite(*, invite: WorkspaceInvite) -> str:
     subject = f"{inviter_name} invited you to {workspace.display_name} on Canopy"
     text = (
         f"{inviter_name} ({inviter.email}) invited you to join the "
-        f"{workspace.display_name} workspace on Canopy as {invite.role}.\n\n"
+        f"{workspace.display_name} workspace on Canopy as {as_what}.\n\n"
         f"Accept the invite:\n{link}\n\n"
         f"Sign in with the Google account for {invite.email} — the invite only "
         f"works for that address. If you don't have a Canopy account yet, "
@@ -86,7 +90,7 @@ def email_invite(*, invite: WorkspaceInvite) -> str:
     html = (
         f"<p>{escape(inviter_name)} ({escape(inviter.email)}) invited you to join the "
         f"<strong>{escape(workspace.display_name)}</strong> workspace on Canopy as "
-        f"{escape(invite.role)}.</p>"
+        f"{escape(as_what)}.</p>"
         f'<p><a href="{escape(link)}" style="display:inline-block;padding:10px 18px;'
         f"background:#c2410c;color:#ffffff;border-radius:6px;text-decoration:none;"
         f'font-weight:600">Accept the invite</a></p>'

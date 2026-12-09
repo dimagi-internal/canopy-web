@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { getMember, type MemberProfileOut } from '@/api/workspaces'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
 import { scopedPath } from '@/lib/scopedLinks'
+import { memberRoleWord } from '@/lib/workspaceRoles'
 import { relativeAge } from '@/lib/relativeAge'
 import { ApiError } from '@/api/problem'
 
@@ -84,7 +85,7 @@ export function MemberPage(): JSX.Element {
           <h1 className="text-lg font-semibold text-foreground">{name}</h1>
           {member.name && <div className="text-[13px] text-muted-foreground">{member.email}</div>}
           <div className="mt-1 flex flex-wrap gap-2 text-[12px]">
-            <span className="rounded bg-muted px-2 py-0.5 capitalize text-foreground">{member.role}</span>
+            <span className="rounded bg-muted px-2 py-0.5 capitalize text-foreground">{memberRoleWord(member.role)}</span>
             <span className="rounded bg-muted px-2 py-0.5 text-muted-foreground">{KIND_LABEL[member.kind ?? 'person']}</span>
             {member.inherited && <span className="text-muted-foreground">via parent workspace</span>}
           </div>
@@ -99,7 +100,7 @@ export function MemberPage(): JSX.Element {
       )}
 
       <Section title="In this workspace">
-        <Fact label="Role" value={<span className="capitalize">{member.role}</span>} />
+        <Fact label="Role" value={<span className="capitalize">{memberRoleWord(member.role)}</span>} />
         <Fact label="Member since" value={new Date(member.joined_at).toLocaleDateString()} />
         {member.agent && (
           <Fact
