@@ -99,6 +99,11 @@ export function ConfirmVaultKeyPage(): JSX.Element {
               <span className="font-mono" data-testid="confirm-key-pinned">{pinned.map((p) => fingerprint(p)).join(' · ')}</span>
             </p>
           )}
+          {data.key_setup && (
+            <p className="m-0 text-foreground" data-testid="confirm-key-setup">
+              <span className="text-muted-foreground">How it was set up (canopy&rsquo;s records):</span> {data.key_setup}
+            </p>
+          )}
           <p className="m-0 text-muted-foreground">{data.email}</p>
         </section>
 

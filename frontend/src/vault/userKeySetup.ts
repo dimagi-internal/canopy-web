@@ -21,6 +21,7 @@ import {
   sealUserKey2skd,
   sealUserKeyRecovery,
   secretKeyCode,
+  signSuccession,
   type AnySeal,
   type PersonRecoverySeal,
 } from './zk'
@@ -143,10 +144,17 @@ export async function recoverVaultKey(code: string, how: { passkey: true } | { p
   return { keyset, secretKey: skCode }
 }
 
+/** The old key's signature over the new one, when the person could open the old key: keepers
+ *  then give the new key every vault the old one had, and no admin is asked. */
+async function successionFrom(old: Unlocked | null | undefined, newPub: { x?: string; y?: string }) {
+  return old?.scalar ? { succession: await signSuccession({ ...old, scalar: old.scalar }, newPub) } : {}
+}
+
 /** Create the keyset with ONE passkey touch — which also steps up — and hand
  *  it back unlocked, so the flow that needed it goes on without a second
- *  prompt. Throws PrfUnsupportedError when the passkey gives no PRF. */
-export async function createVaultKeyWithPasskey(replace = false, allow?: string[]):
+ *  prompt. Throws PrfUnsupportedError when the passkey gives no PRF. `old`: the
+ *  key it replaces, unlocked, to vouch for the new one (`successionFrom`). */
+export async function createVaultKeyWithPasskey(replace = false, allow?: string[], old?: Unlocked | null):
     Promise<{ keyset: VaultKeysetOut; me: Unlocked }> {
   const ks = await getKeyset()
   const prfCapable = (ks.passkeys ?? []).filter((p) => p.prf_enabled === true).map((p) => p.credential_id)
@@ -155,7 +163,8 @@ export async function createVaultKeyWithPasskey(replace = false, allow?: string[
   const pair = await generateKeyPair()
   const seal = await sealUserKey(pair.scalar, ks.user_id, touch.cred, touch.prf)
   const keyset = await putKeyset({ public_jwk: pair.publicJwk as unknown as Record<string, unknown>,
-                                   seals: [seal as unknown as Record<string, unknown>], replace })
+                                   seals: [seal as unknown as Record<string, unknown>], replace,
+                                   ...(await successionFrom(old, pair.publicJwk)) })
   return { keyset, me: await unlockedFrom(pair.scalar, ks.user_id, pair.publicJwk) }
 }
 
@@ -167,7 +176,7 @@ export async function setUpVaultKey(replace = false): Promise<VaultKeysetOut> {
 /** Create the keyset sealed by a passphrase + a new Secret Key, unlocked. The
  *  Secret Key's code is to show ONCE (the Emergency Kit); it is also
  *  remembered in this browser. */
-export async function createVaultKeyWithPassphrase(passphrase: string, replace = false):
+export async function createVaultKeyWithPassphrase(passphrase: string, replace = false, old?: Unlocked | null):
     Promise<{ keyset: VaultKeysetOut; secretKey: string; me: Unlocked }> {
   const problem = passphraseProblem(passphrase)
   if (problem) throw new Error(problem)
@@ -176,7 +185,8 @@ export async function createVaultKeyWithPassphrase(passphrase: string, replace =
   const sk = randomBytes(16)
   const seal = await sealUserKey2skd(pair.scalar, ks.user_id, passphrase, sk)
   const keyset = await putKeyset({ public_jwk: pair.publicJwk as unknown as Record<string, unknown>,
-                                   seals: [seal as unknown as Record<string, unknown>], replace })
+                                   seals: [seal as unknown as Record<string, unknown>], replace,
+                                   ...(await successionFrom(old, pair.publicJwk)) })
   const code = secretKeyCode(sk)
   rememberSecretKey(ks.user_id, code)
   return { keyset, secretKey: code, me: await unlockedFrom(pair.scalar, ks.user_id, pair.publicJwk) }

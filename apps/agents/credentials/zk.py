@@ -32,6 +32,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
+from apps.common import ecdh_es
 from apps.harness import device_keys
 from apps.harness.models import RunnerDeviceKey
 from apps.passkeys.models import Passkey, UserVaultKeyset
@@ -589,10 +590,54 @@ def _fleet_page(device_key) -> str:
 
 # ---- the person's own keyset ------------------------------------------------------------
 
-def put_keyset(user, *, public_jwk: dict, seals: list, replace: bool = False):
+MAX_SUCCESSIONS = 20
+#: How far a succession's `issued_at` may be from now when it is stored.
+SUCCESSION_SKEW = dt.timedelta(minutes=15)
+
+
+def succession_msg(user_id, old_jkt: str, new_jkt: str, issued_at: str) -> str:
+    """What a person's OLD vault key signs to vouch for their new one (browser `vault/zk.ts
+    successionMsg`, canopy `vault_record.succession_msg`)."""
+    return f"canopy-vault/v1/succession|{user_id}|{old_jkt}|{new_jkt}|{issued_at}"
+
+
+def _succession(user, old_jwk: dict, new_jwk: dict, succession: dict | None) -> dict | None:
+    """The stored link for `succession` ({issued_at, sig}) when the old key really signed
+    it, for this person, now; else None (the change is then a fresh start)."""
+    from . import zk_endorse  # noqa: PLC0415 — zk_endorse imports zk
+
+    if not isinstance(succession, dict):
+        return None
+    issued_at, sig = str(succession.get("issued_at") or ""), str(succession.get("sig") or "")
+    try:
+        when = dt.datetime.fromisoformat(issued_at.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None or abs(timezone.now() - when) > SUCCESSION_SKEW:
+        return None
+    old_jkt, new_jkt = ecdh_es.jkt(old_jwk), ecdh_es.jkt(new_jwk)
+    if not zk_endorse.verify_p1363(succession_msg(user.pk, old_jkt, new_jkt, issued_at).encode(), sig, old_jwk):
+        return None
+    return {"user_id": str(user.pk), "old_jkt": old_jkt, "new_jkt": new_jkt, "old_jwk": dict(old_jwk),
+            "issued_at": issued_at, "sig": sig}
+
+
+def _setup(how: str, seals: list, browser: str) -> dict:
+    algs = {s.get("alg") for s in seals if isinstance(s, dict)}
+    seal = "passkey" if "prf" in algs else "passphrase" if "2skd" in algs else ""
+    return {"how": how, "seal": seal, "at": timezone.now().isoformat(), "browser": browser[:120]}
+
+
+def put_keyset(user, *, public_jwk: dict, seals: list, replace: bool = False,
+               succession: dict | None = None, browser: str = ""):
     """Create or extend the caller's keyset. Changing the PUBLIC key is a new
     identity: it needs `replace`, and drops every member wrap to the old one
-    (those agents then list the person as pending).
+    (those agents then list the person as pending). With `succession` ({issued_at,
+    sig}: the OLD key's signature over `succession_msg`), the change is recorded as
+    vouched for: keepers then give the new key every vault the old one had, and no
+    admin is asked. Without one it is a fresh start (`replaced_at`), which an admin
+    must confirm. `browser` (a short description of the browser) is kept with how the
+    key was set up, for that admin.
 
     A login that is not a person writes one only as an agent's TEST vault key
     (`login_test_key.check_keyset_write`): passphrase seals only, and a second one only
@@ -645,11 +690,20 @@ def put_keyset(user, *, public_jwk: dict, seals: list, replace: bool = False):
                 # A test key's new key starts with nothing the old one was given.
                 login_test_key.drop_held(user)
         if ks is None:
-            ks = UserVaultKeyset.objects.create(user=user, public_jwk=jwk, seals=checked)
+            ks = UserVaultKeyset.objects.create(user=user, public_jwk=jwk, seals=checked,
+                                                key_setup=_setup("first", checked, browser))
         else:
             changed = ks.public_jwk != jwk
-            ks.public_jwk, ks.seals = jwk, checked
             if changed:
-                ks.replaced_at = timezone.now()
-            ks.save(update_fields=["public_jwk", "seals", "replaced_at", "updated_at"])
+                link = _succession(user, ks.public_jwk, jwk, succession)
+                if link is not None:
+                    # Vouched for by the key it replaces: nothing for an admin to confirm.
+                    ks.successions = [*(ks.successions or []), link][-MAX_SUCCESSIONS:]
+                    ks.replaced_at = None
+                    ks.key_setup = _setup("succession", checked, browser)
+                else:
+                    ks.replaced_at = timezone.now()
+                    ks.key_setup = _setup("fresh", checked, browser)
+            ks.public_jwk, ks.seals = jwk, checked
+            ks.save(update_fields=["public_jwk", "seals", "replaced_at", "successions", "key_setup", "updated_at"])
     return ks

@@ -15,7 +15,8 @@ afterEach(() => { cleanup(); vi.clearAllMocks() })
 const JKT = 'abcdEFGHijklMNOPqrstUVWXyz012345-_extra'
 const DATA = {
   user_id: 38, email: 'lb@dimagi.com', name: 'Lilianna', key_jkt: JKT, key_changed_at: '2026-12-01T10:00:00Z',
-  replaced: true, confirm_url: 'https://canopy.example/w/dimagi/people/38/confirm-vault-key',
+  replaced: true, key_setup: 'a fresh start (they could not open their old key), sealed with a passkey, in Chrome on macOS, on Dec 1, 2026 at 10:00 UTC',
+  confirm_url: 'https://canopy.example/w/dimagi/people/38/confirm-vault-key',
   vaults: [
     { kind: 'agent', vault_id: 'v1', workspace: 'dimagi', agent: 'echo', name: 'echo', reason: 'key_changed',
       reported: true, pinned_jkts: ['OLDOLDOLDOLDOLDOLDOLDOLDOLDOLDOL'], manages: true, can_grant: true,
@@ -42,6 +43,7 @@ describe('ConfirmVaultKeyPage', () => {
     renderPage()
     expect(await screen.findByTestId('confirm-key-current')).toHaveProperty('textContent', 'ABCD EFGH IJKL MNOP QRST UVWX YZ01 2345')
     expect(screen.getByTestId('confirm-key-pinned').textContent).toContain('OLDO LDOL')
+    expect(screen.getByTestId('confirm-key-setup').textContent).toContain('a fresh start (they could not open their old key), sealed with a passkey, in Chrome on macOS')
     expect(api.getPersonVaultWaits).toHaveBeenCalledWith('dimagi', 38)
     expect(screen.getByTestId('confirm-key-vault-v2').textContent).toContain('ow@dimagi.com')
     const button = screen.getByTestId('confirm-key-grant') as HTMLButtonElement

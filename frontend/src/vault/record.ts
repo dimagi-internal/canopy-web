@@ -15,10 +15,10 @@
  * vault only inside its record. `revoked` (outside the signature) only takes trust away.
  */
 import { ApiError } from '@/api/problem'
-import type { ZkStateOut, ZkTargetOut } from '@/api/vault'
+import { getKeyset, type ZkStateOut, type ZkTargetOut } from '@/api/vault'
 
 import type { Unlocked } from './userKey'
-import { b64u, charterMsg, decryptValue, encryptValue, jkt, signWithScalar, verifySignature } from './zk'
+import { b64u, charterMsg, decryptValue, encryptValue, jkt, signWithScalar, successionReaches, verifySignature } from './zk'
 
 type Jwk = { kty?: string; crv?: string; x?: string; y?: string }
 
@@ -97,7 +97,9 @@ export type PinsBody = { kv: number; expected_version: number; value: string }
  * admin (an existing owner stays owner), sign it with my vault key and store it over the
  * version read (once more after a race). Refuses (false) when a signed record does not name
  * me as an owner or admin: keepers would not accept my signature, so an admin already in it
- * must add me first. Best effort: false on any failure, the caller's grant stands.
+ * must add me first. An earlier key of mine the record names counts as me when my own key
+ * successions lead from it to my key now (each signed by the key it replaced: keepers check
+ * the same links). Best effort: false on any failure, the caller's grant stands.
  */
 export async function writeRecord(
   state: Pick<ZkStateOut, 'kv' | 'agent_id' | 'pins'>, vk: Uint8Array, me: Unlocked,
@@ -112,7 +114,7 @@ export async function writeRecord(
       if (!s.kv) return false
       const { body, revoked, signed } = await readRecord(vk, s.agent_id, s.kv, s.pins)
       const mine = body.people[me.userId]
-      if (signed && !(mine && ADMIN_ROLES.includes(mine.role) && mine.jkt === myJkt)) return false
+      if (signed && !(mine && ADMIN_ROLES.includes(mine.role) && await isMine(mine.jkt, myJkt, me.userId))) return false
       const next: RecordBody = { binding: s.agent_id, seq: body.seq + 1, people: { ...body.people },
                                  charters: [...body.charters] }
       const rev = [...revoked]
@@ -134,6 +136,13 @@ export async function writeRecord(
     // The record did not open, or the write failed: keepers report it; the grant stands.
   }
   return false
+}
+
+/** Is `recorded` my key now, or one my successions lead from to it? */
+async function isMine(recorded: string, myJkt: string, userId: string): Promise<boolean> {
+  if (recorded === myJkt) return true
+  const links = ((await getKeyset().catch(() => null))?.successions ?? []) as Record<string, unknown>[]
+  return successionReaches(recorded, myJkt, userId, links)
 }
 
 /** Add the people just granted (and me). */

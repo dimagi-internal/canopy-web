@@ -69,6 +69,10 @@ class VaultKeysetIn(StrictModel):
     seals: list[dict[str, Any]]
     #: Start a NEW key pair (drops every member wrap to the old one).
     replace: bool = False
+    #: With `replace`, when the person can still open the old key: `{issued_at, sig}`, the
+    #: OLD key's P-256 signature over `canopy-vault/v1/succession|<user id>|<old jkt>|<new
+    #: jkt>|<issued_at>`. Keepers then give the new key every vault the old one had.
+    succession: dict[str, Any] | None = None
 
 
 class VaultKeysetPasskeyOut(StrictModel):
@@ -92,6 +96,8 @@ class VaultKeysetOut(StrictModel):
     updated_at: dt.datetime | None = None
     #: An agent's own login holding its TEST vault key (`login_test_key`), not a person's.
     test_key: bool = False
+    #: The key's successions, oldest first (each signed by the key it replaced).
+    successions: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class VaultClientReportIn(StrictModel):

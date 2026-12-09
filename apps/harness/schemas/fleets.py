@@ -264,6 +264,9 @@ class FleetCharterOut(Schema):
     by_email: str
     issued_at: str
     created_at: dt.datetime
+    #: The signer's key and signature, so `canopy fleet approve` can check what was stored.
+    by_jkt: str = ""
+    sig: str = ""
 
 
 class FleetCharterOfferOut(Schema):

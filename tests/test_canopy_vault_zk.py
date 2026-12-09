@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import os
 import uuid
+import datetime as dt
 from types import SimpleNamespace
 
 import pytest
@@ -1574,11 +1575,15 @@ def test_a_person_with_a_new_key_is_emailed_at_once_as_a_new_key(fleet, mailoutb
 
     assert _enable(fleet).status_code == 200
     ed, _ = _editor_with_a_key(fleet, name="ed7")
-    UserVaultKeyset.objects.filter(user=ed).update(replaced_at=timezone.now())
+    UserVaultKeyset.objects.filter(user=ed).update(replaced_at=timezone.now(), key_setup={
+        "how": "fresh", "seal": "passphrase", "browser": "Firefox on Windows", "at": timezone.now().isoformat()})
     t0 = timezone.now()
     assert zk_notify.sweep(t0) >= 1           # no grace: no keeper grants a changed key
     [msg] = [m for m in mailoutbox if "ed7@dimagi.com" in m.subject]
     assert "new vault key" in msg.subject and "confirm it's them" in msg.subject
+    # How the key was set up, from canopy-web's own records.
+    assert ("(a fresh start (they could not open their old key), sealed with a passphrase, in Firefox on "
+            "Windows, on ") in msg.body
     assert "Check the fingerprint the link shows with ed7@dimagi.com directly" in msg.body
     assert f"/w/connect/people/{ed.pk}/confirm-vault-key" in msg.body
     assert "You're getting this as an admin of eva's vault" in msg.body
@@ -2480,3 +2485,78 @@ def test_pending_members_carry_their_role_for_the_record(fleet):
     [work] = fleet.client.get(_keeper_url(fleet)).json()["agents"]
     [p] = work["pending"]
     assert p["role"] in ("member", "admin", "owner") and p["target"] == str(user.pk)
+
+
+# ---- key succession: a new vault key the old one vouches for ---------------------------------
+
+def _p1363(priv, msg: str) -> str:
+    from cryptography.hazmat.primitives import hashes as _h
+    from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+
+    r, s = decode_dss_signature(priv.sign(msg.encode(), ec.ECDSA(_h.SHA256())))
+    return ref.b64u(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
+
+
+def _new_key(fleet, *, signer=None, issued_at=None, agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 14) Chrome/131.0"):
+    from apps.common import ecdh_es
+
+    new = ec.generate_private_key(ec.SECP256R1())
+    body = {"public_jwk": ref.jwk(new.public_key()), "seals": fleet.keyset.seals, "replace": True}
+    if signer is not None:
+        at = issued_at or timezone.now().isoformat()
+        msg = zk.succession_msg(fleet.user.pk, ecdh_es.jkt(fleet.keyset.public_jwk),
+                                ecdh_es.jkt(body["public_jwk"]), at)
+        body["succession"] = {"issued_at": at, "sig": _p1363(signer, msg)}
+    grant_step_up(fleet.client)
+    res = fleet.client.put("/api/vault/keyset", body, content_type="application/json", HTTP_USER_AGENT=agent)
+    assert res.status_code == 200, res.content
+    return new, res.json()
+
+
+def test_a_new_key_the_old_one_signed_for_is_a_succession_not_a_fresh_start(fleet):
+    from apps.agents.credentials import vault_keeper as cw_keeper, vault_members
+
+    old_jwk = dict(fleet.keyset.public_jwk)
+    _, out = _new_key(fleet, signer=fleet.member_priv)
+    ks = UserVaultKeyset.objects.get(user=fleet.user)
+    assert ks.replaced_at is None                      # nothing for an admin to confirm
+    [link] = ks.successions
+    assert link["old_jwk"] == old_jwk and link["user_id"] == str(fleet.user.pk)
+    assert out["successions"] == [link]
+    assert ks.key_setup["how"] == "succession" and ks.key_setup["browser"] == "Chrome on macOS"
+    # Keepers are handed the link with their work for the vault the person is in.
+    vault = vault_members.vault_for_agent(fleet.agent)
+    assert cw_keeper.successions_of(vault) == {str(fleet.user.pk): [link]}
+
+
+@pytest.mark.parametrize("how", ["other_key", "stale", "none"])
+def test_a_new_key_without_a_good_succession_is_a_fresh_start(fleet, how):
+    signer = {"other_key": ec.generate_private_key(ec.SECP256R1()), "stale": fleet.member_priv, "none": None}[how]
+    at = (timezone.now() - dt.timedelta(hours=1)).isoformat() if how == "stale" else None
+    _new_key(fleet, signer=signer, issued_at=at)
+    ks = UserVaultKeyset.objects.get(user=fleet.user)
+    assert ks.replaced_at is not None and ks.successions == []
+    assert ks.key_setup["how"] == "fresh" and ks.key_setup["seal"] == "passkey"
+
+
+def test_the_confirm_page_says_how_a_fresh_key_was_set_up(fleet):
+    from apps.agents.credentials import keeper_refusals
+
+    _new_key(fleet)
+    setup = keeper_refusals.person_key(fleet.user)["setup"]
+    assert setup.startswith("a fresh start (they could not open their old key), sealed with a passkey, "
+                            "in Chrome on macOS, on ")
+
+
+def test_adding_a_passkey_keeps_the_same_vault_key(fleet):
+    before = dict(fleet.keyset.public_jwk)
+    second = _add_passkey(fleet.user, "second")
+    scalar = fleet.member_priv.private_numbers().private_value.to_bytes(32, "big")
+    seal = ref.seal_user_key(scalar, str(fleet.user.pk), second.credential_id, os.urandom(32), os.urandom(16),
+                             os.urandom(12))
+    grant_step_up(fleet.client)
+    res = fleet.client.put("/api/vault/keyset", {"public_jwk": before, "seals": [*fleet.keyset.seals, seal]},
+                           content_type="application/json")
+    assert res.status_code == 200, res.content
+    ks = UserVaultKeyset.objects.get(user=fleet.user)
+    assert ks.public_jwk == before and ks.replaced_at is None and ks.successions == []

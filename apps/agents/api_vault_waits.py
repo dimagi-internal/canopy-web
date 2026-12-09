@@ -29,7 +29,7 @@ def _out(person, rows: list[dict], workspace: str | None) -> PersonVaultWaitsOut
     ws = workspace or (rows[0]["workspace"] if rows else None)
     return PersonVaultWaitsOut(
         user_id=person.pk, email=person.email or "", name=person.get_full_name() or "",
-        key_jkt=key["jkt"], key_changed_at=key["key_changed_at"], replaced=key["replaced"],
+        key_jkt=key["jkt"], key_changed_at=key["key_changed_at"], replaced=key["replaced"], key_setup=key["setup"],
         confirm_url=(wslinks.scoped_url_or_none(ws, keeper_refusals.confirm_path(person.pk)) or "") if ws else "",
         vaults=rows)
 

@@ -354,6 +354,9 @@ class VaultKeeperAgentOut(StrictModel):
     #: Signatures of fleet charters that were withdrawn: a keeper counts none of them,
     #: even one still in the vault's own record.
     withdrawn: list[str] = Field(default_factory=list)
+    #: {user id: key successions, oldest first}: each signed by the key it replaced, so a
+    #: keeper may follow them from a person's pinned key to their current one.
+    successions: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
     #: Set when the vault waits for a keeper to give it a fresh key.
     rotate: VaultKeeperRotateOut | None = None
 
@@ -626,6 +629,9 @@ class PersonVaultWaitsOut(StrictModel):
     key_changed_at: datetime | None = None
     #: They started over with a new vault key (rather than set up their first).
     replaced: bool = False
+    #: How their current key was set up, from canopy-web's records: fresh start or
+    #: first key, passkey or passphrase, browser, date. "" for a key made before this.
+    key_setup: str = ""
     #: The confirm page, under the workspace asked about.
     confirm_url: str = ""
     vaults: list[VaultWaitOut] = []
