@@ -168,3 +168,95 @@ has the same property. This rollout is that re-share: statement v2 adds `canopy_
 each owner's next share signs both. Until an owner re-shares, their connection stays on the
 classical envelope and the connections page says so. The symmetric KMS key that wraps the seed
 can use KMS's automatic yearly rotation, which re-wraps nothing and changes no public key.
+
+## Migration: rewrap is not enough
+
+A hybrid wrap protects what is written from now on. The old classical wraps and envelopes are
+already in the database, in backups and possibly in someone's copy. Each kind of data needs
+the step that actually makes the old ciphertext worthless.
+
+| Data | Step | Existing path | Why rewrap alone is not enough |
+|---|---|---|---|
+| Agent and workspace vault keys (VK) | **Rotate** VK (new kv), wrap the new VK hybrid to every holder, re-encrypt every `zk1` value | `vault_engine.rotate` (`apps/agents/credentials/vault_engine.py:347`), `zk.rotate` (`zk.py:310`), browser `rotateWith` (`frontend/src/vault/agentKeyOps.ts:141`), `rotateWorkspaceVaultKey` (`workspaceVault.ts:99`) | A hybrid wrap of the *same* VK leaves the old `ecdh-es` wrap of that VK breakable, and it opens every `zk1` value. Rotation gives a new VK. |
+| Values under VK (`zk1`) | Re-encrypted by the rotate above | same | Old `zk1` rows in backups are under the old VK, which old wraps expose. For long-lived secrets, reissue (below). |
+| `zks1` sealed values (Gmail tokens, `canopy-pat`, credential requests, slot data, delegated credentials) | Keepers and holders reseal as `zks2`, or settle into `zk1` under the new VK | settling in `vault_engine.enable/rotate` (`vault_engine.py:263,291`), `accounts.reseal`, `zk_seal.seal_to` (`zk_seal.py:59`) | Resealing hides nothing already harvested. The secret inside must be replaced. |
+| OAuth refresh tokens (connections, Gmail `gog-token`, delegated Google) | **Reissue**: new sign-in or provider-side rotation, then revoke the old refresh token | connections refresh/write-back (`apps/connections/keeper.py`), `google_mint` (`apps/agents/credentials/google_mint.py`) | A refresh token in a harvested `zks1` stays valid until revoked. Google refresh tokens do not rotate on use. |
+| Sealed AWS IAM keys (`AwsSealedKey`, `apps/agents/aws_sealed.py`; IAM users `canopy-sealed/<role>`) | **Reissue**: create a new access key, seal it `zks2`, delete the old key in IAM | approver browser flow in `aws_sealed.py`; IAM side in connect-labs `infra/canopy-sealed-keys.yml` | An access key in a harvested envelope works until deleted. |
+| Agent PATs | **Reissue** through the existing rotation | `apps/agents/credentials/pat_rotation.py:82` | Same. |
+| Sealed AWS STS sessions (`sealed_session`, `apps/agents/models/aws.py:59`) | Nothing; they expire within hours | — | Short-lived. |
+| Conversation keys and `cc1` history | **New**: conversation-key rotation (below) | none today: `conversation_keys.py` has `ensure_key`, `copy_key` (:228), `add_wrap` (:379), no rotate | The private key is wrapped classically to each person; anyone who breaks one person's key reads the whole history. |
+| Private attachments `cf1`/`cfb1` | Re-seal as `cf2`/`cfb2` during conversation-key rotation | `private_attachments.py` | Same. |
+| Person keysets | No change to the seals' crypto; add the ML-KEM seed | `apps/passkeys/models.py:51` | Seals are symmetric. |
+
+### Conversation-key rotation (new)
+
+1. A member's browser asks to rotate. It makes a new hybrid conversation key pair, wraps the
+   private half (scalar plus seed) hybrid to every current person who has a `kem_public`, and
+   posts the new public key with the wraps. The server stores it as a new `SessionKey`
+   **version**; the model gets a `version` column, and a session can have several keys.
+2. New messages are sealed `cc2` to the newest key (`seal_words`).
+3. The same browser walks the history in pages: open each `cc1` row with the old key, seal it
+   `cc2` to the new key, post the batch. The server checks shape and binding (`c`, `i`, `r`)
+   and replaces the row. Attachments are handled the same way.
+4. When no `cc1` row is left, the old key's wraps are deleted.
+
+This also fixes a gap unrelated to quantum computers: today a sensitive conversation's key can
+never change, even after a person leaves it.
+
+What it cannot fix: `cc1` rows already copied into backups. Database backups age out under
+their retention. Shorten retention for this table if that matters.
+
+## Rollout order
+
+Readers before writers, keys before wraps, migrate before enforce. Each phase ships alone.
+
+| Phase | What | Gate to move on |
+|---|---|---|
+| 0. Spec | `docs/vault/zk-v2/zk_v2_reference.py` and vectors; pick and pin the browser ML-KEM library; confirm the KMS facts; settle the `alg` name | vectors pass in Python and TypeScript |
+| 1. Readers | canopy-web shape checks, browser, canopy CLI and runner accept `ecdh-es+mlkem1024`, `zks2`, `cc2`, `cf2` and endorsement v2. Nothing writes them yet. Bump the CLI minimum the way `CONNECTIONS_ZK_MIN_CLI` (`runner/ec2/cloud_runner.py`) does. | every online runner reports a CLI that reads v2 |
+| 2. Keys | people add `kem_public` at unlock; machines register ML-KEM keys; KMS-wrapped seeds for the connections key and cloud runners | coverage report: share of holders with an ML-KEM key, per vault |
+| 3. Writers | write hybrid when every recipient of that wrap or envelope has an endorsed ML-KEM key; else write v1 and mark the item `pq_pending` | — |
+| 4. Migrate | rotate every agent, workspace and runner vault; reseal `zks1`; rotate conversation keys; connection owners re-share with statement v2 | no `ecdh-es` wrap at the current kv; no `zks1` |
+| 5. Reissue | refresh tokens, IAM keys, PATs, Gmail tokens | each item's issued-at is after its vault's migration |
+| 6. Enforce | refuse new classical writes to any principal that has an ML-KEM key (this is the downgrade guard; it starts in phase 3 per principal); later refuse all v1 writes | — |
+
+Target: phases 0-3 in Q1 2027, 4-6 in Q2 2027.
+
+## Backward compatibility
+
+- Readers accept v1 and v2 for as long as any v1 data is stored. Writers choose v2 per
+  recipient set.
+- **Downgrade guard.** Once a principal has an endorsed ML-KEM key, canopy-web refuses a new
+  `ecdh-es` wrap or `zks1` entry for it (`zk.py`, `zk_seal.check_sealed_value`,
+  `conversation_keys.add_wrap`), and browsers and the CLI refuse to write one. Otherwise an old
+  client, or a hostile server that hides the `kem_public`, could keep writing classical wraps.
+  The browser takes `kem_public` only with a valid endorsement v2, never from the server alone.
+- A principal without an ML-KEM key keeps working, with a visible "not post-quantum
+  protected" state on the vault page, like `rotation_recommended` today.
+- The keepers' record (`Vault.keeper_pins_zk`) pins the person key. It now also pins `kem_kt`,
+  so a changed ML-KEM key waits for a person, like a changed vault key does today.
+
+## Tests
+
+- **Vectors.** `zk_v2_vectors.json` (wraps, `zks2`, endorsement v2), `chat_v2_vectors.json`
+  (`cc2`, `cf2`, `cfb2`) and `connections_v2_vectors.json`. Each one fixes the ephemeral key,
+  the ML-KEM encapsulation randomness and the nonce, as v1 does. Python, the browser and the
+  CLI must reproduce them byte for byte.
+- **Hybrid property.** A test that changes only `ss` (wrong ML-KEM key) and one that changes
+  only `Z` (wrong P-256 key). Both must fail to open.
+- **Binding.** Swapping `kct` between two wraps fails. Replaying a wrap to a different `ek`
+  fails.
+- **Downgrade.** A classical write to a principal with `kem_public` is refused, at the server
+  and in the browser and CLI.
+- **Migration.** Rotating a vault from all-classical to all-hybrid leaves no `ecdh-es` wrap at
+  the new kv. A conversation rotation leaves no `cc1` row. Both are idempotent when
+  interrupted halfway.
+- **KMS.** Tests use a software stand-in, as `server_key.use_software_key_for_tests` does
+  today. One live drill proves the deployed task role can decrypt the seed and derive.
+- **Size.** Bulk routes accept a 50-holder rotate.
+
+## Out of scope
+
+- ML-DSA for endorsements, DPoP, JWTs and passkeys (2028-31).
+- TLS. Post-quantum TLS on the ALB is a config change and is tracked in the inventory.
+- The listen relay (`relaycrypto.py`). It is in transit only and can adopt this construction later.
