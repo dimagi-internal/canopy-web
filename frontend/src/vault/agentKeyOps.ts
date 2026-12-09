@@ -83,17 +83,20 @@ export const selfTarget = (me: Unlocked): ZkTargetOut =>
   ({ kind: 'member', target: me.userId, public_jwk: me.publicJwk, email: '' }) as unknown as ZkTargetOut
 
 /** After a new vault key (rotation, or the first one), carry the keepers' record over to it
- *  instead of letting it start empty: who it trusted under the old key, plus me. Best effort. */
+ *  instead of letting it start empty: who it trusted under the old key AND still holds a copy
+ *  of the new one (`keep`, the people this rotation wrapped to), plus me. Someone a rotation
+ *  left out (the reason to rotate) is not carried. Best effort. */
 export async function carryRecord(oldState: ZkStateOut, oldVk: Uint8Array | null, vk: Uint8Array, me: Unlocked,
                                   put: (body: PinsBody) => Promise<unknown>,
-                                  reread: () => Promise<ZkStateOut>): Promise<boolean> {
+                                  reread: () => Promise<ZkStateOut>,
+                                  keep: ReadonlySet<string> = new Set()): Promise<boolean> {
   try {
     let people: Record<string, unknown> = {}
     const rec = oldState.pins
     if (oldVk && rec?.value && rec.kv === oldState.kv) {
       const parsed = JSON.parse(await decryptValue(oldVk, oldState.agent_id, PINS_NAME, oldState.kv, rec.value)) as
         { people?: Record<string, unknown> }
-      people = { ...(parsed.people ?? {}) }
+      people = Object.fromEntries(Object.entries(parsed.people ?? {}).filter(([uid]) => keep.has(uid)))
     }
     const fresh = await reread()
     const next = fresh.pins
@@ -216,7 +219,8 @@ export async function rotateWith(state: ZkStateOut, me: Unlocked, confirm: (code
   }
   const out = await send({ new_kv: kv, wraps, values })
   // The keepers' record moves to the new key with everyone it trusted, not empty.
-  if (putPins && reread) await carryRecord(state, oldVk, vk, me, putPins, reread)
+  const kept = new Set(wraps.filter((w) => w.kind === 'member').map((w) => String(w.target)))
+  if (putPins && reread) await carryRecord(state, oldVk, vk, me, putPins, reread, kept)
   return out
 }
 

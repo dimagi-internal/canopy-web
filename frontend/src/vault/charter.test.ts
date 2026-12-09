@@ -27,22 +27,25 @@ describe('signCharter', () => {
 })
 
 describe('carryRecord', () => {
-  it('moves who the record trusted to the new key, and adds me', async () => {
+  it('moves who the record trusted and still holds a copy to the new key, and adds me', async () => {
     const oldVk = randomBytes(32)
     const vk = randomBytes(32)
     const me = await generateKeyPair()
-    const old = await encryptValue(oldVk, '42', '~keeper-pins', 1, JSON.stringify({ v: 1, people: { 7: { jkt: 'jj' } } }))
+    const old = await encryptValue(oldVk, '42', '~keeper-pins', 1,
+      JSON.stringify({ v: 1, people: { 7: { jkt: 'jj' }, 8: { jkt: 'removed' } } }))
     const before = { agent: 'a', agent_id: '42', kv: 1, wraps: [], pending: [],
                      pins: { value: old, kv: 1, version: 3 } } as unknown as ZkStateOut
     const after = { ...before, kv: 2, pins: { value: old, kv: 1, version: 3 } } as unknown as ZkStateOut
     const put = vi.fn<(b: { kv: number; expected_version: number; value: string }) => Promise<object>>(async () => ({}))
     const ok = await carryRecord(before, oldVk, vk,
-      { userId: '9', publicJwk: me.publicJwk, privateKey: me.privateKey, scalar: me.scalar }, put, async () => after)
+      { userId: '9', publicJwk: me.publicJwk, privateKey: me.privateKey, scalar: me.scalar }, put, async () => after,
+      new Set(['7']))
     expect(ok).toBe(true)
     const body = put.mock.calls[0][0]
     expect([body.kv, body.expected_version]).toEqual([2, 3])
     const people = JSON.parse(await decryptValue(vk, '42', '~keeper-pins', 2, body.value)).people
     expect(people['7']).toEqual({ jkt: 'jj' })
+    expect(people['8']).toBeUndefined()   // left out of the new key: not carried
     expect(people['9'].jkt).toBe(await jkt(me.publicJwk))
   })
 })
