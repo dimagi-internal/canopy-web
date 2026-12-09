@@ -88,8 +88,10 @@ def _row(agent, holder, jkt: str, keys: list, facts, user, has_keyset: bool) -> 
     row["can_give"] = bool(manages and has_keyset and has_copy)
     if zk.wrap_route(agent, key) == "keeper":
         row["status"] = WAITING
-        row["detail"] = ("A person confirmed this fleet; a keeper passes it the key within minutes. "
-                         "Nothing to do unless it is still waiting in an hour.")
+        row["detail"] = (("The fleet is approved for this organisation's vaults; a keeper passes it the key "
+                          "within minutes." if zk.chartered(agent, key) else
+                          "A person confirmed this fleet; a keeper passes it the key within minutes.")
+                         + " Nothing to do unless it is still waiting in an hour.")
         return row
     if row["can_give"]:
         row["status"] = WAITING

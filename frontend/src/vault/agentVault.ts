@@ -35,7 +35,7 @@ import { type Unlock, type Unlocked } from './userKey'
 import { hasRecoveryCode } from './userKeySetup'
 
 import { type Endorsable, endorsableOf, selfReader } from './endorsements'
-import { recordGranted } from './agentKeyOps'
+import { carryRecord, recordGranted, selfTarget } from './agentKeyOps'
 
 import { endorseQuietly } from './endorsements'
 
@@ -174,6 +174,8 @@ export async function prepareTurnOnZk(slug: string, storedNames: string[], unloc
     const out = await enableZk(slug, { kv, wraps, values })
     const signer = me ?? (opts.personRecovery && unlock ? await unlock().catch(() => null) : null)
     if (signer) await endorseQuietly(slug, state.agent_id, signer, readers)
+    // The vault's first key: start its keepers' record with me, who made it.
+    if (signer) await carryRecord(state, null, vk, signer, (b) => putAgentZkPins(slug, b), () => getZkState(slug))
     return out
   }
   // The person's one recovery code covers this agent (their member wrap opens
@@ -202,7 +204,7 @@ export async function grantPending(slug: string, unlock: Unlock,
     const wraps = await Promise.all(targets.map((t) => wrapTo(vk, state.agent_id, state.kv, t)))
     out = await addZkWraps(slug, { kv: state.kv, wraps })
     await endorseQuietly(slug, state.agent_id, me, [selfReader(me.userId, me.publicJwk), ...targets.map(endorsableOf)])
-    await recordGranted(state, vk, pending, (b) => putAgentZkPins(slug, b), () => getZkState(slug))
+    await recordGranted(state, vk, [selfTarget(me), ...pending], (b) => putAgentZkPins(slug, b), () => getZkState(slug))
   }
   // The same unlock settles what canopy-web sealed, so the newly granted can read it.
   if (sealed.length && (await settleSealed(slug, vk, me))) out = await getZkState(slug)

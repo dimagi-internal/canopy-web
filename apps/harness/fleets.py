@@ -77,7 +77,7 @@ from apps.common import ticks
 from apps.events import activity
 from apps.workspaces import permissions as perms
 
-from . import aws_iam_proof, credential_sets, device_keys, fleet_replacements
+from . import aws_iam_proof, credential_sets, device_keys, fleet_charters, fleet_replacements
 from .claim_reach import _assignment_rows_for_turns, _coverage
 from .models import (
     SERVES,
@@ -328,6 +328,8 @@ def retire(fleet: RunnerFleet) -> None:
             status=RunnerFleetReplacement.DELETING):
         fleet_replacements.cancel(row)
     RunnerFleet.objects.filter(pk=fleet.pk).update(status=RunnerFleet.RETIRED, updated_at=timezone.now())
+    # Its owner retired it: every organisation's approval of it ends (`fleet_charters`).
+    fleet_charters.withdraw_all(fleet=fleet, why="the fleet was retired")
 
 
 def fleet_of_role(role_arn: str) -> RunnerFleet | None:
@@ -489,6 +491,7 @@ def retire_tree(tree: RunnerFleetTree, now: dt.datetime | None = None, *, by=Non
     RunnerFleetTree.objects.filter(pk=tree.pk).update(status=RunnerFleetTree.RETIRED, vault_wraps={},
                                                       routing={}, updated_at=now)
     tree.status, tree.vault_wraps, tree.routing = RunnerFleetTree.RETIRED, {}, {}
+    fleet_charters.withdraw_all(tree=tree, by=by, why="the fleet stopped serving the tree")
     gone = list(tree.members.exclude(status=Runner.RETIRED))
     for m in gone:
         _retire_gone(m, now, note="retired: its workspace tree left the fleet")

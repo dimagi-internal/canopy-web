@@ -38,7 +38,8 @@ from django.contrib.auth import get_user_model
 from django.core.mail import send_mail
 from django.db import transaction
 
-from apps.harness import device_keys
+from apps.harness import device_keys, fleet_charters
+from apps.harness.fleets import tree_root
 from apps.harness.models import RunnerDeviceKey
 
 from ..models import Agent, AgentVaultEndorsement, AgentVaultWrap, Vault, VaultKeyWrap
@@ -85,7 +86,7 @@ def work(runner) -> list[dict]:
                     "device_key": str(w.device_key_id), "wrap": w.wrap, "pending": pending,
                     "endorsements": [{**e, "agent_id": str(agent.pk)} for e in zk_endorse.endorsements(agent, facts)],
                     "pins": pins_of(vault_members.vault_for_agent(agent)), "pins_path": f"{base}/pins",
-                    "grant_path": f"{base}/wraps"})
+                    "grant_path": f"{base}/wraps", **_charters(agent.workspace_id, pending)})
     for w in _held_workspace(runner):
         v = w.vault
         pending = workspace_vaults.pending_targets(v)
@@ -108,8 +109,17 @@ def work(runner) -> list[dict]:
         out.append({"agent": v.name, "agent_id": workspace_vaults.binding_id(v), "kv": v.kv,
                     "device_key": str(w.device_key_id), "wrap": w.wrap, "pending": pending,
                     "endorsements": ends, "vault_id": str(v.pk),
-                    "pins": pins_of(v), "pins_path": f"{base}/pins", "grant_path": f"{base}/wraps"})
+                    "pins": pins_of(v), "pins_path": f"{base}/pins", "grant_path": f"{base}/wraps",
+                    **_charters(v.workspace_id, pending)})
     return out
+
+
+def _charters(workspace_id: str, pending: list) -> dict:
+    """The organisation the vault is in, and the fleet charters (`fleet_charters`) a keeper
+    may let a waiting fleet machine in on: each naming that machine's exact ECDH key and
+    signed by a person the keeper must itself trust for this vault."""
+    root = tree_root(workspace_id)
+    return {"tree": root, "charters": fleet_charters.for_keeper(root, pending)}
 
 
 def _held_workspace(runner) -> list[VaultKeyWrap]:

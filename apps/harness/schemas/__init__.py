@@ -84,6 +84,10 @@ from .device_keys import (  # noqa: F401
     RunnerSessionOut,
 )
 from .fleets import (  # noqa: F401
+    FleetCharterIn,
+    FleetCharterOfferOut,
+    FleetCharterOut,
+    FleetCharterWithdrawIn,
     RunnerFleetAgentOut,
     RunnerFleetIn,
     RunnerFleetMachineOut,

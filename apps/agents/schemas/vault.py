@@ -310,6 +310,27 @@ class VaultKeeperRefusalsOut(StrictModel):
     stored: int
 
 
+class VaultKeeperCharterOut(StrictModel):
+    """A fleet charter (`apps/harness/fleet_charters.py`): an admin's signed approval of a
+    fleet's ECDH key for every vault of their organisation. The keeper rebuilds the
+    statement from these fields, verifies `sig` with `by_public_jwk` (whose thumbprint must
+    be `by_jkt`), and counts it only when it trusts `by` for the vault it keeps."""
+
+    tree_root: str
+    fleet_id: str
+    ecdh_jkt: str
+    aws_account: str
+    role_arn: str
+    owner: str
+    issued_at: str
+    scope: str = "tree"
+    sig: str
+    by: str
+    by_email: str = ""
+    by_jkt: str
+    by_public_jwk: dict[str, Any] | None = None
+
+
 class VaultKeeperAgentOut(StrictModel):
     #: The agent's slug, or a workspace vault's name.
     agent: str
@@ -328,6 +349,10 @@ class VaultKeeperAgentOut(StrictModel):
     #: The keepers' shared record, and where to write it back.
     pins: VaultKeeperPinsOut = VaultKeeperPinsOut()
     pins_path: str = ""
+    #: The organisation (root workspace) the vault is in, and the fleet charters for it
+    #: naming a waiting machine's ECDH key.
+    tree: str = ""
+    charters: list[VaultKeeperCharterOut] = Field(default_factory=list)
 
 
 class VaultKeeperRecipientOut(StrictModel):

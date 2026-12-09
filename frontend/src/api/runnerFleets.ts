@@ -10,6 +10,8 @@ export type RunnerFleetAgentOut = components['schemas']['RunnerFleetAgentOut']
 export type RunnerFleetReplacementOut = components['schemas']['RunnerFleetReplacementOut']
 export type RunnerFleetRotationIn = components['schemas']['RunnerFleetRotationIn']
 export type RunnerFleetSizeIn = components['schemas']['RunnerFleetSizeIn']
+export type FleetCharterOfferOut = components['schemas']['FleetCharterOfferOut']
+export type FleetCharterIn = components['schemas']['FleetCharterIn']
 export type RunnerLeaveOut = components['schemas']['RunnerLeaveOut']
 export type RunnerLeaveSessionOut = components['schemas']['RunnerLeaveSessionOut']
 
@@ -70,4 +72,21 @@ export async function getRunnerLeave(runnerId: string): Promise<RunnerLeaveOut> 
     params: { path: { runner_id: runnerId } },
   })
   return unwrap(res, 'getRunnerLeave') as RunnerLeaveOut
+}
+
+/** For each organisation the fleet serves: what approving it for that organisation's vaults signs. */
+export async function getFleetCharter(id: string): Promise<FleetCharterOfferOut[]> {
+  const res = await apiV2.GET('/api/harness/runner-fleets/{fleet_id}/charter', fleetPath(id))
+  return unwrap(res, 'getFleetCharter') as FleetCharterOfferOut[]
+}
+
+/** Store my signature over the charter (asks for a passkey when the session needs one). */
+export async function signFleetCharter(id: string, body: FleetCharterIn): Promise<FleetCharterOfferOut[]> {
+  const res = await apiV2.POST('/api/harness/runner-fleets/{fleet_id}/charter', { ...fleetPath(id), body })
+  return unwrap(res, 'signFleetCharter') as FleetCharterOfferOut[]
+}
+
+export async function withdrawFleetCharter(id: string, tree: string | null): Promise<FleetCharterOfferOut[]> {
+  const res = await apiV2.POST('/api/harness/runner-fleets/{fleet_id}/charter/withdraw', { ...fleetPath(id), body: { tree } })
+  return unwrap(res, 'withdrawFleetCharter') as FleetCharterOfferOut[]
 }

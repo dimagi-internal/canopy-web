@@ -26,6 +26,7 @@ from .fleet import (  # noqa: F401
     INVITATION_TTL,
     PAIRING_APPROVAL_GRACE,
     PAIRING_TTL,
+    FleetCharter,
     FleetHold,
     PrivateRunner,
     RunnerFleet,

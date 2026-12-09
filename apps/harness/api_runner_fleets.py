@@ -12,6 +12,10 @@
   or is being replaced or removed.
 * `GET …/{id}/agents` — the agents routed to it, and whether its machines can open each
   one's secrets (`fleet_agents.py`): one approval of one machine covers them all.
+* `GET …/{id}/charter`, `POST …/{id}/charter`, `POST …/{id}/charter/withdraw` — one
+  approval of the fleet for an organisation's vaults (`fleet_charters.py`): an admin of
+  the organisation's root compares the fleet key's fingerprint and signs, in the browser
+  behind a passkey; keepers then give every vault of the organisation to the fleet.
 * `POST …/{id}/machines/{instance_id}/replace`, `POST …/{id}/replacements/{id}/cancel`.
 * `POST /api/harness/runner-fleets/{id}/retire` — no more members join and the
   scaler leaves its group alone (`fleet.sh down` then sets the group to zero).
@@ -47,10 +51,13 @@ from apps.events import audit as events_audit
 from apps.passkeys import stepup
 from apps.workspaces import permissions as perms
 
-from . import aws_iam_proof, device_key_notify, device_keys, fleet_agents, fleet_replacements, fleets
+from . import aws_iam_proof, device_key_notify, device_keys, fleet_agents, fleet_charters, fleet_replacements, fleets
 from .api_runner_invitations import _may_invite_into, approve_url, fleet_out, fleet_tree_out, invitation_out
 from .models import RunnerCredentialSet, RunnerFleet, RunnerFleetReplacement, RunnerFleetTree
 from .schemas import (
+    FleetCharterIn,
+    FleetCharterOfferOut,
+    FleetCharterWithdrawIn,
     RunnerFleetAgentOut,
     RunnerFleetIn,
     RunnerFleetMachineOut,
@@ -286,6 +293,81 @@ def list_runner_fleet_agents(request: HttpRequest, fleet_id: uuid.UUID):
     vault key to `key` (one member) and every machine has it, now and after
     replacements; `needs_person` — someone else in its vault acts first (`detail`)."""
     return fleet_agents.agents_of(_own_fleet_or_404(request, fleet_id), request.user)
+
+
+def _charter_fleet_or_404(request: HttpRequest, fleet_id: uuid.UUID) -> RunnerFleet:
+    """A fleet the caller may see the charters of: its owner, or an admin of the root of a
+    tree it serves (who may approve it for that organisation). Anyone else: not found."""
+    fleet = RunnerFleet.objects.select_related("owner").filter(pk=fleet_id).first()
+    if fleet is None:
+        raise HttpError(404, "fleet not found")
+    if fleet.owner_id == request.user.pk:
+        return fleet
+    roots = {fleet_charters.tree_root_of(h) for h in fleets._holders(fleet)}
+    if request.user.is_active and any(perms.can(request.user, r, perms.RUNNERS_ROUTE) for r in roots):
+        return fleet
+    raise HttpError(404, "fleet not found")
+
+
+@router.get("/{fleet_id}/charter", response=list[FleetCharterOfferOut],
+            summary="What approving a runner fleet for your organisation's vaults signs")
+@gate("self", "runners.route")  # the fleet's owner, or an admin of a tree it serves; else 404
+def get_runner_fleet_charter(request: HttpRequest, fleet_id: uuid.UUID):
+    """For each organisation the fleet serves: the statement an admin signs, the fleet
+    key's fingerprint to compare with what `fleet.sh up` printed, and who already approved.
+    One approval lets keepers give every vault of the organisation to the fleet's machines,
+    agents made later included."""
+    return fleet_charters.offers_for(_charter_fleet_or_404(request, fleet_id), request.user)
+
+
+@router.post("/{fleet_id}/charter", response=list[FleetCharterOfferOut],
+             summary="Approve a runner fleet for your organisation's vaults (browser + passkey)")
+# an admin (runners.route) of the organisation's root, a person with a vault key, from a
+# browser behind a fresh passkey; the signature is made in their browser with their vault
+# key and every keeper checks it again. Changes which machines may open the organisation's
+# vaults: a lifecycle act recorded as runner.fleet.chartered.
+@gate("runners.route", kind="action", step_up=True)
+def sign_runner_fleet_charter(request: HttpRequest, fleet_id: uuid.UUID, payload: FleetCharterIn):
+    """Store your signature over the statement `GET …/charter` showed (its `issued_at`).
+    Signing again replaces your earlier approval of the same key for the same organisation."""
+    fleet = _charter_fleet_or_404(request, fleet_id)
+    stepup.require_recent_step_up(request)
+    holder = fleet_charters.holder_for(fleet, payload.tree)
+    if holder is None:
+        raise HttpError(404, "fleet tree not found")
+    try:
+        c = fleet_charters.sign(holder, request.user, issued_at=payload.issued_at, by_jkt=payload.by_jkt,
+                                sig=payload.sig)
+    except fleet_charters.CharterRefused as exc:
+        raise HttpError(exc.status, str(exc)) from exc
+    activity.emit(activity.RUNNER_FLEET_CHARTERED, workspace=c.tree_root, actor=request.user, surface="runner",
+                  ref=str(c.pk), meta={"fleet": fleet.name, "tree": c.tree_root,
+                                       "fingerprint": fleet_charters.fingerprint(c.ecdh_jkt)})
+    return fleet_charters.offers_for(fleet, request.user)
+
+
+@router.post("/{fleet_id}/charter/withdraw", response=list[FleetCharterOfferOut],
+             summary="Withdraw approvals of a runner fleet for an organisation's vaults")
+# the signer, the fleet's owner, or an admin of the organisation's root: keepers stop giving
+# its vaults to the fleet (runner.fleet.charter_withdrawn)
+@gate("self", "runners.route", kind="action")
+def withdraw_runner_fleet_charter(request: HttpRequest, fleet_id: uuid.UUID, payload: FleetCharterWithdrawIn):
+    """Every live approval of this fleet's key for the organisation you may withdraw: yours,
+    or all of them if you own the fleet or administer the organisation. Copies of vault keys
+    already given stay until each vault's key is changed."""
+    fleet = _charter_fleet_or_404(request, fleet_id)
+    holder = fleet_charters.holder_for(fleet, payload.tree)
+    if holder is None:
+        raise HttpError(404, "fleet tree not found")
+    rows = [c for c in fleet_charters.of_holder(holder).select_related("fleet")
+            if fleet_charters.may_withdraw(c, request.user)]
+    if not rows:
+        raise HttpError(404, "no approval of yours to withdraw")
+    for c in rows:
+        fleet_charters.withdraw(c, by=request.user, why="withdrawn")
+        activity.emit(activity.RUNNER_FLEET_CHARTER_WITHDRAWN, workspace=c.tree_root, actor=request.user,
+                      surface="runner", ref=str(c.pk), meta={"fleet": fleet.name, "tree": c.tree_root})
+    return fleet_charters.offers_for(fleet, request.user)
 
 
 @router.get("/{fleet_id}/replacements", response=list[RunnerFleetReplacementOut],

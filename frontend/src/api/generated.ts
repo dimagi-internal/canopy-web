@@ -13638,6 +13638,56 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runner-fleets/{fleet_id}/charter": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * What approving a runner fleet for your organisation's vaults signs
+         * @description For each organisation the fleet serves: the statement an admin signs, the fleet
+         *     key's fingerprint to compare with what `fleet.sh up` printed, and who already approved.
+         *     One approval lets keepers give every vault of the organisation to the fleet's machines,
+         *     agents made later included.
+         */
+        readonly get: operations["get_runner_fleet_charter"];
+        readonly put?: never;
+        /**
+         * Approve a runner fleet for your organisation's vaults (browser + passkey)
+         * @description Store your signature over the statement `GET …/charter` showed (its `issued_at`).
+         *     Signing again replaces your earlier approval of the same key for the same organisation.
+         */
+        readonly post: operations["sign_runner_fleet_charter"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runner-fleets/{fleet_id}/charter/withdraw": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Withdraw approvals of a runner fleet for an organisation's vaults
+         * @description Every live approval of this fleet's key for the organisation you may withdraw: yours,
+         *     or all of them if you own the fleet or administer the organisation. Copies of vault keys
+         *     already given stay until each vault's key is changed.
+         */
+        readonly post: operations["withdraw_runner_fleet_charter"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runner-fleets/{fleet_id}/replacements": {
         readonly parameters: {
             readonly query?: never;
@@ -47360,6 +47410,93 @@ export interface components {
              */
             readonly granters: readonly string[];
         };
+        /**
+         * FleetCharterOfferOut
+         * @description One organisation a fleet serves, and the statement an admin of it signs to let the
+         *     fleet open every vault of that organisation (`fleet_charters`). `statement` is what
+         *     is signed, fields joined; `fingerprint` is the fleet key's, as `fleet.sh up` prints it.
+         */
+        readonly FleetCharterOfferOut: {
+            /** Tree */
+            readonly tree?: string | null;
+            /** Fleet Name */
+            readonly fleet_name: string;
+            /** Tree Root */
+            readonly tree_root: string;
+            /** Fleet Id */
+            readonly fleet_id: string;
+            /** Ecdh Jkt */
+            readonly ecdh_jkt: string;
+            /** Ecdh Public Jwk */
+            readonly ecdh_public_jwk: {
+                readonly [key: string]: unknown;
+            };
+            /** Aws Account */
+            readonly aws_account: string;
+            /** Role Arn */
+            readonly role_arn: string;
+            /** Owner */
+            readonly owner: string;
+            /** Issued At */
+            readonly issued_at: string;
+            /** Statement */
+            readonly statement: string;
+            /** Fingerprint */
+            readonly fingerprint: string;
+            /** Can Sign */
+            readonly can_sign: boolean;
+            readonly mine?: components["schemas"]["FleetCharterOut"] | null;
+            /**
+             * Charters
+             * @default []
+             */
+            readonly charters: readonly components["schemas"]["FleetCharterOut"][];
+        };
+        /**
+         * FleetCharterOut
+         * @description One person's live approval of a fleet for their organisation's vaults.
+         */
+        readonly FleetCharterOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /** Tree Root */
+            readonly tree_root: string;
+            /** Ecdh Jkt */
+            readonly ecdh_jkt: string;
+            /** Fingerprint */
+            readonly fingerprint: string;
+            /** By Email */
+            readonly by_email: string;
+            /** Issued At */
+            readonly issued_at: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+        };
+        /**
+         * FleetCharterIn
+         * @description Your signature over the offer's statement, made in your browser with your vault key.
+         */
+        readonly FleetCharterIn: {
+            /** Tree */
+            readonly tree?: string | null;
+            /** Issued At */
+            readonly issued_at: string;
+            /** By Jkt */
+            readonly by_jkt: string;
+            /** Sig */
+            readonly sig: string;
+        };
+        /** FleetCharterWithdrawIn */
+        readonly FleetCharterWithdrawIn: {
+            /** Tree */
+            readonly tree?: string | null;
+        };
         /** RunnerFleetProblemOut */
         readonly RunnerFleetProblemOut: {
             /**
@@ -48570,6 +48707,56 @@ export interface components {
              * @default
              */
             readonly pins_path: string;
+            /**
+             * Tree
+             * @default
+             */
+            readonly tree: string;
+            /** Charters */
+            readonly charters?: readonly components["schemas"]["VaultKeeperCharterOut"][];
+        };
+        /**
+         * VaultKeeperCharterOut
+         * @description A fleet charter (`apps/harness/fleet_charters.py`): an admin's signed approval of a
+         *     fleet's ECDH key for every vault of their organisation. The keeper rebuilds the
+         *     statement from these fields, verifies `sig` with `by_public_jwk` (whose thumbprint must
+         *     be `by_jkt`), and counts it only when it trusts `by` for the vault it keeps.
+         */
+        readonly VaultKeeperCharterOut: {
+            /** Tree Root */
+            readonly tree_root: string;
+            /** Fleet Id */
+            readonly fleet_id: string;
+            /** Ecdh Jkt */
+            readonly ecdh_jkt: string;
+            /** Aws Account */
+            readonly aws_account: string;
+            /** Role Arn */
+            readonly role_arn: string;
+            /** Owner */
+            readonly owner: string;
+            /** Issued At */
+            readonly issued_at: string;
+            /**
+             * Scope
+             * @default tree
+             */
+            readonly scope: string;
+            /** Sig */
+            readonly sig: string;
+            /** By */
+            readonly by: string;
+            /**
+             * By Email
+             * @default
+             */
+            readonly by_email: string;
+            /** By Jkt */
+            readonly by_jkt: string;
+            /** By Public Jwk */
+            readonly by_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
         };
         /**
          * VaultKeeperDelegatedOut
@@ -80797,6 +80984,80 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": readonly components["schemas"]["RunnerFleetAgentOut"][];
+                };
+            };
+        };
+    };
+    readonly get_runner_fleet_charter: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["FleetCharterOfferOut"][];
+                };
+            };
+        };
+    };
+    readonly sign_runner_fleet_charter: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["FleetCharterIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["FleetCharterOfferOut"][];
+                };
+            };
+        };
+    };
+    readonly withdraw_runner_fleet_charter: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["FleetCharterWithdrawIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["FleetCharterOfferOut"][];
                 };
             };
         };

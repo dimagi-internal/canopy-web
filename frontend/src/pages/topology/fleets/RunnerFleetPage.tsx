@@ -15,6 +15,7 @@ import { relativeAge } from '@/lib/relativeAge'
 import { runnerHref, scopedPath } from '@/lib/scopedLinks'
 import { TopologyViews } from '../TopologyViews'
 import { FleetAgents } from './FleetAgents'
+import { FleetCharter } from './FleetCharter'
 import { FleetSettings } from './FleetSettings'
 import { ConfirmButton, FleetTrail, LinkButton, WaitingRow } from './fleetParts'
 import {
@@ -123,6 +124,7 @@ function Fleet({ fleet, machines, replacements, workspace, refresh, onSaved }: R
         />
       </section>
 
+      {fleet.status === 'active' && <FleetCharter fleetId={fleet.id} />}
       {fleet.status === 'active' && <FleetAgents fleetId={fleet.id} />}
 
       <section><FleetSettings fleet={fleet} onSaved={onSaved} /></section>

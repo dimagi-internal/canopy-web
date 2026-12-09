@@ -3,6 +3,7 @@ import { } from '@/auth/webauthn'
 import {
   getKeyset,
   getZkState,
+  putAgentZkPins,
   putZkValues,
   rotateZk,
   type ZkStateOut,
@@ -76,6 +77,57 @@ export async function recordGranted(state: ZkStateOut, vk: Uint8Array, granted: 
   return false
 }
 
+/** Me, as a waiting member would appear: a grant I make records my own key too, so a
+ *  keeper knows the person who keeps the vault (and who may approve a fleet for it). */
+export const selfTarget = (me: Unlocked): ZkTargetOut =>
+  ({ kind: 'member', target: me.userId, public_jwk: me.publicJwk, email: '' }) as unknown as ZkTargetOut
+
+/** After a new vault key (rotation, or the first one), carry the keepers' record over to it
+ *  instead of letting it start empty: who it trusted under the old key AND still holds a copy
+ *  of the new one (`keep`, the people this rotation wrapped to), plus me. Someone a rotation
+ *  left out (the reason to rotate) is not carried. Best effort. */
+export async function carryRecord(oldState: ZkStateOut, oldVk: Uint8Array | null, vk: Uint8Array, me: Unlocked,
+                                  put: (body: PinsBody) => Promise<unknown>,
+                                  reread: () => Promise<ZkStateOut>,
+                                  keep: ReadonlySet<string> = new Set()): Promise<boolean> {
+  try {
+    let people: Record<string, unknown> = {}
+    const rec = oldState.pins
+    if (oldVk && rec?.value && rec.kv === oldState.kv) {
+      const parsed = JSON.parse(await decryptValue(oldVk, oldState.agent_id, PINS_NAME, oldState.kv, rec.value)) as
+        { people?: Record<string, unknown> }
+      people = Object.fromEntries(Object.entries(parsed.people ?? {}).filter(([uid]) => keep.has(uid)))
+    }
+    const fresh = await reread()
+    const next = fresh.pins
+    if (next?.value && next.kv === fresh.kv) {
+      const parsed = JSON.parse(await decryptValue(vk, fresh.agent_id, PINS_NAME, fresh.kv, next.value)) as
+        { people?: Record<string, unknown> }
+      people = { ...people, ...(parsed.people ?? {}) }
+    }
+    people[me.userId] = { jkt: await jkt(me.publicJwk as Jwk), email: '', pinned_at: new Date().toISOString() }
+    const value = await encryptValue(vk, fresh.agent_id, PINS_NAME, fresh.kv, JSON.stringify({ v: 1, people }))
+    await put({ kv: fresh.kv, expected_version: next?.version ?? 0, value })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Record me in an agent's keepers' record, from my own copy of its key: what lets a keeper
+ *  act on a fleet approval I sign for the agent's organisation. Best effort; false when I
+ *  hold no copy or the record could not be written. */
+export async function recordSelf(slug: string, me: Unlocked): Promise<boolean> {
+  try {
+    const state = await getZkState(slug)
+    if (!state.kv) return false
+    const vk = await openVk(state, me)
+    return await recordGranted(state, vk, [selfTarget(me)], (b) => putAgentZkPins(slug, b), () => getZkState(slug))
+  } catch {
+    return false
+  }
+}
+
 /**
  * Everything an agent needs from my key so every machine and person allowed
  * to read it can: an agent born zero-knowledge (kv 0) gets its vault key now —
@@ -130,7 +182,8 @@ export async function rotateVaultKey(slug: string, confirm: (code: string) => Pr
                                      unlock: Unlock): Promise<ZkStateOut> {
   const state = await getZkState(slug, true)
   const me = await unlock()
-  const out = await rotateWith(state, me, confirm, (body) => rotateZk(slug, body))
+  const out = await rotateWith(state, me, confirm, (body) => rotateZk(slug, body),
+    (b) => putAgentZkPins(slug, b), () => getZkState(slug))
   const readers = [...state.wraps.filter((w) => w.kv === state.kv && w.current), ...state.pending]
     .map(targetOf).filter((t): t is Target => t !== null).map(endorsableOf)
   await endorseQuietly(slug, state.agent_id, me, [selfReader(me.userId, me.publicJwk), ...readers])
@@ -140,7 +193,9 @@ export async function rotateVaultKey(slug: string, confirm: (code: string) => Pr
 /** The rotation itself, for an agent's vault or a workspace vault (the same shapes). */
 export async function rotateWith(state: ZkStateOut, me: Unlocked, confirm: (code: string) => Promise<void>,
                           send: (body: { new_kv: number; wraps: ZkWrapIn[]; values: { name: string; value_zk: string }[] })
-                            => Promise<ZkStateOut>): Promise<ZkStateOut> {
+                            => Promise<ZkStateOut>,
+                          putPins?: (body: PinsBody) => Promise<unknown>,
+                          reread?: () => Promise<ZkStateOut>): Promise<ZkStateOut> {
   const oldVk = await openVk(state, me)
   const kv = state.kv + 1
   const vk = randomBytes(32)
@@ -162,6 +217,10 @@ export async function rotateWith(state: ZkStateOut, me: Unlocked, confirm: (code
     wraps.push(recovery.wrap)
     await confirm(recovery.code)
   }
-  return send({ new_kv: kv, wraps, values })
+  const out = await send({ new_kv: kv, wraps, values })
+  // The keepers' record moves to the new key with everyone it trusted, not empty.
+  const kept = new Set(wraps.filter((w) => w.kind === 'member').map((w) => String(w.target)))
+  if (putPins && reread) await carryRecord(state, oldVk, vk, me, putPins, reread, kept)
+  return out
 }
 

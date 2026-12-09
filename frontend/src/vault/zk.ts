@@ -310,6 +310,27 @@ export async function endorse(scalar: Uint8Array, signerPub: { x?: string; y?: s
   return { kind, target, key_jkt: keyJkt, by_jkt: await jkt(signerPub), sig }
 }
 
+// ---- fleet charters: one approval of a fleet for an organisation's vaults ----
+//
+// Signed after the person compares the fleet key's fingerprint with the one `fleet.sh up`
+// printed from KMS. Every keeper verifies it again before it gives the fleet a vault.
+
+export interface CharterFields {
+  tree_root: string; fleet_id: string; ecdh_jkt: string; aws_account: string; role_arn: string
+  owner: string; issued_at: string
+}
+
+export const charterMsg = (f: CharterFields) =>
+  `canopy-vault/v1/charter|${f.tree_root}|${f.fleet_id}|${f.ecdh_jkt}|${f.aws_account}|${f.role_arn}|${f.owner}` +
+  `|scope=tree|${f.issued_at}`
+
+/** Sign a charter with my vault key, after checking the key it names is the one I compared. */
+export async function signCharter(scalar: Uint8Array, signerPub: { x?: string; y?: string }, f: CharterFields,
+                                  fleetPub: { x?: string; y?: string }): Promise<{ by_jkt: string; sig: string }> {
+  if ((await jkt(fleetPub)) !== f.ecdh_jkt) throw new Error('The fleet key shown is not the key this would approve.')
+  return { by_jkt: await jkt(signerPub), sig: await signWithScalar(scalar, signerPub, charterMsg(f)) }
+}
+
 /** Is `e` the endorser's valid §7 signature for this agent? Never throws. */
 export async function verifyEndorsement(e: { kind: string; target: string; key_jkt: string; by_jkt: string; sig: string },
                                         agentId: string, endorserPub: { x?: string; y?: string }): Promise<boolean> {

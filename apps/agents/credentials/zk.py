@@ -447,11 +447,24 @@ def _who(request) -> str:
 KEEPER_GRACE = dt.timedelta(hours=1)
 
 
+def chartered(agent, device_key) -> bool:
+    """Has a person of the agent's organisation approved this machine's fleet for its
+    vaults (a live `FleetCharter` naming its exact ECDH key)? Then a keeper that trusts
+    them passes it the key (`canopy vault zk keep`), with nobody asked."""
+    from apps.harness import fleet_charters  # noqa: PLC0415 — harness imports agents lazily
+    from apps.harness.fleets import tree_root  # noqa: PLC0415 — as above
+
+    if not device_key.ecdh_jkt or not device_key.runner.fleet_id:
+        return False
+    return bool(fleet_charters.covering(tree_root(agent.workspace_id), [device_key.ecdh_jkt]))
+
+
 def wrap_route(agent, device_key) -> str:
     """Who can end a machine's wait for the vault key, i.e. who a refusal is for:
 
-    * ``keeper`` — its exact key is endorsed (recently): a keeper grants it within
-      minutes, with nobody asked. Nobody is told.
+    * ``keeper`` — its exact key is endorsed (recently), or its fleet is chartered for
+      the agent's organisation: a keeper grants it within minutes, with nobody asked.
+      Nobody is told.
     * ``person`` — the person it works for holds a vault key, so they can endorse it
       themselves (Confirm access, passkey) and a keeper then grants it. Told: them.
     * ``admin`` — only an admin's grant reaches it (no ECDH key, its person holds no
@@ -462,6 +475,8 @@ def wrap_route(agent, device_key) -> str:
 
     if not device_key.ecdh_jkt:
         return "admin"
+    if chartered(agent, device_key):
+        return "keeper"
     if zk_endorse.endorsements_of_device([agent.pk], device_key.ecdh_jkt):
         newest = (AgentVaultEndorsement.objects
                   .filter(agent=agent, kind="device", target=device_key.ecdh_jkt, key_jkt=device_key.ecdh_jkt)

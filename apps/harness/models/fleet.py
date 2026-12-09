@@ -361,6 +361,56 @@ class RunnerFleetTree(models.Model):
         return self.owner_id
 
 
+class FleetCharter(models.Model):
+    """A person's one approval of a fleet for their organisation's vaults (`fleet_charters.py`).
+
+    An admin of a workspace tree's root compares a short fingerprint of a fleet's ECDH key
+    (printed by `fleet.sh` from KMS, under the operator's own AWS login, and shown on the
+    fleet's page) and signs, in their browser, with their own vault key:
+
+        canopy-vault/v1/charter|<tree root>|<fleet id>|<ECDH jkt>|<aws account>|<role arn>|<owner>|scope=tree|<issued at>
+
+    From then on a keeper that holds the key of a vault in that tree, and trusts the signer
+    for THAT vault (their key is in the vault's encrypted record), wraps the vault key to the
+    fleet's ECDH key with nobody asked: every agent of the organisation, those made later
+    included. canopy-web stores the statement and checks it, but cannot make one: the
+    keeper verifies the signature itself. Withdrawn by its signer, by the fleet's owner, or
+    when the fleet (or the tree's place in it) is retired; keepers then stop granting on it.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    fleet = models.ForeignKey(RunnerFleet, on_delete=models.CASCADE, related_name="charters")
+    #: The tree the charter is for, when it is not the fleet's own: its key is that tree's.
+    fleet_tree = models.ForeignKey(RunnerFleetTree, on_delete=models.CASCADE, null=True, blank=True,
+                                   related_name="charters")
+    #: The root workspace of the organisation whose vaults it covers (the signed `tree_id`).
+    tree_root = models.CharField(max_length=64, db_index=True)
+    #: The signed fields, exactly as signed.
+    ecdh_jkt = models.CharField(max_length=64, db_index=True)
+    aws_account = models.CharField(max_length=20, blank=True, default="")
+    role_arn = models.CharField(max_length=255)
+    owner_email = models.CharField(max_length=254)
+    issued_at = models.CharField(max_length=40)
+    signer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    #: The thumbprint of the vault key it was signed with (the signer's keyset then).
+    signer_jkt = models.CharField(max_length=64)
+    sig = models.CharField(max_length=128)
+    created_at = models.DateTimeField(auto_now_add=True)
+    withdrawn_at = models.DateTimeField(null=True, blank=True)
+    withdrawn_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name="+")
+    withdrawn_why = models.CharField(max_length=200, blank=True, default="")
+
+    class Meta:
+        ordering = ["created_at"]
+        constraints = [models.UniqueConstraint(fields=["ecdh_jkt", "tree_root", "signer"],
+                                               condition=models.Q(withdrawn_at__isnull=True),
+                                               name="one_live_charter_per_key_tree_signer")]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"fleet-charter:{self.fleet_id}:{self.tree_root}:{self.signer_id}"
+
+
 class RunnerPairing(models.Model):
     """A laptop box asks to be paired, and a person approves it in their browser
     (`apps/harness/api_runner_pairings.py`).
