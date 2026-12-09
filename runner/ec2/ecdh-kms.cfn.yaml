@@ -36,6 +36,18 @@ Parameters:
     AllowedPattern: '^([a-z0-9][a-z0-9-]{0,27})?$'
     Description: A runner's id on this machine (e.g. marshellis, agent-eva) — its own ECDH key. '' = none.
 
+  # Who may grant a key's use (kms:CreateGrant) or rewrite its policy (kms:PutKeyPolicy):
+  # nobody else in the account, however wide their IAM policy (an AdministratorAccess
+  # role such as labs-readwrite included). It must be the principal that deploys this
+  # stack (up.sh, fleet.sh): CloudFormation writes the key policy as the deployer, and
+  # KMS refuses a policy that would lock the caller out of PutKeyPolicy.
+  BreakGlassRolePattern:
+    Type: String
+    Default: aws-reserved/sso.amazonaws.com/AWSReservedSSO_AdministratorAccess_*
+    Description: >-
+      Role path/name (wildcards allowed) of the only principal that may CreateGrant or
+      PutKeyPolicy on these keys: the Identity Center administrator permission set.
+
 Conditions:
   HasRunner1: !Not [!Equals [!Ref Runner1, '']]
   HasRunner2: !Not [!Equals [!Ref Runner2, '']]
@@ -48,7 +60,9 @@ Resources:
   # has none, so it lives here — P-256 KEY_AGREEMENT, and ONLY this runner's
   # instance role may derive with it (canopy src/orchestrator/device_key_kms.py
   # finds it by the alias below). The account root may administer the key but
-  # not derive: kms:DeriveSharedSecret is deliberately absent from its grant.
+  # not derive: kms:DeriveSharedSecret is deliberately absent from its grant,
+  # and so are kms:CreateGrant and kms:PutKeyPolicy, which would let any admin
+  # in the account give itself derive. Only BreakGlassRolePattern may do those.
   EcdhKey:
     Type: AWS::KMS::Key
     DeletionPolicy: Retain
@@ -64,11 +78,10 @@ Resources:
             Effect: Allow
             Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
             Action:
-              - kms:Create*
+              - kms:CreateAlias
               - kms:Describe*
               - kms:Enable*
               - kms:List*
-              - kms:Put*
               - kms:Update*
               - kms:Revoke*
               - kms:Disable*
@@ -79,6 +92,18 @@ Resources:
               - kms:ScheduleKeyDeletion
               - kms:CancelKeyDeletion
             Resource: '*'
+          # Granting derive, or rewriting this policy, is the one way around the
+          # statement above: only the break-glass principal may do either.
+          - Sid: OnlyBreakGlassGrantsOrRewritesPolicy
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:CreateGrant
+              - kms:PutKeyPolicy
+            Resource: '*'
+            Condition:
+              ArnLike:
+                aws:PrincipalArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRolePattern}'
           - Sid: OnlyThisRunnerDerives
             Effect: Allow
             Principal: { AWS: !Ref RunnerRoleArn }
@@ -123,11 +148,10 @@ Resources:
             Effect: Allow
             Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
             Action:
-              - kms:Create*
+              - kms:CreateAlias
               - kms:Describe*
               - kms:Enable*
               - kms:List*
-              - kms:Put*
               - kms:Update*
               - kms:Revoke*
               - kms:Disable*
@@ -138,6 +162,18 @@ Resources:
               - kms:ScheduleKeyDeletion
               - kms:CancelKeyDeletion
             Resource: '*'
+          # Granting derive, or rewriting this policy, is the one way around the
+          # statement above: only the break-glass principal may do either.
+          - Sid: OnlyBreakGlassGrantsOrRewritesPolicy
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:CreateGrant
+              - kms:PutKeyPolicy
+            Resource: '*'
+            Condition:
+              ArnLike:
+                aws:PrincipalArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRolePattern}'
           - Sid: OnlyThisRunnerDerives
             Effect: Allow
             Principal: { AWS: !Ref RunnerRoleArn }
@@ -179,11 +215,10 @@ Resources:
             Effect: Allow
             Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
             Action:
-              - kms:Create*
+              - kms:CreateAlias
               - kms:Describe*
               - kms:Enable*
               - kms:List*
-              - kms:Put*
               - kms:Update*
               - kms:Revoke*
               - kms:Disable*
@@ -194,6 +229,18 @@ Resources:
               - kms:ScheduleKeyDeletion
               - kms:CancelKeyDeletion
             Resource: '*'
+          # Granting derive, or rewriting this policy, is the one way around the
+          # statement above: only the break-glass principal may do either.
+          - Sid: OnlyBreakGlassGrantsOrRewritesPolicy
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:CreateGrant
+              - kms:PutKeyPolicy
+            Resource: '*'
+            Condition:
+              ArnLike:
+                aws:PrincipalArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRolePattern}'
           - Sid: OnlyThisRunnerDerives
             Effect: Allow
             Principal: { AWS: !Ref RunnerRoleArn }
@@ -235,11 +282,10 @@ Resources:
             Effect: Allow
             Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
             Action:
-              - kms:Create*
+              - kms:CreateAlias
               - kms:Describe*
               - kms:Enable*
               - kms:List*
-              - kms:Put*
               - kms:Update*
               - kms:Revoke*
               - kms:Disable*
@@ -250,6 +296,18 @@ Resources:
               - kms:ScheduleKeyDeletion
               - kms:CancelKeyDeletion
             Resource: '*'
+          # Granting derive, or rewriting this policy, is the one way around the
+          # statement above: only the break-glass principal may do either.
+          - Sid: OnlyBreakGlassGrantsOrRewritesPolicy
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:CreateGrant
+              - kms:PutKeyPolicy
+            Resource: '*'
+            Condition:
+              ArnLike:
+                aws:PrincipalArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRolePattern}'
           - Sid: OnlyThisRunnerDerives
             Effect: Allow
             Principal: { AWS: !Ref RunnerRoleArn }
@@ -291,11 +349,10 @@ Resources:
             Effect: Allow
             Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
             Action:
-              - kms:Create*
+              - kms:CreateAlias
               - kms:Describe*
               - kms:Enable*
               - kms:List*
-              - kms:Put*
               - kms:Update*
               - kms:Revoke*
               - kms:Disable*
@@ -306,6 +363,18 @@ Resources:
               - kms:ScheduleKeyDeletion
               - kms:CancelKeyDeletion
             Resource: '*'
+          # Granting derive, or rewriting this policy, is the one way around the
+          # statement above: only the break-glass principal may do either.
+          - Sid: OnlyBreakGlassGrantsOrRewritesPolicy
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:CreateGrant
+              - kms:PutKeyPolicy
+            Resource: '*'
+            Condition:
+              ArnLike:
+                aws:PrincipalArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRolePattern}'
           - Sid: OnlyThisRunnerDerives
             Effect: Allow
             Principal: { AWS: !Ref RunnerRoleArn }
