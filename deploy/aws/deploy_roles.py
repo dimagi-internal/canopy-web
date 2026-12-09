@@ -115,9 +115,9 @@ APPS = {
         "drift_buckets": ["labs-jj-canopy-web-attachments-858923557655"],
     },
     "ace-web": {
-        # main only (was `ace-web:*`, any branch/tag/PR). Every assumption in the
-        # 90 days to 2026-12-09 (538, from CloudTrail) came from main, and no
-        # ace-web workflow uses an `environment:`.
+        # main only: every ace-web workflow that assumes this role runs from
+        # main, and none uses an `environment:` (which would change the
+        # subject to `:environment:<name>`). A pushed branch cannot deploy.
         "sub": "repo:dimagi-internal/ace-web:ref:refs/heads/main",
         "stack": "ace-web",
         "secret_prefix": "ace-web/",
@@ -128,9 +128,9 @@ APPS = {
         "metrics": False,
     },
     "connect-labs": {
-        # main + pull_request (was `connect-labs:*`). CloudTrail, 90 days to
-        # 2026-12-09: 3430 from main, 2193 from pull_request (ci.yml), nothing
-        # else. Any other branch, tag or environment is now refused.
+        # main, plus pull_request for ci.yml, which assumes this role on PRs.
+        # Any other branch, tag or environment is refused; no connect-labs
+        # workflow uses an `environment:`.
         "sub": [
             "repo:dimagi-internal/connect-labs:ref:refs/heads/main",
             "repo:dimagi-internal/connect-labs:pull_request",
