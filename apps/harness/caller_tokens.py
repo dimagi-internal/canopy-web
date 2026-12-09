@@ -20,6 +20,15 @@ PREFIX = "cct_"
 LIFETIME = dt.timedelta(days=7)
 #: A finished turn's session may still be settling (the reply streaming back).
 AFTER_FINISH = dt.timedelta(minutes=10)
+#: A LAPTOP runner finishes a turn the moment emdash has the session
+#: (runner execute.py: `finish(note="created session '<task>'")`), seconds after it
+#: starts; the work then runs for as long as it takes in that session, which reads
+#: canopy with this token (`~/.canopy/scoped/task/<task>.token`). So that turn's
+#: `finished_at` is the session's START, and AFTER_FINISH from it voided the token
+#: ten minutes into an hour's work (turn be67d1d8, 2026-12-09: the board note that
+#: closed a security hardening session 401'd and the session was aborted). A cloud
+#: runner finishes when the work does and never writes this note.
+_HANDED_TO_SESSION = re.compile(r"^created session '[^']+'")
 #: The MCP server name as Claude Code mounts it — `mcp__<mount>canopy-web__<tool>`.
 _SERVER = "canopy-web__"
 
@@ -153,7 +162,7 @@ def resolve(raw: str) -> Grant | None:
         # token is the full-profile kind: a full turn is exactly what it serves.)
         return None
     if current.status in Turn.TERMINAL and current.finished_at and \
-            current.finished_at < now - AFTER_FINISH:
+            current.finished_at < now - AFTER_FINISH and not _handed_to_session(current):
         return None
     if not current.capability and sensitivity.is_sensitive(current):
         return None             # a sensitive turn runs confined, or its token is nothing
@@ -178,6 +187,12 @@ def resolve(raw: str) -> Grant | None:
         return _sensitive_grant(current, agent, globs, user=user, turn_ids=turn_ids,
                                 token_id=tok.pk)
     return Grant(turn=current, user=user, tool_globs=globs, turn_ids=turn_ids, token_id=tok.pk)
+
+
+def _handed_to_session(turn: Turn) -> bool:
+    """The turn finished by starting a laptop session that is still doing its work: its
+    token lives as long as the token itself (LIFETIME), not AFTER_FINISH past the start."""
+    return turn.status == Turn.DONE and bool(_HANDED_TO_SESSION.match(turn.result_note or ""))
 
 
 def _sensitive_grant(current: Turn, agent, globs: list[str], **kw) -> Grant | None:
