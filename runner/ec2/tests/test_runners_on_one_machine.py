@@ -416,6 +416,24 @@ def test_the_ecdh_stack_gives_each_extra_runner_its_own_key():
         assert f"'alias/canopy-runner-ecdh/${{RoleName}}/${{Runner{i}}}'" in text
 
 
+def test_no_one_but_break_glass_can_grant_themselves_derive():
+    """Every ECDH key: the account administers it but never derives, and never grants itself derive
+    (kms:CreateGrant) or rewrites the policy (kms:PutKeyPolicy); only the break-glass principal may."""
+    text = (EC2 / "ecdh-kms.cfn.yaml").read_text()
+    starts = [text.index("  EcdhKey:\n")] + [text.index(f"  Unit{i}Key:\n") for i in range(1, 5)]
+    for start in starts:
+        policy = text[start:text.index("      Tags:", start)]
+        admin = policy[policy.index("Sid: AccountAdministersButCannotDerive"):policy.index("Sid: OnlyBreakGlass")]
+        for wide in ("kms:Create*", "kms:Put*", "kms:CreateGrant", "kms:PutKeyPolicy", "kms:DeriveSharedSecret",
+                     "kms:*"):
+            assert f"- {wide}\n" not in admin, (wide, policy[:40])
+        glass = policy[policy.index("Sid: OnlyBreakGlass"):policy.index("Sid: OnlyThisRunnerDerives")]
+        assert "- kms:CreateGrant\n" in glass and "- kms:PutKeyPolicy\n" in glass
+        assert "aws:PrincipalArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRolePattern}'" \
+            in glass
+    assert "Default: aws-reserved/sso.amazonaws.com/AWSReservedSSO_AdministratorAccess_*" in text
+
+
 @pytest.mark.parametrize("template", ["runner.cfn.yaml", "ecdh-kms.cfn.yaml"])
 def test_templates_pass_cfn_lint(template):
     pytest.importorskip("cfnlint.api")
