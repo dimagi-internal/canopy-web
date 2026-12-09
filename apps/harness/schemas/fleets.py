@@ -228,3 +228,27 @@ class RunnerFleetTreeApproveIn(Schema):
     they read the fleet's when you own the fleet, else a new set of yours."""
 
     credential_set: uuid.UUID | None = None
+
+
+class RunnerFleetAgentOut(Schema):
+    """One agent whose work can reach the fleet (routed to its runners through the agent's
+    runner list, a runner rule or the workspace runner order), and whether the fleet's
+    machines can open its zero-knowledge secrets (`fleet_agents.agents_of`)."""
+
+    slug: str
+    name: str
+    workspace: str
+    #: ready (every machine can open them, now and after replacements) / waiting (the
+    #: caller gives the fleet access once, or a keeper is passing it on) / needs_person
+    #: (someone else in the agent's vault has to act first; `detail` says who and what).
+    status: str
+    #: The caller can give access now: they manage the agent's vault and hold its key.
+    can_give: bool = False
+    #: The ONE member key to wrap the vault key to; the copy then reaches every machine.
+    key: uuid.UUID | None = None
+    #: The organisation (workspace tree) whose runners these are.
+    tree: str = ""
+    #: What it waits for, in one sentence ("" when ready).
+    detail: str = ""
+    #: People who hold the agent's vault key and manage its vault: who can give access.
+    granters: list[str] = []

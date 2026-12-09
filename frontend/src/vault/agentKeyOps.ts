@@ -82,9 +82,11 @@ export async function recordGranted(state: ZkStateOut, vk: Uint8Array, granted: 
  * its sealed values opened with my key and re-encrypted under it, no recovery
  * code of its own (mine covers it) — then whoever is waiting is let in. Runs
  * inside a passkey touch the person is already making (approving a machine),
- * so no agent ever needs setting up by hand.
+ * so no agent ever needs setting up by hand. `only`: grant just the waiting
+ * targets it accepts (one machine of a fleet: the server hands the copy to the rest).
  */
-export async function giveAccess(slug: string, unlockOnce: Unlock): Promise<ZkStateOut> {
+export async function giveAccess(slug: string, unlockOnce: Unlock,
+                                 only?: (t: ZkTargetOut) => boolean): Promise<ZkStateOut> {
   let opened: Promise<Unlocked> | null = null
   const unlock: Unlock = () => (opened = opened ?? unlockOnce())
   const state = await getZkState(slug, true)
@@ -93,7 +95,7 @@ export async function giveAccess(slug: string, unlockOnce: Unlock): Promise<ZkSt
     const ready = await prepareTurnOnZk(slug, names, unlock, { personRecovery: true })
     await ready.commit()
   }
-  return grantPending(slug, unlock)
+  return grantPending(slug, unlock, only)
 }
 
 /** Encrypt one value under the current VK (Save on a ZK agent). */

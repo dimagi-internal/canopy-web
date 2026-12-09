@@ -16,9 +16,10 @@ session in the agent's repo, so the step carries the prompt that starts one.
 """
 from __future__ import annotations
 
-from apps.harness.models import Runner, RunnerAssignment, Turn, agent_turns_q
+from apps.harness.models import Runner, RunnerAssignment, RunnerDeviceKey, Turn, agent_turns_q
 from apps.harness.routing import ServingFacts, inherited_orders
 from apps.harness.runners import request_refresh
+from apps.workspaces import links as wslinks
 
 from . import mailbox
 from .credentials import delegations, zk_seal
@@ -193,6 +194,16 @@ def _vault(agent: Agent, settings: str, vh: dict | None = None, facts=None) -> d
         # Straight to the waiting machine's own row under Your runners, which lets it
         # in with one passkey touch; several go to that list.
         keys = machine_keys_waiting(agent, facts)
+        fleet = _one_fleet(keys.values())
+        if fleet is not None:
+            # Every machine of a fleet holds one key: one approval on the fleet's page
+            # lets them all in, the ones that join later too.
+            return _step("vault", title, WAITING,
+                         f"The {fleet.name} fleet runs {agent.name} but cannot open its secrets yet. "
+                         f"One approval on the fleet's page hands every machine of it a copy of "
+                         f"{agent.name}'s vault key: one passkey touch, by you or another of its admins.",
+                         href=wslinks.scoped_path(fleet.workspace_id, f"/settings/topology/fleets/{fleet.pk}#agents"),
+                         action=f"Let {fleet.name} in")
         names = ", ".join(vh["machines_waiting"])
         one = len(keys) == 1
         return _step("vault", title, WAITING,
@@ -206,6 +217,15 @@ def _vault(agent: Agent, settings: str, vh: dict | None = None, facts=None) -> d
                  f"All {vh['declared']} declared secrets are in canopy-web." if vh["declared"] else
                  "It reads secrets from canopy-web and declares none.",
                  href=f"{settings}#credentials", action="See its secrets")
+
+
+def _one_fleet(key_ids):
+    """The runner fleet every one of these device keys' runners belongs to, or None."""
+    rows = list(RunnerDeviceKey.objects.filter(pk__in=list(key_ids)).select_related("runner__fleet"))
+    fleets = {r.runner.fleet_id for r in rows}
+    if not rows or len(fleets) != 1 or None in fleets:
+        return None
+    return rows[0].runner.fleet
 
 
 def runner_takers(agent: Agent, facts=None):

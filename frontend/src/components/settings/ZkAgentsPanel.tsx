@@ -31,10 +31,22 @@ function waitingOn(zk: ZkStateOut) {
   return zk.kv > 0 ? zk.pending : []
 }
 
+/** The one runner fleet every waiting machine belongs to, if they all do: a fleet's
+ *  machines are let in together, once, on the fleet's page. */
+function oneFleet(pending: ZkStateOut['pending']): { id: string; name: string; workspace: string } | null {
+  const devices = pending.filter((p) => p.kind === 'device')
+  const ids = new Set(devices.map((p) => p.fleet_id ?? ''))
+  if (!devices.length || ids.size !== 1 || ids.has('')) return null
+  const p = devices[0]
+  return p.fleet_workspace ? { id: p.fleet_id!, name: p.fleet_name ?? '', workspace: p.fleet_workspace } : null
+}
+
 function statusText(r: AgentRow): string {
   const pending = waitingOn(r.zk)
   const machines = pending.filter((p) => p.kind === 'device').map((p) => p.runner_name || 'a machine')
   const people = pending.filter((p) => p.kind === 'member').map((p) => p.email || 'someone')
+  const fleet = oneFleet(pending)
+  if (fleet) return `the ${fleet.name} fleet is waiting — give it access once on its page`
   if (machines.length) return `${machines.join(', ')} waiting — approve it under Your runners`
   if (people.length) return `${people.join(', ')} waiting — let them in on ${r.name}’s page`
   return 'Private ✓'
@@ -42,8 +54,11 @@ function statusText(r: AgentRow): string {
 
 /** Where to let a waiting machine in: its own row under Your runners, marked
  *  (`?device_key=`), which offers "Give access" — one passkey touch for every
- *  agent that machine waits on. */
+ *  agent that machine waits on. A fleet's machines: the fleet page's Agents, where one
+ *  approval lets every machine of it in. */
 function machinesHref(pending: ZkStateOut['pending']): string {
+  const fleet = oneFleet(pending)
+  if (fleet) return scopedPath(fleet.workspace, `/settings/topology/fleets/${fleet.id}#agents`)
   const ids = [...new Set(pending.filter((p) => p.kind === 'device').map((p) => p.target))]
   return ids.length === 1 ? `/settings?device_key=${ids[0]}#your-runners` : '#your-runners'
 }

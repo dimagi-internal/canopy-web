@@ -98,6 +98,10 @@ class ZkTargetOut(StrictModel):
     label: str = ""
     device_kind: str = ""
     email: str = ""
+    #: Devices of a runner fleet: the fleet, whose page lets every machine in at once.
+    fleet_id: str = ""
+    fleet_name: str = ""
+    fleet_workspace: str = ""
 
 
 class VaultMemberOut(StrictModel):

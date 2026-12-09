@@ -10,6 +10,8 @@
   replaced, and how long its running work is given (`fleet_replacements.py`).
 * `GET …/{id}/machines`, `GET …/{id}/replacements` — its machines, and each one that was
   or is being replaced or removed.
+* `GET …/{id}/agents` — the agents routed to it, and whether its machines can open each
+  one's secrets (`fleet_agents.py`): one approval of one machine covers them all.
 * `POST …/{id}/machines/{instance_id}/replace`, `POST …/{id}/replacements/{id}/cancel`.
 * `POST /api/harness/runner-fleets/{id}/retire` — no more members join and the
   scaler leaves its group alone (`fleet.sh down` then sets the group to zero).
@@ -45,10 +47,11 @@ from apps.events import audit as events_audit
 from apps.passkeys import stepup
 from apps.workspaces import permissions as perms
 
-from . import aws_iam_proof, device_key_notify, device_keys, fleet_replacements, fleets
+from . import aws_iam_proof, device_key_notify, device_keys, fleet_agents, fleet_replacements, fleets
 from .api_runner_invitations import _may_invite_into, approve_url, fleet_out, fleet_tree_out, invitation_out
 from .models import RunnerCredentialSet, RunnerFleet, RunnerFleetReplacement, RunnerFleetTree
 from .schemas import (
+    RunnerFleetAgentOut,
     RunnerFleetIn,
     RunnerFleetMachineOut,
     RunnerFleetOut,
@@ -271,6 +274,18 @@ def list_runner_fleet_machines(request: HttpRequest, fleet_id: uuid.UUID):
     its disk, and how many open sessions each tree's runner on it holds. One AWS is
     still starting is not here until it joins."""
     return fleet_replacements.machines_out(_own_fleet_or_404(request, fleet_id))
+
+
+@router.get("/{fleet_id}/agents", response=list[RunnerFleetAgentOut],
+            summary="The agents a runner fleet runs, and whether it can open their secrets")
+@gate("self")  # its owner only
+def list_runner_fleet_agents(request: HttpRequest, fleet_id: uuid.UUID):
+    """Each agent whose work can reach the fleet's runners (its runner list, a runner
+    rule, or the workspace runner order), for the organisations whose runners you own
+    there. `status`: `ready` — every machine can open its secrets; `waiting` — wrap its
+    vault key to `key` (one member) and every machine has it, now and after
+    replacements; `needs_person` — someone else in its vault acts first (`detail`)."""
+    return fleet_agents.agents_of(_own_fleet_or_404(request, fleet_id), request.user)
 
 
 @router.get("/{fleet_id}/replacements", response=list[RunnerFleetReplacementOut],

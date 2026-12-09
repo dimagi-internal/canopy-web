@@ -524,6 +524,12 @@ def device_wrap_missing(agent, request, device_key) -> str:
     if route == "keeper":
         return (f"this machine ({machine}) is confirmed for {agent.slug} and a keeper passes it the "
                 f"vault key (kv {agent.zk_kv}) within minutes; nothing to do, try again shortly")
+    fleet_page = _fleet_page(device_key)
+    if fleet_page:
+        # A fleet's machines are let in together, once, on the fleet's page — never one by one.
+        return (f"this machine ({machine}) is one of the {device_key.runner.fleet.name} fleet, which has not "
+                f"been given {agent.slug}'s vault key yet (kv {agent.zk_kv}). A manager of {agent.slug}'s vault "
+                f"gives the whole fleet access once, with a passkey: {fleet_page} (Agents → Give access)")
     if route == "person":
         return (f"this machine ({machine}) has not been given {agent.slug}'s vault key yet (kv "
                 f"{agent.zk_kv}). Its owner confirms it once: canopy-web Settings \u2192 Your runners "
@@ -531,6 +537,16 @@ def device_wrap_missing(agent, request, device_key) -> str:
                 "Nobody else needs to act")
     return (f"this device holds no vault-key wrap at kv {agent.zk_kv}; an admin of {agent.slug} "
             "must grant it (its owner has been emailed)")
+
+
+def _fleet_page(device_key) -> str:
+    """The Agents section of the fleet page when the key's runner is a fleet member, else ""."""
+    from apps.harness import fleets  # noqa: PLC0415 — harness imports this module
+
+    try:
+        return fleets.agents_page_url(device_key.runner)
+    except Exception:  # noqa: BLE001 — a link must not turn a 409 into a 500
+        return ""
 
 
 # ---- the person's own keyset ------------------------------------------------------------

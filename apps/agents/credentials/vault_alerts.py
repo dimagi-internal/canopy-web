@@ -537,6 +537,25 @@ _WHY = {
 }
 
 
+#: `zk-wrap-missing` on a runner fleet's machine.
+_WHY_FLEET = ("You need to act, once for the whole fleet: its machines are approved but have not been "
+              "given the agent's vault key. Open the link (the fleet's page, Agents) and choose Give "
+              "access, with your passkey. Every machine of the fleet gets the key from that one "
+              "approval, the ones that replace them later too.")
+
+
+def _fleet_link(alert) -> str:
+    """The fleet page's Agents section, when a `zk-wrap-missing` alert is about a fleet's machine."""
+    if alert.kind != "zk-wrap-missing" or alert.runner_id is None:
+        return ""
+    from apps.harness import fleets  # noqa: PLC0415 — harness imports the vault modules
+
+    try:
+        return fleets.agents_page_url(alert.runner)
+    except Exception:  # noqa: BLE001 — a link never stops an alert
+        return ""
+
+
 def _why(alert) -> str:
     """The explanation for `alert`: its kind's, or its route's / the runner-token variant."""
     route = (alert.context or {}).get("route")
@@ -586,6 +605,11 @@ def _notify(agent, alert, to=None) -> dict:
         label = _SUBJECT.get(alert.kind, label)
         subject = f"Canopy vault alert · {agent.display_name}: {label}"
         why = _why(alert)
+        fleet_link = _fleet_link(alert)
+        if fleet_link:
+            # A fleet's machines are let in together, on the fleet's page, never one by one.
+            link, why = fleet_link, _WHY_FLEET
+            act = f"Give the {alert.runner.fleet.name} fleet access to {agent.slug}"
         who = context_lines(alert.context or {})
         log = _link(agent)
         log_label = _link_label(agent, "")

@@ -77,12 +77,14 @@ from .device_keys import (  # noqa: F401
     DeviceKeyStatus,
     DeviceKeyVouchOut,
     RunnerDeviceKeyCreatedOut,
+    RunnerDeviceKeyFleetOut,
     RunnerDeviceKeyIn,
     RunnerDeviceKeyOut,
     RunnerSessionIn,
     RunnerSessionOut,
 )
 from .fleets import (  # noqa: F401
+    RunnerFleetAgentOut,
     RunnerFleetIn,
     RunnerFleetMachineOut,
     RunnerFleetMemberOut,

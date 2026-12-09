@@ -4,6 +4,7 @@
 // from here, an active one revoked, and only by someone who manages its runner.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 
 const { approveRunnerDeviceKey, revokeRunnerDeviceKey } = vi.hoisted(() => ({
   approveRunnerDeviceKey: vi.fn(),
@@ -171,6 +172,39 @@ describe('DeviceKeysTable', () => {
     expect(screen.getByTestId('device-key-line-k1').getAttribute('title')).toBe(arn)
     expect(screen.getByTestId('device-key-line-k1').textContent).toMatch(/AWS server · key kept on the server/)
     expect(screen.queryByText(/123456789012/)).toBeNull()
+  })
+
+  it('shows a fleet as one row that links to its page, with no revoke, and says what waits', () => {
+    const fleet = { id: 'f1', name: 'dimagi-fleet-1', workspace: 'dimagi', machines: 3, standby: 1 }
+    const member = (id: string, waits: string[]) => ({ ...KEY, id, runner_name: id, status: 'active' as const, fleet, zk_pending_agents: waits })
+    render(
+      <MemoryRouter>
+        <DeviceKeysTable keys={[member('m1', ['ada']), member('m2', ['ada', 'hal']), member('m3', []), { ...KEY, id: 'k9', status: 'active' }]} onChange={vi.fn()} />
+      </MemoryRouter>,
+    )
+    const row = screen.getByTestId('device-key-fleet-f1')
+    expect(row.textContent).toContain('dimagi-fleet-1')
+    expect(row.textContent).toContain('3 machines (1 standby)')
+    expect(row.querySelector('a')?.getAttribute('href')).toBe('/w/dimagi/settings/topology/fleets/f1')
+    const status = screen.getByTestId('device-key-fleet-status-f1')
+    expect(status.textContent).toBe('2 agents waiting — open the fleet to give access')
+    expect(status.querySelector('a')?.getAttribute('href')).toBe('/w/dimagi/settings/topology/fleets/f1#agents')
+    for (const id of ['m1', 'm2', 'm3']) expect(screen.queryByTestId(`device-key-${id}`)).toBeNull()
+    // Only the machine outside the fleet can be revoked.
+    expect(screen.getAllByRole('button', { name: 'Revoke' })).toHaveLength(1)
+  })
+
+  it('still revokes a key outside a fleet beside a fleet row', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    revokeRunnerDeviceKey.mockResolvedValue({ ...KEY, id: 'k9', status: 'revoked' })
+    const fleet = { id: 'f1', name: 'dimagi-fleet-1', workspace: 'dimagi', machines: 1, standby: 0 }
+    render(
+      <MemoryRouter>
+        <DeviceKeysTable keys={[{ ...KEY, id: 'm1', status: 'active', fleet }, { ...KEY, id: 'k9', status: 'active' }]} onChange={vi.fn()} />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+    await waitFor(() => expect(revokeRunnerDeviceKey).toHaveBeenCalledWith('k9'))
   })
 
   it('offers no actions on a key whose runner you do not manage', () => {
