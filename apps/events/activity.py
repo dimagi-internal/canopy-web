@@ -50,6 +50,10 @@ RUNNER_FLEET_REPLACED = "runner.fleet.replaced"
 #: or by canopy-web when its owner or the fleet's lost their right to it. In the TREE's
 #: workspace; `retired` is how many of its runners went.
 RUNNER_FLEET_TREE_RETIRED = "runner.fleet.tree_retired"
+#: An admin of an organisation approved a runner fleet for its vaults, or an approval was
+#: withdrawn (`apps/harness/fleet_charters.py`). In the organisation's root workspace.
+RUNNER_FLEET_CHARTERED = "runner.fleet.chartered"
+RUNNER_FLEET_CHARTER_WITHDRAWN = "runner.fleet.charter_withdrawn"
 #: What a coach did, from its own login inside its running turn
 #: (`apps/canopy_sessions/api_coaching.py`): a note went out, how the person replied, and a
 #: friction pattern was recorded. Ids and closed words only; `finding_routed` names no person.
@@ -58,7 +62,8 @@ COACHING_REPLY = "coaching.reply"
 COACHING_FINDING_ROUTED = "coaching.finding_routed"
 KINDS = (TURN_ENQUEUED, TURN_FINISHED, CHAT_SESSION_CREATED, CHAT_MESSAGE, SETTING_CHANGED, MCP_CALL,
          RUNNER_INVITED, RUNNER_INVITATION_APPROVED, RUNNER_PAIRED, RUNNER_PAIRING_APPROVED, RUNNER_REKEYED,
-         RUNNER_FLEET_SCALED, RUNNER_FLEET_REPLACED, RUNNER_FLEET_TREE_RETIRED,
+         RUNNER_FLEET_SCALED, RUNNER_FLEET_REPLACED, RUNNER_FLEET_TREE_RETIRED, RUNNER_FLEET_CHARTERED,
+         RUNNER_FLEET_CHARTER_WITHDRAWN,
          COACHING_NOTE_SENT, COACHING_REPLY, COACHING_FINDING_ROUTED)
 
 

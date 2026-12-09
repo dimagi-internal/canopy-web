@@ -1,0 +1,192 @@
+"""Fleet charters (`apps/harness/fleet_charters.py`): one approval of a fleet for an
+organisation's vaults, signed in the browser after comparing the fleet key's fingerprint.
+
+The rules these hold:
+- the statement names the organisation, the fleet, its exact ECDH key, its AWS account and
+  role, its owner and when; the fingerprint is the browser's and `fleet.sh`'s;
+- only an admin of the organisation's root with a vault key signs, behind a passkey, with
+  their OWN vault key, over a fresh `issued_at`; a bad signature is refused;
+- a keeper is handed every live charter of the vault's organisation that names a waiting
+  machine's ECDH key, with the signer's current key, and nothing for another organisation;
+- a chartered fleet machine is the keeper's to let in (`wrap_route`), so the fleet page
+  says a keeper is passing it on instead of asking for a person;
+- withdrawing, or retiring the fleet, ends it.
+"""
+from __future__ import annotations
+
+import base64
+import datetime as dt
+
+import pytest
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+from django.contrib.auth import get_user_model
+from django.test import Client
+from django.utils import timezone
+
+from apps.agents.credentials import vault_keeper, zk
+from apps.agents.models import Agent, AgentVaultWrap
+from apps.agents.schemas.vault import VaultKeeperCharterOut
+from apps.harness import device_keys, fleet_charters, fleets
+from apps.harness.models import FleetCharter, Runner, RunnerAssignment, RunnerDeviceKey
+from apps.passkeys.models import UserVaultKeyset
+from apps.passkeys.testing import grant_step_up
+from tests.fixtures.runner_fleets import ECDH, FLEETS, FakeAws, approved_fleet, join_as_member, runner_jwk
+from tests.fixtures.runner_invitations import make_org
+
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fresh_cache")]
+
+I1, I2 = "i-0123456789abcdef0", "i-0fedcba9876543210"
+
+
+def _b64u(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def _signer():
+    priv = ec.generate_private_key(ec.SECP256R1())
+    nums = priv.public_key().public_numbers()
+    jwk = {"kty": "EC", "crv": "P-256", "x": _b64u(nums.x.to_bytes(32, "big")),
+           "y": _b64u(nums.y.to_bytes(32, "big"))}
+    return priv, jwk
+
+
+def _sign(priv, msg: str) -> str:
+    r, s = decode_dss_signature(priv.sign(msg.encode(), ec.ECDSA(hashes.SHA256())))
+    return _b64u(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
+
+
+@pytest.fixture
+def aws(monkeypatch):
+    fake = FakeAws()
+    monkeypatch.setattr(fleets, "get", lambda region: fake)
+    return fake
+
+
+def _member(sts, aws, instance):
+    from django.core.cache import cache
+
+    aws.add(instance)
+    cache.clear()
+    res = join_as_member(sts, instance, runner_jwk())
+    assert res.status_code == 201, res.content
+    runner = Runner.objects.get(pk=res.json()["runner_id"])
+    return runner, RunnerDeviceKey.objects.get(pk=res.json()["device_keys"][runner.name])
+
+
+@pytest.fixture
+def world(sts, aws):
+    org = make_org()
+    fleet = approved_fleet(org)
+    one, k1 = _member(sts, aws, I1)
+    hal = Agent.objects.create(slug="hal", name="Hal", workspace=org["ws"], owner=org["user"])
+    RunnerAssignment.objects.create(agent=hal, runner=one, rank=0)
+    fleets.sync_routing(fleet, list(fleet.members.all()))
+    Agent.objects.filter(pk=hal.pk).update(zk_kv=1)
+    hal.refresh_from_db()
+    priv, jwk = _signer()
+    UserVaultKeyset.objects.create(user=org["user"], public_jwk=jwk, seals=[])
+    AgentVaultWrap.objects.create(agent=hal, kv=1, kind=AgentVaultWrap.MEMBER, user=org["user"],
+                                  wrap={"alg": "ecdh-es", "epk": "x", "n": "y", "ct": "z"})
+    return {"org": org, "fleet": fleet, "hal": hal, "key": k1, "priv": priv, "jwk": jwk}
+
+
+def _offer(world, client=None) -> dict:
+    res = (client or world["org"]["browser"]).get(f"{FLEETS}{world['fleet'].pk}/charter")
+    assert res.status_code == 200, res.content
+    return res.json()[0]
+
+
+def _approve(world, client=None, *, tamper: str = "", issued_at: str | None = None):
+    o = _offer(world, client)
+    issued = issued_at or o["issued_at"]
+    statement = o["statement"].rsplit("|", 1)[0] + f"|{issued}"
+    sig = _sign(world["priv"], statement + tamper)
+    return (client or world["org"]["browser"]).post(
+        f"{FLEETS}{world['fleet'].pk}/charter",
+        data={"issued_at": issued, "by_jkt": device_keys.thumbprint(world["jwk"]), "sig": sig},
+        content_type="application/json")
+
+
+def test_the_statement_names_the_org_fleet_key_account_role_owner_and_time(world):
+    o = _offer(world)
+    jkt = device_keys.thumbprint(ECDH)
+    fleet = world["fleet"]
+    assert o["statement"] == (f"canopy-vault/v1/charter|connect|{fleet.pk}|{jkt}|123456789012|{fleet.role_arn}"
+                              f"|{world['org']['user'].email}|scope=tree|{o['issued_at']}")
+    assert o["fingerprint"] == fleet_charters.fingerprint(jkt)
+    assert len(o["fingerprint"].split(" ")) == 8 and o["fingerprint"].upper() == o["fingerprint"]
+    assert o["can_sign"] is True and o["mine"] is None
+
+
+def test_an_admin_approves_once_with_their_own_vault_key(world):
+    res = _approve(world)
+    assert res.status_code == 200, res.content
+    c = FleetCharter.objects.get()
+    assert c.signer == world["org"]["user"] and c.tree_root == "connect"
+    assert c.ecdh_jkt == device_keys.thumbprint(ECDH)
+    assert res.json()[0]["mine"]["fingerprint"] == fleet_charters.fingerprint(c.ecdh_jkt)
+    # Signing again replaces it: one live approval per person.
+    assert _approve(world).status_code == 200
+    assert FleetCharter.objects.filter(withdrawn_at__isnull=True).count() == 1
+
+
+def test_a_signature_over_anything_else_is_refused(world):
+    assert _approve(world, tamper="x").status_code == 422
+    assert not FleetCharter.objects.exists()
+
+
+def test_an_old_statement_is_refused(world):
+    old = (timezone.now() - dt.timedelta(hours=2)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    assert _approve(world, issued_at=old).status_code == 422
+
+
+def test_approving_needs_a_passkey(world):
+    c = Client()
+    c.force_login(world["org"]["user"])  # no step-up
+    res = _approve(world, client=c)
+    assert res.status_code in (401, 403)
+    assert not FleetCharter.objects.exists()
+
+
+def test_someone_who_is_not_an_admin_of_the_org_cannot_see_or_sign(world):
+    other = get_user_model().objects.create_user(username="mallory", email="m@example.com")
+    c = Client()
+    c.force_login(other)
+    grant_step_up(c)
+    assert c.get(f"{FLEETS}{world['fleet'].pk}/charter").status_code == 404
+
+
+def test_a_keeper_is_handed_the_charter_for_a_waiting_fleet_machine(world):
+    _approve(world)
+    item = {"pending": zk.pending_targets(world["hal"])}
+    got = vault_keeper._charters(world["hal"].workspace_id, item["pending"])
+    assert got["tree"] == "connect"
+    [c] = got["charters"]
+    assert c["ecdh_jkt"] == world["key"].ecdh_jkt and c["by_public_jwk"] == world["jwk"]
+    VaultKeeperCharterOut(**c)  # what the keeper route serves
+    assert fleet_charters.msg(**{k: c[k] for k in ("tree_root", "fleet_id", "ecdh_jkt", "aws_account",
+                                                   "role_arn", "owner", "issued_at")}) == \
+        fleet_charters.msg_of(FleetCharter.objects.get())
+    # Another organisation's vault is handed nothing.
+    assert vault_keeper._charters("elsewhere", item["pending"])["charters"] == []
+
+
+def test_a_chartered_machine_is_the_keepers_to_let_in(world):
+    assert zk.wrap_route(world["hal"], world["key"]) != "keeper"
+    _approve(world)
+    assert zk.wrap_route(world["hal"], world["key"]) == "keeper"
+    rows = {r["slug"]: r for r in world["org"]["browser"].get(f"{FLEETS}{world['fleet'].pk}/agents").json()}
+    assert rows["hal"]["status"] == "waiting" and "keeper" in rows["hal"]["detail"]
+
+
+def test_withdrawing_or_retiring_the_fleet_ends_it(world):
+    _approve(world)
+    res = world["org"]["browser"].post(f"{FLEETS}{world['fleet'].pk}/charter/withdraw", data={},
+                                       content_type="application/json")
+    assert res.status_code == 200, res.content
+    assert zk.wrap_route(world["hal"], world["key"]) != "keeper"
+    _approve(world)
+    fleets.retire(world["fleet"])
+    assert not FleetCharter.objects.filter(withdrawn_at__isnull=True).exists()

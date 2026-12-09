@@ -26,7 +26,7 @@ import {
 import { type Unlocked } from './userKey'
 import { hasRecoveryCode } from './userKeySetup'
 import { type Target, openVk, targetOf, wrapTo } from './agentVault'
-import { recordGranted, rotateWith } from './agentKeyOps'
+import { recordGranted, rotateWith, selfTarget } from './agentKeyOps'
 
 
 // ---- a workspace vault: a runner's own ----
@@ -54,7 +54,11 @@ export async function makeWorkspaceVaultKey(vaultId: string, me: Unlocked): Prom
     const t = targetOf(p)
     if (t && !(t.kind === 'member' && t.target === me.userId)) wraps.push(await wrapTo(vk, state.agent_id, kv, t))
   }
-  return enableWorkspaceVaultZk(vaultId, { kv, wraps, values: [] })
+  const out = await enableWorkspaceVaultZk(vaultId, { kv, wraps, values: [] })
+  // Its keepers' record starts with me and everyone this first key went to.
+  await recordGranted(out, vk, [selfTarget(me), ...state.pending], (b) => putWorkspaceVaultPins(vaultId, b),
+    () => getWorkspaceVaultZk(vaultId))
+  return out
 }
 
 /** Give everyone and every machine waiting a copy of the vault's key, opened with mine. */
@@ -70,7 +74,7 @@ export async function grantWorkspaceVaultPending(
   const wraps = await Promise.all(targets.map((t) => wrapTo(vk, state.agent_id, state.kv, t)))
   const out = await addWorkspaceVaultWraps(vaultId, { kv: state.kv, wraps })
   // This grant is what confirms each person's key (a first one, or a new one): record it.
-  await recordGranted(state, vk, pending, (b) => putWorkspaceVaultPins(vaultId, b),
+  await recordGranted(state, vk, [selfTarget(me), ...pending], (b) => putWorkspaceVaultPins(vaultId, b),
     () => getWorkspaceVaultZk(vaultId))
   return out
 }
@@ -103,7 +107,8 @@ export async function rotateWorkspaceVaultKey(vaultId: string, me: Unlocked): Pr
   const state = await getWorkspaceVaultZk(vaultId, true)
   if (state.kv === 0) throw new Error('This vault has no key yet: make its key first.')
   return rotateWith(state, me, async () => { throw new Error('A recovery code is needed first.') },
-    (body) => rotateWorkspaceVaultZk(vaultId, body))
+    (body) => rotateWorkspaceVaultZk(vaultId, body),
+    (b) => putWorkspaceVaultPins(vaultId, b), () => getWorkspaceVaultZk(vaultId))
 }
 
 /** Open one value of a workspace vault in this browser, for someone who manages it and holds

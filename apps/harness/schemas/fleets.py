@@ -252,3 +252,52 @@ class RunnerFleetAgentOut(Schema):
     detail: str = ""
     #: People who hold the agent's vault key and manage its vault: who can give access.
     granters: list[str] = []
+
+
+class FleetCharterOut(Schema):
+    """One person's live approval of a fleet for their organisation's vaults."""
+
+    id: uuid.UUID
+    tree_root: str
+    ecdh_jkt: str
+    fingerprint: str
+    by_email: str
+    issued_at: str
+    created_at: dt.datetime
+
+
+class FleetCharterOfferOut(Schema):
+    """One organisation a fleet serves, and the statement an admin of it signs to let the
+    fleet open every vault of that organisation (`fleet_charters`). `statement` is what
+    is signed, fields joined; `fingerprint` is the fleet key's, as `fleet.sh up` prints it."""
+
+    #: None for the fleet's own tree, else the `RunnerFleetTree` id.
+    tree: uuid.UUID | None = None
+    fleet_name: str
+    tree_root: str
+    fleet_id: str
+    ecdh_jkt: str
+    ecdh_public_jwk: dict
+    aws_account: str
+    role_arn: str
+    owner: str
+    issued_at: str
+    statement: str
+    fingerprint: str
+    #: The caller may sign: an admin of `tree_root` with a vault key of their own.
+    can_sign: bool
+    mine: FleetCharterOut | None = None
+    charters: list[FleetCharterOut] = []
+
+
+class FleetCharterIn(Schema):
+    """Your signature over the offer's statement, made in your browser with your vault key."""
+
+    tree: uuid.UUID | None = None
+    issued_at: str = Field(max_length=40)
+    by_jkt: str = Field(max_length=64)
+    sig: str = Field(max_length=128)
+
+
+class FleetCharterWithdrawIn(Schema):
+    tree: uuid.UUID | None = None

@@ -288,6 +288,21 @@ assert len(der) >= 65 and der[-65] == 4, "not a P-256 key"
 b64u = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 print(json.dumps({"kty": "EC", "crv": "P-256", "x": b64u(der[-64:-32]), "y": b64u(der[-32:])}))'
 }
+fingerprint_of_der() {  # <base64 DER> — the key's fingerprint as the fleet page shows it
+  # RFC 7638 thumbprint of the public JWK, alphanumerics upper-cased, 8 groups of four
+  # (fleet_charters.fingerprint, vault/zk.ts fingerprint). Read from KMS with YOUR AWS
+  # login, so compare it with the fleet page before approving the fleet for your vaults.
+  DER="$1" python3 -c 'import base64, hashlib, json, os
+der = base64.b64decode(os.environ["DER"].strip())
+assert len(der) >= 65 and der[-65] == 4, "not a P-256 key"
+b64u = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+jwk = {"crv": "P-256", "kty": "EC", "x": b64u(der[-64:-32]), "y": b64u(der[-32:])}
+jkt = b64u(hashlib.sha256(json.dumps(jwk, separators=(",", ":"), sort_keys=True).encode()).digest())
+flat = "".join(c for c in jkt if c.isalnum()).upper()[:32]
+print(" ".join(flat[i:i + 4] for i in range(0, len(flat), 4)))'
+}
+echo ">> fleet key fingerprint (from KMS): $(fingerprint_of_der "$ECDH_DER")"
+echo "   compare it with the fleet page's before approving the fleet for your organisation's vaults"
 offer_trees() {  # every other tree: offered to canopy-web, its approve link printed
   local ws der body tree_id
   for ws in ${REMOVE_TREES//,/ }; do
@@ -303,6 +318,7 @@ print(next((t["id"] for t in json.load(open(sys.argv[1])).get("trees", []) if t[
       || die "no KMS key for tree $ws (alias/canopy-runner-ecdh/${STACK}/${ws})"
     body=$(WS="$ws" JWK="$(jwk_of_der "$der")" python3 -c 'import json,os
 print(json.dumps({"workspace": os.environ["WS"], "ecdh_public_jwk": json.loads(os.environ["JWK"])}))')
+    echo "   tree $ws key fingerprint (from KMS): $(fingerprint_of_der "$der")"
     canopy POST "/api/harness/runner-fleets/${FLEET_ID}/trees" "$body" > "$TMPC/tree.json"
     [[ "$(cat "$TMPC/code")" == "201" ]] \
       || die "canopy-web refused tree $ws (HTTP $(cat "$TMPC/code")): $(cat "$TMPC/tree.json")"
