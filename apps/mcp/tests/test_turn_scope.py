@@ -127,6 +127,32 @@ def test_it_fails_closed(w, mutate):
     assert async_to_sync(CanopyPATVerifier().verify_token)(raw) is None
 
 
+@pytest.mark.parametrize("note, verifies", [
+    ("created session 'c-harden-github-actions-aws-against-7fe8'", True),   # laptop handoff
+    ("created session 'c-x' (rehydrated)", True),
+    ("", False),                                                         # work really ended
+    ("replied; created session 'c-x' later", False),                    # only the runner's note
+])
+def test_a_laptop_turn_that_handed_off_to_its_session_keeps_the_token(w, note, verifies):
+    """A laptop runner finishes the turn when emdash has the session, seconds in; the
+    session works on for an hour with this token. Its finish is the START of the work,
+    so AFTER_FINISH from it must not void the token."""
+    turn = _email_turn(w["agent"])
+    raw = caller_tokens.mint(turn)
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE, result_note=note,
+                                           finished_at=timezone.now() - timedelta(hours=1))
+    assert (async_to_sync(CanopyPATVerifier().verify_token)(raw) is not None) is verifies
+
+
+def test_a_handed_off_turns_token_still_dies_with_its_lifetime(w):
+    turn = _email_turn(w["agent"])
+    raw = caller_tokens.mint(turn)
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE, result_note="created session 'c-x'",
+                                           finished_at=timezone.now() - timedelta(hours=1))
+    CallerToken.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
+    assert async_to_sync(CanopyPATVerifier().verify_token)(raw) is None
+
+
 def test_a_full_turn_in_the_conversation_voids_the_token(w):
     """A confined conversation should only hold confined turns; if its current
     turn is not one, the token stands for nothing rather than for everything."""
