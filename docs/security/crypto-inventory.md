@@ -109,3 +109,62 @@ HNDL · algorithm or version field · rotation path · migration target and phas
 | canopy | `src/orchestrator/device_key.py:914-950` | DPoP, header fixed to `ES256` (`:944`) | machine requests to canopy-web | transit | low | JWS `alg` | re-enroll | ML-DSA when hardware allows. 2028-31 |
 | canopy | `src/orchestrator/vault_zk.py:248-391` | PRF / 2SKD / recovery seals (symmetric) | a person's keyset scalar on the CLI | rest | low | yes | re-seal | also carry the ML-KEM seed. Q1-Q2 2027 |
 | canopy | `src/orchestrator/canopy_web.py:21`; `sign_in_cli.py:110,150` | plaintext 0600 bearer token files | canopy-web PATs | rest (laptop) | low (no crypto) | n/a | PAT rotation | hygiene: OS keychain or DPoP-bound tokens |
+
+## Already fine
+
+These need no change for post-quantum. Grover's algorithm at most halves symmetric security,
+and hash and MAC strength is unaffected in practice.
+
+- **AES-256-GCM**: vault values `zk1`, keyset seals, recovery wraps, messaging channel
+  ciphertext, listen frames.
+- **SHA-2 and HMAC-SHA256**: token hashes (canopy-web `apps/tokens/models.py:46`, connect-labs
+  `mcp/models.py:19-27`, ace-web `apps/auth/models.py:66`), webhook signatures, Django signing,
+  de-identification pseudonyms, connection writer MACs.
+- **Argon2** first in `PASSWORD_HASHERS` (connect-labs `base.py:233`, ace-web `base.py:195`).
+- **Random bearer tokens** from `secrets.token_urlsafe(32)`.
+- **Fernet** (AES-128-CBC + HMAC-SHA256) everywhere it is used. AES-128 is still approved;
+  moving to AES-256-GCM is optional and can follow key rotation (2028-31).
+- **pyca `cryptography` 50.0.1** (canopy-web and connect-labs lock files) already ships ML-KEM-768
+  and ML-KEM-1024 (`cryptography.hazmat.primitives.asymmetric.mlkem`) and ML-DSA, so the
+  Python side of the migration needs no new dependency.
+
+## Non-PQ hygiene findings
+
+Found while building this. None is quantum-related; several are more urgent than the PQ work.
+
+| Finding | Where | Fix |
+|---|---|---|
+| Redis without TLS (and, in labs, without AUTH) on the shared ElastiCache | connect-labs `deploy/task-definitions/web.json:47,127`, `worker.json:53,77`; ace-web `config/settings/base.py:112`; canopy-web takes `REDIS_URL` from Secrets Manager (`deploy/aws/canopy-web.cfn.yaml:567`) and sets no TLS in code | ElastiCache in-transit encryption, `rediss://`, AUTH |
+| No `sslmode=verify-full` on RDS; no RDS CA bundle in any repo | connect-labs `config/settings/base.py:80-100`; ace-web `config/settings/production.py:38-60`; canopy-web `config/settings/connectlabs.py:80`, `config/db_pool.py` | add `sslmode=verify-full` + the RDS CA bundle (or put it in each `DATABASE_URL` and check) |
+| ace-web: two encrypted columns are keyed by `SECRET_KEY` | `apps/service_accounts/encryption.py:16` (SHA-256 of it); `apps/common/models.py:37` (django-cryptography falls back to PBKDF2 of it, because `CRYPTOGRAPHY_KEY` is unset and `FIELD_ENCRYPTION_KEY` is never read) | set `CRYPTOGRAPHY_KEY`; give service accounts a dedicated, versioned key; add re-encrypt commands. Until then `SECRET_KEY` cannot be rotated |
+| connect-labs is public; prod output and a demo session key are printed (sealed) into its Actions logs | `.github/workflows/run-labs-command.yml`; walkthrough `seed.py` scripts | keep envelopes out of public logs, or make the repo private |
+| The `sealed_output` recipient private key is written to disk | connect-labs `.claude/skills/labs-token-setup/request_agent_token.py:168-187` | keep it in memory |
+| No `SECRET_KEY_FALLBACKS` in connect-labs or ace-web | settings | add, so `SECRET_KEY` can rotate |
+| Floating base-image tags; connect-labs on bookworm (OpenSSL 3.0, no PQ TLS) | connect-labs `Dockerfile:10-11`; ace-web `Dockerfile:2`; canopy-web `Dockerfile:59` | pin by digest; move to trixie (OpenSSL 3.5) |
+| ALB TLS policy is not in any repo | `labs-jj-alb` | bring the listener into CloudFormation with the PQ policy |
+
+## Corrections to the earlier analysis
+
+The first pass (December 2026, before this inventory) said, and this inventory corrects:
+
+- **"`zks1` and vault endorsements carry no algorithm field."** Correct. But **`cc1` and the
+  private-attachment formats (`cf1`, `cfb1`) do carry `"alg": "ecdh-es"`**. Private
+  attachments were not listed as their own format.
+- **Missed exposures:** the listen relay (P-256 end-to-end audio and transcripts through
+  canopy-web, high in transit); the cloud runners' and fleets' KMS P-256 ECDH keys (same KMS
+  limit as the connections key); and two connect-labs demo seed scripts that print RSA-2048
+  sealed session keys into the public Actions log.
+- **"connect-labs `sealed_output` puts prod command output into Actions logs."** Only when the
+  workflow is given a recipient, and then only the ciphertext. Without one, plaintext stays in
+  CloudWatch (731-day retention). The high rating stands because the repo is public.
+- **"ace-web's service-account key is SHA256(SECRET_KEY) and can't be rotated."** True, and
+  it understates the problem: the user-credential column (`UserCredential.blob_encrypted`) is
+  also keyed from `SECRET_KEY` despite the `ACE_FIELD_ENCRYPTION_KEY` setting and its
+  production check, which protect nothing.
+- **"Django connects to RDS without `sslmode=verify-full`."** True for connect-labs (its own
+  infra file says verification is skipped) and for ace-web and canopy-web in code. Whether a
+  `DATABASE_URL` secret carries `sslmode` could not be checked without AWS access.
+- **Channel keys "never rotate".** True, and rotation cannot be done server-side alone: the
+  CommCare app keeps a channel key forever once it has one. See the connect-labs issue.
+- **Python ML-KEM support**: the earlier plan assumed a new library would be needed. pyca
+  `cryptography` 50.0.1, already pinned, has ML-KEM.
