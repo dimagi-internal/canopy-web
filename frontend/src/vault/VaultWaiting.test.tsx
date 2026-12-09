@@ -70,6 +70,28 @@ describe('VaultWaiting', () => {
     expect(memberWaiting(lb, { has_key: true })).toBe('made a new vault key: an admin must confirm it')
   })
 
+  it('says an admin gives a first grant once for someone no keeper has a record of, never a keeper', () => {
+    const lb = { email: 'lb@dimagi.com', user_id: 38, has_vault_key: true, has_copy: false,
+                 waiting_reason: 'not_pinned' as const, key_changed_at: null, key_jkt: 'abcd' }
+    render(
+      <AuthContext.Provider value={{ status: 'authenticated', user: { email: 'jj@dimagi.com', name: '', avatar_url: '' } as never }}>
+        <MemoryRouter initialEntries={['/w/dimagi/agents/eva']}>
+          <Routes>
+            <Route path="/w/:workspace/agents/:slug" element={
+              <VaultWaitingNote members={[jj, lb]} holders={{ has_key: true, people: ['jj@dimagi.com'], keepers: ['labs-cloud-1'] }} testId="note" />
+            } />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    )
+    const first = screen.getByTestId('note-first-grant').textContent ?? ''
+    expect(first).toContain('lb@dimagi.com is waiting for this vault’s key.')
+    expect(first).toContain('jj@dimagi.com must give access once')
+    expect(screen.getByTestId('note').textContent).not.toContain('passes it on by itself')
+    expect(screen.queryByTestId('note-key-changed')).toBeNull()
+    expect(memberWaiting(lb, { has_key: true })).toBe('waiting for an admin to give them access')
+  })
+
   it('tells the person themselves to send an admin the confirm link', () => {
     const lb = { email: 'lb@dimagi.com', user_id: 38, has_vault_key: true, has_copy: false,
                  waiting_reason: 'key_changed' as const, key_changed_at: '2026-12-01T10:00:00Z', key_jkt: 'abcd' }

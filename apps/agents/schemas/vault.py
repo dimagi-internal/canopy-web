@@ -118,10 +118,11 @@ class VaultMemberOut(StrictModel):
     #: copy is WAITING: a keeper or a person who holds it passes it on.
     has_copy: bool = False
     #: Why a WAITING member waits for a person, not a keeper: "key_changed" (they made a
-    #: new vault key, which keepers never pass the key to until an admin confirms it) or
-    #: "pin_conflict" (a keeper's record of their key disagrees). Null otherwise. For
-    #: display only (`credentials/keeper_refusals.py`).
-    waiting_reason: Literal["key_changed", "pin_conflict"] | None = None
+    #: new vault key, which keepers never pass the key to until an admin confirms it),
+    #: "pin_conflict" (a keeper's record of their key disagrees) or "not_pinned" (no
+    #: keeper has a record of their key yet: an admin gives them access once). Null
+    #: otherwise. For display only (`credentials/keeper_refusals.py`).
+    waiting_reason: Literal["key_changed", "pin_conflict", "not_pinned"] | None = None
     #: When their current vault key was made, with a `waiting_reason`.
     key_changed_at: datetime | None = None
     #: Their current vault key's thumbprint, with a `waiting_reason`: what an admin
@@ -289,8 +290,9 @@ class VaultKeeperRefusalIn(StrictModel):
     #: binding id `vault:<uuid>` (its `agent_id`).
     vault: str
     user_id: int | str
-    #: "key_changed" (their vault key is not the one the keepers' record pinned) or
-    #: "pin_conflict" (the record itself disagrees). Anything else is dropped.
+    #: "key_changed" (their vault key is not the one the keepers' record pinned),
+    #: "pin_conflict" (the record itself disagrees) or "not_pinned" (no record of their
+    #: key). Anything else is dropped.
     reason: str
     #: Thumbprints: the key pinned for them (may be empty), and the key they have now.
     pinned_jkt: str = ""

@@ -3,9 +3,10 @@
 Under zero-knowledge only a holder of the vault key can give a copy to someone new.
 A runner that holds one (its device wrap at the current kv) is a holder, and it is
 online, so it can do what the "Give access" email asked a person to do. The box does
-the crypto and the TRUST CHECK (canopy `vault zk keep`: a member's key is pinned on
-first sight, a machine needs an endorsement from a person it trusts); canopy-web only
-says who is waiting and stores what comes back.
+the crypto and the TRUST CHECK (canopy `vault zk keep`: a member only when their key is
+already in the keepers' record or the box's own pins, never on first sight; a machine
+needs an endorsement, for this vault, by such a person); canopy-web only says who is
+waiting and stores what comes back.
 
 What canopy-web enforces here, so a keeper adds no authority of its own:
 

@@ -669,15 +669,17 @@ class ZkGrantNotice(models.Model):
 class VaultKeeperRefusal(models.Model):
     """A keeper refused to pass a vault's key on to a PERSON, as that keeper last reported
     (`credentials/keeper_refusals.py`): their vault key is not the one the keepers' record
-    pinned for them (`key_changed`), or the record itself disagrees (`pin_conflict`).
+    pinned for them (`key_changed`), the record itself disagrees (`pin_conflict`), or no keeper
+    has a record of their key at all (`not_pinned`: an owner or admin gives them access once
+    from their browser, which records it).
 
     One row per (runner, vault, person); each report REPLACES the runner's whole set. It
     is for display only — it tells the person and the vault's admins that a person, not a
     keeper, must let them in — and never decides who may hold a copy. A row stops counting
     the moment the person holds a copy, or their vault key is no longer `current_jkt`."""
 
-    KEY_CHANGED, PIN_CONFLICT = "key_changed", "pin_conflict"
-    REASONS = (KEY_CHANGED, PIN_CONFLICT)
+    KEY_CHANGED, PIN_CONFLICT, NOT_PINNED = "key_changed", "pin_conflict", "not_pinned"
+    REASONS = (KEY_CHANGED, PIN_CONFLICT, NOT_PINNED)
 
     runner = models.ForeignKey("harness.Runner", on_delete=models.CASCADE, related_name="+")
     #: An agent's vault or a workspace vault: each agent has its `Vault` row.

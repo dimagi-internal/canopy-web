@@ -2292,6 +2292,24 @@ def test_each_report_replaces_the_runners_set_and_an_empty_one_clears_it(fleet):
     assert _members_by_email(fleet)["ed3@dimagi.com"]["waiting_reason"] is None
 
 
+def test_a_not_pinned_refusal_shows_on_the_members_row_but_asks_nobody_to_confirm_a_key(fleet):
+    """A keeper with no record of someone's key waits for a person to give them access
+    once: shown on the vault's page, never on the confirm page or the person's own list,
+    and never ahead of a changed key another keeper reported."""
+    assert _enable(fleet).status_code == 200
+    ed, priv = _editor_with_a_key(fleet, name="ed12")
+    row = {"vault": "eva", "user_id": ed.pk, "reason": "not_pinned", "current_jkt": _jkt(priv)}
+    assert _report(fleet, [row]).json() == {"stored": 1}
+    assert _members_by_email(fleet)["ed12@dimagi.com"]["waiting_reason"] == "not_pinned"
+    assert fleet.client.get(f"/api/w/connect/vault-waits/{ed.pk}").json()["vaults"] == []
+    assert ("member", str(ed.pk)) in {(t["kind"], t["target"]) for t in zk.pending_targets(fleet.agent)}
+    other = Runner.objects.create(name="other-keeper", kind=Runner.CLOUD, owner=fleet.user, workspace=fleet.ws)
+    VaultKeeperRefusal.objects.create(runner=other, vault=VaultKeeperRefusal.objects.get().vault, user=ed,
+                                      reason="key_changed", current_jkt=_jkt(priv),
+                                      first_seen_at=timezone.now(), last_seen_at=timezone.now())
+    assert _members_by_email(fleet)["ed12@dimagi.com"]["waiting_reason"] == "key_changed"
+
+
 def test_a_refusal_is_stale_once_they_hold_a_copy_or_their_key_moved_on(fleet):
     assert _enable(fleet).status_code == 200
     ed, priv = _editor_with_a_key(fleet, name="ed4")
