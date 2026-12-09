@@ -98,6 +98,8 @@ class ZkTargetOut(StrictModel):
     label: str = ""
     device_kind: str = ""
     email: str = ""
+    #: Members: their role in the vault (owner, admin, member), recorded in its signed record.
+    role: str = ""
     #: Devices of a runner fleet: the fleet, whose page lets every machine in at once.
     fleet_id: str = ""
     fleet_name: str = ""
@@ -310,25 +312,25 @@ class VaultKeeperRefusalsOut(StrictModel):
     stored: int
 
 
-class VaultKeeperCharterOut(StrictModel):
-    """A fleet charter (`apps/harness/fleet_charters.py`): an admin's signed approval of a
-    fleet's ECDH key for every vault of their organisation. The keeper rebuilds the
-    statement from these fields, verifies `sig` with `by_public_jwk` (whose thumbprint must
-    be `by_jkt`), and counts it only when it trusts `by` for the vault it keeps."""
+class VaultKeeperRotateOut(StrictModel):
+    """A vault waiting for a keeper to give it a fresh key (`Vault.keeper_rotate`)."""
 
-    tree_root: str
-    fleet_id: str
-    ecdh_jkt: str
-    aws_account: str
-    role_arn: str
-    owner: str
-    issued_at: str
-    scope: str = "tree"
-    sig: str
-    by: str
-    by_email: str = ""
-    by_jkt: str
-    by_public_jwk: dict[str, Any] | None = None
+    #: ECDH thumbprints of the machines the new key must not reach on a charter alone.
+    leave_out: list[str]
+    #: Every copy of the current key, with its holder's current public key.
+    wraps: list[ZkWrapOut]
+    #: Every value's ciphertext, by name, to re-encrypt under the new key.
+    values: dict[str, str]
+    #: Where the keeper posts the new key (`VaultKeeperRotateIn`).
+    path: str
+
+
+class VaultKeeperRotateIn(StrictModel):
+    new_kv: int
+    wraps: list[ZkWrapIn]
+    values: list[ZkValueIn] = Field(default_factory=list)
+    #: The vault's record, carried to the new key (`zk1` under it, name `~keeper-pins`).
+    pins: str = ""
 
 
 class VaultKeeperAgentOut(StrictModel):
@@ -349,10 +351,11 @@ class VaultKeeperAgentOut(StrictModel):
     #: The keepers' shared record, and where to write it back.
     pins: VaultKeeperPinsOut = VaultKeeperPinsOut()
     pins_path: str = ""
-    #: The organisation (root workspace) the vault is in, and the fleet charters for it
-    #: naming a waiting machine's ECDH key.
-    tree: str = ""
-    charters: list[VaultKeeperCharterOut] = Field(default_factory=list)
+    #: Signatures of fleet charters that were withdrawn: a keeper counts none of them,
+    #: even one still in the vault's own record.
+    withdrawn: list[str] = Field(default_factory=list)
+    #: Set when the vault waits for a keeper to give it a fresh key.
+    rotate: VaultKeeperRotateOut | None = None
 
 
 class VaultKeeperRecipientOut(StrictModel):

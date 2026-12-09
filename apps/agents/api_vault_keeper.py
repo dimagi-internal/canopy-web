@@ -30,6 +30,7 @@ from .schemas import (
     VaultKeeperPinsOut,
     VaultKeeperRefusalsIn,
     VaultKeeperRefusalsOut,
+    VaultKeeperRotateIn,
     ZkWrapsIn,
 )
 
@@ -127,6 +128,43 @@ def post_vault_keeper_workspace_wraps(request: HttpRequest, runner_id: uuid.UUID
     except zk.ZkError as exc:
         raise zk_problem(exc) from exc
     return VaultKeeperGrantOut(granted=n)
+
+
+def _rotate(request, runner_id, vault, payload: VaultKeeperRotateIn) -> VaultKeeperGrantOut:
+    runner = runner_or_404(request, runner_id)
+    if vault is None:
+        raise zk_problem(zk.ZkError(404, "no_such_vault", "no such vault"))
+    try:
+        vault_keeper.rotate(runner, vault, new_kv=payload.new_kv, wraps=payload.wraps, values=payload.values,
+                            pins=payload.pins)
+    except zk.ZkError as exc:
+        raise zk_problem(exc) from exc
+    return VaultKeeperGrantOut(granted=len(payload.wraps))
+
+
+@router.post("/runners/{runner_id}/vault-keeper/{slug}/rotate", response=VaultKeeperGrantOut,
+             summary="A keeper gives an agent's vault a fresh key after a fleet's approval ended")
+@gate("runner", setting=True,
+      step_up="runner protocol: a box's own token; the values are ciphertext under a key only holders open")
+def post_vault_keeper_rotate(request: HttpRequest, runner_id: uuid.UUID, slug: str,
+                             payload: VaultKeeperRotateIn) -> VaultKeeperGrantOut:
+    """`{new_kv, wraps, values, pins}`. Refused (403 `zk_not_a_holder`) unless this box
+    holds the agent's current key, and (409 `zk_no_rotation_due`) unless the vault is
+    marked for rotation. `granted` is how many copies of the new key were stored."""
+
+    agent = Agent.objects.filter(slug=slug).first()
+    return _rotate(request, runner_id, vault_members.vault_for_agent(agent) if agent else None, payload)
+
+
+@router.post("/runners/{runner_id}/vault-keeper/vaults/{vault_id}/rotate", response=VaultKeeperGrantOut,
+             summary="A keeper gives a workspace vault a fresh key after a fleet's approval ended")
+@gate("runner", setting=True,
+      step_up="runner protocol: a box's own token; the values are ciphertext under a key only holders open")
+def post_vault_keeper_workspace_rotate(request: HttpRequest, runner_id: uuid.UUID, vault_id: uuid.UUID,
+                                       payload: VaultKeeperRotateIn) -> VaultKeeperGrantOut:
+    """As for an agent's vault."""
+
+    return _rotate(request, runner_id, Vault.objects.filter(pk=vault_id, kind=Vault.WORKSPACE).first(), payload)
 
 
 def _put_pins(request, runner_id, vault, payload: VaultKeeperPinsIn) -> VaultKeeperPinsOut:

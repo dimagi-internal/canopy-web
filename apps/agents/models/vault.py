@@ -343,6 +343,11 @@ class Vault(models.Model):
     keeper_pins_zk = models.TextField(blank=True, default="")
     keeper_pins_kv = models.PositiveIntegerField(default=0)
     keeper_pins_version = models.PositiveIntegerField(default=0)
+    #: ECDH key thumbprints of machines the next keeper rotation of this vault leaves out:
+    #: a fleet whose approval for the vault's organisation was withdrawn (or that was
+    #: retired) still holds the current key, so a keeper gives the vault a fresh one
+    #: (`credentials/vault_keeper.py` § rotation). Emptied by the rotation.
+    keeper_rotate = models.JSONField(default=list, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
                                    related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)

@@ -57,6 +57,8 @@ from .models import RunnerCredentialSet, RunnerFleet, RunnerFleetReplacement, Ru
 from .schemas import (
     FleetCharterIn,
     FleetCharterOfferOut,
+    FleetCharterRecordOut,
+    FleetCharterVaultOut,
     FleetCharterWithdrawIn,
     RunnerFleetAgentOut,
     RunnerFleetIn,
@@ -141,6 +143,28 @@ def _tree_or_404(request: HttpRequest, tree_id: uuid.UUID) -> RunnerFleetTree:
                             or fleets.is_tree_admin(request.user, tree)):
         raise HttpError(404, "fleet tree not found")
     return tree
+
+
+@router.get("/charters/mine", response=list[FleetCharterRecordOut],
+            summary="Your live fleet approvals for a workspace's organisation, to put in a new vault")
+@gate("self")  # the caller's own approvals only
+def list_my_fleet_charters(request: HttpRequest, agent: str = "", vault: str = ""):
+    """Each fleet approval you signed for the organisation an agent's vault (`agent`, its
+    slug) or a workspace vault (`vault`, its id) is in, with your signature: a browser
+    making a vault's first key writes them into its signed record, so a new agent reaches
+    the fleets you approved with nobody asked. The browser checks each one is signed by
+    your own key before it writes it. Empty for a vault that does not exist."""
+    from apps.agents.models import Agent, Vault  # noqa: PLC0415 — agents imports harness
+
+    ws = ""
+    if agent:
+        ws = Agent.objects.filter(slug=agent).values_list("workspace_id", flat=True).first() or ""
+    elif vault:
+        try:
+            ws = Vault.objects.filter(pk=uuid.UUID(vault)).values_list("workspace_id", flat=True).first() or ""
+        except ValueError:
+            ws = ""
+    return fleet_charters.mine_for_record(request.user, fleets.tree_root(ws)) if ws else []
 
 
 @router.get("/trees/{tree_id}", response=RunnerFleetTreeOut, summary="A workspace tree a runner fleet serves")
@@ -346,6 +370,24 @@ def sign_runner_fleet_charter(request: HttpRequest, fleet_id: uuid.UUID, payload
     return fleet_charters.offers_for(fleet, request.user)
 
 
+@router.get("/{fleet_id}/charter/vaults", response=list[FleetCharterVaultOut],
+            summary="The organisation's vaults an approval of this fleet is written into")
+@gate("runners.route")  # an admin of the organisation's root, who may approve the fleet for it
+def get_runner_fleet_charter_vaults(request: HttpRequest, fleet_id: uuid.UUID, tree: uuid.UUID | None = None):
+    """Every vault of the organisation (agents' and workspace vaults) with a key: whether
+    you are its owner or admin and hold a copy of its current key. Approving writes the
+    approval into the signed record of each one you can open; the rest are listed so a
+    person who can open them does it."""
+    fleet = _charter_fleet_or_404(request, fleet_id)
+    holder = fleet_charters.holder_for(fleet, tree)
+    if holder is None:
+        raise HttpError(404, "fleet tree not found")
+    root = fleet_charters.tree_root_of(holder)
+    if not fleet_charters.may_sign(request.user, root):
+        raise HttpError(404, "fleet not found")
+    return fleet_charters.vaults_for(request.user, root)
+
+
 @router.post("/{fleet_id}/charter/withdraw", response=list[FleetCharterOfferOut],
              summary="Withdraw approvals of a runner fleet for an organisation's vaults")
 # the signer, the fleet's owner, or an admin of the organisation's root: keepers stop giving
@@ -353,8 +395,9 @@ def sign_runner_fleet_charter(request: HttpRequest, fleet_id: uuid.UUID, payload
 @gate("self", "runners.route", kind="action")
 def withdraw_runner_fleet_charter(request: HttpRequest, fleet_id: uuid.UUID, payload: FleetCharterWithdrawIn):
     """Every live approval of this fleet's key for the organisation you may withdraw: yours,
-    or all of them if you own the fleet or administer the organisation. Copies of vault keys
-    already given stay until each vault's key is changed."""
+    or all of them if you own the fleet or administer the organisation. Keepers stop giving
+    vaults to the fleet on it, and give every vault of the organisation the fleet holds a
+    copy of a fresh key without it."""
     fleet = _charter_fleet_or_404(request, fleet_id)
     holder = fleet_charters.holder_for(fleet, payload.tree)
     if holder is None:

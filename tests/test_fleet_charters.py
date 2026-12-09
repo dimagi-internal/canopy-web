@@ -6,8 +6,11 @@ The rules these hold:
   role, its owner and when; the fingerprint is the browser's and `fleet.sh`'s;
 - only an admin of the organisation's root with a vault key signs, behind a passkey, with
   their OWN vault key, over a fresh `issued_at`; a bad signature is refused;
-- a keeper is handed every live charter of the vault's organisation that names a waiting
-  machine's ECDH key, with the signer's current key, and nothing for another organisation;
+- a keeper trusts only charters inside a vault's own signed record (canopy `vault_record`):
+  canopy-web hands it the WITHDRAWN ones, so it stops counting them, and the approving
+  browser is told every vault of the organisation to write the charter into;
+- withdrawing marks every vault of the organisation the fleet holds a copy of for a keeper
+  rotation that leaves the fleet out;
 - a chartered fleet machine is the keeper's to let in (`wrap_route`), so the fleet page
   says a keeper is passing it on instead of asking for a person;
 - withdrawing, or retiring the fleet, ends it.
@@ -25,9 +28,8 @@ from django.contrib.auth import get_user_model
 from django.test import Client
 from django.utils import timezone
 
-from apps.agents.credentials import vault_keeper, zk
+from apps.agents.credentials import vault_members, zk
 from apps.agents.models import Agent, AgentVaultWrap
-from apps.agents.schemas.vault import VaultKeeperCharterOut
 from apps.harness import device_keys, fleet_charters, fleets
 from apps.harness.models import FleetCharter, Runner, RunnerAssignment, RunnerDeviceKey
 from apps.passkeys.models import UserVaultKeyset
@@ -158,19 +160,26 @@ def test_someone_who_is_not_an_admin_of_the_org_cannot_see_or_sign(world):
     assert c.get(f"{FLEETS}{world['fleet'].pk}/charter").status_code == 404
 
 
-def test_a_keeper_is_handed_the_charter_for_a_waiting_fleet_machine(world):
+def test_the_approver_is_told_every_vault_of_the_organisation_and_which_they_can_open(world):
     _approve(world)
-    item = {"pending": zk.pending_targets(world["hal"])}
-    got = vault_keeper._charters(world["hal"].workspace_id, item["pending"])
-    assert got["tree"] == "connect"
-    [c] = got["charters"]
-    assert c["ecdh_jkt"] == world["key"].ecdh_jkt and c["by_public_jwk"] == world["jwk"]
-    VaultKeeperCharterOut(**c)  # what the keeper route serves
-    assert fleet_charters.msg(**{k: c[k] for k in ("tree_root", "fleet_id", "ecdh_jkt", "aws_account",
-                                                   "role_arn", "owner", "issued_at")}) == \
-        fleet_charters.msg_of(FleetCharter.objects.get())
-    # Another organisation's vault is handed nothing.
-    assert vault_keeper._charters("elsewhere", item["pending"])["charters"] == []
+    rows = world["org"]["browser"].get(f"{FLEETS}{world['fleet'].pk}/charter/vaults").json()
+    [hal] = [r for r in rows if r["slug"] == "hal"]
+    assert hal["kind"] == "agent" and hal["held"] is True and hal["role"] in ("owner", "admin")
+
+
+def test_a_withdrawn_charter_is_named_to_keepers_and_its_fleets_vaults_rotate(world):
+    _approve(world)
+    c = FleetCharter.objects.get()
+    assert fleet_charters.withdrawn_sigs("connect") == []
+    AgentVaultWrap.objects.create(agent=world["hal"], kv=1, kind=AgentVaultWrap.DEVICE, device_key=world["key"],
+                                  wrap={"alg": "ecdh-es", "epk": "x", "n": "y", "ct": "z"})
+    fleet_charters.withdraw(c, by=world["org"]["user"], why="withdrawn")
+    assert fleet_charters.withdrawn_sigs("connect") == [c.sig]
+    assert vault_members.vault_for_agent(world["hal"]).keeper_rotate == [world["key"].ecdh_jkt]
+    # Signing again is the same approval: the replaced one is not "withdrawn".
+    _approve(world)
+    _approve(world)
+    assert len(fleet_charters.withdrawn_sigs("connect")) == 1
 
 
 def test_a_chartered_machine_is_the_keepers_to_let_in(world):
@@ -190,3 +199,15 @@ def test_withdrawing_or_retiring_the_fleet_ends_it(world):
     _approve(world)
     fleets.retire(world["fleet"])
     assert not FleetCharter.objects.filter(withdrawn_at__isnull=True).exists()
+
+
+def test_a_new_vault_is_handed_my_own_approvals_for_its_organisation(world):
+    _approve(world)
+    browser = world["org"]["browser"]
+    [c] = browser.get(f"{FLEETS}charters/mine?agent=hal").json()
+    assert c["sig"] == FleetCharter.objects.get().sig and c["tree_root"] == "connect"
+    assert browser.get(f"{FLEETS}charters/mine?agent=nobody").json() == []
+    other = get_user_model().objects.create_user(username="ed", email="ed@example.com")
+    c2 = Client()
+    c2.force_login(other)
+    assert c2.get(f"{FLEETS}charters/mine?agent=hal").json() == []

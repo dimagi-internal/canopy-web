@@ -245,6 +245,7 @@ def _store(agent, facts=None) -> engine.Store:
         wrap_model=AgentVaultWrap, secret_model=AgentCredential, owner_kw={"agent": agent},
         eligible_devices=lambda: eligible_device_keys(agent, facts),
         eligible_members=lambda: eligible_members(agent, facts),
+        role_of=lambda uid: vault_members.role_in(vault_members.vault_for_agent(agent), uid),
         lock=lambda: _store(_locked(agent)), save_kv=save_kv,
         # A browser may seal a value to its recipients before the vault key exists.
         accepts_sealed=True,
@@ -307,9 +308,31 @@ def add_own_device_wraps(agent, *, kv: int, wraps: list, user) -> int:
     return add_wraps(agent, kv=kv, wraps=wraps, user=user, only_new=True)
 
 
-def rotate(agent, *, new_kv: int, wraps: list, values: list, user) -> None:
-    """A fresh vault key: replace every wrap and every value atomically."""
-    engine.rotate(_store(agent), new_kv=new_kv, wraps=wraps, values=values, user=user)
+def rotate(agent, *, new_kv: int, wraps: list, values: list, user, keeper: bool = False) -> None:
+    """A fresh vault key: replace every wrap and every value atomically. `keeper`: a
+    keeper's rotation (`vault_engine.rotate`)."""
+    with transaction.atomic():
+        engine.rotate(_store(agent), new_kv=new_kv, wraps=wraps, values=values, user=user, keeper=keeper)
+        vault = vault_members.vault_for_agent(agent)
+        if vault is not None:
+            settle_keeper_rotation(vault)
+
+
+def settle_keeper_rotation(vault) -> None:
+    """After any rotation: a vault marked for a keeper rotation (`Vault.keeper_rotate`) is
+    done once no copy of its new key is to a machine the mark leaves out. A person's
+    rotation that wrapped to one again leaves the mark, so a keeper still rotates."""
+    if not vault.keeper_rotate:
+        return
+    kv = vault.agent.zk_kv if vault.agent_id else vault.kv
+    rows = (AgentVaultWrap.objects.filter(agent_id=vault.agent_id) if vault.agent_id
+            else VaultKeyWrap.objects.filter(vault=vault))
+    still = set(rows.filter(kind="device", kv=kv, device_key__ecdh_jkt__in=vault.keeper_rotate)
+                .values_list("device_key__ecdh_jkt", flat=True))
+    left = [j for j in vault.keeper_rotate if j in still]
+    if left != vault.keeper_rotate:
+        vault.keeper_rotate = left
+        vault.save(update_fields=["keeper_rotate"])
 
 
 def forget_device_wraps(device_key) -> int:

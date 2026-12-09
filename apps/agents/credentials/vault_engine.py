@@ -53,6 +53,9 @@ class Store:
     #: Message tails.
     device_scope: str = ""
     member_scope: str = ""
+    #: A person's role in the vault (`owner`, `admin`, `member`), so the browser can record
+    #: it in the vault's signed record when it grants them.
+    role_of: Callable[[int], str] | None = None
 
     def wraps(self):
         return self.wrap_model.objects.filter(**self.owner_kw)
@@ -344,10 +347,16 @@ def add_wraps(store: Store, *, kv: int, wraps: list, user, only_new: bool = Fals
     return len(rows)
 
 
-def rotate(store: Store, *, new_kv: int, wraps: list, values: list, user) -> None:
+def rotate(store: Store, *, new_kv: int, wraps: list, values: list, user, keeper: bool = False) -> None:
     """A fresh vault key: replace every wrap and every value atomically. Every target
     that holds a wrap now and still qualifies must get one at new_kv — so a person or
-    machine removed since is left out, and the copy they kept opens nothing new."""
+    machine removed since is left out, and the copy they kept opens nothing new.
+
+    `keeper`: a keeper's rotation (`vault_keeper.rotate`) wraps only to holders it can
+    vouch for itself; whoever it leaves out shows as pending and is let in again the
+    usual way, so it is not refused for leaving someone out. It cannot make a recovery
+    code, so it needs only a copy for the person it works for; the vault's own recovery
+    code (if it had one) opens nothing new until a person rotates once from a browser."""
     with transaction.atomic():
         store = store.lock()
         if store.kv == 0:
@@ -356,13 +365,20 @@ def rotate(store: Store, *, new_kv: int, wraps: list, values: list, user) -> Non
             raise _zk.ZkError(409, "zk_kv_mismatch",
                           f"the vault key is at kv {store.kv}; rotate to kv {store.kv + 1}")
         rows = parse_wraps(store, new_kv, wraps, allow_recovery=True)
-        check_full_set(rows, user)
+        if keeper:
+            # A keeper cannot make a new recovery code (a person must see it); it must leave
+            # a person's copy, so the vault still opens with a passkey.
+            if not any(w.kind == "member" for w in rows) or not caller_can_open(rows, user):
+                raise _zk.ZkError(422, "zk_caller_wrap_required",
+                                  "a keeper's new key must go to the person the keeper works for")
+        else:
+            check_full_set(rows, user)
         given = {wrap_key(w) for w in rows}
         eligible = ({("device", k.pk) for k in store.eligible_devices()}
                     | {("member", k.user_id) for k in store.eligible_members()})
         current = {wrap_key(w) for w in store.wraps().filter(kv=store.kv) if w.kind != "recovery"}
         missing = sorted(str(k[1]) for k in (current & eligible) - given)
-        if missing:
+        if missing and not keeper:
             raise _zk.ZkError(422, "zk_rewrap_required",
                           "re-wrap for every remaining target; missing: " + ", ".join(missing))
         vals = parse_values(store, values)
@@ -385,9 +401,12 @@ def device_target(k) -> dict:
             "fleet_workspace": fleet.workspace_id if fleet else ""}
 
 
-def member_target(ks) -> dict:
-    return {"kind": "member", "target": str(ks.user_id), "email": ks.user.email,
-            "public_jwk": ks.public_jwk}
+def member_target(ks, role_of=None) -> dict:
+    out = {"kind": "member", "target": str(ks.user_id), "email": ks.user.email,
+           "public_jwk": ks.public_jwk}
+    if role_of is not None:
+        out["role"] = role_of(ks.user_id) or ""
+    return out
 
 
 def pending_targets(store: Store, *, has_key: bool) -> list[dict]:
@@ -395,7 +414,8 @@ def pending_targets(store: Store, *, has_key: bool) -> list[dict]:
     next. Before the key exists, every eligible principal (what enable wraps to)."""
     have = {wrap_key(w) for w in store.wraps().filter(kv=store.kv)} if has_key else set()
     out = [device_target(k) for k in store.eligible_devices() if ("device", k.pk) not in have]
-    out += [member_target(ks) for ks in store.eligible_members() if ("member", ks.user_id) not in have]
+    out += [member_target(ks, store.role_of) for ks in store.eligible_members()
+            if ("member", ks.user_id) not in have]
     return out
 
 

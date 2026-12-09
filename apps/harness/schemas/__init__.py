@@ -87,6 +87,8 @@ from .fleets import (  # noqa: F401
     FleetCharterIn,
     FleetCharterOfferOut,
     FleetCharterOut,
+    FleetCharterRecordOut,
+    FleetCharterVaultOut,
     FleetCharterWithdrawIn,
     RunnerFleetAgentOut,
     RunnerFleetIn,

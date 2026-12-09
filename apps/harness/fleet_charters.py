@@ -13,17 +13,20 @@ own AWS login, and what the fleet's page shows, so a person compares the key the
 really has with the one they sign for; canopy-web, which serves the page, cannot swap
 it unnoticed by someone who compares.
 
-What a charter does: a keeper (`canopy vault zk keep`) that holds the key of a vault in
-the tree wraps it to a waiting machine of the fleet when a charter names that machine's
-exact ECDH key and its signer is trusted FOR THAT VAULT (in the vault's encrypted record,
-or the keeper's own pins). The keeper verifies the signature itself; canopy-web's check
-here only refuses junk. So every agent of the organisation, those made later included,
-reaches the fleet with nobody asked, and canopy-web can neither forge a charter nor use
-one for a vault whose people never trusted its signer.
+What a charter does: the approving browser writes it into the signed record of every
+vault of the organisation it can open (the vault's own, under its key: `vault/record.ts`),
+and a keeper (`canopy vault zk keep`) wraps the vault's key to a waiting machine of the
+fleet only when a charter IN THAT VAULT'S RECORD names the machine's exact ECDH key and was
+signed by an owner or admin the record names. The keeper verifies both signatures itself;
+canopy-web's check here only refuses junk, and the copy kept here is for the page and for
+withdrawing. So every agent of the organisation reaches the fleet with nobody asked again,
+and canopy-web can neither forge a charter nor carry one to a vault it was not written to.
 
 A charter ends when its signer or the fleet's owner withdraws it, or the fleet (or its
-place serving the tree) is retired; keepers then stop granting on it. Copies already
-given stay until the vault's key is next rotated.
+place serving the tree) is retired. Keepers then stop granting on it (`withdrawn_sigs`),
+and every vault of the tree the fleet holds a copy of is marked for rotation
+(`Vault.keeper_rotate`): the next keeper pass gives it a fresh key without the fleet's
+machines and marks the charter revoked inside the record, so it cannot come back.
 """
 from __future__ import annotations
 
@@ -36,6 +39,9 @@ from apps.workspaces import permissions as perms
 
 from . import device_keys
 from .models import FleetCharter, RunnerFleet, RunnerFleetTree
+
+#: Why a charter is replaced when its signer signs again: the same approval, so not an end.
+SIGNED_AGAIN = "signed again"
 
 #: How far a signed `issued_at` may be from now when it is stored (clock skew, a slow touch).
 ISSUED_SKEW = dt.timedelta(minutes=15)
@@ -158,7 +164,7 @@ def sign(holder, user, *, issued_at: str, by_jkt: str, sig: str, now: dt.datetim
     with transaction.atomic():
         FleetCharter.objects.filter(ecdh_jkt=fields["ecdh_jkt"], tree_root=root, signer=user,
                                     withdrawn_at__isnull=True).update(
-            withdrawn_at=timezone.now(), withdrawn_by=user, withdrawn_why="signed again")
+            withdrawn_at=timezone.now(), withdrawn_by=user, withdrawn_why=SIGNED_AGAIN)
         try:
             c = FleetCharter.objects.create(
                 fleet=fleet, fleet_tree=tree, tree_root=root, ecdh_jkt=fields["ecdh_jkt"],
@@ -172,8 +178,10 @@ def sign(holder, user, *, issued_at: str, by_jkt: str, sig: str, now: dt.datetim
 
 def withdraw(c: FleetCharter, *, by=None, why: str = "") -> None:
     if c.withdrawn_at is None:
-        FleetCharter.objects.filter(pk=c.pk, withdrawn_at__isnull=True).update(
+        n = FleetCharter.objects.filter(pk=c.pk, withdrawn_at__isnull=True).update(
             withdrawn_at=timezone.now(), withdrawn_by=by, withdrawn_why=why[:200])
+        if n:
+            rotate_away(c.tree_root, c.ecdh_jkt)
 
 
 def withdraw_all(*, fleet: RunnerFleet | None = None, tree: RunnerFleetTree | None = None, by=None,
@@ -181,7 +189,55 @@ def withdraw_all(*, fleet: RunnerFleet | None = None, tree: RunnerFleetTree | No
     """End every live charter of a retired fleet (all its trees) or a retired tree."""
     qs = FleetCharter.objects.filter(withdrawn_at__isnull=True)
     qs = qs.filter(fleet=fleet) if fleet is not None else qs.filter(fleet_tree=tree)
-    return qs.update(withdrawn_at=timezone.now(), withdrawn_by=by, withdrawn_why=why[:200])
+    ending = set(qs.values_list("tree_root", "ecdh_jkt"))
+    n = qs.update(withdrawn_at=timezone.now(), withdrawn_by=by, withdrawn_why=why[:200])
+    for root, jkt in ending:
+        rotate_away(root, jkt)
+    return n
+
+
+def withdrawn_sigs(tree_root: str) -> list[str]:
+    """The signatures of every charter for `tree_root` that was withdrawn, or whose fleet
+    or tree was retired: a keeper counts none of them, even one still in a vault's record."""
+    ended = (FleetCharter.objects.filter(tree_root=tree_root)
+             .exclude(pk__in=live(FleetCharter.objects.filter(tree_root=tree_root)).values("pk"))
+             .exclude(withdrawn_why=SIGNED_AGAIN))
+    return sorted(set(ended.values_list("sig", flat=True)))
+
+
+def rotate_away(root: str, ecdh_jkt: str) -> int:
+    """Mark every vault of the tree whose CURRENT key a machine with `ecdh_jkt` holds for a
+    keeper rotation that leaves that key out (`Vault.keeper_rotate`). Returns how many."""
+    from apps.agents.credentials import keeper_doorbell, vault_members  # noqa: PLC0415 — agents imports harness
+    from apps.agents.models import AgentVaultWrap, Vault, VaultKeyWrap  # noqa: PLC0415 — as above
+    from apps.workspaces import services as wsvc  # noqa: PLC0415 — workspaces imports harness
+
+    vaults = []
+    for w in (AgentVaultWrap.objects.filter(kind="device", device_key__ecdh_jkt=ecdh_jkt)
+              .select_related("agent")):
+        if w.kv == w.agent.zk_kv and w.agent.workspace_id:
+            vaults.append((w.agent.workspace_id, lambda a=w.agent: vault_members.vault_for_agent(a)))
+    for w in (VaultKeyWrap.objects.filter(kind="device", device_key__ecdh_jkt=ecdh_jkt, vault__kind=Vault.WORKSPACE)
+              .select_related("vault")):
+        if w.kv == w.vault.kv:
+            vaults.append((w.vault.workspace_id, lambda v=w.vault: v))
+    roots = wsvc.tree_roots({ws for ws, _ in vaults}) if vaults else {}
+    marked = 0
+    for ws, get in vaults:
+        if roots.get(ws, ws) != root:
+            continue
+        v = get()
+        if v is None:
+            continue
+        with transaction.atomic():
+            v = Vault.objects.select_for_update().get(pk=v.pk)
+            if ecdh_jkt not in (v.keeper_rotate or []):
+                v.keeper_rotate = [*(v.keeper_rotate or []), ecdh_jkt]
+                v.save(update_fields=["keeper_rotate"])
+                marked += 1
+    if marked:
+        keeper_doorbell.ring()
+    return marked
 
 
 def may_withdraw(c: FleetCharter, user) -> bool:
@@ -197,23 +253,42 @@ def covering(tree_root: str, jkts) -> list[FleetCharter]:
     return list(live().filter(tree_root=tree_root, ecdh_jkt__in=jkts).select_related("signer"))
 
 
-def for_keeper(tree_root: str, pending: list) -> list[dict]:
-    """What a keeper checks a waiting fleet machine against: each live charter of the
-    vault's tree naming the ECDH key of a waiting device, with the signer's CURRENT vault
-    key (the keeper refuses one whose key changed since it was signed)."""
-    from apps.passkeys.models import UserVaultKeyset  # noqa: PLC0415 — passkeys imports harness
-
-    jkts = set()
-    for row in pending:
-        if isinstance(row, dict) and row.get("kind") == "device":
-            jkts.add(str(row.get("ecdh_jkt") or ""))
-    rows = covering(tree_root, jkts)
-    keys = {ks.user_id: ks.public_jwk for ks in UserVaultKeyset.objects.filter(user_id__in={c.signer_id for c in rows})}
+def mine_for_record(user, root: str) -> list[dict]:
+    """`user`'s live charters for `root`, in the shape a vault's signed record holds them."""
     return [{"tree_root": c.tree_root, "fleet_id": str(c.fleet_id), "ecdh_jkt": c.ecdh_jkt,
              "aws_account": c.aws_account, "role_arn": c.role_arn, "owner": c.owner_email,
              "issued_at": c.issued_at, "scope": "tree", "sig": c.sig, "by": str(c.signer_id),
-             "by_email": c.signer.email, "by_jkt": c.signer_jkt, "by_public_jwk": keys.get(c.signer_id)}
-            for c in rows if c.signer_id in keys]
+             "by_email": "", "by_jkt": c.signer_jkt}
+            for c in live(FleetCharter.objects.filter(tree_root=root, signer=user)).order_by("created_at")]
+
+
+def vaults_for(user, root: str) -> list[dict]:
+    """Every vault of the tree `root` with a key: kind, name, the person's role in it, and
+    whether they hold a copy of its current key (so their browser can write the charter
+    into its record)."""
+    from apps.agents.credentials import vault_members  # noqa: PLC0415 — agents imports harness
+    from apps.agents.models import Agent, AgentVaultWrap, Vault, VaultKeyWrap  # noqa: PLC0415 — as above
+    from apps.workspaces import services as wsvc  # noqa: PLC0415 — workspaces imports harness
+
+    agents = list(Agent.objects.filter(zk_kv__gt=0, workspace_id__isnull=False))
+    spaces = list(Vault.objects.filter(kind=Vault.WORKSPACE, kv__gt=0))
+    roots = wsvc.tree_roots({a.workspace_id for a in agents} | {v.workspace_id for v in spaces})
+    agents = [a for a in agents if roots.get(a.workspace_id, a.workspace_id) == root]
+    spaces = [v for v in spaces if roots.get(v.workspace_id, v.workspace_id) == root]
+    held_a = set(AgentVaultWrap.objects.filter(kind="member", user=user, agent__in=agents)
+                 .values_list("agent_id", "kv"))
+    held_v = set(VaultKeyWrap.objects.filter(kind="member", user=user, vault__in=spaces)
+                 .values_list("vault_id", "kv"))
+    out = []
+    with vault_members.read_once():
+        for a in sorted(agents, key=lambda a: a.slug):
+            out.append({"kind": "agent", "slug": a.slug, "vault_id": "", "name": a.slug,
+                        "role": vault_members.role_of(vault_members.vault_for_agent(a), user) or "",
+                        "held": (a.pk, a.zk_kv) in held_a})
+        for v in sorted(spaces, key=lambda v: v.name):
+            out.append({"kind": "workspace", "slug": "", "vault_id": str(v.pk), "name": v.name,
+                        "role": vault_members.role_of(v, user) or "", "held": (v.pk, v.kv) in held_v})
+    return out
 
 
 def out(c: FleetCharter) -> dict:
