@@ -124,6 +124,10 @@ APPS = {
         "ecr": ["labs-jj-ace-web", "labs-jj-ace-web-frontend"],
         "target_group": "labs-jj-ace-web-tg",
         "log_groups": ["/ecs/labs-jj-ace-web"],
+        # Its CFN stack rolls this service; the deploy's migrate and the
+        # backfill/sync workflows run this family. Nothing else (CloudTrail).
+        "ecs_services": ["labs-jj-ace-web"],
+        "task_families": ["labs-jj-ace-web"],
         "preflight": False,
         "metrics": False,
     },
@@ -144,6 +148,10 @@ APPS = {
         "ecr": ["labs-jj-commcare-connect"],
         "target_group": None,
         "log_groups": ["/ecs/labs-jj-web", "/ecs/labs-jj-worker"],
+        # deploy-labs.yml rolls both services and runs migrate as the web
+        # family; run-labs-command.yml runs the web family. Nothing else.
+        "ecs_services": ["labs-jj-web", "labs-jj-worker"],
+        "task_families": ["labs-jj-web", "labs-jj-worker"],
         "preflight": False,
         "metrics": True,
     },
@@ -220,7 +228,7 @@ def policy_for(app: str, cfg: dict) -> dict:
     if cfg.get("ecs_services"):
         # Scoped: this deployment may roll ITS service and run ITS task family,
         # and nothing else on the shared cluster. With these on "*" (below, and
-        # what ace-web/connect-labs still have), canopy-web's deploy credentials
+        # what the apps had before), one app's deploy credentials
         # could UpdateService ace-web's or connect-labs' service, or RunTask any
         # task definition in the account with the shared task roles — i.e. a
         # bad workflow on canopy-web reached every labs app. Agents ship to
