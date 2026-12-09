@@ -227,13 +227,14 @@ def conversation_recap(session: Session) -> str:
     the agent's replies newest first within `RECAP_BUDGET`, the oldest dropped first.
 
     A sensitive conversation's words reach only its own people: none are recapped,
-    and the agent is told to ask. Nor are a deleted conversation's, a sealed row's, or
+    and the agent is told to ask. Nor are a deleted conversation's, a sealed row's (it
+    stores no plaintext; a `cc1:` envelope in the text is skipped too), or
     an earlier move's own prompt. Secrets are scrubbed (`common.redact`): this text is
     stored again, as the transfer turn's prompt.
     """
-    from apps.common import redact  # noqa: PLC0415
+    from apps.common import redact  # noqa: PLC0415 — only a transfer's settle needs it
 
-    from . import conversation_keys, transcript_read  # noqa: PLC0415 — keep handoff's import light
+    from . import conversation_keys, transcript_read  # noqa: PLC0415 — only a transfer's settle needs them
 
     if sensitivity.is_sensitive(session):
         return ("\n**The conversation was NOT carried.** It holds a host's sensitive data, so "
@@ -248,8 +249,10 @@ def conversation_recap(session: Session) -> str:
         .values_list("prompt", flat=True)}
     rows = []
     for m in transcript_read.view_rows(session, transcript_read.CONVERSATION):
+        # A sealed row keeps no plaintext (`sensitivity.seal`), so the view never yields
+        # one; a row whose text is itself an envelope is skipped all the same.
         text = (m.plaintext or "").strip()
-        if m.sealed or conversation_keys.is_envelope(text):
+        if conversation_keys.is_envelope(text):
             continue
         if m.role == Message.USER and (
                 text.startswith(_HANDOFF_PROMPT_OPENINGS)

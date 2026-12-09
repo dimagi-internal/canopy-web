@@ -43,6 +43,9 @@ READERS: dict[str, str] = {
     "apps/canopy_sessions/content_deletion.py": PLUMBING,
     "apps/canopy_sessions/conversation_keys.py": PLUMBING,
     "apps/canopy_sessions/exports.py": SHARING,
+    "apps/canopy_sessions/handoff.py": ("a transfer recaps the conversation for the session's own next agent, "
+                                        "on a box that cannot resume it (`conversation_recap`): never a sensitive "
+                                        "conversation's words, scrubbed, into that session's own turn only"),
     "apps/canopy_sessions/maintenance.py": PLUMBING,
     "apps/canopy_sessions/ownership.py": ("the orphan reaper asks whether a managed child's last reply asks "
                                           "anything, to keep it open if so; keeps and sends no word"),
