@@ -86,6 +86,51 @@ def test_a_rollback_rolls_the_clone_back_too(cloud_runner, monkeypatch, origin, 
     assert _head(dest) == older and not (dest / "v2.txt").exists()
 
 
+def test_a_sha_that_is_not_on_main_is_refused_and_the_clone_kept(
+        cloud_runner, monkeypatch, origin, tmp_path):
+    # Only a commit on canopy-web's main is runner code. A PR head is fetchable by
+    # sha from a public repo; the clone never fetches it and never checks it out.
+    main = _commit(origin, "main.txt")
+    _git("checkout", "-q", "--detach", cwd=origin)
+    pr_head = _commit(origin, "from-a-fork.txt")
+    _git("update-ref", "refs/pull/1/head", pr_head, cwd=origin)
+    _git("checkout", "-q", "main", cwd=origin)
+    dest = tmp_path / "src"
+    _point_at(cloud_runner, monkeypatch, origin, dest, stamp_sha=main)
+    assert cloud_runner.sync_runner_src() is True
+    assert _head(dest) == main
+
+    _point_at(cloud_runner, monkeypatch, origin, dest, stamp_sha=pr_head)
+    assert cloud_runner.sync_runner_src() is True        # the clone it has stays exposed
+    assert _head(dest) == main
+    assert not (dest / "from-a-fork.txt").exists()
+    check = cloud_runner._HEALTH["code_clone"]
+    assert check["status"] == "fail" and "not a commit on canopy-web's main" in check["detail"]
+
+
+@pytest.mark.parametrize("named", ["+refs/pull/1/head:refs/remotes/origin/main", "main", "abc123"])
+def test_what_is_not_a_commit_id_is_refused(cloud_runner, monkeypatch, origin, tmp_path, named):
+    main = _commit(origin, "main.txt")
+    dest = tmp_path / "src"
+    _point_at(cloud_runner, monkeypatch, origin, dest, stamp_sha=named)
+    assert cloud_runner.sync_runner_src() is True
+    assert cloud_runner._HEALTH["code_clone"]["status"] == "fail"
+    assert subprocess.run(["git", "rev-parse", "refs/remotes/origin/main"], cwd=dest, check=True,
+                          capture_output=True, text=True).stdout.strip() == main
+
+
+def test_a_shallow_clone_deepens_main_to_reach_the_deployed_sha(
+        cloud_runner, monkeypatch, origin, tmp_path):
+    deployed = _commit(origin, "deployed.txt")
+    _commit(origin, "later.txt")
+    dest = tmp_path / "src"
+    _point_at(cloud_runner, monkeypatch, origin, dest, stamp_sha=deployed)
+    monkeypatch.setattr(cloud_runner, "CANOPY_WEB_REPO_URL", f"file://{origin}")  # a real shallow clone
+    assert cloud_runner.sync_runner_src() is True
+    assert _head(dest) == deployed
+    assert cloud_runner._HEALTH["code_clone"]["status"] == "ok"
+
+
 def test_every_package_the_box_imports_moves_the_deployed_sha(cloud_runner, monkeypatch):
     # The clone is checked out at the deployed sha, so a package outside the sha's
     # path list would neither restart a box when it changes nor roll back with it.

@@ -22,6 +22,8 @@
 #     install code nothing has deployed AND leave the box permanently mismatched
 #     against the server — the staleness banner would then fire forever on exactly
 #     the boxes auto-updating correctly.
+#     It is installed only if it is a commit on canopy-web's main, which this box
+#     fetches itself (`trusted_commit`); any other sha is refused and reported.
 #   * WHETHER NOW IS SAFE — /opt/canopy-runner/in-flight, rewritten by the running
 #     daemon on every heartbeat. A daemon run by the runner's SUPERVISOR (cloud_runner.py
 #     "turns that outlive the daemon") HANDS OFF: the updater signals the supervisor
@@ -480,18 +482,69 @@ handoff_to_new_bytes() {  # <label> <state dir> <supervisor pid>
 RESTART_OUTCOME=""
 
 # --- install ----------------------------------------------------------------
-fetch_commit() {  # make <ref> resolvable in the clone
-  local ref="$1"
-  if [ ! -d "$REPO_DIR/.git" ]; then
-    git clone --quiet "$REPO_URL" "$REPO_DIR" || return 1
+# --- which commits this box will run -----------------------------------------
+#
+# The server names WHAT to install (`expected_code_sha`); it does not get to decide
+# what counts as runner code. Only a commit on canopy-web's main is: main is where
+# CI, the merge queue and deploy-labs.yml's main-only guard all apply. So the box
+# fetches main itself — `refs/heads/main` by an explicit refspec, never a commit
+# named by the server — and installs a sha only when it is a full commit id that
+# main contains. Anything else is REFUSED: the running code stays, and the refusal
+# is the tick's decision (`refused`), which the daemon reports as its `update`
+# check. Fail closed: when the answer cannot be known, nothing is installed.
+#
+# `trusted_commit` is the one gate. A later step verifies a signed release against
+# a key baked into the box instead; that replaces this function, not its callers.
+MAIN_REFSPEC="+refs/heads/main:refs/remotes/origin/main"
+MAIN_REF="refs/remotes/origin/main"
+
+is_commit_id() {  # <s> -> 0 iff a full, lower-case 40-hex commit id
+  [ "${#1}" -eq 40 ] && [[ "$1" =~ ^[0-9a-f]{40}$ ]]
+}
+
+ensure_clone() {
+  [ -d "$REPO_DIR/.git" ] && return 0
+  git clone --quiet --single-branch --branch main "$REPO_URL" "$REPO_DIR"
+}
+
+fetch_main() {  # move origin/main to GitHub's main; non-zero when GitHub cannot be read
+  ensure_clone || return 1
+  git -C "$REPO_DIR" fetch --quiet origin "$MAIN_REFSPEC" 2>/dev/null
+}
+
+on_main() {  # <sha> -> 0 iff origin/main contains it
+  git -C "$REPO_DIR" cat-file -e "$1^{commit}" 2>/dev/null \
+    && git -C "$REPO_DIR" merge-base --is-ancestor "$1" "$MAIN_REF" 2>/dev/null
+}
+
+trusted_commit() {  # <sha> -> 0 trusted | 1 cannot tell yet (retry) | 2 refused
+  local sha="$1"
+  REFUSAL=""
+  if ! is_commit_id "$sha"; then
+    REFUSAL="the expected sha '${sha:0:64}' is not a full commit id"
+    return 2
   fi
+  fetch_main || return 1
+  on_main "$sha" && return 0
+  # A shallow clone may simply not reach back that far: deepen main, never fetch the sha.
+  if [ "$(git -C "$REPO_DIR" rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
+    git -C "$REPO_DIR" fetch --quiet --unshallow origin "$MAIN_REFSPEC" 2>/dev/null || return 1
+    on_main "$sha" && return 0
+  fi
+  REFUSAL="${sha:0:12} is not on canopy-web's main"
+  return 2
+}
+
+# An operator's `--ref`: a branch or sha typed by hand on the box (someone with a
+# shell there already has the box). Fetched by name; never reached from canopy-web.
+fetch_operator_ref() {  # <ref>
+  local ref="$1"
+  case "$ref" in -*|*:*) log "refusing --ref '$ref': not a plain branch name or sha"; return 1 ;; esac
+  ensure_clone || return 1
   git -C "$REPO_DIR" rev-parse --verify --quiet "${ref}^{commit}" >/dev/null && return 0
-  # The bootstrap clone is --depth 1, so an older commit simply is not here yet.
-  # Ask for that object by name first (GitHub serves reachable shas); deepen only
-  # if it refuses, because unshallowing this repo is not free.
   git -C "$REPO_DIR" fetch --quiet origin "$ref" 2>/dev/null \
     || git -C "$REPO_DIR" fetch --quiet --unshallow origin 2>/dev/null \
-    || git -C "$REPO_DIR" fetch --quiet origin main 2>/dev/null
+    || fetch_main
   git -C "$REPO_DIR" rev-parse --verify --quiet "${ref}^{commit}" >/dev/null
 }
 
@@ -633,15 +686,8 @@ install_broker_from_git() {  # <ref> — the runners' KMS broker, beside the run
   fi
 }
 
-install_from_git() {  # <git ref or sha>
+install_from_git() {  # <git ref or sha> — a ref this clone can already resolve
   local ref="$1" sha committed_at tmp
-  fetch_commit "$ref" || {
-    # In timer mode this is survivable and self-correcting: the sha may simply not
-    # have reached this clone yet. Wait for the next cycle rather than shouting
-    # every 30 minutes.
-    log "ref $ref is not in $REPO_DIR yet; will retry."
-    return 1
-  }
   sha="$(git -C "$REPO_DIR" log -1 --format=%H "$ref" -- "${SHA_PATHS[@]}")"
   committed_at="$(git -C "$REPO_DIR" log -1 --format=%ct "$ref" -- "${SHA_PATHS[@]}")"
   tmp="$TARGET.new"
@@ -656,6 +702,23 @@ install_from_git() {  # <git ref or sha>
   fi
   install_broker_from_git "$ref"
   install_bytes "$tmp" "$sha" "${committed_at:-0}" "$ref"
+}
+
+# What the timer installs: the deployed sha, and only once `trusted_commit` passes.
+# 0 installed | 1 not this tick (will retry) | 2 refused
+install_deployed() {  # <sha>
+  local rc
+  trusted_commit "$1"; rc=$?
+  if [ "$rc" = "1" ]; then
+    # Survivable and self-correcting: GitHub unreadable this tick. Wait for the next.
+    log "could not read canopy-web's main to check ${1:0:12}; will retry."
+    return 1
+  fi
+  if [ "$rc" != "0" ]; then
+    log "REFUSING to install: $REFUSAL. The running runner is untouched."
+    return 2
+  fi
+  install_from_git "$1" || return 1
 }
 
 _secret() {  # <id> -> SecretString on stdout
@@ -891,16 +954,17 @@ case "$MODE" in
     exit $?
     ;;
   pinned)
-    log "installing $REF by hand — this box reads as stale until a deploy ships it"
+    log "installing $REF by hand (an operator's --ref: not checked against main) — this box reads as stale until a deploy ships it"
+    fetch_operator_ref "$REF" || { log "ref $REF is not in $REPO_DIR; nothing installed."; exit 1; }
     install_from_git "$REF"
     exit $?
     ;;
 esac
 
-# Move origin/main: the shim runs THIS script from it, and fetch_commit fetches the
-# deployed commit by sha, which never moves it. Without this a box runs a day-old
-# updater. Takes effect from the next tick.
-[ -d "$REPO_DIR/.git" ] && git -C "$REPO_DIR" fetch --quiet origin main 2>/dev/null || true
+# Move origin/main: the shim runs THIS script from it. Without this a box runs a
+# day-old updater. Takes effect from the next tick. Only refs/heads/main, by an
+# explicit refspec: origin/main is what runs as root next tick.
+[ -d "$REPO_DIR/.git" ] && fetch_main || true
 
 EXPECTED="$(expected_sha)"
 V="$(verdict "$EXPECTED")"
@@ -921,11 +985,12 @@ fi
 case "$V" in
   stale)
     log "behind — installing ${EXPECTED:0:12} (running ${INSTALLED_SHA:0:12})"
-    if install_from_git "$EXPECTED"; then
-      decide installed "${INSTALLED_SHA:0:12} -> ${EXPECTED:0:12}: ${RESTART_OUTCOME:-done}"
-    else
-      decide failed "could not install ${EXPECTED:0:12} (running ${INSTALLED_SHA:0:12}); see the journal"
-    fi
+    install_deployed "$EXPECTED"
+    case $? in
+      0) decide installed "${INSTALLED_SHA:0:12} -> ${EXPECTED:0:12}: ${RESTART_OUTCOME:-done}" ;;
+      2) decide refused "${REFUSAL}; still running ${INSTALLED_SHA:0:12}" ;;
+      *) decide failed "could not install ${EXPECTED:0:12} (running ${INSTALLED_SHA:0:12}); see the journal" ;;
+    esac
     ;;
   current)
     log "current — no code change."

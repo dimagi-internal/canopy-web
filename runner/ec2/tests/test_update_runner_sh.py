@@ -115,7 +115,10 @@ class Box:
         (src / "bootstrap_agents.sh").write_text("#!/bin/bash\n")
         (src / "update_runner.sh").write_text("#!/bin/bash\n")
         if first:
-            _git(self.repo.parent, "init", "-q", "canopy-web")
+            _git(self.repo.parent, "init", "-q", "-b", "main", "canopy-web")
+            # The clone is its own GitHub: `origin`'s main is this repo's main, so
+            # what is committed here is "on main" once the updater fetches it.
+            _git(self.repo, "remote", "add", "origin", str(self.repo))
         _git(self.repo, "add", "-A")
         _git(self.repo, "commit", "-q", "--allow-empty", "-m", "runner")
         return _git(self.repo, "log", "-1", "--format=%H", "--",
@@ -285,14 +288,107 @@ def test_it_refuses_to_install_a_file_that_does_not_parse(box):
     assert not (box.home / "cloud_runner.py.new").exists()
 
 
-def test_a_sha_not_yet_in_the_clone_is_retried_not_failed(box):
-    # The deploy can be ahead of this box's clone. Survivable and self-correcting:
-    # log it and wait for the next cycle rather than shouting every 30 minutes.
+def test_github_unreadable_is_retried_not_refused(box):
+    # Main could not be read this tick: survivable and self-correcting, so log it
+    # and wait for the next cycle rather than shouting every 30 minutes.
+    box.stamp("0" * 40)
+    box.expect(box.seed_repo(GOOD_RUNNER))
+    _git(box.repo, "remote", "set-url", "origin", str(box.root / "gone"))
+    out = box.run()
+    assert "will retry" in out.stdout
+    assert box.installed == "" and not box.restarted
+    assert _decision(box)["verdict"] == "failed"
+
+
+# --- only commits on main ---------------------------------------------------
+#
+# canopy-web names the sha; the box decides whether it is runner code. Only a
+# commit on canopy-web's main is: anything else is refused, the running code
+# stays, and the refusal is the tick's decision (reported as the `update` check).
+def _decision(box) -> dict:
+    return json.loads((box.home / "update-last.json").read_text())
+
+
+def _off_main(box, source: str, ref: str = "refs/pull/7/head") -> str:
+    """A commit the clone can resolve but main does not contain (a PR head)."""
+    main = _git(box.repo, "rev-parse", "HEAD")
+    _git(box.repo, "checkout", "-q", "--detach")
+    (box.repo / "runner" / "ec2" / "cloud_runner.py").write_text(source)
+    _git(box.repo, "commit", "-qam", "not on main")
+    sha = _git(box.repo, "rev-parse", "HEAD")
+    _git(box.repo, "update-ref", ref, sha)
+    _git(box.repo, "checkout", "-q", main)
+    return sha
+
+
+def test_a_commit_that_is_not_on_main_is_refused(box):
+    box.seed_repo(GOOD_RUNNER)
+    (box.home / "cloud_runner.py").write_text("# the working runner\n")
+    box.stamp("0" * 40)
+    box.expect(_off_main(box, "#!/usr/bin/env python3\nprint('not from main')\n"))
+
+    out = box.run()
+    assert out.returncode == 0, out.stderr
+    assert "REFUSING" in out.stdout and "not on canopy-web's main" in out.stdout
+    assert box.installed == "# the working runner\n"
+    assert not box.restarted
+    assert json.loads((box.home / "build-info.json").read_text())["sha"] == "0" * 40
+    assert _decision(box)["verdict"] == "refused"
+
+
+def test_a_sha_main_does_not_have_anywhere_is_refused(box):
+    box.seed_repo(GOOD_RUNNER)
     box.stamp("0" * 40)
     box.expect("f" * 40)
     out = box.run()
-    assert "will retry" in out.stdout
+    assert "REFUSING" in out.stdout
     assert not box.restarted
+    assert _decision(box)["verdict"] == "refused"
+
+
+@pytest.mark.parametrize("named", [
+    "+refs/pull/7/head:refs/remotes/origin/main",   # a refspec, not a commit
+    "--upload-pack=touch pwned",                     # an option, not a commit
+    "main",                                          # a branch name
+    "ABCDEF" + "0" * 34,                             # not lower-case hex
+])
+def test_what_is_not_a_commit_id_is_refused_and_never_fetched(box, named):
+    box.seed_repo(GOOD_RUNNER)
+    main = _git(box.repo, "rev-parse", "HEAD")
+    off = _off_main(box, "#!/usr/bin/env python3\nprint('x')\n")
+    box.stamp("0" * 40)
+    box.expect(named)
+    out = box.run()
+    assert "REFUSING" in out.stdout and "not a full commit id" in out.stdout
+    assert not box.restarted
+    assert _git(box.repo, "rev-parse", "origin/main") == main != off
+    assert not (box.root / "pwned").exists()
+    assert _decision(box)["verdict"] == "refused"
+
+
+def test_the_updater_fetches_only_main_never_the_named_sha(box):
+    box.stamp("0" * 40)
+    box.expect(box.seed_repo(GOOD_RUNNER))
+    gitlog = box.root / "git.log"
+    box._write_stub("git", f'[ "$1" = "-C" ] && echo "$*" >> "{gitlog}"\nexec /usr/bin/git "$@"\n')
+    assert box.run().returncode == 0
+    fetches = [ln for ln in gitlog.read_text().splitlines() if " fetch " in ln]
+    assert fetches
+    assert all(ln.endswith("origin +refs/heads/main:refs/remotes/origin/main") for ln in fetches), fetches
+
+
+def test_a_shallow_clone_deepens_main_to_find_an_older_deployed_sha(box):
+    deployed = box.seed_repo("#!/usr/bin/env python3\nprint('deployed')\n")
+    box.seed_repo(GOOD_RUNNER)          # main moved on since
+    upstream = box.repo
+    box.repo = box.root / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{upstream}", str(box.repo)], check=True)
+    box.stamp("0" * 40)
+    box.expect(deployed)
+    out = box.run()
+    assert out.returncode == 0, out.stderr
+    assert "print('deployed')" in box.installed
+    assert _decision(box)["verdict"] == "installed"
 
 
 # --- the read-only rule -----------------------------------------------------
@@ -437,7 +533,7 @@ def test_every_run_moves_origin_main_so_the_shim_runs_the_newest_updater(box):
     upstream = box.root / "upstream"
     subprocess.run(["git", "clone", "-q", str(box.repo), str(upstream)], check=True)
     _git(upstream, "checkout", "-q", "-B", "main")  # CI's git may default to master
-    _git(box.repo, "remote", "add", "origin", str(upstream))
+    _git(box.repo, "remote", "set-url", "origin", str(upstream))
     _git(box.repo, "fetch", "-q", "origin")
     (upstream / "marker").write_text("new\n")
     _git(upstream, "add", "-A")

@@ -1419,7 +1419,8 @@ def test_the_broker_install_puts_the_self_check_beside_it(runner, monkeypatch, t
     (tmp_path / "repo" / ".git").mkdir(parents=True)
     monkeypatch.setattr(runner, "CANOPY_WEB_REPO_DIR", str(tmp_path / "repo"))
     monkeypatch.setattr(runner, "JOB_BROKER_DIR", tmp_path / "job-broker")
-    monkeypatch.setattr(runner, "build_info", lambda: {"sha": "abc"})
+    sha = "abc" + "0" * 37
+    monkeypatch.setattr(runner, "build_info", lambda: {"sha": sha})
     shown = []
 
     def run(argv, **kw):
@@ -1430,10 +1431,31 @@ def test_the_broker_install_puts_the_self_check_beside_it(runner, monkeypatch, t
 
     assert runner.install_job_broker(run=run) is True
     # The same sha as the broker, never whatever the clone has checked out.
-    assert shown == ["abc:runner/ec2/job_broker.py", "abc:runner/ec2/job_self_check.sh"]
+    assert shown == [f"{sha}:runner/ec2/job_broker.py", f"{sha}:runner/ec2/job_self_check.sh"]
     check = tmp_path / "job-broker" / "job_self_check.sh"
-    assert check.read_text() == "# abc:runner/ec2/job_self_check.sh\n"
+    assert check.read_text() == f"# {sha}:runner/ec2/job_self_check.sh\n"
     assert check.stat().st_mode & 0o777 == 0o755
+
+
+def test_a_sha_that_is_not_on_main_is_never_read_for_the_broker(runner, monkeypatch, tmp_path):
+    # canopy-web named the sha; only a commit on main is runner code. Off main, the
+    # broker comes from origin/main and the named sha is never shown.
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+    monkeypatch.setattr(runner, "CANOPY_WEB_REPO_DIR", str(tmp_path / "repo"))
+    monkeypatch.setattr(runner, "JOB_BROKER_DIR", tmp_path / "job-broker")
+    monkeypatch.setattr(runner, "build_info", lambda: {"sha": "d" * 40})
+    monkeypatch.setattr(runner, "_log", lambda *a, **k: None)
+    shown = []
+
+    def run(argv, **kw):
+        if "merge-base" in argv:
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="")
+        if "show" in argv:
+            shown.append(argv[-1])
+        return subprocess.CompletedProcess(argv, 0, stdout="# x\n", stderr="")
+
+    assert runner.install_job_broker(run=run) is True
+    assert shown and all(s.startswith("refs/remotes/origin/main:") for s in shown)
 
 
 def test_a_sha_without_the_self_check_still_installs_the_broker(runner, monkeypatch, tmp_path):

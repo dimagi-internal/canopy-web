@@ -137,6 +137,15 @@ if [ "$IF_STALE" -eq 1 ] && [ -e "$HOME/.canopy/hold-updates" ]; then
   exit 0
 fi
 
+# The control plane names the sha; only a commit on canopy-web's main is runner code
+# (the cloud updater's `trusted_commit`, runner/ec2/update_runner.sh). Call after
+# fetching origin: a full commit id that origin/main contains, or no install.
+on_main() {  # <sha>
+  [[ "$1" =~ ^[0-9a-f]{40}$ ]] \
+    && git -C "$REPO" fetch --quiet origin "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null \
+    && git -C "$REPO" merge-base --is-ancestor "$1" refs/remotes/origin/main 2>/dev/null
+}
+
 if [ "$IF_STALE" -eq 1 ]; then
   CHECK_BIN="$(uv tool dir --bin 2>/dev/null)/canopy-runner"
   [ -x "$CHECK_BIN" ] || CHECK_BIN="$(command -v canopy-runner || true)"
@@ -157,7 +166,9 @@ if [ "$IF_STALE" -eq 1 ]; then
       echo "$(date -u +%FT%TZ) --if-stale: busy — the runner waits; checking the menu-bar app."
       if [ -n "$EXPECTED" ] && [ "$DO_LAUNCHD" -eq 1 ]; then
         git -C "$REPO" fetch --quiet origin 2>/dev/null || true
-        if git -C "$REPO" rev-parse --verify --quiet "$EXPECTED^{commit}" >/dev/null; then
+        if ! on_main "$EXPECTED"; then
+          echo "    REFUSING ${EXPECTED:0:64}: not a commit on canopy-web's main (or main unreadable)."
+        elif git -C "$REPO" rev-parse --verify --quiet "$EXPECTED^{commit}" >/dev/null; then
           APP_TREE="$(mktemp -d)"
           trap 'rm -rf "$APP_TREE"' EXIT
           git -C "$REPO" archive "$EXPECTED" runner/menubar assets/brand | tar -x -C "$APP_TREE"
@@ -196,6 +207,10 @@ if ! git -C "$REPO" rev-parse --verify --quiet "$REF^{commit}" >/dev/null; then
   # failing loudly every 30 minutes.
   [ "$IF_STALE" -eq 1 ] && { echo "    ref $REF not in this clone yet; will retry."; exit 0; }
   echo "no such ref: $REF" >&2; exit 1
+fi
+if [ "$IF_STALE" -eq 1 ] && ! on_main "$REF"; then
+  echo "    REFUSING ${REF:0:64}: not a commit on canopy-web's main (or main unreadable); the installed runner is untouched."
+  exit 0
 fi
 
 # The provenance the runner reports and the server compares against: the last
