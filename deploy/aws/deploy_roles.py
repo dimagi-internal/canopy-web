@@ -132,13 +132,10 @@ APPS = {
         "metrics": False,
     },
     "connect-labs": {
-        # main, plus pull_request for ci.yml, which assumes this role on PRs.
-        # Any other branch, tag or environment is refused; no connect-labs
-        # workflow uses an `environment:`.
-        "sub": [
-            "repo:dimagi-internal/connect-labs:ref:refs/heads/main",
-            "repo:dimagi-internal/connect-labs:pull_request",
-        ],
+        # main only. Pull request CI builds its image on GHCR with no AWS role
+        # (ci.yml build-image); the deploy copies it into ECR after checking its
+        # provenance. A PR runs its own workflow file, so it must hold no role.
+        "sub": "repo:dimagi-internal/connect-labs:ref:refs/heads/main",
         # No CloudFormation stack: connect-labs updates ECS directly.
         "stack": None,
         # Its 34 secrets have NO prefix, so there is nothing to scope to. Left
