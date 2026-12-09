@@ -205,6 +205,18 @@ isolates is in its module docstring and `runner/ec2/README.md` § Plain jobs; ho
 [runner-flags-and-schedules.md](runner-flags-and-schedules.md) § Plain jobs; the self check that must print PASS
 on a real box first is in [deploy.md](deploy.md).
 
+### The turn broker (`canopy-turn-broker`, off by default)
+
+The first part of running each agent's turns as a user of its own (`ct-<runner>-<agent>`) instead of the
+runner's user, which holds the box's vault key. `runner/ec2/turn_broker.py` (root, uid from `SO_PEERCRED`)
+makes the agent's user and starts the turn's relay as it in a unit that cannot see the brokers, the runners'
+config or any runner's home; the turn's environment goes to a file only that user can read, which the relay
+removes before it starts anything. The runner reads the turn's folders through an ACL. A runner uses it only
+with `RUNNER_TURN_USERS=1`, and `--setup-runners` installs it only on a box whose env says so. A spawn the
+broker refuses runs the turn as the runner's child, as before. Not yet ready to turn on: the agent's
+worktree, `~/.claude`, plugins, the canopy CLI, gog, the AWS broker and the egress rules still belong to the
+runner's user, so every turn would fall back.
+
 ## Opted-in projects (`ProjectOptIn`)
 
 Canopy is opt-in per repo, and the choice is part of the person's account

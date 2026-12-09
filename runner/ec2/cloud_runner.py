@@ -4326,6 +4326,34 @@ def install_job_broker(*, run=subprocess.run) -> bool:
     return False
 
 
+#: Where the turn broker lives (turn_broker.py): each agent's turns run as a user of its own.
+TURN_BROKER_DIR = RUNNER_HOME / "turn-broker"
+
+
+def install_turn_broker(box: dict, *, run=subprocess.run) -> bool:
+    """ROOT: `runner/ec2/turn_broker.py` at this runner's sha into TURN_BROKER_DIR, then its
+    `--install`, only on a box whose env turns it on (RUNNER_TURN_USERS=1). Off, its unit is
+    stopped. Never raises: a box without it runs every turn as its runner, as before."""
+    try:
+        if str(box.get("RUNNER_TURN_USERS") or "").strip().lower() in ("", "0", "false", "no"):
+            run(["systemctl", "disable", "--now", "canopy-turn-broker.service"], capture_output=True)
+            return False
+        if not (pathlib.Path(CANOPY_WEB_REPO_DIR) / ".git").is_dir():
+            return False
+        for ref in _broker_refs(run):
+            got = _git_root("show", f"{ref}:runner/ec2/turn_broker.py", run=run)
+            if got.returncode == 0 and got.stdout.strip():
+                TURN_BROKER_DIR.mkdir(mode=0o755, exist_ok=True)
+                (TURN_BROKER_DIR / "turn_broker.py").write_text(got.stdout)
+                os.chmod(TURN_BROKER_DIR / "turn_broker.py", 0o755)
+                res = run(["/usr/bin/python3", str(TURN_BROKER_DIR / "turn_broker.py"), "--install"],
+                          capture_output=True, text=True, timeout=120)
+                return res.returncode == 0
+    except Exception as exc:  # noqa: BLE001 — never block a box's setup on the broker
+        _log(f"turn broker: not installed ({exc})")
+    return False
+
+
 #: Where the AWS broker lives: its own directory, with the kms_broker.py it imports
 #: from the SAME sha, so it never depends on whatever kms_broker.py this box last had.
 AWS_BROKER_DIR = RUNNER_HOME / "aws-broker"
@@ -14991,6 +15019,11 @@ def _update_turn_state(turn_id: str, **fields) -> None:
 def _drop_turn_state(turn_id: str) -> None:
     d = _turn_dir(turn_id)
     if d is not None:
+        if (_read_json(d / "turn.json") or {}).get("turn_user"):
+            try:
+                _turn_broker("clear", turn=str(turn_id))
+            except OSError as exc:
+                _log(f"turn {str(turn_id)[:8]}: could not clear its turn user's files: {exc}")
         shutil.rmtree(d, ignore_errors=True)
 
 
@@ -15178,6 +15211,46 @@ class _RelayStdin:
                 self._sock = None
 
 
+#: Each agent's turns run as a user of its own (`turn_broker.py`), never as this runner's user,
+#: which holds the box's vault key. Off by default, per runner (RUNNER_TURN_USERS=1). A spawn the
+#: broker refuses runs the turn as before (the daemon's child), so turning it on never stops a turn.
+TURN_USERS = _bool_env("RUNNER_TURN_USERS", False)
+TURN_BROKER_SOCKET = os.environ.get("CANOPY_TURN_BROKER_SOCKET", "/run/canopy-turns/sock")
+
+
+def _turn_broker(op: str, body: bytes = b"", **fields) -> dict:
+    """One request to the root turn broker and its reply. Raises OSError on a refusal."""
+    conn = socket.socket(socket.AF_UNIX)
+    try:
+        conn.settimeout(30)
+        conn.connect(TURN_BROKER_SOCKET)
+        conn.sendall(json.dumps({"op": op, **fields}).encode() + b"\n" + body)
+        buf = b""
+        while b"\n" not in buf:
+            chunk = conn.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+    finally:
+        conn.close()
+    try:
+        reply = json.loads(buf)
+    except ValueError:
+        raise OSError("the turn broker isn't answering") from None
+    if not isinstance(reply, dict) or reply.get("error") or not reply.get("ok"):
+        raise OSError(str((reply or {}).get("error") or "the turn broker refused"))
+    return reply
+
+
+def _turn_user_attempt(turn_id: str, argv: list, cwd, env: dict, stdin: bool) -> pathlib.Path:
+    """Ask the broker to start this attempt's relay as the agent's own user: its folder."""
+    slug = getattr(_TURN_ENV, "relay_slug", "") or ""
+    body = json.dumps({k: str(v) for k, v in env.items()}).encode()
+    reply = _turn_broker("spawn", body, turn=turn_id, slug=slug, argv=[str(a) for a in argv],
+                         cwd=str(cwd), stdin=bool(stdin), size=len(body))
+    return pathlib.Path(reply["attempt"])
+
+
 class RelayProc:
     """A turn's CLI run under a relay (`turn_host_main`), shaped like a Popen so
     run_claude and canopy_acp drive it as they drive a child: `pid` (the CLI's),
@@ -15188,8 +15261,10 @@ class RelayProc:
     the words that say so. Made by `spawn` (a new attempt) or `attach` (adopted)."""
 
     def __init__(self, dir_: pathlib.Path, info: dict, *, host=None, stdin: bool = False,
-                 start: int = 0):
+                 start: int = 0, turn_user: bool = False):
         self.dir = dir_
+        #: Run as the agent's own user: signals go through the turn broker.
+        self.turn_user = turn_user
         self.pid = int(info.get("child_pid") or 0)
         self.host_pid = int(info.get("host_pid") or 0)
         self._host = host
@@ -15208,6 +15283,12 @@ class RelayProc:
         base = _turn_dir(turn_id)
         if base is None:
             raise OSError(f"no state directory for turn {turn_id!r}")
+        if TURN_USERS:
+            attempt = _turn_user_attempt(turn_id, argv, cwd, env, stdin)
+            info = cls._wait_started(attempt, None)
+            _update_turn_state(turn_id, attempt=attempt.name, attempt_dir=str(attempt),
+                               executor=executor, turn_user=True)
+            return cls(attempt, info, stdin=stdin, turn_user=True)
         TURN_STATE_ROOT.mkdir(parents=True, exist_ok=True)
         os.chmod(TURN_STATE_ROOT, 0o700)
         base.mkdir(mode=0o700, exist_ok=True)
@@ -15227,27 +15308,33 @@ class RelayProc:
                 start_new_session=True, close_fds=True)
         finally:
             log.close()
+        info = cls._wait_started(attempt, host)
+        _update_turn_state(turn_id, attempt=attempt.name, executor=executor)
+        return cls(attempt, info, host=host, stdin=stdin)
+
+    @staticmethod
+    def _wait_started(attempt: pathlib.Path, host) -> dict:
         deadline = time.monotonic() + RELAY_START_TIMEOUT
         while True:
             info = _read_json(attempt / "host.json")
             if info and info.get("child_pid"):
-                break
-            if host.poll() is not None or time.monotonic() > deadline:
+                return info
+            done = "code" in _read_json(attempt / "exit.json")
+            if (host is not None and host.poll() is not None) or done or time.monotonic() > deadline:
                 why = (attempt / "host.log").read_text(errors="replace")[-500:] if (attempt / "host.log").exists() else ""
-                try:
-                    host.kill()
-                except OSError:
-                    pass
+                if host is not None:
+                    try:
+                        host.kill()
+                    except OSError:
+                        pass
                 raise OSError(f"the turn's relay did not start its CLI ({why.strip() or 'no output'})")
             time.sleep(0.05)
-        _update_turn_state(turn_id, attempt=attempt.name, executor=executor)
-        return cls(attempt, info, host=host, stdin=stdin)
 
     @classmethod
     def attach(cls, attempt: pathlib.Path) -> RelayProc:
         info = _read_json(attempt / "host.json") or {}
         spec = _read_json(attempt / "spawn.json") or {}
-        return cls(attempt, info, stdin=bool(spec.get("stdin")))
+        return cls(attempt, info, stdin=bool(spec.get("stdin")), turn_user=bool(spec.get("turn_user")))
 
     def poll(self):
         if self.returncode is not None:
@@ -15288,6 +15375,16 @@ class RelayProc:
 
     def send_signal(self, sig) -> None:
         if self.poll() is None and self.pid:
+            if self.turn_user:
+                # Another user's process: only the broker may signal it. TERM goes to the relay,
+                # which passes it on; anything stronger stops the whole attempt.
+                name = "TERM" if sig == signal.SIGTERM else "KILL"
+                n = self.dir.name.partition("-")[2]
+                try:
+                    _turn_broker("signal", turn=self.dir.parent.name, attempt=int(n), sig=name)
+                except (OSError, ValueError) as exc:
+                    _log(f"turn {self.dir.parent.name[:8]}: could not signal its relay: {exc}")
+                return
             try:
                 os.kill(self.pid, sig)
             except ProcessLookupError:
@@ -15405,18 +15502,33 @@ def turn_host_main(attempt_dir: str) -> int:
         with wire_lock:
             wire.write(tag + b"\t" + data.rstrip(b"\r\n") + b"\n")
 
+    # A turn run as its agent's own user (turn_broker.py): the environment arrives in a file only
+    # this user can read, and is gone before anything is started.
+    env = None
+    if spec.get("turn_user"):
+        env_file = attempt / "env.json"
+        try:
+            env = json.loads(env_file.read_text())
+        except (OSError, ValueError):
+            print("turn-host: no environment for the turn", file=sys.stderr)
+            return 2
+        finally:
+            env_file.unlink(missing_ok=True)
+        if not isinstance(env, dict):
+            return 2
     stderr = open(attempt / "stderr.log", "ab")
     want_stdin = bool(spec.get("stdin"))
     # The CLI gets its cwd from the spec; the relay itself sits in the attempt's dir.
     os.chdir(attempt)
-    child = subprocess.Popen(argv, cwd=spec.get("cwd") or None,
+    child = subprocess.Popen(argv, cwd=spec.get("cwd") or None, env=env,
                              stdin=subprocess.PIPE if want_stdin else subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=stderr, bufsize=0)
     child_box["child"] = child
     _write_json_atomic(attempt / "host.json",
                        {"host_pid": os.getpid(), "child_pid": child.pid, "started_at": time.time()})
     if want_stdin:
-        threading.Thread(target=_turn_host_inbox, args=(attempt, child, wire_write),
+        threading.Thread(target=_turn_host_inbox, args=(attempt, child, wire_write,
+                                                         0o660 if spec.get("turn_user") else 0o600),
                          daemon=True, name="relay-inbox").start()
     try:
         for line in iter(child.stdout.readline, b""):
@@ -15432,7 +15544,7 @@ def turn_host_main(attempt_dir: str) -> int:
     return 0
 
 
-def _turn_host_inbox(attempt: pathlib.Path, child, wire_write) -> None:
+def _turn_host_inbox(attempt: pathlib.Path, child, wire_write, sock_mode: int = 0o600) -> None:
     """The relay's stdin side: one daemon at a time connects to `in.sock`; its lines
     go to the CLI. A daemon that disconnects (it was restarted) leaves the CLI's
     stdin open for the next one; `\\x00close` closes it."""
@@ -15446,7 +15558,8 @@ def _turn_host_inbox(attempt: pathlib.Path, child, wire_write) -> None:
     # Bound by its name inside the attempt's directory (the relay's own cwd, set in
     # turn_host_main): a unix socket's full path is capped near 108 bytes.
     srv.bind("in.sock")
-    os.chmod(path, 0o600)
+    # 0660 for a turn under its agent's own user: the runner reaches it through the folder's ACL.
+    os.chmod(path, sock_mode)
     srv.listen(2)
     while child.poll() is None:
         try:
@@ -15679,7 +15792,8 @@ def _adopt_one(runner_id: str, d: pathlib.Path, summary: dict) -> None:
         _adopted_cleanup(turn_id, state)
         summary["reported"].append(f"{turn_id[:8]} (job)")
         return
-    attempt = d / state["attempt"] if state.get("attempt") else None
+    attempt = (pathlib.Path(state["attempt_dir"]) if state.get("attempt_dir")
+               else d / state["attempt"] if state.get("attempt") else None)
     if state.get("phase") != "running" or attempt is None or not attempt.is_dir():
         note = ("[runner] the runner restarted while this turn was being set up; "
                 "its agent never started, so canopy-web may run it again")
@@ -16022,6 +16136,7 @@ def _run_turn(runner_id: str, turn: dict) -> None:
     _TURN_ENV.fresh_start = None
     _TURN_ENV.model = _turn_model(turn)
     _TURN_ENV.relay_turn = turn_id if adoptable_turn(turn) else ""
+    _TURN_ENV.relay_slug = str(turn.get("agent_slug") or "")
     # A lean page turn (`_lean_page`): never a confined one, which has its own profile.
     _TURN_ENV.lean = False
     _TURN_ENV.live_text = None
@@ -17306,6 +17421,7 @@ def _runners_cli(argv: list[str]) -> int:
                                                 for u, on in sorted(applied.items())))
         _log("setup-runners: " + ", ".join(f"{u['id']} ({u['user']}, {u['name']})" for u in runners))
         install_aws_broker()
+        install_turn_broker(box)
         enable_sysstat()
         # A runner added to Runners later: start it, and pair it.
         for u in runners:
