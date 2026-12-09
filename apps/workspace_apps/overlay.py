@@ -298,19 +298,34 @@ def is_risky(op: dict, effective: dict) -> str | None:
         return RISK_REASONS[kind]
     if kind == "set_setting" and op.get("key") == (effective.get("tasks") or {}).get("project_setting"):
         return "changes which project's tasks the app's pages may change"
-    action = effective.get("actions", {}).get(op.get("action") or op.get("key") or "")
-    if kind == "set_action" and action and action["role"] == "public" and op.get("add_input"):
-        return "changes what the public form accepts"
-    if kind == "add_action" and (op.get("action") or {}).get("role") == "public":
+    # `action` is the NAME a set_action changes, but the SPEC an add_action adds (a dict,
+    # which cannot key a lookup): read each op by its own shape.
+    if kind == "set_action":
+        action = effective.get("actions", {}).get(_action_name(op) or "")
+        if action and action.get("role") == "public" and op.get("add_input"):
+            return "changes what the public form accepts"
+    if kind == "add_action" and _d(op.get("action")).get("role") == "public":
         return "adds a form the public can submit"
     page = next((p for p in effective.get("pages", []) if p["slug"] == (op.get("page") if isinstance(op.get("page"), str)
-                                                                        else (op.get("page") or {}).get("slug"))), None)
+                                                                        else _d(op.get("page")).get("slug"))), None)
     if kind in ("fill_slot", "fork_page", "add_page") and page and page["audience"] == "public":
         return "changes a public page"
     return None
 
 
-def _label(effective: dict, coll: str, field: str | None = None) -> str:
+def _action_name(op: dict) -> str | None:
+    """The action a set_action names (a string), never an add_action's spec."""
+    return op["action"] if isinstance(op.get("action"), str) else None
+
+
+def _d(value) -> dict:
+    """`value` if it is a dict, else {} — a quarantined op is described whatever its shape."""
+    return value if isinstance(value, dict) else {}
+
+
+def _label(effective: dict, coll, field=None) -> str:
+    if not isinstance(coll, str) or (field is not None and not isinstance(field, str)):
+        return str(field or coll or "")
     c = effective.get("collections", {}).get(coll, {})
     cl = c.get("label") or coll
     if field is None:
@@ -323,7 +338,7 @@ def describe(op: dict, effective: dict) -> str:
     """One plain-English line for a person reviewing the change."""
     k = op["op"]
     if k == "add_field":
-        f = op.get("field") or {}
+        f = _d(op.get("field"))
         return f"Adds a {f.get('type', '')} field “{f.get('label') or op.get('key')}” to {_label(effective, op.get('collection', ''))}."
     if k == "set_field":
         bits = [f"label “{op['label']}”" if op.get("label") else "", "help text" if op.get("help") else "",
@@ -336,11 +351,11 @@ def describe(op: dict, effective: dict) -> str:
         what = f"renames it “{op['label']}”" if op.get("label") else ("hides it" if op.get("hidden") else "shows it")
         return f"Option “{op.get('option')}” of {_label(effective, op.get('collection', ''), op.get('field'))}: {what}."
     if k == "add_collection":
-        return f"Adds a new kind of record, “{(op.get('collection') or {}).get('label') or op.get('key')}”."
+        return f"Adds a new kind of record, “{_d(op.get('collection')).get('label') or op.get('key')}”."
     if k == "add_action":
-        return f"Adds an action “{(op.get('action') or {}).get('label') or op.get('key')}”."
+        return f"Adds an action “{_d(op.get('action')).get('label') or op.get('key')}”."
     if k == "set_action":
-        a = effective.get("actions", {}).get(op.get("action", ""), {})
+        a = effective.get("actions", {}).get(_action_name(op) or "", {})
         bits = []
         if "enabled" in op:
             bits.append("switched on" if op["enabled"] else "switched off")
@@ -358,11 +373,11 @@ def describe(op: dict, effective: dict) -> str:
     if k == "fill_slot":
         return f"Adds to the “{op.get('slot')}” area of the {op.get('page')} page."
     if k == "add_page":
-        return f"Adds a page “{(op.get('page') or {}).get('title') or (op.get('page') or {}).get('slug')}”."
+        return f"Adds a page “{_d(op.get('page')).get('title') or _d(op.get('page')).get('slug')}”."
     if k == "fork_page":
         return f"Replaces the {op.get('page')} page with the workspace's own — it will no longer receive template updates."
     if k == "set_page":
         return f"Changes the {op.get('page')} page's title or menu entry."
     if k == "add_scenario":
-        return f"Adds a check: “{(op.get('scenario') or {}).get('name')}”."
+        return f"Adds a check: “{_d(op.get('scenario')).get('name')}”."
     return k  # pragma: no cover
