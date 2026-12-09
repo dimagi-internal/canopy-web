@@ -45,7 +45,7 @@ from apps.harness import services as harness_services
 from apps.harness.models import Runner, Turn
 
 from . import carry_on, services, transcript_ingest
-from .models import HandoffArchive, RunnerBinding, Session, SessionHandoff, TransferRequest
+from .models import HandoffArchive, Message, RunnerBinding, Session, SessionHandoff, TransferRequest
 
 logger = logging.getLogger(__name__)
 
@@ -189,6 +189,103 @@ def describe_work(manifest: dict) -> str:
     return "\n".join(lines)
 
 
+#: The most of the conversation a transfer prompt recaps, in characters.
+RECAP_BUDGET = 24_000
+#: Of that, the most the person's own messages take; each is cut to its share of it,
+#: between these bounds, so every one of them is in the recap however long the thread.
+RECAP_USER_BUDGET = 16_000
+RECAP_USER_MAX, RECAP_USER_MIN = 2_000, 200
+#: The longest one agent reply is in the recap.
+RECAP_REPLY_MAX = 1_500
+#: How an earlier move's own prompt starts (`TRANSFER_PREAMBLE`, `CARRY_ON_PREAMBLE`,
+#: the resumed head, `restore_late`): a recap of a recap is noise.
+_HANDOFF_PROMPT_OPENINGS = ("**This session has been transferred from ",
+                            "**This conversation has moved from ")
+_HANDOFF_TURN_KEYS = ("transfer:", "handoff-restore:")
+
+
+def _cut(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit].rstrip()}\n[… cut: {len(text) - limit} more characters]"
+
+
+def _speaker(m) -> str:
+    if m.role != Message.USER:
+        return "Agent"
+    name = (m.author or {}).get("name") if isinstance(m.author, dict) else ""
+    return f"Person ({name})" if name else "Person"
+
+
+def conversation_recap(session: Session) -> str:
+    """The conversation so far, for an agent that starts fresh on another box.
+
+    The new box cannot resume the old one's Claude session, so without this the agent
+    knows only the git state and the brief while the person, reading the history in
+    canopy-web, assumes it knows the rest. Read from canopy-web's own copy (the
+    session page's `conversation` view): every message the person sent, in order, and
+    the agent's replies newest first within `RECAP_BUDGET`, the oldest dropped first.
+
+    A sensitive conversation's words reach only its own people: none are recapped,
+    and the agent is told to ask. Nor are a deleted conversation's, a sealed row's, or
+    an earlier move's own prompt. Secrets are scrubbed (`common.redact`): this text is
+    stored again, as the transfer turn's prompt.
+    """
+    from apps.common import redact  # noqa: PLC0415
+
+    from . import conversation_keys, transcript_read  # noqa: PLC0415 — keep handoff's import light
+
+    if sensitivity.is_sensitive(session):
+        return ("\n**The conversation was NOT carried.** It holds a host's sensitive data, so "
+                "canopy-web does not copy its words into this prompt. You do not know what was "
+                "said: ask the person for what you need instead of guessing.\n")
+    if session.content_deleted_at is not None:
+        return ("\n**The conversation was NOT carried:** its words were deleted. Ask the person "
+                "for what you need instead of guessing.\n")
+    handoff_prompts = {
+        transcript_read._normalized_prompt(p) for key in _HANDOFF_TURN_KEYS
+        for p in Turn.objects.filter(chat_session=session, idempotency_key__startswith=key)
+        .values_list("prompt", flat=True)}
+    rows = []
+    for m in transcript_read.view_rows(session, transcript_read.CONVERSATION):
+        text = (m.plaintext or "").strip()
+        if m.sealed or conversation_keys.is_envelope(text):
+            continue
+        if m.role == Message.USER and (
+                text.startswith(_HANDOFF_PROMPT_OPENINGS)
+                or transcript_read._normalized_prompt(text) in handoff_prompts):
+            continue
+        rows.append((m, redact.redact_text(text)[0]))
+    if not rows:
+        return ("\n**No conversation came with you.** canopy-web holds none of this "
+                "conversation's words. If the person refers to something earlier, ask them.\n")
+
+    asks = [i for i, (m, _t) in enumerate(rows) if m.role == Message.USER]
+    share = max(RECAP_USER_MIN, min(RECAP_USER_MAX, RECAP_USER_BUDGET // max(len(asks), 1)))
+    entries = {i: _cut(rows[i][1], share) for i in asks}
+    left = RECAP_BUDGET - sum(len(t) for t in entries.values())
+    replies = [i for i, (m, _t) in enumerate(rows) if m.role != Message.USER]
+    omitted = 0
+    for n, i in enumerate(reversed(replies)):
+        text = _cut(rows[i][1], RECAP_REPLY_MAX)
+        if len(text) > left:
+            omitted = len(replies) - n
+            break
+        entries[i], left = text, left - len(text)
+
+    lines = ["\n**What was said before the move** (a recap from canopy-web's copy of the "
+             "conversation, oldest first; long messages are cut):\n"]
+    if omitted:
+        lines.append(f"[{omitted} earlier agent repl{'y' if omitted == 1 else 'ies'} omitted to "
+                     "fit; every message from the person is below.]\n")
+    for i in sorted(entries):
+        m = rows[i][0]
+        when = timezone.localtime(m.created_at, dt.UTC).strftime("%Y-%m-%d %H:%M UTC")
+        lines.append(f"--- {_speaker(m)}, {when} ---\n{entries[i]}\n")
+    lines.append("--- end of recap ---\n")
+    return "\n".join(lines)
+
+
 def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resumed: bool) -> str:
     """What the agent is told on the target. A session that was idle reports and waits;
     one that was cut off to be moved (`h.carry_on`) does what its brief says."""
@@ -231,6 +328,8 @@ def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resum
             + (". If work you need is missing, say so and wait instead of making it again.\n"
                if h.carry_on else ", report what you find, and wait.\n"))
     prompt = head + work
+    if not resumed:
+        prompt += conversation_recap(h.session)
     if h.brief.strip():
         prompt = f"{prompt}\n{h.brief.strip()}\n"
     return prompt

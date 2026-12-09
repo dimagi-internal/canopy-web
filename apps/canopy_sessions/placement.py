@@ -207,19 +207,20 @@ def _resolve_placement(session: Session, placement: str | None, user=None):
 # The receiving session is NOT a resumed conversation. A transfer re-points the
 # binding at a box that cannot reach the old box's claude session, so the new
 # runner opens a fresh one: it arrives with none of the thread above it in
-# context, while the web UI shows it the whole history — which reads, to it, as
-# if it should already know all of this. Saying so plainly is what stops it
-# confidently re-deriving (or redoing) work that already shipped. Given this preamble plus a
-# git-state brief, a transferred session verifies what shipped and stops, rather
+# context. The PERSON still sees the whole history in canopy-web, so the prompt
+# says plainly that the agent does not, and carries a recap of it from canopy-web's
+# own copy (`handoff.conversation_recap`) — without one the new agent guessed what
+# the person's shorthand meant and got it wrong. Given this preamble, the recap and
+# a git-state brief, a transferred session verifies what shipped and stops, rather
 # than starting over.
 TRANSFER_PREAMBLE = """\
 **This session has been transferred from {source} to {target}.**
 
-You are a FRESH session picking up this thread. The conversation above happened \
-on another box, in a different checkout — you do NOT have it in context, even \
-though the chat history is showing it to you. Everything you can rely on is \
-below. Read it, verify the state yourself, then report and wait; do not start \
-new work or redo anything already described as shipped.
+You are a FRESH session picking up this thread. The conversation so far happened \
+on another box, in a different checkout, and it is NOT in your context: the person \
+sees it in canopy-web, you do not. Below is what came with the move and a recap of \
+the conversation from canopy-web's copy. Read it, verify the state yourself, then \
+report and wait; do not start new work or redo anything already described as shipped.
 """
 
 #: The same, for a session that was cut off to be moved (`carry_on.py`): the note at
@@ -227,10 +228,11 @@ new work or redo anything already described as shipped.
 CARRY_ON_PREAMBLE = """\
 **This session has been transferred from {source} to {target}, part way through its work.**
 
-You are a FRESH session picking up this thread. The conversation above happened \
-on another box, in a different checkout — you do NOT have it in context, even \
-though the chat history is showing it to you. Everything you can rely on is \
-below. Read it and verify the state yourself, then do what the note at the end says.
+You are a FRESH session picking up this thread. The conversation so far happened \
+on another box, in a different checkout, and it is NOT in your context: the person \
+sees it in canopy-web, you do not. Below is what came with the move and a recap of \
+the conversation from canopy-web's copy. Read it and verify the state yourself, then \
+do what the note at the end says.
 """
 
 
