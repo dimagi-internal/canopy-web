@@ -38226,7 +38226,7 @@ export interface components {
              */
             readonly has_copy: boolean;
             /** Waiting Reason */
-            readonly waiting_reason?: ("key_changed" | "pin_conflict") | null;
+            readonly waiting_reason?: ("key_changed" | "pin_conflict" | "not_pinned") | null;
             /** Key Changed At */
             readonly key_changed_at?: string | null;
             /**

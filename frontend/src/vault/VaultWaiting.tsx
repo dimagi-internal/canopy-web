@@ -11,9 +11,11 @@ import { fingerprint } from './zk'
 // Except a member whose vault key CHANGED (`waiting_reason`): no keeper passes the key
 // to a changed key, since that is also what a swapped one looks like. Only someone who
 // manages the vault can, on the person's confirm page, after checking the fingerprint
-// with them — so say that, never that a keeper will.
+// with them — so say that, never that a keeper will. And a member no keeper has a record
+// of (`not_pinned`): keepers pass the key only to keys already in the vault's record, so
+// someone who manages the vault gives them access once, which records it.
 
-export type WaitingReason = 'key_changed' | 'pin_conflict'
+export type WaitingReason = 'key_changed' | 'pin_conflict' | 'not_pinned'
 
 type Member = {
   readonly email: string
@@ -32,6 +34,7 @@ export function memberWaiting(m: Member, holders: Holders | undefined): string |
   if (holders?.has_key && !m.has_copy) {
     if (m.waiting_reason === 'key_changed') return 'made a new vault key: an admin must confirm it'
     if (m.waiting_reason === 'pin_conflict') return 'waiting for an admin to confirm their key'
+    if (m.waiting_reason === 'not_pinned') return 'waiting for an admin to give them access'
     return 'waiting for the key'
   }
   return null
@@ -86,7 +89,8 @@ export function VaultWaitingNote({ members, holders, testId }:
   const allWaiting = members.filter((m) => m.has_vault_key && !m.has_copy)
   if (allWaiting.length === 0) return null
   const isMe = (m: Member) => Boolean(user?.email && m.email.toLowerCase() === user.email.toLowerCase())
-  const changed = allWaiting.filter((m) => m.waiting_reason)
+  const changed = allWaiting.filter((m) => m.waiting_reason && m.waiting_reason !== 'not_pinned')
+  const firstGrant = allWaiting.filter((m) => m.waiting_reason === 'not_pinned')
   const waiting = allWaiting.filter((m) => !m.waiting_reason)
   const keepers = holders.keepers ?? []
   const people = holders.people ?? []
@@ -104,6 +108,13 @@ export function VaultWaitingNote({ members, holders, testId }:
       how = 'Nobody who holds it can pass it on right now — open the vault with its recovery code, or add a runner that holds it.'
     }
     plain = `${who} ${how}`
+  }
+  let first: string | null = null
+  if (firstGrant.length) {
+    const who = firstGrant.some(isMe) ? 'You are' : `${list(firstGrant.map((m) => m.email))} ${firstGrant.length === 1 ? 'is' : 'are'}`
+    first = `${who} waiting for this vault’s key. Keepers pass it only to people already in the vault’s record, so ` +
+      (people.length ? `${list(people)} must give access once (one passkey touch); keepers pass it on from then on.`
+        : 'someone who manages the vault and holds its key must give access once.')
   }
   const anyone = keepers.length || people.length
   return (
@@ -124,6 +135,8 @@ export function VaultWaitingNote({ members, holders, testId }:
           )}
         </p>
       ))}
+      {first && <p className={`m-0 ${people.length ? 'text-muted-foreground' : 'text-warning'}`}
+                   data-testid={`${testId}-first-grant`}>{first}</p>}
       {plain && <p className={`m-0 ${anyone ? 'text-muted-foreground' : 'text-warning'}`}>{plain}</p>}
     </div>
   )

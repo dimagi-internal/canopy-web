@@ -1,10 +1,11 @@
 """Why a person is still waiting for a vault's key: what keepers refused, and what we infer.
 
-A keeper (`vault_keeper.py`) pins each person's vault key in the keepers' record the
-first time it grants them, and refuses them from then on if their key changed: a
-changed key is also what a swapped one looks like, so only a person who manages the
-vault may let them in (their browser grant is the confirmation, and records the new
-key). The box decides that alone; canopy-web cannot read the record. So the box
+A keeper (`vault_keeper.py`) grants a person only when their vault key is already in the
+keepers' record (or its own pin file): it never trusts a key on first sight, since that
+key comes from here. Someone with no record waits for an owner or admin to give them
+access from their browser once (`not_pinned`), which records the key. A changed key is
+also what a swapped one looks like, so only a person who manages the vault may let them
+in (their browser grant is the confirmation, and records the new key). The box decides that alone; canopy-web cannot read the record. So the box
 REPORTS each refusal (`PUT /api/harness/runners/{id}/vault-keeper/refusals`, `store`),
 and the vault's pages, the person's own settings and the holders' email can say plainly
 that an admin must confirm the new key, instead of promising a keeper will pass it on.
@@ -37,7 +38,10 @@ from apps.passkeys.models import UserVaultKeyset
 from ..models import AgentVaultWrap, Vault, VaultKeeperRefusal, VaultKeyWrap
 from . import vault_keeper, vault_members
 
-KEY_CHANGED, PIN_CONFLICT = VaultKeeperRefusal.KEY_CHANGED, VaultKeeperRefusal.PIN_CONFLICT
+KEY_CHANGED, PIN_CONFLICT, NOT_PINNED = (VaultKeeperRefusal.KEY_CHANGED, VaultKeeperRefusal.PIN_CONFLICT,
+                                         VaultKeeperRefusal.NOT_PINNED)
+#: The reasons a person must CONFIRM a key for (the confirm page, the person's own list).
+_CONFIRM = (KEY_CHANGED, PIN_CONFLICT)
 
 
 # ---- a keeper's report ---------------------------------------------------------------------
@@ -63,7 +67,7 @@ def store(runner, refusals: list[dict]) -> int:
     current_jkt}` each). `vault` is how the keeper's work names it: an agent's slug (its
     `agent`) or a workspace vault's `vault:<uuid>` (its `agent_id`); a workspace vault's
     name (its `agent`) is accepted too. Only vaults this box keeps now, people that exist
-    and the two reasons are kept; the rest is dropped without complaint. Returns how many
+    and the known reasons are kept; the rest is dropped without complaint. Returns how many
     were stored."""
     by_agent, by_binding, by_name = _held_vaults(runner)
     wanted: dict[tuple, dict] = {}
@@ -127,10 +131,11 @@ def _keysets(user_ids) -> dict[int, tuple[str, object, object]]:
     return out
 
 
-def waits(vault: Vault, waiting_ids, *, keysets=None) -> dict[int, Wait]:
+def waits(vault: Vault, waiting_ids, *, keysets=None, first_grant: bool = False) -> dict[int, Wait]:
     """For members of `vault` who wait for its key (a vault key, no copy of the current
     one — the caller says who), the ones a person must let in, and why. Live keeper
-    reports win (`key_changed` over `pin_conflict`); else `_infer`."""
+    reports win (`key_changed` over `pin_conflict` over `not_pinned`); else `_infer`.
+    `not_pinned` (a first grant, no key to confirm) counts only with `first_grant`."""
     ids = set(waiting_ids)
     if not ids:
         return {}
@@ -146,9 +151,9 @@ def waits(vault: Vault, waiting_ids, *, keysets=None) -> dict[int, Wait]:
         if k is None:
             continue
         jkt, replaced, made = k
-        rows = reported.get(uid, [])
+        rows = [r for r in reported.get(uid, []) if first_grant or r.reason in _CONFIRM]
         if rows:
-            reason = KEY_CHANGED if any(r.reason == KEY_CHANGED for r in rows) else PIN_CONFLICT
+            reason = next(c for c in (KEY_CHANGED, PIN_CONFLICT, NOT_PINNED) if any(r.reason == c for r in rows))
             out[uid] = Wait(reason, replaced or made, jkt, reported=True,
                             pinned=sorted({r.pinned_jkt for r in rows if r.pinned_jkt}))
         elif replaced is not None:
@@ -162,7 +167,7 @@ def member_fields(vault: Vault, ms: dict, held: set, *, has_key: bool) -> dict[i
     if not has_key:
         return {}
     keys = _keysets(set(ms) - set(held))
-    found = waits(vault, set(keys), keysets=keys)
+    found = waits(vault, set(keys), keysets=keys, first_grant=True)
     return {uid: {"waiting_reason": w.reason, "key_changed_at": w.at, "key_jkt": w.jkt}
             for uid, w in found.items()}
 
