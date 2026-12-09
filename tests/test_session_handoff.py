@@ -307,6 +307,9 @@ def test_a_cloud_target_resumes_the_conversation(ctx):
     assert ref["resume"] is True and "FRESH session" in ref["cold_prompt"]
     assert "you have it in context" in h.turn.prompt
     assert "/Users/hal/emdash/worktrees/x" in h.turn.prompt
+    # A resumed session has the conversation itself: no recap. Its cold fallback does.
+    assert "What was said before the move" not in h.turn.prompt
+    assert "What was said before the move" in ref["cold_prompt"]
 
 
 def test_a_sensitive_conversations_work_is_never_packed(ctx, monkeypatch):
@@ -401,3 +404,100 @@ def test_a_paused_box_mid_turn_is_still_busy_and_an_offline_one_is_not(ctx):
     s = Session.objects.get(pk=s.pk)
     assert session_placement.busy_reason(s) == ""
     session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+
+
+# --- the conversation travels as a recap ------------------------------------
+# A box that cannot resume the old Claude session (a laptop, emdash) starts fresh.
+# Session a4e1cbd7 moved cloud → laptop with only the git state: its agent guessed
+# what the person's "PQ" meant and got it wrong. The prompt now carries the
+# conversation from canopy-web's own copy.
+
+def _say(s, index, role, text, **fields):
+    return Message.objects.create(session=s, turn_index=index, role=role, plaintext=text, **fields)
+
+
+def test_a_laptop_target_gets_the_conversation_as_a_recap(ctx):
+    s = _session(ctx)
+    _say(s, 200, Message.USER, "Can you look at the PQ numbers for the Kenya pilot?",
+         author={"user_id": ctx.user.id, "name": "Jonathan"})
+    _say(s, 264, Message.ASSISTANT, "PQ here means programme quality; the Kenya pilot scores 71.")
+    _say(s, 328, Message.USER, "Good. Now compare PQ with last quarter.")
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = s.handoffs.get()
+    assert not h.want_transcript, "a laptop cannot resume: it needs the recap"
+    p = handoff.settle(h).turn.prompt  # the source never packed: it settles without
+    assert "the person sees it in canopy-web, you do not" in p
+    assert "even though the chat history is showing it to you" not in p
+    first, reply, second = (p.index("PQ numbers for the Kenya pilot"),
+                            p.index("PQ here means programme quality"), p.index("compare PQ with last quarter"))
+    assert first < reply < second, "oldest first"
+    assert "--- Person (Jonathan), " in p and " UTC ---" in p and "--- Agent, " in p
+    assert "--- end of recap ---" in p
+
+
+def test_a_sensitive_conversation_is_never_recapped(ctx, monkeypatch):
+    from apps.harness import sensitivity
+
+    monkeypatch.setattr(sensitivity, "is_sensitive", lambda obj: True)
+    s = _session(ctx)
+    _say(s, 200, Message.USER, "the patient list for district 4")
+    _b, turn = session_placement.transfer_session(session=s, placement=str(ctx.laptop.id),
+                                                  user=ctx.user)
+    assert "patient list" not in turn.prompt and "r64" not in turn.prompt
+    assert "The conversation was NOT carried" in turn.prompt and "ask the person" in turn.prompt
+
+
+def test_sealed_deleted_and_earlier_handoff_rows_do_not_leak(ctx):
+    s = _session(ctx)
+    _say(s, 200, Message.USER, "", sealed="cc1:ciphertext")
+    _say(s, 201, Message.USER, "cc1:looks-like-an-envelope")
+    _say(s, 202, Message.USER, "**This session has been transferred from a to b.**\n\nold brief")
+    _say(s, 203, Message.USER, "the real question")
+    recap = handoff.conversation_recap(s)
+    assert "cc1:" not in recap and "old brief" not in recap and "the real question" in recap
+
+    Session.objects.filter(pk=s.pk).update(content_deleted_at=timezone.now())
+    s.refresh_from_db()
+    recap = handoff.conversation_recap(s)
+    assert "the real question" not in recap and "its words were deleted" in recap
+
+
+def test_a_second_move_does_not_recap_the_first_moves_prompt(ctx):
+    s = _session(ctx)
+    _say(s, 200, Message.USER, "what is the status of the export audit")
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    first = handoff.settle(s.handoffs.get()).turn
+    # The laptop ran the transfer turn: its prompt is now a USER row of the session.
+    _say(s, 10_000, Message.USER, first.prompt)
+    _say(s, 10_064, Message.ASSISTANT, "Restored; the audit is half done.")
+    recap = handoff.conversation_recap(s)
+    assert recap.count("what is the status of the export audit") == 1
+    assert "What was said before the move" in recap and recap.count("--- end of recap ---") == 1
+
+
+def test_the_recap_keeps_every_ask_and_drops_the_oldest_replies(ctx):
+    s = Session.objects.create(workspace=ctx.ws, project="canopy-web", title="long",
+                               created_by=ctx.user)
+    for n in range(30):
+        _say(s, 2 * n, Message.USER, f"ASK-{n} " + "q" * 3_000)
+        _say(s, 2 * n + 1, Message.ASSISTANT, f"REPLY-{n} " + "a" * 3_000)
+    recap = handoff.conversation_recap(s)
+    assert all(f"ASK-{n} " in recap for n in range(30)), "every message from the person"
+    assert "REPLY-29 " in recap and "REPLY-0 " not in recap, "newest replies kept, oldest dropped"
+    kept = sum(f"REPLY-{n} " in recap for n in range(30))
+    assert f"[{30 - kept} earlier agent replies omitted to fit" in recap
+    assert "[… cut: " in recap
+    # The budget, plus the per-message headers.
+    assert len(recap) < handoff.RECAP_BUDGET + 60 * 60
+
+
+def test_a_short_conversation_is_recapped_whole(ctx):
+    s = Session.objects.create(workspace=ctx.ws, project="canopy-web", title="short",
+                               created_by=ctx.user)
+    _say(s, 0, Message.USER, "hello")
+    _say(s, 1, Message.ASSISTANT, "hi")
+    recap = handoff.conversation_recap(s)
+    assert "omitted" not in recap and "cut:" not in recap and "hello" in recap and "hi" in recap
+    empty = Session.objects.create(workspace=ctx.ws, project="canopy-web", title="empty",
+                                   created_by=ctx.user)
+    assert "No conversation came with you" in handoff.conversation_recap(empty)
