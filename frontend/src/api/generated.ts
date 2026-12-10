@@ -412,6 +412,31 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/connections/choices": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * How my apps reach outside systems
+         * @description My choices in Settings → Connections, "Your apps on this computer": the same for the extension's panel
+         *     and a canopy tab.
+         */
+        readonly get: operations["get_connection_choices"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        /**
+         * Change how my apps reach outside systems
+         * @description Change what is sent; the rest is kept. A page's `canopy.mode.set` writes `gmail_mode` here too.
+         */
+        readonly patch: operations["set_connection_choices"];
+        readonly trace?: never;
+    };
     readonly "/api/connections/temporary/{access_id}": {
         readonly parameters: {
             readonly query?: never;
@@ -24504,6 +24529,34 @@ export interface components {
              * @description The machine's runner name.
              */
             readonly runner: string;
+        };
+        /** ConnectionChoicesOut */
+        readonly ConnectionChoicesOut: {
+            /**
+             * Signin Path
+             * @description How my apps reach Google and Salesforce: `extension`, through the Dimagi Canopy extension's sign-ins on my computer, or `canopy_web`, through canopy-web's own grants (Allow when asked).
+             * @enum {string}
+             */
+            readonly signin_path: "extension" | "canopy_web";
+            /**
+             * Gmail Mode
+             * @description Where each workspace app's Gmail work runs beside the extension's panel, keyed `<workspace>/<app key>`: `local` (the Gmail tab) or `server`. An app not listed is `server`.
+             */
+            readonly gmail_mode: {
+                readonly [key: string]: "local" | "server";
+            };
+        };
+        /** ConnectionChoicesIn */
+        readonly ConnectionChoicesIn: {
+            /** Signin Path */
+            readonly signin_path?: ("extension" | "canopy_web") | null;
+            /**
+             * Gmail Mode
+             * @description Apps to change, keyed `<workspace>/<app key>`; null puts one back to `server`. Apps not named keep their mode.
+             */
+            readonly gmail_mode?: {
+                readonly [key: string]: ("local" | "server") | null;
+            } | null;
         };
         /** TemporaryEndedOut */
         readonly TemporaryEndedOut: {
@@ -62707,6 +62760,50 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ConnectionsOut"];
+                };
+            };
+        };
+    };
+    readonly get_connection_choices: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConnectionChoicesOut"];
+                };
+            };
+        };
+    };
+    readonly set_connection_choices: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ConnectionChoicesIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConnectionChoicesOut"];
                 };
             };
         };

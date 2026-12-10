@@ -192,6 +192,22 @@ class ConnectionsOut(StrictModel):
                                           "start, or allowed for one app's pages or my screens in no app.")
 
 
+class ConnectionChoicesOut(StrictModel):
+    signin_path: Literal["extension", "canopy_web"] = Field(
+        description="How my apps reach Google and Salesforce: `extension`, through the Dimagi Canopy extension's "
+                    "sign-ins on my computer, or `canopy_web`, through canopy-web's own grants (Allow when asked).")
+    gmail_mode: dict[str, Literal["local", "server"]] = Field(
+        description="Where each workspace app's Gmail work runs beside the extension's panel, keyed "
+                    "`<workspace>/<app key>`: `local` (the Gmail tab) or `server`. An app not listed is `server`.")
+
+
+class ConnectionChoicesIn(StrictModel):
+    signin_path: Literal["extension", "canopy_web"] | None = None
+    gmail_mode: dict[str, Literal["local", "server"] | None] | None = Field(
+        default=None, description="Apps to change, keyed `<workspace>/<app key>`; null puts one back to `server`. "
+                                  "Apps not named keep their mode.")
+
+
 class TemporaryEndedOut(StrictModel):
     outcome: Literal["revoked", "ended"] = Field(
         description="`revoked` at the provider, or `ended`: gone from canopy-web, the provider could not be reached, "

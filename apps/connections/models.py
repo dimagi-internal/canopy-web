@@ -399,3 +399,25 @@ class TemporaryAccess(models.Model):
     def __str__(self) -> str:
         return (f"{self.provider} {self.account_label} for {self.agent_id or self.for_app or 'screens'} "
                 f"until {self.expires_at}")
+
+
+class ConnectionChoices(models.Model):
+    """One person's choices about how their apps reach outside systems (`apps.connections.choices`), kept here
+    so the extension's panel and a canopy tab read the same value (their `localStorage` is not shared).
+
+    `signin_path`: how a screen's call to Google or Salesforce gets the person's token: through the Dimagi Canopy
+    extension's sign-ins (`extension`, the browser hands canopy-web an access token per call) or through
+    canopy-web's own grants (`canopy_web`, Allow when asked). `gmail_mode`: per workspace app
+    (`"<workspace>/<key>"`), where its `canopy.google` operations run in the panel (`local` | `server`).
+    No row is the defaults (`choices.DEFAULTS`)."""
+
+    SIGNIN_PATHS = (("extension", "Through the Dimagi Canopy extension"), ("canopy_web", "Through canopy-web"))
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True,
+                                related_name="connection_choices")
+    signin_path = models.CharField(max_length=20, choices=SIGNIN_PATHS, default="canopy_web", db_default="canopy_web")
+    gmail_mode = models.JSONField(default=dict, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"{self.user_id}: {self.signin_path}"

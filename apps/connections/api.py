@@ -34,7 +34,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces.gates import workspace_for
 from apps.workspaces.links import base_url
 
-from . import call_service, declarations, proofs, providers, server_key, services, sharing, temporary, tokens
+from . import call_service, choices, declarations, proofs, providers, server_key, services, sharing, temporary, tokens
 from . import recipients as rcpt
 from .models import Connection, ConnectionApp, ConnectionSurfaceShare, TemporaryAccess
 from .problems import problem_for, problem_for_call, problem_for_wire
@@ -43,6 +43,8 @@ from .schemas import (
     ConnectionAppOut,
     ConnectionAppsOut,
     ConnectionCallIn,
+    ConnectionChoicesIn,
+    ConnectionChoicesOut,
     ConnectionCallOut,
     ConnectionMaterialOut,
     ConnectionOperationIn,
@@ -251,6 +253,29 @@ def _app_title(for_app: str) -> str | None:
     """The name of the workspace app a grant is for (`TemporaryAccess.for_app`), while it is installed."""
     target = declarations.share_target("app", for_app) if for_app else None
     return target.title if target is not None else None
+
+
+def _choices_out(c: choices.Choices) -> ConnectionChoicesOut:
+    return ConnectionChoicesOut(signin_path=c.signin_path, gmail_mode=c.gmail_mode)
+
+
+@router.get("/choices", response=ConnectionChoicesOut, summary="How my apps reach outside systems")
+@gate("self")
+def get_connection_choices(request: HttpRequest) -> ConnectionChoicesOut:
+    """My choices in Settings → Connections, "Your apps on this computer": the same for the extension's panel
+    and a canopy tab."""
+    return _choices_out(choices.of(request.user))
+
+
+@router.patch("/choices", response=ConnectionChoicesOut, summary="Change how my apps reach outside systems")
+@gate("self", setting=True)
+def set_connection_choices(request: HttpRequest, payload: ConnectionChoicesIn) -> ConnectionChoicesOut:
+    """Change what is sent; the rest is kept. A page's `canopy.mode.set` writes `gmail_mode` here too."""
+    try:
+        return _choices_out(choices.update(request.user, signin_path=payload.signin_path,
+                                           gmail_mode=payload.gmail_mode))
+    except choices.Invalid as exc:
+        raise ProblemError(422, "Not a choice", detail=str(exc), members={"error": "invalid_choice"}) from None
 
 
 @router.delete("/temporary/{access_id}", response=TemporaryEndedOut, summary="End access I lent or allowed for a while")
