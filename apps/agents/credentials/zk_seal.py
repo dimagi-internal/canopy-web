@@ -16,6 +16,12 @@ an ordinary `zk1` value — "settling" it — so devices approved later can read
 
 This is the ONE place canopy-web encrypts for a zero-knowledge agent; `zk.py`
 still only shape-checks.
+
+`zks2:` is the hybrid post-quantum form (docs/vault/zk-v2/zk_v2_reference.py §6):
+each entry also carries `kem_kt` and `kct`, and the body names its `alg`. canopy-web
+ACCEPTS it wherever a `zks1` value is accepted (`is_sealed`, `check_sealed_value`,
+`sealed_targets`, `sealed_kv`, `keep_only`); it does not write one yet (`seal_to` is
+zks1) and cannot open one (`open_for` is zks1: canopy-web's own key has no ML-KEM half).
 """
 from __future__ import annotations
 
@@ -34,6 +40,13 @@ from . import vault_members, zk
 from .zk import MAX_VALUE_ZK_LEN, NONCE_LEN, TAG_LEN, ZkError, _keys, _shape, b64u_bytes
 
 SEALED_PREFIX = "zks1:"
+#: zk-v2 §6: sealed with the hybrid KEM. Read and shape-checked; never written here yet.
+SEALED_V2_PREFIX = "zks2:"
+SEALED_PREFIXES = (SEALED_PREFIX, SEALED_V2_PREFIX)
+ALG_HYBRID = "ecdh-es+mlkem1024"
+KCT_LEN = 1568
+#: A zks2 entry is ~2.3 KB (kct alone is 1568 bytes): room for MAX_RECIPIENTS of them.
+MAX_SEALED_V2_LEN = 256 * 1024
 #: A value is sealed to at most this many principals (devices + members).
 MAX_RECIPIENTS = 64
 
@@ -42,6 +55,24 @@ def _b64u(b: bytes) -> str:
     import base64
 
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def is_sealed(value) -> bool:
+    """A value sealed to recipients, `zks1:` or `zks2:`."""
+    return isinstance(value, str) and value.startswith(SEALED_PREFIXES)
+
+
+def max_len(value: str) -> int:
+    """The longest a stored sealed value may be: zks2 carries a 1568-byte kct per entry."""
+    return MAX_SEALED_V2_LEN if isinstance(value, str) and value.startswith(SEALED_V2_PREFIX) else MAX_VALUE_ZK_LEN
+
+
+def _prefix(value: str) -> str:
+    return SEALED_V2_PREFIX if value.startswith(SEALED_V2_PREFIX) else SEALED_PREFIX
+
+
+def _body(value: str, what: str = "value_zk") -> dict:
+    return json.loads(b64u_bytes(value[len(_prefix(value)):], what))
 
 
 def seal_info(agent_id, name: str, kv: int, kind: str, target: str) -> str:
@@ -88,6 +119,8 @@ def open_for(value: str, *, agent_id, name: str, kv: int, kind: str, target: str
     does it for canopy-web's own key). The reverse of `seal_to`: the same HKDF info and AAD, so an
     entry moved to another agent, name, key version or recipient does not open. Raises ZkError for
     a missing entry, a binding that does not match, or any tampering."""
+    if isinstance(value, str) and value.startswith(SEALED_V2_PREFIX):
+        raise ZkError(422, "zk_not_sealed", "a zks2 value is sealed to keys canopy-web does not hold")
     if not isinstance(value, str) or not value.startswith(SEALED_PREFIX):
         raise ZkError(422, "zk_not_sealed", "not a sealed value")
     try:
@@ -133,23 +166,23 @@ def has_recipients(agent, facts=None) -> bool:
 
 
 def sealed_targets(value: str) -> set[tuple[str, str]]:
-    """The `(kind, target)` pairs a `zks1:` value was sealed to; empty for
+    """The `(kind, target)` pairs a `zks1:` / `zks2:` value was sealed to; empty for
     anything else (or a value too malformed to read — it was checked on write)."""
-    if not isinstance(value, str) or not value.startswith(SEALED_PREFIX):
+    if not is_sealed(value):
         return set()
     try:
-        body = json.loads(b64u_bytes(value[len(SEALED_PREFIX):], "value_zk"))
+        body = _body(value)
         return {(r["kind"], r["target"]) for r in body["r"]}
     except (ValueError, KeyError, TypeError, ZkError):
         return set()
 
 
 def sealed_kv(value: str) -> int | None:
-    """The key version a `zks1:` value says it was sealed at; None for anything else."""
-    if not isinstance(value, str) or not value.startswith(SEALED_PREFIX):
+    """The key version a `zks1:` / `zks2:` value says it was sealed at; None for anything else."""
+    if not is_sealed(value):
         return None
     try:
-        return int(json.loads(b64u_bytes(value[len(SEALED_PREFIX):], "value_zk"))["kv"])
+        return int(_body(value)["kv"])
     except (ValueError, KeyError, TypeError, ZkError):
         return None
 
@@ -157,15 +190,17 @@ def sealed_kv(value: str) -> int | None:
 def keep_only(value: str, allowed: set[tuple[str, str]]) -> tuple[str, set[tuple[str, str]]]:
     """`(value with only the recipients in allowed, the (kind, target) pairs dropped)`.
     Each recipient carries its own ciphertext, so dropping one decrypts nothing; the
-    value is returned unchanged when nothing is dropped (or it is not a `zks1:` value)."""
-    if not isinstance(value, str) or not value.startswith(SEALED_PREFIX):
+    value is returned unchanged when nothing is dropped (or it is not a sealed value).
+    A `zks2:` value stays `zks2:`."""
+    if not is_sealed(value):
         return value, set()
-    body = json.loads(b64u_bytes(value[len(SEALED_PREFIX):], "value_zk"))
+    prefix = _prefix(value)
+    body = _body(value)
     dropped = {(r["kind"], r["target"]) for r in body["r"]} - allowed
     if not dropped:
         return value, set()
     body["r"] = [r for r in body["r"] if (r["kind"], r["target"]) in allowed]
-    return SEALED_PREFIX + _b64u(json.dumps(body, separators=(",", ":")).encode()), dropped
+    return prefix + _b64u(json.dumps(body, separators=(",", ":")).encode()), dropped
 
 
 def seal_for_agent(agent, name: str, plaintext: str) -> str:
@@ -176,24 +211,32 @@ def seal_for_agent(agent, name: str, plaintext: str) -> str:
 
 def check_sealed_value(value, name: str = "value") -> str:
     """Shape only: `zks1:` + b64u(JSON {"kv", "r": [{kind, target, epk (P-256 JWK),
-    ct (b64u nonce12 || ciphertext+tag)}]})."""
+    ct (b64u nonce12 || ciphertext+tag)}]}), or `zks2:` + b64u(JSON {"v": 2,
+    "alg": "ecdh-es+mlkem1024", "kv", "r": [{kind, target, kem_kt, epk, kct (1568 bytes),
+    ct}]}) (zk-v2 §6)."""
 
-    if not isinstance(value, str) or not value.startswith(SEALED_PREFIX):
-        raise _shape(f"{name}: a sealed value must start with {SEALED_PREFIX!r}")
-    if len(value) > MAX_VALUE_ZK_LEN:
+    if not is_sealed(value):
+        raise _shape(f"{name}: a sealed value must start with {SEALED_PREFIX!r} or {SEALED_V2_PREFIX!r}")
+    v2 = value.startswith(SEALED_V2_PREFIX)
+    if len(value) > max_len(value):
         raise _shape(f"{name}: value_zk is too long")
     try:
-        body = json.loads(b64u_bytes(value[len(SEALED_PREFIX):], f"{name}: value_zk"))
+        body = _body(value, f"{name}: value_zk")
     except ValueError as exc:
         raise _shape(f"{name}: a sealed value's body must be JSON") from exc
-    _keys(body, {"kv", "r"}, f"{name}: sealed value")
+    if v2:
+        _keys(body, {"v", "alg", "kv", "r"}, f"{name}: sealed value")
+        if body["v"] != 2 or body["alg"] != ALG_HYBRID:
+            raise _shape(f"{name}: a zks2 value is v 2, alg {ALG_HYBRID!r}")
+    else:
+        _keys(body, {"kv", "r"}, f"{name}: sealed value")
     if type(body["kv"]) is not int or body["kv"] < 0:
         raise _shape(f"{name}: sealed value kv must be a non-negative integer")
     if not isinstance(body["r"], list) or not 0 < len(body["r"]) <= MAX_RECIPIENTS:
         raise _shape(f"{name}: a sealed value needs 1..{MAX_RECIPIENTS} recipients")
     for i, r in enumerate(body["r"]):
         what = f"{name}: r[{i}]"
-        _keys(r, {"kind", "target", "epk", "ct"}, what)
+        _keys(r, {"kind", "target", "kem_kt", "epk", "kct", "ct"} if v2 else {"kind", "target", "epk", "ct"}, what)
         if r["kind"] not in ("device", "member") or not isinstance(r["target"], str) or not r["target"]:
             raise _shape(f"{what}: kind must be device or member, with a target")
         epk = r["epk"]
@@ -201,6 +244,11 @@ def check_sealed_value(value, name: str = "value") -> str:
                 or len(b64u_bytes(epk.get("x", ""), f"{what}.epk.x")) != 32
                 or len(b64u_bytes(epk.get("y", ""), f"{what}.epk.y")) != 32):
             raise _shape(f"{what}.epk must be a P-256 public JWK")
+        if v2:
+            if len(b64u_bytes(r["kem_kt"], f"{what}.kem_kt")) != 32:
+                raise _shape(f"{what}.kem_kt must be a SHA-256 thumbprint")
+            if len(b64u_bytes(r["kct"], f"{what}.kct")) != KCT_LEN:
+                raise _shape(f"{what}.kct must be a {KCT_LEN}-byte ML-KEM-1024 ciphertext")
         if len(b64u_bytes(r["ct"], f"{what}.ct")) < NONCE_LEN + TAG_LEN:
             raise _shape(f"{what}.ct is shorter than a nonce and a tag")
     return value

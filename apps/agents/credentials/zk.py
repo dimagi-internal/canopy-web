@@ -30,6 +30,7 @@ import re
 from cryptography.hazmat.primitives.asymmetric import ec
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.common import ecdh_es
@@ -104,10 +105,17 @@ def check_value_zk(value, name: str = "value") -> str:
 
 
 def check_ecdh_wrap(wrap, what: str = "wrap") -> dict:
-    """{"alg": "ecdh-es", "epk": 65-byte uncompressed point, "n": 12, "ct": 48}."""
-    _keys(wrap, {"alg", "epk", "n", "ct"}, what)
-    if wrap["alg"] != "ecdh-es":
-        raise _shape(f"{what}: alg must be 'ecdh-es'")
+    """{"alg": "ecdh-es", "epk": 65-byte uncompressed point, "n": 12, "ct": 48}, or the
+    hybrid post-quantum wrap (zk-v2 §3) — the same plus "kct", a 1568-byte ML-KEM-1024
+    ciphertext: {"alg": "ecdh-es+mlkem1024", "epk", "kct", "n", "ct"}."""
+    alg = wrap.get("alg") if isinstance(wrap, dict) else None
+    if alg == ecdh_es.ALG_HYBRID:
+        _keys(wrap, {"alg", "epk", "kct", "n", "ct"}, what)
+        _exact(wrap["kct"], ecdh_es.KCT_LEN, f"{what}.kct")
+    else:
+        _keys(wrap, {"alg", "epk", "n", "ct"}, what)
+        if alg != ecdh_es.ALG_V1:
+            raise _shape(f"{what}: alg must be 'ecdh-es' or 'ecdh-es+mlkem1024'")
     epk = b64u_bytes(wrap["epk"], f"{what}.epk")
     if len(epk) != POINT_LEN or epk[0] != 0x04:
         raise _shape(f"{what}.epk must be a 65-byte uncompressed P-256 point")
@@ -391,7 +399,8 @@ def state(agent, *, include_values: bool = False) -> dict:
         "values": None,
         # Server-minted values sealed to recipients (`zks1`), waiting for a
         # vault-key holder to re-encrypt them as `zk1` — names only.
-        "sealed": sorted(AgentCredential.objects.filter(agent=agent, value_zk__startswith="zks1:")
+        "sealed": sorted(AgentCredential.objects.filter(Q(value_zk__startswith="zks1:")
+                                                        | Q(value_zk__startswith="zks2:"), agent=agent)
                          .exclude(account="delegated").values_list("name", flat=True)),
         # Credentials a person delegated: names only, never ciphertext — no member may
         # read one, and none is under the vault key to settle or rotate (`accounts`).

@@ -55437,11 +55437,13 @@ export interface components {
         readonly ConversationKeyWrapIn: {
             /**
              * Alg
-             * @constant
+             * @enum {string}
              */
-            readonly alg: "ecdh-es";
+            readonly alg: "ecdh-es" | "ecdh-es+mlkem1024";
             /** Epk */
             readonly epk: string;
+            /** Kct */
+            readonly kct?: string | null;
             /** N */
             readonly n: string;
             /** Ct */
@@ -55876,11 +55878,13 @@ export interface components {
         readonly SealedKeyWrapIn: {
             /**
              * Alg
-             * @constant
+             * @enum {string}
              */
-            readonly alg: "ecdh-es";
+            readonly alg: "ecdh-es" | "ecdh-es+mlkem1024";
             /** Epk */
             readonly epk: string;
+            /** Kct */
+            readonly kct?: string | null;
             /** N */
             readonly n: string;
             /** Ct */
@@ -56394,11 +56398,13 @@ export interface components {
         readonly SealedKeyWrapOut: {
             /**
              * Alg
-             * @constant
+             * @enum {string}
              */
-            readonly alg: "ecdh-es";
+            readonly alg: "ecdh-es" | "ecdh-es+mlkem1024";
             /** Epk */
             readonly epk: string;
+            /** Kct */
+            readonly kct?: string | null;
             /** N */
             readonly n: string;
             /** Ct */

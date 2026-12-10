@@ -39,7 +39,7 @@ from .. import services
 from ..models import Agent, AgentCredential, AgentSecretRequest
 from . import zk
 from .zk import ZkError
-from .zk_seal import SEALED_PREFIX
+from .zk_seal import is_sealed
 
 TTL = timedelta(hours=24)
 
@@ -142,7 +142,7 @@ def may_answer(req, user) -> bool:
 def fulfil(req, *, kv: int, value_zk: str, user) -> None:
     """Store a `zks1` value for the request's name, atomically with closing it."""
 
-    if not isinstance(value_zk, str) or not value_zk.startswith(SEALED_PREFIX):
+    if not is_sealed(value_zk):
         raise RequestError(422, "sealed_only",
                            "send the value sealed to the agent's readers (zks1) — never plaintext or zk1")
     if not may_answer(req, user):

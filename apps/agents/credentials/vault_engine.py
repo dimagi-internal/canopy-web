@@ -167,7 +167,7 @@ def parse_values(store: Store, values: list, *, allow_sealed: bool = False) -> d
     """`allow_sealed`: a `zks1:` value is accepted too — only where the store takes
     them, and never by enable/rotate, which must leave every value `zk1`."""
     from .zk_seal import (  # cycle: agents.zk_seal -> agents.zk  # noqa: PLC0415
-        SEALED_PREFIX, check_sealed_value, sealed_targets)
+        check_sealed_value, is_sealed, sealed_targets)
 
     sealed_ok = allow_sealed and store.accepts_sealed
     # A credential a person delegated is sealed to the machines that run the agent and
@@ -184,7 +184,7 @@ def parse_values(store: Store, values: list, *, allow_sealed: bool = False) -> d
             raise _zk.ZkError(409, "delegated_entry",
                               f"values[{i}]: {name} is a credential a person delegated to {store.label}; "
                               "only they can replace it, and it is never under the vault key")
-        if sealed_ok and isinstance(v.value_zk, str) and v.value_zk.startswith(SEALED_PREFIX):
+        if sealed_ok and is_sealed(v.value_zk):
             out[name] = check_sealed_value(v.value_zk, name)
             _refuse_logins_that_are_not_people(
                 [t for kind, t in sealed_targets(out[name]) if kind == "member"], f"values[{i}]")
@@ -291,7 +291,7 @@ def set_values(store: Store, *, kv: int, values: list, user) -> list[str]:
             raise _zk.ZkError(409, "zk_no_vault_key", f"{store.label} has no vault key yet")
         _require_kv(store, kv)
         vals = parse_values(store, values, allow_sealed=True)
-        if store.kv == 0 and any(not v.startswith("zks1:") for v in vals.values()):
+        if store.kv == 0 and any(not v.startswith(("zks1:", "zks2:")) for v in vals.values()):
             raise _zk.ZkError(409, "zk_no_vault_key",
                           f"{store.label} has no vault key yet: seal values to its recipients (zks1), "
                           "or create the vault key first")
@@ -307,9 +307,9 @@ def _require_readable_seals(store: Store, vals: dict[str, str]) -> None:
     someone who may read this vault now. Without this a non-admin who answers a secret request
     could store a value only keys of their choosing can open, and the secret would show as set
     while nobody the vault trusts could use it."""
-    from .zk_seal import SEALED_PREFIX, sealed_kv, sealed_targets  # cycle: zk_seal -> zk  # noqa: PLC0415
+    from .zk_seal import is_sealed, sealed_kv, sealed_targets  # cycle: zk_seal -> zk  # noqa: PLC0415
 
-    sealed = {n: v for n, v in vals.items() if v.startswith(SEALED_PREFIX)}
+    sealed = {n: v for n, v in vals.items() if is_sealed(v)}
     if not sealed:
         return
     allowed = ({("device", k.ecdh_jkt) for k in store.eligible_devices()}

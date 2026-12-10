@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 from django.utils import timezone
 
 from apps.agents.credentials.zk import ZkError, b64u_bytes
-from apps.agents.credentials.zk_seal import SEALED_PREFIX, check_sealed_value
+from apps.agents.credentials.zk_seal import SEALED_PREFIX, SEALED_V2_PREFIX, check_sealed_value
 from apps.events import services as events
 from apps.harness.models import RunnerDeviceKey
 
@@ -130,7 +130,8 @@ def normalize_name(name: str) -> str:
 
 
 def _sealed_body(value_zk: str) -> dict:
-    return json.loads(b64u_bytes(value_zk[len(SEALED_PREFIX):], "value_zk"))
+    prefix = SEALED_V2_PREFIX if value_zk.startswith(SEALED_V2_PREFIX) else SEALED_PREFIX
+    return json.loads(b64u_bytes(value_zk[len(prefix):], "value_zk"))
 
 
 def set_secret(session: Session, name: str, value_zk: str, *, user=None) -> SessionSecret:

@@ -25,8 +25,11 @@ from . import transcript_read
 class ConversationKeyWrapIn(Schema):
     """A conversation key's private half wrapped to a vault key: `{alg: "ecdh-es", epk,
     n, ct}`."""
-    alg: Literal["ecdh-es"]
+    alg: Literal["ecdh-es", "ecdh-es+mlkem1024"]
     epk: str
+    #: The ML-KEM-1024 ciphertext of a hybrid wrap (`alg` "ecdh-es+mlkem1024",
+    #: docs/vault/zk-v2/zk_v2_reference.py §1); absent for "ecdh-es".
+    kct: str | None = None
     n: str
     ct: str
 
@@ -391,8 +394,11 @@ class MessageOut(Schema):
 class SealedKeyWrapOut(Schema):
     """`{alg: "ecdh-es", epk, n, ct}` — the conversation's private key, wrapped to one
     person's vault key (`zk.ts::wrapEcdhEs`)."""
-    alg: Literal["ecdh-es"]
+    alg: Literal["ecdh-es", "ecdh-es+mlkem1024"]
     epk: str
+    #: The ML-KEM-1024 ciphertext of a hybrid wrap (`alg` "ecdh-es+mlkem1024",
+    #: docs/vault/zk-v2/zk_v2_reference.py §1); absent for "ecdh-es".
+    kct: str | None = None
     n: str
     ct: str
 
@@ -1143,8 +1149,11 @@ class SealedKeyWrapIn(Schema):
     `{alg: "ecdh-es", epk, n, ct}` for info `canopy-chat/v1/wrap|<conversation>|<their
     user id>`, and the thumbprint of the vault key it is for
     (`GET /{id}/participants/recipient`)."""
-    alg: Literal["ecdh-es"]
+    alg: Literal["ecdh-es", "ecdh-es+mlkem1024"]
     epk: str
+    #: The ML-KEM-1024 ciphertext of a hybrid wrap (`alg` "ecdh-es+mlkem1024",
+    #: docs/vault/zk-v2/zk_v2_reference.py §1); absent for "ecdh-es".
+    kct: str | None = None
     n: str
     ct: str
     recipient_jkt: str
