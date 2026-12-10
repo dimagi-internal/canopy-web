@@ -10556,6 +10556,8 @@ def _run_teed(cmd: list[str], *, env: dict, timeout: float, keep: int = 4,
         watchdog.cancel()
     if timed_out.is_set():
         tail.append(f"killed after {int(timeout)}s")
+    else:
+        _sweep_group(proc.pid, os.path.basename(str(cmd[0])))
     return rc, list(tail)
 
 
@@ -13413,6 +13415,166 @@ def _memory_headroom_ok() -> bool:
     return avail is None or avail >= CLAIM_MIN_AVAILABLE_KB
 
 
+# ── stray npm ───────────────────────────────────────────────────────────────
+# `claude plugin install|update` stages a plugin in `<version>.tmp~<hex>` and runs
+# `npm ci` there. When npm has not finished after 60 seconds, Claude Code reports
+# success, deletes the staging dir, and LEAVES npm running: it is reparented to init
+# and keeps retrying a registry it cannot reach. On an egress-locked box that is
+# forever, at ~1.5 GiB each, so two canopy releases are enough to put a 4 GiB box
+# under the claim memory floor. The bootstrap's process group is now swept when it
+# exits (`_sweep_group`), and npm runs offline on a locked box (`_npm_offline_when_locked`);
+# this is the backstop for whatever else an installer leaves: npm in a deleted
+# directory is nobody's, and npm in the plugin cache past every installer's timeout
+# (Claude Code 60s, canopy's updater 180s, `canopy agent prepare` 600s) is abandoned.
+
+#: Seconds an npm working in ~/.claude/plugins may run before it counts as abandoned.
+STRAY_NPM_MAX_SECONDS = int(os.environ.get("STRAY_NPM_MAX_SECONDS", "900"))
+#: How often the claim gate looks (a /proc scan of this user's processes).
+STRAY_NPM_SCAN_SECONDS = 60.0
+#: How long the `npm_reaper` check stays amber after it last reaped.
+STRAY_NPM_WARN_SECONDS = 6 * 3600
+PROC_ROOT = pathlib.Path("/proc")
+_STRAY_NPM: dict = {"scanned": 0.0, "reaped_at": 0.0, "detail": ""}
+
+
+def _proc_read(pid: str, name: str, proc: pathlib.Path) -> str:
+    try:
+        return (proc / pid / name).read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+def _is_npm(cmdline: str) -> bool:
+    """npm retitles itself ("npm ci"), so its argv reads "npm ci"; an un-retitled one is
+    `node …/npm-cli.js ci`."""
+    words = cmdline.replace("\0", " ").split()
+    return bool(words) and (words[0] in ("npm", "npm ci", "npm install")
+                            or os.path.basename(words[0]) == "npm"
+                            or any(w.endswith("npm-cli.js") for w in words[:3]))
+
+
+def find_stray_npm(*, proc: pathlib.Path | None = None, uid: int | None = None,
+                   plugins: pathlib.Path | None = None,
+                   max_age: float | None = None) -> list[dict]:
+    """This user's npm processes no installer is waiting for, each with its descendants
+    (the install scripts it spawned): [{"pid", "age", "rss_kb", "cwd", "why", "kids"}]."""
+    proc = PROC_ROOT if proc is None else proc
+    uid = os.getuid() if uid is None else uid
+    plugins = (pathlib.Path.home() / ".claude" / "plugins") if plugins is None else plugins
+    max_age = STRAY_NPM_MAX_SECONDS if max_age is None else max_age
+    try:
+        uptime = float(_proc_read("", "uptime", proc).split()[0])
+        pids = [p.name for p in proc.iterdir() if p.name.isdigit()]
+    except (OSError, IndexError, ValueError):
+        return []
+    tck = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+    parent: dict[str, str] = {}
+    found = []
+    for pid in pids:
+        stat = _proc_read(pid, "stat", proc)
+        fields = stat.rsplit(")", 1)[-1].split()
+        if len(fields) < 20:
+            continue
+        parent[pid] = fields[1]
+        try:
+            if (proc / pid).stat().st_uid != uid:
+                continue
+        except OSError:
+            continue
+        if not _is_npm(_proc_read(pid, "cmdline", proc)):
+            continue
+        try:
+            cwd = os.readlink(proc / pid / "cwd")
+        except OSError:
+            continue
+        age = max(0.0, uptime - int(fields[19]) / tck)
+        if cwd.endswith(" (deleted)"):
+            why = "its directory was deleted"
+        elif (cwd == str(plugins) or cwd.startswith(str(plugins) + "/")) and age > max_age:
+            why = f"in the plugin cache for {_span(age)}, past every installer's timeout"
+        else:
+            continue
+        rss = next((int(line.split()[1]) for line in _proc_read(pid, "status", proc).splitlines()
+                    if line.startswith("VmRSS:") and len(line.split()) > 1), 0)
+        found.append({"pid": int(pid), "age": age, "rss_kb": rss, "cwd": cwd, "why": why})
+    for hit in found:
+        kids, todo = [], [str(hit["pid"])]
+        while todo:
+            p = todo.pop()
+            for child, ppid in parent.items():
+                if ppid == p and child not in kids:
+                    kids.append(child)
+                    todo.append(child)
+        hit["kids"] = [int(k) for k in kids]
+    return found
+
+
+def reap_stray_npm(**kw) -> list[dict]:
+    """SIGKILL every stray npm and what it spawned; return what was reaped, logged."""
+    reaped = []
+    for hit in find_stray_npm(**kw):
+        for pid in [*hit["kids"], hit["pid"]]:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        reaped.append(hit)
+        _log(f"reaped stray npm pid {hit['pid']} ({hit['rss_kb'] / _GIB_KB:.1f} GiB, "
+             f"{_span(hit['age'])} old, {len(hit['kids'])} child(ren)): {hit['why']} — {hit['cwd']}")
+    return reaped
+
+
+def _reap_stray_npm_if_due(*, force: bool = False) -> None:
+    """At most once a STRAY_NPM_SCAN_SECONDS (at once when `force`): reap, and report it
+    on the `npm_reaper` check — amber for STRAY_NPM_WARN_SECONDS after a reap."""
+    mono = time.monotonic()
+    if not force and mono - _STRAY_NPM["scanned"] < STRAY_NPM_SCAN_SECONDS:
+        return
+    _STRAY_NPM["scanned"] = mono
+    try:
+        reaped = reap_stray_npm()
+    except Exception as exc:  # noqa: BLE001 — a scan never costs a claim
+        _set_check("npm_reaper", "warn", f"could not scan for stray npm: {exc}")
+        return
+    now = time.time()
+    if reaped:
+        gib = sum(h["rss_kb"] for h in reaped) / _GIB_KB
+        _STRAY_NPM["reaped_at"] = now
+        _STRAY_NPM["detail"] = (
+            f"reaped {len(reaped)} stray npm ({gib:.1f} GiB) at "
+            f"{time.strftime('%Y-%m-%d %H:%M:%SZ', time.gmtime(now))}: "
+            + "; ".join(f"pid {h['pid']}, {_span(h['age'])}, {h['why']} ({h['cwd']})"
+                        for h in reaped))
+    if _STRAY_NPM["reaped_at"] and now - _STRAY_NPM["reaped_at"] < STRAY_NPM_WARN_SECONDS:
+        _set_check("npm_reaper", "warn", _STRAY_NPM["detail"])
+    else:
+        _set_check("npm_reaper", "ok", "no stray npm")
+
+
+def _sweep_group(pgid: int, what: str) -> None:
+    """Kill whatever is left in the process group `what` led, once it has exited. Claude
+    Code's plugin installer leaves its `npm ci` behind in the caller's group (above), and
+    nothing a pass starts is meant to outlive it. A group that is already empty is the
+    normal case."""
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        return
+    except OSError:
+        return
+    _log(f"killed what {what} left running in its process group")
+
+
+def _npm_offline_when_locked(env: dict | None = None) -> None:
+    """On an egress-locked box npm can reach no registry, so it runs from its cache or
+    fails at once (`npm_config_offline`), never retrying for ever. Every child inherits
+    it: the bootstrap's `claude plugin update`, canopy's updater, turns. The allow-list
+    is NOT widened for npm: that would weaken the lock."""
+    env = os.environ if env is None else env
+    if bool(str(env.get("RUNNER_EGRESS", "")).strip()):
+        env.setdefault("npm_config_offline", "true")
+
+
 MAX_CONCURRENT_TURNS = int(os.environ.get("MAX_CONCURRENT_TURNS", "")
                            or _default_max_concurrent(_read_meminfo()))
 
@@ -13455,6 +13617,9 @@ def claim_gate(*, now: float | None = None) -> tuple[bool, str, str]:
     global _NOT_CLAIMING_SINCE
     now = time.time() if now is None else now
     in_flight = _in_flight_ids()
+    # An installer's abandoned npm holds memory no turn will ever free: reap it before the
+    # floor is read, at once when the floor would say no.
+    _reap_stray_npm_if_due(force=not _memory_headroom_ok())
     avail = _meminfo_kb(_read_meminfo(), "MemAvailable")
     load = f"{len(in_flight)}/{MAX_CONCURRENT_TURNS} turns in flight"
     free = f"{avail / _GIB_KB:.1f} GiB free" if avail is not None else "free memory unknown"
@@ -17266,6 +17431,7 @@ def main() -> None:
         # instance role (pair_by_role): neither needs CANOPY_TOKEN.
         _log("FATAL: CANOPY_BASE_URL is required")
         sys.exit(1)
+    _npm_offline_when_locked()
     runner_id = pair_or_load()
     global _RUNNER_ID
     _RUNNER_ID = runner_id
