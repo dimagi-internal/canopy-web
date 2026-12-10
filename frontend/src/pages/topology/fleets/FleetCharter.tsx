@@ -1,4 +1,4 @@
-import { useState, type JSX } from 'react'
+import { useEffect, useState, type JSX } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Button, StatusBadge } from 'canopy-ui/ui'
 
@@ -6,18 +6,45 @@ import {
   getFleetCharter,
   getFleetCharterVaults,
   signFleetCharter,
+  type FleetCharterVaultOut,
   withdrawFleetCharter,
   type FleetCharterOfferOut,
 } from '@/api/runnerFleets'
 import { usePolled } from '@/hooks/usePolled'
-import { changeAgentRecord } from '@/vault/agentKeyOps'
+import { changeAgentRecord, withMyCharters } from '@/vault/agentKeyOps'
 import { unlockVaultKey } from '@/vault/operations'
-import { addCharter, type RecordCharter } from '@/vault/record'
+import { addCharter, type RecordBody, type RecordCharter } from '@/vault/record'
 import { changeWorkspaceRecord } from '@/vault/workspaceVault'
 import { useUnlockPrompt } from '@/vault/UnlockPrompt'
 import { signCharter } from '@/vault/zk'
+import type { Unlocked } from '@/vault/userKey'
 
 const POLL_MS = 60_000
+/** Vaults written at once: each is a read, a signature and a write (about a second apiece). */
+const PARALLEL = 4
+
+/** Write a change into the signed record of every vault I may change: in parallel, reporting
+ *  progress. Returns the names of those it could not write. */
+export async function writeIntoVaults(
+  vaults: readonly FleetCharterVaultOut[], me: Unlocked,
+  change: (v: FleetCharterVaultOut) => (body: RecordBody) => Promise<void> | void,
+  progress: (done: number, total: number) => void,
+): Promise<string[]> {
+  const left: string[] = []
+  let next = 0
+  let done = 0
+  const one = async (v: FleetCharterVaultOut) => {
+    const ok = v.held && ['owner', 'admin'].includes(v.role ?? '') && (v.kind === 'agent'
+      ? await changeAgentRecord(v.slug ?? '', me, change(v))
+      : await changeWorkspaceRecord(v.vault_id ?? '', me, change(v)))
+    if (!ok) left.push(v.name)
+    progress(++done, vaults.length)
+  }
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, vaults.length) }, async () => {
+    while (next < vaults.length) await one(vaults[next++])
+  }))
+  return left
+}
 
 /** One approval of the fleet for an organisation's vaults (`apps/harness/fleet_charters.py`).
  *  The primary path is `canopy fleet approve <fleet>` on the person's laptop: it reads the
@@ -33,6 +60,13 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
   const [note, setNote] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [remaining, setRemaining] = useState<string[]>([])
+  // Leaving while the approval is being written into the vaults stops it part way.
+  useEffect(() => {
+    if (busy === null) return
+    const stay = (e: BeforeUnloadEvent) => { e.preventDefault() }
+    window.addEventListener('beforeunload', stay)
+    return () => window.removeEventListener('beforeunload', stay)
+  }, [busy])
   const [params] = useSearchParams()
   // The fleet key `canopy fleet approve` read from KMS, for the tree it names ("own": the fleet's own).
   const kms = params.get('kms') ?? ''
@@ -62,22 +96,40 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
         role_arn: fresh.role_arn, owner: fresh.owner, issued_at: fresh.issued_at, scope: 'tree', by: me.userId,
         by_email: '', by_jkt, by_public_jwk: { kty: 'EC', crv: 'P-256', x: me.publicJwk.x, y: me.publicJwk.y }, sig,
       }
-      const vaults = await getFleetCharterVaults(fleetId, o.tree ?? null).catch(() => [])
-      const left: string[] = []
-      let written = 0
-      for (const v of vaults) {
-        const ok = v.held && ['owner', 'admin'].includes(v.role ?? '') && (v.kind === 'agent'
-          ? await changeAgentRecord(v.slug ?? '', me, addCharter(charter))
-          : await changeWorkspaceRecord(v.vault_id ?? '', me, addCharter(charter)))
-        if (ok) written++
-        else left.push(v.name)
-      }
-      setRemaining(left)
-      setNote(`Approved for ${written} of ${vaults.length} vaults of ${fresh.tree_root}.` +
-        (left.length ? ' An owner or admin who holds a copy of each vault below approves the fleet here too.' : ''))
+      await writeEverywhere(o, me, () => addCharter(charter), fresh.tree_root)
       await refresh()
     } catch (e) {
       setFailed(e instanceof Error ? e.message : 'Could not approve the fleet')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const writeEverywhere = async (o: FleetCharterOfferOut, me: Unlocked,
+                                  change: (v: FleetCharterVaultOut) => (body: RecordBody) => Promise<void> | void,
+                                  root: string) => {
+    const vaults = await getFleetCharterVaults(fleetId, o.tree ?? null).catch(() => [])
+    const left = await writeIntoVaults(vaults, me, change, (done, total) =>
+      setNote(`Writing the approval into vault ${done} of ${total} of ${root}. Keep this page open.`))
+    setRemaining(left)
+    setNote(`Approved for ${vaults.length - left.length} of ${vaults.length} vaults of ${root}.` +
+      (left.length ? ' An owner or admin who holds a copy of each vault below approves the fleet here too.' : ''))
+  }
+
+  // My approval, written again into every vault I may change: one that was missed (the page
+  // closed part way, or a vault made since) gets it; the others keep the same one.
+  const finish = async (o: FleetCharterOfferOut) => {
+    setBusy(keyOf(o))
+    setFailed(null)
+    setNote(null)
+    try {
+      const me = await unlockVaultKey(unlocker.prompt)
+      if (!me.scalar) throw new Error('Unlock your vault key again to write the approval.')
+      await writeEverywhere(o, me, (v) => withMyCharters(me, v.kind === 'agent' ? { agent: v.slug } : { vault: v.vault_id }),
+        o.tree_root)
+      await refresh()
+    } catch (e) {
+      setFailed(e instanceof Error ? e.message : 'Could not write the approval')
     } finally {
       setBusy(null)
     }
@@ -149,7 +201,11 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
             </p>
           )}
           {o.mine && (
-            <div className="mt-2">
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+              <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void finish(o)}
+                      data-testid="fleet-charter-finish">
+                {busy === keyOf(o) ? 'Writing…' : 'Write my approval into every vault'}
+              </Button>
               <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void withdraw(o)}
                       data-testid="fleet-charter-withdraw">
                 Withdraw approval
