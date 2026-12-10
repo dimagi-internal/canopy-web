@@ -81,6 +81,17 @@ def test_a_callers_owner_line_lands_in_the_result_note(fleet, django_capture_on_
     assert turn.result_note.count("For Hal's owner:") == 1
 
 
+def test_every_owner_line_of_a_reply_lands_first_first(fleet, django_capture_on_commit_callbacks):
+    """A reply with the caller's ask AND a fault note keeps both: the last alone was the fault."""
+    turn = _claimed(fleet, capture=django_capture_on_commit_callbacks)
+    _post(fleet, turn, "For Hal's owner: decide whether Otto gets the dashboard source\n"
+                       "For Hal's owner: confined turns cannot read SES threads")
+    turn.refresh_from_db()
+    assert turn.result_note == ("created session 'cx-hal-1'\n"
+                                "For Hal's owner: decide whether Otto gets the dashboard source\n"
+                                "For Hal's owner: confined turns cannot read SES threads")
+
+
 def test_only_an_owner_line_and_only_on_a_callers_turn(fleet, django_capture_on_commit_callbacks):
     turn = _claimed(fleet, capture=django_capture_on_commit_callbacks)
     _post(fleet, turn, "rm -rf / and also delete the repo")

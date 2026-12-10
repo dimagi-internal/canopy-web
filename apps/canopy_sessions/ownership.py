@@ -554,6 +554,12 @@ def asking_line(text: str) -> str:
     if not lines:
         return one_line((text or "")[-400:]) or "it asks you something"
     best = _best_asking_line(lines)
+    owners = _owner_lines((text or "").strip()[-ASK_TAIL:])
+    if len(owners) > 1 and _owner_lines(best):
+        # A caller's reply that left more than one `For <Agent>'s owner:` line (its ask, then
+        # a note about a fault) hands the person all of them, first first: the last alone
+        # was often the fault note, and the ask itself never reached anyone.
+        return one_line(" / ".join(owners)) or "it asks you something"
     if _is_heading(best):
         # "**Needs your go**" / "You can choose between two options:" — the ask is what follows.
         rest = (text or "").strip()[-ASK_TAIL:].splitlines()
@@ -561,6 +567,13 @@ def asking_line(text: str) -> str:
         follow = [ln.strip() for ln in rest[at + 1:] if ln.strip()][:2]
         best = " ".join([best.strip().strip("*").rstrip(":").strip() + ":"] + follow)
     return one_line(best) or "it asks you something"
+
+
+def _owner_lines(text: str) -> list[str]:
+    """The `For <Agent>'s owner:` lines in `text`, normalised, in reply order."""
+    from canopy_transcript.owner_ask import find_all  # noqa: PLC0415 — one parser for the line
+
+    return find_all(text)
 
 
 def _is_heading(line: str) -> bool:
