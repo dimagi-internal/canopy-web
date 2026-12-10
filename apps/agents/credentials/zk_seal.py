@@ -17,11 +17,16 @@ an ordinary `zk1` value — "settling" it — so devices approved later can read
 This is the ONE place canopy-web encrypts for a zero-knowledge agent; `zk.py`
 still only shape-checks.
 
-`zks2:` is the hybrid post-quantum form (docs/vault/zk-v2/zk_v2_reference.py §6):
-each entry also carries `kem_kt` and `kct`, and the body names its `alg`. canopy-web
-ACCEPTS it wherever a `zks1` value is accepted (`is_sealed`, `check_sealed_value`,
-`sealed_targets`, `sealed_kv`, `keep_only`); it does not write one yet (`seal_to` is
-zks1) and cannot open one (`open_for` is zks1: canopy-web's own key has no ML-KEM half).
+`zks3:` is the algorithm-agile form (docs/vault/zk-v3/zk_v3_reference.py §6): each
+recipient ENTRY names its own alg from the registry (`apps/common/crypto_registry.py`) —
+"rsa-oaep-4096" for a person or a software / KMS machine, "ecdh-es" for a key in a
+Secure Enclave or TPM — so one value can be sealed to both. `zks2:` is the dormant hybrid
+post-quantum form (docs/vault/zk-v2/zk_v2_reference.py §6), one alg per value. Every form
+is READ wherever a `zks1` value is (`is_sealed`, `sealed_targets`, `sealed_kv`,
+`keep_only`); `check_sealed_value`, the gate every write passes, also refuses an entry
+whose alg `crypto_policy` does not allow (by default the hybrid, everywhere). canopy-web
+writes only zks1 here (`seal_to`); `open_for` opens zks1 and zks3 entries to a key it
+holds, never zks2 (its keys have no ML-KEM half).
 """
 from __future__ import annotations
 
@@ -34,6 +39,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from apps.common import crypto_policy, crypto_registry
 from apps.passkeys.models import UserVaultKeyset
 
 from . import vault_members, zk
@@ -42,10 +48,13 @@ from .zk import MAX_VALUE_ZK_LEN, NONCE_LEN, TAG_LEN, ZkError, _keys, _shape, b6
 SEALED_PREFIX = "zks1:"
 #: zk-v2 §6: sealed with the hybrid KEM. Read and shape-checked; never written here yet.
 SEALED_V2_PREFIX = "zks2:"
-SEALED_PREFIXES = (SEALED_PREFIX, SEALED_V2_PREFIX)
-ALG_HYBRID = "ecdh-es+mlkem1024"
-KCT_LEN = 1568
-#: A zks2 entry is ~2.3 KB (kct alone is 1568 bytes): room for MAX_RECIPIENTS of them.
+#: zk-v3 §6: an alg per recipient entry, from the registry.
+SEALED_V3_PREFIX = "zks3:"
+SEALED_PREFIXES = (SEALED_PREFIX, SEALED_V2_PREFIX, SEALED_V3_PREFIX)
+ALG_HYBRID = crypto_registry.ECDH_ES_MLKEM1024
+KCT_LEN = crypto_registry.KCT_LEN
+#: A zks2 entry is ~2.3 KB (kct alone is 1568 bytes), a zks3 RSA entry ~0.8 KB (wk is
+#: 512 bytes): room for MAX_RECIPIENTS of either.
 MAX_SEALED_V2_LEN = 256 * 1024
 #: A value is sealed to at most this many principals (devices + members).
 MAX_RECIPIENTS = 64
@@ -58,17 +67,19 @@ def _b64u(b: bytes) -> str:
 
 
 def is_sealed(value) -> bool:
-    """A value sealed to recipients, `zks1:` or `zks2:`."""
+    """A value sealed to recipients, `zks1:`, `zks2:` or `zks3:`."""
     return isinstance(value, str) and value.startswith(SEALED_PREFIXES)
 
 
 def max_len(value: str) -> int:
-    """The longest a stored sealed value may be: zks2 carries a 1568-byte kct per entry."""
-    return MAX_SEALED_V2_LEN if isinstance(value, str) and value.startswith(SEALED_V2_PREFIX) else MAX_VALUE_ZK_LEN
+    """The longest a stored sealed value may be: zks2 carries a 1568-byte kct per entry,
+    zks3 a 512-byte RSA wk."""
+    long = isinstance(value, str) and value.startswith((SEALED_V2_PREFIX, SEALED_V3_PREFIX))
+    return MAX_SEALED_V2_LEN if long else MAX_VALUE_ZK_LEN
 
 
 def _prefix(value: str) -> str:
-    return SEALED_V2_PREFIX if value.startswith(SEALED_V2_PREFIX) else SEALED_PREFIX
+    return next(p for p in (SEALED_V3_PREFIX, SEALED_V2_PREFIX, SEALED_PREFIX) if value.startswith(p))
 
 
 def _body(value: str, what: str = "value_zk") -> dict:
@@ -113,14 +124,23 @@ def seal_to(plaintext: str, *, agent_id, name: str, kv: int, recipients: list[tu
     return SEALED_PREFIX + _b64u(body.encode())
 
 
-def open_for(value: str, *, agent_id, name: str, kv: int, kind: str, target: str, derive) -> str:
-    """The plaintext of a `zks1:` value, for the recipient `(kind, target)`. `derive(epk_jwk)` returns
-    the raw ECDH secret between that recipient's private key and the entry's ephemeral key (KMS
-    does it for canopy-web's own key). The reverse of `seal_to`: the same HKDF info and AAD, so an
-    entry moved to another agent, name, key version or recipient does not open. Raises ZkError for
-    a missing entry, a binding that does not match, or any tampering."""
+def open_for(value: str, *, agent_id, name: str, kv: int, kind: str, target: str, derive=None,
+             decrypt=None, own_jwk: dict | None = None) -> str:
+    """The plaintext of a `zks1:` or `zks3:` value, for the recipient `(kind, target)`.
+    `derive(epk_jwk)` returns the raw ECDH secret between that recipient's P-256 private key
+    and the entry's ephemeral key (KMS does it for canopy-web's own key); `decrypt(wk)` the
+    RSA-OAEP plaintext for an RSA key. A zks3 entry also needs `own_jwk`, the recipient's
+    public key, which its KEK names. The reverse of the writers: the same HKDF info and AAD,
+    so an entry moved to another agent, name, key version or recipient does not open. Raises
+    ZkError for a missing entry, an alg the given key cannot open, a binding that does not
+    match, or any tampering."""
     if isinstance(value, str) and value.startswith(SEALED_V2_PREFIX):
         raise ZkError(422, "zk_not_sealed", "a zks2 value is sealed to keys canopy-web does not hold")
+    if isinstance(value, str) and value.startswith(SEALED_V3_PREFIX):
+        return _open_v3(value, agent_id=agent_id, name=name, kv=kv, kind=kind, target=target,
+                        keys=crypto_registry.KeyOps(jwk=own_jwk or {}, derive=derive, decrypt=decrypt))
+    if derive is None:
+        raise ZkError(422, "zk_not_a_recipient", "a zks1 value opens only with a P-256 key")
     if not isinstance(value, str) or not value.startswith(SEALED_PREFIX):
         raise ZkError(422, "zk_not_sealed", "not a sealed value")
     try:
@@ -140,6 +160,31 @@ def open_for(value: str, *, agent_id, name: str, kv: int, kind: str, target: str
         raise
     except (ValueError, KeyError, TypeError, InvalidTag, UnicodeDecodeError):
         # `from None`: a chained UnicodeDecodeError keeps the decrypted bytes in `.object`.
+        raise ZkError(422, "zk_bad_seal", "this sealed value could not be opened") from None
+
+
+def seal_info_v3(agent_id, name: str, kv: int, kind: str, target: str, alg: str) -> str:
+    """zk-v3 §6: the entry's info, which names its alg."""
+    return crypto_registry.v3_info(seal_info(agent_id, name, kv, kind, target), alg)
+
+
+def _open_v3(value: str, *, agent_id, name: str, kv: int, kind: str, target: str,
+             keys: crypto_registry.KeyOps) -> str:
+    """One zks3 entry, opened through the registry by its own alg."""
+    try:
+        body = _body(value)
+        entry = next((r for r in body["r"] if r.get("kind") == kind and r.get("target") == target), None)
+        if entry is None or body.get("v") != 3 or int(body["kv"]) != kv:
+            raise ZkError(422, "zk_not_a_recipient", "this value is not sealed to that recipient")
+        env = {k: v for k, v in entry.items() if k not in ("kind", "target")}
+        info = seal_info_v3(agent_id, name, kv, kind, target, env.get("alg"))
+        return crypto_registry.open_envelope(env, info=info, aad=value_aad(agent_id, name, kv),
+                                             keys=keys).decode()
+    except ZkError:
+        raise
+    except crypto_registry.ShapeError as exc:
+        raise ZkError(422, "zk_bad_seal", f"this sealed value could not be opened: {exc}") from None
+    except (ValueError, KeyError, TypeError, InvalidTag, UnicodeDecodeError, StopIteration):
         raise ZkError(422, "zk_bad_seal", "this sealed value could not be opened") from None
 
 
@@ -191,7 +236,7 @@ def keep_only(value: str, allowed: set[tuple[str, str]]) -> tuple[str, set[tuple
     """`(value with only the recipients in allowed, the (kind, target) pairs dropped)`.
     Each recipient carries its own ciphertext, so dropping one decrypts nothing; the
     value is returned unchanged when nothing is dropped (or it is not a sealed value).
-    A `zks2:` value stays `zks2:`."""
+    A `zks2:` or `zks3:` value keeps its prefix."""
     if not is_sealed(value):
         return value, set()
     prefix = _prefix(value)
@@ -209,22 +254,30 @@ def seal_for_agent(agent, name: str, plaintext: str) -> str:
                    recipients=recipients_for(agent))
 
 
-def check_sealed_value(value, name: str = "value") -> str:
-    """Shape only: `zks1:` + b64u(JSON {"kv", "r": [{kind, target, epk (P-256 JWK),
-    ct (b64u nonce12 || ciphertext+tag)}]}), or `zks2:` + b64u(JSON {"v": 2,
+def check_sealed_value(value, name: str = "value", *, policy: bool = True) -> str:
+    """Shape: `zks1:` + b64u(JSON {"kv", "r": [{kind, target, epk (P-256 JWK),
+    ct (b64u nonce12 || ciphertext+tag)}]}); `zks2:` + b64u(JSON {"v": 2,
     "alg": "ecdh-es+mlkem1024", "kv", "r": [{kind, target, kem_kt, epk, kct (1568 bytes),
-    ct}]}) (zk-v2 §6)."""
+    ct}]}) (zk-v2 §6); or `zks3:` + b64u(JSON {"v": 3, "kv", "r": [{kind, target,
+    **registry envelope}]}) (zk-v3 §6). With `policy` (every write), each entry's alg must
+    also be one `crypto_policy` allows for its kind of recipient: a zks1 entry is ecdh-es,
+    a zks2 entry the hybrid."""
 
     if not is_sealed(value):
-        raise _shape(f"{name}: a sealed value must start with {SEALED_PREFIX!r} or {SEALED_V2_PREFIX!r}")
-    v2 = value.startswith(SEALED_V2_PREFIX)
+        raise _shape(f"{name}: a sealed value must start with one of {', '.join(SEALED_PREFIXES)}")
+    prefix = _prefix(value)
+    v2, v3 = prefix == SEALED_V2_PREFIX, prefix == SEALED_V3_PREFIX
     if len(value) > max_len(value):
         raise _shape(f"{name}: value_zk is too long")
     try:
         body = _body(value, f"{name}: value_zk")
     except ValueError as exc:
         raise _shape(f"{name}: a sealed value's body must be JSON") from exc
-    if v2:
+    if v3:
+        _keys(body, {"v", "kv", "r"}, f"{name}: sealed value")
+        if body["v"] != 3:
+            raise _shape(f"{name}: a zks3 value is v 3")
+    elif v2:
         _keys(body, {"v", "alg", "kv", "r"}, f"{name}: sealed value")
         if body["v"] != 2 or body["alg"] != ALG_HYBRID:
             raise _shape(f"{name}: a zks2 value is v 2, alg {ALG_HYBRID!r}")
@@ -236,19 +289,47 @@ def check_sealed_value(value, name: str = "value") -> str:
         raise _shape(f"{name}: a sealed value needs 1..{MAX_RECIPIENTS} recipients")
     for i, r in enumerate(body["r"]):
         what = f"{name}: r[{i}]"
-        _keys(r, {"kind", "target", "kem_kt", "epk", "kct", "ct"} if v2 else {"kind", "target", "epk", "ct"}, what)
-        if r["kind"] not in ("device", "member") or not isinstance(r["target"], str) or not r["target"]:
-            raise _shape(f"{what}: kind must be device or member, with a target")
-        epk = r["epk"]
-        if (not isinstance(epk, dict) or epk.get("kty") != "EC" or epk.get("crv") != "P-256"
-                or len(b64u_bytes(epk.get("x", ""), f"{what}.epk.x")) != 32
-                or len(b64u_bytes(epk.get("y", ""), f"{what}.epk.y")) != 32):
-            raise _shape(f"{what}.epk must be a P-256 public JWK")
-        if v2:
-            if len(b64u_bytes(r["kem_kt"], f"{what}.kem_kt")) != 32:
-                raise _shape(f"{what}.kem_kt must be a SHA-256 thumbprint")
-            if len(b64u_bytes(r["kct"], f"{what}.kct")) != KCT_LEN:
-                raise _shape(f"{what}.kct must be a {KCT_LEN}-byte ML-KEM-1024 ciphertext")
-        if len(b64u_bytes(r["ct"], f"{what}.ct")) < NONCE_LEN + TAG_LEN:
-            raise _shape(f"{what}.ct is shorter than a nonce and a tag")
+        if v3:
+            alg = _check_v3_entry(r, what)
+        else:
+            alg = ALG_HYBRID if v2 else crypto_registry.ECDH_ES
+            _check_legacy_entry(r, what, v2)
+        if policy:
+            try:
+                crypto_policy.require_any("kem", alg, crypto_policy.sealed_entry_principals(r["kind"]), what)
+            except crypto_policy.AlgRefused as exc:
+                raise ZkError(422, crypto_policy.AlgRefused.code, str(exc)) from None
     return value
+
+
+def _check_kind_target(r, what: str) -> None:
+    if not isinstance(r, dict) or r.get("kind") not in ("device", "member") \
+            or not isinstance(r.get("target"), str) or not r["target"]:
+        raise _shape(f"{what}: kind must be device or member, with a target")
+
+
+def _check_v3_entry(r, what: str) -> str:
+    """A zks3 entry: kind, target and one registry envelope. Returns its alg."""
+    _check_kind_target(r, what)
+    try:
+        crypto_registry.check_envelope(r, what=what, extra=frozenset({"kind", "target"}))
+    except crypto_registry.ShapeError as exc:
+        raise _shape(str(exc)) from None
+    return r["alg"]
+
+
+def _check_legacy_entry(r, what: str, v2: bool) -> None:
+    _keys(r, {"kind", "target", "kem_kt", "epk", "kct", "ct"} if v2 else {"kind", "target", "epk", "ct"}, what)
+    _check_kind_target(r, what)
+    epk = r["epk"]
+    if (not isinstance(epk, dict) or epk.get("kty") != "EC" or epk.get("crv") != "P-256"
+            or len(b64u_bytes(epk.get("x", ""), f"{what}.epk.x")) != 32
+            or len(b64u_bytes(epk.get("y", ""), f"{what}.epk.y")) != 32):
+        raise _shape(f"{what}.epk must be a P-256 public JWK")
+    if v2:
+        if len(b64u_bytes(r["kem_kt"], f"{what}.kem_kt")) != 32:
+            raise _shape(f"{what}.kem_kt must be a SHA-256 thumbprint")
+        if len(b64u_bytes(r["kct"], f"{what}.kct")) != KCT_LEN:
+            raise _shape(f"{what}.kct must be a {KCT_LEN}-byte ML-KEM-1024 ciphertext")
+    if len(b64u_bytes(r["ct"], f"{what}.ct")) < NONCE_LEN + TAG_LEN:
+        raise _shape(f"{what}.ct is shorter than a nonce and a tag")

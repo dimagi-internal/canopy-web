@@ -29,7 +29,9 @@ ALLOWED = {
     "apps/canopy_sessions/conversation_keys.py": "re-seals rows written under the field key "
                                                  "to their conversation's key (the migration), and "
                                                  "seals the rows an ordinary conversation kept when "
-                                                 "it becomes sensitive (`seal_existing`)",
+                                                 "it becomes sensitive (`seal_existing`), and counts "
+                                                 "envelopes by alg from their headers, never opening "
+                                                 "one (`message_algs`, the crypto coverage report)",
 }
 
 

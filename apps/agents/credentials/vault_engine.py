@@ -24,6 +24,8 @@ from typing import Any, Callable
 
 from django.db import transaction
 
+from apps.common import crypto_policy, crypto_registry
+
 # A module reference, not names: `zk` imports this module while it is still loading.
 from . import zk as _zk
 
@@ -91,6 +93,21 @@ def _refuse_logins_that_are_not_people(member_targets, what: str) -> None:
                           "nothing in any vault")
 
 
+def check_wrap_for(wrap: dict, recipient_jwk: dict, principal: str, what: str) -> dict:
+    """A shape-checked wrap (`zk.check_key_wrap`) that may be WRITTEN to this recipient:
+    its alg is one the recipient's key can receive (an RSA key takes rsa-oaep-4096, a
+    P-256 key ecdh-es) and one `crypto_policy` allows for that kind of principal."""
+    wrap = _zk.check_key_wrap(wrap, what)
+    if not crypto_registry.key_takes(wrap["alg"], recipient_jwk):
+        raise _zk.ZkError(422, "zk_wrong_key_alg",
+                          f"{what}: an {wrap['alg']} wrap cannot be made to this recipient's key")
+    try:
+        crypto_policy.require("kem", wrap["alg"], principal, what)
+    except crypto_policy.AlgRefused as exc:
+        raise _zk.ZkError(422, crypto_policy.AlgRefused.code, str(exc)) from None
+    return wrap
+
+
 def parse_wraps(store: Store, kv: int, wraps: list, *, allow_recovery: bool) -> list:
     """Validate `[{kind, target, wrap}]` and return unsaved wrap rows."""
     _refuse_logins_that_are_not_people(
@@ -112,7 +129,8 @@ def parse_wraps(store: Store, kv: int, wraps: list, *, allow_recovery: bool) -> 
                               f"{what}: device key {key_id} is not an active device key with an ECDH "
                               f"key {store.device_scope}")
             row = store.wrap_model(**store.owner_kw, kv=kv, kind=kind, device_key=key,
-                                   wrap=_zk.check_ecdh_wrap(wrap, what))
+                                   wrap=check_wrap_for(wrap, key.ecdh_public_jwk,
+                                                       crypto_policy.device_principal(key), what))
         elif kind == "member":
             ks = members.get(str(target))
             if ks is None:
@@ -120,7 +138,7 @@ def parse_wraps(store: Store, kv: int, wraps: list, *, allow_recovery: bool) -> 
                               f"{what}: user {target} is not a member of {store.member_scope} "
                               "with a vault key (Settings → Security)")
             row = store.wrap_model(**store.owner_kw, kv=kv, kind=kind, user=ks.user,
-                                   wrap=_zk.check_ecdh_wrap(wrap, what))
+                                   wrap=check_wrap_for(wrap, ks.public_jwk, crypto_policy.PERSON, what))
         elif kind == "recovery":
             if not allow_recovery:
                 raise _zk.ZkError(422, "zk_invalid_target",
@@ -291,7 +309,7 @@ def set_values(store: Store, *, kv: int, values: list, user) -> list[str]:
             raise _zk.ZkError(409, "zk_no_vault_key", f"{store.label} has no vault key yet")
         _require_kv(store, kv)
         vals = parse_values(store, values, allow_sealed=True)
-        if store.kv == 0 and any(not v.startswith(("zks1:", "zks2:")) for v in vals.values()):
+        if store.kv == 0 and any(not v.startswith(("zks1:", "zks2:", "zks3:")) for v in vals.values()):
             raise _zk.ZkError(409, "zk_no_vault_key",
                           f"{store.label} has no vault key yet: seal values to its recipients (zks1), "
                           "or create the vault key first")

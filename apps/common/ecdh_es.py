@@ -18,11 +18,13 @@ base64url without padding throughout.
 
 Readers also accept the hybrid post-quantum wrap, `alg` "ecdh-es+mlkem1024"
 (docs/vault/zk-v2/zk_v2_reference.py §1, §3): the same object plus `kct`, the 1568-byte
-ML-KEM-1024 ciphertext. `check_wrap` takes either; nothing here writes one yet.
+ML-KEM-1024 ciphertext. `check_wrap` takes either; nothing here writes one yet. Both are
+entries of the algorithm registry (`apps/common/crypto_registry.py`), which `check_wrap`
+dispatches through; by policy (`crypto_policy`) the hybrid is dormant and ecdh-es is, in the
+end state, for keys held in a Secure Enclave or TPM (docs/design/crypto-agility.md).
 """
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import os
@@ -32,9 +34,12 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-ALG_V1 = "ecdh-es"
+from . import crypto_registry as registry
+from .crypto_registry import ShapeError, b64u, unb64u  # noqa: F401 — this module's API since zk-v1
+
+ALG_V1 = registry.ECDH_ES
 #: zk-v2 §1: P-256 ECDH and ML-KEM-1024 together (KEK from Z || ss).
-ALG_HYBRID = "ecdh-es+mlkem1024"
+ALG_HYBRID = registry.ECDH_ES_MLKEM1024
 #: Every `alg` a wrap may name. `wrap` still writes only ALG_V1.
 ALG = frozenset({ALG_V1, ALG_HYBRID})
 NONCE_LEN = 12
@@ -42,20 +47,6 @@ TAG_LEN = 16
 POINT_LEN = 65
 #: An ML-KEM-1024 ciphertext (and encapsulation key) is 1568 bytes.
 KCT_LEN = 1568
-
-
-class ShapeError(ValueError):
-    """A wrap or key that is not the shape this construction makes."""
-
-
-def b64u(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
-
-
-def unb64u(value: str) -> bytes:
-    if not isinstance(value, str) or not all(c.isalnum() or c in "-_" for c in value):
-        raise ShapeError("not base64url")
-    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
 def _point(pub: ec.EllipticCurvePublicKey) -> bytes:
@@ -113,27 +104,6 @@ def check_wrap(value, *, plaintext_len: int | tuple[int, ...] | None = None) -> 
     `{alg: "ecdh-es", epk: a P-256 point, n: 12 bytes, ct: ≥ a tag}`, or the hybrid
     `{alg: "ecdh-es+mlkem1024", epk, kct: 1568 bytes, n, ct}`. `plaintext_len`: the
     length (or lengths) the wrapped secret may have. A field that is None is absent (an
-    API schema's unset `kct`)."""
-    if isinstance(value, dict):
-        value = {k: v for k, v in value.items() if v is not None}
-    alg = value.get("alg") if isinstance(value, dict) else None
-    fields = {"alg", "epk", "kct", "n", "ct"} if alg == ALG_HYBRID else {"alg", "epk", "n", "ct"}
-    if not isinstance(alg, str) or alg not in ALG or set(value) != fields:
-        raise ShapeError('a wrap is {"alg": "ecdh-es", "epk", "n", "ct"} or '
-                         '{"alg": "ecdh-es+mlkem1024", "epk", "kct", "n", "ct"}')
-    epk = unb64u(value.get("epk", ""))
-    if len(epk) != POINT_LEN or epk[0] != 4:
-        raise ShapeError("epk must be an uncompressed P-256 point")
-    try:
-        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), epk)
-    except ValueError as exc:
-        raise ShapeError("epk is not a point on P-256") from exc
-    if alg == ALG_HYBRID and len(unb64u(value.get("kct", ""))) != KCT_LEN:
-        raise ShapeError(f"kct must be a {KCT_LEN}-byte ML-KEM-1024 ciphertext")
-    if len(unb64u(value.get("n", ""))) != NONCE_LEN:
-        raise ShapeError("n must be a 12-byte nonce")
-    ct = unb64u(value.get("ct", ""))
-    lens = (plaintext_len,) if isinstance(plaintext_len, int) else plaintext_len
-    if len(ct) < TAG_LEN or (lens is not None and len(ct) - TAG_LEN not in lens):
-        raise ShapeError("ct is not the length this wrap must have")
-    return {k: value[k] for k in ("alg", "epk", "kct", "n", "ct") if k in fields}
+    API schema's unset `kct`). The P-256 algs of the registry (`crypto_registry.check_envelope`,
+    which also reads rsa-oaep-4096: this module's callers wrap to P-256 keys only)."""
+    return registry.check_envelope(value, plaintext_len=plaintext_len, algs=ALG)

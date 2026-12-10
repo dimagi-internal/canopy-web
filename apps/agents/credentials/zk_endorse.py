@@ -13,18 +13,15 @@ what the design relies on: the WRITER's is. This module never signs anything.
 """
 from __future__ import annotations
 
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from django.db import transaction
 
+from apps.common import crypto_registry
 from apps.harness import device_keys
 from apps.passkeys.models import UserVaultKeyset
 
 from ..models import AgentVaultEndorsement
 from . import keeper_doorbell, vault_members, zk
-from .zk import ZkError, _shape, b64u_bytes
+from .zk import ZkError, _shape
 
 MAX_ENDORSEMENTS = 64
 
@@ -35,16 +32,25 @@ def endorse_msg(agent_id, kind: str, target: str, key_jkt: str) -> str:
 
 def verify_p1363(msg: bytes, sig: str, signer_jwk: dict) -> bool:
     """Is `sig` (b64u IEEE P1363 r||s, as WebCrypto signs) the signer's ECDSA
-    P-256/SHA-256 signature over `msg`? Never raises."""
-    try:
-        raw = b64u_bytes(sig, "sig")
-        if len(raw) != 64:
-            return False
-        der = encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big"))
-        zk.public_key(signer_jwk).verify(der, msg, ec.ECDSA(hashes.SHA256()))
-    except (InvalidSignature, ValueError, TypeError, AttributeError, ZkError):
+    P-256/SHA-256 signature over `msg`? Never raises. The registry's "es256"."""
+    return crypto_registry.verify(crypto_registry.ES256, msg, sig, signer_jwk)
+
+
+def endorse_msg_v3(agent_id, kind: str, target: str, key_alg: str, key_kid: str, sig_alg: str) -> str:
+    """zk-v3 §7 (docs/vault/zk-v3/zk_v3_reference.py): names the endorsed key's KEM alg and
+    the signature's alg, so neither can be swapped for another under the same signature."""
+    return f"canopy-vault/v3/endorse|{agent_id}|{kind}|{target}|{key_alg}|{key_kid}|{sig_alg}"
+
+
+def verify_v3(agent_id, *, kind: str, target: str, key_alg: str, key_kid: str, sig_alg: str, sig: str,
+              endorser_jwk: dict) -> bool:
+    """Is `sig` the endorser's zk-v3 §7 signature under `sig_alg` ("rsa-pss-4096" or "es256",
+    dispatched through the registry)? Reading only: storing v3 endorsements comes with the
+    RSA keys (docs/design/crypto-agility.md § Rollout). Never raises."""
+    if key_alg not in crypto_registry.KEMS or sig_alg not in crypto_registry.SIGS:
         return False
-    return True
+    msg = endorse_msg_v3(agent_id, kind, target, key_alg, key_kid, sig_alg).encode()
+    return crypto_registry.verify(sig_alg, msg, sig, endorser_jwk)
 
 
 def endorse_msg_v2(agent_id, kind: str, target: str, key_jkt: str, kem_kt: str) -> str:

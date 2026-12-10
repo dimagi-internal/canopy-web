@@ -1,6 +1,14 @@
 # Hybrid post-quantum wraps for the vault (design)
 
-Status: proposed, December 2026. Tracking issue: linked from the PR that added this file.
+Status: **deferred by the decision of 10 December 2026; the formats are kept dormant.** The
+decision (no NIST curves, RSA-4096 wherever we can, be ready to switch, no post-quantum yet) and
+the design that follows it are in [`crypto-agility.md`](crypto-agility.md). What this file specifies
+stays defined and readable: zk-v2 and chat-v2, their vectors, the server and browser readers. It is
+one registry entry, `ecdh-es+mlkem1024`, which `CRYPTO_POLICY` allows for no principal, so every
+write gate refuses it. Adopting it later is crypto-agility's rollout with this entry: generate
+keys, allow it in the policy, write, rotate. Where this file says P-256, read "the classical KEM",
+now `rsa-oaep-4096` for every key that can hold RSA-4096. Tracking issue: linked from the PR that
+added this file.
 Inventory this builds on: [`docs/security/crypto-inventory.md`](../security/crypto-inventory.md).
 
 ## Why
