@@ -174,7 +174,7 @@ test("a passkey that gives no PRF: the tap stops before Salesforce and says why"
   await page.goto('/settings#vault-key')
   await page.reload()
   await page.getByTestId('new-key-open').click()
-  // The new key replaces it outright; the screen asks whether the current key still opens (#3189).
+  // The screen asks whether the current key still opens; this new key replaces it outright.
   await page.getByTestId('new-key-without').check()
   await page.getByTestId('new-key-create').click()
   await expect(page.getByTestId('new-key')).toBeHidden({ timeout: 20_000 })

@@ -85,7 +85,7 @@ async function openNewKeyScreen(page: Page) {
   await expect(page.getByTestId('new-key-no-vaults')).toBeVisible()
 }
 
-/** The screen always asks whether the current key still opens (#3189). These people lost it,
+/** The screen always asks whether the current key still opens. These people lost it,
  *  so they say no: the new key is made without ever asking for the old one. */
 async function cannotUnlockCurrentKey(page: Page) {
   await expect(page.getByTestId('new-key-create')).toBeDisabled()
