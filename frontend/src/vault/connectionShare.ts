@@ -30,7 +30,6 @@ import {
   hkdf,
   importPublic,
   jkt,
-  openSealedValue,
   publicJwk,
   publicJwkOfScalar,
   sealValue,
@@ -39,7 +38,6 @@ import {
   signWithScalar,
   unb64u,
   valueDigest,
-  verifyEndorsement,
   verifySignature,
   bytesToHex,
   type Bytes,
@@ -47,6 +45,7 @@ import {
   type Recipient,
   type SealedEntry,
 } from './zk'
+import { openSealedValue, verifyEndorsement } from './registry'
 
 type Jwk = { x?: string; y?: string }
 type Json = Record<string, unknown>
@@ -298,7 +297,8 @@ async function deviceAllowed(thumb: string, state: ShareStateOut, stored: Statem
     if (e.kind !== 'device' || e.target !== thumb || e.key_jkt !== thumb || !e.by_public_jwk) continue
     if (!stored.agents.includes(String(e.agent_id))) continue
     const signer = e.by_public_jwk as Jwk
-    if (vouchers.has(await jkt(signer)) && await verifyEndorsement(e, String(e.agent_id), signer)) return true
+    if (vouchers.has(await jkt(signer)) && await verifyEndorsement(e as unknown as Record<string, unknown>,
+      String(e.agent_id), signer)) return true
   }
   return false
 }
@@ -393,7 +393,7 @@ async function readRefresh(state: ShareStateOut, stored: Statement | null, owner
   }
   let text: string
   try {
-    text = await openSealedValue(state.sealed, state.binding, 'refresh', 'member', owner.userId, me.privateKey)
+    text = await openSealedValue(state.sealed, state.binding, 'refresh', 'member', owner.userId, me)
   } catch {
     throw new ShareRefused('cannot-open', 'Your vault key does not open this connection.')
   }
@@ -426,7 +426,7 @@ async function readAccess(state: ShareStateOut, stored: Statement | null, owner:
   await authenticate(state, stored, owner, me, 'access', entries, entry, state.access_sig)
   let text: string
   try {
-    text = await openSealedValue(state.access_sealed, state.binding, 'access', 'member', owner.userId, me.privateKey)
+    text = await openSealedValue(state.access_sealed, state.binding, 'access', 'member', owner.userId, me)
   } catch {
     return null
   }

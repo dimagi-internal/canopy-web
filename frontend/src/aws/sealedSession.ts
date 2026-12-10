@@ -19,7 +19,8 @@ import type { VaultKeysetOut, ZkRecipientsOut } from '@/api/vault'
 import { touchWithPrf } from '@/vault/prf'
 import { assess, changedKey, loadPins, newEndorsers, type Endorser, type Self } from '@/vault/trust'
 import { prfCreds, unlockWithTouch, type Unlocked } from '@/vault/userKey'
-import { openSealedValue, sealValue, type PublicJwk, type Recipient } from '@/vault/zk'
+import { sealValue, type PublicJwk, type Recipient } from '@/vault/zk'
+import { openSealedValue } from '@/vault/registry'
 import { assumeRole, type AwsKey, type StsRequest } from './sts'
 
 export class SealedSessionError extends Error {}
@@ -51,7 +52,7 @@ export async function makeSealedSession(sealing: AwsSealing, me: Unlocked, to: R
   let key: AwsKey
   try {
     key = JSON.parse(await openSealedValue(sealing.key_value_zk, sealing.key_binding, sealing.key_name,
-                                           'member', me.userId, me.privateKey)) as AwsKey
+                                           'member', me.userId, me)) as AwsKey
   } catch {
     throw new SealedSessionError(`Your vault key does not open ${sealing.role}'s sealed key. `
       + 'Someone who holds it re-seals it for you (the Sealed AWS keys page).')

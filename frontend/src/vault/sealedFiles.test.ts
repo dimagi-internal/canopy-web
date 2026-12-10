@@ -39,7 +39,7 @@ describe('sealedFiles', () => {
   it('seals a file its people open again, and the sealed copy carries neither the name nor the bytes', async () => {
     const key = await freshKey()
     const bytes = new TextEncoder().encode('amina-pixels'.repeat(500))
-    const { sealedName, blob } = await sealAttachment({ conversation: key.conversation, public_jwk: key.publicJwk },
+    const { sealedName, blob } = await sealAttachment({ conversation: key.conversation, public_jwk: key.publicJwk as { x: string; y: string } },
       { id: 'a-1', uploadedBy: 7 }, { name: 'amina-results.png', type: 'image/png', bytes })
     expect(sealedName.startsWith(NAME_PREFIX)).toBe(true)
     const text = new TextDecoder('latin1').decode(blob) + sealedName

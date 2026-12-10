@@ -20,6 +20,11 @@
  * "ecdh-es+mlkem1024", `zks2:` values and endorsement v2 are READ here. ML-KEM-1024
  * is @noble/post-quantum (pinned exactly; WebCrypto has none). The writers below are
  * for the vectors: nothing in the product writes v2 yet.
+ *
+ * The primitives here are zk-v1's and zk-v2's. A product READER does not call them by
+ * alg: it opens every wrap, sealed value and endorsement through the algorithm registry
+ * (./registry.ts, docs/design/crypto-agility.md), which dispatches on the stored `alg` —
+ * "rsa-oaep-4096" (zk-v3), "ecdh-es" (here), the dormant hybrid (here) — and reads `zks3`.
  */
 
 import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
@@ -235,8 +240,10 @@ export interface SealedEntry { kind: 'device' | 'member'; target: string; epk: P
 export interface Recipient { kind: 'device' | 'member'; target: string; publicJwk: { x?: string; y?: string } }
 
 export const SEALED_V2_PREFIX = 'zks2:'
-/** A value sealed to recipients: `zks1`, or (zk-v2 §6) `zks2`. */
-export const isSealed = (stored: string) => stored.startsWith(SEALED_PREFIX) || stored.startsWith(SEALED_V2_PREFIX)
+/** A value sealed to recipients: `zks1`, (zk-v2 §6) `zks2`, or (zk-v3 §6) `zks3`, which
+ *  `registry.openSealedValue` opens. */
+export const isSealed = (stored: string) =>
+  stored.startsWith(SEALED_PREFIX) || stored.startsWith(SEALED_V2_PREFIX) || stored.startsWith('zks3:')
 
 export const sealInfo = (agentId: string, name: string, kv: number, kind: string, target: string) =>
   `canopy-vault/v1/seal-value|${agentId}|${name}|${kv}|${kind}:${target}`

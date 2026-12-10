@@ -15,7 +15,8 @@ import type { VaultKeysetOut } from '@/api/vault'
 import type { Unlocked } from './operations'
 import { wrapInfo } from './sealedChat'
 import { rememberSelf } from './trust'
-import { jkt, unwrapEcdhEs, wrapEcdhEs, type EcdhWrap, type PublicJwk } from './zk'
+import { jkt, wrapEcdhEs, type PublicJwk } from './zk'
+import { unwrapKey, type Envelope } from './registry'
 
 type Jwk = { x?: string; y?: string }
 
@@ -50,8 +51,7 @@ export async function openMyCopies(copies: MyKeyCopy[], old: Unlocked):
   const lost: MyKeyCopy[] = []
   for (const copy of copies) {
     try {
-      const scalar = await unwrapEcdhEs(copy.wrap as unknown as EcdhWrap, old.privateKey, old.publicJwk,
-        wrapInfo(copy.conversation, old.userId))
+      const scalar = await unwrapKey(copy.wrap as unknown as Envelope, old, wrapInfo(copy.conversation, old.userId))
       opened.push({ copy, scalar })
     } catch {
       lost.push(copy)
