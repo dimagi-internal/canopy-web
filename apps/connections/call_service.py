@@ -7,6 +7,10 @@ whether the person may open it, the allowlist (`calls`), what that surface decla
 (`server_tokens`) and the provider called, with no transaction held, no redirect followed, the
 answer capped, and a limit on how many wait at once and how long each may take.
 
+Where the token comes from is decided once, in `_access_source` (an `access_sources.AccessSource`: the
+viewer's grant for this screen, or a stored connection). Everything after it is `_call_on_source`, one
+path for every source: a check, limit, audit line or message that only one source has is a bug.
+
 The route is a plain `def`: Django runs it on a worker thread, as it does every route that calls a
 provider, so the wait for the provider blocks that thread and not the event loop. That is why
 `_in_flight` exists, and why the read has a wall-clock limit.
@@ -39,7 +43,6 @@ from uuid import UUID
 import orjson
 import requests
 import urllib3
-from django.core.cache import cache
 from django.db.models import DateTimeField, F, Value
 from django.db.models.functions import Least
 from django.urls import reverse
@@ -49,9 +52,8 @@ from apps.api.renderers import orjson_bytes
 from apps.common.rate_limit import over
 from apps.common.views_debug import is_machine
 from apps.workspaces.links import base_url
-from apps.workspaces.models import Workspace
 
-from . import calls, declarations, providers, server_key, server_tokens, services, temporary
+from . import access_sources, calls, declarations, providers, server_key, server_tokens, services, temporary
 from .models import Connection, ConnectionOperation, ConnectionSurfaceShare
 
 RATE_WINDOW_SECONDS = 60
@@ -63,7 +65,6 @@ CONNECT_SECONDS, READ_SECONDS = 5, 30
 TOTAL_SECONDS = 35
 #: Calls waiting on a provider at once, each holding a worker thread, per person and per process.
 MAX_IN_FLIGHT_PER_PERSON, MAX_IN_FLIGHT = 10, 50
-LAST_USED_EVERY_SECONDS = 60
 MAX_REQUEST_BYTES = 1024 * 1024
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 MAX_TEXT_CHARS = 1000
@@ -90,8 +91,7 @@ _flying_lock = threading.Lock()
 _flying: Counter = Counter()
 
 
-def _title(provider: str) -> str:
-    return getattr(providers.CLASSES.get(provider), "title", provider)
+_title = access_sources.title
 
 
 #: The one provider header a screen may ask for: save past the org's duplicate rules ("Create anyway"),
@@ -179,22 +179,9 @@ def call(request, provider: str, payload) -> dict:
     surface = declarations.resolve_surface(request, payload.surface.model_dump())
     plan = _allowed(provider, payload)
     _check_declared(surface, provider, payload, plan)
-    matched, query = plan.matched, plan.query
     try:
-        if _on_temporary(user, provider, surface, payload.as_):
-            return _call_on_temporary(user, provider, surface, plan, payload)
-        conn = (_shared_connection(user, provider, surface, payload.agent) if payload.as_ == "shared"
-                else _viewer_connection(user, provider, surface))
-        if plan.writes:
-            _check_operation(user, conn, surface, matched, payload.operation_id, plan.writes)
-        sent = _Sent()
-        with _in_flight(user.pk):
-            try:
-                return _exchange(conn, provider, matched, query, plan.body, sent, plan.headers)
-            finally:
-                if sent.sent:
-                    _mark_used(conn)
-                    _audit(conn, user, surface, plan, payload.operation_id, payload.as_, sent)
+        source = _access_source(request, user, provider, surface, payload)
+        return _call_on_source(source, user, surface, plan, payload)
     except services.ConnectionError as exc:
         said = _said_to_this_caller(exc, provider, payload.as_, payload.agent)
         # Connecting their own account wouldn't bring an agent's back.
@@ -243,14 +230,8 @@ def _server_calls(provider: str) -> bool:
     return bool(getattr(providers.CLASSES.get(provider), "server_calls", False))
 
 
-def _grant_for(user, provider: str, surface: declarations.Surface):
-    """The viewer's grant for THIS screen (`temporary.for_screens`): an app page's, made for that app; a
-    screen in no app's, made for such screens. Never another app's."""
-    return temporary.for_screens(user, provider, surface.workspace, temporary.surface_for_app(surface))
-
-
 def _on_temporary(user, provider: str, surface: declarations.Surface, as_: str = "viewer") -> bool:
-    """Whether a screen's call runs on the viewer's own grant for this screen (`_grant_for`).
+    """Whether a screen's call runs on the viewer's own grant for this screen (`access_sources.grant_for`).
 
     Only a call `as: viewer`: an agent's account shared with the screen is never the viewer's grant.
     A `calls.TEMPORARY_ONLY` provider whose `server_calls` is off (Google today): always, never a stored
@@ -263,63 +244,54 @@ def _on_temporary(user, provider: str, surface: declarations.Surface, as_: str =
         return False
     if provider in calls.TEMPORARY_ONLY and not _server_calls(provider):
         return True
-    return _grant_for(user, provider, surface) is not None
+    return access_sources.grant_for(user, provider, surface) is not None
 
 
-def _call_on_temporary(user, provider: str, surface: declarations.Surface, plan: _Planned, payload) -> dict:
-    """A call on the viewer's own access for this screen (`_grant_for`: its app's grant, or the grant for
-    screens in no app, in the surface's workspace), never a stored connection. None, or one the provider
-    no longer takes, is `not_connected` / `session_ended` with a `connect_url` that grants a new one. A grant
-    that renews (Salesforce) is renewed when its access token ran out, or once on a 401. The same order of
-    checks, limits and audit as any other call, composite calls and the duplicate-rule header included."""
-    title = _title(provider)
-    matched, query = plan.matched, plan.query
-    # No app here means no grant can ever be made: say so, without the link that grants one, or the
-    # page loops through a start that lands straight back on it.
-    services.app_serving(surface.workspace, provider)
-    row = _grant_for(user, provider, surface)
-    if row is None:
-        raise services.NotConnected(f"This page needs your {title} for the next hour. Allow it, then try again.")
-    # An hour allowed before the app's admin ticked another permission: the provider would refuse what
-    # needs it, so ask again now rather than spend a write on a call bound to be refused.
-    if providers.for_app(row.app).missing_scopes(tuple(row.scopes.split())):
-        again = services.ConnectionError("scope_added", f"This page now needs more of your {title} than you "
-                                                        "allowed. Allow it again, then try again.")
-        again.connect_again = True
-        raise again
+def _access_source(request, user, provider: str, surface: declarations.Surface,
+                   payload) -> access_sources.AccessSource:
+    """Where this call's token comes from: the server's ONE branch on how a call is authorised. The
+    viewer's own grant for this screen when `_on_temporary` says the call runs on one, else the stored
+    connection the call names (the viewer's own, or an agent's shared with the screen). Every refusal
+    a source can make while being found (none, not allowed, ended) is raised here, before anything is
+    spent; everything after is `_call_on_source`, the same for every source."""
+    if _on_temporary(user, provider, surface, payload.as_):
+        return access_sources.GrantSource.for_screen(user, provider, surface)
+    conn = (_shared_connection(user, provider, surface, payload.agent) if payload.as_ == "shared"
+            else _viewer_connection(user, provider, surface))
+    return access_sources.ConnectionSource(conn)
+
+
+def _call_on_source(source: access_sources.AccessSource, user, surface: declarations.Surface, plan: _Planned,
+                    payload) -> dict:
+    """The one path every call takes once its source is chosen: a write spends its places on the lease,
+    the call takes a place in flight, is sent on the source's token, and on a 401 (refused, so it did not
+    land) is sent once more on a renewed one; a second 401, or a source that can't renew, has ended
+    (`ended_error`). Whatever went out is audited against the source's subject, composite calls and the
+    duplicate-rule header included."""
+    provider = source.provider
     if plan.writes:
-        _spend_write(user, payload.operation_id, surface, plan.writes)
+        _check_operation(user, surface, payload.operation_id, plan.writes)
     sent = _Sent()
-    # Recorded against the workspace the screen is in, which a parent's shared app is not.
-    where = (row.app.workspace if row.app.workspace_id == surface.workspace
-             else Workspace.objects.filter(slug=surface.workspace).first() or row.app.workspace)
-    subject = replace(temporary._subject(row), workspace=where)
-    ended = services.ConnectionError("session_ended", f"Your hour of {title} for this page has ended. "
-                                                      "Allow it again, then try again.")
-    ended.connect_again = True
     with _in_flight(user.pk):
         try:
             deadline = _monotonic() + TOTAL_SECONDS
             try:
-                row = temporary.current(row)
-            except temporary.Ended:
-                raise ended from None
-            got = server_tokens.Access(temporary.token_of(row), row.instance_url, "")
-            status, raw = _ask(provider, matched, query, plan.body, got, deadline, sent, plan.headers)
-            # Refused, so it did not land: once more on a renewed token when the grant renews, else it has ended.
-            if status == 401 and row.refresh_token:
-                try:
-                    row = temporary.renewed(row, row.token)
-                except temporary.Ended:
-                    raise ended from None
-                got = server_tokens.Access(temporary.token_of(row), row.instance_url, "")
-                status, raw = _ask(provider, matched, query, plan.body, got, deadline, sent, plan.headers)
+                got = source.token()
+                status, raw = _ask(provider, plan.matched, plan.query, plan.body, got, deadline, sent, plan.headers)
+                if status == 401:
+                    got = source.renew()
+                    status, raw = _ask(provider, plan.matched, plan.query, plan.body, got, deadline, sent,
+                                       plan.headers)
+            except access_sources.Ended:
+                raise source.ended_error() from None
             if status == 401:
-                raise ended
-            return _answer(status, raw, provider, matched, sent)
+                raise source.ended_error()
+            return _answer(status, raw, provider, plan.matched, sent)
         finally:
             if sent.sent:
-                _audit_plan(subject, provider, user, surface, plan, payload.operation_id, "viewer", sent)
+                source.used()
+                _audit_plan(source.subject, provider, user, surface, plan, payload.operation_id, payload.as_,
+                            sent)
 
 
 def open_operation(request, surface_ref: dict) -> dict:
@@ -363,12 +335,6 @@ def _in_flight(person) -> Iterator[None]:
 def _flying_total() -> int:
     with _flying_lock:
         return _flying.total()
-
-
-def _mark_used(conn: Connection) -> None:
-    """What Settings shows as last used, at most once a minute per connection."""
-    if cache.add(f"connections:last_used:{conn.pk}", 1, timeout=LAST_USED_EVERY_SECONDS):
-        Connection.objects.filter(pk=conn.pk).update(last_used_at=timezone.now())
 
 
 def _lease_writes(user, surface: declarations.Surface) -> list[dict]:
@@ -546,10 +512,9 @@ def _said_to_this_caller(exc: services.ConnectionError, provider: str, as_: str,
     return said
 
 
-def _check_operation(user, conn: Connection, surface: declarations.Surface, matched: calls.Match,
-                     operation_id: str | None, writes: int = 1) -> None:
+def _check_operation(user, surface: declarations.Surface, operation_id: str | None, writes: int = 1) -> None:
     """A write spends one place on this person's lease for this screen at this revision; a composite
-    call one for each write inside it."""
+    call one for each write inside it. The same for every source (`_call_on_source`)."""
     _spend_write(user, operation_id, surface, writes)
 
 
@@ -581,34 +546,6 @@ def _operation_pk(operation_id: str | None) -> UUID | None:
         return UUID(operation_id) if operation_id else None
     except ValueError:
         return None
-
-
-def _token(conn: Connection) -> server_tokens.Access:
-    try:
-        return server_tokens.access(conn)
-    except server_key.Unavailable:
-        raise services.ConnectionError("try_again", "canopy-web can't open this connection right now; try again in a "
-                                                    "moment.") from None
-
-
-def _exchange(conn: Connection, provider: str, matched: calls.Match, query: dict, body, sent: _Sent,
-              extra: tuple[tuple[str, str], ...] = ()) -> dict:
-    """Ask, and on a 401 once more: with whatever newer token is stored, or after a forced refresh if
-    this minute's is unspent (`server_tokens.forget`). A 401 means the provider refused the call, so
-    it did not land, whatever the method. Nothing else is ever asked twice."""
-    deadline = _monotonic() + TOTAL_SECONDS
-    got = _token(conn)
-    status, raw = _ask(provider, matched, query, body, got, deadline, sent, extra)
-    if status == 401:
-        if server_tokens.forget(conn, got.digest):
-            got = _token(conn)
-            status, raw = _ask(provider, matched, query, body, got, deadline, sent, extra)
-        if status == 401:
-            what = f"{_title(provider)} ended this connection's session."
-            ended = services.ConnectionError("session_ended", what)
-            ended.what = what
-            raise ended
-    return _answer(status, raw, provider, matched, sent)
 
 
 def _ask(provider: str, matched: calls.Match, query: dict, body, got: server_tokens.Access, deadline: float,
@@ -759,23 +696,16 @@ def _limited(status: int, body, provider: str, sent: _Sent) -> None:
     raise limited
 
 
-def _audit(conn: Connection, user, surface: declarations.Surface, plan: _Planned, operation_id: str | None,
-           as_: str, sent: _Sent) -> None:
-    """A write as an Event in the connection's workspace, a person's connection too: `Subject.of` has
-    no workspace for one, and who changed what from which screen is the workspace's history. `by` is
-    who was looking and `connection` whose account it was, which differ on a shared one.
+def _audit_plan(subject: services.Subject, provider: str, user, surface: declarations.Surface, plan: _Planned,
+                operation_id: str | None, as_: str, sent: _Sent) -> None:
+    """A write as an Event in the workspace `subject` names (the source's: `AccessSource.subject`), a person's
+    account too: who changed what from which screen is the workspace's history. `by` is who was looking and
+    `connection` whose account it was, which differ on a shared one.
 
     A composite call's writes are an Event each, the same Event each would be if made alone (its
     method and path, and its own status where Salesforce gave one), plus where it sat in the call: a
     workspace's history reads the same however a page grouped its changes. Its reads are one log
     line for the call, saying how many it held."""
-    _audit_plan(replace(services.Subject.of(conn), workspace=conn.app.workspace), conn.provider, user, surface,
-                plan, operation_id, as_, sent)
-
-
-def _audit_plan(subject: services.Subject, provider: str, user, surface: declarations.Surface, plan: _Planned,
-                operation_id: str | None, as_: str, sent: _Sent) -> None:
-    """`_audit` for whatever account `subject` names: a stored connection, or a grant for screens."""
     if plan.composite is None:
         extra = {"allow_duplicates": True} if plan.headers else {}
         _audit_subject(subject, provider, user, surface, plan.matched, operation_id, as_, sent, **extra)
