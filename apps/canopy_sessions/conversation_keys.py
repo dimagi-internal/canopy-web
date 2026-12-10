@@ -25,6 +25,12 @@ conversation, which unwraps its own and wraps it again (`add_wrap` checks the sh
 Byte compatibility with the browser (`frontend/src/vault/sealedChat.ts`) is pinned by
 `docs/vault/chat-v1/chat_v1_vectors.json`, which `vectors()` produces and both
 `tests/test_conversation_keys.py` and `sealedChat.test.ts` check.
+
+**v2 (hybrid post-quantum), read only.** `docs/vault/chat-v2/chat_v2_reference.py`
+defines `cc2:` envelopes and the hybrid wrap (`alg` "ecdh-es+mlkem1024", info
+`canopy-chat/v2/wrap|…`) whose plaintext is the conversation key's scalar, or its scalar
+and ML-KEM seed (96 bytes). Stored rows and wraps of either version are accepted here
+(`is_envelope`, `_check_key_wrap`); this module still writes only v1.
 """
 from __future__ import annotations
 
@@ -45,6 +51,11 @@ from .models import Message, Session, SessionKey, SessionKeyWrap
 log = logging.getLogger(__name__)
 
 PREFIX = "cc1:"
+#: chat-v2 §3: a message sealed with the hybrid KEM. Read, never written here yet.
+PREFIX_V2 = "cc2:"
+#: What a wrapped conversation key may be: its P-256 scalar, or (chat-v2 §1, only in a
+#: hybrid wrap) its scalar and its 64-byte ML-KEM seed.
+_SCALAR_LEN, _HYBRID_KEY_LEN = 32, 96
 #: What the person is told when they cannot hold one: a contact (no canopy account) or
 #: a canopy user with no vault key.
 NEEDS_VAULT_KEY = ("a sensitive conversation needs a canopy account with a vault key; "
@@ -194,7 +205,7 @@ def check_offer(user, offered) -> dict:
     if offered.get("recipient_jkt") != ecdh_es.jkt(keyset.public_jwk):
         raise WrapRefused("that key is not wrapped to your current vault key; reload and try again")
     try:
-        wrap = ecdh_es.check_wrap(offered.get("wrap"), plaintext_len=32)
+        wrap = _check_key_wrap(offered.get("wrap"))
     except ecdh_es.ShapeError as exc:
         raise WrapRefused(f"not a conversation key wrap: {exc}") from None
     try:
@@ -266,7 +277,14 @@ def envelope(conversation, public_jwk: dict, index: int, words: dict, *, role: s
 
 
 def is_envelope(value) -> bool:
-    return isinstance(value, str) and value.startswith(PREFIX)
+    return isinstance(value, str) and value.startswith((PREFIX, PREFIX_V2))
+
+
+def _check_key_wrap(wrap) -> dict:
+    """A wrapped conversation key's shape (`ecdh_es.check_wrap`): a classical wrap holds
+    the 32-byte scalar; a hybrid one the scalar, or the scalar and the ML-KEM seed."""
+    hybrid = isinstance(wrap, dict) and wrap.get("alg") == ecdh_es.ALG_HYBRID
+    return ecdh_es.check_wrap(wrap, plaintext_len=(_SCALAR_LEN, _HYBRID_KEY_LEN) if hybrid else _SCALAR_LEN)
 
 
 def seal_existing(session: Session) -> int:
@@ -403,7 +421,7 @@ def add_wrap(session: Session, user, wrap, *, recipient_jkt: str, by) -> Session
     if recipient_jkt != current:
         raise WrapRefused("that wrap is not for their current vault key; reload and try again")
     try:
-        clean = ecdh_es.check_wrap(wrap, plaintext_len=32)
+        clean = _check_key_wrap(wrap)
     except ecdh_es.ShapeError as exc:
         raise WrapRefused(f"not a conversation key wrap: {exc}") from None
     with transaction.atomic():
@@ -493,7 +511,7 @@ def replace_my_copies(user, copies: list[dict]) -> int:
         if c.get("recipient_jkt") != want:
             raise WrapRefused(f"copies[{i}] is not for your current vault key")
         try:
-            clean.append((str(c.get("session_id")), ecdh_es.check_wrap(c.get("wrap"), plaintext_len=32)))
+            clean.append((str(c.get("session_id")), _check_key_wrap(c.get("wrap"))))
         except ecdh_es.ShapeError as exc:
             raise WrapRefused(f"copies[{i}]: not a conversation key wrap: {exc}") from None
     n = 0

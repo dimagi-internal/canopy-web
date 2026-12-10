@@ -316,7 +316,7 @@ def finish(runner, mint_id, *, kv: int, value_zk: str, account: str, name: str =
         return _fail(mint, "no-email", "the runner did not say which Google account consented")
     if expected and account.lower() != expected:
         return _fail(mint, "wrong-account", f"Google signed in as {account}, not {expected}", account=account)
-    if not (value_zk.startswith(zk_seal.SEALED_PREFIX) or value_zk.startswith("zk1:")):
+    if not (zk_seal.is_sealed(value_zk) or value_zk.startswith("zk1:")):
         raise MintRefused(422, "not_ciphertext", "value_zk must be zk1 or zks1 ciphertext — never a token")
     allowed = {(kind, target) for kind, target, _ in zk_seal.recipients_for(agent)}
     if zk_seal.sealed_targets(value_zk) - allowed:
@@ -382,7 +382,7 @@ def _finish_delegated(runner, mint: AgentGoogleMint, *, value_zk: str, account: 
         return _fail(mint, "outdated-runner", (
             f"{runner.name}'s canopy CLI cannot seal a delegated Google account yet — it updates "
             "itself; try again later"), account=account)
-    if not value_zk.startswith(zk_seal.SEALED_PREFIX):
+    if not zk_seal.is_sealed(value_zk):
         raise MintRefused(422, "not_sealed", "a delegated credential is sealed (zks1) to the machines that "
                           "may hold it — never a token, never under the vault key")
     try:

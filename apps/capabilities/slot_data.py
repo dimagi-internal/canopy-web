@@ -63,9 +63,9 @@ def _sealed_of(row: CapabilitySlotData | None) -> dict[str, str]:
 
 
 def _seal(cap: AgentCapability, slot: str, key: str, value: str) -> str:
-    """A value as stored: an already-sealed `zks1` checked for shape, else
+    """A value as stored: an already-sealed `zks1` / `zks2` checked for shape, else
     plaintext sealed now to everyone who may read the agent."""
-    if value.startswith(zk_seal.SEALED_PREFIX):
+    if zk_seal.is_sealed(value):
         try:
             return zk_seal.check_sealed_value(value, f"secret.{key}")
         except ZkError as e:
@@ -112,7 +112,7 @@ def _validate(section: str, changes: dict) -> None:
             raise services.CapabilityError(422, f"{section}.{key}: a value is a string (or null to delete)")
         if not value.strip():
             raise services.CapabilityError(422, f"{section}.{key}: blank value — send null to delete a key")
-        limit = (zk_seal.MAX_VALUE_ZK_LEN if section == "secret" and value.startswith(zk_seal.SEALED_PREFIX)
+        limit = (zk_seal.max_len(value) if section == "secret" and zk_seal.is_sealed(value)
                  else MAX_VALUE)
         if len(value) > limit:
             raise services.CapabilityError(422, f"{section}.{key}: longer than {limit} characters")

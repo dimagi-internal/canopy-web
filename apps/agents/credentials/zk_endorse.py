@@ -47,8 +47,22 @@ def verify_p1363(msg: bytes, sig: str, signer_jwk: dict) -> bool:
     return True
 
 
-def verify(agent_id, *, kind: str, target: str, key_jkt: str, sig: str, endorser_jwk: dict) -> bool:
-    """Is `sig` the endorser's §7 signature over this (agent, kind, target, key)?"""
+def endorse_msg_v2(agent_id, kind: str, target: str, key_jkt: str, kem_kt: str) -> str:
+    """zk-v2 §7 (docs/vault/zk-v2/zk_v2_reference.py): the v1 statement that also names
+    the recipient's ML-KEM-1024 key (`kem_kt` = b64u SHA-256 of its encapsulation key), so
+    a server cannot swap that key and quietly strip the post-quantum half."""
+    return f"canopy-vault/v2/endorse|{agent_id}|{kind}|{target}|{key_jkt}|{kem_kt}"
+
+
+def verify(agent_id, *, kind: str, target: str, key_jkt: str, sig: str, endorser_jwk: dict,
+           kem_kt: str | None = None) -> bool:
+    """Is `sig` the endorser's §7 signature over this (agent, kind, target, key)? With
+    `kem_kt`, the v2 statement (which also names the ML-KEM key) and only that one: a v1
+    signature endorses no ML-KEM key. Storing v2 endorsements comes with the keys."""
+    if kem_kt is not None:
+        if not isinstance(kem_kt, str) or not kem_kt:
+            return False
+        return verify_p1363(endorse_msg_v2(agent_id, kind, target, key_jkt, kem_kt).encode(), sig, endorser_jwk)
     return verify_p1363(endorse_msg(agent_id, kind, target, key_jkt).encode(), sig, endorser_jwk)
 
 

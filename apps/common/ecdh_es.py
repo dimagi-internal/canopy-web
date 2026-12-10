@@ -15,6 +15,10 @@ The construction, byte for byte as `wrapEcdhEs` (docs/vault/zk-v1/zk_v1_referenc
     wrap   = {"alg": "ecdh-es", "epk": b64u(E_pub), "n": b64u(nonce), "ct": b64u(ct)}
 
 base64url without padding throughout.
+
+Readers also accept the hybrid post-quantum wrap, `alg` "ecdh-es+mlkem1024"
+(docs/vault/zk-v2/zk_v2_reference.py §1, §3): the same object plus `kct`, the 1568-byte
+ML-KEM-1024 ciphertext. `check_wrap` takes either; nothing here writes one yet.
 """
 from __future__ import annotations
 
@@ -28,10 +32,16 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-ALG = "ecdh-es"
+ALG_V1 = "ecdh-es"
+#: zk-v2 §1: P-256 ECDH and ML-KEM-1024 together (KEK from Z || ss).
+ALG_HYBRID = "ecdh-es+mlkem1024"
+#: Every `alg` a wrap may name. `wrap` still writes only ALG_V1.
+ALG = frozenset({ALG_V1, ALG_HYBRID})
 NONCE_LEN = 12
 TAG_LEN = 16
 POINT_LEN = 65
+#: An ML-KEM-1024 ciphertext (and encapsulation key) is 1568 bytes.
+KCT_LEN = 1568
 
 
 class ShapeError(ValueError):
@@ -94,15 +104,23 @@ def wrap(plaintext: bytes, recipient_jwk: dict, info: str, *,
     epk = _point(e.public_key())
     kek = HKDF(algorithm=hashes.SHA256(), length=32, salt=epk + _point(q),
                info=info.encode()).derive(e.exchange(ec.ECDH(), q))
-    return {"alg": ALG, "epk": b64u(epk), "n": b64u(nonce),
+    return {"alg": ALG_V1, "epk": b64u(epk), "n": b64u(nonce),
             "ct": b64u(AESGCM(kek).encrypt(nonce, plaintext, info.encode()))}
 
 
-def check_wrap(value, *, plaintext_len: int | None = None) -> dict:
+def check_wrap(value, *, plaintext_len: int | tuple[int, ...] | None = None) -> dict:
     """Shape only — the server cannot open a wrap, so this is all it can check:
-    `{alg: "ecdh-es", epk: a P-256 point, n: 12 bytes, ct: ≥ a tag}`."""
-    if not isinstance(value, dict) or set(value) - {"alg", "epk", "n", "ct"} or value.get("alg") != ALG:
-        raise ShapeError('a wrap is {"alg": "ecdh-es", "epk", "n", "ct"}')
+    `{alg: "ecdh-es", epk: a P-256 point, n: 12 bytes, ct: ≥ a tag}`, or the hybrid
+    `{alg: "ecdh-es+mlkem1024", epk, kct: 1568 bytes, n, ct}`. `plaintext_len`: the
+    length (or lengths) the wrapped secret may have. A field that is None is absent (an
+    API schema's unset `kct`)."""
+    if isinstance(value, dict):
+        value = {k: v for k, v in value.items() if v is not None}
+    alg = value.get("alg") if isinstance(value, dict) else None
+    fields = {"alg", "epk", "kct", "n", "ct"} if alg == ALG_HYBRID else {"alg", "epk", "n", "ct"}
+    if not isinstance(alg, str) or alg not in ALG or set(value) != fields:
+        raise ShapeError('a wrap is {"alg": "ecdh-es", "epk", "n", "ct"} or '
+                         '{"alg": "ecdh-es+mlkem1024", "epk", "kct", "n", "ct"}')
     epk = unb64u(value.get("epk", ""))
     if len(epk) != POINT_LEN or epk[0] != 4:
         raise ShapeError("epk must be an uncompressed P-256 point")
@@ -110,9 +128,12 @@ def check_wrap(value, *, plaintext_len: int | None = None) -> dict:
         ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), epk)
     except ValueError as exc:
         raise ShapeError("epk is not a point on P-256") from exc
+    if alg == ALG_HYBRID and len(unb64u(value.get("kct", ""))) != KCT_LEN:
+        raise ShapeError(f"kct must be a {KCT_LEN}-byte ML-KEM-1024 ciphertext")
     if len(unb64u(value.get("n", ""))) != NONCE_LEN:
         raise ShapeError("n must be a 12-byte nonce")
     ct = unb64u(value.get("ct", ""))
-    if len(ct) < TAG_LEN or (plaintext_len is not None and len(ct) != plaintext_len + TAG_LEN):
+    lens = (plaintext_len,) if isinstance(plaintext_len, int) else plaintext_len
+    if len(ct) < TAG_LEN or (lens is not None and len(ct) - TAG_LEN not in lens):
         raise ShapeError("ct is not the length this wrap must have")
-    return {"alg": ALG, "epk": value["epk"], "n": value["n"], "ct": value["ct"]}
+    return {k: value[k] for k in ("alg", "epk", "kct", "n", "ct") if k in fields}

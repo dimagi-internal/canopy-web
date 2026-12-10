@@ -25,6 +25,10 @@ same way, not as an archive:
   line names a file. The runner learns the name from the one download.
 
 docs/architecture/tenancy-sensitive-conversations.md § Sensitive conversations ("Files").
+
+The hybrid post-quantum forms `cf2:` / `cfb2` (docs/vault/chat-v2/chat_v2_reference.py
+§4, §5: `alg` "ecdh-es+mlkem1024", a 1568-byte `kct` beside `epk`) are accepted by the
+same checks; nothing writes them yet.
 """
 from __future__ import annotations
 
@@ -51,9 +55,16 @@ logger = logging.getLogger(__name__)
 
 NAME_PREFIX = "cf1:"
 BLOB_MAGIC = b"cfb1"
-#: The most a sealed name may be: a 255-character name and its type, sealed.
+#: chat-v2: the same, sealed with the hybrid KEM.
+NAME_PREFIX_V2 = "cf2:"
+BLOB_MAGIC_V2 = b"cfb2"
+_ALG_V1, _ALG_HYBRID, _KCT_LEN = "ecdh-es", "ecdh-es+mlkem1024", 1568
+#: The most a sealed name may be: a 255-character name and its type, sealed. A v2 name
+#: also carries a 1568-byte kct (~2.1 KB in base64url, ~2.8 KB once the JSON is encoded).
 MAX_SEALED_NAME = 4096
+MAX_SEALED_NAME_V2 = 8192
 MAX_BLOB_HEADER = 2048
+MAX_BLOB_HEADER_V2 = 4096
 #: The size buckets a sensitive file's row records, never its own size.
 _BUCKETS = (64 * 1024, 256 * 1024, 1024 * 1024, 4 * 1024 * 1024, 16 * 1024 * 1024)
 
@@ -108,31 +119,35 @@ def _unb64u(value: str) -> bytes:
 _B64U = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
 
 
-def _check_binding(body, attachment: Attachment, conversation) -> None:
+def _check_binding(body, attachment: Attachment, conversation, *, v2: bool = False) -> None:
     if not isinstance(body, dict):
         raise SealedRefused("not an envelope")
     want = {"c": str(conversation), "a": str(attachment.pk), "u": str(attachment.uploaded_by_id)}
     for k, v in want.items():
         if body.get(k) != v:
             raise SealedRefused("this envelope is sealed for another file")
-    if body.get("alg") != "ecdh-es":
-        raise SealedRefused("not an ecdh-es envelope")
+    if body.get("alg") != (_ALG_HYBRID if v2 else _ALG_V1):
+        raise SealedRefused("not an ecdh-es+mlkem1024 envelope" if v2 else "not an ecdh-es envelope")
     for k in ("epk", "n"):
         _unb64u(body.get(k))
     if len(_unb64u(body["epk"])) != 65 or len(_unb64u(body["n"])) != 12:
         raise SealedRefused("not an ecdh-es envelope")
+    if v2 and len(_unb64u(body.get("kct"))) != _KCT_LEN:
+        raise SealedRefused("not an ecdh-es+mlkem1024 envelope")
 
 
 def check_sealed_name(value: str, attachment: Attachment, conversation) -> str:
     """`value` when it is a `cf1:` envelope sealed for THIS attachment (conversation,
     attachment id, uploader); else SealedRefused. canopy-web checks its shape only."""
-    if not isinstance(value, str) or not value.startswith(NAME_PREFIX) or len(value) > MAX_SEALED_NAME:
+    v2 = isinstance(value, str) and value.startswith(NAME_PREFIX_V2)
+    prefix, limit = (NAME_PREFIX_V2, MAX_SEALED_NAME_V2) if v2 else (NAME_PREFIX, MAX_SEALED_NAME)
+    if not isinstance(value, str) or not value.startswith(prefix) or len(value) > limit:
         raise SealedRefused("not a sealed name")
     try:
-        body = json.loads(_unb64u(value[len(NAME_PREFIX):]))
+        body = json.loads(_unb64u(value[len(prefix):]))
     except ValueError as exc:
         raise SealedRefused("not a sealed name") from exc
-    _check_binding(body, attachment, conversation)
+    _check_binding(body, attachment, conversation, v2=v2)
     if len(_unb64u(body.get("ct"))) < 17:
         raise SealedRefused("not a sealed name")
     return value
@@ -143,22 +158,23 @@ def check_sealed_blob(blob: bytes, attachment: Attachment, conversation, *, max_
     ciphertext with its tag; never bigger than `max_bytes`. SealedRefused otherwise."""
     if len(blob) > max_bytes:
         raise SealedRefused("the sealed copy is larger than the limit")
-    if len(blob) < 8 or blob[:4] != BLOB_MAGIC:
+    if len(blob) < 8 or blob[:4] not in (BLOB_MAGIC, BLOB_MAGIC_V2):
         raise SealedRefused("not a sealed file")
+    v2 = blob[:4] == BLOB_MAGIC_V2
     (n,) = struct.unpack(">I", blob[4:8])
-    if n <= 0 or n > MAX_BLOB_HEADER or len(blob) < 8 + n + 16:
+    if n <= 0 or n > (MAX_BLOB_HEADER_V2 if v2 else MAX_BLOB_HEADER) or len(blob) < 8 + n + 16:
         raise SealedRefused("not a sealed file")
     try:
         header = json.loads(blob[8:8 + n].decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
         raise SealedRefused("not a sealed file") from exc
-    _check_binding(header, attachment, conversation)
+    _check_binding(header, attachment, conversation, v2=v2)
 
 
 def max_blob_bytes(max_upload: int) -> int:
     """The largest sealed copy of a file at the upload limit: its padding (an eighth at
     most, `sealedFiles.ts::paddedLength`), the tag and the header."""
-    return max_upload + max_upload // 8 + 4096 + 16 + 8 + MAX_BLOB_HEADER
+    return max_upload + max_upload // 8 + 4096 + 16 + 8 + MAX_BLOB_HEADER_V2
 
 
 # ── the agent's copy: held for one turn ─────────────────────────────────────────
