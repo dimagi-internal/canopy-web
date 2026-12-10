@@ -85,6 +85,13 @@ async function openNewKeyScreen(page: Page) {
   await expect(page.getByTestId('new-key-no-vaults')).toBeVisible()
 }
 
+/** The screen always asks whether the current key still opens. These people lost it,
+ *  so they say no: the new key is made without ever asking for the old one. */
+async function cannotUnlockCurrentKey(page: Page) {
+  await expect(page.getByTestId('new-key-create')).toBeDisabled()
+  await page.getByTestId('new-key-without').check()
+}
+
 const sawUnlock = (page: Page) => page.evaluate(() => sessionStorage.getItem('saw-unlock') === '1')
 
 /** A browser that remembers nothing: what a person has on a new device. */
@@ -121,6 +128,7 @@ test('lost everything, with a passkey that said it has no PRF: a new passphrase 
   const page = await person(browser, 'vault-lost', { prf: false })
   await hasPasskeyFromBefore(page, 'vault-lost')
   await openNewKeyScreen(page)
+  await cannotUnlockCurrentKey(page)
 
   // That passkey cannot hold a key, so the screen asks for a new passphrase from the start.
   await expect(page.getByTestId('new-key-create')).toBeDisabled()
@@ -156,6 +164,7 @@ test('a passkey that turns out to give no PRF: the screen moves to a new passphr
   await hasPasskeyFromBefore(page, 'vault-noprf')
   await passkeyStopsGivingPrf(page)
   await openNewKeyScreen(page)
+  await cannotUnlockCurrentKey(page)
   await expect(page.getByTestId('new-key-passphrase')).toBeHidden()
 
   await page.getByTestId('new-key-create').click()
@@ -175,6 +184,7 @@ test('a passkey with PRF: the new key is sealed to it, and that passkey opens it
   const page = await person(browser, 'vault-prf', { prf: true })
   await hasPasskeyFromBefore(page, 'vault-prf')
   await openNewKeyScreen(page)
+  await cannotUnlockCurrentKey(page)
   await expect(page.getByTestId('new-key-passphrase')).toBeHidden()
 
   // One touch is both the step-up and the PRF output, so no second dialog.
