@@ -10,12 +10,12 @@ the session's `Stop` hook, the cloud box from the finished reply) and sends it
 as an `owner_ask` turn event; this appends it to `result_note`, the one-line
 outcome every view of the turn already shows its owner.
 
-The line is re-parsed here rather than trusted, so an event can only ever add a
-single `For …'s owner:` line, and only to a confined turn.
+The text is re-parsed here rather than trusted, so an event can only ever add
+`For …'s owner:` lines (at most `find_all`'s cap), and only to a confined turn.
 """
 from __future__ import annotations
 
-from canopy_transcript.owner_ask import find
+from canopy_transcript.owner_ask import find_all
 
 from .models import Turn
 
@@ -24,7 +24,7 @@ EVENT = "owner_ask"
 
 
 def record(turn: Turn, text) -> bool:
-    """Append the owner line found in `text` to a confined turn's result note.
+    """Append the owner lines found in `text` to a confined turn's result note.
     True if the note changed. Idempotent: the same line twice is one line."""
     if not turn.capability:
         return False
@@ -32,12 +32,10 @@ def record(turn: Turn, text) -> bool:
 
     if sensitivity.is_sensitive(turn):
         return False  # a sensitive turn's words never come to rest in its note
-    line = find(text)
-    if not line:
-        return False
     note = turn.result_note or ""
-    if line in note:
+    added = [line for line in find_all(text) if line not in note]
+    if not added:
         return False
-    turn.result_note = f"{note.rstrip()}\n{line}".strip()
+    turn.result_note = "\n".join([note.rstrip(), *added]).strip()
     Turn.objects.filter(pk=turn.pk).update(result_note=turn.result_note)
     return True

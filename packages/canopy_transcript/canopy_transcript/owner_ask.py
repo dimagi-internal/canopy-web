@@ -23,17 +23,33 @@ _LINE = re.compile(
 MAX_CHARS = 500
 
 
-def find(text) -> str | None:
-    """The LAST owner line in `text`, normalised, or None."""
+#: The most owner lines passed on from one reply. The contract is one; an agent that
+#: writes a second (an ask AND a note about a fault) must not lose the first.
+MAX_LINES = 3
+
+
+def find_all(text) -> list[str]:
+    """Every owner line in `text`, normalised, de-duplicated, in reply order (at most
+    `MAX_LINES`, the first ones kept). The contract is ONE line, but a reply that writes
+    two (the caller's ask, then a note about something that broke) must not keep only
+    the last: that dropped the ask itself and handed the owner the fault note."""
     if not isinstance(text, str) or not text:
-        return None
-    found = None
+        return []
+    out: list[str] = []
     for m in _LINE.finditer(text):
-        found = m
-    if found is None:
-        return None
-    name, ask = found.group(1).strip(), found.group(2).strip()
-    return f"For {name}'s owner: {ask}"[:MAX_CHARS] if name and ask else None
+        name, ask = m.group(1).strip(), m.group(2).strip()
+        if not (name and ask):
+            continue
+        line = f"For {name}'s owner: {ask}"[:MAX_CHARS]
+        if line not in out:
+            out.append(line)
+    return out[:MAX_LINES]
+
+
+def find(text) -> str | None:
+    """The owner lines in `text` (`find_all`), one per line, or None."""
+    lines = find_all(text)
+    return "\n".join(lines) if lines else None
 
 
 def final_text(records: list[dict]) -> str:
@@ -59,7 +75,7 @@ def final_text(records: list[dict]) -> str:
 
 
 def from_stop_hook(payload: dict) -> str | None:
-    """The owner line of the turn a `Stop` hook just ended, or None. Prefers the
+    """The owner line(s) of the turn a `Stop` hook just ended (`find`), or None. Prefers the
     hook's own `last_assistant_message`, which newer Claude Code sends, and
     falls back to the transcript's tail."""
     line = find(payload.get("last_assistant_message"))

@@ -384,6 +384,18 @@ def test_the_waiting_line_is_the_handoff_reason():
     assert "approval to send the reply above" in ownership.asking_line(reply)
 
 
+def test_a_reply_with_several_owner_lines_hands_over_all_of_them_first_first():
+    reply = ("No reply was sent, and the question is unanswered.\n\n"
+             "For Eva's owner: otto@dimagi.ai wants the dashboard source; decide whether to share it, and reply.\n\n"
+             "For Eva's owner: confined turns need a way to read and reply on SES threads, which is a canopy fix.\n\n"
+             "**Status: blocked. Nothing was sent.**")
+    why = ownership.asking_line(reply)
+    assert why.startswith("For Eva's owner: otto@dimagi.ai wants the dashboard source")
+    assert "SES threads" in why and len(why) <= ownership.REASON_MAX
+    one = "Done.\n\nFor Eva's owner: give Otto read access?"
+    assert ownership.asking_line(one) == "For Eva's owner: give Otto read access?"
+
+
 def test_the_reason_is_the_strongest_asking_line_not_the_last():
     reply = ("- Pre-send review ran on FR-0023 and fixed the quote.\n"
              "⏸ Session paused — waiting on you for: approval of the FR-0023 plan.\n"
