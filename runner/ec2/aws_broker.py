@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""canopy-aws-broker: one hour of a read-only AWS role, for an agent that has a runner of its own.
+"""canopy-aws-broker: one hour of a read-only AWS role, for an agent whose turns run as a user of its own.
 
 docs/architecture/runners.md § The AWS broker. The instance role is root's (an iptables
 rule closes IMDS to every runner uid), so a runner's turn cannot call AWS as the machine,
@@ -11,22 +11,30 @@ named beside each:
 * **which agent is asking comes from the kernel, never from the request.** The caller's uid
   (`SO_PEERCRED`) must be a runner in root's `/etc/canopy-runner/runners.json` that serves ONE
   agent (`agent:<slug>` in the stack's `Runners`), and that agent must be listed for the role.
-  A runner that serves a workspace tree is always refused: all its agents share one uid, so
-  nothing on the box can tell which of them asked;
+  A runner that serves a workspace tree is always refused itself: all its agents' turns may run
+  as its uid, so nothing on the box can tell which of them asked. On such a runner, though, the
+  turn broker (turn_broker.py) can run each agent's turns as that agent's own turn user,
+  `ct-<runner id>-<agent>`, which only root creates. A caller whose uid is the turn user of an
+  agent in `ROLES` on a tree runner in runners.json is that agent, on that runner;
 * **and a person vouched for that runner's key for that agent.** The request carries the
   agent's device endorsements (`vouches`, from `GET /api/agents/{slug}/aws-credentials/vouches`),
   and one of them must be a zk-v1 §7 signature by a key pinned in `VOUCHERS` over
   `canopy-vault/v1/endorse|<AGENT_IDS[agent]>|device|<jkt>|<jkt>`, where `<jkt>` is the
   thumbprint of THIS runner's own KMS ECDH key (runners.json `kms_key`, read from KMS here,
   never from the request). It is the same signature the person makes when they give the agent's
-  vault to that runner. The broker checks it itself, on every request, so canopy-web (which
+  vault to that runner. For a turn user on a tree runner, the person's approval of the fleet for
+  the whole tree also counts (`charters`: their signature over
+  `canopy-vault/v1/charter|<tree>|<fleet id>|<jkt>|<account>|<role arn>|<owner>|scope=tree|<issued>`,
+  with this runner's tree and key), since the agents a role is for are the reviewed list in
+  `ROLES`. The broker checks it itself, on every request, so canopy-web (which
   only relays it) cannot make one up. The key is KMS's and outlives the instance, so a
   replaced machine that keeps its runner's key keeps its vouch. A vouch cannot be withdrawn by
   deleting it from canopy-web: stop it by taking the runner off the machine, giving the runner
   a new key, or changing `VOUCHERS`;
 * one JSON line per connection, one JSON line back:
 
-      {"role": "labs-read", "vouches": [{"key_jkt", "by_jkt", "sig"}, ...]}
+      {"role": "labs-read", "vouches": [{"key_jkt", "by_jkt", "sig"}, ...],
+       "charters": [{"statement", "by_jkt", "sig"}, ...]}
           -> {"Version": 1, "AccessKeyId", "SecretAccessKey", "SessionToken",
               "Expiration", "RoleArn"}        (the AWS CLI's credential_process shape)
       not for this caller        -> {"error": "<reason>", "refused": true}
@@ -107,6 +115,7 @@ VOUCHERS: dict[str, dict] = {
 }
 #: canopy-web's id of each agent in `ROLES`: a vouch is signed over the agent's id, not its slug.
 AGENT_IDS: dict[str, str] = {"hal": "3", "ada": "5"}
+CHARTER_PREFIX = "canopy-vault/v1/charter|"
 MAX_VOUCHES = 64
 SESSION_SECONDS = 3600
 REFRESH_BEFORE = 300
@@ -124,6 +133,43 @@ def _log(msg: str) -> None:
 def sts_name(text: str) -> str:
     out = _STS_BAD.sub("-", text)[:64]
     return out if len(out) >= 2 else (out + "--")[:2]
+
+
+def turn_user(runner_id: str, slug: str) -> str:
+    """The turn broker's name for `slug`'s turn user on runner `runner_id` (turn_broker.turn_user:
+    tests/test_aws_broker.py keeps the two equal)."""
+    name = f"ct-{runner_id}-{slug}"
+    if len(name) <= 32:
+        return name
+    return "ct-" + hashlib.sha256(f"{runner_id}/{slug}".encode()).hexdigest()[:20]
+
+
+def user_name(uid: int) -> str:
+    import pwd
+
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except (KeyError, OverflowError):
+        return ""
+
+
+def turn_caller(uid: int, runners: dict[int, dict], user_of=user_name) -> tuple[dict, str] | None:
+    """(tree runner, agent) when `uid` is the turn user of an agent in `ROLES` on a tree runner
+    here, else None. From the kernel's uid and root's files only."""
+    if uid <= 0 or uid in runners:
+        return None
+    name = user_of(uid)
+    if not name.startswith("ct-"):
+        return None
+    agents = set().union(*(a for _, a in ROLES.values()))
+    for runner in runners.values():
+        rid = str(runner.get("id") or "")
+        if runner.get("kind") != "tree" or not rid:
+            continue
+        for agent in sorted(agents):
+            if turn_user(rid, agent) == name:
+                return runner, agent
+    return None
 
 
 def load_runners(path: str | None = None) -> dict[int, dict]:
@@ -302,16 +348,40 @@ def vouched(agent: str, jkt: str, vouches) -> bool:
     return False
 
 
+def chartered(tree: str, jkt: str, charters) -> bool:
+    """Did a pinned voucher approve this fleet key for the whole of `tree` (a fleet charter)?"""
+    if not tree or not isinstance(charters, list):
+        return False
+    for c in charters[:MAX_VOUCHES]:
+        if not isinstance(c, dict):
+            continue
+        statement = c.get("statement")
+        if not isinstance(statement, str) or not statement.startswith(CHARTER_PREFIX):
+            continue
+        parts = statement.split("|")
+        if len(parts) != 9 or parts[1] != tree or parts[3] != jkt or parts[7] != "scope=tree":
+            continue
+        signer = VOUCHERS.get(str(c.get("by_jkt") or ""))
+        if signer and p256_verify(signer, statement.encode(), c.get("sig") or ""):
+            return True
+    return False
+
+
 def _refuse(why: str) -> dict:
     return {"error": why, "refused": True}
 
 
 def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache, kms,
-           now: float | None = None) -> dict:
+           now: float | None = None, user_of=user_name) -> dict:
     """The reply to ONE request line from `uid`. Never raises."""
     runner = runners.get(uid)
+    turn_agent = ""
     if runner is None:
-        return _refuse(f"uid {uid} is not a runner on this machine")
+        found = turn_caller(uid, runners, user_of)
+        if found is None:
+            return _refuse(f"uid {uid} is not a runner on this machine, nor the turn user of an agent "
+                           "this broker serves")
+        runner, turn_agent = found
     try:
         req = json.loads(line.decode() or "{}")
     except (ValueError, UnicodeDecodeError):
@@ -321,7 +391,10 @@ def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache, k
     role = str(req.get("role") or "")
     if role not in ROLES:
         return _refuse(f"this broker does not vend a role named {role!r} (it vends: {', '.join(sorted(ROLES))})")
-    agent = str(runner.get("slug") or "") if runner.get("kind") == "agent" else ""
+    if turn_agent:
+        agent = turn_agent
+    else:
+        agent = str(runner.get("slug") or "") if runner.get("kind") == "agent" else ""
     if not agent:
         return _refuse("this runner serves several agents, so this machine cannot tell which one asks: "
                        f"{role} goes only to an agent with a runner of its own")
@@ -338,7 +411,8 @@ def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache, k
         jkt = thumbprint(kms.public_key(kms_key))
     except Exception as exc:  # noqa: BLE001
         return {"error": f"could not read this runner's key: {str(exc)[:200]}"}
-    if not vouched(agent, jkt, req.get("vouches")):
+    tree = str(runner.get("workspace") or "") if turn_agent else ""
+    if not (vouched(agent, jkt, req.get("vouches")) or chartered(tree, jkt, req.get("charters"))):
         return _refuse(f"nobody this machine trusts has vouched for {agent} on this runner (its key {jkt}): "
                        "a person vouches when they give the agent's vault to the runner")
     name = str(runner.get("name") or runner.get("id") or uid)
@@ -426,7 +500,7 @@ def serve(path: str = SOCKET_PATH) -> None:
 
 
 UNIT = """[Unit]
-Description=Canopy AWS broker: one hour of a read-only AWS role, for an agent's own runner
+Description=Canopy AWS broker: one hour of a read-only AWS role, for an agent's own runner or turn user
 After=canopy-runners.service network-online.target
 Wants=network-online.target
 

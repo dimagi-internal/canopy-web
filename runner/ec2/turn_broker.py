@@ -60,8 +60,9 @@ MAX_ATTEMPTS = 50
 HEAD_DEADLINE_SECONDS = 5.0
 BODY_DEADLINE_SECONDS = 30.0
 #: Paths a turn's unit can never see: the brokers, the runners' config, every runner's home.
-HIDDEN = ("/run/canopy-kms", "/run/canopy-jobs", "/run/canopy-aws", "/run/canopy-turns",
-          "/etc/canopy-runner")
+#: Not /run/canopy-aws: the AWS broker answers a turn user itself, only for the agents its
+#: reviewed list names, with a person's signature over this runner's key (aws_broker.py).
+HIDDEN = ("/run/canopy-kms", "/run/canopy-jobs", "/run/canopy-turns", "/etc/canopy-runner")
 
 _TURN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
