@@ -146,10 +146,10 @@ def test_a_scoped_token_does_not_get_the_agents_mailbox(client, w):
     assert w.sent == []
 
 
-def test_a_non_email_turn_is_refused(client, w):
+def test_a_non_email_turn_is_refused_as_before(client, w):
     h = _token(_turn(w, origin=Turn.ORIGIN_CANOPY_WEB_CHAT))
-    assert _read(client, w.mine, h).status_code == 403
-    assert _reply(client, w.mine, h).status_code == 403
+    assert _read(client, w.mine, h).status_code == 401
+    assert _reply(client, w.mine, h).status_code == 401
 
 
 def test_an_agent_that_does_not_own_the_mailbox_is_refused(client, w):
@@ -219,4 +219,4 @@ def test_a_sensitive_turn_is_refused(client, w, monkeypatch):
         return g
 
     monkeypatch.setattr(ct, "resolve", sensitive)
-    assert _read(client, w.mine, _token(_turn(w))).status_code == 403
+    assert _read(client, w.mine, _token(_turn(w))).status_code == 401

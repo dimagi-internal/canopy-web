@@ -15,9 +15,10 @@ So the token reaches exactly three requests, all about the thread the turn itsel
   (`check_reply`), with no Bcc and no attachment.
 
 Only for a CONFINED, non-sensitive turn that came from email, whose acting agent owns the thread's
-mailbox and has its own active login. Any other mail request with such a token (another thread,
-a list, a new message, a state change, an address lookup) is refused here with one message; a
-scoped (full-profile) token never comes here and keeps reading as its asker. The request runs as
+mailbox and has its own active login. Any other mail request from such a turn (another thread,
+a list, a new message, a state change, an address lookup) is refused here with one message. Any
+other token (a scoped one, a sensitive or non-email turn's) never comes here and meets the
+middleware's own rules, as before. The request runs as
 the agent's own login, the identity its mailbox answers as, but `confine` holds every view it
 reaches to that one thread.
 """
@@ -72,12 +73,11 @@ def decide(grant, request: HttpRequest):
 
     from .models import MailRoute, MailThread  # noqa: PLC0415 — idem
 
-    if grant.all_tools or not _MAIL.match(request.path_info):
-        return None
-    refused = (None, REFUSAL)
     turn = grant.turn
-    if grant.sensitive or not turn.capability or turn.origin != Turn.ORIGIN_EMAIL:
-        return refused
+    if (grant.all_tools or grant.sensitive or not turn.capability
+            or turn.origin != Turn.ORIGIN_EMAIL or not _MAIL.match(request.path_info)):
+        return None             # not this rule's: the token is refused as before
+    refused = (None, REFUSAL)
     own = _key((turn.origin_ref or {}).get("thread_id") or "")
     asked = _asked_thread(request)
     if own is None or asked is None or asked != own:
