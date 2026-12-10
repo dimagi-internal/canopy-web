@@ -5897,12 +5897,48 @@ _KEPT_ID = re.compile(r"[0-9A-Za-z-]{1,64}")
 
 def _sensitive_conversation(turn: dict) -> str:
     """The chat session id when this confined turn is in a SENSITIVE conversation on
-    a sensitive-data box (canopy-web's claim says `sensitive_conversation`); else "".
-    Only such a turn keeps or resumes a session."""
+    a sensitive-data box (canopy-web's claim says `sensitive_conversation`); else ""."""
     if not SENSITIVE_DATA_MODE or not turn.get("sensitive_conversation") or _confined_profile(turn) is None:
         return ""
     conv = _chat_session_id(turn)
     return conv if _KEPT_ID.fullmatch(conv or "") else ""
+
+
+def _page_conversation(turn: dict) -> str:
+    """The chat session id when this confined turn is a HOST-PAGE CHAT on a
+    sensitive-data box: a canopy chat held on a site's page (`page_site`, which
+    canopy-web reads from the conversation, so every turn of it carries it), not
+    marked sensitive. Like a sensitive conversation, every turn of it is confined
+    to the same profile on the same site, and it is a chat (`chat_session_id`), never
+    an email thread -- the staff-and-partner case the no-resume rule protects is an
+    agent turn on a thread, which has no chat session. Unlike one, canopy-web does
+    not restrict who may send into it to its people, so its kept session is resumed
+    only by the caller who left it (`_kept_identity`); anyone else starts fresh."""
+    if not SENSITIVE_DATA_MODE or _confined_profile(turn) is None or not page_site(turn)[0]:
+        return ""
+    conv = _chat_session_id(turn)
+    return conv if _KEPT_ID.fullmatch(conv or "") else ""
+
+
+def _kept_conversation(turn: dict) -> str:
+    """The chat session id when this confined turn keeps and resumes its Claude
+    session between turns -- a sensitive conversation, or a host-page chat -- else "".
+    Only such a turn keeps or resumes a session, or is handed its attachments."""
+    return _sensitive_conversation(turn) or _page_conversation(turn)
+
+
+def _kept_caller(turn: dict) -> str:
+    """Who is asking, as canopy-web's envelope names them (`who.user.id`, and for an
+    agent asking on someone's behalf that person's id too): what a host-page chat's
+    kept session is bound to. "" when the envelope names no one."""
+    who = (turn.get("caller_context") or {}).get("who") or {}
+    if not isinstance(who, dict):
+        return ""
+    user = who.get("user") if isinstance(who.get("user"), dict) else {}
+    behalf = who.get("on_behalf_of") if isinstance(who.get("on_behalf_of"), dict) else {}
+    behalf_user = behalf.get("user") if isinstance(behalf.get("user"), dict) else {}
+    ids = [str(u.get("id")) for u in (user, behalf_user) if u.get("id") not in (None, "")]
+    return "/".join(ids)
 
 
 def _kept_record(conv: str) -> dict | None:
@@ -5924,9 +5960,13 @@ def _kept_conversations() -> dict[str, dict | None]:
 
 def _kept_identity(turn: dict, cwd: pathlib.Path) -> dict:
     """What must match for a turn to resume a kept session: the same profile,
-    agent and directory (Claude Code finds a transcript by its cwd)."""
-    return {"capability": str((_confined_profile(turn) or {}).get("name") or ""),
-            "agent": _turn_agent_slug(turn), "cwd": str(cwd)}
+    agent and directory (Claude Code finds a transcript by its cwd) -- and, outside a
+    sensitive conversation (a host-page chat, `_page_conversation`), the same caller."""
+    ident = {"capability": str((_confined_profile(turn) or {}).get("name") or ""),
+             "agent": _turn_agent_slug(turn), "cwd": str(cwd)}
+    if not _sensitive_conversation(turn):
+        ident["caller"] = _kept_caller(turn)
+    return ident
 
 
 def _kept_expired(rec: dict, now: float) -> bool:
@@ -5940,8 +5980,8 @@ def kept_resume(turn: dict, cwd: pathlib.Path | None, *, now: float | None = Non
     """The session this turn resumes: its sensitive conversation's kept one, when
     this box ran it, in the same profile for the same agent, it is not past its
     idle deadline and its transcript is still here. "" starts fresh."""
-    conv = _sensitive_conversation(turn)
-    if not conv or cwd is None:
+    conv = _kept_conversation(turn)
+    if not conv or cwd is None or _kept_identity(turn, cwd).get("caller") == "":
         return ""
     rec = _kept_record(conv)
     if not rec:
@@ -5960,8 +6000,9 @@ def keep_conversation(turn: dict, cwd: pathlib.Path | None, cli_session_id: str,
     conversation's session for its next turn, and forget the one it replaces.
     Returns the id kept, or "" when there is nothing to keep (not such a turn, or
     no transcript), which leaves the previous record as it was."""
-    conv = _sensitive_conversation(turn)
-    if (not conv or cwd is None or not _KEPT_ID.fullmatch(cli_session_id or "")
+    conv = _kept_conversation(turn)
+    if (not conv or cwd is None or _kept_identity(turn, cwd).get("caller") == ""
+            or not _KEPT_ID.fullmatch(cli_session_id or "")
             or not _resume_target_exists(cwd, cli_session_id)):
         return ""
     now = time.time() if now is None else now
@@ -16319,7 +16360,7 @@ def _run_turn(runner_id: str, turn: dict) -> None:
         _TURN_ENV.model = None
         return
     # A sensitive conversation's kept session is never swept while a turn runs in it.
-    conversation = _sensitive_conversation(turn)
+    conversation = _kept_conversation(turn)
     _kept_busy(conversation, 1)
     try:
         confined = _confined_profile(turn) is not None
@@ -16447,8 +16488,10 @@ def _run_turn(runner_id: str, turn: dict) -> None:
             # (full) and a partner's (confined) on ONE canopy Session, and resuming
             # would carry the full turn's context into the caller's session. Except
             # inside a SENSITIVE conversation, every turn of which is confined to the
-            # same profile for the same people: it resumes the session this box
-            # kept for it (`kept_resume`), and otherwise is told it starts fresh.
+            # same profile for the same people, or a HOST-PAGE CHAT (same profile, same
+            # site, resumed only by the caller who left it): it resumes the session
+            # this box kept for it (`kept_resume`), and otherwise is told it starts
+            # fresh. Either kind also gets its attachments, below.
             resume_id = (kept_resume(turn, cwd) if conversation else "") or None
             forget["resumed"] = resume_id or ""
             if conversation:

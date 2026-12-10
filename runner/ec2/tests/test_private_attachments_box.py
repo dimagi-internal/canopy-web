@@ -178,3 +178,23 @@ def test_a_guard_too_old_for_the_exception_gets_no_file_and_no_wider_reads(load_
     assert "attachment 1" in calls["seen"]["prompt"]
     assert "attachment_dirs" not in calls["seen"]["profile"]
     assert calls["seen"]["profile"]["capability"] == CAP
+
+
+def test_a_host_page_chats_small_csv_arrives(load_cloud_runner, monkeypatch, tmp_path):
+    """A confined chat on a host site's page, not marked sensitive, gets the files sent
+    in it, fetched as a private conversation's are -- its own directory, Read there
+    alone, gone after -- never a "could not be downloaded" placeholder."""
+    csv = b"worker,visits\nA,3\n"
+    mod, calls, cwd, _project = _box(load_cloud_runner, monkeypatch, tmp_path,
+                                     served=(csv, "roster_p1p2_all.csv"))
+    turn = _turn(sensitive=False, attachments=({"id": "a-1", "filename": "roster_p1p2_all.csv"},))
+    turn["page_site"] = {"site": "data", "withheld": []}
+    turn["caller_context"]["who"] = {"user": {"id": 7}}
+    mod._run_turn("r-1", turn)
+    seen = calls["seen"]
+    att = mod._sensitive_attachment_dir(cwd, TID)
+    [f] = seen["files"]
+    assert f == att / "1-roster_p1p2_all.csv" and seen["bytes"] == [csv]
+    assert "could not be downloaded" not in seen["prompt"] and str(f) in seen["prompt"]
+    assert seen["profile"]["attachment_dirs"] == [os.path.realpath(str(att))]
+    assert calls["downloads"] == [(TID, "a-1")] and not att.exists()

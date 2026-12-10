@@ -939,3 +939,71 @@ def test_a_rules_file_that_cannot_be_rewritten_stops_the_session(load_cloud_runn
     monkeypatch.setattr(mod, "execute_prompt", run)
     mod._run_turn("r-1", _turn())
     assert _finish(calls)[0]["status"] == "failed"
+
+
+# ── a host-page chat keeps its own session too, for the caller who left it ───
+PAGE = {"site": "data", "withheld": []}
+
+
+def _who(uid):
+    return {"user": {"id": uid, "email": f"u{uid}@x.org"}}
+
+
+def _page_turn(tid=TID, uid=7, cap=CAP, **kw):
+    return _turn(id=tid, sensitive_conversation=False, page_site=PAGE,
+                 origin_ref={"chat_session_id": CONV},
+                 caller_context={"profile": "confined", "capability": cap, "conversation": {},
+                                 "who": _who(uid) if uid is not None else {}}, **kw)
+
+
+def test_a_host_page_chat_resumes_its_own_session_for_the_same_caller(
+        load_cloud_runner, monkeypatch, tmp_path):
+    """A confined chat on a host site's page, not marked sensitive, remembers the
+    conversation: same chat, profile, agent and caller, it resumes what the box kept."""
+    mod, calls, project, _claude = _keeping(load_cloud_runner, monkeypatch, tmp_path)
+    mod._run_turn("r-1", _page_turn())
+    rec = json.loads((tmp_path / "kept" / f"{CONV}.json").read_text())
+    assert rec["caller"] == "7" and (project / f"{rec['cli_session_id']}.jsonl").exists()
+    assert calls["seen"][0]["conversation"]["starts_fresh"] is True
+    mod._run_turn("r-1", _page_turn(tid="3f2b8c1e-0000-4000-8000-0000000000bb"))
+    second = calls["seen"][1]
+    assert second["resume"] == rec["cli_session_id"] and "starts_fresh" not in second["conversation"]
+    assert [f["status"] for f in _finish(calls)] == ["done", "done"]
+
+
+def test_a_host_page_chat_never_hands_one_callers_session_to_another(
+        load_cloud_runner, monkeypatch, tmp_path):
+    mod, calls, project, _claude = _keeping(load_cloud_runner, monkeypatch, tmp_path)
+    mod._run_turn("r-1", _page_turn(uid=7))
+    old = json.loads((tmp_path / "kept" / f"{CONV}.json").read_text())["cli_session_id"]
+    mod._run_turn("r-1", _page_turn(tid="3f2b8c1e-0000-4000-8000-0000000000bb", uid=8))
+    second = calls["seen"][1]
+    assert second["resume"] is None and second["conversation"]["starts_fresh"] is True
+    # And the first caller's session is gone, not left for them to pick up later.
+    assert not (project / f"{old}.jsonl").exists()
+
+
+def test_a_host_page_chat_with_no_named_caller_keeps_nothing(load_cloud_runner, monkeypatch, tmp_path):
+    mod, calls, project, _claude = _keeping(load_cloud_runner, monkeypatch, tmp_path)
+    mod._run_turn("r-1", _page_turn(uid=None))
+    mod._run_turn("r-1", _page_turn(tid="3f2b8c1e-0000-4000-8000-0000000000bb", uid=None))
+    assert [s["resume"] for s in calls["seen"]] == [None, None]
+    assert not (tmp_path / "kept").exists()
+
+
+def test_a_confined_email_thread_turn_still_never_resumes(load_cloud_runner, monkeypatch, tmp_path):
+    """The rule the no-resume protects: an email thread can carry a staff turn (full)
+    and a partner's (confined) on one canopy Session. An agent turn on a thread has no
+    chat session, so it is never a kept conversation, page site or not."""
+    mod, calls, project, _claude = _keeping(load_cloud_runner, monkeypatch, tmp_path)
+    resolved = []
+    monkeypatch.setattr(mod, "_session_resume_plan", lambda *a: resolved.append(a) or "staff-sid")
+    for tid in (TID, "3f2b8c1e-0000-4000-8000-0000000000bb"):
+        mod._run_turn("r-1", _turn(id=tid, page_site=PAGE, sensitive_conversation=False,
+                                   origin_ref={"thread_key": "email:abc", "thread_id": "abc"},
+                                   caller_context={"profile": "confined", "capability": CAP,
+                                                   "conversation": {"thread_id": "abc"},
+                                                   "who": _who(7)}))
+    assert [s["resume"] for s in calls["seen"]] == [None, None]
+    assert not (tmp_path / "kept").exists()
+    assert mod._kept_conversation(_turn(origin_ref={"thread_key": "email:abc"}, page_site=PAGE)) == ""
