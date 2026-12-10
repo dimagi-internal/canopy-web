@@ -47,6 +47,14 @@ class MailConfig(AppConfig):
                           dispatch_uid="mail.agent_addresses.workspace")
         login_gate.register_verified_domain_owner(domains.verified_domain_owner)
 
+        # A confined email turn's caller token reads and answers its own thread (caller_thread.py);
+        # the bearer middleware is framework tier and cannot import this app.
+        from apps.tokens import middleware as token_middleware  # noqa: PLC0415 — ready(): wiring
+
+        from . import caller_thread  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
+
+        token_middleware.caller_token_own_thread = caller_thread.decide
+
         # Trash past its 30 days, and files picked for a message that was never sent.
         ticks.register("mail.purge_expired", storage.purge_expired, 24 * 60 * 60)
 

@@ -34,7 +34,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.gates import workspace_for
 from apps.workspaces.models import Workspace
 
-from . import agent_mail, auto_addresses, domains, inbound, parse, reputation, ses, sns, storage
+from . import agent_mail, auto_addresses, caller_thread, domains, inbound, parse, reputation, ses, sns, storage
 from .models import (
     MailAttachment,
     MailDomain,
@@ -549,6 +549,7 @@ def resolve_mail_address(request: HttpRequest, address: str = "", thread: str = 
         t = MailThread.objects.filter(uuid=key, owner__isnull=True).first()
         if t is None or t.workspace_id not in mine:
             raise HttpError(404, "not an SES thread")
+        caller_thread.confine(request, t)
         return {"backend": "ses", "workspace": t.workspace_id, "agent": t.agent_slug,
                 "address": t.address}
     if not address:
@@ -660,6 +661,7 @@ def list_mail_threads(request: HttpRequest, workspace: str, agent: str = "", arc
 @gate("member")
 def get_mail_thread(request: HttpRequest, workspace: str, uuid: str) -> dict:
     t = _thread(workspace_for(request.user, workspace), uuid, request.user)
+    caller_thread.confine(request, t)
     out = _thread_out(t, messages=True)
     newest = t.messages.order_by("-created_at", "-pk").values("direction", "from_addr", "to").first()
     out["counterpart"] = _counterpart(newest["direction"], newest["from_addr"], newest["to"]) if newest else ""
@@ -927,10 +929,13 @@ def reply_mail_thread(request: HttpRequest, workspace: str, uuid: str, payload: 
     _need(request.user, ws, perms.AGENT_WORK)
     _check_scoped_recipients(request.user, payload.to, payload.cc, payload.bcc)
     t = _thread(ws, uuid, request.user)
+    caller_thread.confine(request, t)
     sender = _thread_sender(t, request.user)
     to = payload.to or _reply_recipients(t)
     if not to:
         raise HttpError(422, "no one to reply to")
+    caller_thread.check_reply(request, t, to=to, cc=payload.cc, bcc=payload.bcc,
+                              attachments=payload.attachments)
     _check_scoped_recipients(request.user, to, payload.cc, payload.bcc)
     uploads = _uploads(ws, request.user, payload.attachments)
     return _msg_out(_send_as(sender, uploads=uploads, to=to, cc=payload.cc, bcc=payload.bcc, text=payload.text,

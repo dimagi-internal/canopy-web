@@ -414,6 +414,13 @@ act_as_call_log: Callable[[HttpRequest, object, int], None] | None = None
 #: route fails closed.
 caller_token_routes: Callable[[str, str], bool] | None = None
 
+#: A confined email turn's own thread on canopy's mail routes. The mail app registers it
+#: (`apps.mail.apps.MailConfig.ready` → `apps/mail/caller_thread.decide`): None when the
+#: request is not a confined token's mail request, else `(login, None)` to run it as the
+#: agent's own login held to that one thread, or `(None, reason)` to refuse it. Unset,
+#: no confined token reaches mail.
+caller_token_own_thread: Callable[[object, HttpRequest], tuple | None] | None = None
+
 
 def _authenticate_caller_token(request: HttpRequest, raw: str) -> HttpResponse | None:
     """A conversation's caller token (`apps/harness/caller_tokens.py`) on REST.
@@ -435,11 +442,21 @@ def _authenticate_caller_token(request: HttpRequest, raw: str) -> HttpResponse |
     * for an AGENT's turn (`grant.read_only`), only to READ (GET) and drive the asker's
       own open page: the asker granted no act-as-you permission, so a write is refused,
       as MCP refuses it. A repo chat's token is the person's own tool and keeps writes;
-    * with the caller's acting cap, as `_authenticate_mcp_call` applies it."""
+    * with the caller's acting cap, as `_authenticate_mcp_call` applies it.
+
+    One CONFINED exception: an email turn reads and replies on the one thread that started
+    it, as its agent's own login and held to that thread (`caller_token_own_thread`)."""
     from apps.api.errors import problem_response  # noqa: PLC0415 — only a caller-token request pays for it, like the file's other route-specific imports
     from apps.harness import caller_tokens  # noqa: PLC0415 — only a caller-token request pays for it, like the file's other route-specific imports
 
     grant = caller_tokens.resolve(raw)
+    own_thread = caller_token_own_thread
+    decided = own_thread(grant, request) if grant is not None and own_thread is not None else None
+    if decided is not None:
+        login, refusal = decided
+        if refusal:
+            return problem_response(403, detail=refusal)
+        return _sign_in_own_thread(request, grant, login)
     if grant is None or not grant.all_tools or grant.sensitive or grant.user is None:
         return problem_response(401, detail=(
             "this caller token does not reach REST: it has expired, its conversation no "
@@ -476,6 +493,19 @@ def _authenticate_caller_token(request: HttpRequest, raw: str) -> HttpResponse |
         role_cap.apply(request.user, role_cap.turn_cap(turn_id, request.user))
     except Exception:  # noqa: BLE001 — a cap only narrows; never deny on a hiccup
         logger.exception("acting cap lookup failed")
+    return None
+
+
+def _sign_in_own_thread(request: HttpRequest, grant, login) -> None:
+    """A confined email turn's request on its own thread (`apps/mail/caller_thread.py`): it runs
+    as the agent's own login, the identity its mailbox answers as; the mail views hold it to
+    that thread. No acting cap or session reach: it reads nothing but the thread."""
+    turn_id = str(grant.turn.pk)
+    request.user = login
+    request.auth_method = kinds.CALLER_TOKEN
+    request.auth_credential = {"type": kinds.CALLER_TOKEN, "id": grant.token_id,
+                               "label": f"turn:{turn_id}", "turn_id": turn_id, "own_thread": True}
+    request._dont_enforce_csrf_checks = True
     return None
 
 
