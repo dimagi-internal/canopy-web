@@ -19,6 +19,12 @@
  * `docs/vault/chat-v1/chat_v1_vectors.json` (made by the server) pins every byte;
  * `sealedChat.test.ts` opens it and reproduces the wrap.
  *
+ * chat-v2 (`docs/vault/chat-v2/chat_v2_reference.py`, vectors `chat_v2_vectors.json`,
+ * checked by `sealedChat.v2.test.ts`) is READ here too: a `cc2:` envelope and a hybrid
+ * wrap (`alg` "ecdh-es+mlkem1024", info `canopy-chat/v2/…`) whose plaintext is the
+ * conversation key's scalar, or its scalar and its 64-byte ML-KEM seed. Nothing here
+ * writes v2 yet.
+ *
  * Nothing here sends a key anywhere: what leaves is a NEW wrap — for someone you add,
  * or of a conversation key this browser made for a chat it starts — which only that
  * person's vault key opens.
@@ -32,12 +38,16 @@ import {
   unb64u,
   unwrapEcdhEs,
   wrapEcdhEs,
+  ALG_HYBRID,
   type EcdhWrap,
   type Ephemeral,
   type PublicJwk,
+  type VaultWrap,
 } from './zk'
 
 export const SEALED_PREFIX = 'cc1:'
+/** chat-v2 §3: a message sealed with the hybrid post-quantum KEM. */
+export const SEALED_V2_PREFIX = 'cc2:'
 const dec = new TextDecoder()
 
 export const messageInfo = (conversation: string, index: number, role?: string) =>
@@ -51,7 +61,7 @@ type Jwk = { x?: string; y?: string }
 export interface SealedKey {
   conversation: string
   public_jwk: Jwk | Record<string, unknown>
-  wrap: EcdhWrap | null
+  wrap: VaultWrap | null
   recipient_jkt?: string
   current?: boolean
   keyset?: { user_id: string; prf_input: string; exists?: boolean; public_jwk: Record<string, unknown>;
@@ -68,6 +78,8 @@ export interface ConversationKey {
   publicJwk: Jwk
   /** Kept to wrap it again for someone you add. Never sent. */
   scalar: Uint8Array
+  /** A hybrid conversation key's ML-KEM seed (chat-v2 §1): opens `cc2` / `cf2`. Never sent. */
+  kemSeed?: Uint8Array
   indexOffsets?: number[] | null
 }
 
@@ -80,7 +92,7 @@ export interface Words {
 }
 
 export const isSealed = (value: unknown): value is string =>
-  typeof value === 'string' && value.startsWith(SEALED_PREFIX)
+  typeof value === 'string' && (value.startsWith(SEALED_PREFIX) || value.startsWith(SEALED_V2_PREFIX))
 
 /** Why this reader cannot open the conversation yet, or null when they can try. */
 export function whyNot(key: SealedKey | null | undefined): 'no-wrap' | 'stale-wrap' | null {
@@ -93,18 +105,30 @@ export function whyNot(key: SealedKey | null | undefined): 'no-wrap' | 'stale-wr
 /** Unwrap your copy of the conversation key with your unlocked vault key. */
 export async function openConversationKey(key: SealedKey, me: Unlocked): Promise<ConversationKey> {
   if (!key.wrap) throw new Error('You have not been given a key to this conversation.')
-  const scalar = await unwrapEcdhEs(key.wrap, me.privateKey, me.publicJwk, wrapInfo(key.conversation, me.userId))
+  const raw = await unwrapEcdhEs(key.wrap, me.privateKey, me.publicJwk, wrapInfo(key.conversation, me.userId),
+    me.kemSeed)
+  // 32 bytes: a P-256 conversation key. 96 (only in a hybrid wrap): its scalar and ML-KEM seed.
+  if (raw.length !== 32 && !(raw.length === 96 && key.wrap.alg === ALG_HYBRID)) {
+    throw new Error('This conversation key is not a shape this browser can use.')
+  }
+  const scalar = raw.slice(0, 32)
+  const kemSeed = raw.length === 96 ? raw.slice(32) : undefined
+  raw.fill(0)
   const publicJwk = key.public_jwk as Jwk
   return { conversation: key.conversation, privateKey: await importPrivateScalar(scalar, publicJwk), publicJwk, scalar,
-           indexOffsets: key.index_offsets === undefined ? [] : key.index_offsets }
+           ...(kemSeed ? { kemSeed } : {}), indexOffsets: key.index_offsets === undefined ? [] : key.index_offsets }
 }
 
-/** Open one stored `cc1:` envelope at `at` (the row it was served as). Throws when it is
- *  not this conversation's, names another index or speaker than the row, or was altered. */
+/** Open one stored `cc1:` / `cc2:` envelope at `at` (the row it was served as). Throws when
+ *  it is not this conversation's, names another index or speaker than the row, or was altered. */
 export async function openSealed(sealed: string, key: ConversationKey, at: RowPlace = {}): Promise<Words> {
   if (!isSealed(sealed)) throw new Error('not a sealed message')
+  const v2 = sealed.startsWith(SEALED_V2_PREFIX)
   const body = JSON.parse(dec.decode(unb64u(sealed.slice(SEALED_PREFIX.length)))) as
-    EcdhWrap & { c: string; i: number; r?: string }
+    { c: string; i: number; r?: string; alg: string; epk: string; kct?: string; n: string; ct: string }
+  // The prefix names the version and the alg must agree: a v1 reader's envelope never
+  // passes as v2, nor the reverse.
+  if (body.alg !== (v2 ? ALG_HYBRID : 'ecdh-es')) throw new Error('this message names another algorithm')
   if (body.c !== key.conversation) throw new Error('this message belongs to another conversation')
   if (at.index !== undefined && key.indexOffsets !== null) {
     const offsets = [0, ...(key.indexOffsets ?? [])]
@@ -113,8 +137,10 @@ export async function openSealed(sealed: string, key: ConversationKey, at: RowPl
   if (body.r !== undefined && at.role !== undefined && body.r !== at.role) {
     throw new Error('this message was sealed as another speaker')
   }
-  const raw = await unwrapEcdhEs({ alg: body.alg, epk: body.epk, n: body.n, ct: body.ct },
-    key.privateKey, key.publicJwk, messageInfo(body.c, body.i, body.r))
+  const wrap: VaultWrap = v2
+    ? { alg: ALG_HYBRID, epk: body.epk, kct: body.kct ?? '', n: body.n, ct: body.ct }
+    : { alg: 'ecdh-es', epk: body.epk, n: body.n, ct: body.ct }
+  const raw = await unwrapEcdhEs(wrap, key.privateKey, key.publicJwk, messageInfo(body.c, body.i, body.r), key.kemSeed)
   const words = JSON.parse(dec.decode(raw)) as Partial<Words>
   return { plaintext: String(words.plaintext ?? ''), content: (words.content ?? {}) as Record<string, unknown> }
 }

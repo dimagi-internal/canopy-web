@@ -28,7 +28,7 @@ import {
   unwrapEcdhEs,
   wrapEcdhEs,
   wrapRecovery,
-  type EcdhWrap,
+  type VaultWrap,
 } from './zk'
 
 import { type Unlock, type Unlocked } from './userKey'
@@ -66,8 +66,8 @@ export async function wrapTo(vk: Uint8Array, agentId: string, kv: number, t: Tar
 export async function openVk(state: ZkStateOut, me: Unlocked): Promise<Uint8Array> {
   const mine = state.wraps.find((w) => w.kind === 'member' && w.kv === state.kv && w.target === me.userId)
   if (!mine) throw new Error('You hold no wrap of this agent\'s vault key — ask a member to grant you, or recover with the code.')
-  return unwrapEcdhEs(mine.wrap as unknown as EcdhWrap, me.privateKey, me.publicJwk,
-    memberInfo(state.agent_id, state.kv, me.userId))
+  return unwrapEcdhEs(mine.wrap as unknown as VaultWrap, me.privateKey, me.publicJwk,
+    memberInfo(state.agent_id, state.kv, me.userId), me.kemSeed)
 }
 
 /** Every principal that should read the agent now — what a `zks1` value is
@@ -83,10 +83,10 @@ export function recipientsOf(state: ZkStateOut): Recipient[] {
   return [...out.values()]
 }
 
-/** A stored value's plaintext: `zk1` under VK, or `zks1` sealed to me. */
+/** A stored value's plaintext: `zk1` under VK, or `zks1` / `zks2` sealed to me. */
 export async function openStored(state: ZkStateOut, vk: Uint8Array | null, me: Unlocked, name: string,
                           stored: string): Promise<string> {
-  if (isSealed(stored)) return openSealedValue(stored, state.agent_id, name, 'member', me.userId, me.privateKey)
+  if (isSealed(stored)) return openSealedValue(stored, state.agent_id, name, 'member', me.userId, me.privateKey, me)
   if (!vk) throw new Error(`${name} needs the vault key, which this agent does not have yet.`)
   return decryptValue(vk, state.agent_id, name, state.kv, stored)
 }
@@ -106,7 +106,7 @@ export async function settleSealed(slug: string, vk: Uint8Array, me: Unlocked): 
     for (const [name, stored] of Object.entries(state.values ?? {})) {
       if (!isSealed(stored)) continue
       try {
-        const plain = await openSealedValue(stored, state.agent_id, name, 'member', me.userId, me.privateKey)
+        const plain = await openSealedValue(stored, state.agent_id, name, 'member', me.userId, me.privateKey, me)
         values.push({ name, value_zk: await encryptValue(vk, state.agent_id, name, state.kv, plain),
                       expect: await valueDigest(stored) })
       } catch {
@@ -157,7 +157,7 @@ export async function prepareTurnOnZk(slug: string, storedNames: string[], unloc
     if (!stored || !isSealed(stored)) throw new Error(`${name} is not sealed to you, so it cannot be moved under a new vault key.`)
     if (!unlock) throw new Error('Unlock your vault key to open the sealed values.')
     me = me ?? (await unlock())
-    const plain = await openSealedValue(stored, state.agent_id, name, 'member', me.userId, me.privateKey)
+    const plain = await openSealedValue(stored, state.agent_id, name, 'member', me.userId, me.privateKey, me)
     values.push({ name, value_zk: await encryptValue(vk, state.agent_id, name, kv, plain) })
   }
   const wraps: ZkWrapIn[] = [await wrapTo(vk, state.agent_id, kv,

@@ -17,6 +17,10 @@
  *
  * canopy-web checks the shape and cannot open either; a member opens them with the
  * conversation key their vault key unwraps (`sealedChat.openConversationKey`).
+ *
+ * chat-v2 §4-5 (`docs/vault/chat-v2/chat_v2_reference.py`): `cf2:` / `cfb2` are the same
+ * with the hybrid post-quantum KEM ("ecdh-es+mlkem1024", a `kct` beside `epk`, info
+ * `canopy-chat/v2/…`). They are READ here; nothing writes them yet.
  */
 import type { ConversationKey } from './sealedChat'
 import {
@@ -33,11 +37,17 @@ import {
   unb64u,
   unwrapEcdhEs,
   wrapEcdhEs,
+  ALG_HYBRID,
+  openHybridKek,
+  v2Info,
   type Bytes,
+  type VaultWrap,
 } from './zk'
 
 export const NAME_PREFIX = 'cf1:'
+export const NAME_PREFIX_V2 = 'cf2:'
 const MAGIC = new Uint8Array([0x63, 0x66, 0x62, 0x31]) // "cfb1"
+const MAGIC_V2 = new Uint8Array([0x63, 0x66, 0x62, 0x32]) // "cfb2"
 const enc = new TextEncoder()
 const dec = new TextDecoder()
 
@@ -98,12 +108,16 @@ function checkPlace(body: { c?: unknown; a?: unknown; u?: unknown }, key: Conver
 /** Open a sealed name, at the attachment it was served as. Throws when it is not this
  *  conversation's, names another attachment or uploader, or was altered. */
 export async function openSealedName(sealedName: string, key: ConversationKey, at: FilePlace): Promise<FileMeta> {
-  if (!sealedName.startsWith(NAME_PREFIX)) throw new Error('not a sealed file name')
+  const v2 = sealedName.startsWith(NAME_PREFIX_V2)
+  if (!v2 && !sealedName.startsWith(NAME_PREFIX)) throw new Error('not a sealed file name')
   const body = JSON.parse(dec.decode(unb64u(sealedName.slice(NAME_PREFIX.length)))) as
-    { c: string; a: string; u: string; alg: 'ecdh-es'; epk: string; n: string; ct: string }
+    { c: string; a: string; u: string; alg: string; epk: string; kct?: string; n: string; ct: string }
   checkPlace(body, key, at)
-  const raw = await unwrapEcdhEs({ alg: body.alg, epk: body.epk, n: body.n, ct: body.ct },
-    key.privateKey, key.publicJwk, nameInfo(body.c, body.a, body.u))
+  if (body.alg !== (v2 ? ALG_HYBRID : 'ecdh-es')) throw new Error('this file names another algorithm')
+  const wrap: VaultWrap = v2
+    ? { alg: ALG_HYBRID, epk: body.epk, kct: body.kct ?? '', n: body.n, ct: body.ct }
+    : { alg: 'ecdh-es', epk: body.epk, n: body.n, ct: body.ct }
+  const raw = await unwrapEcdhEs(wrap, key.privateKey, key.publicJwk, nameInfo(body.c, body.a, body.u), key.kemSeed)
   const meta = JSON.parse(dec.decode(raw)) as Partial<FileMeta>
   return { name: String(meta.name ?? 'Attachment'), type: String(meta.type ?? 'application/octet-stream'),
            size: Number(meta.size ?? 0) }
@@ -113,15 +127,18 @@ export async function openSealedName(sealedName: string, key: ConversationKey, a
  *  says how much of the padded plaintext is the file. */
 export async function openSealedBlob(blob: Uint8Array, key: ConversationKey, at: FilePlace,
                                      meta: FileMeta): Promise<Bytes> {
-  if (blob.length < 8 || MAGIC.some((b, i) => blob[i] !== b)) throw new Error('not a sealed file')
+  const v2 = blob.length >= 8 && MAGIC_V2.every((b, i) => blob[i] === b)
+  if (blob.length < 8 || (!v2 && MAGIC.some((b, i) => blob[i] !== b))) throw new Error('not a sealed file')
   const n = new DataView(blob.buffer, blob.byteOffset, blob.byteLength).getUint32(4)
   const header = JSON.parse(dec.decode(blob.subarray(8, 8 + n))) as
-    { c: string; a: string; u: string; alg: string; epk: string; n: string }
+    { c: string; a: string; u: string; alg: string; epk: string; kct?: string; n: string }
   checkPlace(header, key, at)
-  if (header.alg !== 'ecdh-es') throw new Error('not an ecdh-es envelope')
+  if (header.alg !== (v2 ? ALG_HYBRID : 'ecdh-es')) throw new Error(`not an ${v2 ? ALG_HYBRID : 'ecdh-es'} envelope`)
   const epk = unb64u(header.epk)
-  const info = blobInfo(header.c, header.a, header.u)
-  const kek = await hkdf(await ecdhZ(key.privateKey, pointToJwk(epk)), concat(epk, jwkToPoint(key.publicJwk)), info)
+  const info = v2 ? v2Info(blobInfo(header.c, header.a, header.u)) : blobInfo(header.c, header.a, header.u)
+  const kek = v2
+    ? await openHybridKek(key.privateKey, key.publicJwk, key.kemSeed, epk, unb64u(header.kct ?? ''), info)
+    : await hkdf(await ecdhZ(key.privateKey, pointToJwk(epk)), concat(epk, jwkToPoint(key.publicJwk)), info)
   const plain = await gcmDecrypt(kek, unb64u(header.n), blob.subarray(8 + n), enc.encode(info))
   if (meta.size > plain.length) throw new Error('the file is shorter than its name says')
   return plain.slice(0, meta.size)
