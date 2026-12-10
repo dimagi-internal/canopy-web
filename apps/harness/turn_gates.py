@@ -177,6 +177,20 @@ def resolve_pin(request: HttpRequest, payload: TurnIn, agent, workspace=None):
                     "owner or admins, or for someone who administers that runner; dispatch "
                     "without a runner and the agent's routing places it",
                 )
+            # Once an agent has a vault key, its credentials open only on a box holding
+            # a wrap of it. A pin bypasses routing, the one path that keeps
+            # the agent on those boxes, so a pin to any other box would claim, fail to
+            # resolve the agent's env and fail with no session. Refused here, with the remedy.
+            from apps.agents.credentials import zk  # noqa: PLC0415 — agents import the harness
+
+            if not zk.runner_can_open(agent, pinned):
+                raise HttpError(
+                    422,
+                    f"runner {pinned.name} holds no copy of {agent.slug}'s zero-knowledge vault "
+                    f"key, so it cannot read {agent.slug}'s credentials; dispatch without a runner "
+                    f"and the agent's routing places it, or have the agent's owner add the box to "
+                    f"its runner order and grant it (canopy vault zk grant --agent {agent.slug})",
+                )
     return pinned
 
 
