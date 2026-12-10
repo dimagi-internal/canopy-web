@@ -143,7 +143,9 @@ def test_a_confined_turn_outside_a_private_conversation_fetches_nothing(
     mod, calls, cwd, _project = _box(load_cloud_runner, monkeypatch, tmp_path, served=(PNG, NAME))
     mod._run_turn("r-1", _turn(sensitive=False, attachments=({"id": "a-1", "filename": "x.png"},)))
     assert calls["downloads"] == [] and calls["seen"]["files"] == []
-    assert "could not be downloaded" in calls["seen"]["prompt"]
+    prompt = calls["seen"]["prompt"]
+    assert "was not given to you" in prompt and mod.WITHHELD_IN_THIS_CHAT in prompt
+    assert "could not be downloaded" not in prompt
 
 
 def test_a_turn_that_fails_still_takes_its_files_with_it(load_cloud_runner, monkeypatch, tmp_path):
@@ -176,6 +178,8 @@ def test_a_guard_too_old_for_the_exception_gets_no_file_and_no_wider_reads(load_
     mod._run_turn("r-1", _turn())
     assert calls["downloads"] == [] and calls["seen"]["files"] == []
     assert "attachment 1" in calls["seen"]["prompt"]
+    assert mod.WITHHELD_BY_THIS_BOX in calls["seen"]["prompt"]
+    assert "could not be downloaded" not in calls["seen"]["prompt"]
     assert "attachment_dirs" not in calls["seen"]["profile"]
     assert calls["seen"]["profile"]["capability"] == CAP
 

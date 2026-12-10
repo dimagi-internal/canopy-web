@@ -106,7 +106,11 @@ def test_a_confined_session_is_told_of_files_it_is_not_given(cr, net):  # noqa: 
     assert net.urls == [], "a confined session reads only its profile's paths"
     prompt = calls["exec"]["prompt"]
     assert prompt.startswith("what is on this slide?")
-    assert "slide-01.jpg" in prompt and "could not be downloaded" in prompt
+    assert "slide-01.jpg" in prompt and "was not given to you" in prompt
+    # Withheld on purpose is not a failed download: that wording sent people
+    # re-sending the same files, which can never work.
+    assert "could not be downloaded" not in prompt
+    assert mod.WITHHELD_IN_THIS_CHAT in prompt and "paste what you need as text" in prompt
 
 
 def test_an_unfetchable_attachment_never_crashes_the_turn(cloud_runner, monkeypatch, tmp_path):

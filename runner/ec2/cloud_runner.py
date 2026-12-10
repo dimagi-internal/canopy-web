@@ -8028,9 +8028,20 @@ def _attachment_lines(prompt: str, paths: list[pathlib.Path]) -> tuple[str, bool
     return "\n".join(lines), any_placed
 
 
-def _with_attachments(prompt: str, paths: list[pathlib.Path], missing: list[str]) -> str:
-    """Name the files for the agent to READ, and the ones that never arrived.
-    Same wording as canopy_runner.execute.prompt_with_attachments, so an agent
+#: Why a confined turn's files were not handed over, for the agent to pass on. A
+#: turn that withholds files must not say they "could not be downloaded": that
+#: reads as a glitch worth retrying, so people re-sent the same CSVs over and over.
+WITHHELD_IN_THIS_CHAT = ("this kind of chat runs with restricted file access, so the files "
+                         "were not opened for you")
+WITHHELD_BY_THIS_BOX = ("the machine serving this chat cannot yet open files in a private "
+                        "conversation")
+
+
+def _with_attachments(prompt: str, paths: list[pathlib.Path], missing: list[str],
+                      withheld: list[str] = (), why: str = WITHHELD_IN_THIS_CHAT) -> str:
+    """Name the files for the agent to READ, the ones that never arrived, and the
+    ones deliberately not handed over (`withheld`, with `why`). Same wording as
+    canopy_runner.execute.prompt_with_attachments for the first two, so an agent
     behaves the same whichever box serves it."""
     out = prompt
     if paths:
@@ -8046,6 +8057,15 @@ def _with_attachments(prompt: str, paths: list[pathlib.Path], missing: list[str]
                f"downloaded and {'is' if len(missing) == 1 else 'are'} not available to you: {names}. "
                "Tell the user, rather than answering as if you had seen "
                f"{'it' if len(missing) == 1 else 'them'}.")
+    if withheld:
+        one = len(withheld) == 1
+        names = ", ".join(withheld[:10]) + (f" and {len(withheld) - 10} more" if len(withheld) > 10 else "")
+        out = (f"{out}\n\n{len(withheld)} attached file{'' if one else 's'} "
+               f"{'was' if one else 'were'} not given to you: {names}. Nothing failed and "
+               f"sending {'it' if one else 'them'} again will not help: {why}. Tell the user "
+               "that, and ask them to paste what you need as text (a CSV's rows can be "
+               "pasted straight into the message), rather than answering as if you had seen "
+               f"{'it' if one else 'them'}.")
     return out
 
 
@@ -16506,7 +16526,8 @@ def _run_turn(runner_id: str, turn: dict) -> None:
                     # its profile, so they are not fetched: named as not available.
                     refs = [r for r in (turn.get("origin_ref") or {}).get("attachments") or [] if r.get("id")]
                     prompt = _neutralise_mentions(_with_attachments(
-                        prompt, [], [f"attachment {n}" for n in range(1, len(refs) + 1)]))
+                        prompt, [], [], [f"attachment {n}" for n in range(1, len(refs) + 1)],
+                        WITHHELD_BY_THIS_BOX))
                 elif conversation and cwd is not None:
                     # A private conversation's files are its people's words, sent for
                     # this turn: fetched into its own directory, readable by it alone,
@@ -16522,7 +16543,7 @@ def _run_turn(runner_id: str, turn: dict) -> None:
                     # the files are not fetched — but they are NAMED, never silently lost.
                     withheld = [_attachment_name(r.get("filename", "")) for r in
                                 (turn.get("origin_ref") or {}).get("attachments") or [] if r.get("id")]
-                    prompt = _neutralise_mentions(_with_attachments(prompt, [], withheld))
+                    prompt = _neutralise_mentions(_with_attachments(prompt, [], [], withheld))
                 confine_env, caller_path = _confine(
                     turn, read_dirs=[_sensitive_attachment_dir(cwd, str(turn_id))] if attachment_paths else ())
                 _TURN_ENV.extra = {**per_turn, **confine_env}
