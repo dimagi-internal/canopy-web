@@ -192,6 +192,11 @@ class ConnectionsOut(StrictModel):
                                           "start, or allowed for one app's pages or my screens in no app.")
 
 
+class BrowserSigninOut(StrictModel):
+    provider: str
+    title: str
+
+
 class ConnectionChoicesOut(StrictModel):
     signin_path: Literal["extension", "canopy_web"] = Field(
         description="How my apps reach Google and Salesforce: `extension`, through the Dimagi Canopy extension's "
@@ -199,6 +204,14 @@ class ConnectionChoicesOut(StrictModel):
     gmail_mode: dict[str, Literal["local", "server"]] = Field(
         description="Where each workspace app's Gmail work runs beside the extension's panel, keyed "
                     "`<workspace>/<app key>`: `local` (the Gmail tab) or `server`. An app not listed is `server`.")
+    browser_signins: list[BrowserSigninOut] = Field(
+        default_factory=list,
+        description="The providers a person may sign in to in the browser (`Provider.browser_signin`), from the "
+                    "provider registry: what Settings shows a sign-in row for when the extension has it too.")
+    extension_ids: list[str] = Field(
+        default_factory=list,
+        description="The Dimagi Canopy extension ids this canopy talks to (`BROWSER_EXTENSION_IDS`), for a canopy tab "
+                    "asking the extension for a sign-in. Not a choice: the same for everyone.")
 
 
 class ConnectionChoicesIn(StrictModel):
@@ -551,6 +564,19 @@ class ConnectionCallIn(StrictModel):
                                                               "`sobjects/<type>` or `sobjects/<type>/<id>`: save even "
                                                               "though the org's duplicate rules warned (\"Create "
                                                               "anyway\"). Refused on any other call.")
+    # Never logged, stored, audited or answered (`access_sources.BrowserSource`); no length or pattern here, so
+    # a validation error can never echo it back: it is checked in `BrowserSource.checked`.
+    browser_token: str | None = Field(
+        default=None, repr=False,
+        description="An access token for the viewer's own account, from the Dimagi Canopy extension, used for this "
+                    "call only. Accepted only when the viewer chose the extension in Settings → Connections.")
+    browser_extra: dict[str, str] | None = Field(
+        default=None, max_length=8,
+        description="What the extension sent beside `browser_token`, as that provider's sign-in puts it (an org's "
+                    "address, say). Opaque here; the provider's own check reads it and must accept it.")
+    browser_signin: Literal["signed_out", "not_configured"] | None = Field(
+        default=None, description="The extension answered with no token, and why: the refusal then says to sign in "
+                                  "there.")
 
 
 class ConnectionOperationIn(StrictModel):

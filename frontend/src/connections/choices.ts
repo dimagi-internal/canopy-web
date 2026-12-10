@@ -21,6 +21,12 @@ export interface Choices {
   signin_path: SigninPath
   /** Only apps whose mode was chosen, keyed `<workspace>/<app key>`; any other is `DEFAULT_MODE`. */
   gmail_mode: Readonly<Record<string, Mode>>
+  /** The extension ids this canopy talks to (server configuration, not a choice): how a canopy tab reaches the
+   * extension (`ext/extensionClient.ts`). */
+  extension_ids?: readonly string[]
+  /** The providers canopy-web lets a person sign in to in the browser (its registry's `browser_signin`), with
+   * their titles: server configuration, not a choice. */
+  browser_signins?: readonly { provider: string; title: string }[]
 }
 
 export interface ChoicesPatch {
@@ -125,7 +131,8 @@ export class ChoicesStore {
 
 function sameChoices(a: Choices, b: Choices): boolean {
   const ka = Object.keys(a.gmail_mode)
-  return a.signin_path === b.signin_path && ka.length === Object.keys(b.gmail_mode).length
+  return a.signin_path === b.signin_path && (a.extension_ids ?? []).join() === (b.extension_ids ?? []).join()
+    && ka.length === Object.keys(b.gmail_mode).length
     && ka.every((k) => a.gmail_mode[k] === b.gmail_mode[k])
 }
 

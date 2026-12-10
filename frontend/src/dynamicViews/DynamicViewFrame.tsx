@@ -20,6 +20,7 @@ import { apiUrl } from '@/api/base'
 import { actOnDynamicViewTask, getDynamicViewGuide, type DynamicViewSource } from '@/api/dynamicViews'
 import { ViewAgentTasks, type DeclaredTask } from './agentTasks'
 import { connectionClient } from '@/api/connectionCalls'
+import { myCredentials } from '@/connections/credentialSource'
 import { ConnectionCalls, NEEDS_CLICK, pageClickedFrame, refusalMembers, type DeclaredConnection } from './connectionCalls'
 import { checkConnect, connectOutcome, disconnectLent, lendStartPath, type LendRequest } from './connections'
 import { checkAsk, endGoogleAccess, GoogleAccessDialog, type GoogleAccessAsk, type GoogleAccessRequest } from './googleAccess'
@@ -241,7 +242,8 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
         declared: v.connections ?? [],
         canConnect: true,
       }
-    }, { isActive: () => pageClickedFrame(frame.current), recentGesture: () => gestures.current!.recent(true) })
+    }, { isActive: () => pageClickedFrame(frame.current), recentGesture: () => gestures.current!.recent(true),
+      credentials: myCredentials })
   }
   // canopy's panel, on a view's own page: what it shows and what it offers the agent.
   const panel = useRef<ViewPagePanel | null>(null)

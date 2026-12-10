@@ -23,13 +23,16 @@ from collections.abc import Mapping
 from typing import Any
 
 import requests
+from django.utils import timezone
 
-from .base import Identity, OptionField, Provider, ProviderError, TokenResponse
+from .base import Access, Identity, OptionField, Provider, ProviderError, TokenResponse
 
 AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
+#: What an access token carries and how long it lives: asked of a token the person's browser hands over.
+TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
 
 _SCOPE = "https://www.googleapis.com/auth/"
 USERINFO_EMAIL = f"{_SCOPE}userinfo.email"
@@ -52,6 +55,7 @@ class GoogleProvider(Provider):
     name = "google"
     title = "Google"
     scopes = ("openid", USERINFO_EMAIL)
+    browser_signin = True
     # Without both, the userinfo lookup cannot say whose account this is.
     required_scopes = ("openid", USERINFO_EMAIL)
     scope_choices = {
@@ -167,6 +171,27 @@ class GoogleProvider(Provider):
             raise ProviderError(f"Google has not verified {email}")
         return Identity(account_id=sub, label=email, email=email,
                         hosted_domain=str(body.get("hd") or "").strip().lower())
+
+    def check_browser_token(self, token, extra, user, surface) -> Access:
+        """Google's own word on the token (tokeninfo, the token in the body, never a URL): the scopes it carries
+        must cover this app's; then whose it is, through the same userinfo lookup a connect uses (`identity`, a
+        verified email and its Workspace domain), which must be the person's own (`_browser_owner`). Google's
+        hosts are fixed, so a sign-in naming an address of its own is refused."""
+        if extra:
+            raise ProviderError("A Google sign-in names no address of its own", code="wrong_account")
+        resp = self._call(requests.post, TOKENINFO_URL, "token check", data={"access_token": token},
+                          headers={"Accept": "application/json"})
+        if resp.status_code in (400, 401):
+            raise ProviderError("Google no longer takes this sign-in", code="session_ended")
+        if resp.status_code != 200:
+            raise self._error(resp, "token check")
+        scopes = tuple(sorted(str(self._json(resp, "token check").get("scope") or "").split()))
+        if not scopes or self.missing_scopes(scopes):
+            raise ProviderError("This Google sign-in lacks a permission this app needs", code="insufficient_scope")
+        now = timezone.now()
+        self._browser_owner(self.identity(TokenResponse(access_token=token, refresh_token="", expires_at=now,
+                                                        instance_url="")), user)
+        return Access(token, "", "")
 
     def check_owner(self, identity: Identity, *, owner_kind, owner) -> None:
         email = identity.email

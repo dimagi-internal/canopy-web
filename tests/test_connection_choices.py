@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import Client
 
@@ -41,7 +42,9 @@ def _patch(client, body):
 
 def test_with_nothing_chosen_it_is_canopy_web_and_server(client):
     r = client.get(URL)
-    assert r.status_code == 200 and r.json() == {"signin_path": "canopy_web", "gmail_mode": {}}
+    assert r.status_code == 200
+    assert {k: r.json()[k] for k in ("signin_path", "gmail_mode", "extension_ids")} == {
+        "signin_path": "canopy_web", "gmail_mode": {}, "extension_ids": list(settings.BROWSER_EXTENSION_IDS)}
     assert not ConnectionChoices.objects.exists()
 
 
@@ -49,7 +52,8 @@ def test_a_change_keeps_what_it_did_not_name(client, person):
     assert _patch(client, {"gmail_mode": {"dimagi/sales": "local"}}).json()["gmail_mode"] == {"dimagi/sales": "local"}
     r = _patch(client, {"signin_path": "extension"})
     assert r.status_code == 200, r.content
-    assert r.json() == {"signin_path": "extension", "gmail_mode": {"dimagi/sales": "local"}}
+    assert {k: r.json()[k] for k in ("signin_path", "gmail_mode")} == {"signin_path": "extension",
+                                                                         "gmail_mode": {"dimagi/sales": "local"}}
     assert choices.of(person).mode_for("dimagi/sales") == "local"
     assert choices.of(person).mode_for("dimagi/hiring") == "server"
 

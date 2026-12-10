@@ -191,10 +191,10 @@ export type ConnectionChoicesIn = components['schemas']['ConnectionChoicesIn']
 
 export async function getConnectionChoices(): Promise<ConnectionChoicesOut> {
   const res = await apiV2.GET('/api/connections/choices', {})
-  return unwrap(res, 'Could not read your choices.')
+  return unwrap(res, 'Could not read your choices.') as ConnectionChoicesOut
 }
 
 export async function setConnectionChoices(body: ConnectionChoicesIn): Promise<ConnectionChoicesOut> {
   const res = await apiV2.PATCH('/api/connections/choices', { body })
-  return unwrap(res, 'Could not save your choice.')
+  return unwrap(res, 'Could not save your choice.') as ConnectionChoicesOut
 }

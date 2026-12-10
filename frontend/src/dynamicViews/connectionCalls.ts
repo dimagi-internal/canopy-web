@@ -37,6 +37,7 @@
  * Free of React and of the network (the client is passed in): connectionCalls.test.ts.
  */
 import { ApiError } from '@/api/problem'
+import { withCredential, type CredentialSource } from '@/connections/credentialSource'
 
 export type Surface =
   | { kind: 'view'; id: number; version: number }
@@ -65,6 +66,11 @@ export interface CallBody {
   operation_id?: string
   /** "Create anyway": save one Salesforce record past the org's duplicate rules (the server allows it only there). */
   allow_duplicates?: boolean
+  /** Added here, never by the frame (`connections/credentialSource.ts::withCredential`): the extension's access
+   * token for this call, what it sent beside it (opaque, for the provider's own check), or why it had none. */
+  browser_token?: string
+  browser_extra?: Record<string, string>
+  browser_signin?: 'signed_out' | 'not_configured'
 }
 export interface CallResult {
   status: number
@@ -263,6 +269,8 @@ export interface CallOptions {
   now?: () => number
   /** The page's line unless a test brings its own. */
   queue?: CallQueue
+  /** How the viewer's own account is reached (`connections/credentialSource.ts`); none: canopy-web's path. */
+  credentials?: CredentialSource
 }
 
 export class ConnectionCalls {
@@ -275,6 +283,7 @@ export class ConnectionCalls {
   private isActive: () => boolean | undefined
   private recentGesture: () => boolean
   private now: () => number
+  private credentials: CredentialSource | null
   readonly queue: CallQueue
 
   constructor(client: ConnectionClient, context: () => CallContext, opts: CallOptions = {}) {
@@ -284,6 +293,7 @@ export class ConnectionCalls {
     this.recentGesture = opts.recentGesture ?? (() => false)
     this.now = opts.now ?? Date.now
     this.queue = opts.queue ?? pageQueue
+    this.credentials = opts.credentials ?? null
   }
 
   /**
@@ -444,14 +454,30 @@ export class ConnectionCalls {
       }
       const ctl = new AbortController()
       this.inflight.add(ctl)
-      return this.client
-        .request(provider, lease ? { ...body, operation_id: lease.id } : body, ctl.signal)
+      const sent = lease ? { ...body, operation_id: lease.id } : body
+      return this.withCredential(provider, sent, ctl.signal)
         .catch((e) => {
           if (lease && e instanceof ApiError && e.code === 'needs_operation' && this.lease === lease) this.lease = null
           throw refusal(e)
         })
         .finally(() => this.inflight.delete(ctl))
     })
+  }
+
+  /** The call, on the viewer's credential (`credentialSource.ts`). A browser token the provider no longer takes
+   * (`session_ended`) is asked for fresh, once, and the call made again: only the extension can renew it. */
+  private async withCredential(provider: string, body: CallBody, signal: AbortSignal): Promise<CallResult> {
+    if (!this.credentials) return this.client.request(provider, body, signal)
+    const opts = { as: body.as }
+    const cred = await this.credentials.credentialFor(provider, opts)
+    try {
+      return await this.client.request(provider, withCredential(body, cred), signal)
+    } catch (e) {
+      if (!(cred.kind === 'browser' && cred.token && e instanceof ApiError && e.code === 'session_ended')) throw e
+      const fresh = await this.credentials.credentialFor(provider, { ...opts, fresh: true })
+      if (fresh.kind !== 'browser' || !fresh.token) throw e
+      return this.client.request(provider, withCredential(body, fresh), signal)
+    }
   }
 
   /** The screen is going away: abandon what is in flight and forget the lease. */

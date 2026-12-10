@@ -152,6 +152,14 @@ def share_target_removed(kind: str, ref: str) -> None:
         listener(kind, ref)
 
 
+def providers_for(declared: list[dict] | Surface) -> list[str]:
+    """The providers a screen calls, in the order it declares them: from its `connections` (a view's, or an app's
+    manifest), or a `Surface`'s current declaration. The ONE answer to "which logins does this app need": apps
+    declare no logins of their own, so Settings and the extension's panel read it here."""
+    lines = declared.current_declared if isinstance(declared, Surface) else declared
+    return list(dict.fromkeys(str(e["provider"]) for e in lines or [] if isinstance(e, dict) and e.get("provider")))
+
+
 def _writes(declared: list[dict]) -> list[dict]:
     return [{"provider": e.get("provider"), "as": e.get("as"), "agent": e.get("agent"),
              "method": line.get("method"), "path": line.get("path")}

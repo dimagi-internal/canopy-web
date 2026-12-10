@@ -19,6 +19,7 @@ from ninja import Router
 
 from apps.api.auth import session_auth
 from apps.api.route_gates import gate
+from apps.connections import declarations
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
@@ -118,6 +119,6 @@ def list_browser_home(request: HttpRequest) -> list[BrowserHomeAppOut]:
         out.append(BrowserHomeAppOut(
             workspace=inst.workspace_id, workspace_name=_ws_name(inst), app_key=inst.key, app_name=inst.name,
             pages=[BrowserHomePageOut(slug=p["page"], title=p["page_title"]) for p in r["pages"]],
-            tab_hosts=r["hosts"]))
+            tab_hosts=r["hosts"], providers=declarations.providers_for(inst.manifest.get("connections") or [])))
     out.sort(key=lambda b: (b.workspace_name.lower(), b.app_name.lower()))
     return out

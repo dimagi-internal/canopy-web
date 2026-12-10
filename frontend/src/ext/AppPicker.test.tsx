@@ -10,10 +10,10 @@ import { AppPicker } from './AppPicker'
 
 const SALES: BrowserHomeApp = {
   workspace: 'dimagi', workspace_name: 'Dimagi', app_key: 'sales', app_name: 'Sales',
-  pages: [{ slug: 'today', title: 'Today' }, { slug: 'settings', title: 'Settings' }], tab_hosts: ['mail.google.com'],
+  pages: [{ slug: 'today', title: 'Today' }, { slug: 'settings', title: 'Settings' }], tab_hosts: ['mail.google.com'], providers: [],
 }
 const CRM: BrowserHomeApp = {
-  workspace: 'dimagi', workspace_name: 'Dimagi', app_key: 'crm', app_name: 'CRM', pages: [], tab_hosts: ['mail.google.com'],
+  workspace: 'dimagi', workspace_name: 'Dimagi', app_key: 'crm', app_name: 'CRM', pages: [], tab_hosts: ['mail.google.com'], providers: [],
 }
 
 function draw(props: Partial<React.ComponentProps<typeof AppPicker>> = {}) {

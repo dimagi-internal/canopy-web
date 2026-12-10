@@ -16,8 +16,8 @@ vi.mock('@/api/workspaceApps', () => ({ listBrowserHome: api.listBrowserHome }))
 
 import { AppsOnThisComputerPanel, gmailRows } from './AppsOnThisComputerPanel'
 
-const SALES = { workspace: 'dimagi', workspace_name: 'Dimagi', app_key: 'sales', app_name: 'Sales', pages: [], tab_hosts: ['mail.google.com'] }
-const HIRING = { workspace: 'dimagi', workspace_name: 'Dimagi', app_key: 'hiring', app_name: 'Hiring', pages: [], tab_hosts: [] }
+const SALES = { workspace: 'dimagi', workspace_name: 'Dimagi', app_key: 'sales', app_name: 'Sales', pages: [], tab_hosts: ['mail.google.com'], providers: [] }
+const HIRING = { workspace: 'dimagi', workspace_name: 'Dimagi', app_key: 'hiring', app_name: 'Hiring', pages: [], tab_hosts: [], providers: [] }
 
 beforeEach(() => {
   api.getConnectionChoices.mockResolvedValue({ signin_path: 'canopy_web', gmail_mode: {} })

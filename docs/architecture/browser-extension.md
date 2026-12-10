@@ -127,3 +127,15 @@ it every write from the panel, including each Salesforce call an app page makes,
 An agent may use the panel as itself (signed in to Google as the agent, e.g. a live end-to-end
 run): it signs in as the agent's login with its normal permissions, nothing to switch on
 ([access.md](access.md) § Browser sign-in for an agent).
+
+## Sign-ins the extension holds
+
+Besides the panel, the extension can hold the person's own sign-ins to outside systems for their apps, when
+they choose *Through the Dimagi Canopy extension* in Settings → Connections. canopy then asks it for an access
+token per call and keeps none ([vault-connections.md](vault-connections.md) § Signed in through the extension,
+which has the wire). The panel talks to it over its `ExtensionLink`; a canopy tab uses
+`chrome.runtime.sendMessage` to the ids canopy-web names. Both go through one client,
+`frontend/src/ext/extensionClient.ts::ExtensionClient`. Which providers there are is the extension's
+`signin_status` and canopy-web's provider registry (`browser_signin`); neither side lists them anywhere else.
+The panel shows, above an app's page, which sign-ins that app uses and each one's state
+(`ExtPanelPage.tsx::PanelSignins`).
