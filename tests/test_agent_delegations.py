@@ -752,3 +752,12 @@ def test_the_access_check_names_what_a_local_user_must_bring_themselves(agent, o
     [w] = body["delegated_withheld"]
     assert (w["provider"], w["delegated_by_email"]) == ("github", "olive@dimagi.com")
     assert "github_pat" not in str(body)
+
+
+def test_the_panel_carries_the_token_steps_naming_the_agents_repo(agent):
+    """The settings panel and the setup checklist read the same steps, and the one GitHub's
+    form cannot fill (the repository) names this agent's repo."""
+    steps = delegations.status(agent)["token_steps"]
+    assert steps == delegations.token_steps("dimagi-internal/echo")
+    assert any("Resource owner: choose dimagi-internal." in s for s in steps)
+    assert any("Only select repositories\u201d and add dimagi-internal/echo" in s for s in steps)

@@ -31,6 +31,9 @@ class AgentGitHubOut(StrictModel):
     can_lend: bool = False
     #: GitHub's new-token form, pre-filled for this agent.
     create_url: str = ""
+    #: How to make that token, step by step — above all which repository to select,
+    #: the one thing the form cannot fill in (`delegations.token_steps`).
+    token_steps: list[str] = Field(default_factory=list)
     set: bool = False
     #: The GitHub account the token acts as, and the name commits carry.
     login: str = ""

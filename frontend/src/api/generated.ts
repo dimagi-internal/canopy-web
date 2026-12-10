@@ -38787,6 +38787,8 @@ export interface components {
              * @default
              */
             readonly create_url: string;
+            /** Token Steps */
+            readonly token_steps?: readonly string[];
             /**
              * Set
              * @default false

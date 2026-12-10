@@ -26,6 +26,7 @@ const UNSET = {
   lent_by_email: '',
   can_lend: true,
   create_url: 'https://github.com/settings/personal-access-tokens/new?name=canopy+echo',
+  token_steps: ['Repository access: choose “Only select repositories” and add dimagi-internal/echo.'],
   set: false, login: '', name: '', expired: false, expiring_soon: false, checks: [], error: '',
 }
 const WORKING = {

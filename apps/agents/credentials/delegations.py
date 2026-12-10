@@ -111,6 +111,32 @@ def token_form_url(slug: str, repo: str) -> str:
     return f"https://github.com/settings/personal-access-tokens/new?{urlencode(params)}"
 
 
+def token_steps(repo: str) -> list[str]:
+    """The token, as numbered steps a person follows on GitHub's form — the same words on
+    the agent's GitHub panel and its setup checklist.
+
+    The step that gets missed is the repository selection: GitHub's form takes no
+    repository parameter (see `create_url`), and a fine-grained token reaches ONLY the
+    repos named under its Repository access. A token made for another agent therefore
+    cannot clone this one's repo, and a box then fails at clone with "could not read
+    Username". So that step is spelled out by name, and `set_github` proves it before
+    keeping the token."""
+    org = repo.split("/", 1)[0] if repo else "the repo's organisation"
+    named = repo or "the agent's repo"
+    return [
+        "Open \u201cCreate the token on GitHub\u201d. The form comes filled in: its name, a one-year "
+        "expiry, and Contents, Pull requests, Issues and Workflows set to Read and write.",
+        f"Resource owner: choose {org}. If it is not offered, your GitHub account is not in {org}.",
+        f"Repository access: choose \u201cOnly select repositories\u201d and add {named} (and any other "
+        "repo it ships to). GitHub cannot fill this in, and a token without it cannot even download "
+        "the agent's code.",
+        "Generate the token, copy it (it starts github_pat_), paste it here and Save.",
+        f"canopy checks the token can push to and open a pull request on {named} and refuses it, "
+        "saying why, if not. Once saved it is sealed to the machines that run the agent; nobody "
+        "can read it in canopy afterwards.",
+    ]
+
+
 # ---- talking to GitHub -------------------------------------------------------
 
 def github_headers(token: str) -> dict:
@@ -330,6 +356,7 @@ def status(agent: Agent, *, machines: bool = False, viewer=None) -> dict:
         "owner_email": owner.email if owner else "",
         "lent_by_email": "",
         "create_url": create_url(agent),
+        "token_steps": token_steps(agent_repo(agent)),
         "set": False,
         # Repos whose agentless project turns borrow this identity (RepoIdentity).
         "identity_for_repos": list(
