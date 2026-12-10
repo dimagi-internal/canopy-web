@@ -72,6 +72,33 @@ def test_a_pinned_turn_on_a_runner_that_heartbeats_but_never_asks_says_so(fleet)
     assert "heartbeat alone does not take turns" in note["why"]
 
 
+def test_a_runner_that_stopped_claiming_itself_names_its_own_reason(fleet):
+    laptop = fleet["laptop"]
+    detail = "not claiming for 1h22m: / has 0.6 GiB free < 2.0 GiB floor (2/20 turns in flight)"
+    Runner.objects.filter(pk=laptop.pk).update(
+        last_claim_poll_at=timezone.now() - dt.timedelta(minutes=90),
+        health={"checks": [{"name": "disk", "status": "fail", "detail": "/ 100% used"},
+                           {"name": "claim", "status": "warn", "detail": detail}]})
+    turn = _queued(fleet["agent"], pinned=laptop)
+
+    waiting.note_waiting_turns()
+
+    why = _waiting(turn)[0]["why"]
+    assert "has stopped taking work by itself" in why
+    assert detail in why
+    assert "asleep, stuck or closed" not in why
+
+
+def test_an_ok_claim_check_keeps_the_asleep_wording(fleet):
+    laptop = fleet["laptop"]
+    Runner.objects.filter(pk=laptop.pk).update(
+        last_claim_poll_at=timezone.now() - dt.timedelta(minutes=90),
+        health={"checks": [{"name": "claim", "status": "ok", "detail": "claiming"}]})
+    turn = _queued(fleet["agent"], pinned=laptop)
+    waiting.note_waiting_turns()
+    assert "heartbeat alone does not take turns" in _waiting(turn)[0]["why"]
+
+
 def test_a_runner_with_no_poll_on_record_says_that(fleet):
     turn = _queued(fleet["agent"], pinned=fleet["laptop"])
     waiting.note_waiting_turns()
