@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import importlib.util
-import signal
 import json
 import os
 import pathlib
 import shutil
+import signal
 import socket
 import subprocess
 import sys
