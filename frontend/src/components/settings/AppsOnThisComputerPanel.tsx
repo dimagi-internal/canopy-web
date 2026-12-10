@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { listBrowserHome, type BrowserHomeApp } from '@/api/workspaceApps'
+import { Td, Tr } from '@/components/DataTable'
 import { appRef, myChoices, type Choices, type SigninPath } from '@/connections/choices'
 import type { Mode } from '@/dynamicViews/protocol'
 
@@ -68,13 +69,13 @@ export function AppsOnThisComputerPanel({ extensionStatus }: { extensionStatus?:
           <table className="w-full text-[13px]">
             <tbody>
               {gmailApps.map((a) => (
-                <tr key={a.ref} className="border-t border-border">
-                  <td className="py-1.5 pr-2 text-foreground">{a.name}</td>
-                  <td className="py-1.5 text-right">
+                <Tr key={a.ref} rule="top">
+                  <Td density="cozy-gutter" tone="foreground">{a.name}</Td>
+                  <Td density="cozy" align="right">
                     <ModePicker app={a.name} mode={choices.gmail_mode[a.ref] ?? 'server'}
                       onPick={(m) => save(myChoices.setGmailMode(a.ref, m))} />
-                  </td>
-                </tr>
+                  </Td>
+                </Tr>
               ))}
             </tbody>
           </table>
