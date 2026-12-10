@@ -74,12 +74,19 @@ which tab URLs, and what each may ask of the tab's adapter (`browser.py`).
 declared, shown in the store, and a version that adds or drops it is an admin's to
 publish (`template_diff`). TEMPLATE-ONLY: no overlay op reaches it.
 
+``host_events`` (at most ``MAX_HOST_EVENTS``, each ``{name, label, description, payload_schema?}``) are
+the messages a member page may send to a site that frames it (`canopy.host.emit`, from a click,
+docs/architecture/embedding-app-pages.md). They carry no authority: the host re-checks everything.
+What they carry leaves canopy for that site, so a version that adds one is an admin's to publish
+(`template_diff`). TEMPLATE-ONLY, like ``ai``: no overlay op reaches it.
+
 A template's manifest is the base; a workspace's changes are an overlay on it
 (`overlay.py`), and what runs is the two composed — validated here again, so a
 composition that breaks a rule is refused like a hand-written one.
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -122,6 +129,10 @@ MAX_FILE_MB = 10
 DEFAULT_JSON_KB, MAX_JSON_KB = 64, 256
 DEFAULT_PUBLIC_PER_HOUR = 10
 MAX_AI_PURPOSE = 300
+#: `host_events`: how many an app declares, what a name looks like, and the most a payload schema may be.
+MAX_HOST_EVENTS = 10
+HOST_EVENT_NAME = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
+MAX_HOST_EVENT_SCHEMA_BYTES = 16 * 1024
 
 
 def _fail(where: str, why: str):
@@ -1208,6 +1219,51 @@ def _validate_ai(raw) -> dict | None:
     return {"purpose": purpose}
 
 
+def _validate_host_events(raw) -> list | None:
+    """The messages a member page may send to a site that frames it (`canopy.host.emit`). Only the
+    declared names are sent; the shell checks each against this list, and the host re-checks what it
+    receives. `payload_schema` (a JSON Schema object) documents the payload for the host's author;
+    canopy does not judge a payload by it."""
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or len(raw) > MAX_HOST_EVENTS:
+        _fail("host_events", f"must be a list of at most {MAX_HOST_EVENTS} {{name, label, description, payload_schema?}}")
+    out, seen = [], set()
+    for i, e in enumerate(raw):
+        where = f"host_events[{i}]"
+        if not isinstance(e, dict):
+            _fail(where, "must be an object {name, label, description, payload_schema?}")
+        extra = sorted(set(e) - {"name", "label", "description", "payload_schema"})
+        if extra:
+            _fail(where, f"takes name, label, description and payload_schema, not {', '.join(extra)}")
+        name = e.get("name")
+        if not isinstance(name, str) or not HOST_EVENT_NAME.match(name):
+            _fail(f"{where}.name", "must be 1-41 lowercase letters, digits and hyphens, starting with a letter")
+        if name in seen:
+            _fail(f"{where}.name", f"'{name}' is declared twice")
+        seen.add(name)
+        label = str(e.get("label") or "").strip()
+        description = str(e.get("description") or "").strip()
+        if not label:
+            _fail(f"{where}.label", "say in a few words what the event does (shown to an admin)")
+        if not description:
+            _fail(f"{where}.description", "say what the page sends and when")
+        item = {"name": name, "label": label[:120], "description": description[:1000]}
+        schema = e.get("payload_schema")
+        if schema is not None:
+            if not isinstance(schema, dict):
+                _fail(f"{where}.payload_schema", "must be a JSON Schema object")
+            try:
+                size = len(json.dumps(schema).encode())
+            except (TypeError, ValueError):
+                _fail(f"{where}.payload_schema", "must be plain JSON")
+            if size > MAX_HOST_EVENT_SCHEMA_BYTES:
+                _fail(f"{where}.payload_schema", f"at most {MAX_HOST_EVENT_SCHEMA_BYTES // 1024} kB")
+            item["payload_schema"] = schema
+        out.append(item)
+    return out
+
+
 def _validate_personal(collections: dict, actions: dict, links: dict) -> None:
     """A personal collection's records are their writers' alone (`services._own`), so nothing may reach
     them another way: no record of another collection points at one, no link opens one, and its actions
@@ -1294,4 +1350,7 @@ def validate(raw) -> dict:
     browser_entries = browser.validate(raw.get("browser"), pages)
     if browser_entries is not None:  # likewise: only when declared
         out["browser"] = browser_entries
+    host_events = _validate_host_events(raw.get("host_events"))
+    if host_events:  # likewise: only when declared (an empty list is none)
+        out["host_events"] = host_events
     return out

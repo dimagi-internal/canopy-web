@@ -1,6 +1,6 @@
 # Embedding a canopy agent: reference
 
-Known limits (9), the relationship to CopilotKit (10), canopy embedding its own pages (11, including canopy-web as a host of its own MCP) and building your own UI instead of the widget (12).
+Known limits (9), the relationship to CopilotKit (10), canopy embedding its own pages (11, including canopy-web as a host of its own MCP), building your own UI instead of the widget (12) and drawing a workspace app's page on your site (13).
 
 **See also:** [embedding-a-canopy-agent.md](embedding-a-canopy-agent.md), [embedding-advanced.md](embedding-advanced.md), [embedding-actions-and-access.md](embedding-actions-and-access.md), [embedding-internals.md](embedding-internals.md).
 
@@ -132,3 +132,11 @@ other. Everything in [§1](embedding-a-canopy-agent.md#1-register-your-app-in-ca
 still applies: the token endpoint, the registered origins and agents.
 
 ---
+
+## 13. Reference: a workspace app's page on your site
+
+Besides the chat, a registered site may draw one member page of a workspace app inside its own page
+with `canopy.mountApp` (loaded from `/embed/app.js`), framed from `/embed/app`, and hear the host events
+the app declares (`onEvent`). The same registration and token endpoint as the widget; the site must be
+registered in the app's workspace, and the visitor must be a canopy user who may open the page. Full
+contract and security model: [embedding-app-pages.md](embedding-app-pages.md).

@@ -80,6 +80,13 @@ An optional top-level `browser` declaration says which member pages the browser 
 side panel shows beside which tabs, and what each may ask of the tab's adapter
 ([`browser-extension.md`](browser-extension.md)).
 
+An optional top-level `host_events` declaration (`[{name, label, description, payload_schema?}]`, at
+most 10, template-only) says what a member page may tell a host site that frames it: such a page is drawn
+inside another site at `/embed/app` as the visitor, and calls `canopy.host.emit(name, payload)` from a
+click; `canopy.host.available` is false on canopy itself. Adding one is an admin's change
+(`template_diff.changes`). The shell, the app-scoped token and the event's journey to the host:
+[`embedding-app-pages.md`](embedding-app-pages.md).
+
 Do not let a workspace declare what acts beyond the caller: overlay `add_action` refuses
 `then` and link actions (`overlay.py`, `add_action` branch); only a template declares them.
 
@@ -320,5 +327,8 @@ A template update is taken as a draft (`upgrade=true`), then the same steps.
   (`agent_host.py`, [host-sites.md](host-sites.md) § App entries). An app member's scope may name only a role the app declares (never `maintainer`, `member`, `public`),
   given by someone who may maintain the app (`access.validate_guest_apps`).
 - **Test copies** are separate spaces of records; nothing in one reaches live or sends email.
+- **On a host site** (`/embed/app`), a member page is drawn as the visitor with a token that reaches only
+  that app's own use routes (`delegation.reaches_app`), exchanged from the site's chat token for a person
+  who may open the page; a host event carries no authority ([`embedding-app-pages.md`](embedding-app-pages.md)).
 - An **app author or agent** cannot run server code, write access rules, or read what its
   viewers could not; page code can see what its page shows.

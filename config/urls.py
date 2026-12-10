@@ -21,7 +21,7 @@ from apps.connections.views import connections_callback, connections_start
 from apps.github_connect.views import github_connect_callback, github_connect_start
 from apps.embedding.extension import ext_panel
 from apps.common.site_verification import google_site_verification
-from apps.embedding.views_embed import embed_chat, embed_sign_off, embed_widget_js
+from apps.embedding.views_embed import embed_app, embed_app_js, embed_chat, embed_sign_off, embed_widget_js
 from apps.contacts import hcp_oauth_views
 from apps.oauth_server import views as views_mcp_oauth
 from apps.oauth_server import views_oauth
@@ -115,6 +115,10 @@ urlpatterns = [
     # build like index.html is, not via staticfiles — this is the one URL third
     # parties hard-code, so it must not move with a static prefix.
     path("embed/widget.js", embed_widget_js, name="embed-widget-js"),
+    # One page of a workspace app, framed by a registered host site (canopy.mountApp), and its
+    # loader: the same shell and policy as the chat (apps/embedding/views_embed.py::embed_app).
+    path("embed/app", embed_app, name="embed-app"),
+    path("embed/app.js", embed_app_js, name="embed-app-js"),
     # The browser extension's side panel: framable ONLY by the allowed extension origins
     # (apps/embedding/extension.py). Before the SPA catch-all, which would answer it with
     # X-Frame-Options: DENY.

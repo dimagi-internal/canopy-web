@@ -17,8 +17,10 @@ follows:
 * **Framed only by canopy.** `frame-ancestors` is canopy's own origins, plus the
   allowed browser-extension origins (`apps/embedding/extension.py`): the extension's
   side panel frames canopy's `/ext/panel/`, which frames this, and `frame-ancestors`
-  is checked against every ancestor. Messages are still accepted only from canopy's
-  own origins (`window.CANOPY_DV.origins`), and an extension origin is never one.
+  is checked against every ancestor. Likewise, inside `/embed/app` (an app page framed
+  on a host site) the site's registered frame origins, named by `?canopy_embed=`
+  (`apps/embedding/views_embed.py::embed_ancestors`). Messages are still accepted only
+  from canopy's own origins (`window.CANOPY_DV.origins`), and neither is ever one.
 * **The document carries no data.** The view's code and its data arrive later,
   over `postMessage`, from the page that framed it. The one inline script is the
   server-known list of origins the runtime may accept messages from, under a
@@ -33,7 +35,7 @@ from django.http import HttpRequest, HttpResponse
 from django.urls import get_script_prefix
 
 from apps.embedding.extension import extension_origins
-from apps.embedding.views_embed import entry_assets
+from apps.embedding.views_embed import embed_ancestors, entry_assets
 from apps.mcp_apps_host.views_mcp_apps import host_origins
 
 PATH = "/dynamic-views/frame/"
@@ -102,7 +104,7 @@ def frame_page(request: HttpRequest) -> HttpResponse:
             script=f'<script type="module" src="{prefix}/{js}"></script>',
         )
     response = HttpResponse(body, content_type="text/html; charset=utf-8")
-    response["Content-Security-Policy"] = csp(origins, nonce, extension_origins())
+    response["Content-Security-Policy"] = csp(origins, nonce, [*extension_origins(), *embed_ancestors(request)])
     response["X-Content-Type-Options"] = "nosniff"
     response["Referrer-Policy"] = "no-referrer"
     response["Cache-Control"] = "no-store"

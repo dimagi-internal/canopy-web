@@ -43,6 +43,7 @@ from django.urls import get_script_prefix
 from django.utils import timezone
 
 from apps.embedding.extension import extension_origins
+from apps.embedding.views_embed import embed_ancestors
 from apps.mcp_apps_host.views_mcp_apps import host_origins
 
 from .models import AppBundle, AppBundleBlob
@@ -235,7 +236,7 @@ def csp(request: HttpRequest, bundle_id: str, nonce: str | None = None) -> str:
     origins = host_origins(request)
     own = " ".join(f"{o}{prefix}{PREFIX}{bundle_id}/" for o in origins)
     client = " ".join(f"{o}{prefix}{CLIENT_PATH}" for o in origins)
-    framers = " ".join(dict.fromkeys([*origins, *extension_origins()]))
+    framers = " ".join(dict.fromkeys([*origins, *extension_origins(), *embed_ancestors(request)]))
     inline = f"'nonce-{nonce}' " if nonce else ""
     return "; ".join([
         "sandbox allow-scripts allow-forms",

@@ -180,6 +180,8 @@ class InstallationOut(InstallationSummaryOut):
     manifest: dict[str, Any] | None = None
     #: The agents this app offers, and to which of its app roles.
     agents: list[AppAgentOut] = []
+    #: What a member page may send to a site that frames it (`canopy.host.emit`), as the manifest declares.
+    host_events: list[dict[str, Any]] = []
 
 
 class PublicAppOut(Schema):

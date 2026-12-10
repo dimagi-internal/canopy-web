@@ -321,7 +321,8 @@ class RealtimeAuthMiddleware:
             from apps.embedding import delegation
 
             delegated_app = found.token.app
-            if not delegation.reaches_ws(scope.get("path", "")):
+            # An app-scoped token (one framed workspace app) opens no socket at all.
+            if found.token.app_scope or not delegation.reaches_ws(scope.get("path", "")):
                 user, method = None, ""
         scope = dict(scope)
         scope["user"] = user or AnonymousUser()

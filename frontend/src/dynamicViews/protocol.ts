@@ -170,9 +170,22 @@ export interface BundleInfo {
   pages: { slug: string; entry: string }[]
 }
 
+/**
+ * The site that frames this app page (`/embed/app`, docs/architecture/embedding-app-pages.md): the host
+ * events the app declares, which `canopy.host.emit` may send it. Absent everywhere else, where
+ * `canopy.host.available` is false. The canopy page checks every emit; the frame only knows this.
+ */
+export interface HostInfo {
+  events: string[]
+}
+
+/** What `canopy.host.emit` rejects with when no site frames the page (canopy itself). */
+export const NO_HOST = 'This page is not shown inside another site, so there is no host to send it to. ' +
+  'Check canopy.host.available and show your own way to do this here.'
+
 /** Page → frame. */
 export type HostMessage =
-  | { channel: typeof CHANNEL; type: 'render'; code: string; data: Record<string, unknown>; scope: ViewScope; theme: 'light' | 'dark'; app?: AppContext; browser?: BrowserInfo; bundle?: BundleInfo; mode?: ModeInfo; google?: GoogleCatalogue }
+  | { channel: typeof CHANNEL; type: 'render'; code: string; data: Record<string, unknown>; scope: ViewScope; theme: 'light' | 'dark'; app?: AppContext; browser?: BrowserInfo; bundle?: BundleInfo; mode?: ModeInfo; google?: GoogleCatalogue; host?: HostInfo }
   // A declared adapter event on the tab in front of the person, or `context` when that tab changed.
   | { channel: typeof CHANNEL; type: 'browser-event'; event: string; data: unknown }
   // The person switched the page's mode (the panel's switch, or `canopy.mode.set`).
@@ -220,6 +233,9 @@ export type FrameMessage =
   | { channel: typeof CHANNEL; type: 'open-url'; id: number; url: string }
   // `canopy.page.setParams`: replace this page's URL parameters, no reload. Answered by a `read-result`.
   | { channel: typeof CHANNEL; type: 'page-params'; id: number; params: Record<string, unknown> }
+  // `canopy.host.emit(name, payload)`: a declared host event to the site framing the page, from a click.
+  // Answered by a `read-result`; the page reads its own activation (hostEvents.ts).
+  | { channel: typeof CHANNEL; type: 'host-emit'; id: number; name: string; payload: unknown }
   // `canopy.clipboard.write(text)`, from a click. Answered by a `read-result`.
   | { channel: typeof CHANNEL; type: 'clipboard'; id: number; text: string }
   // `canopy.download(name, mime, data)`: save a file, from a click (or a gesture in the last minute).

@@ -226,7 +226,8 @@ def _out(request: HttpRequest, inst: AppInstallation, space: str = LIVE) -> Inst
                            pages=[_page_out(m, p) for p in pages], menu=m.get("menu"),
                            data_model=_schema(m), settings=_settings(m),
                            draft=draft, connections=m.get("connections") or [],
-                           manifest=m if maintain else None, agents=_offered_agents(inst, maintain))
+                           manifest=m if maintain else None, agents=_offered_agents(inst, maintain),
+                           host_events=m.get("host_events") or [])
 
 
 def _offered_agents(inst: AppInstallation, maintain: bool) -> list[AppAgentOut]:

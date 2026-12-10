@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client'
 
 import '../index.css'
 import { EmbedApp } from './EmbedApp'
+import { EmbedAppPage } from './EmbedAppPage'
 import { SignOffFrame } from './SignOffFrame'
 import { createHostLink, type EmbedBootstrap } from './hostLink'
 import { applyFrameTheme } from './theme'
@@ -47,9 +48,13 @@ if (!mount) {
   link.waitForInit().then((init) => applyFrameTheme(init.theme)).catch(() => undefined)
   link.onThemeChanged((theme) => applyFrameTheme(theme))
   // `/embed/sign-off` (canopy.signOff): one site sign-off, no chat.
+  // `/embed/app` (canopy.mountApp): one page of a workspace app, no chat.
   createRoot(mount).render(
     bootstrap.view === 'sign-off' && bootstrap.sign_off
       ? <SignOffFrame link={link} app={bootstrap.app} signOffId={bootstrap.sign_off} />
-      : <EmbedApp link={link} app={bootstrap.app} />,
+      : bootstrap.view === 'app' && bootstrap.workspace && bootstrap.app_key && bootstrap.page
+        ? <EmbedAppPage link={link} site={bootstrap.app} workspace={bootstrap.workspace}
+                        appKey={bootstrap.app_key} page={bootstrap.page} />
+        : <EmbedApp link={link} app={bootstrap.app} />,
   )
 }

@@ -56,6 +56,8 @@ import {
 
 export type { DisplayMode } from './chrome'
 export { signOff } from './signOff'
+export { mountApp } from './mountApp'
+export type { AppEvent, MountAppOptions, MountedApp } from './mountApp'
 export type { SignOffOptions, SignOffOutcome } from './signOff'
 export type { SignOffState } from './protocol'
 export type { ActionSpec, PanelSession } from './protocol'

@@ -581,6 +581,11 @@ class DelegatedToken(models.Model):
     #: (`canopy_sessions.services.stamp_host_metadata` → `metadata.workspace_app`), which selects the
     #: agent's entry for that app and grants nothing (`apps/agents/app_entries.py`).
     page_app = models.CharField(max_length=150, blank=True, default="")
+    #: `"<workspace>/<app key>"` on a token minted for ONE workspace app framed on a host site
+    #: (`/embed/app`, `POST /api/embed/app-token`), exchanged from that site's own delegated token.
+    #: Such a token reaches that app's own read/act routes and nothing else, not even the site's chat
+    #: (`delegation.reaches_app`). Blank on every other token.
+    app_scope = models.CharField(max_length=150, blank=True, default="")
 
     class Meta:
         db_table = "delegated_tokens"
@@ -589,15 +594,15 @@ class DelegatedToken(models.Model):
     @classmethod
     def issue(cls, *, app, user, ttl_seconds, assurance: str = "delegated",
               runner_requirements=(), bound_agent=None, host_grant=None,
-              own_panel=False, page_workspace="", page_app=""):
+              own_panel=False, page_workspace="", page_app="", app_scope="", expires_at=None):
         from django.utils import timezone
         raw = cls.PREFIX + secrets.token_urlsafe(32)
         token = cls.objects.create(
             app=app, user=user, assurance=assurance,
             runner_requirements=list(runner_requirements), bound_agent=bound_agent,
             host_grant=host_grant, own_panel=own_panel, page_workspace=page_workspace, page_app=page_app,
-            token_hash=hash_token(raw),
-            expires_at=timezone.now() + timezone.timedelta(seconds=ttl_seconds),
+            app_scope=app_scope, token_hash=hash_token(raw),
+            expires_at=expires_at or timezone.now() + timezone.timedelta(seconds=ttl_seconds),
         )
         return raw, token
 

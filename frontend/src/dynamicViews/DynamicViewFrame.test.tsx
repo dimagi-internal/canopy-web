@@ -7,7 +7,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { DynamicViewFrame, type BrowserHost } from './DynamicViewFrame'
 import { BrowserGate } from '@/ext/extensionBridge'
 import { ModeStore } from '@/ext/modeStore'
-import { CHANNEL, type AppContext } from './protocol'
+import { CHANNEL, NO_HOST, type AppContext } from './protocol'
+import type { AppHost } from './hostEvents'
 
 const SCOPE = { workspace: { slug: 'w', name: 'W' }, project: null, view: { id: 0, slug: 'kanban', title: 'Kanban', version: 0 }, viewer: { email: 'a@example.org', name: 'A' } }
 const CONTEXT: AppContext = { key: 'sales', name: 'Sales', page: 'kanban', params: {}, roles: ['member'], public: false, dataModel: {}, settings: {}, fills: {}, draft: false }
@@ -17,10 +18,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function setup(browser?: BrowserHost) {
+function setup(browser?: BrowserHost, host?: AppHost) {
   const setParams = vi.fn()
   const app = { context: CONTEXT, load: async () => ({}), call: async () => null, go: vi.fn(), setParams, canopyReads: true, canConnect: true }
-  const view = render(<MemoryRouter><DynamicViewFrame view={{ code: '', sources: [] }} scope={SCOPE} app={app} browser={browser} /></MemoryRouter>)
+  const view = render(<MemoryRouter><DynamicViewFrame view={{ code: '', sources: [] }} scope={SCOPE} app={app} browser={browser} host={host} /></MemoryRouter>)
   const frame = view.container.querySelector('iframe')!
   const answers: unknown[] = []
   vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation((msg: unknown) => void answers.push(msg))
@@ -207,5 +208,30 @@ describe('a bundle page reloading itself', () => {
     expect(second).not.toBe(first)
     fireEvent.load(second)
     expect(view.container.textContent).not.toContain('navigated its frame away')
+  })
+})
+
+describe('canopy.host.emit, framed on a host site', () => {
+  it('forwards a declared event from a click; refuses undeclared, unclicked, and unframed', async () => {
+    const emit = vi.fn()
+    const { frame, send, answer } = setup(undefined, { events: ['start-run'], emit })
+    click(frame, false)
+    await send({ type: 'host-emit', id: 1, name: 'start-run', payload: { program_id: 'p1' } })
+    expect(answer(1)).toMatchObject({ ok: false, error: 'This needs a click.' })
+    click(frame)
+    await send({ type: 'host-emit', id: 2, name: 'delete-all', payload: {} })
+    expect(answer(2)).toMatchObject({ ok: false })
+    expect(answer(2)?.error).toMatch(/declares no host event/)
+    await send({ type: 'host-emit', id: 3, name: 'start-run', payload: { program_id: 'p1' } })
+    expect(answer(3)).toMatchObject({ ok: true })
+    expect(emit).toHaveBeenCalledTimes(1)
+    expect(emit).toHaveBeenCalledWith('start-run', { program_id: 'p1' })
+  })
+
+  it('on canopy itself (no host) it rejects with a sentence, and the render says no host', async () => {
+    const { frame, send, answer } = setup()
+    click(frame)
+    await send({ type: 'host-emit', id: 1, name: 'start-run', payload: {} })
+    expect(answer(1)).toMatchObject({ ok: false, error: NO_HOST })
   })
 })

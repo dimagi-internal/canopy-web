@@ -41,6 +41,8 @@ function fakeLink(): HostLink {
     invalidate: () => undefined,
     requestClose: () => undefined,
     reportSignOff: () => undefined,
+    onParams: () => () => undefined,
+    emitAppEvent: () => false,
     reportUnavailable: () => undefined,
     requestHeight: () => undefined,
     requestExpand: () => undefined,
