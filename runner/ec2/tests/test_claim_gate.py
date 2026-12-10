@@ -18,6 +18,8 @@ def box(cloud_runner, monkeypatch):
     monkeypatch.setattr(cloud_runner, "MAX_CONCURRENT_TURNS", 4)
     monkeypatch.setattr(cloud_runner, "_read_meminfo", lambda: _MEMINFO.format(avail=3 * 1024 * 1024))
     monkeypatch.setattr(cloud_runner, "_NOT_CLAIMING_SINCE", None)
+    # The gate reaps stray npm first (test_stray_npm.py); never on the test box's /proc.
+    monkeypatch.setattr(cloud_runner, "_reap_stray_npm_if_due", lambda **kw: None)
     return cloud_runner
 
 
