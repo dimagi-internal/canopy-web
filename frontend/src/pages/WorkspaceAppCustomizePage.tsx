@@ -668,7 +668,7 @@ function OfferedAgents({ app }: { app: InstalledApp }) {
   )
 }
 
-function Maintainers({ workspace, app }: { workspace: string; app: InstalledApp }) {
+export function Maintainers({ workspace, app }: { workspace: string; app: InstalledApp }) {
   const [grants, setGrants] = useState<AppGrant[]>([])
   // App roles go only to members of the workspace: pick from them, never type an address.
   const [members, setMembers] = useState<MemberOut[] | null>(null)
@@ -677,27 +677,45 @@ function Maintainers({ workspace, app }: { workspace: string; app: InstalledApp 
   }, [workspace, app.key])
   useEffect(load, [load])
   useEffect(() => { listMembers(workspace).then(setMembers, () => setMembers([])) }, [workspace])
+  const [error, setError] = useState<string | null>(null)
   const roles = Object.keys((app.manifest as { roles?: Record<string, unknown> } | null)?.roles ?? {})
   if (roles.length === 0) return null
   const candidates: Candidate[] = (members ?? []).map((m) => ({ user_id: m.user_id, email: m.email, display_name: m.email }))
+  const change = (fn: () => Promise<unknown>) => {
+    setError(null)
+    return fn().then(load, (e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+  }
+  // A grant is one (person, role) row, so changing a role gives the new one first and only then
+  // takes the old one back: a refused grant leaves the person with the role they had.
+  const changeRole = (g: AppGrant, role: string) => {
+    if (role === g.role) return
+    change(() => addGrant(workspace, app.key, g.email, role).then(() => removeGrant(workspace, app.key, g.id)))
+  }
   return (
     <Section title="Who has which role in this app">
       <p className="mb-2 text-sm text-muted-foreground">
         The app's own roles come with workspace roles; give one here to someone who needs it.
       </p>
+      {error && <div className="mb-2 text-sm text-destructive">{error}</div>}
       <ul className="mb-3 divide-y divide-border text-sm">
         {grants.map((g) => (
-          <li key={g.id} className="flex items-center justify-between py-1.5">
-            <span>{g.email} — {g.role}</span>
-            <button type="button" className="text-xs text-muted-foreground hover:text-destructive"
-              onClick={() => removeGrant(workspace, app.key, g.id).then(load)}>Remove</button>
+          <li key={g.id} className="flex items-center justify-between gap-3 py-1.5">
+            <span className="min-w-0 truncate">{g.email}</span>
+            <span className="flex items-center gap-3">
+              <select className="rounded-md border border-border bg-background px-2 py-1 text-sm" aria-label={`Role for ${g.email}`}
+                value={g.role} onChange={(e) => changeRole(g, e.target.value)}>
+                {roles.map((r) => <option key={r} value={r}>{r}</option>)}
+              </select>
+              <button type="button" className="text-xs text-muted-foreground hover:text-destructive"
+                onClick={() => change(() => removeGrant(workspace, app.key, g.id))}>Remove</button>
+            </span>
           </li>
         ))}
         {grants.length === 0 && <li className="py-1.5 text-muted-foreground">Nobody yet.</li>}
       </ul>
       <AddPeoplePicker candidates={candidates} loading={members === null} options={roleOptions(roles)}
         onAdd={(email, role) => addGrant(workspace, app.key, email, role).then(load)} />
-      <p className="mt-1 text-xs text-muted-foreground">Only members of this workspace are listed. Add someone to the workspace first to give them a role here.</p>
+      <p className="mt-1 text-xs text-muted-foreground">To let someone publish new versions, use <b>Who can publish new versions</b> above. Only members of this workspace are listed. Add someone to the workspace first to give them a role here.</p>
     </Section>
   )
 }
