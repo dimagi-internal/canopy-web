@@ -35,6 +35,10 @@ export interface Unlocked {
   /** The private scalar, when this flow opened it — to add a seal (the
    *  person's recovery code) without asking again. Never sent anywhere. */
   scalar?: Uint8Array
+  /** The person's ML-KEM-1024 seed (zk-v2 §0), once their keyset holds one: what opens a
+   *  hybrid post-quantum wrap or `zks2` entry. Never sent anywhere. Keysets gain it in a
+   *  later phase; until then it is absent and only v1 opens. */
+  kemSeed?: Uint8Array
 }
 
 // ---- the person's vault key -----------------------------------------------------------

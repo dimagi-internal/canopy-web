@@ -14,7 +14,15 @@
  * Nothing in this file talks to the server, and no secret it produces may be
  * sent to one: canopy-web stores only what these functions call ciphertext,
  * wraps and seals.
+ *
+ * zk-v2 (hybrid post-quantum, `docs/vault/zk-v2/zk_v2_reference.py`, vectors in
+ * `zk_v2_vectors.json`, checked by `zk.v2.test.ts`): a wrap with `alg`
+ * "ecdh-es+mlkem1024", `zks2:` values and endorsement v2 are READ here. ML-KEM-1024
+ * is @noble/post-quantum (pinned exactly; WebCrypto has none). The writers below are
+ * for the vectors: nothing in the product writes v2 yet.
  */
+
+import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 
 export const ZK_PREFIX = 'zk1:'
 const enc = new TextEncoder()
@@ -23,6 +31,10 @@ const subtle = () => globalThis.crypto.subtle
 
 export type Bytes = Uint8Array<ArrayBuffer>
 export interface EcdhWrap { alg: 'ecdh-es'; epk: string; n: string; ct: string }
+/** zk-v2 §3: P-256 ECDH and ML-KEM-1024, the KEK from both. */
+export interface HybridWrap { alg: 'ecdh-es+mlkem1024'; epk: string; kct: string; n: string; ct: string }
+/** Any wrap a reader may be handed: it dispatches on `alg`, with no default. */
+export type VaultWrap = EcdhWrap | HybridWrap
 export interface RecoveryWrap { alg: 'recovery'; s: string; n: string; ct: string }
 export interface UserKeySeal { alg: 'prf'; cred: string; s: string; n: string; ct: string }
 export interface PublicJwk { kty: 'EC'; crv: 'P-256'; x: string; y: string }
@@ -222,7 +234,9 @@ export const SEALED_PREFIX = 'zks1:'
 export interface SealedEntry { kind: 'device' | 'member'; target: string; epk: PublicJwk; ct: string }
 export interface Recipient { kind: 'device' | 'member'; target: string; publicJwk: { x?: string; y?: string } }
 
-export const isSealed = (stored: string) => stored.startsWith(SEALED_PREFIX)
+export const SEALED_V2_PREFIX = 'zks2:'
+/** A value sealed to recipients: `zks1`, or (zk-v2 §6) `zks2`. */
+export const isSealed = (stored: string) => stored.startsWith(SEALED_PREFIX) || stored.startsWith(SEALED_V2_PREFIX)
 
 export const sealInfo = (agentId: string, name: string, kv: number, kind: string, target: string) =>
   `canopy-vault/v1/seal-value|${agentId}|${name}|${kv}|${kind}:${target}`
@@ -247,10 +261,13 @@ export async function sealValue(plaintext: string, agentId: string, name: string
   return SEALED_PREFIX + b64u(enc.encode(JSON.stringify({ kv, r })))
 }
 
-/** Open the entry sealed to (kind, target) with that recipient's private key. */
+/** Open the entry sealed to (kind, target) with that recipient's private key. A `zks2`
+ *  value also needs `pq`: the recipient's P-256 public half (bound into the salt) and
+ *  ML-KEM seed. */
 export async function openSealedValue(stored: string, agentId: string, name: string, kind: string, target: string,
-                                      priv: CryptoKey): Promise<string> {
-  if (!isSealed(stored)) throw new Error('not a zks1 value')
+                                      priv: CryptoKey, pq?: PqRecipient): Promise<string> {
+  if (stored.startsWith(SEALED_V2_PREFIX)) return openSealedValueV2(stored, agentId, name, kind, target, priv, pq)
+  if (!stored.startsWith(SEALED_PREFIX)) throw new Error('not a zks1 value')
   const body = JSON.parse(dec.decode(unb64u(stored.slice(SEALED_PREFIX.length)))) as { kv: number; r: SealedEntry[] }
   const entry = body.r.find((e) => e.kind === kind && String(e.target) === target)
   if (!entry) throw new Error(`${name} was sealed before you could read it — a device holding it can settle it.`)
@@ -366,12 +383,22 @@ export async function signCharter(scalar: Uint8Array, signerPub: { x?: string; y
   return { by_jkt: await jkt(signerPub), sig: await signWithScalar(scalar, signerPub, charterMsg(f)) }
 }
 
-/** Is `e` the endorser's valid §7 signature for this agent? Never throws. */
-export async function verifyEndorsement(e: { kind: string; target: string; key_jkt: string; by_jkt: string; sig: string },
+/** Is `e` the endorser's valid §7 signature for this agent? Never throws. An endorsement
+ *  with `v: 2` (zk-v2 §7) is checked only against the v2 statement, which also names the
+ *  ML-KEM key (`kem_kt`); one without is v1 and endorses no ML-KEM key. */
+export async function verifyEndorsement(e: { kind: string; target: string; key_jkt: string; by_jkt: string; sig: string;
+                                             v?: number; kem_kt?: string },
                                         agentId: string, endorserPub: { x?: string; y?: string }): Promise<boolean> {
   if (e.by_jkt !== (await jkt(endorserPub))) return false
+  if (e.v !== undefined) {
+    if (e.v !== 2 || !e.kem_kt) return false
+    return verifySignature(endorserPub, e.sig, endorseMsgV2(agentId, e.kind, e.target, e.key_jkt, e.kem_kt))
+  }
   return verifySignature(endorserPub, e.sig, endorseMsg(agentId, e.kind, e.target, e.key_jkt))
 }
+
+export const endorseMsgV2 = (agentId: string, kind: string, target: string, keyJkt: string, kemKt: string) =>
+  `canopy-vault/v2/endorse|${agentId}|${kind}|${target}|${keyJkt}|${kemKt}`
 
 /** A thumbprint as a person compares it: groups of four, upper case, 8 groups. */
 export function fingerprint(thumbprint: string): string {
@@ -400,8 +427,12 @@ export async function wrapEcdhEs(vk: Uint8Array, recipient: { x?: string; y?: st
   return { alg: 'ecdh-es', epk: b64u(epk), n: b64u(nonce), ct: b64u(ct) }
 }
 
-export async function unwrapEcdhEs(wrap: EcdhWrap, recipientPriv: CryptoKey,
-                                   recipientPub: { x?: string; y?: string }, info: string): Promise<Bytes> {
+/** Open a wrap with the recipient's keys. `info` is the v1 info string; a hybrid wrap
+ *  (zk-v2 §1) derives under `v2Info(info)` and needs the recipient's ML-KEM seed too. */
+export async function unwrapEcdhEs(wrap: VaultWrap, recipientPriv: CryptoKey,
+                                   recipientPub: { x?: string; y?: string }, info: string,
+                                   kemSeed?: Uint8Array): Promise<Bytes> {
+  if (wrap.alg === ALG_HYBRID) return unwrapHybrid(wrap, recipientPriv, recipientPub, kemSeed, v2Info(info))
   if (wrap.alg !== 'ecdh-es') throw new Error('not an ecdh-es wrap')
   const epk = unb64u(wrap.epk)
   const z = await ecdhZ(recipientPriv, pointToJwk(epk))
@@ -583,4 +614,145 @@ export function passphraseProblem(p: string): string | null {
   if (s.length < 12) return 'Use at least 12 characters — a few unrelated words works well.'
   if (new Set(s).size < 5) return 'That passphrase repeats too few characters.'
   return null
+}
+
+// ---- zk-v2: the hybrid post-quantum KEM (docs/vault/zk-v2/zk_v2_reference.py) ----------------
+//
+// A recipient has two public keys: its P-256 point Q and its ML-KEM-1024 encapsulation
+// key ek (named by kem_kt = b64u(SHA-256(ek))). The ML-KEM private key is kept as its
+// 64-byte FIPS 203 seed (d || z). Readers here; writers only for the vectors.
+
+export const ALG_HYBRID = 'ecdh-es+mlkem1024'
+export const KCT_LEN = 1568
+export const KEM_SEED_LEN = 64
+
+/** What a reader needs besides its P-256 private key to open a hybrid entry. */
+export interface PqRecipient { publicJwk: { x?: string; y?: string }; kemSeed?: Uint8Array }
+
+/** ML-KEM-1024 keys from a 64-byte seed: the encapsulation key `ek` (public) and the
+ *  expanded decapsulation key (never stored; derived again from the seed). */
+export function kemKeys(seed: Uint8Array): { ek: Bytes; dk: Bytes } {
+  if (seed.length !== KEM_SEED_LEN) throw new Error('an ML-KEM-1024 seed is 64 bytes')
+  const { publicKey, secretKey } = ml_kem1024.keygen(seed)
+  return { ek: new Uint8Array(publicKey), dk: new Uint8Array(secretKey) }
+}
+
+export async function kemKt(ek: Uint8Array): Promise<string> {
+  if (ek.length !== 1568) throw new Error('an ML-KEM-1024 encapsulation key is 1568 bytes')
+  return b64u(await sha256(ek))
+}
+
+/** The hybrid derivation's info: the v1 info string with its version segment replaced. */
+export function v2Info(info: string): string {
+  for (const [v1, v2] of [['canopy-vault/v1/', 'canopy-vault/v2/'], ['canopy-chat/v1/', 'canopy-chat/v2/']]) {
+    if (info.startsWith(v1)) return v2 + info.slice(v1.length)
+  }
+  throw new Error(`not a v1 info string: ${info}`)
+}
+
+/** KEK = HKDF-SHA256(Z || ss, salt = E_pub || Q || SHA-256(kct) || SHA-256(ek), info). */
+export async function hybridKek(z: Uint8Array, ss: Uint8Array, epk: Uint8Array, q: Uint8Array, kct: Uint8Array,
+                                ek: Uint8Array, info: string): Promise<Bytes> {
+  if (z.length !== 32 || ss.length !== 32) throw new Error('Z and ss are 32 bytes each')
+  if (epk.length !== 65 || q.length !== 65 || kct.length !== KCT_LEN || ek.length !== 1568) {
+    throw new Error('hybrid salt inputs have the wrong length')
+  }
+  return hkdf(concat(z, ss), concat(epk, q, await sha256(kct), await sha256(ek)), info)
+}
+
+const NO_PQ_KEY = 'This was sealed with post-quantum protection, and this browser has no post-quantum key for you yet.'
+
+/** (Z, ss, ek) for an entry `epk` / `kct` sealed to me. */
+async function hybridSecrets(priv: CryptoKey, epk: Uint8Array, kct: Uint8Array, kemSeed?: Uint8Array) {
+  if (!kemSeed) throw new Error(NO_PQ_KEY)
+  if (kct.length !== KCT_LEN) throw new Error('kct must be 1568 bytes')
+  const { ek, dk } = kemKeys(kemSeed)
+  try {
+    const ss = new Uint8Array(ml_kem1024.decapsulate(kct, dk))
+    return { z: await ecdhZ(priv, pointToJwk(epk)), ss, ek }
+  } finally {
+    dk.fill(0)
+  }
+}
+
+/** The KEK of a hybrid entry sealed to me (epk, kct as stored; `info` already v2): for a
+ *  reader that holds the ciphertext as raw bytes (a sealed file) rather than in a wrap. */
+export async function openHybridKek(priv: CryptoKey, pub: { x?: string; y?: string }, kemSeed: Uint8Array | undefined,
+                                    epk: Uint8Array, kct: Uint8Array, info: string): Promise<Bytes> {
+  const { z, ss, ek } = await hybridSecrets(priv, epk, kct, kemSeed)
+  return hybridKek(z, ss, epk, jwkToPoint(pub), kct, ek, info)
+}
+
+async function unwrapHybrid(wrap: HybridWrap, priv: CryptoKey, pub: { x?: string; y?: string },
+                            kemSeed: Uint8Array | undefined, info: string): Promise<Bytes> {
+  const kek = await openHybridKek(priv, pub, kemSeed, unb64u(wrap.epk), unb64u(wrap.kct), info)
+  return gcmDecrypt(kek, unb64u(wrap.n), unb64u(wrap.ct), enc.encode(info))
+}
+
+/** One hybrid encapsulation to (Q, ek): the ephemeral's point, Z, ss and kct. `m` is the
+ *  32-byte ML-KEM randomness — the vector test's only. */
+async function encapsulate(recipient: { x?: string; y?: string }, ek: Uint8Array,
+                           opts: { ephemeral?: Ephemeral; m?: Uint8Array }) {
+  let eph = opts.ephemeral
+  if (!eph) {
+    const pair = (await subtle().generateKey(ECDH, true, ['deriveBits'])) as CryptoKeyPair
+    eph = { privateKey: pair.privateKey, publicJwk: publicJwk(await subtle().exportKey('jwk', pair.publicKey)) }
+  }
+  const { cipherText, sharedSecret } = ml_kem1024.encapsulate(ek, opts.m)
+  return { eph, epk: jwkToPoint(eph.publicJwk), z: await ecdhZ(eph.privateKey, recipient),
+           ss: new Uint8Array(sharedSecret), kct: new Uint8Array(cipherText) }
+}
+
+/** zk-v2 §3: `plaintext` wrapped to (Q, ek) under `v2Info(info)`. No product path calls
+ *  it yet (writers come after every reader can open it); the vectors do. */
+export async function wrapHybrid(plaintext: Uint8Array, recipient: { x?: string; y?: string }, ek: Uint8Array,
+                                 info: string, opts: { ephemeral?: Ephemeral; m?: Uint8Array; nonce?: Uint8Array } = {}):
+    Promise<HybridWrap> {
+  const info2 = v2Info(info)
+  const { epk, z, ss, kct } = await encapsulate(recipient, ek, opts)
+  const nonce = opts.nonce ?? randomBytes(12)
+  const kek = await hybridKek(z, ss, epk, jwkToPoint(recipient), kct, ek, info2)
+  const ct = await gcmEncrypt(kek, nonce, plaintext, enc.encode(info2))
+  return { alg: ALG_HYBRID, epk: b64u(epk), kct: b64u(kct), n: b64u(nonce), ct: b64u(ct) }
+}
+
+// ---- zk-v2 §6: zks2 -----------------------------------------------------------------------------
+
+export interface SealedEntryV2 { kind: 'device' | 'member'; target: string; kem_kt: string; epk: PublicJwk; kct: string; ct: string }
+export interface RecipientV2 extends Recipient { ek: Uint8Array }
+
+/** zk-v2 §6 sealing, for the vectors (no product path writes zks2 yet). */
+export async function sealValueV2(plaintext: string, agentId: string, name: string, kv: number, recipients: RecipientV2[],
+                                  opts: { ephemerals?: Ephemeral[]; ms?: Uint8Array[]; nonces?: Uint8Array[] } = {}):
+    Promise<string> {
+  if (!recipients.length) throw new Error('Nobody can read this agent yet: approve a device or set up your vault key.')
+  const r: SealedEntryV2[] = []
+  for (let i = 0; i < recipients.length; i++) {
+    const { kind, target, publicJwk: q, ek } = recipients[i]
+    const { eph, epk, z, ss, kct } = await encapsulate(q, ek, { ephemeral: opts.ephemerals?.[i], m: opts.ms?.[i] })
+    const nonce = opts.nonces?.[i] ?? randomBytes(12)
+    const key = await hybridKek(z, ss, epk, jwkToPoint(q), kct, ek, v2Info(sealInfo(agentId, name, kv, kind, target)))
+    const ct = await gcmEncrypt(key, nonce, enc.encode(plaintext), valueAad(agentId, name, kv))
+    r.push({ kind, target, kem_kt: await kemKt(ek), epk: publicJwk(eph.publicJwk), kct: b64u(kct),
+             ct: b64u(concat(nonce, ct)) })
+  }
+  return SEALED_V2_PREFIX + b64u(enc.encode(JSON.stringify({ v: 2, alg: ALG_HYBRID, kv, r })))
+}
+
+async function openSealedValueV2(stored: string, agentId: string, name: string, kind: string, target: string,
+                                 priv: CryptoKey, pq?: PqRecipient): Promise<string> {
+  const body = JSON.parse(dec.decode(unb64u(stored.slice(SEALED_V2_PREFIX.length)))) as
+    { v: number; alg: string; kv: number; r: SealedEntryV2[] }
+  if (body.v !== 2 || body.alg !== ALG_HYBRID) throw new Error('unsupported zks2 value')
+  const entry = body.r.find((e) => e.kind === kind && String(e.target) === target)
+  if (!entry) throw new Error(`${name} was sealed before you could read it — a device holding it can settle it.`)
+  if (!pq?.kemSeed) throw new Error(NO_PQ_KEY)
+  const epk = jwkToPoint(entry.epk)
+  const kct = unb64u(entry.kct)
+  const { z, ss, ek } = await hybridSecrets(priv, epk, kct, pq.kemSeed)
+  if (entry.kem_kt !== (await kemKt(ek))) throw new Error(`${name} is sealed to another post-quantum key of yours.`)
+  const key = await hybridKek(z, ss, epk, jwkToPoint(pq.publicJwk), kct, ek,
+    v2Info(sealInfo(agentId, name, body.kv, kind, target)))
+  const blob = unb64u(entry.ct)
+  return dec.decode(await gcmDecrypt(key, blob.slice(0, 12), blob.slice(12), valueAad(agentId, name, body.kv)))
 }
