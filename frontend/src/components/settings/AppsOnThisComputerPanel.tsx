@@ -88,7 +88,7 @@ export function AppsOnThisComputerPanel({ extensionStatus }: { extensionStatus?:
 /** Apps with a page beside Gmail, plus any whose mode was chosen and that the list no longer shows. */
 export function gmailRows(apps: readonly BrowserHomeApp[], choices: Choices): { ref: string; name: string }[] {
   const rows = apps
-    .filter((a) => a.tab_hosts.includes(GMAIL_HOST))
+    .filter((a) => a.tab_hosts.some((host) => host === GMAIL_HOST))
     .map((a) => ({ ref: appRef(a.workspace, a.app_key), name: `${a.app_name} (${a.workspace_name})` }))
   for (const ref of Object.keys(choices.gmail_mode)) {
     if (!rows.some((r) => r.ref === ref)) rows.push({ ref, name: ref })
