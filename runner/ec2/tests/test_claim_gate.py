@@ -18,6 +18,7 @@ def box(cloud_runner, monkeypatch):
     monkeypatch.setattr(cloud_runner, "MAX_CONCURRENT_TURNS", 4)
     monkeypatch.setattr(cloud_runner, "_read_meminfo", lambda: _MEMINFO.format(avail=3 * 1024 * 1024))
     monkeypatch.setattr(cloud_runner, "_NOT_CLAIMING_SINCE", None)
+    monkeypatch.setattr(cloud_runner, "_disk_free_bytes", lambda: 50 * 1024 ** 3)
     # The gate reaps stray npm first (test_stray_npm.py); never on the test box's /proc.
     monkeypatch.setattr(cloud_runner, "_reap_stray_npm_if_due", lambda **kw: None)
     return cloud_runner
@@ -91,3 +92,21 @@ def test_both_claim_loops_ask_the_one_gate(box, monkeypatch):
     import inspect
     src = inspect.getsource(box)
     assert src.count("if not claim_gate()[0]:") == 2
+
+
+def test_a_full_disk_stops_claims_and_names_free_against_the_floor(box, monkeypatch):
+    """A turn started on a full root volume dies when its CLI cannot write; it waits
+    for a box with room instead."""
+    monkeypatch.setattr(box, "_disk_free_bytes", lambda: 0)
+    _in_flight(box, "x1")
+    claiming, reason, detail = box.claim_gate(now=10.0)
+    assert (claiming, reason) == (False, "disk")
+    assert detail == ("not claiming for <1m: / has 0.0 GiB free < 2.0 GiB floor "
+                      "(1/4 turns in flight); see the `disk` check")
+    checks = {c["name"]: c for c in box.health_report()["checks"]}
+    assert checks["claim"]["status"] == "warn"
+
+
+def test_unreadable_disk_never_blocks_a_claim(box, monkeypatch):
+    monkeypatch.setattr(box, "_disk_free_bytes", lambda: None)
+    assert box.claim_gate()[0] is True

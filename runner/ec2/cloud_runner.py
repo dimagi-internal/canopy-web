@@ -13456,6 +13456,28 @@ def _memory_headroom_ok() -> bool:
     return avail is None or avail >= CLAIM_MIN_AVAILABLE_KB
 
 
+#: Don't START a turn with less than this free on the root volume (DISK_PATH). A turn
+#: on a full volume dies partway, when its CLI cannot write its session file (the ACP
+#: adapter exits non-zero with nothing on stderr), after it may have done part of the
+#: work. Left queued, the turn goes to a box with room. The sweep still runs beside the
+#: turns in flight (`_yield_to_turns`), so the box claims again once space is back.
+CLAIM_MIN_FREE_DISK_BYTES = int(os.environ.get("CLAIM_MIN_FREE_DISK_BYTES", str(2 * 1024 ** 3)))
+
+
+def _disk_free_bytes() -> int | None:
+    """Bytes free to this user on the root volume; None when it cannot be read."""
+    try:
+        return shutil.disk_usage(DISK_PATH).free
+    except OSError:
+        return None
+
+
+def _disk_headroom_ok() -> bool:
+    """Enough free disk to start another turn. Unknown never blocks."""
+    free = _disk_free_bytes()
+    return free is None or free >= CLAIM_MIN_FREE_DISK_BYTES
+
+
 # ── stray npm ───────────────────────────────────────────────────────────────
 # `claude plugin install|update` stages a plugin in `<version>.tmp~<hex>` and runs
 # `npm ci` there. When npm has not finished after 60 seconds, Claude Code reports
@@ -13653,7 +13675,7 @@ def _span(seconds: float) -> str:
 def claim_gate(*, now: float | None = None) -> tuple[bool, str, str]:
     """(claiming, reason, detail): may this box ask for a turn right now, and if
     not, which of its own limits says no. `reason` is "" while claiming, else one
-    of setup / turn_cap / memory / token_refused / data_mode. Also records when the
+    of setup / turn_cap / memory / disk / token_refused / data_mode. Also records when the
     current not-claiming streak started, which the detail names."""
     global _NOT_CLAIMING_SINCE
     now = time.time() if now is None else now
@@ -13672,6 +13694,11 @@ def claim_gate(*, now: float | None = None) -> tuple[bool, str, str]:
     elif not _memory_headroom_ok():
         reason, why = "memory", (f"{(avail or 0) / _GIB_KB:.1f} GiB free < "
                                  f"{CLAIM_MIN_AVAILABLE_KB / _GIB_KB:.1f} GiB floor ({load})")
+    elif not _disk_headroom_ok():
+        disk_free = _disk_free_bytes() or 0
+        reason, why = "disk", (f"{DISK_PATH} has {disk_free / 1024 ** 3:.1f} GiB free < "
+                               f"{CLAIM_MIN_FREE_DISK_BYTES / 1024 ** 3:.1f} GiB floor ({load}); "
+                               "see the `disk` check")
     elif _token_refused():
         reason, why = "token_refused", ("canopy-web refused this box's token (401); replace "
                                         "canopy/cloud-runner/canopy-pat and restart")
