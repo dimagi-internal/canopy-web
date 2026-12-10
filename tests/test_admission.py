@@ -806,3 +806,70 @@ def test_the_no_approver_reason_is_rewritten_only_where_nobody_edited_it(fleet):
     assert cloud.reason == defaults.DEFAULTS[0]["reason"] == mig.NEW.format(where="a cloud session")
     assert laptop.reason == "our own words"
     assert defaults.DEFAULTS[1]["reason"] == mig.NEW.format(where="a laptop session nobody is watching")
+
+
+# --- who a rejection is passed to ----------------------------------------------------
+# An operator who routed a partner's mail to their own laptop is the one working with
+# that partner. When the laptop cannot take a turn and the cloud rejects it, the sender
+# must be told it went to THAT person, and the private notice must reach them, not the
+# agent's owner (who may never have heard of the partner).
+
+def _operator_routes_the_sender(fleet, *, sender=VIKRAM, source=Turn.ORIGIN_EMAIL, kind=Runner.EMDASH):
+    op = get_user_model().objects.create_user(username="st", email="st@dimagi.com", first_name="Sarvesh",
+                                  last_name="Tewari")
+    M.objects.create(workspace=fleet["ws"], user=op, role=M.EDITOR)
+    box = _runner("st-mbp", kind, op)
+    # Offline, so the laptop-first (non-strict) rule falls through to the cloud.
+    Runner.objects.filter(pk=box.pk).update(status=Runner.DISCONNECTED,
+                                            last_heartbeat_at=timezone.now() - dt.timedelta(days=2))
+    RunnerAssignment.objects.create(agent=fleet["hal"], runner=box, rank=0, source=source,
+                                    actor=sender, strict=False)
+    return op
+
+
+def _reject_routed(fleet, capture, **kw):
+    """`_reject_on_cloud`, keeping the person rule: route the default order to the
+    cloud first (`_route` deletes every row), then add the operator's rule."""
+    _route(fleet["hal"], fleet["cloud"])
+    op = _operator_routes_the_sender(fleet, **kw)
+    turn = _mail(fleet["hal"])
+    _claim(fleet["cloud"], capture)
+    turn.refresh_from_db()
+    assert turn.status == Turn.CANCELLED
+    return op, AdmissionNotice.objects.get(turn=turn, kind=AdmissionNotice.SENDER)
+
+
+def test_a_rejection_goes_to_the_person_who_routed_the_sender_not_the_owner(
+        fleet, django_capture_on_commit_callbacks):
+    _replies_on(fleet)
+    op, reply = _reject_routed(fleet, django_capture_on_commit_callbacks)
+
+    assert "passed to Sarvesh Tewari, who is handling this with Hal" in reply.body
+    assert "Jonathan Jackson" not in reply.body
+    owner = AdmissionNotice.objects.get(turn=reply.turn, kind=AdmissionNotice.OWNER)
+    assert (owner.status, owner.recipient) == (AdmissionNotice.SENT, "st@dimagi.com")
+    assert len(mail.outbox) == 1 and mail.outbox[0].to == ["st@dimagi.com"]
+    assert "rather than Jonathan Jackson because a routing rule" in mail.outbox[0].body
+    task = fleet["hal"].tasks.get(idempotency_key=f"admission:{reply.turn_id}")
+    assert task.waiting_on_user == op
+
+
+def test_a_rule_for_someone_else_or_a_cloud_box_leaves_it_with_the_owner(
+        fleet, django_capture_on_commit_callbacks):
+    _replies_on(fleet)
+    _, reply = _reject_routed(fleet, django_capture_on_commit_callbacks, sender="someone.else@dimagi.com")
+    assert "passed to Jonathan Jackson, Hal's owner" in reply.body
+    assert mail.outbox[0].to == ["jj@dimagi.com"]
+    assert "routing rule" not in mail.outbox[0].body
+
+
+def test_a_cloud_runner_in_the_senders_rule_names_no_one(fleet):
+    _operator_routes_the_sender(fleet, kind=Runner.CLOUD)
+    turn = _mail(fleet["hal"])
+    assert notices.handler(turn, fleet["hal"]) == fleet["jj"]
+
+
+def test_the_senders_rule_on_another_channel_still_names_its_person(fleet):
+    op = _operator_routes_the_sender(fleet, source=Turn.ORIGIN_SLACK)
+    turn = _mail(fleet["hal"])
+    assert notices.handler(turn, fleet["hal"]) == op

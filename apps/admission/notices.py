@@ -15,9 +15,12 @@ Both are FIXED TEXT, never written by a model — no session ever ran.
   mailbox poll (`runner_notices.py`): canopy-web never holds a mailbox token it
   can open, so it never sends from an agent's Gmail itself. A notice never ends
   `failed` while a runner could still send it.
-* **Owner** — separate from the thread, and owner-only: an email (SES,
+* **Owner** — separate from the thread, and private: an email (SES,
   `apps/common/email.py`) plus a "Waiting on you" ask on the agent's board,
   both naming who wrote, the rule that fired and why, and links to fix it.
+  It goes to the person HANDLING the sender (`handler`): whoever routed this
+  sender's work to their own machine with a person rule. Only when no one did
+  does it go to the agent's owner. The sender's reply names the same person.
 
 `deliver` runs after the rejection commits and never raises.
 """
@@ -31,6 +34,9 @@ from email.utils import parseaddr
 from django.core.mail import EmailMessage
 from django.db.models import Q
 from django.utils import timezone
+
+from apps.harness.actors import actor_of
+from apps.harness.models import Runner, RunnerAssignment
 
 from .models import AdmissionNotice, AdmissionRule, AdmissionSettings
 
@@ -77,17 +83,41 @@ def _record(turn, rule, agent, kind, status, *, recipient="", detail="", thread_
     )
 
 
-def _owner_name(agent) -> str:
-    owner = agent.owner
-    if owner is None:
-        return "its owner"
-    return owner.get_full_name() or owner.email
+def handler(turn, agent):
+    """The person a rejected turn is passed to: whoever handles this sender for the agent.
+
+    A person rule (`RunnerAssignment.actor`) that routes this sender's work to a
+    machine someone owns says who works with them — an operator who sent a partner's
+    mail to their own laptop is the one who must hear it was not run, not the agent's
+    owner, who may never have heard of the partner. The rule for this turn's own
+    channel wins, then any other rule for the same person; cloud runners name no one
+    (their owner is whoever pays for the fleet). No such rule: the agent's owner."""
+    actor = actor_of(turn) if turn is not None else ""
+    if actor:
+        rows = (RunnerAssignment.objects.filter(agent=agent, actor=actor, enabled=True)
+                .exclude(source="").exclude(runner__kind=Runner.CLOUD)
+                .exclude(runner__owner__isnull=True).select_related("runner__owner"))
+        for row in sorted(rows, key=lambda r: (r.source != turn.origin, r.source, r.rank)):
+            if row.runner.owner.email:
+                return row.runner.owner
+    return agent.owner
 
 
-def sender_text(agent) -> str:
+def _person_name(user) -> str:
+    return (user.get_full_name() or user.email) if user is not None else ""
+
+
+def sender_text(agent, turn=None) -> str:
+    person = handler(turn, agent)
+    if person is None:
+        to = "its owner"
+    elif person == agent.owner:
+        to = f"{_person_name(person)}, {agent.name}'s owner"
+    else:
+        to = f"{_person_name(person)}, who is handling this with {agent.name}"
     return (
         f"Hi — this is an automatic reply. {agent.name} can't act on this email on its own "
-        f"right now, so it has been passed to {_owner_name(agent)}, {agent.name}'s owner.\n\n"
+        f"right now, so it has been passed to {to}.\n\n"
         f"— {agent.name} (automatic reply)\n"
     )
 
@@ -150,7 +180,8 @@ def _sender_notice(turn, rule, agent) -> None:
     if not AdmissionSettings.sender_notices_on(agent.workspace_id):
         return record(AdmissionNotice.HELD,
                       "automatic replies are off in this workspace (Settings → Admission rules)")
-    message_id, subject, body = str(ref.get("message_id") or ""), str(ref.get("subject") or ""), sender_text(agent)
+    message_id, subject = str(ref.get("message_id") or ""), str(ref.get("subject") or "")
+    body = sender_text(agent, turn)
     if ref.get("backend") == "ses":
         # A canopy-hosted thread: `thread_id` is a MailThread uuid, not a Gmail id, so the
         # reply goes out through the mail app from the thread's own address. A refusal
@@ -299,12 +330,16 @@ def _owner_body(turn, rule, agent, detail: str = "") -> tuple[str, str]:
 
 
 def _owner_notice(turn, rule, agent, *, detail: str = "") -> None:
-    owner = agent.owner
+    owner = handler(turn, agent)
     if owner is None or not owner.email:
         _record(turn, rule, agent, AdmissionNotice.OWNER, AdmissionNotice.SKIPPED,
                 detail="the agent has no owner with an email address")
         return
     title, body = _owner_body(turn, rule, agent, detail)
+    if owner != agent.owner:
+        agent_owner = _person_name(agent.owner) or f"{agent.name}'s owner"
+        body += (f"\n\nYou get this rather than {agent_owner} because a routing rule sends "
+                 f"this sender's work to your machine.")
     try:
         status = (AdmissionNotice.SENT if EmailMessage(subject=title, body=body, to=[owner.email]).send()
                   else AdmissionNotice.NOT_CONFIGURED)
