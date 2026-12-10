@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import signal
 import json
 import os
 import pathlib
@@ -185,10 +186,19 @@ def test_the_relay_takes_its_environment_from_a_file_and_removes_it(cloud_runner
             {"argv": [sys.executable, str(script)], "cwd": str(attempt), "stdin": False, "turn_user": True}))
         (attempt / "env.json").write_text(json.dumps({"SECRET": "s3", "PATH": os.environ.get("PATH", "")}))
         os.environ["RUNNER_ONLY"] = "x"
+        # The relay is a process of its own: it moves into the attempt's folder and takes
+        # over signals. Run in-process here, both must be put back, or every later test on
+        # this worker starts in a deleted folder.
+        cwd = os.getcwd()
+        handlers = {sig: signal.getsignal(sig)
+                    for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGUSR1, signal.SIGTERM)}
         try:
             assert cloud_runner.turn_host_main(str(attempt)) == 0
         finally:
             os.environ.pop("RUNNER_ONLY", None)
+            os.chdir(cwd)
+            for sig, handler in handlers.items():
+                signal.signal(sig, handler)
         assert not (attempt / "env.json").exists()
         out = (attempt / "wire.log").read_text().split("\t", 1)[1]
         assert json.loads(out) == {"s": "s3", "leak": None}
