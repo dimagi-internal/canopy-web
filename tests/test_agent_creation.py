@@ -387,9 +387,9 @@ def test_a_box_that_cannot_read_the_mailbox_outranks_the_stored_token(editor, ws
 
 
 def test_a_box_that_could_not_download_the_code_points_at_github_not_google(editor, ws):
-    """A box that fails at clone never reached the mailbox (Muse, 2026-12-10: no GitHub
-    identity, so "could not read Username"). Telling the person to sign the mailbox in
-    with Google sends them to the wrong fix; the GitHub step is the one to do."""
+    """A box that fails at clone (no GitHub identity, so "could not read Username") never
+    reached the mailbox. Telling the person to sign the mailbox in with Google sends them
+    to the wrong fix; the GitHub step is the one to do."""
     agent = _agent(ws, editor)
     AgentBootstrapReport.objects.create(
         agent=agent, runner_name="cloud-ec2-2", mailbox_ok=False,
