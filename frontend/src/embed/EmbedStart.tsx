@@ -1,4 +1,4 @@
-import { SendBox } from 'canopy-ui/chat'
+import { SendBox, type PendingAttachment } from 'canopy-ui/chat'
 import { type CanopyClient } from 'canopy-client'
 import { X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
@@ -34,7 +34,8 @@ export function EmbedStart({
   agent: EmbedAgent
   client: CanopyClient
   isContact: boolean
-  onStart: (text: string) => Promise<void>
+  /** The question, and the files staged with it (uploaded once the session exists). */
+  onStart: (text: string, files: File[]) => Promise<void>
   onOpen: (sessionId: string) => void
   onClose: () => void
   /** Back to the picker; absent when only one agent is on offer. */
@@ -58,6 +59,15 @@ export function EmbedStart({
   const [body, setBody] = useState(initialBody ?? '')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(initialError ?? null)
+  // Files picked before there is a conversation: held here, in the frame, and
+  // uploaded by `onStart` once the session exists (an upload needs one). A
+  // contact holds no key and uploads nothing, so they get no attach button.
+  const [staged, setStaged] = useState<Array<{ id: string; file: File }>>([])
+  const attachments: PendingAttachment[] = staged.map((s) => ({ id: s.id, filename: s.file.name }))
+  const attach = useCallback((files: File[]) => {
+    setStaged((prev) => [...prev, ...files.map((file) => ({ id: `staged:${file.name}:${Math.random()}`, file }))])
+  }, [])
+  const removeStaged = useCallback((id: string) => setStaged((prev) => prev.filter((s) => s.id !== id)), [])
 
   const send = useCallback(() => {
     const text = body.trim()
@@ -69,7 +79,9 @@ export function EmbedStart({
     // here too, and set again on failure: without that it never changed, and a
     // failed start left the box blank with the words gone from the screen.
     setBody('')
-    void onStart(text)
+    // The files stay staged until the start succeeds: on failure they are still
+    // there, beside the words put back in the box.
+    void onStart(text, staged.map((s) => s.file))
       .catch((e: unknown) => {
         // The text goes back in the box on failure. Losing what somebody typed
         // because a request failed is the worst possible response to it.
@@ -77,7 +89,7 @@ export function EmbedStart({
         setError(e instanceof Error && e.message ? e.message : 'Could not start the conversation.')
         setSending(false)
       })
-  }, [body, sending, onStart])
+  }, [body, sending, onStart, staged])
 
   const [defaulting, setDefaulting] = useState(false)
   const makeDefault = onMakeDefault
@@ -199,6 +211,7 @@ export function EmbedStart({
         streamingMessageId={null}
         onUpdate={setBody}
         onSend={send}
+        {...(isContact ? {} : { attachments, onAttach: attach, onRemoveAttachment: removeStaged })}
         onStop={() => undefined}
         // Sending is the only thing that can happen here, so "blocked" is
         // exactly "starting" — and it says so where the button is.

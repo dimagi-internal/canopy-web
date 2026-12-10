@@ -115,3 +115,58 @@ describe('a file in a private conversation, from the embedded panel', () => {
     expect(new TextDecoder('latin1').decode(blob) + String(form.get('sealed_name'))).not.toContain('amina')
   })
 })
+
+describe('a file picked on the start screen, before there is a conversation', () => {
+  it('rides the opening question: uploaded once the session exists, before the send', async () => {
+    serve({ id: 'sess-1', sensitive: false, my_role: 'owner', sealed_key: null })
+    render(<EmbedApp link={fakeLink()} app="canopy-web" />)
+    const box = await screen.findByPlaceholderText(/^Type a message/)
+    const input = await screen.findByTestId('attachment-input')
+    fireEvent.change(input, { target: { files: [new File(['rows'], 'visits.csv', { type: 'text/csv' })] } })
+    expect(await screen.findByText('visits.csv')).toBeTruthy()
+    fireEvent.change(box, { target: { value: 'what is in this file?' } })
+    fireEvent.click(screen.getByTestId('send'))
+
+    await waitFor(() => expect(calls.some((c) => /\/sess-1\/send$/.test(c.url))).toBe(true))
+    const urls = calls.map((c) => c.url)
+    const upload = urls.findIndex((u) => /\/sess-1\/attachments$/.test(u))
+    const send = urls.findIndex((u) => /\/sess-1\/send$/.test(u))
+    expect(upload).toBeGreaterThan(-1)
+    expect(upload).toBeLessThan(send)
+    const form = calls[upload].init!.body as FormData
+    expect((form.get('file') as File).name).toBe('visits.csv')
+    // Not private: no sealed copy.
+    expect(urls.some((u) => /\/sealed$/.test(u))).toBe(false)
+  })
+
+  it('in a private conversation, seals the people\'s copy before the send', async () => {
+    const key = await generateKeyPair()
+    serve({ id: 'sess-1', sensitive: true, my_role: 'owner', sealed_key: {
+      conversation: 'conv-1', public_jwk: key.publicJwk, current: true,
+      wrap: { alg: 'ecdh-es', epk: 'e', n: 'n', ct: 'c' },
+      keyset: { user_id: '7', prf_input: 'p', public_jwk: {}, seals: [] } } })
+    render(<EmbedApp link={fakeLink()} app="canopy-web" />)
+    const box = await screen.findByPlaceholderText(/^Type a message/)
+    fireEvent.change(await screen.findByTestId('attachment-input'),
+      { target: { files: [new File(['amina-pixels'], 'amina.png', { type: 'image/png' })] } })
+    fireEvent.change(box, { target: { value: 'hello' } })
+    fireEvent.click(screen.getByTestId('send'))
+
+    await waitFor(() => expect(calls.some((c) => /\/sess-1\/send$/.test(c.url))).toBe(true))
+    const urls = calls.map((c) => c.url)
+    const sealed = urls.findIndex((u) => /\/attachments\/a-1\/sealed$/.test(u))
+    expect(sealed).toBeGreaterThan(-1)
+    expect(sealed).toBeLessThan(urls.findIndex((u) => /\/sess-1\/send$/.test(u)))
+  })
+
+  it('offers a contact no attach button', async () => {
+    // A contact is decided by the principal, which this harness makes a member: the
+    // start screen's own rule, rendered directly.
+    const { EmbedStart } = await import('./EmbedStart')
+    const client = { rest: { json: async () => [] } }
+    render(<EmbedStart agent={{ ...AGENTS[0], preferred: true } as never} client={client as never} isContact
+      onStart={async () => undefined} onOpen={() => undefined} onClose={() => undefined} link={fakeLink()} />)
+    await screen.findByPlaceholderText(/^Type a message/)
+    expect(screen.queryByTestId('attachment-input')).toBeNull()
+  })
+})
