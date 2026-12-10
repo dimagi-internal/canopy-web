@@ -1,0 +1,142 @@
+"""The crypto coverage report: how many keys, wraps and sealed values each algorithm
+protects, per vault, and how many sit on an algorithm the policy no longer allows.
+
+This is what tells a rotation run what is left to do (docs/design/crypto-agility.md
+§ Coverage): switching algorithm is a `CRYPTO_POLICY` change, then rotations until the
+report's `disallowed` count is zero, then (and only then) enforcement of the new policy
+on reads' neighbours — writers and key registration.
+
+Counts only. It reads what canopy-web stores — public keys, wraps, the headers of
+sealed values — never a plaintext (it holds none), and names a vault by its id.
+`manage.py crypto_coverage` prints it as JSON.
+
+What it counts, by the algorithm each stored object NAMES (or, for the formats that
+name none, the one their format fixes):
+
+  keys      people's vault keys (`UserVaultKeyset.public_jwk`), machines' ECDH keys
+            (`RunnerDeviceKey.ecdh_public_jwk`, by policy principal), conversation keys
+            (`SessionKey.public_jwk`): EC → "ecdh-es", RSA → "rsa-oaep-4096"
+  wraps     every wrap of an agent's or workspace vault's key at its CURRENT kv
+            (`AgentVaultWrap`, `VaultKeyWrap`) and of a conversation key
+            (`SessionKeyWrap`), by its `alg` (recovery wraps are symmetric and left out)
+  sealed    every recipient entry of a sealed value (`zks1` → ecdh-es, `zks2` → the
+            hybrid, `zks3` → each entry's own alg) in an agent's credentials, sealed
+            AWS keys, chat secrets and connection envelopes
+  messages  sensitive conversation rows by format (`cc1` → ecdh-es, `cc2` → hybrid,
+            `cc3` → its alg)
+"""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+
+from apps.agents.credentials import zk_seal
+from apps.agents.models import Agent, AgentCredential, AgentVaultWrap, AwsSealedKey, Vault, VaultKeyWrap
+from apps.canopy_sessions import conversation_keys
+from apps.canopy_sessions.models import SessionKey, SessionKeyWrap, SessionSecret
+from apps.common import crypto_policy, crypto_registry
+from apps.connections.models import Connection
+from apps.harness.models import RunnerDeviceKey
+from apps.passkeys.models import UserVaultKeyset
+
+_LEGACY_SEALED_ALG = {zk_seal.SEALED_PREFIX: crypto_registry.ECDH_ES,
+                      zk_seal.SEALED_V2_PREFIX: crypto_registry.ECDH_ES_MLKEM1024}
+
+
+def _key_alg(jwk) -> str:
+    kty = crypto_registry.declared_kty(jwk)
+    return {"RSA": crypto_registry.RSA_OAEP_4096, "EC": crypto_registry.ECDH_ES}.get(kty, "unknown")
+
+
+def sealed_entry_algs(value: str) -> list[tuple[str, str]]:
+    """`[(kind, alg)]` for each recipient entry of a sealed value; [] for anything else."""
+    if not zk_seal.is_sealed(value):
+        return []
+    try:
+        body = zk_seal._body(value)
+        legacy = _LEGACY_SEALED_ALG.get(value[:5])
+        return [(r.get("kind", "?"), legacy or r.get("alg", "unknown")) for r in body["r"]]
+    except (ValueError, KeyError, TypeError, zk_seal.ZkError):
+        return [("?", "unreadable")]
+
+
+class _Tally:
+    """Counts by alg, and how many of them policy would refuse to write today."""
+
+    def __init__(self):
+        self.by_alg: Counter = Counter()
+        self.disallowed = 0
+
+    def add(self, alg: str, principals, n: int = 1) -> None:
+        self.by_alg[alg] += n
+        if not any(crypto_policy.allowed("kem", alg, p) for p in principals):
+            self.disallowed += n
+
+    def out(self) -> dict:
+        return {"by_alg": dict(sorted(self.by_alg.items())), "disallowed": self.disallowed}
+
+
+def _wrap_principal(w) -> tuple[str, ...]:
+    if w.kind == "member":
+        return (crypto_policy.PERSON,)
+    return (crypto_policy.device_principal(w.device_key),) if w.device_key_id else crypto_policy.DEVICES
+
+
+def report() -> dict:
+    """The whole report: `keys`, `vaults` (one row per vault with anything public-key in
+    it), `conversations` and `connections`, each a `{"by_alg", "disallowed"}` tally, and
+    `totals.disallowed`."""
+    keys = {name: _Tally() for name in ("people", "machines", "conversations")}
+    for jwk in UserVaultKeyset.objects.values_list("public_jwk", flat=True).iterator():
+        keys["people"].add(_key_alg(jwk), (crypto_policy.PERSON,))
+    for dk in RunnerDeviceKey.objects.filter(status=RunnerDeviceKey.ACTIVE).exclude(ecdh_jkt="").iterator():
+        keys["machines"].add(_key_alg(dk.ecdh_public_jwk), (crypto_policy.device_principal(dk),))
+    for jwk in SessionKey.objects.values_list("public_jwk", flat=True).iterator():
+        keys["conversations"].add(_key_alg(jwk), (crypto_policy.CONVERSATION,))
+
+    vaults: dict[str, dict[str, _Tally]] = defaultdict(lambda: {"wraps": _Tally(), "sealed": _Tally()})
+    agent_vault = dict(Vault.objects.filter(kind=Vault.AGENT).values_list("agent_id", "id"))
+
+    def vault_of_agent(agent_id) -> str:
+        return f"vault:{agent_vault[agent_id]}" if agent_id in agent_vault else f"agent:{agent_id}"
+
+    current_kv = dict(Agent.objects.filter(zk_kv__gt=0).values_list("pk", "zk_kv"))
+    for w in (AgentVaultWrap.objects.exclude(kind="recovery").select_related("device_key").iterator()):
+        if current_kv.get(w.agent_id) == w.kv:
+            vaults[vault_of_agent(w.agent_id)]["wraps"].add(w.wrap.get("alg", "unknown"), _wrap_principal(w))
+    ws_kv = dict(Vault.objects.filter(kind=Vault.WORKSPACE).values_list("pk", "kv"))
+    for w in VaultKeyWrap.objects.exclude(kind="recovery").select_related("device_key").iterator():
+        if ws_kv.get(w.vault_id) == w.kv:
+            vaults[f"vault:{w.vault_id}"]["wraps"].add(w.wrap.get("alg", "unknown"), _wrap_principal(w))
+    for agent_id, value in AgentCredential.objects.filter(value_zk__startswith="zks").values_list(
+            "agent_id", "value_zk").iterator():
+        for kind, alg in sealed_entry_algs(value):
+            vaults[vault_of_agent(agent_id)]["sealed"].add(alg, crypto_policy.sealed_entry_principals(kind))
+
+    other = {name: _Tally() for name in ("aws_sealed_keys", "chat_secrets", "connections")}
+    sources = (("aws_sealed_keys", AwsSealedKey.objects.values_list("value_zk", flat=True)),
+               ("chat_secrets", SessionSecret.objects.values_list("value_zk", flat=True)),
+               ("connections", Connection.objects.exclude(sealed="").values_list("sealed", flat=True)),
+               ("connections", Connection.objects.exclude(access_sealed="").values_list("access_sealed", flat=True)))
+    for name, qs in sources:
+        for value in qs.iterator():
+            for kind, alg in sealed_entry_algs(value):
+                other[name].add(alg, crypto_policy.sealed_entry_principals(kind))
+
+    conv = {"wraps": _Tally(), "messages": _Tally()}
+    for wrap in SessionKeyWrap.objects.values_list("wrap", flat=True).iterator():
+        conv["wraps"].add((wrap or {}).get("alg", "unknown"), (crypto_policy.PERSON,))
+    for alg, n in conversation_keys.message_algs().items():
+        conv["messages"].add(alg, (crypto_policy.CONVERSATION,), n)
+
+    out = {
+        "policy": crypto_policy.policy(),
+        "keys": {k: t.out() for k, t in keys.items()},
+        "vaults": {v: {k: t.out() for k, t in parts.items()} for v, parts in sorted(vaults.items())},
+        "sealed_elsewhere": {k: t.out() for k, t in other.items()},
+        "conversations": {k: t.out() for k, t in conv.items()},
+    }
+    out["totals"] = {"disallowed": (
+        sum(t.disallowed for t in keys.values()) + sum(t.disallowed for t in other.values())
+        + sum(t.disallowed for t in conv.values())
+        + sum(t.disallowed for parts in vaults.values() for t in parts.values()))}
+    return out

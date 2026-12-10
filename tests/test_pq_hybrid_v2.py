@@ -1,4 +1,6 @@
-"""Hybrid post-quantum vault formats: canopy-web READS them and writes none.
+"""Hybrid post-quantum vault formats: canopy-web READS them and writes none, and its write
+gates refuse them by policy (dormant by the decision in
+docs/design/crypto-agility.md: the registry entry "ecdh-es+mlkem1024" stays, disabled).
 
 The NORMATIVE definition is docs/vault/zk-v2/zk_v2_reference.py (wraps, `zks2`,
 endorsement v2) and docs/vault/chat-v2/chat_v2_reference.py (`cc2`, `cf2`, `cfb2`);
@@ -172,12 +174,14 @@ def test_the_vault_takes_a_hybrid_wrap_of_vk():
 def test_zks2_is_a_sealed_value_everywhere_zks1_is():
     s = O["sealed_value"]
     assert zk_seal.is_sealed(s) and zk_seal.is_sealed("zks1:x") and not zk_seal.is_sealed("zk1:x")
-    assert zk_seal.check_sealed_value(s, "gog-token") == s
+    assert zk_seal.check_sealed_value(s, "gog-token", policy=False) == s
+    with pytest.raises(ZkError, match="not allowed"):  # dormant: no write takes it
+        zk_seal.check_sealed_value(s, "gog-token")
     assert zk_seal.sealed_targets(s) == {("device", I["device_jkt"]), ("member", "7")}
     assert zk_seal.sealed_kv(s) == 1
     kept, dropped = zk_seal.keep_only(s, {("member", "7")})
     assert kept.startswith("zks2:") and dropped == {("device", I["device_jkt"])}
-    assert zk_seal.check_sealed_value(kept) == kept
+    assert zk_seal.check_sealed_value(kept, policy=False) == kept
     user, useed = _priv(I["user_priv_scalar_hex"]), bytes.fromhex(I["user_mlkem_seed_hex"])
     assert ref.open_sealed_value(kept, "42", "gog-token", "member", "7", user, useed) == "minted-token"
     with pytest.raises(ZkError, match="does not hold"):
@@ -200,16 +204,16 @@ def _rebody(value: str, change) -> str:
     lambda b: b["r"][0].update(kem_kt="short"),
 ])
 def test_a_malformed_zks2_is_refused(change):
-    with pytest.raises(ZkError):
-        zk_seal.check_sealed_value(_rebody(O["sealed_value"], change))
+    with pytest.raises(ZkError, match="zks2|kct|kem_kt|sealed value|r\\[0\\]"):
+        zk_seal.check_sealed_value(_rebody(O["sealed_value"], change), policy=False)
 
 
 def test_a_zks1_body_under_the_zks2_prefix_is_refused_and_the_reverse():
     v1 = json.loads((ROOT / "docs/vault/zk-v1/zk_v1_vectors.json").read_text())["outputs"]["sealed_value"]
     with pytest.raises(ZkError):
-        zk_seal.check_sealed_value("zks2:" + v1[5:])
+        zk_seal.check_sealed_value("zks2:" + v1[5:], policy=False)
     with pytest.raises(ZkError):
-        zk_seal.check_sealed_value("zks1:" + O["sealed_value"][5:])
+        zk_seal.check_sealed_value("zks1:" + O["sealed_value"][5:], policy=False)
 
 
 def test_a_zks2_for_every_recipient_fits():
@@ -219,7 +223,7 @@ def test_a_zks2_for_every_recipient_fits():
             "r": [{**entry, "target": f"t{i}"} for i in range(zk_seal.MAX_RECIPIENTS)]}
     value = "zks2:" + ref.b64u(json.dumps(body, separators=(",", ":")).encode())
     assert len(value) > zk.MAX_VALUE_ZK_LEN
-    assert zk_seal.check_sealed_value(value) == value
+    assert zk_seal.check_sealed_value(value, policy=False) == value
 
 
 def test_endorsement_v2_verifies_only_as_v2():
@@ -245,12 +249,14 @@ def test_endorsement_v2_verifies_only_as_v2():
 def test_a_cc2_row_is_a_sealed_envelope():
     assert conversation_keys.is_envelope(C["outputs"]["sealed"])
     assert conversation_keys.is_envelope(C["outputs"]["sealed_with_role"])
-    assert not conversation_keys.is_envelope("cc3:x")
+    assert not conversation_keys.is_envelope("cc4:x")  # cc3 is chat-v3 (tests/test_crypto_agility.py)
 
 
 def test_a_hybrid_conversation_key_wrap_is_taken_with_its_seed_or_without():
     w = C["outputs"]["wrap"]  # scalar || seed: 96 bytes
-    assert conversation_keys._check_key_wrap(w) == w
+    with pytest.raises(ecdh_es.ShapeError, match="not allowed"):  # dormant: no write takes it
+        conversation_keys._check_key_wrap(w)
+    assert conversation_keys._check_key_wrap(w, policy=False) == w
     assert len(ecdh_es.unb64u(w["ct"])) == 96 + 16
     # A classical key wrapped hybrid (32 bytes) is still a key …
     conv = _priv(C["inputs"]["conversation_priv_scalar_hex"])
@@ -259,12 +265,12 @@ def test_a_hybrid_conversation_key_wrap_is_taken_with_its_seed_or_without():
     scalar = conv.private_numbers().private_value.to_bytes(32, "big")
     w32 = ref.wrap_hybrid(scalar, person.public_key(), user_ek, C["outputs"]["wrap_info"], _priv("2e" * 32), None,
                           bytes(12))
-    assert conversation_keys._check_key_wrap(w32) == w32
+    assert conversation_keys._check_key_wrap(w32, policy=False) == w32
     # … any other length is not, and a classical wrap still holds only a scalar.
     w64 = ref.wrap_hybrid(bytes(64), person.public_key(), user_ek, C["outputs"]["wrap_info"], _priv("2e" * 32), None,
                           bytes(12))
     with pytest.raises(ecdh_es.ShapeError):
-        conversation_keys._check_key_wrap(w64)
+        conversation_keys._check_key_wrap(w64, policy=False)
     v1 = json.loads((ROOT / "docs/vault/chat-v1/chat_v1_vectors.json").read_text())["outputs"]["wrap"]
     assert conversation_keys._check_key_wrap(v1) == v1
 
@@ -274,7 +280,22 @@ def _attachment():
     return mock.Mock(pk=i["attachment"], uploaded_by_id=i["user_id"]), i["conversation"]
 
 
-def test_cf2_and_cfb2_pass_the_shape_checks_for_their_own_attachment_only():
+@pytest.fixture
+def hybrid_allowed(settings):
+    """The dormant hybrid, allowed for conversation keys by a policy override: the shape
+    checks still read it (the default policy refuses it at a write)."""
+    settings.CRYPTO_POLICY = {"kem": {"conversation": ["ecdh-es", "ecdh-es+mlkem1024"]}}
+
+
+def test_cf2_and_cfb2_are_refused_by_the_default_policy():
+    row, conv = _attachment()
+    with pytest.raises(private_attachments.SealedRefused, match="not allowed"):
+        private_attachments.check_sealed_name(C["outputs"]["sealed_name"], row, conv)
+    with pytest.raises(private_attachments.SealedRefused, match="not allowed"):
+        private_attachments.check_sealed_blob(ref.unb64u(C["outputs"]["blob_b64u"]), row, conv, max_bytes=100_000)
+
+
+def test_cf2_and_cfb2_pass_the_shape_checks_for_their_own_attachment_only(hybrid_allowed):
     row, conv = _attachment()
     name, blob = C["outputs"]["sealed_name"], ref.unb64u(C["outputs"]["blob_b64u"])
     assert private_attachments.check_sealed_name(name, row, conv) == name
@@ -286,7 +307,7 @@ def test_cf2_and_cfb2_pass_the_shape_checks_for_their_own_attachment_only():
         private_attachments.check_sealed_blob(blob, other, conv, max_bytes=100_000)
 
 
-def test_a_v2_envelope_under_a_v1_prefix_or_magic_is_refused():
+def test_a_v2_envelope_under_a_v1_prefix_or_magic_is_refused(hybrid_allowed):
     row, conv = _attachment()
     name, blob = C["outputs"]["sealed_name"], ref.unb64u(C["outputs"]["blob_b64u"])
     with pytest.raises(private_attachments.SealedRefused):

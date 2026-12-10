@@ -195,9 +195,9 @@ def put_sealed_attachment(request: HttpRequest, attachment_id: uuid.UUID,
         raise HttpError(422, ATTACHMENTS_KEYLESS)
     blob = file.read()
     try:
-        private_attachments.check_sealed_name(sealed_name, attachment, key.conversation)
+        private_attachments.check_sealed_name(sealed_name, attachment, key.conversation, key_jwk=key.public_jwk)
         private_attachments.check_sealed_blob(
-            blob, attachment, key.conversation,
+            blob, attachment, key.conversation, key_jwk=key.public_jwk,
             max_bytes=private_attachments.max_blob_bytes(settings.ATTACHMENT_MAX_UPLOAD_BYTES))
     except private_attachments.SealedRefused as exc:
         raise HttpError(422, str(exc)) from exc

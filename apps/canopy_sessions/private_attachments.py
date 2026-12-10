@@ -28,7 +28,11 @@ docs/architecture/tenancy-sensitive-conversations.md § Sensitive conversations 
 
 The hybrid post-quantum forms `cf2:` / `cfb2` (docs/vault/chat-v2/chat_v2_reference.py
 §4, §5: `alg` "ecdh-es+mlkem1024", a 1568-byte `kct` beside `epk`) are accepted by the
-same checks; nothing writes them yet.
+same checks' shape, and refused at a write by `crypto_policy` (the hybrid is dormant).
+`cf3:` / `cfb3` (docs/vault/chat-v3/chat_v3_reference.py §4, §5) name their alg from the
+registry (`apps/common/crypto_registry.py`): "rsa-oaep-4096" for an RSA conversation key,
+"ecdh-es" for a P-256 one; their info strings are chat-v3's. Every version's alg must be
+one `crypto_policy` allows for a conversation key. Nothing here writes any of them.
 """
 from __future__ import annotations
 
@@ -46,6 +50,7 @@ from django.http import HttpResponse
 from django.utils import timezone
 from ninja.errors import HttpError
 
+from apps.common import crypto_policy, crypto_registry
 from apps.harness.models import Turn
 
 from . import attachment_storage
@@ -58,7 +63,14 @@ BLOB_MAGIC = b"cfb1"
 #: chat-v2: the same, sealed with the hybrid KEM.
 NAME_PREFIX_V2 = "cf2:"
 BLOB_MAGIC_V2 = b"cfb2"
-_ALG_V1, _ALG_HYBRID, _KCT_LEN = "ecdh-es", "ecdh-es+mlkem1024", 1568
+#: chat-v3: the same, sealed with any registry alg.
+NAME_PREFIX_V3 = "cf3:"
+BLOB_MAGIC_V3 = b"cfb3"
+_ALG_V1, _ALG_HYBRID = crypto_registry.ECDH_ES, crypto_registry.ECDH_ES_MLKEM1024
+#: The algs each version's envelopes may name (v3: any in the registry).
+_VERSION_ALGS = {1: {_ALG_V1}, 2: {_ALG_HYBRID}, 3: set(crypto_registry.KEMS)}
+_NAME_PREFIXES = {NAME_PREFIX: 1, NAME_PREFIX_V2: 2, NAME_PREFIX_V3: 3}
+_BLOB_MAGICS = {BLOB_MAGIC: 1, BLOB_MAGIC_V2: 2, BLOB_MAGIC_V3: 3}
 #: The most a sealed name may be: a 255-character name and its type, sealed. A v2 name
 #: also carries a 1568-byte kct (~2.1 KB in base64url, ~2.8 KB once the JSON is encoded).
 MAX_SEALED_NAME = 4096
@@ -119,56 +131,74 @@ def _unb64u(value: str) -> bytes:
 _B64U = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
 
 
-def _check_binding(body, attachment: Attachment, conversation, *, v2: bool = False) -> None:
+def _check_binding(body, attachment: Attachment, conversation, *, version: int = 1,
+                   key_jwk: dict | None = None) -> None:
+    """The envelope is for THIS attachment, its alg is one its version may name (and, given
+    the conversation's public key `key_jwk`, one that key receives), its alg's fields are
+    the right shape (the registry's check), and policy lets a conversation key receive that
+    alg."""
     if not isinstance(body, dict):
         raise SealedRefused("not an envelope")
     want = {"c": str(conversation), "a": str(attachment.pk), "u": str(attachment.uploaded_by_id)}
     for k, v in want.items():
         if body.get(k) != v:
             raise SealedRefused("this envelope is sealed for another file")
-    if body.get("alg") != (_ALG_HYBRID if v2 else _ALG_V1):
-        raise SealedRefused("not an ecdh-es+mlkem1024 envelope" if v2 else "not an ecdh-es envelope")
-    for k in ("epk", "n"):
-        _unb64u(body.get(k))
-    if len(_unb64u(body["epk"])) != 65 or len(_unb64u(body["n"])) != 12:
-        raise SealedRefused("not an ecdh-es envelope")
-    if v2 and len(_unb64u(body.get("kct"))) != _KCT_LEN:
-        raise SealedRefused("not an ecdh-es+mlkem1024 envelope")
+    alg = body.get("alg")
+    if not isinstance(alg, str) or alg not in _VERSION_ALGS[version]:
+        raise SealedRefused(f"not an {' / '.join(sorted(_VERSION_ALGS[version]))} envelope")
+    if key_jwk is not None and not crypto_registry.key_takes(alg, key_jwk):
+        raise SealedRefused(f"an {alg} envelope is not sealed to this conversation's key")
+    entry = crypto_registry.kem(alg)
+    try:
+        if any(k not in body for k in entry.fields | {"n"}):
+            raise crypto_registry.ShapeError(f"an {alg} envelope has {sorted(entry.fields | {'n'})}")
+        entry.check_fields(body, "envelope")
+        if len(crypto_registry.unb64u(body["n"])) != 12:
+            raise crypto_registry.ShapeError("n must be a 12-byte nonce")
+    except crypto_registry.ShapeError as exc:
+        raise SealedRefused(f"not an {alg} envelope: {exc}") from None
+    try:
+        crypto_policy.require("kem", alg, crypto_policy.CONVERSATION, "sealed file")
+    except crypto_policy.AlgRefused as exc:
+        raise SealedRefused(str(exc)) from None
 
 
-def check_sealed_name(value: str, attachment: Attachment, conversation) -> str:
-    """`value` when it is a `cf1:` envelope sealed for THIS attachment (conversation,
-    attachment id, uploader); else SealedRefused. canopy-web checks its shape only."""
-    v2 = isinstance(value, str) and value.startswith(NAME_PREFIX_V2)
-    prefix, limit = (NAME_PREFIX_V2, MAX_SEALED_NAME_V2) if v2 else (NAME_PREFIX, MAX_SEALED_NAME)
-    if not isinstance(value, str) or not value.startswith(prefix) or len(value) > limit:
+def check_sealed_name(value: str, attachment: Attachment, conversation, *, key_jwk: dict | None = None) -> str:
+    """`value` when it is a `cf1:` / `cf2:` / `cf3:` envelope sealed for THIS attachment
+    (conversation, attachment id, uploader); else SealedRefused. canopy-web checks its
+    shape only."""
+    prefix = next((p for p in _NAME_PREFIXES if isinstance(value, str) and value.startswith(p)), None)
+    version = _NAME_PREFIXES.get(prefix, 1)
+    limit = MAX_SEALED_NAME if version == 1 else MAX_SEALED_NAME_V2
+    if prefix is None or len(value) > limit:
         raise SealedRefused("not a sealed name")
     try:
         body = json.loads(_unb64u(value[len(prefix):]))
     except ValueError as exc:
         raise SealedRefused("not a sealed name") from exc
-    _check_binding(body, attachment, conversation, v2=v2)
+    _check_binding(body, attachment, conversation, version=version, key_jwk=key_jwk)
     if len(_unb64u(body.get("ct"))) < 17:
         raise SealedRefused("not a sealed name")
     return value
 
 
-def check_sealed_blob(blob: bytes, attachment: Attachment, conversation, *, max_bytes: int) -> None:
+def check_sealed_blob(blob: bytes, attachment: Attachment, conversation, *, max_bytes: int,
+                      key_jwk: dict | None = None) -> None:
     """A `cfb1` blob sealed for THIS attachment: magic, a header naming it, and a
     ciphertext with its tag; never bigger than `max_bytes`. SealedRefused otherwise."""
     if len(blob) > max_bytes:
         raise SealedRefused("the sealed copy is larger than the limit")
-    if len(blob) < 8 or blob[:4] not in (BLOB_MAGIC, BLOB_MAGIC_V2):
+    if len(blob) < 8 or bytes(blob[:4]) not in _BLOB_MAGICS:
         raise SealedRefused("not a sealed file")
-    v2 = blob[:4] == BLOB_MAGIC_V2
+    version = _BLOB_MAGICS[bytes(blob[:4])]
     (n,) = struct.unpack(">I", blob[4:8])
-    if n <= 0 or n > (MAX_BLOB_HEADER_V2 if v2 else MAX_BLOB_HEADER) or len(blob) < 8 + n + 16:
+    if n <= 0 or n > (MAX_BLOB_HEADER if version == 1 else MAX_BLOB_HEADER_V2) or len(blob) < 8 + n + 16:
         raise SealedRefused("not a sealed file")
     try:
         header = json.loads(blob[8:8 + n].decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
         raise SealedRefused("not a sealed file") from exc
-    _check_binding(header, attachment, conversation, v2=v2)
+    _check_binding(header, attachment, conversation, version=version, key_jwk=key_jwk)
 
 
 def max_blob_bytes(max_upload: int) -> int:

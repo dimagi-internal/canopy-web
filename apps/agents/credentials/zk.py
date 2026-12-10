@@ -33,7 +33,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.common import ecdh_es
+from apps.common import crypto_registry, ecdh_es
 from apps.harness import device_keys
 from apps.harness.models import RunnerDeviceKey
 from apps.passkeys.models import Passkey, UserVaultKeyset
@@ -104,24 +104,21 @@ def check_value_zk(value, name: str = "value") -> str:
     return value
 
 
-def check_ecdh_wrap(wrap, what: str = "wrap") -> dict:
-    """{"alg": "ecdh-es", "epk": 65-byte uncompressed point, "n": 12, "ct": 48}, or the
-    hybrid post-quantum wrap (zk-v2 §3) — the same plus "kct", a 1568-byte ML-KEM-1024
-    ciphertext: {"alg": "ecdh-es+mlkem1024", "epk", "kct", "n", "ct"}."""
-    alg = wrap.get("alg") if isinstance(wrap, dict) else None
-    if alg == ecdh_es.ALG_HYBRID:
-        _keys(wrap, {"alg", "epk", "kct", "n", "ct"}, what)
-        _exact(wrap["kct"], ecdh_es.KCT_LEN, f"{what}.kct")
-    else:
-        _keys(wrap, {"alg", "epk", "n", "ct"}, what)
-        if alg != ecdh_es.ALG_V1:
-            raise _shape(f"{what}: alg must be 'ecdh-es' or 'ecdh-es+mlkem1024'")
-    epk = b64u_bytes(wrap["epk"], f"{what}.epk")
-    if len(epk) != POINT_LEN or epk[0] != 0x04:
-        raise _shape(f"{what}.epk must be a 65-byte uncompressed P-256 point")
-    _exact(wrap["n"], NONCE_LEN, f"{what}.n")
-    _exact(wrap["ct"], WRAPPED_LEN, f"{what}.ct")
-    return dict(wrap)
+def check_key_wrap(wrap, what: str = "wrap") -> dict:
+    """A wrap of a 32-byte key (VK) to a device or member, by its registry alg
+    (`apps/common/crypto_registry.py`): {"alg": "rsa-oaep-4096", "kid", "wk": 512 bytes,
+    "n", "ct": 48} (zk-v3 §3), {"alg": "ecdh-es", "epk": 65-byte uncompressed point, "n": 12,
+    "ct": 48} (zk-v1 §3), or the dormant hybrid {"alg": "ecdh-es+mlkem1024", "epk", "kct":
+    1568 bytes, "n", "ct"} (zk-v2 §3). Shape only: whether policy lets this alg be WRITTEN
+    for its recipient is `vault_engine.parse_wraps`'s question."""
+    try:
+        return crypto_registry.check_envelope(wrap, what=what, plaintext_len=KEY_LEN, on_curve=False)
+    except crypto_registry.ShapeError as exc:
+        raise _shape(str(exc)) from None
+
+
+#: The name callers have used since zk-v1, when every wrap was ECDH-ES.
+check_ecdh_wrap = check_key_wrap
 
 
 def check_recovery_wrap(wrap, what: str = "wrap") -> dict:
