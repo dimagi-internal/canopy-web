@@ -70,8 +70,10 @@ def test_the_relay_unit_hides_the_brokers_and_has_no_privileges(tb):
     props = [a.split("=", 1)[1] for a in argv if a.startswith("--property=")]
     assert "NoNewPrivileges=yes" in props and "ProtectHome=tmpfs" in props
     hidden = next(p for p in props if p.startswith("InaccessiblePaths="))
-    for path in ("/run/canopy-kms", "/run/canopy-jobs", "/run/canopy-aws", "/etc/canopy-runner"):
+    for path in ("/run/canopy-kms", "/run/canopy-jobs", "/run/canopy-turns", "/etc/canopy-runner"):
         assert path in hidden
+    # The AWS broker answers a turn user itself (aws_broker.turn_caller), so its socket stays visible.
+    assert "/run/canopy-aws" not in hidden
     # The environment never rides on the unit: any local user can read a unit's properties.
     assert not any(a.startswith("--setenv=") and not a.startswith("--setenv=HOME=") for a in argv)
     assert argv[-4:] == ["/usr/bin/python3", tb.RELAY, "--turn-host",

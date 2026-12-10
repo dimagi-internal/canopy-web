@@ -326,3 +326,92 @@ def test_stdlib_only():
 
 def test_only_the_read_only_role_is_vended(ab):
     assert {name for name, _ in ab.ROLES.values()} == {"labs-jj-observe-readonly"}
+
+
+# ── a turn user on a tree runner (the turn broker's `ct-<runner>-<agent>`) ─────────────────
+
+TURN_USERS = {2001: "ct-dimagi-ada", 2002: "ct-dimagi-hal", 2003: "ct-dimagi-eva",
+              2004: "ct-agent-hal-hal", 2005: "someone", 2006: "ct-gone-ada"}
+CHARTER_TAIL = ("|f-1|{jkt}|858923557655|arn:aws:iam::858923557655:role/canopy-fleet-x|jj@example.org"
+                "|scope=tree|2026-12-10T12:19:27Z")
+
+
+def _users(uid):
+    return TURN_USERS.get(uid, "")
+
+
+def charter(ab, tree="dimagi", key="k-tree", signer=VOUCHER, by=None, tail=CHARTER_TAIL):
+    jkt = ab.thumbprint(KEYS[key])
+    statement = f"canopy-vault/v1/charter|{tree}" + tail.format(jkt=jkt)
+    return {"statement": statement, "by_jkt": by or ab.thumbprint(_jwk(VOUCHER)), "sig": _sign(signer, statement)}
+
+
+TREE_RUNNERS = {**RUNNERS, 1001: {**RUNNERS[1001], "workspace": "dimagi"}}
+
+
+def _ask_turn(ab, sts, cache, uid, **req):
+    return ab.answer(json.dumps(req).encode(), uid, TREE_RUNNERS, sts, cache, FakeKms(), user_of=_users)
+
+
+def test_turn_broker_and_aws_broker_name_turn_users_alike(ab):
+    spec = importlib.util.spec_from_file_location("turn_broker", _DIR / "turn_broker.py")
+    tb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tb)  # type: ignore[union-attr]
+    for rid, slug in [("dimagi", "ada"), ("marshellis", "a-very-long-agent-name-indeedx"), ("x", "hal")]:
+        assert ab.turn_user(rid, slug) == tb.turn_user(rid, slug)
+
+
+def test_adas_turn_user_on_a_tree_runner_gets_it_with_her_vouch(ab):
+    sts = FakeSts()
+    out = _ask_turn(ab, sts, ab.Cache(), 2001, role="labs-read", vouches=[vouch(ab, "ada", key="k-tree")])
+    assert "AccessKeyId" in out
+    (call,) = sts.calls
+    assert call["source_identity"] == "canopy-agent-ada"
+    assert call["tags"] == {"runner": "cloud-ec2-2", "agent": "ada", "delivery": "box"}
+
+
+def test_a_turn_user_gets_it_with_the_trees_fleet_charter(ab):
+    sts = FakeSts()
+    assert "AccessKeyId" in _ask_turn(ab, sts, ab.Cache(), 2002, role="labs-read", charters=[charter(ab)])
+    assert sts.calls[0]["source_identity"] == "canopy-agent-hal"
+
+
+@pytest.mark.parametrize("uid, req, why", [
+    (2003, {"role": "labs-read"}, "nor the turn user"),          # eva is in no role
+    (2005, {"role": "labs-read"}, "nor the turn user"),
+    (2004, {"role": "labs-read"}, "nor the turn user"),          # an agent runner's name, not a tree's
+    (2006, {"role": "labs-read"}, "nor the turn user"),          # a tree runner that is not here
+    (1001, {"role": "labs-read", "agent": "ada"}, "several agents"),   # the tree runner itself
+    (2001, {"role": "labs-read", "agent": "hal"}, "another agent"),
+    (2001, {"role": "labs-config"}, "does not vend"),
+])
+def test_turn_users_refused_without_asking_aws(ab, uid, req, why):
+    sts = FakeSts()
+    req = {**req, "vouches": [vouch(ab, "ada", key="k-tree"), vouch(ab, "hal", key="k-tree")],
+           "charters": [charter(ab)]}
+    out = _ask_turn(ab, sts, ab.Cache(), uid, **req)
+    assert why in out["error"] and out["refused"] is True
+    assert sts.calls == []
+
+
+@pytest.mark.parametrize("make", [
+    pytest.param(lambda ab: [], id="none"),
+    pytest.param(lambda ab: [charter(ab, tree="marshellis")], id="another-tree"),
+    pytest.param(lambda ab: [charter(ab, key="k-hal")], id="another-key"),
+    pytest.param(lambda ab: [charter(ab, signer=STRANGER)], id="forged"),
+    pytest.param(lambda ab: [charter(ab, signer=STRANGER, by=ab.thumbprint(_jwk(STRANGER)))], id="not-pinned"),
+    pytest.param(lambda ab: [charter(ab, tail=CHARTER_TAIL.replace("scope=tree", "scope=one"))], id="scope"),
+    pytest.param(lambda ab: [{**charter(ab), "statement": "canopy-vault/v1/endorse|5|device|x|x"}], id="not-a-charter"),
+    pytest.param(lambda ab: "nope", id="not-a-list"),
+])
+def test_a_turn_user_is_refused_without_a_charter_for_this_tree_and_key(ab, make):
+    sts = FakeSts()
+    out = _ask_turn(ab, sts, ab.Cache(), 2002, role="labs-read", charters=make(ab))
+    assert "vouched" in out["error"] and out["refused"] is True and sts.calls == []
+
+
+def test_a_charter_does_not_stand_in_for_an_agents_own_runner(ab):
+    sts = FakeSts()
+    out = ab.answer(json.dumps({"role": "labs-read", "charters": [charter(ab, key="k-hal")]}).encode(),
+                    1002, TREE_RUNNERS, sts, ab.Cache(), FakeKms(), user_of=_users)
+    assert out["refused"] is True and sts.calls == []

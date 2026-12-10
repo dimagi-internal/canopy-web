@@ -177,11 +177,15 @@ A runner's turn cannot reach the instance role (it reads the runner seed secrets
 (root, uid from `SO_PEERCRED`) assumes the read-only role for it and hands back an hour of keys in
 `credential_process` shape; its module docstring is the spec. **Only an agent with a runner of its own gets
 one** (`agent:<slug>`, and the agent must be listed for the role in `aws_broker.ROLES`): there the uid IS the
-agent. A tree runner is always refused, because all its agents share one uid. **And a person must have
+agent. A tree runner is always refused itself, because its agents' turns may share its uid; with the turn broker
+on, though, an agent's turns run as its own turn user (`ct-<runner>-<agent>`, made only by root), and the broker
+treats that uid as the agent on that tree runner (`aws_broker.turn_caller`). **And a person must have
 vouched for that runner for that agent**: the request carries the agent's device endorsements (`canopy aws
 credentials` reads them from `GET /api/agents/{slug}/aws-credentials/vouches`), and the broker itself verifies
 one signed by a key pinned in `aws_broker.VOUCHERS` over the agent's id (`AGENT_IDS`) and the thumbprint of
-the runner's own KMS key, read from KMS, never from the request (`aws_broker.vouched`). It is the vouch a person
+the runner's own KMS key, read from KMS, never from the request (`aws_broker.vouched`). For a turn user on a
+tree runner, the person's fleet charter for that tree, signed over the same key, also counts
+(`aws_broker.chartered`): the agents the role is for are already the reviewed list in `ROLES`. It is the vouch a person
 makes when they give the agent's vault to the runner; canopy-web only relays it and cannot make one. The KMS key
 outlives the instance (`ecdh-kms.cfn.yaml` retains it), so a replaced machine, or a fleet member using its
 fleet's key, needs no new vouch; deleting a vouch in canopy-web does not stop the broker, so withdraw it by
