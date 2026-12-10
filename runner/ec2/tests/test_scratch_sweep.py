@@ -444,7 +444,8 @@ def hygiene(cloud_runner, monkeypatch):
     monkeypatch.setenv("DISK_SWEEP", "1")
     calls = []
     monkeypatch.setattr(cr, "sweep_scratch", lambda: calls.append("sweep") or {"freed": 0, "kept": []})
-    monkeypatch.setattr(cr, "_prune_caches", lambda: calls.append("prune"))
+    monkeypatch.setattr(cr, "_prune_caches",
+                        lambda idle=True: calls.append("prune" if idle else "prune-busy"))
     monkeypatch.setattr(cr, "_start_hygiene", lambda target: target())
     pct = {"v": 50}
     monkeypatch.setattr(cr.shutil, "disk_usage",
@@ -481,12 +482,16 @@ def test_off_switch(hygiene, monkeypatch):
     assert cr.maybe_sweep_disk(now=1000.0) is False and calls == []
 
 
-def test_a_full_disk_is_swept_while_turns_run_but_its_caches_are_left(hygiene, monkeypatch):
+def test_a_full_disk_is_swept_while_turns_run_and_its_caches_pruned_as_bootstrap_does(
+        hygiene, monkeypatch):
+    """A box that always has a turn running never reached its caches (3.7 GB of uv on
+    cloud-ec2-live at 100%): at fail it prunes them, without --idle — only what
+    nothing references, as bootstrap does beside running turns."""
     cr, calls, pct = hygiene
     pct["v"] = 95
     monkeypatch.setattr(cr, "_in_flight_ids", lambda: ["t"])
     assert cr.maybe_sweep_disk(now=1000.0) is True
-    assert calls == ["sweep"]
+    assert calls == ["sweep", "prune-busy"]
 
 
 def test_never_while_a_turn_runs_below_fail(hygiene):
@@ -755,3 +760,96 @@ def test_each_checkout_in_a_scratch_dir_is_judged_idle_on_its_own(box):
     assert parent.exists() and (idle / "README").exists()
     assert not idle_nm.exists()
     assert busy_nm.exists()
+
+
+# ── pressure: the ages step down until the disk has room ───────────────────────
+
+HOUR = 3600.0
+
+
+def _pressure(cr, monkeypatch, readings):
+    """The disk reads each of `readings` in turn, then the last one for ever."""
+    seq = list(readings)
+    monkeypatch.setattr(cr, "_disk_pct", lambda: seq.pop(0) if len(seq) > 1 else seq[0])
+
+
+def test_with_room_a_two_day_old_checkout_stays(box, monkeypatch):
+    cr, scratch, work, origin, _ = box
+    co = _clone(origin, work / "scratch" / "webconnect")
+    _age(co, time.time() - 2 * DAY)
+    monkeypatch.setattr(cr, "_disk_pct", lambda: 50.0)
+    cr.sweep_scratch()
+    assert co.exists()
+
+
+def test_under_pressure_a_saved_checkout_idle_past_a_rung_goes(box, monkeypatch):
+    """A week is too long on a busy box: nearly every checkout is touched within one,
+    so at warn the sweep steps its ages down and removes what can be re-cloned."""
+    cr, scratch, work, origin, _ = box
+    co = _clone(origin, work / "scratch" / "webconnect")
+    _age(co, time.time() - 2 * DAY)
+    monkeypatch.setattr(cr, "_disk_pct", lambda: 95.0)
+    cr.sweep_scratch()
+    assert not co.exists()
+
+
+def test_under_pressure_unsaved_work_still_stays(box, monkeypatch):
+    cr, scratch, work, origin, _ = box
+    co = _clone(origin, work / "scratch" / "mine")
+    (co / "new.txt").write_text("only here\n")
+    _commit(co, "unpushed")
+    _age(co, time.time() - 2 * DAY)
+    monkeypatch.setattr(cr, "_disk_pct", lambda: 95.0)
+    report = cr.sweep_scratch()
+    assert co.exists()
+    assert any("commits on no remote" in k["reason"] for k in report["kept"])
+
+
+def test_under_pressure_nothing_younger_than_the_floor_goes(box, monkeypatch):
+    cr, scratch, work, origin, _ = box
+    co = _clone(origin, work / "scratch" / "fresh")
+    _age(co, time.time() - min(cr.SWEEP_PRESSURE_RUNGS_SECONDS) / 2)
+    monkeypatch.setattr(cr, "_disk_pct", lambda: 99.0)
+    cr.sweep_scratch()
+    assert co.exists()
+
+
+def test_the_rungs_stop_once_the_disk_has_room(box, monkeypatch):
+    """Oldest first: the 3-day-idle checkout goes, the disk drops under warn, and the
+    20-hour-idle one is left for another day."""
+    cr, scratch, work, origin, _ = box
+    older = _clone(origin, work / "scratch" / "a-older")
+    newer = _clone(origin, work / "scratch" / "b-newer")
+    _age(older, time.time() - 3.5 * DAY)
+    _age(newer, time.time() - 20 * HOUR)
+    state = {"pct": 95.0}
+    monkeypatch.setattr(cr, "_disk_pct", lambda: state["pct"])
+    real = cr._reap
+    monkeypatch.setattr(cr, "_reap", lambda p: (real(p), state.update(pct=70.0))[0])
+    cr.sweep_scratch()
+    assert not older.exists() and newer.exists()
+
+
+def test_under_pressure_a_chat_whose_transcript_moved_today_stays(box, monkeypatch):
+    cr, _scratch, work, *_ = box
+    path, _turn = _session(cr)
+    _age(path, time.time() - 2 * DAY)
+    tdir = cr.CLAUDE_PROJECTS_HOME / cr._encode_project_dir(path)
+    tdir.mkdir(parents=True)
+    (tdir / "s.jsonl").write_text("{}\n")
+    monkeypatch.setattr(cr, "_disk_pct", lambda: 95.0)
+    cr.sweep_scratch()
+    assert path.exists()
+
+
+def test_under_pressure_dependency_dirs_go_after_the_floor(box, monkeypatch):
+    cr, scratch, work, origin, _ = box
+    co = _clone(origin, work / "scratch" / "app")
+    (co / "new.txt").write_text("only here\n")
+    _commit(co, "unpushed")                    # kept for its work ...
+    (co / "package.json").write_text("{}")
+    (co / "node_modules" / "x").mkdir(parents=True)
+    _age(co, time.time() - 20 * HOUR)
+    monkeypatch.setattr(cr, "_disk_pct", lambda: 95.0)
+    cr.sweep_scratch()
+    assert co.exists() and not (co / "node_modules").exists()  # ... but not its install

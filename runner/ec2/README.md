@@ -597,8 +597,14 @@ installed — 33 canopy, 24 ace, ~9 GB — plus npm/uv caches). Now:
   heartbeat, only while no turn runs, on its own thread): every 6 h, and 30 min after
   the last sweep while the disk is at warn — when it then also runs `prune_caches.py`.
   At **fail** (≥ 90%) it no longer waits for the turns to end: a box that always has one
-  running is swept too, by the same ages, leaving anything a process stands in or a turn
-  was just given. Caches are still pruned only between turns.
+  running is swept too, leaving anything a process stands in or a turn was just given;
+  its caches are then pruned without `--idle` (only what nothing references).
+  **Under pressure** (≥ warn) the ages below step down — 72 h, 24 h, 12 h
+  (`SWEEP_PRESSURE_RUNG_HOURS`) — one rung across every candidate at a time, oldest
+  first, until the disk is back under warn; dependency dirs then go after 12 h. A busy
+  box touches nearly every checkout within a week, so the fixed ages alone clear
+  nothing while it fills. Every other rule holds on every rung: unsaved git work, a dir
+  a process stands in, a chat whose transcript moved since the rung's cutoff stay.
   It removes entries in `/tmp` (`SCRATCH_ROOT`) owned by the runner's user and untouched
   for 72 h (newest mtime anywhere inside), and chat-session worktrees under
   `WORK_DIR/sessions` idle for 7 days (worktree and transcript both; the next turn
