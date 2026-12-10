@@ -1009,6 +1009,15 @@ _DEP_SEARCH_DEPTH = 4
 #: (sessions, repos, agents, attachments, retired-clones) and scratch/, whose
 #: children are candidates one by one, as repos/<repo>/'s are.
 _WORK_DIR_OWN = frozenset({"sessions", "repos", "agents", "attachments", "retired-clones", "scratch"})
+#: Under pressure (disk at warn or worse) the idle ages above are not enough: a box
+#: running many turns touches nearly every checkout within a week, so a fixed 7-day
+#: rule clears nothing while the disk fills (cloud-ec2-live sat at 100% with 65 GB of
+#: work dirs, almost none a week idle). So the sweep then steps its ages down these
+#: rungs, oldest first, until the disk is back under warn. The rest of the rules hold
+#: on every rung: git work that exists nowhere else, a dir a process stands in, a chat
+#: whose transcript moved since the rung's cutoff are kept. The last rung is the floor.
+SWEEP_PRESSURE_RUNGS_SECONDS = tuple(
+    float(h) * 3600 for h in os.environ.get("SWEEP_PRESSURE_RUNG_HOURS", "72,24,12").split(","))
 SWEEP_INTERVAL_SECONDS = 6 * 3600
 #: How soon after the last sweep a disk at warn sweeps again (and prunes caches).
 SWEEP_PRESSURE_SECONDS = 1800
@@ -1387,11 +1396,12 @@ def _dep_dir_fresh(dep: pathlib.Path, cutoff: float) -> bool:
         return True  # cannot tell: treat as in use
 
 
-def _remove_dependency_dirs(path: pathlib.Path, now: float) -> tuple[int, list[str]]:
-    """Remove the dependency dirs of a checkout idle for DEPS_MAX_AGE. The parent's
-    mtime is put back after: removing an entry moves it, and a moved mtime would
-    restart the checkout's own idle clock."""
-    cutoff = now - DEPS_MAX_AGE_SECONDS
+def _remove_dependency_dirs(path: pathlib.Path, now: float,
+                            max_age: float | None = None) -> tuple[int, list[str]]:
+    """Remove the dependency dirs of a checkout idle for `max_age` (DEPS_MAX_AGE by
+    default). The parent's mtime is put back after: removing an entry moves it, and a
+    moved mtime would restart the checkout's own idle clock."""
+    cutoff = now - (DEPS_MAX_AGE_SECONDS if max_age is None else max_age)
     if not path.is_dir() or path.is_symlink():
         return 0, []
     if _session_transcript_fresh(path, cutoff):
@@ -1450,11 +1460,22 @@ def _session_transcript_fresh(path: pathlib.Path, cutoff: float) -> bool:
         return False
 
 
+def _pressure_ages(max_age: float) -> list[float]:
+    """The ages one candidate is judged by, in order: its own, then each pressure rung
+    shorter than it."""
+    return [max_age] + sorted((r for r in SWEEP_PRESSURE_RUNGS_SECONDS if r < max_age), reverse=True)
+
+
+def _under_pressure() -> bool:
+    return _disk_pct() >= DISK_WARN_PCT
+
+
 def sweep_scratch(*, now: float | None = None) -> dict:
     """One pass: remove abandoned scratch and idle chat worktrees; keep — and report
     in the `scratch` check — any holding git work that exists nowhere else. Stops
     the moment a turn is running, unless the disk is at fail (`_yield_to_turns`).
-    Never raises."""
+    While the disk is at warn or worse it goes on down the pressure rungs
+    (`SWEEP_PRESSURE_RUNGS_SECONDS`) until it is not. Never raises."""
     now = time.time() if now is None else now
     freed, removed, kept = 0, [], []
     deps_freed, deps_removed = 0, []
@@ -1465,41 +1486,64 @@ def sweep_scratch(*, now: float | None = None) -> dict:
             with contextlib.suppress(OSError):
                 for tomb in root.glob(f"{_TOMBSTONE}*"):
                     _remove_tree(tomb)
-        survivors: list[pathlib.Path] = []
+        pending = [(path, _pressure_ages(max_age)) for path, max_age in _scratch_candidates(now)]
+        kept_paths: set[pathlib.Path] = set()
         stopped = False
-        for path, max_age in _scratch_candidates(now):
-            if _yield_to_turns():
-                _log("disk sweep: a turn started; stopping here")
-                stopped = True
+        rungs = max((len(ages) for _, ages in pending), default=0)
+        for rung in range(rungs):
+            if stopped or (rung and not _under_pressure()):
                 break
-            cutoff = now - max_age
-            if _touched_since(path, cutoff):
-                survivors.append(path)
-                continue
-            if path.parent == sessions and _session_transcript_fresh(path, cutoff):
-                survivors.append(path)
-                continue
-            why = _unsaved_git_work(path)
-            if why:
-                kept.append({"path": str(path), "reason": why})
-                survivors.append(path)
-                continue
-            size = _entry_bytes(path)
-            if _in_use(path, cutoff):                # asked last, right before it goes
-                survivors.append(path)
-                continue
-            if _reap(path):
-                freed += size
-                removed.append(str(path))
-                _log(f"disk sweep: removed {path} ({size / 2**20:.0f} MB)")
-        # What stays loses its installed dependencies once idle long enough.
-        for path in survivors if not stopped else []:
-            if _yield_to_turns():
-                _log("disk sweep: a turn started; stopping here")
-                break
-            f, r = _remove_dependency_dirs(path, now)
-            deps_freed += f
-            deps_removed += r
+            survivors: list[tuple[pathlib.Path, list[float]]] = []
+            relieved = False
+            # One rung across every candidate before the next, so a dir idle 3 days
+            # goes before one idle 13 hours.
+            for path, ages in pending:
+                if stopped or relieved or rung >= len(ages):
+                    survivors.append((path, ages))
+                    continue
+                if _yield_to_turns():
+                    _log("disk sweep: a turn started; stopping here")
+                    stopped = True
+                    survivors.append((path, ages))
+                    continue
+                if rung and not _under_pressure():
+                    relieved = True
+                    survivors.append((path, ages))
+                    continue
+                cutoff = now - ages[rung]
+                if _touched_since(path, cutoff):
+                    survivors.append((path, ages))
+                    continue
+                if path.parent == sessions and _session_transcript_fresh(path, cutoff):
+                    survivors.append((path, ages))
+                    continue
+                why = _unsaved_git_work(path)
+                if why:
+                    kept.append({"path": str(path), "reason": why})
+                    kept_paths.add(path)
+                    continue
+                size = _entry_bytes(path)
+                if _in_use(path, cutoff):                # asked last, right before it goes
+                    survivors.append((path, ages))
+                    continue
+                if _reap(path):
+                    freed += size
+                    removed.append(str(path))
+                    where = f" under pressure, idle {ages[rung] / 3600:.0f}h" if rung else ""
+                    _log(f"disk sweep: removed {path} ({size / 2**20:.0f} MB){where}")
+            pending = survivors
+        # What stays loses its installed dependencies once idle long enough — sooner
+        # under pressure: an install remakes them.
+        if not stopped:
+            deps_age = min([DEPS_MAX_AGE_SECONDS, *SWEEP_PRESSURE_RUNGS_SECONDS]) \
+                if _under_pressure() else DEPS_MAX_AGE_SECONDS
+            for path in [p for p, _ in pending] + sorted(kept_paths):
+                if _yield_to_turns():
+                    _log("disk sweep: a turn started; stopping here")
+                    break
+                f, r = _remove_dependency_dirs(path, now, deps_age)
+                deps_freed += f
+                deps_removed += r
         if removed or deps_removed:
             # A worktree's admin entry in its clone outlives the dir.
             clones: list[pathlib.Path] = []
@@ -1525,15 +1569,18 @@ def sweep_scratch(*, now: float | None = None) -> dict:
             "deps_freed": deps_freed, "deps_removed": deps_removed}
 
 
-def _prune_caches() -> None:
-    """bootstrap's step 4b (prune_caches.py), run from the runner's clone."""
+def _prune_caches(*, idle: bool = True) -> None:
+    """bootstrap's step 4b (prune_caches.py), run from the runner's clone. `idle`
+    (no turn running) lets it clear the uv cache outright; without it, it prunes
+    only what nothing references, as bootstrap does beside running turns."""
     script = pathlib.Path(RUNNER_SRC_DIR) / "runner" / "ec2" / "prune_caches.py"
     if not script.is_file():
         _log(f"disk sweep: no {script}; caches left as they are")
         return
     try:
         # --idle: called only between turns, so the uv cache may be cleared outright.
-        subprocess.run([sys.executable, str(script), "--idle"], capture_output=True, timeout=1800)
+        subprocess.run([sys.executable, str(script), *(["--idle"] if idle else [])],
+                       capture_output=True, timeout=1800)
     except Exception as exc:  # noqa: BLE001
         _log(f"disk sweep: cache prune failed ({exc})")
 
@@ -1567,8 +1614,13 @@ def maybe_sweep_disk(*, now: float | None = None) -> bool:
 
     def _pass() -> None:
         sweep_scratch()
-        if _disk_pct() >= DISK_WARN_PCT and not _in_flight_ids():
+        # A box that always has a turn running never reached the caches; at fail
+        # it prunes them anyway, the way bootstrap does beside running turns.
+        pct = _disk_pct()
+        if pct >= DISK_WARN_PCT and not _in_flight_ids():
             _prune_caches()
+        elif pct >= DISK_FAIL_PCT:
+            _prune_caches(idle=False)
 
     _start_hygiene(_pass)
     return True
