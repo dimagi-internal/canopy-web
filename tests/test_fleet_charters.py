@@ -211,3 +211,19 @@ def test_a_new_vault_is_handed_my_own_approvals_for_its_organisation(world):
     c2 = Client()
     c2.force_login(other)
     assert c2.get(f"{FLEETS}charters/mine?agent=hal").json() == []
+
+
+def test_an_agents_aws_vouches_carry_its_organisations_live_charters(world):
+    """A fleet machine's AWS broker accepts the tree's charter over the fleet key, so the
+    vouches `canopy aws credentials` hands it carry the signed statement as signed."""
+    assert _approve(world).status_code == 200
+    c = FleetCharter.objects.get()
+    res = world["org"]["browser"].get("/api/agents/hal/aws-credentials/vouches")
+    assert res.status_code == 200, res.content
+    (out,) = res.json()["charters"]
+    assert out["statement"] == fleet_charters.msg_of(c)
+    assert out["statement"].startswith("canopy-vault/v1/charter|connect|")
+    assert out["by_jkt"] == device_keys.thumbprint(world["jwk"]) and out["sig"] == c.sig
+
+    fleet_charters.withdraw(c, by=world["org"]["user"], why="withdrawn")
+    assert world["org"]["browser"].get("/api/agents/hal/aws-credentials/vouches").json()["charters"] == []
