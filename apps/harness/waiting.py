@@ -49,6 +49,19 @@ def _ago(delta: timedelta) -> str:
     return f"{minutes // 60}h{minutes % 60:02d}m"
 
 
+def _claim_held(runner) -> str:
+    """The runner's own reason for not claiming, from its last health report: the
+    `claim` check, when it is warn or fail ("not claiming for 1h22m: / has 0.6 GiB
+    free < 2.0 GiB floor"). Empty when the box reports none. A box that stops itself
+    keeps heartbeating, so without this the turn reads as a box that is asleep."""
+    checks = (getattr(runner, "health", None) or {}).get("checks") or []
+    for check in checks:
+        if isinstance(check, dict) and check.get("name") == "claim" \
+                and check.get("status") in ("warn", "fail") and check.get("detail"):
+            return str(check["detail"])
+    return ""
+
+
 def _runner_phrase(runner, turn: Turn, now: datetime) -> str:
     polled = runner.last_claim_poll_at
     beat = runner.last_heartbeat_at
@@ -61,6 +74,10 @@ def _runner_phrase(runner, turn: Turn, now: datetime) -> str:
         return (f"{runner.name} is online ({seen}) but canopy has no record of it ever asking for work — "
                 f"a heartbeat alone does not take turns, so the app that does may be asleep, stuck or closed.")
     quiet = now - polled
+    held = _claim_held(runner) if quiet > STALE_POLL else ""
+    if held:
+        return (f"{runner.name} is online ({seen}) but has stopped taking work by itself: {held}. "
+                f"It takes this turn once that clears.")
     if quiet > STALE_POLL:
         return (f"{runner.name} is online ({seen}) but has not asked for work for {_ago(quiet)} "
                 f"(last at {polled:%H:%M} UTC). A heartbeat alone does not take turns, so the app that does "
