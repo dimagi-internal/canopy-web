@@ -25,7 +25,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.common.encryption import decrypt_secret, encrypt_secret
-from apps.connections import call_service, keeper, server_key, server_tokens, temporary
+from apps.connections import access_sources, call_service, keeper, server_key, server_tokens, temporary
 from apps.connections.models import Connection, TemporaryAccess
 from apps.dynamic_views import services as view_services
 from apps.events.models import Event
@@ -458,3 +458,27 @@ def test_removing_an_app_drops_its_google_hour_without_revoking_at_google(w):
         inst.delete()
     revoke.assert_not_called()
     assert not TemporaryAccess.objects.exists()
+
+
+# ---- one branch: where the token for a call comes from (`call_service._access_source`) ----------
+
+def _source_of(world):
+    with mock.patch.object(call_service, "_call_on_source", wraps=call_service._call_on_source) as path:
+        resp = _call(world)
+    assert path.call_count == 1, "every call takes the one path once its source is chosen"
+    return resp, path.call_args.args[0]
+
+
+def test_a_grant_is_the_grant_source(w):
+    _grant(w)
+    with FakeSF(), Salesforce():
+        resp, source = _source_of(w)
+    assert resp.status_code == 200 and isinstance(source, access_sources.GrantSource)
+
+
+def test_a_stored_connection_is_the_connection_source_on_the_same_path(w):
+    w.shared(sealed_to_owner({"user": w.person}, w.person, app=w.app, server_use=True),
+             canopy_web=server_key.thumbprint())
+    with FakeSF(), Salesforce():
+        resp, source = _source_of(w)
+    assert resp.status_code == 200 and isinstance(source, access_sources.ConnectionSource)
