@@ -91,3 +91,59 @@ def test_an_unknown_runner_id_is_rejected(setup):
     })
 
     assert res.status_code == 422
+
+
+# ---- a zero-knowledge agent pinned to a box that holds no copy of its key -------
+
+
+def _zk(setup, *, kv=1):
+    from apps.harness.models import RunnerDeviceKey  # noqa: PLC0415
+
+    Agent.objects.filter(pk=setup["agent"].pk).update(zk_kv=kv)
+    return RunnerDeviceKey.objects.create(runner=setup["runner"], kind=RunnerDeviceKey.SOFTWARE,
+                                          jkt="j-pin", ecdh_jkt="e-pin", status=RunnerDeviceKey.ACTIVE,
+                                          label="box key")
+
+
+def test_a_zk_agent_pinned_to_a_box_without_its_key_is_refused(setup):
+    """The box would claim the turn, fail to resolve the agent's env and fail it with
+    no session; the caller hears why at dispatch instead."""
+    _zk(setup)
+
+    res = _post(setup["client"], {
+        "agent_slug": "echo", "origin": "api", "idempotency_key": "zk1",
+        "runner_id": str(setup["runner"].id),
+    })
+
+    assert res.status_code == 422, res.content
+    assert "zero-knowledge vault key" in res.json()["detail"]
+    assert not Turn.objects.filter(idempotency_key="zk1").exists()
+
+
+def test_a_zk_agent_pinned_to_a_box_holding_its_key_is_pinned(setup):
+    from apps.agents.models import AgentVaultWrap  # noqa: PLC0415
+
+    key = _zk(setup)
+    AgentVaultWrap.objects.create(agent=setup["agent"], kv=1, kind=AgentVaultWrap.DEVICE,
+                                  device_key=key, wrap={"ct": "x"})
+
+    res = _post(setup["client"], {
+        "agent_slug": "echo", "origin": "api", "idempotency_key": "zk2",
+        "runner_id": str(setup["runner"].id),
+    })
+
+    assert res.status_code == 201, res.content
+
+
+def test_a_zk_agent_pinned_to_a_box_a_keeper_is_about_to_grant_is_pinned(setup, monkeypatch):
+    from apps.agents.credentials import zk  # noqa: PLC0415
+
+    _zk(setup)
+    monkeypatch.setattr(zk, "wrap_route", lambda agent, key: "keeper")
+
+    res = _post(setup["client"], {
+        "agent_slug": "echo", "origin": "api", "idempotency_key": "zk3",
+        "runner_id": str(setup["runner"].id),
+    })
+
+    assert res.status_code == 201, res.content

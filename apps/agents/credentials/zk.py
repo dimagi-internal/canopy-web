@@ -440,24 +440,66 @@ def fleet_copy(agent, device_key):
     of the SAME tree (fleet and tree) and owner, with the same ECDH thumbprint, at the
     agent's current kv. Without it every new or replacement member was a new machine to
     confirm, for every zero-knowledge agent (`vault_key_missing`)."""
-    runner = device_key.runner
-    if not device_key.ecdh_jkt or runner.fleet_id is None or device_key.status != RunnerDeviceKey.ACTIVE:
-        return None
-    sibling = (AgentVaultWrap.objects
-               .filter(agent=agent, kv=agent.zk_kv, kind=AgentVaultWrap.DEVICE,
-                       device_key__ecdh_jkt=device_key.ecdh_jkt,
-                       device_key__status=RunnerDeviceKey.ACTIVE,
-                       device_key__runner__fleet_id=runner.fleet_id,
-                       device_key__runner__fleet_tree_id=runner.fleet_tree_id,
-                       device_key__runner__owner_id=runner.owner_id)
-               .exclude(device_key=device_key).exclude(device_key__runner__status="retired")
-               .order_by("-created_at").first())
+    sibling = _fleet_sibling_wrap(agent, device_key)
     if sibling is None:
         return None
     wrap, _ = AgentVaultWrap.objects.get_or_create(
         agent=agent, kv=agent.zk_kv, kind=AgentVaultWrap.DEVICE, device_key=device_key,
         defaults={"wrap": sibling.wrap, "created_by": sibling.created_by})
     return wrap
+
+
+def _fleet_sibling_wrap(agent, device_key):
+    """The wrap `fleet_copy` would copy to `device_key`, or None. Reads only."""
+    runner = device_key.runner
+    if not device_key.ecdh_jkt or runner.fleet_id is None or device_key.status != RunnerDeviceKey.ACTIVE:
+        return None
+    return (AgentVaultWrap.objects
+            .filter(agent=agent, kv=agent.zk_kv, kind=AgentVaultWrap.DEVICE,
+                    device_key__ecdh_jkt=device_key.ecdh_jkt,
+                    device_key__status=RunnerDeviceKey.ACTIVE,
+                    device_key__runner__fleet_id=runner.fleet_id,
+                    device_key__runner__fleet_tree_id=runner.fleet_tree_id,
+                    device_key__runner__owner_id=runner.owner_id)
+            .exclude(device_key=device_key).exclude(device_key__runner__status="retired")
+            .order_by("-created_at").first())
+
+
+def holds_values(agent) -> bool:
+    """Does the agent have a vault key or a stored value a reader must open?"""
+    return bool(agent.zk_kv) or (AgentCredential.objects.filter(agent=agent).exclude(value_zk="")
+                                 .exclude(account="delegated").exists())
+
+
+def runner_can_open(agent, runner) -> bool:
+    """Can `runner` read `agent`'s credentials now, or within minutes without a person?
+
+    True for an agent with nothing to open. Otherwise True when an active
+    device key of the runner holds a wrap at the current kv (or the values are sealed to
+    it), a fleet sibling's wrap `fleet_copy` will copy to it at resolve, or a keeper is
+    about to grant it (`wrap_route` == ``keeper``). False otherwise: its resolve is refused
+    and a turn it runs fails without a session. Reads only; a routing error reads True,
+    so this never blocks work the resolve itself would allow."""
+    if not holds_values(agent):
+        return True
+    keys = [k for k in RunnerDeviceKey.objects.filter(runner=runner, status=RunnerDeviceKey.ACTIVE)
+            .select_related("runner") if k.ecdh_jkt]
+    if not keys:
+        return False
+    waiting = devices_waiting(agent, keys)
+    if any(k.pk not in waiting for k in keys):
+        return True
+    if not agent.zk_kv:
+        return False  # sealed values name their readers; no key exists to copy or grant yet
+    for key in keys:
+        if _fleet_sibling_wrap(agent, key) is not None:
+            return True
+        try:
+            if wrap_route(agent, key) == "keeper":
+                return True
+        except Exception:  # noqa: BLE001 - a routing hiccup must not refuse work
+            return True
+    return False
 
 
 def _who(request) -> str:
