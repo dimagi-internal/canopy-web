@@ -1,6 +1,6 @@
 # Sign-ins held by the browser, used by canopy-web one call at a time (design)
 
-Status: proposed, December 2026. Decisions needed are in § Decisions.
+Status: accepted, December 2026 (decisions in § Decisions). Being built.
 Builds on: [`vault-connections.md`](../architecture/vault-connections.md) § Calls from screens,
 [`browser-extension.md`](../architecture/browser-extension.md),
 [`local-and-server-modes.md`](../architecture/local-and-server-modes.md).
@@ -149,24 +149,112 @@ New risks, and what bounds them:
   `vault-connections.md`.
 - **Apps:** nothing. The Sales app calls `canopy.connection` exactly as now.
 
-## Decisions
+## Decisions (made)
 
-1. **Salesforce: keep a refresh token in the extension, or store nothing?** With a refresh
-   token (chrome-sales's way), the person never signs in again until they sign out or
-   Salesforce revokes it. Storing nothing means silent re-sign-in with `immediate=true`,
-   riding the browser's Salesforce session cookie. The person signs in to Salesforce again
-   whenever that session times out (the org's setting, often hours). *Recommended: refresh
-   token in the extension.*
-2. **What to do with server-held Salesforce once this ships.** The options: keep the 1/7/30-day
-   grants for phones, but default to 1 day and drop 30; and turn off "canopy-web can use
-   this" on people's stored Salesforce connections that only screens used. *Recommended:
-   both.*
-3. **Which extension does this?** The Dimagi Canopy extension. It's the one that frames
-   canopy. chrome-sales keeps running on its own, as now.
+1. **Salesforce's refresh token is kept in the extension** (chrome-sales's way). The person signs in
+   once and again only after signing out or a revoke.
+2. **Both pathways stay fully working, and the person chooses in Settings.** "Through the extension"
+   and "Through canopy-web" are equal, complete paths. Neither is legacy, and neither is a
+   fallback for the other. canopy-web's grants (Allow Google for an hour, Allow Salesforce for a
+   while) are unchanged.
+3. **The Gmail Local/Server mode moves into Settings too.** The panel's switch goes away, and the
+   panel bar says which mode is on, with a link to change it.
+4. **The Dimagi Canopy extension does this.** chrome-sales is untouched.
+
+## Settings: one section, "Your apps on this computer"
+
+Settings → Connections gets one section that holds every per-person choice about how apps reach
+outside systems. Both are kept on canopy-web per person (a new row in `apps/connections`, e.g. `ConnectionChoices`; canopy-web has no general preferences store), so the panel and a canopy tab read
+the same value. localStorage on the canopy origin isn't shared between the panel frame and a
+tab, which is why the mode moves out of `ModeStore`'s `localStorage`.
+
+- **How your apps reach Google and Salesforce:** *Through the Dimagi Canopy extension* (sign in
+  once per computer) or *Through canopy-web* (Allow when asked). Preference `signin_path`:
+  `extension` | `canopy_web`. The default is `canopy_web`, which is today's behaviour. When
+  `extension` is chosen, the section shows each provider's state from the extension
+  ("Google: signed in as …", Sign in / Sign out). On a computer without the extension it says
+  so, and links to the install. Calls from that computer run on canopy-web's path, and the
+  page says why (see § The one branch).
+- **Gmail beside the side panel, per app:** *From the Gmail tab on screen (Local)* or *Through
+  your Google account (Server)*. Preference `gmail_mode` (`{"<workspace>/<app>": "local" |
+  "server"}`), default `server`. A page's `canopy.mode.set` (from a click) writes the same
+  preference. Everything else in [`local-and-server-modes.md`](../architecture/local-and-server-modes.md)
+  is unchanged.
+
+## Code structure: branch in one place, share everything else
+
+The two pathways differ only in **where the token for this call comes from**. Everything before
+and after that is one code path. That's the rule for review: if a check, limit, audit line or
+error message exists in only one pathway, it's in the wrong place.
+
+**canopy-web, server (`apps/connections`).**
+
+- `access_sources.py` (new): one small interface, `AccessSource`, with:
+  - `token()` → `server_tokens.Access`
+  - `renew()` → `Access` or raise `Ended`
+  - `subject` (for the audit)
+  - `ended_error()`
+
+  Two implementations, and the server branches only here:
+  - `GrantSource`: wraps today's `TemporaryAccess` (`temporary.current`, `temporary.renewed`). This is
+    the existing logic moved, not changed.
+  - `BrowserSource`: the token from the request, checked once (account, instance URL).
+    `renew()` raises `Ended`, because only the browser can renew.
+- `call_service.call` picks the source in one function, `_access_source(request, user, provider,
+  surface, payload)`: a browser token in the payload → `BrowserSource`; otherwise today's choice
+  (grant, stored connection). Then `_call_on_temporary` becomes `_call_on_source(source, …)`. That
+  single path does the scope check, the lease, in-flight, `_ask`, the 401 → `renew()` → retry, and
+  the audit, whichever source.
+- A browser token is accepted only when the person's `signin_path` is `extension`. A page can't
+  pick a path the person didn't choose.
+
+**canopy-web, frontend.**
+
+- `frontend/src/connections/credentialSource.ts` (new) is the frontend's only branch point:
+  `credentialFor(provider, {fresh})` → `{kind: 'browser', token, instanceUrl}` or `{kind:
+  'canopy_web'}`, decided from the `signin_path` preference and whether the extension answers.
+  `ConnectionCalls` calls it before each request. If it got a browser token and the call answered
+  `session_ended`, it calls it once more with `fresh: true` and retries. Nothing else in the call
+  code knows about pathways.
+- `frontend/src/ext/extensionClient.ts` (new): one client for talking to the extension, with two
+  transports behind it: the panel's `ExtensionLink` (postMessage) and, in a canopy tab,
+  `chrome.runtime.sendMessage(extensionId, …)`. It exposes `signinStatus()`, `token(provider,
+  {fresh})`, `signIn(provider)` and `signOut(provider)`. The credential source and the Settings
+  section both use it.
+- The Allow bar and the refusal: one function writes the "what to do" for a refusal, by
+  pathway: *Allow Google* (canopy_web), or *Sign in to Google in the extension* (extension). It
+  reuses `_ask_for_a_grant`'s codes so apps that read `not_connected` / `session_ended` keep
+  working.
+- The mode: `ModeStore` keeps its interface, and its storage becomes the `gmail_mode` preference.
+  `ExtPanelPage.tsx::ModeSwitch` is replaced by a read-only label with a link to Settings.
+
+**Extension.**
+
+- `src/signin/types.ts`: `SignIn { status(): {signedIn, account?}, signIn(), signOut(),
+  accessToken({fresh}): {token, instanceUrl?} }`.
+- `src/signin/google.ts` (`chrome.identity.getAuthToken`, `removeCachedAuthToken` on `fresh`) and
+  `src/signin/salesforce.ts` (PKCE via `launchWebAuthFlow`, the refresh token in
+  `chrome.storage.local`, renewal serialized so a rotated refresh token is never spent twice).
+  These are the only provider-specific files.
+- `src/signin/handler.ts`: one handler for the four messages, with the same origin check for both
+  transports (the panel bridge, and `onMessageExternal` from the canopy server origin only).
+  `signIn` is accepted only from a user gesture on the canopy page (the message carries the
+  click, which the canopy page read, as acts do today).
+
+### The wire messages (bridge protocol v1, new types)
+
+| Request | Answer |
+|---|---|
+| `{type: "signin_status"}` | `{google: {signedIn, account?}, salesforce: {signedIn, account?, instanceUrl?}}` |
+| `{type: "token", provider, fresh?}` | `{token, instanceUrl?, account}` or error `signed_out` |
+| `{type: "sign_in", provider}` (needs a click) | `{signedIn: true, account}` or error `cancelled` |
+| `{type: "sign_out", provider}` | `{signedIn: false}` (revoked at the provider) |
+
+A refresh token never appears in any answer.
 
 ## Rollout
 
-1. canopy-web: the browser path behind a setting, with tests: token never stored or logged,
+1. canopy-web: the preferences and Settings section, the `AccessSource` refactor (no behaviour change, the existing suites pass unchanged), then the browser path, with tests: token never stored or logged,
    wrong account refused, instance URL pinned, rules and lease unchanged.
 2. Extension: the sign-ins and the bridge message, tested with the dev id
    (`lkbpnpoflndilnhefmhjpmdibdcopcfo`) against a canopy-web with the setting on.
