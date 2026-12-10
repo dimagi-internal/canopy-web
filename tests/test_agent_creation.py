@@ -386,6 +386,34 @@ def test_a_box_that_cannot_read_the_mailbox_outranks_the_stored_token(editor, ws
     assert "client creds" not in mailbox["detail"]
 
 
+def test_a_box_that_could_not_download_the_code_points_at_github_not_google(editor, ws):
+    """A box that fails at clone (no GitHub identity, so "could not read Username") never
+    reached the mailbox. Telling the person to sign the mailbox in with Google sends them
+    to the wrong fix; the GitHub step is the one to do."""
+    agent = _agent(ws, editor)
+    AgentBootstrapReport.objects.create(
+        agent=agent, runner_name="cloud-ec2-2", mailbox_ok=False,
+        detail="repo: clone of https://github.com/olive/scout failed: fatal: could not read "
+               "Username for 'https://github.com': No such device or address")
+    mailbox = next(s for s in setup_steps(agent) if s["key"] == "mailbox")
+    assert mailbox["status"] == "todo"
+    assert mailbox["detail"].startswith("cloud-ec2-2 could not download scout's code")
+    assert "Lend it a GitHub identity" in mailbox["detail"]
+    assert "in with Google" not in mailbox["detail"]
+    assert mailbox["href"].endswith("#cred-github")
+
+
+def test_the_github_step_names_the_repo_to_select_on_the_token(editor, ws):
+    """GitHub's token form cannot pre-select a repository, and a fine-grained token reaches
+    only the repos it names, so the step says which one, in order."""
+    agent = _agent(ws, editor)
+    github = next(s for s in setup_steps(agent) if s["key"] == "github")
+    assert github["status"] == "todo"
+    repo = agent.repo_url.removeprefix("https://github.com/").removesuffix(".git")
+    assert f"Only select repositories\u201d and add {repo}" in github["detail"]
+    assert "1. " in github["detail"] and "5. " in github["detail"]
+
+
 def test_a_failure_from_before_the_mailbox_was_connected_is_not_the_answer(editor, ws):
     """A box reports "No auth", the mailbox is connected later, and the row must not
     stay red on the old report. A report older than the stored sign-in is about the

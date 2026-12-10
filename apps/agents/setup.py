@@ -69,15 +69,22 @@ PAIR_CLOUD_BOX = {
 }
 
 
+def _numbered(steps: list[str]) -> str:
+    return " ".join(f"{i}. {step}" for i, step in enumerate(steps, 1))
+
+
 def _github(agent: Agent, settings: str) -> dict:
     verdict, detail = delegations.readiness(agent)
+    agent_repo = delegations.agent_repo(agent)
     owner = agent.owner.email if agent.owner_id else ""
     return _step(
         "github", "Lend it a GitHub identity",
         DONE if verdict in ("ok", "warn") else TODO,
         detail[:1].upper() + detail[1:] if verdict != "fail" else
         (f"Its turns push code and open pull requests as whoever lends it a GitHub token: its "
-         f"owner, {owner}, or one of its admins.") if agent.owner_id else
+         f"owner, {owner}, or one of its admins. Until one does, no machine can download its "
+         f"code, so it cannot run on its own. " + _numbered(delegations.token_steps(agent_repo)))
+        if agent.owner_id else
         "Its turns push code and open pull requests as whoever lends it a GitHub token, and it "
         "has no owner yet. A workspace owner can add the token, or give it an owner under "
         "People and roles.",
@@ -132,6 +139,16 @@ def _mailbox(agent: Agent, settings: str) -> dict:
                      f"Signed in as {agent.email}; {proved} reads it for turns.", **action)
     if failing is not None:
         why = _first_reason(failing.detail)
+        if why.startswith("repo:"):
+            # The box stopped at downloading the agent's code and never reached the mailbox, so
+            # "sign it in with Google" would send the person to the wrong fix. Without a GitHub
+            # identity that can read the repo nothing gets downloaded (`delegations.token_steps`).
+            return _step("mailbox", "Connect its mailbox", TODO,
+                         f"{failing.runner_name} could not download {agent.slug}'s code, so it never "
+                         f"got as far as {agent.email}: {why.removeprefix('repo:').strip()} Fix "
+                         "\u201cLend it a GitHub identity\u201d first; this step clears on the box's "
+                         "next check if the mailbox is fine.",
+                         href=f"{settings}#cred-github", action="Add a GitHub token")
         return _step("mailbox", "Connect its mailbox", TODO,
                      f"{failing.runner_name} cannot read {agent.email}"
                      + (f": {why}" if why else ".")

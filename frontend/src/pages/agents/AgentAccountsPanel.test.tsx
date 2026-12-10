@@ -40,6 +40,10 @@ const { AgentAccountsPanel } = await import('./AgentAccountsPanel')
 const GITHUB = {
   repo: 'dimagi-internal/eva', owner_email: 'jj@dimagi.com', lent_by_email: 'jj@dimagi.com', can_lend: true,
   create_url: 'https://github.com/settings/personal-access-tokens/new?name=canopy+eva',
+  token_steps: [
+    'Resource owner: choose dimagi-internal.',
+    'Repository access: choose “Only select repositories” and add dimagi-internal/eva.',
+  ],
   set: true, login: 'jjackson', expired: false, expiring_soon: false, checks: [], error: '',
   expires_at: '2027-02-01T10:00:00Z', in_vault: true, machines: ['m1'], eligible_machines: ['m1'],
 }
@@ -198,8 +202,8 @@ describe('External accounts list', () => {
     const link = within(row).getByRole('link', { name: 'Create the token on GitHub' })
     expect(link.getAttribute('href')).toBe(GITHUB.create_url)
     expect(link.getAttribute('target')).toBe('_blank')
-    expect(row.textContent).toContain('On that page, pick dimagi-internal/eva and any other repo it ships to, then generate it and paste it here.')
-    expect(row.textContent).toContain('Check that Resource owner reads dimagi-internal.')
+    const steps = within(row).getByTestId('github-token-steps')
+    expect(within(steps).getAllByRole('listitem').map((li) => li.textContent)).toEqual(GITHUB.token_steps)
     expect(row.textContent).toContain('Whoever runs a machine that uses this token could extract it.')
     expect(within(row).getByLabelText('GitHub token')).toBeTruthy()
     expect(within(row).getByRole('button', { name: 'Save' })).toBeTruthy()

@@ -138,11 +138,11 @@ export function AgentGitHubSection({ slug }: { slug: string }) {
               Create the token on GitHub
             </a>
           </p>
-          <p>
-            On that page, pick {gh.repo ? <span className="font-mono">{gh.repo}</span> : 'this agent’s repo'} and any
-            other repo it ships to, then generate it and paste it here.
-          </p>
-          <p>Check that Resource owner reads {gh.repo ? <span className="font-mono">{gh.repo.split('/')[0]}</span> : 'the repo’s org'}.</p>
+          <ol className="list-decimal space-y-1 pl-5" data-testid="github-token-steps">
+            {(gh.token_steps ?? []).map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
           <div className="flex flex-wrap items-center gap-2">
             <input
               type="password"
