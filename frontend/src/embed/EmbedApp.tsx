@@ -11,7 +11,7 @@ import { resolvePrincipal, type Principal } from './principal'
 import { agentLabel } from './conversationLabels'
 import type { ChatSessionDetail, JoinRequest } from '@/api/chat'
 import { PrivateInterstitial, type InterstitialApi } from '@/components/chat/PrivateConversationGate'
-import { formDataSafeFetch } from './panelFiles'
+import { formDataSafeFetch, uploadOpeningFiles } from './panelFiles'
 import { createPageGrant, type PageGrant } from './pageGrant'
 import { mayReloadAgents, workspaceOfPage } from './followWorkspace'
 import { type Phase, type EmbedAgent } from './types'
@@ -238,7 +238,7 @@ export function EmbedApp({ link, app }: Props) {
    *  it depends on is the kind of thing that works until the day it does not.
    */
   const startConversation = useCallback(
-    async (agent: EmbedAgent, text: string) => {
+    async (agent: EmbedAgent, text: string, files: File[] = []) => {
       const isContact = principalRef.current?.kind === 'contact'
       // The ASK first, the page context after. The runner names the emdash
       // task from the prompt's opening words, so leading with the context
@@ -314,6 +314,11 @@ export function EmbedApp({ link, app }: Props) {
       // hold a canopy account.
       const base = sessionBase(isContact, created.id)
       await declarePage(client, link, base)
+
+      // Files picked on the start screen go up now, after the session exists and
+      // before the send that sweeps them up. A contact uploads nothing (the start
+      // screen offers them no attach button).
+      if (!isContact) await uploadOpeningFiles(client.rest, created.id, files)
 
       // Minted here rather than in `EmbedChat`'s echo effect: the id has to
       // ride the SAME POST that carries the text, so the server's queued-turn
@@ -544,7 +549,7 @@ export function EmbedApp({ link, app }: Props) {
         agent={phase.agent}
         client={client}
         isContact={principal?.kind === 'contact'}
-        onStart={(text) => startConversation(phase.agent, text)}
+        onStart={(text, files) => startConversation(phase.agent, text, files)}
         onOpen={(sessionId) => setOpenRequest({ id: sessionId })}
         onClose={() => link.requestClose()}
         // Several on offer: the name opens the picker, and a person (not a

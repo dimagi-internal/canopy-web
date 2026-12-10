@@ -11,9 +11,53 @@ import type { CanopyRest } from 'canopy-client'
 
 import type { Attachment, SealedAttachment } from '@/api/chat'
 import type { SealedFilesApi } from '@/components/chat/SealedAttachments'
-import type { AttachmentApi } from '@/pages/chat/useAttachments'
+import { storeSealedCopy, type AttachmentApi, type PrivateFiles } from '@/pages/chat/useAttachments'
+import type { SealedKey } from '@/vault/sealedChat'
 
 type Rest = Pick<CanopyRest, 'raw' | 'json'>
+
+/** Why a file picked on the start screen could not go with the opening question of a
+ *  private conversation: there is no key in this browser to seal it to yet. */
+export const OPENING_FILES_NO_KEY =
+  "This conversation is private and has no key to seal files to yet. Send your question first, then attach the file."
+
+/**
+ * The files picked on the start screen, uploaded to the conversation just created and
+ * BEFORE its opening send: the send sweeps up whatever the session holds
+ * (`services.claim_pending_attachments`), so they ride with the first message. Before
+ * this the start screen had no attach button at all: an upload needs a session, and the
+ * session only existed once the first message had gone.
+ *
+ * One at a time, in the order picked (the server hands them to the runner in upload
+ * order). A private conversation's file is also sealed here to its people, as
+ * `useAttachments` does in the chat; a file that cannot be is not left behind for the
+ * agent. Throws on the first failure, so nothing is sent without a file the person
+ * expected to go with it.
+ */
+export async function uploadOpeningFiles(rest: Rest, sessionId: string, files: File[]): Promise<void> {
+  if (files.length === 0) return
+  const api = panelAttachmentApi(rest)
+  const detail = await rest.json<{ sealed_key?: SealedKey | null; sensitive?: boolean }>(
+    `/api/canopy-sessions/${encodeURIComponent(sessionId)}`)
+  let privateFiles: PrivateFiles | null = null
+  if (detail.sensitive || detail.sealed_key) {
+    const key = detail.sealed_key
+    const userId = key?.keyset?.user_id
+    if (!key || userId == null) throw new Error(OPENING_FILES_NO_KEY)
+    privateFiles = { target: { conversation: key.conversation, public_jwk: key.public_jwk as { x?: string; y?: string } },
+                     userId }
+  }
+  for (const file of files) {
+    const saved = await api.upload(sessionId, file)
+    if (!privateFiles) continue
+    try {
+      await storeSealedCopy(saved, file, privateFiles, api)
+    } catch (e) {
+      void api.remove(String(saved.id)).catch(() => undefined)
+      throw e
+    }
+  }
+}
 
 /** `fetch` that lets the browser write a multipart body's own Content-Type: canopy-client
  *  labels every request with a body as JSON, which would break a FormData upload. */
