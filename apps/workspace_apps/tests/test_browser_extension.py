@@ -278,6 +278,19 @@ def test_the_panels_list_has_each_app_with_its_home_pages_for_your_roles(world):
     assert [p["slug"] for p in _home(world["editor"])[0]["pages"]] == ["today", "sellers"]
 
 
+def test_the_panels_list_names_the_providers_the_app_calls(world):
+    app = copy.deepcopy(APP)
+    app["connections"] = [{"provider": "salesforce", "as": "viewer", "reads": [{"method": "GET", "path": "query"}]},
+                          {"provider": "google", "as": "viewer", "reads": [{"method": "GET", "path": "files"}]}]
+    _install(world, app)
+    assert _home(world["viewer"])[0]["providers"] == ["salesforce", "google"]
+
+
+def test_an_app_that_calls_nothing_needs_no_sign_in(world):
+    _install(world)
+    assert _home(world["viewer"])[0]["providers"] == []
+
+
 def test_an_app_with_only_tab_pages_is_listed_with_the_sites_it_opens_on(world):
     _install(world)
     [row] = _home(world["viewer"])

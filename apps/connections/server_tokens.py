@@ -41,7 +41,6 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import NamedTuple
 from urllib.parse import quote, quote_plus
 
 from django.core.cache import cache
@@ -89,12 +88,9 @@ _monotonic = time.monotonic
 logger = logging.getLogger(__name__)
 
 
-class Access(NamedTuple):
-    """A usable token, where to use it, and the digest of the access envelope it came from."""
-
-    token: str
-    instance_url: str
-    digest: str
+#: A usable token, where to use it, and the digest of the access envelope it came from (`providers.Access`, kept
+#: there so a provider's `check_browser_token` can return one).
+Access = providers.Access
 
 
 class ServerUseOff(services.ConnectionError):  # noqa: N818 — the name is the interface

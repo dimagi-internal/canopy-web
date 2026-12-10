@@ -183,22 +183,67 @@ def call(request, provider: str, payload) -> dict:
         source = _access_source(request, user, provider, surface, payload)
         return _call_on_source(source, user, surface, plan, payload)
     except services.ConnectionError as exc:
-        said = _said_to_this_caller(exc, provider, payload.as_, payload.agent)
-        # Connecting their own account wouldn't bring an agent's back.
-        # Google's hour (while canopy-web may not use a stored Google), or a grant that renews (Salesforce).
-        grant = payload.as_ == "viewer" and (temporary.renews(provider) or (
-            provider in calls.TEMPORARY_ONLY and temporary.supported(provider) and not _server_calls(provider)))
-        if grant and temporary.renews(provider):
-            said = _ask_for_a_grant(said, provider)
-        if payload.as_ == "viewer" and (said.code == "not_connected" or getattr(said, "connect_again", False)):
-            start = reverse("connections_start", args=[provider, surface.workspace])
-            if grant:  # a grant for this person's screens, for a while: nothing stored, no passkey
-                start += "?temporary=1&for_screens=1"
-                # An app's page asks for itself: the grant it starts is for that app's pages alone.
-                if (for_app := temporary.surface_for_app(surface)):
-                    start += f"&for_app={quote(for_app, safe='')}"
-            said.members = {"connect_url": f"{base_url()}{start}"}
-        raise said from None
+        raise _what_to_do(_said_to_this_caller(exc, provider, payload.as_, payload.agent), provider, surface,
+                          payload) from None
+
+
+def _pathway(payload) -> str:
+    """Which way the person's own account reaches this call: `extension` when the page came with the browser's
+    answer (a token, or why there is none), else `canopy_web`."""
+    return "extension" if (payload.browser_token or payload.browser_signin) else "canopy_web"
+
+
+def _what_to_do(said: services.ConnectionError, provider: str, surface: declarations.Surface,
+                payload) -> services.ConnectionError:
+    """The ONE place a refusal is worded as what the viewer can do about it, by pathway (`_pathway`): on
+    canopy-web's, allow the provider (`_ask_for_a_grant`, and the `connect_url` that starts the grant); on the
+    extension's, sign in there (`_sign_in_in_the_extension`). The code is kept either way, so a page that reads
+    `not_connected` / `session_ended` as signed out still does. An `as: shared` call is never the viewer's."""
+    if payload.as_ != "viewer":
+        return said
+    if _pathway(payload) == "extension":
+        return _sign_in_in_the_extension(said, provider, payload.browser_signin)
+    # Connecting their own account wouldn't bring an agent's back.
+    # Google's hour (while canopy-web may not use a stored Google), or a grant that renews (Salesforce).
+    grant = temporary.renews(provider) or (
+        provider in calls.TEMPORARY_ONLY and temporary.supported(provider) and not _server_calls(provider))
+    if grant and temporary.renews(provider):
+        said = _ask_for_a_grant(said, provider)
+    if said.code == "not_connected" or getattr(said, "connect_again", False):
+        start = reverse("connections_start", args=[provider, surface.workspace])
+        if grant:  # a grant for this person's screens, for a while: nothing stored, no passkey
+            start += "?temporary=1&for_screens=1"
+            # An app's page asks for itself: the grant it starts is for that app's pages alone.
+            if (for_app := temporary.surface_for_app(surface)):
+                start += f"&for_app={quote(for_app, safe='')}"
+        said.members = {"connect_url": f"{base_url()}{start}"}
+    return said
+
+
+def _sign_in_in_the_extension(said: services.ConnectionError, provider: str,
+                              signin: str | None) -> services.ConnectionError:
+    """For the extension's pathway: the refusal, reworded as signing in to `provider` in the Dimagi Canopy
+    extension. `signin` is what the extension said when it gave no token (`signed_out`, `not_configured`).
+    `signin_path: extension` tells the page to offer the extension's sign-in rather than a `connect_url`."""
+    if said.code not in _GRANT_ANSWERS | {"scope_added"}:
+        return said
+    name = _title(provider)
+    if signin == "not_configured":
+        sentence = (f"{name} sign-in isn't set up in the Dimagi Canopy extension yet. Until it is, choose Through "
+                    "canopy-web in Settings → Connections.")
+    elif said.code == "scope_added":
+        sentence = (f"This page needs more of your {name} than your sign-in in the Dimagi Canopy extension allows. "
+                    f"Sign in to {name} again in the extension, then try again.")
+    elif said.code == "session_ended":
+        sentence = (f"Your {name} sign-in in the Dimagi Canopy extension has ended. Sign in to {name} again in the "
+                    "extension, then try again.")
+    else:
+        sentence = (f"This page reads your {name} account. Sign in to {name} in the Dimagi Canopy extension, then "
+                    "try again.")
+    out = services.ConnectionError(said.code, sentence)
+    out.connect_again = True
+    out.members = {"signin_path": "extension"}
+    return out
 
 
 #: What a viewer is told when a call can't run on their own account and a grant for screens would fix it:
@@ -249,11 +294,19 @@ def _on_temporary(user, provider: str, surface: declarations.Surface, as_: str =
 
 def _access_source(request, user, provider: str, surface: declarations.Surface,
                    payload) -> access_sources.AccessSource:
-    """Where this call's token comes from: the server's ONE branch on how a call is authorised. The
+    """Where this call's token comes from: the server's ONE branch on how a call is authorised. A token the
+    viewer's browser handed over with the call (`BrowserSource`, only on the extension's pathway), else the
     viewer's own grant for this screen when `_on_temporary` says the call runs on one, else the stored
     connection the call names (the viewer's own, or an agent's shared with the screen). Every refusal
     a source can make while being found (none, not allowed, ended) is raised here, before anything is
     spent; everything after is `_call_on_source`, the same for every source."""
+    if payload.browser_token or payload.browser_signin:
+        if payload.as_ != "viewer":
+            raise services.ConnectionError("not_allowed", "A sign-in from your browser is only for your own account.")
+        if not payload.browser_token:  # the extension answered with no token: sign in there (`_what_to_do`)
+            raise services.NotConnected(f"Your {_title(provider)} isn't signed in in the extension.")
+        return access_sources.BrowserSource.checked(user, provider, surface, payload.browser_token,
+                                                    payload.browser_extra)
     if _on_temporary(user, provider, surface, payload.as_):
         return access_sources.GrantSource.for_screen(user, provider, surface)
     conn = (_shared_connection(user, provider, surface, payload.agent) if payload.as_ == "shared"
@@ -291,7 +344,7 @@ def _call_on_source(source: access_sources.AccessSource, user, surface: declarat
             if sent.sent:
                 source.used()
                 _audit_plan(source.subject, provider, user, surface, plan, payload.operation_id, payload.as_,
-                            sent)
+                            sent, via=source.via)
 
 
 def open_operation(request, surface_ref: dict) -> dict:
@@ -697,7 +750,7 @@ def _limited(status: int, body, provider: str, sent: _Sent) -> None:
 
 
 def _audit_plan(subject: services.Subject, provider: str, user, surface: declarations.Surface, plan: _Planned,
-                operation_id: str | None, as_: str, sent: _Sent) -> None:
+                operation_id: str | None, as_: str, sent: _Sent, *, via: str) -> None:
     """A write as an Event in the workspace `subject` names (the source's: `AccessSource.subject`), a person's
     account too: who changed what from which screen is the workspace's history. `by` is who was looking and
     `connection` whose account it was, which differ on a shared one.
@@ -708,7 +761,7 @@ def _audit_plan(subject: services.Subject, provider: str, user, surface: declara
     line for the call, saying how many it held."""
     if plan.composite is None:
         extra = {"allow_duplicates": True} if plan.headers else {}
-        _audit_subject(subject, provider, user, surface, plan.matched, operation_id, as_, sent, **extra)
+        _audit_subject(subject, provider, user, surface, plan.matched, operation_id, as_, sent, via=via, **extra)
         return
     total = len(plan.parts)
     results = _part_results(plan.composite, sent)
@@ -717,11 +770,11 @@ def _audit_plan(subject: services.Subject, provider: str, user, surface: declara
             continue
         own = dict(results[i]) if results else {}
         each = replace(sent, status=own.pop("status", sent.status))
-        _audit_subject(subject, provider, user, surface, part, operation_id, as_, each,
+        _audit_subject(subject, provider, user, surface, part, operation_id, as_, each, via=via,
                        composite=plan.composite.kind, part=i + 1, parts=total, **own)
     if plan.composite.writes < total:
         _audit_subject(subject, provider, user, surface, replace(plan.matched, rule=replace(
-            plan.matched.rule, kind="read")), operation_id, as_, sent, composite=plan.composite.kind,
+            plan.matched.rule, kind="read")), operation_id, as_, sent, via=via, composite=plan.composite.kind,
             parts=total, reads=total - plan.composite.writes)
 
 

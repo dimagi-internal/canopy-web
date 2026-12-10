@@ -480,6 +480,12 @@ export interface paths {
          *     `request_too_large`, `response_too_large`, `response_unreadable`,
          *     `provider_unavailable`. Salesforce's own count of the org's API use comes back as `limits`.
          *
+         *     With `browser_token` (the viewer chose the Dimagi Canopy extension in Settings → Connections) the call runs on
+         *     that token alone (with `browser_extra`, what the extension sent beside it), checked by the provider to be the
+         *     viewer's own account and this workspace's, and kept nowhere:
+         *     `browser_not_chosen` when they chose canopy-web, `wrong_account` when it is someone else's or another org's.
+         *     On that pathway a refusal carries `signin_path: "extension"` instead of a `connect_url`.
+         *
          *     `GET query/<locator>` is a query's next page (the locator from its `nextRecordsUrl`), covered by the
          *     screen's `GET query`. `POST composite/batch` (`{batchRequests: [{method, url, richInput?}], haltOnError?}`,
          *     at most 25, each `url` under `/services/data/<version>/`) and `composite/sobjects` (`POST`/`PATCH`
@@ -24530,6 +24536,13 @@ export interface components {
              */
             readonly runner: string;
         };
+        /** BrowserSigninOut */
+        readonly BrowserSigninOut: {
+            /** Provider */
+            readonly provider: string;
+            /** Title */
+            readonly title: string;
+        };
         /** ConnectionChoicesOut */
         readonly ConnectionChoicesOut: {
             /**
@@ -24545,6 +24558,16 @@ export interface components {
             readonly gmail_mode: {
                 readonly [key: string]: "local" | "server";
             };
+            /**
+             * Browser Signins
+             * @description The providers a person may sign in to in the browser (`Provider.browser_signin`), from the provider registry: what Settings shows a sign-in row for when the extension has it too.
+             */
+            readonly browser_signins?: readonly components["schemas"]["BrowserSigninOut"][];
+            /**
+             * Extension Ids
+             * @description The Dimagi Canopy extension ids this canopy talks to (`BROWSER_EXTENSION_IDS`), for a canopy tab asking the extension for a sign-in. Not a choice: the same for everyone.
+             */
+            readonly extension_ids?: readonly string[];
         };
         /** ConnectionChoicesIn */
         readonly ConnectionChoicesIn: {
@@ -24660,6 +24683,23 @@ export interface components {
              * @default false
              */
             readonly allow_duplicates: boolean;
+            /**
+             * Browser Token
+             * @description An access token for the viewer's own account, from the Dimagi Canopy extension, used for this call only. Accepted only when the viewer chose the extension in Settings → Connections.
+             */
+            readonly browser_token?: string | null;
+            /**
+             * Browser Extra
+             * @description What the extension sent beside `browser_token`, as that provider's sign-in puts it (an org's address, say). Opaque here; the provider's own check reads it and must accept it.
+             */
+            readonly browser_extra?: {
+                readonly [key: string]: string;
+            } | null;
+            /**
+             * Browser Signin
+             * @description The extension answered with no token, and why: the refusal then says to sign in there.
+             */
+            readonly browser_signin?: ("signed_out" | "not_configured") | null;
         };
         /** ViewSurfaceIn */
         readonly ViewSurfaceIn: {
@@ -31450,6 +31490,11 @@ export interface components {
             readonly pages: readonly components["schemas"]["BrowserHomePageOut"][];
             /** Tab Hosts */
             readonly tab_hosts: readonly string[];
+            /**
+             * Providers
+             * @default []
+             */
+            readonly providers: readonly string[];
         };
         /**
          * BrowserHomePageOut

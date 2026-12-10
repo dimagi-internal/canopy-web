@@ -74,7 +74,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple
 from urllib.parse import urlencode, urlparse
 
 import requests
@@ -109,6 +109,15 @@ class ProviderUnavailable(ProviderError):  # noqa: N818 - a kind of ProviderErro
     Distinct from a rejection because the remedy differs: this says nothing about
     the stored grant, so a caller must not treat it as "reconnect".
     """
+
+
+class Access(NamedTuple):
+    """A usable token, where to use it, and the digest of the access envelope it came from ("" when none:
+    a grant's, or a browser's). `server_tokens` hands these out; a call sends one (`access_sources`)."""
+
+    token: str
+    instance_url: str
+    digest: str
 
 
 @dataclass(frozen=True)
@@ -177,6 +186,10 @@ class Provider:
     temporary_renews: ClassVar[bool] = False
     server_use_default: ClassVar[bool] = False
     server_calls: ClassVar[bool] = False
+    # Whether a person may sign in to it in their browser (the Dimagi Canopy extension holds the sign-in) and
+    # send its access token with a screen's call instead of a grant: `check_browser_token` says if one is theirs.
+    # Adding a browser-held login is this flag and that check here, and one sign-in file in the extension.
+    browser_signin: ClassVar[bool] = False
     pkce: ClassVar[bool] = True
     default_access_token_seconds: ClassVar[int] = 3600
 
@@ -219,6 +232,26 @@ class Provider:
     def check_owner(self, identity: Identity, *, owner_kind: Literal["user", "agent"], owner: Any) -> None:
         """Refuse an account this owner must not connect: raise
         `ProviderError(..., code="wrong_account")`. Any account by default."""
+
+    # ---- a sign-in the person's browser holds (`access_sources.BrowserSource`) ----------------------------
+
+    def check_browser_token(self, token: str, extra: Mapping[str, str], user: Any, surface: Any) -> Access:
+        """The `Access` a call may send, for an access token the person's browser handed over (the Dimagi Canopy
+        extension holds the sign-in), once it is known to be `user`'s own account and fit for this workspace.
+        `extra` is what the extension sent beside the token, as the provider's own sign-in file put it (opaque
+        here). Raise `ProviderError` with `code`: `wrong_account` (someone else's, another org's, or an address
+        that isn't this workspace's), `session_ended` (the provider no longer takes it), `insufficient_scope`.
+        Only a provider with `browser_signin` implements it; nothing outside the provider names one."""
+        raise ProviderError(f"{self.title} sign-ins from the browser are not supported", code="not_supported")
+
+    def _browser_owner(self, identity: Identity, user: Any) -> None:
+        """The one owner rule for a browser sign-in: the account's address, as the provider vouches it, is the
+        canopy user's own, and the app's own account rules (`check_owner`) admit it."""
+        mine = (getattr(user, "email", "") or "").strip().lower()
+        if not identity.email or identity.email != mine:
+            raise ProviderError(f"This {self.title} sign-in is {identity.label or 'another account'}, not {mine}.",
+                                code="wrong_account")
+        self.check_owner(identity, owner_kind="user", owner=user)
 
     # ---- the workspace's app ------------------------------------------------
 

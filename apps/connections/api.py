@@ -15,6 +15,7 @@ from __future__ import annotations
 import uuid
 from typing import Literal
 
+from django.conf import settings
 from django.db.models import Count, Q
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
@@ -39,13 +40,14 @@ from . import recipients as rcpt
 from .models import Connection, ConnectionApp, ConnectionSurfaceShare, TemporaryAccess
 from .problems import problem_for, problem_for_call, problem_for_wire
 from .schemas import (
+    BrowserSigninOut,
     ConnectionAppIn,
     ConnectionAppOut,
     ConnectionAppsOut,
     ConnectionCallIn,
+    ConnectionCallOut,
     ConnectionChoicesIn,
     ConnectionChoicesOut,
-    ConnectionCallOut,
     ConnectionMaterialOut,
     ConnectionOperationIn,
     ConnectionOperationOut,
@@ -256,7 +258,10 @@ def _app_title(for_app: str) -> str | None:
 
 
 def _choices_out(c: choices.Choices) -> ConnectionChoicesOut:
-    return ConnectionChoicesOut(signin_path=c.signin_path, gmail_mode=c.gmail_mode)
+    return ConnectionChoicesOut(signin_path=c.signin_path, gmail_mode=c.gmail_mode,
+                                browser_signins=[BrowserSigninOut(provider=p.name, title=p.title)
+                                                 for p in providers.browser_signins()],
+                                extension_ids=list(settings.BROWSER_EXTENSION_IDS or []))
 
 
 @router.get("/choices", response=ConnectionChoicesOut, summary="How my apps reach outside systems")
@@ -312,6 +317,12 @@ def request_connection_call(request: HttpRequest, provider: str, payload: Connec
     said them), `session_ended`, `scope_added` (the app now asks for a permission the viewer's hour lacks),
     `request_too_large`, `response_too_large`, `response_unreadable`,
     `provider_unavailable`. Salesforce's own count of the org's API use comes back as `limits`.
+
+    With `browser_token` (the viewer chose the Dimagi Canopy extension in Settings → Connections) the call runs on
+    that token alone (with `browser_extra`, what the extension sent beside it), checked by the provider to be the
+    viewer's own account and this workspace's, and kept nowhere:
+    `browser_not_chosen` when they chose canopy-web, `wrong_account` when it is someone else's or another org's.
+    On that pathway a refusal carries `signin_path: "extension"` instead of a `connect_url`.
 
     `GET query/<locator>` is a query's next page (the locator from its `nextRecordsUrl`), covered by the
     screen's `GET query`. `POST composite/batch` (`{batchRequests: [{method, url, richInput?}], haltOnError?}`,

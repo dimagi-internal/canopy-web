@@ -32,6 +32,9 @@ import { AppFrame } from '@/workspaceApps/AppFrame'
 import { scopedPath } from '@/lib/scopedLinks'
 import { ModeStore } from './modeStore'
 import { myChoices } from '@/connections/choices'
+import { setPanelLink, type SigninStatus } from './extensionClient'
+import { AppUses } from '@/components/settings/ExtensionSignins'
+import { myExtension } from '@/connections/credentialSource'
 import type { Mode } from '@/dynamicViews/protocol'
 import { BrowserGate, ExtensionLink, allowedOrigins, visibleContext, type Context } from './extensionBridge'
 import { AppPicker, canopyUrl } from './AppPicker'
@@ -105,7 +108,9 @@ function useExtensionLink() {
     }
     window.addEventListener('message', onMessage)
     link.ready()
+    setPanelLink(link) // the extension's sign-ins go over this link here (`extensionClient.ts`)
     return () => {
+      setPanelLink(null)
       window.removeEventListener('message', onMessage)
       link.close()
     }
@@ -404,6 +409,7 @@ function PanelApp({ target: entry, decls: apps, link, context, listeners, me }: 
   return (
     <>
     {decl && <ModeLabel mode={mode} onChange={() => openInTab(link, canopyUrl(SETTINGS_PATH))} />}
+    <PanelSignins workspace={entry.workspace} appKey={entry.app_key} appName={app.name} />
     <div className={full ? 'relative min-h-0 flex-1 overflow-hidden' : 'min-h-0 flex-1 overflow-auto p-2'}>
       <AppFrame
         fill={full}
@@ -435,6 +441,37 @@ function PanelApp({ target: entry, decls: apps, link, context, listeners, me }: 
       />
     </div>
     </>
+  )
+}
+
+/**
+ * With the extension chosen: which sign-ins this app uses and each one's state in the extension, from the app's
+ * listing (`providers`, canopy-web's `declarations.providers_for`). Nothing when canopy-web's path is chosen.
+ */
+export function PanelSignins({ workspace, appKey, appName }: { workspace: string; appKey: string; appName: string }) {
+  const [choices, setChoices] = useState(() => myChoices.snapshot())
+  const [providers, setProviders] = useState<readonly string[]>([])
+  const [status, setStatus] = useState<SigninStatus | null>(null)
+  useEffect(() => {
+    const off = myChoices.subscribe(setChoices)
+    void myChoices.ready().then(setChoices)
+    return off
+  }, [])
+  const chosen = choices.signin_path === 'extension'
+  useEffect(() => {
+    if (!chosen) return
+    let live = true
+    listBrowserHome().then(
+      (rows) => live && setProviders(rows.find((r) => r.workspace === workspace && r.app_key === appKey)?.providers ?? []),
+      () => undefined)
+    myExtension.signinStatus().then((s) => live && setStatus(s), () => live && setStatus(null))
+    return () => { live = false }
+  }, [chosen, workspace, appKey])
+  if (!chosen) return null
+  return (
+    <div className="border-b px-2 py-1" data-testid="panel-signins">
+      <AppUses name={appName} providers={providers} signins={choices.browser_signins ?? []} status={status} />
+    </div>
   )
 }
 

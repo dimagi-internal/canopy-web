@@ -16,7 +16,7 @@ from urllib.parse import urlparse, urlsplit
 
 import requests
 
-from .base import Identity, OptionField, Provider, ProviderError, TokenResponse
+from .base import Access, Identity, OptionField, Provider, ProviderError, TokenResponse
 
 # Where an identity URL may point. The URL comes back in the token response and
 # the access token is sent to it as a bearer, so it is checked rather than trusted.
@@ -70,6 +70,7 @@ class SalesforceProvider(Provider):
     rotates_refresh_token = True
     server_use_default = True
     server_calls = True
+    browser_signin = True
     # A person may allow their Salesforce for their own screens for as long as they choose
     # (`apps.connections.temporary`). An access token lives only the Connected App's session timeout
     # (often 30 minutes to 2 hours), so the grant keeps the refresh token until its end, then revokes it.
@@ -154,6 +155,34 @@ class SalesforceProvider(Provider):
             return False
         # Every login host an app may save is itself a Salesforce host.
         return host.endswith(SALESFORCE_HOST_SUFFIXES)
+
+    def check_browser_token(self, token, extra, user, surface) -> Access:
+        """`extra["instanceUrl"]`, the org the sign-in is for, pinned first: a My Domain
+        (`https://<name>.my.salesforce.com` and nothing more), and this workspace's own when the app's login host
+        is one. The page never chooses where a token goes. Then whose it is, the org's own userinfo asked there,
+        which must be the person's own (`_browser_owner`). Salesforce doesn't say a token's scopes there."""
+        url, host = _instance_url(str((extra or {}).get("instanceUrl") or ""))
+        if not url:
+            raise ProviderError(f"Salesforce instance URL (host {host!r}) is not https://<My Domain>{MY_DOMAIN_SUFFIX}",
+                                code="wrong_account")
+        login_host = (urlparse(self._base).hostname or "").lower()
+        if _my_domain(login_host) and host != login_host:
+            raise ProviderError(f"This sign-in is for {host}, not this workspace's Salesforce ({login_host}).",
+                                code="wrong_account")
+        resp = self._call(requests.get, f"{url}/services/oauth2/userinfo", "identity lookup",
+                          headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+        if resp.status_code in (401, 403):
+            raise ProviderError("Salesforce no longer takes this sign-in", code="session_ended")
+        if resp.status_code != 200:
+            raise self._error(resp, "identity lookup")
+        body = self._json(resp, "identity lookup")
+        org, who = str(body.get("organization_id") or ""), str(body.get("user_id") or "")
+        email = str(body.get("email") or "").strip().lower()
+        if not org or not who or not email:
+            raise ProviderError("Salesforce identity response had no organization_id/user_id/email")
+        self._browser_owner(Identity(account_id=f"{org}/{who}", label=str(body.get("preferred_username") or email),
+                                     email=email), user)
+        return Access(token, url, "")
 
     def identity(self, token: TokenResponse) -> Identity:
         # The bearer token goes only to a Salesforce host, never wherever `id` points.

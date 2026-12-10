@@ -3,6 +3,7 @@ import { listBrowserHome, type BrowserHomeApp } from '@/api/workspaceApps'
 import { Td, Tr } from '@/components/DataTable'
 import { appRef, myChoices, type Choices, type SigninPath } from '@/connections/choices'
 import type { Mode } from '@/dynamicViews/protocol'
+import { ExtensionSignins } from './ExtensionSignins'
 
 /** The anchor the panel's "Change" link lands on (`ext/ExtPanelPage.tsx::SETTINGS_PATH`). */
 export const SECTION_ID = 'apps-on-this-computer'
@@ -13,7 +14,8 @@ const GMAIL_HOST = 'mail.google.com'
  * systems, kept on canopy-web (`connections/choices.ts`) so the extension's panel and a canopy tab agree.
  *
  * - How apps reach Google and Salesforce: through the Dimagi Canopy extension (sign in once per computer) or
- *   through canopy-web (Allow when asked). Both are complete; neither is a fallback for the other.
+ *   through canopy-web (Allow when asked). Both are complete; neither is a fallback for the other. With the
+ *   extension chosen, `ExtensionSignins` shows this computer's sign-ins (the `extensionStatus` slot, for tests).
  * - Gmail beside the side panel, per app with a Gmail page: Local (the Gmail tab) or Server
  *   (docs/architecture/local-and-server-modes.md).
  */
@@ -58,7 +60,9 @@ export function AppsOnThisComputerPanel({ extensionStatus }: { extensionStatus?:
           onPick={(v) => save(myChoices.setSigninPath(v))}
           label="Through the Dimagi Canopy extension"
           hint="Sign in once per computer, in the extension. canopy-web holds no sign-in of yours; a computer without the extension uses canopy-web's way." />
-        {choices.signin_path === 'extension' && extensionStatus}
+        {choices.signin_path === 'extension'
+          && (extensionStatus ?? <ExtensionSignins extensionIds={choices.extension_ids ?? []}
+            signins={choices.browser_signins ?? []} apps={apps ?? []} />)}
       </fieldset>
 
       <section className="space-y-2">

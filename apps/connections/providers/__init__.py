@@ -29,6 +29,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .base import (
+    Access,
     Identity,
     OptionField,
     Provider,
@@ -53,12 +54,19 @@ def get_class(name: str) -> type[Provider]:
         raise UnknownProvider(name) from None
 
 
+def browser_signins() -> list[type[Provider]]:
+    """The providers a person may sign in to in their browser (`Provider.browser_signin`), in registry order:
+    what Settings offers and what a screen's call may carry a browser token for. The one list; nothing else
+    names them."""
+    return [c for c in CLASSES.values() if c.browser_signin]
+
+
 def for_app(app: ConnectionApp) -> Provider:
     """The app's provider, bound to its credentials and options."""
     return get_class(app.provider)(app)
 
 
 __all__ = [
-    "CLASSES", "for_app", "get_class", "Identity", "OptionField", "Provider", "ProviderError",
+    "Access", "CLASSES", "browser_signins", "for_app", "get_class", "Identity", "OptionField", "Provider", "ProviderError",
     "ProviderUnavailable", "TokenResponse", "UnknownProvider",
 ]

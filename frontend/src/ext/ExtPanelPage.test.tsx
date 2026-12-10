@@ -41,7 +41,7 @@ const GMAIL_PANEL: BrowserApp = {
 }
 const HOME: BrowserHomeApp[] = [{
   workspace: 'dimagi', workspace_name: 'Dimagi', app_key: 'sales', app_name: 'Sales',
-  pages: [{ slug: 'today', title: 'Today' }, { slug: 'gmail-panel', title: 'Gmail panel' }], tab_hosts: ['mail.google.com'],
+  pages: [{ slug: 'today', title: 'Today' }, { slug: 'gmail-panel', title: 'Gmail panel' }], tab_hosts: ['mail.google.com'], providers: [],
 }]
 const page = (slug: string, title: string) => ({ slug, title, audience: 'member', role: 'member', kind: 'bundle' })
 const INSTALLED = {

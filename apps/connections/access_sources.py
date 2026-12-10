@@ -18,16 +18,23 @@ What a source says:
 The sources:
 
 - `GrantSource`: the viewer's own grant for this screen (`temporary.TemporaryAccess`, `temporary.for_screens`):
-  Google's hour, or Salesforce for as long as they chose, renewed by its refresh token (`temporary.current`,
-  `temporary.renewed`).
+  an access token alone for a short while, or, for a provider whose grants renew (`Provider.temporary_renews`),
+  for as long as they chose, renewed by its refresh token (`temporary.current`, `temporary.renewed`).
 - `ConnectionSource`: a stored connection canopy-web may open (`server_tokens.access`): the viewer's own with
   "canopy-web can use this" on, or an agent's shared with the screen. A 401 forgets this minute's token once
   (`server_tokens.forget`).
+- `BrowserSource`: an access token the person's browser handed over with this call (the Dimagi Canopy extension
+  holds their sign-in), accepted only when they chose that path (`choices.accepts_browser_tokens`) and the
+  provider's own `check_browser_token` passes (their own account, this workspace's address), used for this call
+  and forgotten: never stored, logged, audited or answered. Only the browser can renew it.
 
 Docs: docs/architecture/vault-connections.md § Calls from screens.
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 from dataclasses import replace
 from typing import Protocol
 
@@ -36,7 +43,7 @@ from django.utils import timezone
 
 from apps.workspaces.models import Workspace
 
-from . import providers, server_key, server_tokens, services, temporary
+from . import choices, providers, server_key, server_tokens, services, temporary
 from .models import Connection
 
 #: What Settings shows as last used is written at most this often per connection.
@@ -53,6 +60,8 @@ def title(provider: str) -> str:
 
 class AccessSource(Protocol):
     provider: str
+    #: What the audit says the call ran on: `grant`, `connection` or `browser`.
+    via: str
 
     @property
     def subject(self) -> services.Subject: ...
@@ -74,6 +83,8 @@ def grant_for(user, provider: str, surface) -> temporary.TemporaryAccess | None:
 
 class GrantSource:
     """The viewer's own grant for this screen (`grant_for`), never a stored connection."""
+
+    via = "grant"
 
     def __init__(self, row: temporary.TemporaryAccess, provider: str, workspace: str) -> None:
         self.row = row
@@ -121,7 +132,7 @@ class GrantSource:
         return self._access()
 
     def renew(self) -> server_tokens.Access:
-        """Only a grant holding a refresh token (Salesforce) renews; Google's hour has ended."""
+        """Only a grant holding a refresh token renews; an access token alone has ended."""
         try:
             self.row = temporary.renewed(self.row, self.row.token)
         except temporary.Ended:
@@ -142,6 +153,8 @@ class GrantSource:
 class ConnectionSource:
     """A stored connection canopy-web may open (`server_tokens.access`): whose, and whether it may, was
     decided before (`call_service._viewer_connection`, `_shared_connection`)."""
+
+    via = "connection"
 
     def __init__(self, conn: Connection) -> None:
         self.conn = conn
@@ -179,3 +192,103 @@ class ConnectionSource:
         """What Settings shows as last used, at most once a minute per connection."""
         if cache.add(f"connections:last_used:{self.conn.pk}", 1, timeout=LAST_USED_EVERY_SECONDS):
             Connection.objects.filter(pk=self.conn.pk).update(last_used_at=timezone.now())
+
+
+#: An access token as OAuth providers spell them (letters, digits and `._~+/=!-`): nothing that could
+#: become another header or a line of its own. The request's own size limit bounds the length.
+_TOKEN = re.compile(r"[A-Za-z0-9._~+/=!-]{1,4096}")
+
+
+def _workspace(slug: str):
+    return Workspace.objects.filter(slug=slug).first()
+
+
+#: How long a browser token's check is trusted before it is asked again: short, since only the browser knows
+#: when the sign-in ends, and the provider's own refusal ends a call sooner anyway.
+BROWSER_CHECK_SECONDS = 300
+
+
+class BrowserSource:
+    """An access token the person's browser handed over for this call: the Dimagi Canopy extension holds their
+    sign-in (docs/architecture/vault-connections.md § Signed in through the extension). Generic: what makes a
+    token acceptable is the provider's own `check_browser_token` (its registry flag `browser_signin`), and no
+    provider is named here.
+
+    Checked once, before anything is spent (`checked`): the person chose the extension's path, the provider takes
+    browser sign-ins, the token is shaped like one, and the provider's check passes (the person's own account,
+    an address that is this workspace's own). A pass is remembered for `BROWSER_CHECK_SECONDS` under a hash of
+    the token, never the token. canopy-web keeps nothing else: the token lives in this object for this call."""
+
+    via = "browser"
+
+    def __init__(self, provider: str, access: server_tokens.Access, user, workspace: str) -> None:
+        self.provider = provider
+        self._access = access
+        self._user = user
+        self._workspace = workspace
+
+    def __repr__(self) -> str:  # never the token
+        return f"BrowserSource({self.provider}, user:{self._user.pk})"
+
+    @classmethod
+    def checked(cls, user, provider: str, surface, token: str, extra: dict | None) -> BrowserSource:
+        name = title(provider)
+        if not choices.accepts_browser_tokens(user):
+            raise services.ConnectionError(
+                "browser_not_chosen", f"Your apps reach {name} through canopy-web, not the Dimagi Canopy extension. "
+                                      "You can change that in Settings → Connections.")
+        p = providers.for_app(services.app_serving(surface.workspace, provider))
+        if not p.browser_signin:
+            raise services.ConnectionError("not_allowed", f"{name} can't be signed in to from the browser.")
+        if not isinstance(token, str) or not _TOKEN.fullmatch(token):
+            raise services.ConnectionError("not_allowed", f"That isn't a {name} sign-in.")
+        extra = dict(extra or {})
+        key = "connections:browser:" + hashlib.sha256(
+            json.dumps([p.name, surface.workspace, user.pk, token, extra], sort_keys=True).encode()).hexdigest()
+        where = cache.get(key)
+        if where is None:
+            try:
+                where = p.check_browser_token(token, extra, user, surface).instance_url
+            except providers.ProviderUnavailable:
+                raise services.ConnectionError("try_again", f"{name} could not be reached; try again.") from None
+            except providers.ProviderError as e:
+                raise cls._refused(provider, e) from None
+            cache.set(key, where, timeout=BROWSER_CHECK_SECONDS)
+        return cls(provider, server_tokens.Access(token, where, ""), user, surface.workspace)
+
+    @classmethod
+    def _refused(cls, provider: str, e: providers.ProviderError) -> services.ConnectionError:
+        name = title(provider)
+        if e.code == "session_ended":
+            return cls._ended(provider)
+        if e.code == "insufficient_scope":
+            again = services.ConnectionError("scope_added", f"This page needs more of your {name} than this "
+                                                            "sign-in allows.")
+            again.connect_again = True
+            return again
+        return services.ConnectionError("wrong_account", f"{e} Sign in to {name} as yourself.")
+
+    @staticmethod
+    def _ended(provider: str) -> services.ConnectionError:
+        ended = services.ConnectionError("session_ended", f"{title(provider)} no longer takes this sign-in.")
+        ended.connect_again = True
+        return ended
+
+    @property
+    def subject(self) -> services.Subject:
+        # The provider checked the account is the person's own address, so that is its label.
+        return services.Subject(connection=None, provider=self.provider, owner=f"user:{self._user.pk}",
+                                account_label=(self._user.email or "").lower(), workspace=_workspace(self._workspace))
+
+    def token(self) -> server_tokens.Access:
+        return self._access
+
+    def renew(self) -> server_tokens.Access:
+        """Only the browser can: the page asks the extension for a fresh token and calls again."""
+        raise Ended
+
+    def ended_error(self) -> services.ConnectionError:
+        return self._ended(self.provider)
+
+    def used(self) -> None:
+        pass

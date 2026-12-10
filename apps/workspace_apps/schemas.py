@@ -430,6 +430,9 @@ class BrowserHomeAppOut(Schema):
     pages: list[BrowserHomePageOut]
     #: The sites its pages open beside (`mail.google.com`), whichever tab is in front now.
     tab_hosts: list[str]
+    #: The providers its pages call, from its manifest `connections` (`declarations.providers_for`): the
+    #: sign-ins it needs. Settings and the panel show them beside each one's state in the extension.
+    providers: list[str] = []
 
 
 class AiCompleteIn(Schema):

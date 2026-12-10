@@ -76,6 +76,7 @@ _CALL_PROBLEMS: dict[str, tuple[int, str]] = {
     "provider_rate_limited": (429, "The provider is limiting calls"),
     "session_ended": (409, "Connection needs connecting again"),
     "scope_added": (409, "Connection needs allowing again"),
+    "browser_not_chosen": (409, "Not the way you chose"),
     "response_too_large": (502, "Answer too large"),
     "response_unreadable": (502, "Answer could not be read"),
     "provider_unavailable": (502, "Provider unavailable"),

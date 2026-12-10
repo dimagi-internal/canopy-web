@@ -24,8 +24,11 @@ export const PREFIX = 'canopy-ext:'
 export const VERSION = 1
 export const REQUEST_TIMEOUT_MS = 10_000
 
-/** The protocol's codes, plus canopy's own `needs_click` (an act or `open()` without a click; never sent to the extension). */
-export type ErrorCode = 'no_adapter' | 'not_ready' | 'unknown_capability' | 'adapter_error' | 'timeout' | 'bad_request' | 'needs_click'
+/** The protocol's codes, plus canopy's own `needs_click` (an act or `open()` without a click; never sent to the
+ * extension). The sign-in messages (`extensionClient.ts`) add theirs: `signed_out`, `cancelled`, `not_configured`
+ * (the extension has no sign-in for that provider yet), `signin_failed`, and canopy's own `not_installed`. */
+export type ErrorCode = 'no_adapter' | 'not_ready' | 'unknown_capability' | 'adapter_error' | 'timeout' | 'bad_request'
+  | 'needs_click' | 'signed_out' | 'cancelled' | 'not_configured' | 'signin_failed' | 'not_installed'
 
 export interface Tab { id: number; url: string; title: string }
 export interface AdapterInfo { name: string; version?: string; capabilities?: string[]; events?: string[] }
@@ -143,15 +146,22 @@ export class ExtensionLink {
 
   /** `canopy-ext:request`, answered by the `response` with the same id, or `timeout`. */
   request(tabId: number, adapter: string, capability: string, args: Record<string, unknown>): Promise<unknown> {
+    return this.ask('request', { tabId, adapter, capability, args }, REQUEST_TIMEOUT_MS,
+      `The ${adapter} tab did not answer within ${REQUEST_TIMEOUT_MS / 1000} seconds.`)
+  }
+
+  /** Any `canopy-ext:<op>` that the extension answers with a `response` of the same id (`request`, and the
+   * sign-in messages `extensionClient.ts` sends), or `timeout` after `timeoutMs`. */
+  ask(op: string, fields: Record<string, unknown>, timeoutMs: number, late = 'The extension did not answer in time.'): Promise<unknown> {
     if (!this.origin) return Promise.reject(new BrowserError('not_ready', 'The extension has not connected yet.'))
     const id = this.env.newId()
     return new Promise((resolve, reject) => {
       const timer = this.env.setTimeout(() => {
         this.pending.delete(id)
-        reject(new BrowserError('timeout', `The ${adapter} tab did not answer within ${REQUEST_TIMEOUT_MS / 1000} seconds.`))
-      }, REQUEST_TIMEOUT_MS)
+        reject(new BrowserError('timeout', late))
+      }, timeoutMs)
       this.pending.set(id, { resolve, reject, timer })
-      this.send({ type: `${PREFIX}request`, id, tabId, adapter, capability, args })
+      this.send({ ...fields, type: `${PREFIX}${op}`, id })
     })
   }
 
