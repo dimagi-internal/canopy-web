@@ -465,32 +465,24 @@ def _fleet_sibling_wrap(agent, device_key):
             .order_by("-created_at").first())
 
 
-def holds_values(agent) -> bool:
-    """Does the agent have a vault key or a stored value a reader must open?"""
-    return bool(agent.zk_kv) or (AgentCredential.objects.filter(agent=agent).exclude(value_zk="")
-                                 .exclude(account="delegated").exists())
-
-
 def runner_can_open(agent, runner) -> bool:
-    """Can `runner` read `agent`'s credentials now, or within minutes without a person?
+    """Can `runner` open `agent`'s vault key now, or within minutes without a person?
 
-    True for an agent with nothing to open. Otherwise True when an active
-    device key of the runner holds a wrap at the current kv (or the values are sealed to
-    it), a fleet sibling's wrap `fleet_copy` will copy to it at resolve, or a keeper is
-    about to grant it (`wrap_route` == ``keeper``). False otherwise: its resolve is refused
-    and a turn it runs fails without a session. Reads only; a routing error reads True,
-    so this never blocks work the resolve itself would allow."""
-    if not holds_values(agent):
+    True for an agent with no vault key yet (kv 0: its values are sealed to readers, and a
+    box skips one sealed to another reader rather than failing). Otherwise True when an
+    active device key of the runner holds a wrap at the current kv, a fleet sibling holds
+    one `fleet_copy` copies at resolve, or a keeper is about to grant it (`wrap_route` ==
+    ``keeper``). False otherwise: its resolve is refused and a turn it runs fails without a
+    session. Reads only; a routing error reads True, so this never blocks work the resolve
+    itself would allow."""
+    if not agent.zk_kv:
         return True
     keys = [k for k in RunnerDeviceKey.objects.filter(runner=runner, status=RunnerDeviceKey.ACTIVE)
             .select_related("runner") if k.ecdh_jkt]
     if not keys:
         return False
-    waiting = devices_waiting(agent, keys)
-    if any(k.pk not in waiting for k in keys):
+    if len(devices_waiting(agent, keys)) < len(keys):
         return True
-    if not agent.zk_kv:
-        return False  # sealed values name their readers; no key exists to copy or grant yet
     for key in keys:
         if _fleet_sibling_wrap(agent, key) is not None:
             return True

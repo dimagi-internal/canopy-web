@@ -177,8 +177,8 @@ def resolve_pin(request: HttpRequest, payload: TurnIn, agent, workspace=None):
                     "owner or admins, or for someone who administers that runner; dispatch "
                     "without a runner and the agent's routing places it",
                 )
-            # An agent's credentials open only on a box holding its vault key (or one
-            # its values are sealed to). A pin bypasses routing, the one path that keeps
+            # Once an agent has a vault key, its credentials open only on a box holding
+            # a wrap of it. A pin bypasses routing, the one path that keeps
             # the agent on those boxes, so a pin to any other box would claim, fail to
             # resolve the agent's env and fail with no session. Refused here, with the remedy.
             from apps.agents.credentials import zk  # noqa: PLC0415 — agents import the harness
