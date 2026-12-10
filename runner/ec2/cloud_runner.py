@@ -13415,13 +13415,13 @@ def _memory_headroom_ok() -> bool:
     return avail is None or avail >= CLAIM_MIN_AVAILABLE_KB
 
 
-# ── stray npm (canopy-web#3196) ─────────────────────────────────────────────
+# ── stray npm ───────────────────────────────────────────────────────────────
 # `claude plugin install|update` stages a plugin in `<version>.tmp~<hex>` and runs
 # `npm ci` there. When npm has not finished after 60 seconds, Claude Code reports
 # success, deletes the staging dir, and LEAVES npm running: it is reparented to init
 # and keeps retrying a registry it cannot reach. On an egress-locked box that is
-# forever, at ~1.5 GiB each, so two canopy releases stopped cloud-zdr-1 claiming
-# (0.1 GiB free < 1.0 GiB floor). The bootstrap's process group is now swept when it
+# forever, at ~1.5 GiB each, so two canopy releases are enough to put a 4 GiB box
+# under the claim memory floor. The bootstrap's process group is now swept when it
 # exits (`_sweep_group`), and npm runs offline on a locked box (`_npm_offline_when_locked`);
 # this is the backstop for whatever else an installer leaves: npm in a deleted
 # directory is nobody's, and npm in the plugin cache past every installer's timeout
@@ -13569,7 +13569,7 @@ def _npm_offline_when_locked(env: dict | None = None) -> None:
     """On an egress-locked box npm can reach no registry, so it runs from its cache or
     fails at once (`npm_config_offline`), never retrying for ever. Every child inherits
     it: the bootstrap's `claude plugin update`, canopy's updater, turns. The allow-list
-    is NOT widened for npm: that would weaken the lock (canopy-web#3196)."""
+    is NOT widened for npm: that would weaken the lock."""
     env = os.environ if env is None else env
     if bool(str(env.get("RUNNER_EGRESS", "")).strip()):
         env.setdefault("npm_config_offline", "true")
@@ -13618,7 +13618,7 @@ def claim_gate(*, now: float | None = None) -> tuple[bool, str, str]:
     now = time.time() if now is None else now
     in_flight = _in_flight_ids()
     # An installer's abandoned npm holds memory no turn will ever free: reap it before the
-    # floor is read, at once when the floor would say no (canopy-web#3196).
+    # floor is read, at once when the floor would say no.
     _reap_stray_npm_if_due(force=not _memory_headroom_ok())
     avail = _meminfo_kb(_read_meminfo(), "MemAvailable")
     load = f"{len(in_flight)}/{MAX_CONCURRENT_TURNS} turns in flight"

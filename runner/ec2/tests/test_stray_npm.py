@@ -1,8 +1,8 @@
-"""An installer's abandoned npm never holds a box out of claiming (canopy-web#3196).
+"""An installer's abandoned npm never holds a box out of claiming.
 
 `claude plugin install|update` runs `npm ci` in `<version>.tmp~<hex>`, gives up after 60s,
-reports success, deletes the dir and leaves npm running. On egress-locked cloud-zdr-1
-two of them (~1.5 GiB each) left 0.1 GiB free, under the 1.0 GiB claim floor. Three
+reports success, deletes the dir and leaves npm running. On an egress-locked box
+two of them (~1.5 GiB each) leave a 4 GiB box under the 1.0 GiB claim floor. Three
 defences, each tested here: the bootstrap's process group is swept when it exits, the
 claim gate reaps stray npm before it reads the floor, and npm runs offline on a locked box.
 """
@@ -115,7 +115,7 @@ def test_the_scan_is_throttled_unless_memory_is_short(cloud_runner, monkeypatch)
 
 
 def test_the_claim_gate_reaps_before_it_reads_the_memory_floor(cloud_runner, monkeypatch):
-    """The cloud-zdr-1 incident: 0.1 GiB free until the strays go, 3.2 GiB after."""
+    """0.1 GiB free while the strays run, 3.2 GiB once they are reaped."""
     free = {"kb": 100 * 1024}
     monkeypatch.setattr(cloud_runner, "_read_meminfo",
                         lambda: f"MemTotal: 3900000 kB\nMemAvailable: {free['kb']} kB\n")
