@@ -17,12 +17,11 @@ import {
   endorse,
   memberInfo,
   sealValue,
-  unwrapEcdhEs,
-  type VaultWrap,
   parseRecoveryCode,
   unwrapRecovery,
   type RecoveryWrap,
 } from './zk'
+import { unwrapKey, type Envelope } from './registry'
 
 import { type UnlockPrompt, type Unlocked, stepUpAndUnlock, unlockVaultKey } from './userKey'
 
@@ -165,8 +164,7 @@ export async function vouchForMyMachine(key: RunnerDeviceKeyOut, agents: readonl
 export async function grantMyMachine(key: RunnerDeviceKeyOut, a: VouchAgent, me: Unlocked): Promise<boolean> {
   if (!a.my_wrap || !a.kv || !key.ecdh_jkt || !key.ecdh_public_jwk) return false
   try {
-    const vk = await unwrapEcdhEs(a.my_wrap as unknown as VaultWrap, me.privateKey, me.publicJwk,
-      memberInfo(a.agent_id, a.kv, me.userId), me.kemSeed)
+    const vk = await unwrapKey(a.my_wrap as unknown as Envelope, me, memberInfo(a.agent_id, a.kv, me.userId))
     const wrap = await wrapTo(vk, a.agent_id, a.kv,
       { kind: 'device', target: String(key.id), publicJwk: key.ecdh_public_jwk as Jwk, ecdhJkt: key.ecdh_jkt })
     return (await addMyZkWraps(a.slug, { kv: a.kv, wraps: [wrap] })).granted > 0

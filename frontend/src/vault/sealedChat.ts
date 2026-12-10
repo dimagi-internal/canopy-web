@@ -25,6 +25,12 @@
  * conversation key's scalar, or its scalar and its 64-byte ML-KEM seed. Nothing here
  * writes v2 yet.
  *
+ * chat-v3 (`docs/vault/chat-v3/chat_v3_reference.py`, vectors `chat_v3_vectors.json`,
+ * checked by `registry.test.ts`) is READ here: a `cc3:` envelope names its alg from the
+ * registry (./registry.ts) — "rsa-oaep-4096" for an RSA-4096 conversation key — and a
+ * wrap's alg follows the reader's vault key. Every envelope and wrap is opened through
+ * the registry, by its own alg. Nothing here writes v3 yet.
+ *
  * Nothing here sends a key anywhere: what leaves is a NEW wrap — for someone you add,
  * or of a conversation key this browser made for a chat it starts — which only that
  * person's vault key opens.
@@ -36,18 +42,34 @@ import {
   importPrivateScalar,
   jkt,
   unb64u,
-  unwrapEcdhEs,
   wrapEcdhEs,
   ALG_HYBRID,
   type EcdhWrap,
   type Ephemeral,
   type PublicJwk,
+  type Bytes,
   type VaultWrap,
 } from './zk'
+import {
+  bareInfo,
+  checkRsaJwk,
+  envelopeOf,
+  importRsaOaepPrivate,
+  isRsaJwk,
+  kem,
+  openEnvelope,
+  unwrapKey,
+  v3Info,
+  type Envelope,
+  type RsaJwk,
+} from './registry'
 
 export const SEALED_PREFIX = 'cc1:'
 /** chat-v2 §3: a message sealed with the hybrid post-quantum KEM. */
 export const SEALED_V2_PREFIX = 'cc2:'
+/** chat-v3 §3: a message sealed with any registry alg. */
+export const SEALED_V3_PREFIX = 'cc3:'
+const enc = new TextEncoder()
 const dec = new TextDecoder()
 
 export const messageInfo = (conversation: string, index: number, role?: string) =>
@@ -61,7 +83,7 @@ type Jwk = { x?: string; y?: string }
 export interface SealedKey {
   conversation: string
   public_jwk: Jwk | Record<string, unknown>
-  wrap: VaultWrap | null
+  wrap: VaultWrap | Envelope | null
   recipient_jkt?: string
   current?: boolean
   keyset?: { user_id: string; prf_input: string; exists?: boolean; public_jwk: Record<string, unknown>;
@@ -71,17 +93,17 @@ export interface SealedKey {
   index_offsets?: number[] | null
 }
 
-/** The conversation key, opened. Lives in this tab's memory only. */
-export interface ConversationKey {
+/** The conversation key, opened. Lives in this tab's memory only. A P-256 key (`kty`
+ *  absent), or (chat-v3 §1) an RSA-4096 one, whose `privateKey` decrypts RSA-OAEP. */
+export type ConversationKey = {
   conversation: string
   privateKey: CryptoKey
-  publicJwk: Jwk
-  /** Kept to wrap it again for someone you add. Never sent. */
+  /** Kept to wrap it again for someone you add: a P-256 scalar, or an RSA key's PKCS#8. Never sent. */
   scalar: Uint8Array
   /** A hybrid conversation key's ML-KEM seed (chat-v2 §1): opens `cc2` / `cf2`. Never sent. */
   kemSeed?: Uint8Array
   indexOffsets?: number[] | null
-}
+} & ({ kty?: 'EC'; publicJwk: Jwk } | { kty: 'RSA'; publicJwk: RsaJwk })
 
 /** Where a stored row says it is: what its envelope must name to open. */
 export interface RowPlace { index?: number; role?: string }
@@ -92,7 +114,7 @@ export interface Words {
 }
 
 export const isSealed = (value: unknown): value is string =>
-  typeof value === 'string' && (value.startsWith(SEALED_PREFIX) || value.startsWith(SEALED_V2_PREFIX))
+  typeof value === 'string' && [SEALED_PREFIX, SEALED_V2_PREFIX, SEALED_V3_PREFIX].some((p) => value.startsWith(p))
 
 /** Why this reader cannot open the conversation yet, or null when they can try. */
 export function whyNot(key: SealedKey | null | undefined): 'no-wrap' | 'stale-wrap' | null {
@@ -105,8 +127,18 @@ export function whyNot(key: SealedKey | null | undefined): 'no-wrap' | 'stale-wr
 /** Unwrap your copy of the conversation key with your unlocked vault key. */
 export async function openConversationKey(key: SealedKey, me: Unlocked): Promise<ConversationKey> {
   if (!key.wrap) throw new Error('You have not been given a key to this conversation.')
-  const raw = await unwrapEcdhEs(key.wrap, me.privateKey, me.publicJwk, wrapInfo(key.conversation, me.userId),
-    me.kemSeed)
+  const raw = await unwrapKey(key.wrap as unknown as Envelope, me, wrapInfo(key.conversation, me.userId))
+  const offsets = key.index_offsets === undefined ? [] : key.index_offsets
+  if (isRsaJwk(key.public_jwk)) {
+    // chat-v3 §1: an RSA-4096 conversation key, wrapped as its PKCS#8.
+    const publicJwk = checkRsaJwk(key.public_jwk)
+    const extractable = await crypto.subtle.importKey('pkcs8', raw as Bytes, { name: 'RSA-OAEP', hash: 'SHA-256' },
+      true, ['decrypt'])
+    const held = await crypto.subtle.exportKey('jwk', extractable)
+    if (held.n !== publicJwk.n || held.e !== publicJwk.e) throw new Error('This conversation key is not this conversation\'s.')
+    return { conversation: key.conversation, kty: 'RSA', privateKey: await importRsaOaepPrivate(raw), publicJwk,
+             scalar: raw, indexOffsets: offsets }
+  }
   // 32 bytes: a P-256 conversation key. 96 (only in a hybrid wrap): its scalar and ML-KEM seed.
   if (raw.length !== 32 && !(raw.length === 96 && key.wrap.alg === ALG_HYBRID)) {
     throw new Error('This conversation key is not a shape this browser can use.')
@@ -116,19 +148,20 @@ export async function openConversationKey(key: SealedKey, me: Unlocked): Promise
   raw.fill(0)
   const publicJwk = key.public_jwk as Jwk
   return { conversation: key.conversation, privateKey: await importPrivateScalar(scalar, publicJwk), publicJwk, scalar,
-           ...(kemSeed ? { kemSeed } : {}), indexOffsets: key.index_offsets === undefined ? [] : key.index_offsets }
+           ...(kemSeed ? { kemSeed } : {}), indexOffsets: offsets }
 }
 
-/** Open one stored `cc1:` / `cc2:` envelope at `at` (the row it was served as). Throws when
- *  it is not this conversation's, names another index or speaker than the row, or was altered. */
+/** Open one stored `cc1:` / `cc2:` / `cc3:` envelope at `at` (the row it was served as). Throws
+ *  when it is not this conversation's, names another index or speaker than the row, or was altered. */
 export async function openSealed(sealed: string, key: ConversationKey, at: RowPlace = {}): Promise<Words> {
   if (!isSealed(sealed)) throw new Error('not a sealed message')
-  const v2 = sealed.startsWith(SEALED_V2_PREFIX)
+  const version = sealed.startsWith(SEALED_V3_PREFIX) ? 3 : sealed.startsWith(SEALED_V2_PREFIX) ? 2 : 1
   const body = JSON.parse(dec.decode(unb64u(sealed.slice(SEALED_PREFIX.length)))) as
-    { c: string; i: number; r?: string; alg: string; epk: string; kct?: string; n: string; ct: string }
+    { c: string; i: number; r?: string; alg: string; n: string; ct: string } & Record<string, unknown>
   // The prefix names the version and the alg must agree: a v1 reader's envelope never
-  // passes as v2, nor the reverse.
-  if (body.alg !== (v2 ? ALG_HYBRID : 'ecdh-es')) throw new Error('this message names another algorithm')
+  // passes as v2, nor the reverse; a v3 one names any registry alg.
+  if (version === 3) kem(body.alg)
+  else if (body.alg !== (version === 2 ? ALG_HYBRID : 'ecdh-es')) throw new Error('this message names another algorithm')
   if (body.c !== key.conversation) throw new Error('this message belongs to another conversation')
   if (at.index !== undefined && key.indexOffsets !== null) {
     const offsets = [0, ...(key.indexOffsets ?? [])]
@@ -137,10 +170,9 @@ export async function openSealed(sealed: string, key: ConversationKey, at: RowPl
   if (body.r !== undefined && at.role !== undefined && body.r !== at.role) {
     throw new Error('this message was sealed as another speaker')
   }
-  const wrap: VaultWrap = v2
-    ? { alg: ALG_HYBRID, epk: body.epk, kct: body.kct ?? '', n: body.n, ct: body.ct }
-    : { alg: 'ecdh-es', epk: body.epk, n: body.n, ct: body.ct }
-  const raw = await unwrapEcdhEs(wrap, key.privateKey, key.publicJwk, messageInfo(body.c, body.i, body.r), key.kemSeed)
+  const v1Info = messageInfo(body.c, body.i, body.r)
+  const info = version === 3 ? v3Info(v1Info, body.alg) : bareInfo(body.alg, v1Info)
+  const raw = await openEnvelope(envelopeOf(body), info, enc.encode(info), key)
   const words = JSON.parse(dec.decode(raw)) as Partial<Words>
   return { plaintext: String(words.plaintext ?? ''), content: (words.content ?? {}) as Record<string, unknown> }
 }

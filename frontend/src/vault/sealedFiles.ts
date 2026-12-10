@@ -21,33 +21,34 @@
  * chat-v2 §4-5 (`docs/vault/chat-v2/chat_v2_reference.py`): `cf2:` / `cfb2` are the same
  * with the hybrid post-quantum KEM ("ecdh-es+mlkem1024", a `kct` beside `epk`, info
  * `canopy-chat/v2/…`). They are READ here; nothing writes them yet.
+ *
+ * chat-v3 §4-5 (`docs/vault/chat-v3/chat_v3_reference.py`): `cf3:` / `cfb3` name their alg
+ * from the registry (./registry.ts) — "rsa-oaep-4096" for an RSA-4096 conversation key —
+ * with chat-v3's info strings. Every envelope is opened through the registry, by its alg.
  */
 import type { ConversationKey } from './sealedChat'
 import {
   b64u,
   concat,
   ecdhZ,
-  gcmDecrypt,
   gcmEncrypt,
   hkdf,
   jwkToPoint,
-  pointToJwk,
   publicJwk,
   randomBytes,
   unb64u,
-  unwrapEcdhEs,
   wrapEcdhEs,
   ALG_HYBRID,
-  openHybridKek,
-  v2Info,
   type Bytes,
-  type VaultWrap,
 } from './zk'
+import { bareInfo, envelopeOf, kem, openEnvelope, v3Info } from './registry'
 
 export const NAME_PREFIX = 'cf1:'
 export const NAME_PREFIX_V2 = 'cf2:'
+export const NAME_PREFIX_V3 = 'cf3:'
 const MAGIC = new Uint8Array([0x63, 0x66, 0x62, 0x31]) // "cfb1"
 const MAGIC_V2 = new Uint8Array([0x63, 0x66, 0x62, 0x32]) // "cfb2"
+const MAGIC_V3 = new Uint8Array([0x63, 0x66, 0x62, 0x33]) // "cfb3"
 const enc = new TextEncoder()
 const dec = new TextDecoder()
 
@@ -99,6 +100,17 @@ export async function sealAttachment(target: SealTarget, place: FilePlace,
   return { sealedName, blob: concat(MAGIC, len, header, ct) }
 }
 
+/** The info an envelope of `version` derives under: v3 names any registry alg (chat-v3);
+ *  v1 and v2 each name exactly one, which their prefix fixes. */
+function infoOf(version: number, alg: string, v1Info: string): string {
+  if (version === 3) {
+    kem(alg)
+    return v3Info(v1Info, alg)
+  }
+  if (alg !== (version === 2 ? ALG_HYBRID : 'ecdh-es')) throw new Error('this file names another algorithm')
+  return bareInfo(alg, v1Info)
+}
+
 function checkPlace(body: { c?: unknown; a?: unknown; u?: unknown }, key: ConversationKey, at: FilePlace) {
   if (body.c !== key.conversation) throw new Error('this file belongs to another conversation')
   if (body.a !== at.id) throw new Error('this file was sealed as another attachment')
@@ -108,16 +120,14 @@ function checkPlace(body: { c?: unknown; a?: unknown; u?: unknown }, key: Conver
 /** Open a sealed name, at the attachment it was served as. Throws when it is not this
  *  conversation's, names another attachment or uploader, or was altered. */
 export async function openSealedName(sealedName: string, key: ConversationKey, at: FilePlace): Promise<FileMeta> {
-  const v2 = sealedName.startsWith(NAME_PREFIX_V2)
-  if (!v2 && !sealedName.startsWith(NAME_PREFIX)) throw new Error('not a sealed file name')
+  const version = sealedName.startsWith(NAME_PREFIX_V3) ? 3 : sealedName.startsWith(NAME_PREFIX_V2) ? 2
+    : sealedName.startsWith(NAME_PREFIX) ? 1 : 0
+  if (!version) throw new Error('not a sealed file name')
   const body = JSON.parse(dec.decode(unb64u(sealedName.slice(NAME_PREFIX.length)))) as
-    { c: string; a: string; u: string; alg: string; epk: string; kct?: string; n: string; ct: string }
+    { c: string; a: string; u: string; alg: string; n: string; ct: string } & Record<string, unknown>
   checkPlace(body, key, at)
-  if (body.alg !== (v2 ? ALG_HYBRID : 'ecdh-es')) throw new Error('this file names another algorithm')
-  const wrap: VaultWrap = v2
-    ? { alg: ALG_HYBRID, epk: body.epk, kct: body.kct ?? '', n: body.n, ct: body.ct }
-    : { alg: 'ecdh-es', epk: body.epk, n: body.n, ct: body.ct }
-  const raw = await unwrapEcdhEs(wrap, key.privateKey, key.publicJwk, nameInfo(body.c, body.a, body.u), key.kemSeed)
+  const info = infoOf(version, body.alg, nameInfo(body.c, body.a, body.u))
+  const raw = await openEnvelope(envelopeOf(body), info, enc.encode(info), key)
   const meta = JSON.parse(dec.decode(raw)) as Partial<FileMeta>
   return { name: String(meta.name ?? 'Attachment'), type: String(meta.type ?? 'application/octet-stream'),
            size: Number(meta.size ?? 0) }
@@ -127,19 +137,15 @@ export async function openSealedName(sealedName: string, key: ConversationKey, a
  *  says how much of the padded plaintext is the file. */
 export async function openSealedBlob(blob: Uint8Array, key: ConversationKey, at: FilePlace,
                                      meta: FileMeta): Promise<Bytes> {
-  const v2 = blob.length >= 8 && MAGIC_V2.every((b, i) => blob[i] === b)
-  if (blob.length < 8 || (!v2 && MAGIC.some((b, i) => blob[i] !== b))) throw new Error('not a sealed file')
+  const is = (magic: Uint8Array) => blob.length >= 8 && magic.every((b, i) => blob[i] === b)
+  const version = is(MAGIC_V3) ? 3 : is(MAGIC_V2) ? 2 : is(MAGIC) ? 1 : 0
+  if (!version) throw new Error('not a sealed file')
   const n = new DataView(blob.buffer, blob.byteOffset, blob.byteLength).getUint32(4)
   const header = JSON.parse(dec.decode(blob.subarray(8, 8 + n))) as
-    { c: string; a: string; u: string; alg: string; epk: string; kct?: string; n: string }
+    { c: string; a: string; u: string; alg: string; n: string } & Record<string, unknown>
   checkPlace(header, key, at)
-  if (header.alg !== (v2 ? ALG_HYBRID : 'ecdh-es')) throw new Error(`not an ${v2 ? ALG_HYBRID : 'ecdh-es'} envelope`)
-  const epk = unb64u(header.epk)
-  const info = v2 ? v2Info(blobInfo(header.c, header.a, header.u)) : blobInfo(header.c, header.a, header.u)
-  const kek = v2
-    ? await openHybridKek(key.privateKey, key.publicJwk, key.kemSeed, epk, unb64u(header.kct ?? ''), info)
-    : await hkdf(await ecdhZ(key.privateKey, pointToJwk(epk)), concat(epk, jwkToPoint(key.publicJwk)), info)
-  const plain = await gcmDecrypt(kek, unb64u(header.n), blob.subarray(8 + n), enc.encode(info))
+  const info = infoOf(version, header.alg, blobInfo(header.c, header.a, header.u))
+  const plain = await openEnvelope(envelopeOf(header, b64u(blob.subarray(8 + n))), info, enc.encode(info), key)
   if (meta.size > plain.length) throw new Error('the file is shorter than its name says')
   return plain.slice(0, meta.size)
 }

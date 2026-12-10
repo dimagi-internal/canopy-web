@@ -18,7 +18,8 @@
  * Thumbprints are recomputed here; the server's `key_jkt` is never trusted.
  */
 import type { ZkEndorsementOut, ZkRecipientOut, ZkRecipientsOut } from '@/api/vault'
-import { jkt, publicJwkOfScalar, verifyEndorsement, type Recipient } from './zk'
+import { jkt, publicJwkOfScalar, type Recipient } from './zk'
+import { verifyEndorsement } from './registry'
 
 type Jwk = { x?: string; y?: string }
 
@@ -111,7 +112,7 @@ export async function assess(data: ZkRecipientsOut, opts: { self?: Self | null; 
   for (const e of data.endorsements as ZkEndorsementOut[]) {
     const hit = real.get(keyOf(e.kind, e.target))
     if (!hit || hit.jkt !== e.key_jkt || !e.by_public_jwk) continue
-    if (!(await verifyEndorsement(e, data.agent_id, e.by_public_jwk as Jwk))) continue
+    if (!(await verifyEndorsement(e as unknown as Record<string, unknown>, data.agent_id, e.by_public_jwk as Jwk))) continue
     const signer = await jkt(e.by_public_jwk as Jwk)
     let en = endorsers.get(e.by)
     if (!en) {
