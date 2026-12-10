@@ -12,7 +12,7 @@ one runs.
 | Piece | Where |
 |---|---|
 | The operations, their modes, both implementations, the answer shapes | `frontend/src/dynamicViews/googleOps.ts` (`GOOGLE_OPS`, `runGoogleOp`) |
-| The person's mode per app, the panel's Local/Server switch | `frontend/src/ext/modeStore.ts`, `ExtPanelPage.tsx::ModeSwitch` |
+| The person's mode per app, chosen in Settings and said in the panel | `frontend/src/ext/modeStore.ts` over `frontend/src/connections/choices.ts` (`apps/connections/choices.py`, `gmail_mode`), `components/settings/AppsOnThisComputerPanel.tsx`, `ExtPanelPage.tsx::ModeLabel` |
 | Where a call is answered (and the click read) | `DynamicViewFrame.tsx`, cases `google` and `mode-set` |
 | `canopy.mode` / `canopy.google` in a page | `frame/main.tsx` (dynamic views), `apps/workspace_apps/bundle_client.js` (bundle pages) |
 | What a page author is told | `apps/workspace_apps/guide.py` § LOCAL AND SERVER MODES |
@@ -25,9 +25,12 @@ one runs.
   A fallback would hide which way the person's mail went and would make a local failure look like
   success through the server. Every answer carries the `mode` it ran in, local-only ones included,
   and an act without a click is refused `needs_click` in either mode.
-- **The person chooses.** The mode is kept per app on this browser (`ModeStore`, `localStorage`
-  `canopy.mode:<workspace>/<app>`), default `server`. It is set by the panel's switch or by a page's
-  `canopy.mode.set(mode)`, which needs a click like any act. Every page of the app hears the
+- **The person chooses.** The mode is kept per app on canopy-web, per person (`ConnectionChoices.gmail_mode`,
+  keyed `<workspace>/<app>`, read and written only by `apps/connections/choices.py`), default `server`, so the
+  panel and a canopy tab agree (their `localStorage` is not shared). `ModeStore` keeps its interface over the
+  page's one copy (`connections/choices.ts::myChoices`). It is set in Settings → Connections, "Your apps on this
+  computer", or by a page's `canopy.mode.set(mode)`, which needs a click like any act and writes the same
+  choice. The panel only says the mode, with a link to Settings (`ModeLabel`), and reads it again on focus. Every page of the app hears the
   change (`mode` message, `canopy.mode.on`). Outside the panel only `server` is available.
 - **One shape in both modes.** An operation that has both modes answers the same keys either way
   (tested in `googleOps.test.ts`). Where the modes genuinely differ, the answer says so instead of

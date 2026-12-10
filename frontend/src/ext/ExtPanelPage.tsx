@@ -30,10 +30,11 @@ import type { BrowserHost } from '@/dynamicViews/DynamicViewFrame'
 import type { DeclaredConnection } from '@/dynamicViews/connectionCalls'
 import { AppFrame } from '@/workspaceApps/AppFrame'
 import { scopedPath } from '@/lib/scopedLinks'
-import { ModeStore, modeKey } from './modeStore'
+import { ModeStore } from './modeStore'
+import { myChoices } from '@/connections/choices'
 import type { Mode } from '@/dynamicViews/protocol'
 import { BrowserGate, ExtensionLink, allowedOrigins, visibleContext, type Context } from './extensionBridge'
-import { AppPicker } from './AppPicker'
+import { AppPicker, canopyUrl } from './AppPicker'
 import { LayoutGrid } from 'lucide-react'
 
 /** Where the sign-in tab lands: a page that says to come back here. */
@@ -347,10 +348,16 @@ function PanelApp({ target: entry, decls: apps, link, context, listeners, me }: 
   // The declaration of the page on screen, as the server listed it for this tab; none → no canopy.browser.
   const decl = apps.find((a) => a.workspace === entry.workspace && a.app_key === entry.app_key && a.page_slug === pageSlug) ?? null
   const contextListeners = useRef(new Set<(visible: unknown) => void>())
-  // The person's mode for this app (docs/architecture/local-and-server-modes.md), shared by its pages.
-  const modes = useMemo(() => new ModeStore(modeKey(entry.workspace, entry.app_key)), [entry.workspace, entry.app_key])
+  // The person's mode for this app (docs/architecture/local-and-server-modes.md), shared by its pages and
+  // chosen in Settings (or by a page's `canopy.mode.set`): read again when the panel comes back into view.
+  const modes = useMemo(() => new ModeStore(entry.workspace, entry.app_key), [entry.workspace, entry.app_key])
   const [mode, setMode] = useState<Mode>(() => modes.get())
   useEffect(() => modes.subscribe(setMode), [modes])
+  useEffect(() => {
+    const again = () => void myChoices.refresh()
+    window.addEventListener('focus', again)
+    return () => window.removeEventListener('focus', again)
+  }, [])
   const host: BrowserHost | undefined = useMemo(() => {
     if (!decl) return undefined
     // The gate reads the tab as the extension last described it (`link.context`), on every call.
@@ -396,7 +403,7 @@ function PanelApp({ target: entry, decls: apps, link, context, listeners, me }: 
   const full = page.layout === 'full'
   return (
     <>
-    {decl && <ModeSwitch mode={mode} onChange={(m) => modes.set(m)} />}
+    {decl && <ModeLabel mode={mode} onChange={() => openInTab(link, canopyUrl(SETTINGS_PATH))} />}
     <div className={full ? 'relative min-h-0 flex-1 overflow-hidden' : 'min-h-0 flex-1 overflow-auto p-2'}>
       <AppFrame
         fill={full}
@@ -431,30 +438,22 @@ function PanelApp({ target: entry, decls: apps, link, context, listeners, me }: 
   )
 }
 
+/** Where the person changes how their apps reach outside systems, Gmail's mode among them. */
+export const SETTINGS_PATH = '/settings/connections#apps-on-this-computer'
+
 /**
  * Where this app's Google work runs: in this browser (the tab, through the extension) or through
- * canopy-web. The person's choice, kept per app; nothing switches it for them.
+ * canopy-web. Said, never switched here: the person chooses in Settings (or a page asks, from a click).
  */
-export function ModeSwitch({ mode, onChange }: { mode: Mode; onChange: (mode: Mode) => void }) {
-  const option = (m: Mode, label: string, title: string) => (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={mode === m}
-      title={title}
-      onClick={() => onChange(m)}
-      className={`rounded px-2 py-0.5 ${mode === m ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-    >
-      {label}
-    </button>
-  )
+export function ModeLabel({ mode, onChange }: { mode: Mode; onChange: () => void }) {
   return (
-    <div className="flex items-center justify-end gap-2 border-b px-2 py-1 text-xs">
-      <span className="text-muted-foreground">Google</span>
-      <div role="radiogroup" aria-label="Where Google work runs" className="flex rounded-md bg-muted p-0.5">
-        {option('local', 'Local', 'In this browser: the Gmail tab beside the panel. Nothing goes through canopy-web.')}
-        {option('server', 'Server', 'Through canopy-web, with your Google connection. Works without the tab open.')}
-      </div>
+    <div className="flex items-center justify-end gap-2 border-b px-2 py-1 text-xs text-muted-foreground" data-testid="mode-label">
+      <span title={mode === 'local'
+        ? 'In this browser: the Gmail tab beside the panel. Nothing goes through canopy-web.'
+        : 'Through canopy-web, with your Google account. Works without the tab open.'}>
+        Gmail: <span className="text-foreground">{mode === 'local' ? 'Local' : 'Server'}</span>
+      </span>
+      <button type="button" onClick={onChange} className="underline hover:text-foreground">Change</button>
     </div>
   )
 }

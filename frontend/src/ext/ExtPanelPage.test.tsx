@@ -15,6 +15,11 @@ const api = vi.hoisted(() => ({
   getInstalledApp: vi.fn(),
 }))
 vi.mock('@/api/workspaceApps', () => api)
+const choicesApi = vi.hoisted(() => ({
+  getConnectionChoices: vi.fn(async () => ({ signin_path: 'canopy_web', gmail_mode: { 'dimagi/sales': 'local' } })),
+  setConnectionChoices: vi.fn(),
+}))
+vi.mock('@/api/connections', () => choicesApi)
 // The frame itself is the sandbox; here only what the panel hands it matters.
 vi.mock('@/workspaceApps/AppFrame', () => ({
   AppFrame: ({ page, browser }: { page: { slug: string }; browser?: unknown }) => (
@@ -52,7 +57,7 @@ function panel(url: string | null) {
   const me = { email: 'a@dimagi.com', name: 'A' } as never
   const el = (u: string | null) => <SignedInPanel link={link} context={ctx(u)} listeners={listeners} me={me} />
   const r = render(el(url))
-  return { tab: (u: string | null) => r.rerender(el(u)) }
+  return { link, tab: (u: string | null) => r.rerender(el(u)) }
 }
 
 const frame = () => screen.findByTestId('frame')
@@ -131,5 +136,18 @@ describe('siteHost', () => {
     expect(siteHost('chrome://newtab/')).toBeNull()
     expect(siteHost(null)).toBeNull()
     expect(siteHost('not a url')).toBeNull()
+  })
+})
+
+describe("the panel's Gmail mode", () => {
+  it('says the mode chosen in Settings, and only links there: the panel never switches it', async () => {
+    const { link } = panel(GMAIL)
+    const open = vi.spyOn(link, 'open').mockImplementation(() => {})
+    const label = await screen.findByTestId('mode-label')
+    await waitFor(() => expect(label.textContent).toContain('Gmail: Local'))
+    expect(screen.queryByRole('radio')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+    expect(open.mock.calls[0][0]).toMatch(/\/settings\/connections#apps-on-this-computer$/)
+    expect(choicesApi.setConnectionChoices).not.toHaveBeenCalled()
   })
 })

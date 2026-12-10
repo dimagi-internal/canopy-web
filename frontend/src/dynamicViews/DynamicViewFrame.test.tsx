@@ -119,7 +119,7 @@ describe('canopy.browser in the extension panel', () => {
       request: (c, a, clicked) => gate.request(c, a, clicked),
       open: (u) => gate.open(u),
       subscribe: () => () => undefined,
-      mode: new ModeStore('test', null),
+      mode: new ModeStore('w', 'test', null),
     }
     return { sent, link, host }
   }

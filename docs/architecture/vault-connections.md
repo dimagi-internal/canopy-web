@@ -55,6 +55,12 @@ Every record goes through one function, `apps/connections/services.record`, in o
 
 ## Calls from screens
 
+### Your apps on this computer
+
+Each person chooses, in Settings → Connections, how their apps reach Google and Salesforce (`ConnectionChoices.signin_path`: `canopy_web`, the default, canopy-web's grants below; or `extension`, the Dimagi Canopy extension's sign-ins on that computer) and, per app, Gmail's mode beside the side panel ([`local-and-server-modes.md`](local-and-server-modes.md)). Both are kept per person on canopy-web and read or written only by `apps/connections/choices.py` (`GET`/`PATCH /api/connections/choices`, a setting in the audit), so the panel and a canopy tab read the same value. Both sign-in paths are complete; neither is a fallback for the other.
+
+### How a call runs
+
 A dynamic view or a workspace app page can call Salesforce, or the viewer's own Google (Drive, Gmail, Calendar, Sheets, Docs), through canopy-web (`apps/connections/calls.py`, `call_service.py`; route in [`api-connections-and-tokens.md`](api-connections-and-tokens.md)). This is the trade: for a connection whose `server_use` switch is on, canopy-web opens the token itself, so the zero-knowledge promise (canopy-web never holds a readable token) is given up for that connection, in exchange for screens that work without a computer of the owner's being online. The switch stays per connection, and a limited lend never has it on.
 
 **Where a call's token comes from is the only thing that differs between the ways it runs.** `call_service.py::call` checks the call (session, surface, allowlist, declaration), then picks ONE source in `_access_source` (`access_sources.py`: `GrantSource`, the viewer's grant for this screen; `ConnectionSource`, a stored connection canopy-web may open). `_call_on_source` does everything after the same way for every source: the lease for a write (`_check_operation`), the in-flight limit, the request, one renewal on a 401 (`AccessSource.renew`), the answer's checks and the audit against the source's `subject`. A check, limit, audit line or message that exists for one source only is in the wrong place.

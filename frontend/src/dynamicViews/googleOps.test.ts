@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
 import { GOOGLE_OPS, OpError, hexId, mime, opsCatalogue, parseAddresses, replyRecipients, runGoogleOp, serverThread, type OpHost } from './googleOps'
+import { ChoicesStore } from '@/connections/choices'
 import { ModeStore } from '@/ext/modeStore'
 
 const b64url = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
@@ -229,16 +230,31 @@ describe('helpers', () => {
 })
 
 describe('ModeStore', () => {
-  it('is server until the person switches, keeps the choice, and tells listeners', () => {
-    const kept = new Map<string, string>()
-    const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) }
-    const a = new ModeStore('canopy.mode:dimagi/sales', storage)
+  it('is server until the person chooses, keeps the choice on canopy-web, and tells listeners', async () => {
+    const saved: unknown[] = []
+    const kept = { signin_path: 'canopy_web' as const, gmail_mode: {} as Record<string, 'local' | 'server'> }
+    const backend = {
+      load: async () => ({ ...kept, gmail_mode: { ...kept.gmail_mode } }),
+      save: async (patch: { gmail_mode?: Record<string, 'local' | 'server' | null> }) => {
+        saved.push(patch)
+        for (const [k, v] of Object.entries(patch.gmail_mode ?? {})) {
+          if (v) kept.gmail_mode[k] = v
+          else delete kept.gmail_mode[k]
+        }
+        return { ...kept, gmail_mode: { ...kept.gmail_mode } }
+      },
+    }
+    const a = new ModeStore('dimagi', 'sales', new ChoicesStore(backend))
     expect(a.get()).toBe('server')
     const heard: string[] = []
     a.subscribe((m) => heard.push(m))
     a.set('local')
     expect(heard).toEqual(['local'])
-    expect(new ModeStore('canopy.mode:dimagi/sales', storage).get()).toBe('local')
+    await Promise.resolve()
+    expect(saved).toEqual([{ gmail_mode: { 'dimagi/sales': 'local' } }])
+    const b = new ModeStore('dimagi', 'sales', new ChoicesStore(backend))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(b.get()).toBe('local')
     expect(() => a.set('cloud' as never)).toThrow()
   })
 })

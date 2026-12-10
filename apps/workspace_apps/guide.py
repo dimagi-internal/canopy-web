@@ -108,8 +108,8 @@ unknown_capability, adapter_error, timeout, bad_request, needs_click). The templ
 workspace change cannot, and a template update that adds an act needs a workspace admin.
 
 LOCAL AND SERVER MODES: prefer canopy.google to calling the adapter or the Google API by hand. It
-runs a named operation in the page's MODE, which the person chooses with the panel's Local/Server
-switch (or canopy.mode.set(mode) from a click): "local" is the tab beside the panel, through the
+runs a named operation in the page's MODE, which the person chooses in Settings -> Connections
+(or canopy.mode.set(mode) from a click): "local" is the tab beside the panel, through the
 adapter; "server" is their Google through canopy-web. canopy.mode.current, canopy.mode.available
 (['server'] outside the panel), canopy.mode.on(handler). Operations (canopy.google.ops lists each one's modes and args):
 gmail.thread({threadId?}) [local, server] -> {mode, threadId, subject, gmailUrl,

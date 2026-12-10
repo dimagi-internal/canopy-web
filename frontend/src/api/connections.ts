@@ -182,3 +182,19 @@ export async function stopSurfaceShare(id: string, shareId: number): Promise<voi
   })
   ensureOk(res, 'Could not stop that.')
 }
+
+// ---- Your apps on this computer: how they reach Google and Salesforce, and Gmail's mode per app ----
+// (`apps/connections/choices.py`). Read and written only through `connections/choices.ts`.
+
+export type ConnectionChoicesOut = components['schemas']['ConnectionChoicesOut']
+export type ConnectionChoicesIn = components['schemas']['ConnectionChoicesIn']
+
+export async function getConnectionChoices(): Promise<ConnectionChoicesOut> {
+  const res = await apiV2.GET('/api/connections/choices', {})
+  return unwrap(res, 'Could not read your choices.')
+}
+
+export async function setConnectionChoices(body: ConnectionChoicesIn): Promise<ConnectionChoicesOut> {
+  const res = await apiV2.PATCH('/api/connections/choices', { body })
+  return unwrap(res, 'Could not save your choice.')
+}
