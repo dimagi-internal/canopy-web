@@ -8822,7 +8822,8 @@ export interface paths {
         /**
          * Who vouched for the machines that run this agent, for its machine's AWS broker
          * @description The people's signed vouches that each machine running this agent may read it (its device
-         *     endorsements). `canopy aws credentials` hands them to the machine's AWS broker, which gives
+         *     endorsements), and the live fleet charters of its organisation.
+         *     `canopy aws credentials` hands them to the machine's AWS broker, which gives
          *     read-only keys only to a runner whose own key a person it trusts vouched for.
          */
         readonly get: operations["agent_aws_vouches"];
@@ -39857,6 +39858,20 @@ export interface components {
             /** Role */
             readonly role: string;
         };
+        /** AwsCharterOut */
+        readonly AwsCharterOut: {
+            /** Statement */
+            readonly statement: string;
+            /** By Jkt */
+            readonly by_jkt: string;
+            /** Sig */
+            readonly sig: string;
+            /**
+             * By Email
+             * @default
+             */
+            readonly by_email: string;
+        };
         /** AwsVouchOut */
         readonly AwsVouchOut: {
             /** Key Jkt */
@@ -39882,6 +39897,11 @@ export interface components {
              * @default []
              */
             readonly vouches: readonly components["schemas"]["AwsVouchOut"][];
+            /**
+             * Charters
+             * @default []
+             */
+            readonly charters: readonly components["schemas"]["AwsCharterOut"][];
         };
         /** AwsSealedKeyOut */
         readonly AwsSealedKeyOut: {

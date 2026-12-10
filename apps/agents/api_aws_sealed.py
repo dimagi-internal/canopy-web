@@ -269,10 +269,23 @@ class AwsVouchOut(Schema):
     by_email: str = ""
 
 
+class AwsCharterOut(Schema):
+    #: The signed fleet charter statement (`apps/harness/fleet_charters.msg`): its tree, fleet,
+    #: the fleet's ECDH key thumbprint, AWS account, role, owner and when.
+    statement: str
+    #: The signer's vault key thumbprint and their zk-v1 §7 signature over `statement`.
+    by_jkt: str
+    sig: str
+    by_email: str = ""
+
+
 class AwsVouchesOut(Schema):
     agent: str
     agent_id: str
     vouches: list[AwsVouchOut] = []
+    #: The live fleet charters of the agent's organisation: a person's approval of a fleet's
+    #: key for every agent of the tree, which a fleet machine's broker also accepts.
+    charters: list[AwsCharterOut] = []
 
 
 @router.get("/{slug}/aws-credentials/vouches", response=AwsVouchesOut,
@@ -281,10 +294,18 @@ class AwsVouchesOut(Schema):
 @gate("agent.work", "agent-login")
 def agent_aws_vouches(request: HttpRequest, slug: str):
     """The people's signed vouches that each machine running this agent may read it (its device
-    endorsements). `canopy aws credentials` hands them to the machine's AWS broker, which gives
+    endorsements), and the live fleet charters of its organisation.
+    `canopy aws credentials` hands them to the machine's AWS broker, which gives
     read-only keys only to a runner whose own key a person it trusts vouched for."""
     agent = agent_for_work(request, slug, allow_own_login=True,
                            forbidden=f"{slug}'s vouches need the editor role or above, or the agent's own login")
+    from apps.harness import fleet_charters, fleets  # noqa: PLC0415 — harness imports agents
+    from apps.harness.models import FleetCharter  # noqa: PLC0415 — as above
+
+    charters = (FleetCharter.objects.filter(tree_root=fleets.tree_root(agent.workspace_id), withdrawn_at__isnull=True)
+                .select_related("signer").order_by("created_at"))
     return AwsVouchesOut(agent=agent.slug, agent_id=str(agent.pk), vouches=[
         AwsVouchOut(key_jkt=e["key_jkt"], by_jkt=e["by_jkt"], sig=e["sig"], by_email=e["by_email"])
-        for e in aws_sealed.agent_devices(agent)["endorsements"] if e["target"] == e["key_jkt"]])
+        for e in aws_sealed.agent_devices(agent)["endorsements"] if e["target"] == e["key_jkt"]],
+        charters=[AwsCharterOut(statement=fleet_charters.msg_of(c), by_jkt=c.signer_jkt, sig=c.sig,
+                                by_email=getattr(c.signer, "email", "") or "") for c in charters])
