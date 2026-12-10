@@ -332,7 +332,7 @@ echo ">> runner key slots: ${RUNNER_SLOTS}"
 # paths (tests/test_seed_roundtrip.py pins the lists equal). update_runner.sh is
 # listed so a seed published after an updater-only change
 # is not stamped with an older sha than the deploy expects.
-SHA_PATHS=(cloud_runner.py bootstrap_agents.sh update_runner.sh kms_broker.py aws_broker.py job_broker.py job_self_check.sh ../../packages/canopy_transcript ../canopy_acp ../canopy_runner/canopy_runner)
+SHA_PATHS=(cloud_runner.py bootstrap_agents.sh update_runner.sh kms_broker.py aws_broker.py job_broker.py turn_broker.py job_self_check.sh ../../packages/canopy_transcript ../canopy_acp ../canopy_runner/canopy_runner)
 CODE_SHA="$(git log -1 --format=%H -- "${SHA_PATHS[@]}" 2>/dev/null || true)"
 CODE_AT="$(git log -1 --format=%ct -- "${SHA_PATHS[@]}" 2>/dev/null || true)"
 [[ -n "$CODE_SHA" ]] || die "cannot resolve the runner source sha (shallow clone?). A box seeded without it reports unknown provenance and NEVER auto-updates — fetch full history first."
