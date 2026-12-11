@@ -320,7 +320,43 @@ def _open_verifier(target: str, task: str, cfg):
         return None
     reader = TailReader(str(path))
     reader.seek_end()
+    # What `_transcript_evidence` compares against once a send goes unconfirmed.
+    reader.sent_at_size = reader.offset
+    reader.reresolve = lambda: _resolve_transcript_path(
+        target, task, emdash_db=getattr(cfg, "emdash_db", None))
     return reader
+
+
+def _transcript_evidence(verifier) -> dict:
+    """What the `undelivered` event carries about the transcript the verifier watched,
+    so `landed=no` can be told apart from "the runner watched the wrong file":
+
+      transcript_grew_bytes    how much the watched file grew since just before the
+                               send. 0 while the session ran for minutes means Claude
+                               Code was writing somewhere else.
+      transcript_still_current whether resolving the session's transcript now gives
+                               the same file. False means the session moved to a new
+                               transcript (a /clear, a resume), and our message may be
+                               in that one.
+
+    Best-effort and content-free: sizes and a yes/no, never a line. Never raises."""
+    out: dict = {}
+    path = getattr(verifier, "path", None)
+    start = getattr(verifier, "sent_at_size", None)
+    if path and isinstance(start, int):
+        try:
+            out["transcript_grew_bytes"] = max(0, os.path.getsize(path) - start)
+        except OSError:
+            out["transcript_grew_bytes"] = -1
+    reresolve = getattr(verifier, "reresolve", None)
+    if path and callable(reresolve):
+        try:
+            now = reresolve()
+            out["transcript_still_current"] = (
+                None if now is None else os.path.realpath(str(now)) == os.path.realpath(path))
+        except Exception as exc:  # noqa: BLE001 — evidence only
+            logger.debug("could not re-resolve the transcript: %s", exc)
+    return out
 
 
 #: One plain sentence per way recovery can give up, appended to the note. Plain
@@ -528,7 +564,8 @@ def _undelivered(client, turn_id: str, task: str, verifier, prompt: str, *,
     _post_events_best_effort(client, turn_id, [{"kind": "status",
         "payload": {"status": "undelivered", "task": task, "reason": reason,
                     "landed": "unknown" if reason == "unreadable" else "no",
-                    "waited_seconds": delivery.CONFIRM_TIMEOUT}}])
+                    "waited_seconds": delivery.CONFIRM_TIMEOUT,
+                    **_transcript_evidence(verifier)}}])
     return reason
 
 

@@ -499,6 +499,50 @@ def test_a_session_still_busy_at_the_deadline_fails_as_before(monkeypatch, trans
     assert "undelivered" in client.statuses()
 
 
+def _undelivered_payload(client):
+    [ev] = [e["payload"] for e in client.events if e["payload"].get("status") == "undelivered"]
+    return ev
+
+
+def test_an_undelivered_event_says_the_watched_transcript_kept_growing(monkeypatch, transcript):
+    """`landed=no` is only as good as the file the runner watched: the event says
+    whether that file grew while the session was busy, and whether it is still the
+    session's transcript."""
+    def busy_and_writing(session):
+        with open(session.transcript, "a") as f:
+            f.write(json.dumps({"type": "assistant", "message": {"content": "working"}}) + "\n")
+        return BUSY
+    _Session(monkeypatch, transcript, looks=[busy_and_writing])
+    client = _Client()
+
+    execute.execute_chat_turn(_cfg(), client, "r-1", _chat_turn())
+
+    ev = _undelivered_payload(client)
+    assert ev["landed"] == "no"
+    assert ev["transcript_grew_bytes"] > 0
+    assert ev["transcript_still_current"] is True
+
+
+def test_an_undelivered_event_says_the_session_moved_to_another_transcript(
+        monkeypatch, transcript, tmp_path):
+    _Session(monkeypatch, transcript, looks=[BUSY])
+    moved = tmp_path / "new-session.jsonl"
+    moved.write_text("")
+    calls = {"n": 0}
+
+    def resolve(*a, **k):
+        calls["n"] += 1
+        return transcript if calls["n"] == 1 else moved
+    monkeypatch.setattr(execute, "_resolve_transcript_path", resolve)
+    client = _Client()
+
+    execute.execute_chat_turn(_cfg(), client, "r-1", _chat_turn())
+
+    ev = _undelivered_payload(client)
+    assert ev["transcript_grew_bytes"] == 0
+    assert ev["transcript_still_current"] is False
+
+
 def test_a_snapshot_of_the_composer_is_posted_right_after_the_send(monkeypatch, transcript):
     monkeypatch.setattr(execute, "SNAPSHOT_AFTER_SEND", True)
     snap = _state(typed="", screen="❯ ", running=True)
