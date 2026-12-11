@@ -116,9 +116,8 @@ def _publisher(request: HttpRequest, workspace: str, handle: str):
 
 def _record_agent_publish(project, rev, agent, *, what: str) -> None:
     """An agent changed the code that runs with the project's vault: record it as an event on
-    the workspace, with the change a click away. No email: the project's people found the
-    per-publish mail had no value (Jonathan, 2026-12-11), and the files tab keeps every revision
-    to review or roll back. Never raises."""
+    the workspace, with the change a click away. No email: a mail per publish tells the project's
+    people nothing the files tab (every revision, to review or roll back) does not. Never raises."""
     url = links.scoped_url(project.workspace, f"/projects/{project.handle}") + "#files"
     summary = f"{agent.display_name} {what} revision {rev.number} of {project.address}'s files"
     try:
