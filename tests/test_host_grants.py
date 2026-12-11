@@ -19,6 +19,7 @@ from unittest import mock
 
 import jwt
 import pytest
+from canopy_sdk import contract
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from django.contrib.auth.models import User
@@ -170,7 +171,7 @@ def test_the_jwks_is_public_signing_keys_only_and_never_the_dpop_key():
     keys = Client().get("/oauth/jwks.json").json()["keys"]
     assert len(keys) == 1
     [k] = keys
-    assert k["use"] == "sig" and k["alg"] in ("EdDSA", "ES256") and k["kid"]
+    assert k["use"] == "sig" and k["alg"] in contract.GRANT_ALGORITHMS and k["kid"]
     assert "d" not in k
     assert k["kid"] != client_identity.dpop_jkt(), "the DPoP key is not canopy's client key"
 
@@ -200,7 +201,7 @@ def test_a_dpop_proof_is_the_rfc_9449_shape_and_binds_the_token():
     assert header["typ"] == "dpop+jwt"
     assert "d" not in header["jwk"], "a proof must never carry the private key"
     pub = jwt.PyJWK.from_dict(header["jwk"]).key
-    claims = jwt.decode(proof, pub, algorithms=["EdDSA", "ES256"])
+    claims = jwt.decode(proof, pub, algorithms=list(contract.GRANT_ALGORITHMS))
     assert claims["htm"] == "POST" and claims["htu"] == "https://host.test/mcp/"
     assert claims["jti"] and abs(claims["iat"] - _now()) < 5
     want = base64.urlsafe_b64encode(hashlib.sha256(b"tok").digest()).decode().rstrip("=")
@@ -227,7 +228,7 @@ def test_an_id_jag_is_redeemed_per_the_contract_and_stored_encrypted(site, host)
     # private_key_jwt: verifies against canopy's PUBLISHED key, aud = the issuer.
     [jwk] = client_identity.published_jwks()["keys"]
     ca = jwt.decode(form["client_assertion"], jwt.PyJWK.from_dict(jwk).key,
-                    algorithms=["EdDSA"], audience=ISSUER)
+                    algorithms=list(contract.GRANT_ALGORITHMS), audience=ISSUER)
     assert ca["iss"] == ca["sub"] == client_identity.client_id()
     assert ca["exp"] - ca["iat"] <= 60 and ca["jti"]
     # DPoP on the token request: htm/htu, no ath (there is no token yet).
