@@ -49337,6 +49337,34 @@ export interface components {
             readonly endorsements: readonly components["schemas"]["ZkEndorsementOut"][];
             /** Reseal Path */
             readonly reseal_path: string;
+            readonly record?: components["schemas"]["VaultKeeperDelegatedRecordOut"] | null;
+        };
+        /** VaultKeeperDelegatedRecordOut */
+        readonly VaultKeeperDelegatedRecordOut: {
+            /** Kv */
+            readonly kv: number;
+            /** Device Key */
+            readonly device_key: string;
+            /** Wrap */
+            readonly wrap: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * @default {
+             *       "value": "",
+             *       "kv": 0,
+             *       "version": 0
+             *     }
+             */
+            readonly pins: components["schemas"]["VaultKeeperPinsOut"];
+            /** Withdrawn */
+            readonly withdrawn?: readonly string[];
+            /** Successions */
+            readonly successions?: {
+                readonly [key: string]: readonly {
+                    readonly [key: string]: unknown;
+                }[];
+            };
         };
         /** VaultKeeperOut */
         readonly VaultKeeperOut: {
