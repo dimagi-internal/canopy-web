@@ -5,8 +5,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 const listCoaches = vi.fn()
 const addCoach = vi.fn()
 const removeCoach = vi.fn()
-const listWorkspaceAgents = vi.fn()
-vi.mock('@/api/coaching', () => ({ listCoaches, addCoach, removeCoach, listWorkspaceAgents }))
+const listCoachCandidates = vi.fn()
+vi.mock('@/api/coaching', () => ({ listCoaches, addCoach, removeCoach, listCoachCandidates }))
 
 const { WorkspaceCoachesSection } = await import('./WorkspaceCoaches')
 
@@ -25,7 +25,7 @@ describe('WorkspaceCoachesSection', () => {
     render(<WorkspaceCoachesSection slug="acme" canManage={false} />)
     expect(await screen.findByText('Trellis')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Remove|Add/ })).toBeNull()
-    expect(listWorkspaceAgents).not.toHaveBeenCalled()
+    expect(listCoachCandidates).not.toHaveBeenCalled()
   })
 
   it('says plainly when nobody coaches yet', async () => {
@@ -36,7 +36,7 @@ describe('WorkspaceCoachesSection', () => {
 
   it('lets an owner add an agent of the workspace, offering only agents not coaching already', async () => {
     listCoaches.mockResolvedValueOnce([trellis]).mockResolvedValueOnce([trellis, bailey])
-    listWorkspaceAgents.mockResolvedValue([{ slug: 'trellis', name: 'Trellis' }, { slug: 'bailey', name: 'Bailey' }])
+    listCoachCandidates.mockResolvedValue([{ slug: 'trellis', name: 'Trellis', workspace: 'acme' }, { slug: 'bailey', name: 'Bailey', workspace: 'acme' }])
     addCoach.mockResolvedValue(bailey)
     render(<WorkspaceCoachesSection slug="acme" canManage />)
     const pick = (await screen.findByLabelText('Agent to coach')) as HTMLSelectElement
@@ -49,7 +49,7 @@ describe('WorkspaceCoachesSection', () => {
 
   it('lets an owner stop a coach, and offers no way to make a person one', async () => {
     listCoaches.mockResolvedValue([trellis])
-    listWorkspaceAgents.mockResolvedValue([])
+    listCoachCandidates.mockResolvedValue([])
     removeCoach.mockResolvedValue(undefined)
     render(<WorkspaceCoachesSection slug="acme" canManage />)
     fireEvent.click(await screen.findByRole('button', { name: 'Stop Trellis coaching' }))
@@ -60,12 +60,29 @@ describe('WorkspaceCoachesSection', () => {
 
   it('shows the server refusal', async () => {
     listCoaches.mockResolvedValue([])
-    listWorkspaceAgents.mockResolvedValue([{ slug: 'bailey', name: 'Bailey' }])
+    listCoachCandidates.mockResolvedValue([{ slug: 'bailey', name: 'Bailey', workspace: 'acme' }])
     addCoach.mockRejectedValue(new Error('this requires the owner role or above'))
     render(<WorkspaceCoachesSection slug="acme" canManage />)
     await screen.findByRole('option', { name: 'Bailey' })      // the agents load after the form shows
     fireEvent.change(screen.getByLabelText('Agent to coach'), { target: { value: 'bailey' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add agent' }))
     expect((await screen.findByRole('alert')).textContent).toContain('owner role')
+  })
+  it('says why there is no agent to add instead of showing an empty dropdown', async () => {
+    listCoaches.mockResolvedValue([bailey])
+    listCoachCandidates.mockResolvedValue([{ slug: 'bailey', name: 'Bailey', workspace: 'acme' }])
+    render(<WorkspaceCoachesSection slug="acme" canManage />)
+    expect((await screen.findByTestId('agent-picker-empty')).textContent).toContain('already does')
+    expect(screen.queryByLabelText('Agent to coach')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add agent' })).toBeNull()
+  })
+
+  it("offers an owner's agent from another workspace, grouped by workspace", async () => {
+    listCoaches.mockResolvedValue([bailey])
+    listCoachCandidates.mockResolvedValue([
+      { slug: 'bailey', name: 'Bailey', workspace: 'acme' }, { slug: 'ada', name: 'Ada', workspace: 'dimagi' },
+    ])
+    render(<WorkspaceCoachesSection slug="acme" canManage />)
+    expect(await screen.findByRole('option', { name: 'Ada' })).toBeTruthy()
   })
 })

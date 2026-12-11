@@ -22,6 +22,7 @@ import { scopedPath } from '@/lib/scopedLinks'
 import { InboundMailLog } from '@/pages/InboundMailLog'
 import { errorText } from '../api/problem'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { AgentPicker } from '@/components/agents/AgentPicker'
 
 // A workspace's own email domain run through canopy (apps/mail, SES). Any member
 // can read it; the server answers `can_manage` for the list and per domain, so this
@@ -352,10 +353,8 @@ function DomainSection({ workspace, domain, agents, members, onChange, onRemoved
               <option value="drop">Drop</option>
             </select>
             {kind === 'agent' && (
-              <select aria-label="Agent" className={field} value={agent} onChange={(e) => setAgent(e.target.value)}>
-                <option value="">Choose an agent</option>
-                {agents.map((a) => <option key={a.slug} value={a.slug}>{a.name}</option>)}
-              </select>
+              <AgentPicker agents={agents} value={agent} onChange={setAgent} className={field}
+                placeholder="Choose an agent" empty="This workspace has no agent to route mail to." />
             )}
             {kind === 'forward' && (
               <select aria-label="Member" className={field} value={member} onChange={(e) => setMember(e.target.value)}>

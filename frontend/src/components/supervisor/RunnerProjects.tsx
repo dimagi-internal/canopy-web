@@ -11,6 +11,7 @@ import {
 import { errorText } from '@/api/problem'
 import { usePolled } from '@/hooks/usePolled'
 import { Td, Tr } from '@/components/DataTable'
+import { AgentPicker } from '@/components/agents/AgentPicker'
 
 // "Add a repo to this runner" (canopy-web `runner_projects`): a laptop runs an
 // agent in the emdash project named after it, and routing skips a laptop without
@@ -192,11 +193,9 @@ export function RunnerProjects({
           {missing.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[12px] text-muted-foreground">An agent&rsquo;s repo:</span>
-              <select value={agent} onChange={(e) => setAgent(e.target.value)} className={input}
-                data-testid="runner-projects-agent">
-                <option value="">Pick an agent…</option>
-                {missing.map((a) => <option key={a.slug} value={a.slug}>{a.name} ({a.slug})</option>)}
-              </select>
+              <AgentPicker agents={missing} value={agent} onChange={setAgent} className={input} withSlug
+                placeholder="Pick an agent…" testId="runner-projects-agent"
+                empty="Every agent you can see already has its repo on this runner." />
               <button type="button" disabled={busy || !agent} onClick={() => submit({ agent })}
                 className="text-[12px] text-primary hover:underline disabled:opacity-50"
                 data-testid="runner-projects-add-agent">

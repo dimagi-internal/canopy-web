@@ -28,6 +28,10 @@ one change (`pages.md` § One editor per object).
 - **Use its primitives instead of re-implementing them:** `StatusBadge tone=` (a status pill), `Segmented` (one-of-N, a radiogroup), `CopyButton` (copy with a "Copied" moment), `IconButton` (icon-only, `label` required) from `canopy-ui/ui`; `toneClasses`/`toneText`/`toneDot(tone)` (a status → class map is a `Record<status, StatusTone>`, not hand-written classes) and `copyText`/`useCopy` (never a raw `navigator.clipboard.writeText`) from `canopy-ui/lib`.
 - It is published to public npm as the unscoped `canopy-ui`; naming, the version-bump CI check and release-on-merge: [embedding-internals.md § npm packages](embedding-internals.md#npm-packages).
 
+## Choosing an agent
+
+**One agent dropdown: `src/components/agents/AgentPicker.tsx`.** The screen decides which agents it offers and passes `empty`, the sentence shown instead of a dropdown with nothing in it; the picker groups by workspace and keeps a saved choice that dropped off visible. A hand-built agent `<select>` fails `src/agentPickerIsShared.test.ts`.
+
 ## Design tokens (no raw palette literals)
 
 The whole authenticated app styles off semantic tokens. `frontend/src/index.css` holds the per-theme values; the token names (`--color-*`) are mapped in `frontend/packages/canopy-ui/src/tokens/preset.css`. **Do not introduce raw Tailwind palette literals** (`stone-*`, `red-*`, `emerald-*`, …), and do not use `dark:` variants — components reference token names only, which is what makes both themes work.

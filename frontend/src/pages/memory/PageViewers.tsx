@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 
 import { addMyViewer, listMyViewers, removeMyViewer } from '../../api/people'
 import type { MemoryViewers } from '../../api/people'
+import { AgentPicker } from '@/components/agents/AgentPicker'
 
 /** "Who can see this page": agents you let read everything on it, read-only. */
 export function PageViewers({ onChange }: { onChange?: (v: MemoryViewers) => void } = {}) {
@@ -63,21 +64,11 @@ export function PageViewers({ onChange }: { onChange?: (v: MemoryViewers) => voi
           ))}
         </ul>
       )}
-      {data.agents.length > 0 && (
-        <div className="mt-3 flex items-center gap-2">
-          <select
-            aria-label="Agent"
-            value={pick}
-            onChange={(e) => setPick(e.target.value)}
-            className="rounded-md border border-border bg-background px-2 py-1 text-sm"
-          >
-            <option value="">Choose an agent…</option>
-            {data.agents.map((a) => (
-              <option key={a.slug} value={a.slug}>
-                {a.name}
-              </option>
-            ))}
-          </select>
+      <div className="mt-3 flex items-center gap-2">
+        <AgentPicker agents={data.agents} value={pick} onChange={setPick}
+          className="rounded-md border border-border bg-background px-2 py-1 text-sm"
+          empty="No other agent of yours can be given this page." />
+        {data.agents.length > 0 && (
           <button
             className="rounded-md bg-primary px-3 py-1 text-sm text-primary-foreground disabled:opacity-50"
             disabled={!pick || busy}
@@ -85,8 +76,8 @@ export function PageViewers({ onChange }: { onChange?: (v: MemoryViewers) => voi
           >
             Let it see this page
           </button>
-        </div>
-      )}
+        )}
+      </div>
       {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
     </div>
   )
