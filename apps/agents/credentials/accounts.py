@@ -404,7 +404,55 @@ def keeper_work(runner) -> list[dict]:
                 "recipients": _recipient_rows(entry, agent, devices), "waiting": waiting,
                 "endorsements": [{**e, "agent_id": str(agent.pk)} for e in zk_endorse.endorsements(agent, facts)],
                 "reseal_path": f"/api/harness/runners/{runner.pk}/vault-keeper/{agent.slug}/delegated/{entry.name}",
+                "_holder": holder,
             })
+    records = _vault_records(runner, {w["agent_id"]: w.pop("_holder") for w in out}, agents)
+    for w in out:
+        w["record"] = records.get((w["agent_id"], w["device_jkt"]))
+    return out
+
+
+def _vault_records(runner, holders: dict, agents) -> dict:
+    """{(agent id, holder thumbprint): what this box needs to read the agent vault's signed
+    record}: its own copy of the vault key at the current kv (made to the same ECDH key
+    that opens the credential), the record's ciphertext, the withdrawn charters and the
+    key successions — the same the vault keeper's work carries (`vault_keeper.work`).
+    The box verifies the record itself; a fleet charter counts for a waiting machine only
+    from there. Only for agents whose key this box already holds; nothing it could not
+    already read. One read of the box's wraps, one of the successions, one per tree."""
+    from apps.harness import fleet_charters  # noqa: PLC0415 — harness imports agents
+    from apps.harness.fleets import tree_root  # noqa: PLC0415
+
+    from ..models import AgentVaultWrap  # noqa: PLC0415
+    from . import vault_keeper, vault_members  # noqa: PLC0415 — vault_keeper is heavier
+
+    by_pk = {str(a.pk): a for a in agents}
+    wanted = {aid: h for aid, h in holders.items() if aid in by_pk and by_pk[aid].zk_kv}
+    if not wanted:
+        return {}
+    wraps: dict = {}
+    for w in (AgentVaultWrap.objects
+              .filter(kind=AgentVaultWrap.DEVICE, device_key__runner=runner,
+                      device_key__status=RunnerDeviceKey.ACTIVE, agent_id__in=[int(a) for a in wanted])
+              .select_related("device_key")):
+        a = by_pk[str(w.agent_id)]
+        if w.kv == a.zk_kv and w.device_key.ecdh_jkt == wanted[str(w.agent_id)].ecdh_jkt:
+            wraps.setdefault(str(w.agent_id), w)
+    if not wraps:
+        return {}
+    succ = vault_keeper.all_successions()
+    withdrawn: dict = {}
+    out = {}
+    for aid, w in wraps.items():
+        agent = by_pk[aid]
+        vault = vault_members.vault_for_agent(agent)
+        root = tree_root(agent.workspace_id)
+        if root not in withdrawn:
+            withdrawn[root] = fleet_charters.withdrawn_sigs(root)
+        out[(aid, w.device_key.ecdh_jkt)] = {
+            "kv": agent.zk_kv, "device_key": str(w.device_key_id), "wrap": w.wrap,
+            "pins": vault_keeper.pins_of(vault), "withdrawn": withdrawn[root],
+            "successions": vault_keeper.successions_of(vault, succ)}
     return out
 
 
