@@ -30,6 +30,7 @@ import { runTaskAction, type TaskAction } from './taskActions'
 import { Gestures } from './gestures'
 import { OpError, opsCatalogue, runGoogleOp } from './googleOps'
 import { checkDownload, cleanParams, externalUrl, MAX_CLIPBOARD_CHARS, type Download } from './frameOut'
+import { checkHostEmit, type AppHost } from './hostEvents'
 import { currentAssistant } from '@/widget/assistant'
 import {
   CHANNEL,
@@ -138,6 +139,12 @@ interface Props {
   /** A full-bleed page (`layout: "full"`): the frame fills its box (the host sizes it to the viewport) and
    *  scrolls itself, so `position: fixed` inside it is the viewport's; the frame's own height is ignored. */
   fill?: boolean
+  /** An app page framed on a host site (`/embed/app`): the host events `canopy.host.emit` may send it.
+   *  Without it `canopy.host.available` is false. */
+  host?: AppHost
+  /** Extra query for the sandbox frame's own address (`/embed/app` names its site, so the frame's
+   *  `frame-ancestors` lets that site be an ancestor: `apps/embedding/views_embed.py::embed_ancestors`). */
+  frameQuery?: Record<string, string>
 }
 
 /** Save a file from this page: a blob URL of canopy's origin, typed so it never renders (frameOut.ts), clicked
@@ -190,7 +197,7 @@ function theme(): 'light' | 'dark' {
   return document.documentElement.classList.contains('dark') ? 'dark' : 'light'
 }
 
-export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false, browser, fill = false }: Props) {
+export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false, browser, fill = false, host, frameQuery }: Props) {
   const frame = useRef<HTMLIFrameElement>(null)
   // A pointerdown/keydown the page saw a live click for, so a drop or a post-dialog write can still open a lease.
   const gestures = useRef<Gestures | null>(null)
@@ -224,6 +231,8 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
   // Calls to a connected account: what the screen is, read fresh on each call.
   const screen = useRef({ view, scope, app })
   screen.current = { view, scope, app }
+  const hostRef = useRef(host)
+  hostRef.current = host
   const connectionCalls = useRef<ConnectionCalls | null>(null)
   if (connectionCalls.current === null) {
     connectionCalls.current = new ConnectionCalls(connectionClient, () => {
@@ -278,9 +287,9 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
     const data = await load()
     const bundle = view.bundle ? { pages: view.bundle.pages } : undefined
     post({ channel: CHANNEL, type: 'render', code: view.code, data, scope, theme: theme(), app: app?.context, browser: browser?.info, bundle,
-      mode: modeInfo(browser), google: opsCatalogue() })
+      mode: modeInfo(browser), google: opsCatalogue(), ...(host ? { host: { events: [...host.events] } } : {}) })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [post, load, view.code, view.bundle, ctxKey, scope.view.version, app?.context, browser])
+  }, [post, load, view.code, view.bundle, ctxKey, scope.view.version, app?.context, browser, host])
 
   // The tab's declared events (and changes of tab) reach the frame while it is drawn.
   useEffect(() => {
@@ -370,6 +379,18 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
           }
           app.setParams(params)
           post({ channel: CHANNEL, type: 'read-result', id: msg.id, ok: true, data: params })
+          return
+        }
+        case 'host-emit': {
+          // The click is read NOW, in the message event, as for a write (hostEvents.ts).
+          const checked = checkHostEmit(hostRef.current, msg.name, msg.payload, pageClickedFrame(frame.current))
+          if (typeof checked === 'string') return post({ channel: CHANNEL, type: 'read-result', id: msg.id, ok: false, error: checked })
+          try {
+            hostRef.current!.emit(checked.name, checked.payload)
+            post({ channel: CHANNEL, type: 'read-result', id: msg.id, ok: true, data: null })
+          } catch (e) {
+            post({ channel: CHANNEL, type: 'read-result', id: msg.id, ok: false, error: message(e) })
+          }
           return
         }
         case 'clipboard': {
@@ -651,7 +672,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
       key={epoch}
       ref={frame}
       title={view.bundle ? scope.view.title : 'Dynamic view'}
-      src={view.bundle ? apiUrl(view.bundle.src) : apiUrl(`/dynamic-views/frame/?theme=${theme()}`)}
+      src={view.bundle ? apiUrl(view.bundle.src) : apiUrl(`/dynamic-views/frame/?${new URLSearchParams({ theme: theme(), ...frameQuery })}`)}
       sandbox={view.bundle ? BUNDLE_SANDBOX : 'allow-scripts'}
       referrerPolicy="no-referrer"
       className="block w-full border-0"

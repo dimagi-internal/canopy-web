@@ -48,6 +48,10 @@
   var catalogue = {}
   var modeHandlers = []
   var context = null
+  // The site framing this app page (/embed/app), as the canopy page said; null everywhere else.
+  var hostNow = null
+  var NO_HOST = 'This page is not shown inside another site, so there is no host to send it to. ' +
+    'Check canopy.host.available and show your own way to do this here.'
   var resolveReady
   var ready = new Promise(function (resolve) { resolveReady = resolve })
 
@@ -103,6 +107,18 @@
     app: null,
     /** The tab beside the browser extension's panel; null outside the panel. */
     browser: null,
+    /** The site that frames this app page (docs/architecture/embedding-app-pages.md): `available` is true
+     *  only there; `emit(name, payload)` sends one of the app's declared host events, from a click. */
+    host: {
+      get available() { return hostNow !== null },
+      get events() { return hostNow ? hostNow.events.slice() : [] },
+      emit: function (name, payload) {
+        if (!hostNow) return Promise.reject(new Error(NO_HOST))
+        return ask(function (id) {
+          return { type: 'host-emit', id: id, name: String(name == null ? '' : name), payload: payload === undefined ? null : payload }
+        })
+      },
+    },
     scope: null,
     read: function (model, opts) {
       opts = opts || {}
@@ -293,6 +309,7 @@
       context = Object.assign({}, msg.app || {}, { pages: (msg.bundle && msg.bundle.pages) || [] })
       canopy.app = msg.app ? appApi(msg.app) : null
       canopy.browser = msg.browser ? browserApi(msg.browser) : null
+      hostNow = msg.host ? { events: (msg.host.events || []).slice() } : null
       modeNow = msg.mode || { current: 'server', available: ['server'] }
       catalogue = msg.google || {}
       canopy.scope = msg.scope || null

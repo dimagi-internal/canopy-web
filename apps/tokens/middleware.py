@@ -217,10 +217,18 @@ class BearerTokenAuthMiddleware:
         # canopy session already present the person at the browser is acting.
         from apps.embedding import delegation
 
-        if not already_signed_in and not delegation.reaches(request.method, request.path_info):
-            from apps.api.errors import problem_response
+        if not already_signed_in:
+            # A token minted for ONE app framed on the site reaches that app's own routes only, and
+            # not even the site's chat; every other delegated token, the chat surface only.
+            scope = dtok.app_scope
+            refused = (delegation.app_refusal(request.path_info, scope)
+                       if scope and not delegation.reaches_app(request.method, request.path_info, scope, request.GET)
+                       else delegation.refusal(request.path_info)
+                       if not scope and not delegation.reaches(request.method, request.path_info) else None)
+            if refused is not None:
+                from apps.api.errors import problem_response
 
-            return problem_response(403, detail=delegation.refusal(request.path_info))
+                return problem_response(403, detail=refused)
 
         # WHICH app is acting, for the surfaces whose answer depends on it
         # (`/api/embed/agents`). Kept here rather than re-resolved per view so

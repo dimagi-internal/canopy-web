@@ -27,6 +27,7 @@
 // ActionSpec, and the loader module has no dependencies, so importing it pulls
 // nothing extra into the frame's bundle.
 import {
+  APP_EVENT,
   MAX_ASK_CHARS,
   SOURCE,
   isSessionId,
@@ -45,6 +46,10 @@ export interface EmbedBootstrap {
   view?: string
   /** That sign-off's id, from the server's shell. */
   sign_off?: string
+  /** `app`: the frame is one workspace app page (`/embed/app`): its workspace, app key and page. */
+  workspace?: string
+  app_key?: string
+  page?: string
 }
 
 export interface HostInit {
@@ -64,6 +69,10 @@ export interface HostInit {
   snappable?: boolean
   /** Whether it is snapped now. */
   snapped?: boolean
+  /** An app page frame: the page's params, as the host gave them. */
+  params?: Record<string, string>
+  /** An app page frame: the host gave it a fixed height (fill it, scroll inside). */
+  fill?: boolean
 }
 
 type Pending = { resolve: (v: never) => void; reject: (e: Error) => void }
@@ -113,6 +122,11 @@ export interface HostLink {
   requestClose(): void
   /** A sign-off frame: the person decided (or it was already over). */
   reportSignOff(id: string, state: SignOffState): void
+  /** An app page frame: the host changed the page's params (`handle.setParams`). */
+  onParams(listener: (params: Record<string, string>) => void): () => void
+  /** An app page frame: forward one host event to the parent — to the origin the server listed and the
+   *  host spoke from, never `'*'`. False when the host has not spoken yet (nothing is sent). */
+  emitAppEvent(event: { name: string; payload: unknown; page: string; appKey: string; workspace: string }): boolean
   /** Tell the host there is nothing here for this visitor: it removes the launcher. */
   reportUnavailable(): void
   /** Ask for a panel height, in the modes where the host owns it. */
@@ -135,6 +149,17 @@ export interface HostLink {
    *  cannot be tested in isolation either, and an untestable listener is how
    *  the cross-link id collision above went unnoticed. */
   dispose(): void
+}
+
+/** Page params as the page reads them: an object of strings (anything else dropped), at most 50. */
+export function stringParams(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, 50)) {
+    if (v == null || typeof v === 'object') continue
+    out[k.slice(0, 100)] = String(v).slice(0, 2000)
+  }
+  return out
 }
 
 export function createHostLink(bootstrap: EmbedBootstrap): HostLink {
@@ -174,6 +199,7 @@ export function createHostLink(bootstrap: EmbedBootstrap): HostLink {
   let expanded = false
   const snapListeners = new Set<(snapped: boolean) => void>()
   let snapped = false
+  const paramListeners = new Set<(params: Record<string, string>) => void>()
 
   /** The parent's origin, learned from the first accepted message. Until then
    *  there is nothing to reply to — every outbound message except `ready` is a
@@ -237,6 +263,9 @@ export function createHostLink(bootstrap: EmbedBootstrap): HostLink {
           expanded: data.expanded === true,
           snappable: data.snappable === true,
           snapped: data.snapped === true,
+          // Only an app page frame's loader sends these; the chat's init keeps its shape.
+          ...(data.params !== undefined ? { params: stringParams(data.params) } : {}),
+          ...(data.fill === true ? { fill: true } : {}),
         })
         expanded = data.expanded === true
         snapped = data.snapped === true
@@ -294,6 +323,11 @@ export function createHostLink(bootstrap: EmbedBootstrap): HostLink {
       case 'theme':
         themeListeners.forEach((l) => l(data.theme))
         return
+      case 'params': {
+        const next = stringParams(data.params)
+        paramListeners.forEach((l) => l(next))
+        return
+      }
       case 'open-session': {
         if (!isSessionId(data.id)) return
         if (openListeners.size) openListeners.forEach((l) => l(data.id as string))
@@ -369,6 +403,16 @@ export function createHostLink(bootstrap: EmbedBootstrap): HostLink {
     invalidate: (resource: string) => send({ type: 'invalidate', resource }),
     requestClose: () => send({ type: 'close' }),
     reportSignOff: (id, state) => send({ type: 'sign-off', id, state }),
+    onParams(listener) {
+      paramListeners.add(listener)
+      return () => paramListeners.delete(listener)
+    },
+    emitAppEvent(event) {
+      if (!hostOrigin) return false
+      send({ type: APP_EVENT, name: event.name, payload: event.payload, page: event.page,
+             appKey: event.appKey, workspace: event.workspace })
+      return true
+    },
     reportUnavailable: () => send({ type: 'unavailable' }),
     requestHeight: (px) => send({ type: 'resize', height: px }),
     requestExpand: (next) => send({ type: 'expand', expanded: next }),

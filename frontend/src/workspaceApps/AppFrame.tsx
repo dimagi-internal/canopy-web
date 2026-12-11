@@ -15,6 +15,7 @@ import { callApp, type AppPage, type CollectionSource } from '@/api/workspaceApp
 import { getDynamicViewGuide, type DynamicViewSource } from '@/api/dynamicViews'
 import { DynamicViewFrame, readSources, type BrowserHost } from '@/dynamicViews/DynamicViewFrame'
 import type { DeclaredConnection } from '@/dynamicViews/connectionCalls'
+import type { AppHost } from '@/dynamicViews/hostEvents'
 import type { AppContext, AppOp, ViewScope } from '@/dynamicViews/protocol'
 
 export type Surface = 'member' | 'preview' | 'public' | 'link'
@@ -46,13 +47,17 @@ interface Props {
   pages?: readonly AppPage[]
   /** Drawn in the browser extension's panel (member surface only): what `canopy.browser` reaches. */
   browser?: BrowserHost
+  /** Drawn on a host site (`/embed/app`, member surface only): the site's registered name and the app's
+   *  workspace, and what `canopy.host` reaches. The page reaches its own app and nothing else of canopy
+   *  there (no canopy reads, connections or panel): its token reaches only the app's routes. */
+  embed?: { site: string; workspace: string; host: AppHost }
 }
 
 function isCollection(s: Record<string, unknown>): s is CollectionSource {
   return typeof s.collection === 'string'
 }
 
-export function AppFrame({ workspace, app, page, roles, params, surface, draft, link, dataModel, settings, connections, viewer, onGo, onParams, fill, pageHref, pages, browser }: Props) {
+export function AppFrame({ workspace, app, page, roles, params, surface, draft, link, dataModel, settings, connections, viewer, onGo, onParams, fill, pageHref, pages, browser, embed }: Props) {
   const [error, setError] = useState<string | null>(null)
   // Read through a ref, so a new function from the host each render keeps the frame's `app` the same.
   const paramsTo = useRef(onParams)
@@ -71,16 +76,21 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
   )
 
   const hosted = useMemo(() => {
-    const call = (op: AppOp) => callApp(workspace.slug, app.key, op, surface, draft, link?.token)
+    const call = async (op: AppOp) => {
+      // On a host site the page's token reaches the app's own routes only (delegation.reaches_app).
+      if (embed && op.op === 'ai') throw new Error('canopy\'s AI is not available on a page shown inside another site')
+      if (embed && op.op === 'link') throw new Error('a private link is made on canopy, not on a page shown inside another site')
+      return callApp(workspace.slug, app.key, op, surface, draft, link?.token)
+    }
     return {
       context,
       call,
       go: onGo,
       setParams: onParams ? (p: Record<string, string>) => paramsTo.current?.(p) : undefined,
       href: pageHref,
-      canopyReads: surface === 'member',
-      canConnect: surface === 'member',
-      connections: surface === 'member' ? connections : undefined,
+      canopyReads: surface === 'member' && !embed,
+      canConnect: surface === 'member' && !embed,
+      connections: surface === 'member' && !embed ? connections : undefined,
       async load() {
         if (surface === 'link') return { record: link?.record ?? {} }
         const sources = page.sources as Record<string, unknown>[]
@@ -94,7 +104,9 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
           }
         }))
         const data: Record<string, unknown> = Object.fromEntries(entries)
-        if (canopy.length && surface === 'member') {
+        if (canopy.length && embed) {
+          for (const s of canopy) data[s.alias] = { error: 'canopy reads are not available on a page shown inside another site' }
+        } else if (canopy.length && surface === 'member') {
           const guide = await getDynamicViewGuide()
           Object.assign(data, await readSources(guide.catalog, { workspace: workspace.slug, project: null }, canopy))
         }
@@ -102,7 +114,7 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
       },
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [context, page, workspace.slug, surface, draft, link?.token, connections, !!onParams])
+  }, [context, page, workspace.slug, surface, draft, link?.token, connections, !!onParams, !!embed])
 
   const scope: ViewScope = useMemo(
     () => ({ workspace, project: null, view: { id: 0, slug: page.slug, title: page.title, version: 0 }, viewer }),
@@ -111,20 +123,27 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
   )
   const bundlePages = (pages ?? [page]).filter((p) => p.kind === 'bundle').map((p) => ({ slug: p.slug, entry: p.entry }))
   const bundleKey = JSON.stringify(bundlePages)
+  // Inside `/embed/app` the sandbox names the site that frames the shell, so its `frame-ancestors` admits it.
+  const frameQuery = useMemo(
+    () => (embed ? { canopy_embed: embed.site, canopy_embed_ws: embed.workspace } : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [embed?.site, embed?.workspace],
+  )
   const view = useMemo(() => {
     if (page.kind !== 'bundle' || !page.bundle_url) return { code: page.code, sources: [] }
-    const qs = new URLSearchParams(params).toString()
+    const qs = new URLSearchParams({ ...params, ...frameQuery }).toString()
     return { code: '', sources: [], bundle: { src: `${page.bundle_url}${qs ? `?${qs}` : ''}`, pages: bundlePages } }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page.code, page.kind, page.bundle_url, paramsKey, bundleKey])
+  }, [page.code, page.kind, page.bundle_url, paramsKey, bundleKey, frameQuery])
 
   return (
     <>
       {error && <div className={`${fill ? 'absolute inset-x-0 top-0 z-10 m-2' : 'mb-3'} rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive`}>{error}</div>}
       {/* A live member page is the page canopy's panel is on: it may describe itself to the agent bound
           to this app and offer it actions (its `page_*` tools), as a view does on its own page. */}
-      <DynamicViewFrame view={view} scope={scope} onError={setError} app={hosted} pagePanel={surface === 'member' && !draft}
-        browser={surface === 'member' && !draft ? browser : undefined} fill={fill} />
+      <DynamicViewFrame view={view} scope={scope} onError={setError} app={hosted} pagePanel={surface === 'member' && !draft && !embed}
+        browser={surface === 'member' && !draft ? browser : undefined} fill={fill}
+        host={surface === 'member' && !draft ? embed?.host : undefined} frameQuery={frameQuery} />
     </>
   )
 }

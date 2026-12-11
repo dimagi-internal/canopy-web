@@ -4692,6 +4692,31 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/embed/app-token": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Exchange a host site's token for one framed app page's
+         * @description For a workspace app's page framed on a host site (`/embed/app`): exchange the site's
+         *     delegated token for one that reaches that app's own routes, as you, and nothing else.
+         *
+         *     The site must be registered in the app's workspace with frame origins, and you must be able
+         *     to open the page on canopy (a member of the workspace, or a member of the app, holding the
+         *     page's role). The token lives at most as long as the site's.
+         */
+        readonly post: operations["embed_app_token"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/browser/apps": {
         readonly parameters: {
             readonly query?: never;
@@ -31077,6 +31102,13 @@ export interface components {
              * @default []
              */
             readonly agents: readonly components["schemas"]["AppAgentOut"][];
+            /**
+             * Host Events
+             * @default []
+             */
+            readonly host_events: readonly {
+                readonly [key: string]: unknown;
+            }[];
         };
         /** MenuGroupOut */
         readonly MenuGroupOut: {
@@ -31606,6 +31638,26 @@ export interface components {
             };
             /** Draft */
             readonly draft: boolean;
+        };
+        /** EmbedAppTokenOut */
+        readonly EmbedAppTokenOut: {
+            /** Token */
+            readonly token: string;
+            /** Expires At */
+            readonly expires_at: string;
+            /** Viewer Email */
+            readonly viewer_email: string;
+            /** Viewer Name */
+            readonly viewer_name: string;
+        };
+        /** EmbedAppTokenIn */
+        readonly EmbedAppTokenIn: {
+            /** Workspace */
+            readonly workspace: string;
+            /** Key */
+            readonly key: string;
+            /** Page */
+            readonly page: string;
         };
         /**
          * BrowserAppOut
@@ -69209,6 +69261,30 @@ export interface operations {
                     readonly "application/json": {
                         readonly [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    readonly embed_app_token: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["EmbedAppTokenIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["EmbedAppTokenOut"];
                 };
             };
         };

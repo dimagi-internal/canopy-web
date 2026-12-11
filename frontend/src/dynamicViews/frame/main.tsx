@@ -7,6 +7,7 @@ import {
   CONNECTION_CAPABILITIES,
   frameRejection,
   isMessage,
+  NO_HOST,
   type AgentTaskStatus,
   type AppContext,
   type AppOp,
@@ -16,6 +17,7 @@ import {
   type BrowserInfo,
   type FrameMessage,
   type GoogleCatalogue,
+  type HostInfo,
   type HostMessage,
   type ModeInfo,
   type ReadRequest,
@@ -143,10 +145,28 @@ const googleApi = {
 
 /** The app page drawn now, for `canopy.open(page)` and `canopy.page.setParams` (null on a plain view). */
 let currentApp: AppApi | null = null
+/** The site framing this app page (`/embed/app`), as the canopy page said; null everywhere else. */
+let hostNow: HostInfo | null = null
+
+/** `canopy.host`: tell the site that frames this app page one of the events its app declares. */
+const hostApi = {
+  /** True only when a host site frames the page; on canopy itself, false (show your own fallback). */
+  get available() { return hostNow !== null },
+  /** The event names the app declares, when framed; [] otherwise. */
+  get events() { return hostNow ? [...hostNow.events] : [] },
+  /** Send a declared event with a JSON payload (≤ 1 MiB), from a click. Resolves null once it is
+   *  sent; rejects with a sentence (no host, an undeclared name, no click, a payload too big). */
+  emit(name: string, payload?: unknown): Promise<unknown> {
+    if (!hostNow) return Promise.reject(new Error(NO_HOST))
+    return ask((id) => ({ channel: CHANNEL, type: 'host-emit', id, name: String(name ?? ''), payload: payload ?? null }))
+  },
+}
 
 const canopy = {
   /** The tab beside the extension's panel (`browserApi`); null outside the panel. */
   browser: null as ReturnType<typeof browserApi> | null,
+  /** The site that frames this app page, if one does (`canopy.host.available`). */
+  host: hostApi,
   read(model: string, opts: Omit<ReadRequest, 'model'> = {}): Promise<unknown> {
     return ask((id) => ({ channel: CHANNEL, type: 'read', id, request: { model, params: opts.params, path: opts.path } }))
   },
@@ -406,6 +426,7 @@ function App() {
         document.documentElement.classList.toggle('dark', msg.theme === 'dark')
         browserHandlers.clear()
         canopy.browser = msg.browser ? browserApi(msg.browser) : null
+        hostNow = msg.host ? { events: [...(msg.host.events ?? [])] } : null
         modeNow = msg.mode ?? { current: 'server', available: ['server'] }
         catalogue = msg.google ?? {}
         try {

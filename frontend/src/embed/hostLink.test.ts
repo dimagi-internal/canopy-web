@@ -467,3 +467,30 @@ describe('the conversation open in the panel', () => {
     ])
   })
 })
+
+describe('an app page frame (canopy.mountApp)', () => {
+  it('reads the page params and fill from init, and follows params the host sends later', async () => {
+    const { link, fromHost } = harness()
+    const seen: Record<string, string>[] = []
+    link.onParams((p) => seen.push(p))
+    await fromHost({ source: SOURCE, type: 'init', token: 'tok', actions: [], params: { program: 'p1', n: 3, bad: { x: 1 } }, fill: true })
+    await expect(link.waitForInit()).resolves.toMatchObject({ params: { program: 'p1', n: '3' }, fill: true })
+    await fromHost({ source: SOURCE, type: 'params', params: { program: 'p2' } })
+    // A params message from an origin the server did not list is ignored.
+    await fromHost({ source: SOURCE, type: 'params', params: { program: 'evil' } }, 'https://evil.example')
+    expect(seen).toEqual([{ program: 'p2' }])
+  })
+
+  it('forwards a host event to the listed origin the host spoke from, never to *', async () => {
+    const { link, fromHost, sent } = harness([HOST, 'https://staging.example'])
+    const event = { name: 'start-run', payload: { a: 1 }, page: 'program', appKey: 'povgrad-library', workspace: 'connect' }
+    // Before the host has spoken there is no origin to send to: nothing goes out.
+    expect(link.emitAppEvent(event)).toBe(false)
+    expect(sent('canopy:app-event')).toEqual([])
+    await fromHost({ source: SOURCE, type: 'init', token: 'tok', actions: [] }, 'https://staging.example')
+    expect(link.emitAppEvent(event)).toBe(true)
+    const [forwarded] = sent('canopy:app-event')
+    expect(forwarded.targetOrigin).toBe('https://staging.example')
+    expect(forwarded.message).toMatchObject({ type: 'canopy:app-event', ...event })
+  })
+})

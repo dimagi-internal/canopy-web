@@ -214,7 +214,50 @@ def embed_sign_off(request: HttpRequest) -> HttpResponse:
     return _shell(request, {"view": "sign-off", "sign_off": sign_off})
 
 
-def _shell(request: HttpRequest, view: dict) -> HttpResponse:
+#: A workspace slug, an app key and a page slug as the shell takes them from `/embed/app?…`:
+#: shape only — whether the app, the page and the visitor's access exist is canopy's to say
+#: once the frame has a token (`apps/workspace_apps/api_embed.py`), never an anonymous probe's.
+_WS = re.compile(r"^[a-z0-9][a-z0-9-]{0,99}$")
+_APP_KEY = re.compile(r"^[a-z][a-z0-9-]{1,38}[a-z0-9]$")
+_PAGE = re.compile(r"^[a-z][a-z0-9-]{0,38}[a-z0-9]$|^[a-z]$")
+
+
+@require_GET
+@xframe_options_exempt
+def embed_app(request: HttpRequest) -> HttpResponse:
+    """The same shell, drawing ONE page of a workspace app (`/embed/app?app=&ws=&key=&page=`),
+    framed by `canopy.mountApp`. Framed only by the site's origins, like the chat; the site must be
+    registered in the app's own workspace (`ws` selects it). The page's params, the token and the
+    visitor's identity all arrive later over `postMessage`. Design:
+    docs/architecture/embedding-app-pages.md."""
+    ws = (request.GET.get("ws") or "").strip()
+    key = (request.GET.get("key") or "").strip()
+    page = (request.GET.get("page") or "").strip()
+    if not (_WS.fullmatch(ws) and _APP_KEY.fullmatch(key) and _PAGE.fullmatch(page)):
+        raise Http404("embed/app requires ?ws=, ?key= and ?page=")
+    return _shell(request, {"view": "app", "workspace": ws, "app_key": key, "page": page}, workspace=ws)
+
+
+def embed_ancestors(request: HttpRequest) -> list[str]:
+    """The host site's frame origins when a sandbox frame is drawn inside `/embed/app`, else [].
+
+    `frame-ancestors` is checked against EVERY ancestor, so the app page's own sandbox (the
+    dynamic-view frame, a bundle page's HTML) must also list the site that frames the shell. The
+    canopy page asks for it with `?canopy_embed=<site>&canopy_embed_ws=<workspace>`; naming a site
+    adds only the origins its owners registered, which may frame canopy's shell already, and the
+    sandbox carries no data. Anything unresolvable adds nothing."""
+    name = (request.GET.get("canopy_embed") or "").strip()
+    ws = (request.GET.get("canopy_embed_ws") or "").strip()
+    if not name or not _WS.fullmatch(ws):
+        return []
+    try:
+        site = resolve_site(name, "", ws)
+    except (AmbiguousSite, SiteTenantMismatch):
+        return []
+    return site.frame_origins() if site is not None else []
+
+
+def _shell(request: HttpRequest, view: dict, *, workspace: str | None = None) -> HttpResponse:
     """Serve the widget shell for a registered app, framed only by its origins.
 
     Every refusal is a 404 rather than a 403, because there is nothing here
@@ -233,7 +276,7 @@ def _shell(request: HttpRequest, view: dict) -> HttpResponse:
     # gave one.
     try:
         app = resolve_site(name, request.GET.get("agent") or "",
-                           request.GET.get("workspace") or "")
+                           workspace if workspace is not None else request.GET.get("workspace") or "")
     except (AmbiguousSite, SiteTenantMismatch) as exc:
         raise Http404(str(exc)) from exc
     if app is None:
@@ -286,6 +329,14 @@ def _shell(request: HttpRequest, view: dict) -> HttpResponse:
     # whenever a proxy feels like it.
     response["Cache-Control"] = "no-cache"
     return response
+
+
+@require_GET
+def embed_app_js(request: HttpRequest) -> HttpResponse:
+    """`/embed/app.js`, the loader a host names to frame an app page (`canopy.mountApp`). The same
+    built file as `/embed/widget.js`: one `canopy` global with `init`, `signOff` and `mountApp`, so a
+    page that loads both gets one copy, and a host needs nothing else."""
+    return embed_widget_js(request)
 
 
 @require_GET

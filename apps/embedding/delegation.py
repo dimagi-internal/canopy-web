@@ -16,7 +16,9 @@ So the token reaches the intersection of two things:
   1. *Which surface* (`reaches`): the embed API, the chat-session API, and a
      read-only view of the harness turns/sessions/runners that hosts show as
      "what is the agent doing". Anything else answers 403 from the middleware,
-     before a view runs, naming the rule.
+     before a view runs, naming the rule. A token minted for ONE workspace app
+     framed on the site (`app_scope`, `/embed/app`) reaches that app's own use
+     routes instead, and nothing else (`reaches_app`).
   2. *Which agents* (`offered_agent_ids`): only the agents the site's OWN
      registration offers, which are in that registration's one workspace. A
      session, turn or runner belonging to any other agent is 404 — the same
@@ -63,6 +65,51 @@ def reaches(method: str, path: str) -> bool:
     return any(
         (methods is None or method in methods) and pattern.match(path or "")
         for methods, pattern in _SURFACE
+    )
+
+
+#: An app-scoped token's routes (`DelegatedToken.app_scope`, minted for one app framed on a host site
+#: by `POST /api/embed/app-token`): what drawing that app's member pages needs, and nothing more —
+#: read the app, query, run an action (one or in bulk), a record's history, upload or open a file, and
+#: the one project's tasks it declares. Never drafts, setup, grants, links, AI or any other app.
+#: `(methods, path after /api/workspace-apps/<ws>/<key>)`.
+_APP_SURFACE: list[tuple[frozenset[str], re.Pattern]] = [
+    (frozenset({"GET", "HEAD"}), re.compile(r"^$")),
+    (frozenset({"GET", "HEAD"}), re.compile(r"^/query$")),
+    (frozenset({"POST"}), re.compile(r"^/actions/[a-z][a-z0-9_]{0,39}(?:/bulk)?$")),
+    (frozenset({"GET", "HEAD"}), re.compile(r"^/records/\d+/history$")),
+    (frozenset({"POST"}), re.compile(r"^/files$")),
+    (frozenset({"GET", "HEAD"}), re.compile(r"^/files/\d+$")),
+    (frozenset({"GET", "HEAD"}), re.compile(r"^/tasks$")),
+    (frozenset({"POST"}), re.compile(r"^/tasks/actions/[a-z][a-z0-9_]{0,39}$")),
+]
+#: Query parameters an app-scoped token never sends: a draft's test copy, or a page previewed as a visitor.
+_APP_REFUSED_QUERY = ("draft", "as_public")
+
+
+def reaches_app(method: str, path: str, scope: str, query=None) -> bool:
+    """Whether an APP-SCOPED token (`scope` = "<workspace>/<key>") may be used on this route: only that
+    one app's own use routes (`_APP_SURFACE`), live only, in the flat or the tenant form of the path —
+    and in the tenant form only under the app's own workspace."""
+    workspace, _, key = (scope or "").partition("/")
+    if not workspace or not key:
+        return False
+    if any((query or {}).get(name) for name in _APP_REFUSED_QUERY):
+        return False
+    m = re.match(r"^/api/(?:w/([^/]+)/)?workspace-apps/([^/]+)/([^/]+)(/.*)?$", path or "")
+    if m is None:
+        return False
+    tenant, ws, app_key, rest = m.group(1), m.group(2), m.group(3), m.group(4) or ""
+    if ws != workspace or app_key != key or (tenant is not None and tenant != workspace):
+        return False
+    method = (method or "").upper()
+    return any(method in methods and pattern.match(rest) for methods, pattern in _APP_SURFACE)
+
+
+def app_refusal(path: str, scope: str) -> str:
+    return (
+        f"not_delegable: this token draws the app {scope} framed on a site, and reaches only that "
+        f"app's own pages' calls — {path} is outside it."
     )
 
 

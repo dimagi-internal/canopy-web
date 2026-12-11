@@ -97,6 +97,8 @@ function isPublicLinkRoute(): boolean {
     p === "/get-started" ||
     // The browser extension's side panel: framed, so it shows its own sign-in.
     p === "/ext/panel" || p === "/ext/panel/" ||
+    // A host site's frame (`/embed/…`): framed, it never leaves for canopy's sign-in.
+    p.startsWith("/embed/") ||
     isScopedViewerPath(p)
   );
 }

@@ -155,6 +155,16 @@ json_schema, tools, web_search, feature}) from a member page: canopy calls its o
 viewer (aliases only, never a model id; logged and rate-limited per viewer) and answers
 {text, content, stop_reason, model, usage, json?}. Public and link pages cannot.
 
+HOST EVENTS: a member page may be framed on another site (a host site the workspace registered,
+docs/architecture/embedding-app-pages.md). The template declares what the page may tell that site:
+top-level "host_events": [{"name": "start-run", "label": "Start a build run", "description": "…",
+"payload_schema": {…}}] (at most 10; names are lowercase letters, digits and hyphens). The page checks
+canopy.host.available (true only when framed by a host) and calls canopy.host.emit(name, payload) from
+a click (like a write), with a JSON payload of at most 1 MiB; an undeclared name, no click, or no host
+rejects with a sentence to show. On canopy itself canopy.host.available is false: show your own
+fallback. An event carries no authority; the host checks everything again. A workspace change cannot
+add one, and a template update that adds one needs a workspace admin.
+
 WHAT THE TEMPLATE DECLARES (read it in the manifest; a workspace change cannot add these):
   an action's `when` (it applies only to a record in that state — offer the button only then),
   `actor_field` (only the person the record names may run it: an approver approves), `params` (values
@@ -167,7 +177,7 @@ WHAT THE TEMPLATE DECLARES (read it in the manifest; a workspace change cannot a
   whose team they are on, so a query can return fewer rows than exist — say "none you can see",
   never "none". An effect's `delay_param` holds its email back that many hours.
 
-A WHOLE NEW VERSION: changes never reach an app's `connections` or `browser`. For an app the
+A WHOLE NEW VERSION: changes never reach an app's `connections`, `browser` or `host_events`. For an app the
 workspace installed from its own manifest, a maintainer (a person or an agent an admin named on
 …/maintainers) publishes the whole manifest, pages included, as a new version: POST
 /api/workspace-apps/{workspace}/{key}/versions (tool `publish_workspace_app_version`) with

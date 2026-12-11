@@ -81,6 +81,26 @@ export type FrameMessage =
   /** A sign-off frame (`canopy.signOff`): the person decided. The state only — the
    *  signed approval never reaches the page; the site's server reads it from canopy. */
   | { source: typeof SOURCE; type: 'sign-off'; id: string; state: SignOffState }
+  /** An app page frame (`canopy.mountApp`): the page sent one of the host events its app
+   *  declares (`canopy.host.emit`, from a click). Carries no authority: the host checks
+   *  everything again, server-side. */
+  | {
+      source: typeof SOURCE
+      type: typeof APP_EVENT
+      name: string
+      payload: unknown
+      page: string
+      appKey: string
+      workspace: string
+    }
+
+/** The frame → host message an app page's host event travels in (`canopy.mountApp`). */
+export const APP_EVENT = 'canopy:app-event' as const
+
+/** A host event's name, as an app's manifest declares one (`host_events[].name`). */
+export function isHostEventName(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z][a-z0-9-]{0,40}$/.test(value)
+}
 
 /** How a sign-off frame ended: decided in it (`approved`, `declined`), found
  *  already over (`expired`), or put away undecided (`closed`). */
@@ -135,6 +155,11 @@ export type HostMessage =
       snappable?: boolean
       /** Whether it is snapped right now (a remembered choice). */
       snapped?: boolean
+      /** An app page frame (`canopy.mountApp`): the page's params, as `props.params`. */
+      params?: Record<string, string>
+      /** An app page frame: the host gave it a fixed height, so the page fills it and scrolls
+       *  itself; absent or false, the frame reports its height (`resize`) and the host follows. */
+      fill?: boolean
     }
   /** The panel's size changed: expanded (most of the viewport) or not. Sent
    *  after every `expand` and whenever the host expands or collapses itself. */
@@ -166,6 +191,9 @@ export type HostMessage =
    *  it AS THE VISITOR, so canopy's session ACL decides: one they are not in shows
    *  them canopy's own answer (a private one: ask to be added), never its words. */
   | { source: typeof SOURCE; type: 'open-session'; id: string }
+  /** An app page frame: the host changed the page's params (`handle.setParams`). The page reads
+   *  them as `props.params` (`app.params`) and is drawn again with them. */
+  | { source: typeof SOURCE; type: 'params'; params: Record<string, string> }
 
 /** Longest question a host may send. A button's question is a sentence; this
  *  stops a page pasting a document into somebody's conversation. */
@@ -181,7 +209,7 @@ export function isFrameMessage(data: unknown): data is FrameMessage {
   return [
     'ready', 'token-request', 'context-request', 'action-request', 'invalidate', 'close', 'unavailable',
     'resize', 'expand', 'snap',
-    'session', 'sign-off',
+    'session', 'sign-off', APP_EVENT,
   ].includes(m.type)
 }
 

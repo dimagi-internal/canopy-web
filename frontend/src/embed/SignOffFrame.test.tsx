@@ -25,6 +25,8 @@ function link(overrides: Partial<HostLink> = {}): HostLink {
     requestHeight: vi.fn(),
     requestClose: vi.fn(),
     reportSignOff: vi.fn(),
+    onParams: () => () => undefined,
+    emitAppEvent: () => false,
     ...overrides,
   } as unknown as HostLink
 }
