@@ -10,23 +10,29 @@ import { assertWithPrf, PrfUnsupportedError } from './prf'
 import { rememberSelf } from './trust'
 import {
   generateKeyPair,
-  openEmptyPrfSeal,
-  openUserKey,
-  openUserKeyRecovery,
   parseRecoveryCode,
   passphraseProblem,
   randomBytes,
   recoveryCode,
-  sealUserKey,
-  sealUserKey2skd,
-  sealUserKeyRecovery,
   secretKeyCode,
   signSuccession,
   type AnySeal,
   type PersonRecoverySeal,
 } from './zk'
+import {
+  bindRsaKey,
+  generateRsaKey,
+  newPassphraseSeal,
+  newPrfSeal,
+  newRecoverySeal,
+  openWithKek,
+  prfSealKek,
+  recoverySealKek,
+  type OpenedSeal,
+  type RsaKey,
+} from './keysetV3'
 
-import { type UnlockPrompt, openScalar, prfSeals, rememberSecretKey, stepUpAndUnlock, unlockVaultKey, unlockedFrom, upgradePasskey, vaultKeyRoute } from './userKey'
+import { type UnlockPrompt, openKeysetSeal, prfSeals, rememberSecretKey, rsaOf, stepUpAndUnlock, unlockVaultKey, unlockedFrom, upgradePasskey, vaultKeyRoute } from './userKey'
 import { type Unlocked } from './userKey'
 
 type Jwk = { x?: string; y?: string }
@@ -61,7 +67,8 @@ export interface PreparedRecovery {
 export async function prepareRecoveryCode(me: Unlocked): Promise<PreparedRecovery> {
   if (!me.scalar) throw new Error('Unlock your vault key again to make a recovery code.')
   const r = randomBytes(32)
-  const seal = await sealUserKeyRecovery(me.scalar, me.userId, r)
+  // Carries the RSA key when this unlock reached it (zk-v3 §4): the recovery code then opens both.
+  const seal = await newRecoverySeal(me.scalar, me.userId, r, me.rsa?.pkcs8)
   return {
     code: recoveryCode(r),
     commit: async () => {
@@ -90,8 +97,10 @@ export async function checkRecoveryCode(code: string):
   const seal = sealsOf(ks).find((s): s is PersonRecoverySeal => s.alg === 'recovery')
   if (!ks.exists || !seal) return { result: 'none' }
   try {
-    const scalar = await openUserKeyRecovery(seal, ks.user_id, r)
-    scalar.fill(0)
+    const { kek, info } = await recoverySealKek(seal, ks.user_id, r)
+    const o = await openWithKek(seal, kek, info)
+    o.scalar.fill(0)
+    o.pkcs8?.fill(0)
     return { result: 'works' }
   } catch {
     return { result: 'wrong' }
@@ -109,12 +118,16 @@ export async function recoverVaultKey(code: string, how: { passkey: true } | { p
   const ks = await getKeyset()
   const seal = sealsOf(ks).find((s): s is PersonRecoverySeal => s.alg === 'recovery')
   if (!ks.exists || !seal) throw new Error('You have no recovery code on file.')
-  let scalar: Uint8Array
+  let o: OpenedSeal
   try {
-    scalar = await openUserKeyRecovery(seal, ks.user_id, parseRecoveryCode(code))
+    const { kek, info } = await recoverySealKek(seal, ks.user_id, parseRecoveryCode(code))
+    o = await openWithKek(seal, kek, info)
   } catch {
     throw new Error('That recovery code does not open your vault key.')
   }
+  const scalar = o.scalar
+  // The seal made below carries the RSA key too, when the keyset has one.
+  const pkcs8 = (await rsaOf(ks, o).catch(() => undefined))?.pkcs8
   await rememberSelf(ks.user_id, ks.public_jwk as Jwk, scalar).catch(() => undefined)
   const pub = ks.public_jwk as Record<string, unknown>
   if ('passkey' in how) {
@@ -123,20 +136,20 @@ export async function recoverVaultKey(code: string, how: { passkey: true } | { p
     // A synced passkey can answer differently on another device (1Password on Android vs on a Mac).
     // Replacing its seal with this device's answer would lock out the device it was made on.
     const old = prfSeals(ks).find((s) => s.cred === touch.cred)
-    const opens = async (open: () => Promise<unknown>) => open().then(() => true, () => false)
+    const opensWith = async (prf: Uint8Array) => prfSealKek(old!, ks.user_id, prf)
+      .then(({ kek, info }) => openWithKek(old!, kek, info)).then(() => true, () => false)
     // A seal keyed with an EMPTY PRF output (the old 1Password-extension misread) is replaced: that heals it.
-    if (old && !(await opens(() => openUserKey(old, ks.user_id, touch.prf!))) &&
-        !(await opens(() => openEmptyPrfSeal(old, ks.user_id)))) {
+    if (old && !(await opensWith(touch.prf)) && !(await opensWith(new Uint8Array(0)))) {
       throw new Error(PASSKEY_ANSWERS_DIFFERENTLY_HERE)
     }
-    const added = await sealUserKey(scalar, ks.user_id, touch.cred, touch.prf)
+    const added = await newPrfSeal(scalar, ks.user_id, touch.cred, touch.prf, pkcs8)
     const keep = sealsOf(ks).filter((s) => !(s.alg === 'prf' && s.cred === touch.cred))
     return { keyset: await putKeyset({ public_jwk: pub, seals: [...keep, added] as unknown as Record<string, unknown>[] }) }
   }
   const problem = passphraseProblem(how.passphrase)
   if (problem) throw new Error(problem)
   const sk = randomBytes(16)
-  const added = await sealUserKey2skd(scalar, ks.user_id, how.passphrase, sk)
+  const added = await newPassphraseSeal(scalar, ks.user_id, how.passphrase, sk, pkcs8)
   const keep = sealsOf(ks).filter((s) => s.alg !== '2skd')
   const keyset = await putKeyset({ public_jwk: pub, seals: [...keep, added] as unknown as Record<string, unknown>[] })
   const skCode = secretKeyCode(sk)
@@ -157,15 +170,34 @@ async function successionFrom(old: Unlocked | null | undefined, newPub: { x?: st
 export async function createVaultKeyWithPasskey(replace = false, allow?: string[], old?: Unlocked | null):
     Promise<{ keyset: VaultKeysetOut; me: Unlocked }> {
   const ks = await getKeyset()
+  // The RSA key (zk-v3 §4) is made while the person touches their passkey.
+  const rsaP = startRsaKey()
   const prfCapable = (ks.passkeys ?? []).filter((p) => p.prf_enabled === true).map((p) => p.credential_id)
   const touch = await assertWithPrf(ks.prf_input, { allow: allow ?? (prfCapable.length ? prfCapable : undefined) })
   if (!touch.prf) throw new PrfUnsupportedError()
   const pair = await generateKeyPair()
-  const seal = await sealUserKey(pair.scalar, ks.user_id, touch.cred, touch.prf)
+  const rsa = await rsaP
+  const seal = await newPrfSeal(pair.scalar, ks.user_id, touch.cred, touch.prf, rsa?.pkcs8)
   const keyset = await putKeyset({ public_jwk: pair.publicJwk as unknown as Record<string, unknown>,
                                    seals: [seal as unknown as Record<string, unknown>], replace,
-                                   ...(await successionFrom(old, pair.publicJwk)) })
-  return { keyset, me: await unlockedFrom(pair.scalar, ks.user_id, pair.publicJwk) }
+                                   ...(await successionFrom(old, pair.publicJwk)),
+                                   ...(await rsaMember(rsa, pair.scalar, pair.publicJwk, ks.user_id)) })
+  return { keyset, me: await unlockedFrom(pair.scalar, ks.user_id, pair.publicJwk, rsa ?? undefined) }
+}
+
+/** The RSA key a new keyset is made with, generated while the person touches their passkey or
+ *  types their passphrase (it takes seconds). Null when this browser cannot make one: the
+ *  keyset is then made as before, and the next unlock makes the RSA key. */
+function startRsaKey(): Promise<RsaKey | null> {
+  return generateRsaKey().catch(() => null)
+}
+
+/** The keyset write's `rsa` member: the new RSA key bound by the new P-256 key. Its only seal
+ *  carries it (v3), so no stash is needed. */
+async function rsaMember(rsa: RsaKey | null, scalar: Uint8Array, pub: { x?: string; y?: string }, userId: string) {
+  if (!rsa) return {}
+  return { rsa: { public_jwk: rsa.publicJwk as unknown as Record<string, unknown>,
+                  binding: (await bindRsaKey(scalar, pub, userId, rsa.kid)) as unknown as Record<string, unknown> } }
 }
 
 /** Create the keyset sealed by the passkey the person touches (PRF). */
@@ -181,15 +213,18 @@ export async function createVaultKeyWithPassphrase(passphrase: string, replace =
   const problem = passphraseProblem(passphrase)
   if (problem) throw new Error(problem)
   const ks = await getKeyset()
+  const rsaP = startRsaKey()
   const pair = await generateKeyPair()
   const sk = randomBytes(16)
-  const seal = await sealUserKey2skd(pair.scalar, ks.user_id, passphrase, sk)
+  const rsa = await rsaP
+  const seal = await newPassphraseSeal(pair.scalar, ks.user_id, passphrase, sk, rsa?.pkcs8)
   const keyset = await putKeyset({ public_jwk: pair.publicJwk as unknown as Record<string, unknown>,
                                    seals: [seal as unknown as Record<string, unknown>], replace,
-                                   ...(await successionFrom(old, pair.publicJwk)) })
+                                   ...(await successionFrom(old, pair.publicJwk)),
+                                   ...(await rsaMember(rsa, pair.scalar, pair.publicJwk, ks.user_id)) })
   const code = secretKeyCode(sk)
   rememberSecretKey(ks.user_id, code)
-  return { keyset, secretKey: code, me: await unlockedFrom(pair.scalar, ks.user_id, pair.publicJwk) }
+  return { keyset, secretKey: code, me: await unlockedFrom(pair.scalar, ks.user_id, pair.publicJwk, rsa ?? undefined) }
 }
 
 /** Create the keyset sealed by a passphrase + a new Secret Key. */
@@ -202,13 +237,15 @@ export async function setUpVaultKeyWithPassphrase(passphrase: string, replace = 
 /** Seal the vault key for one more passkey: unlock, then touch the new one. */
 export async function addPasskeyToVaultKey(prompt: UnlockPrompt): Promise<VaultKeysetOut> {
   const ks = await getKeyset()
-  const scalar = await openScalar(ks, prompt)
+  const o = await openKeysetSeal(ks, prompt)
+  const scalar = o.scalar
+  const pkcs8 = (await rsaOf(ks, o).catch(() => undefined))?.pkcs8
   await rememberSelf(ks.user_id, ks.public_jwk as Jwk, scalar).catch(() => undefined)
   const unsealed = (ks.passkeys ?? []).filter((p) => !p.sealed).map((p) => p.credential_id)
   const touch = await assertWithPrf(ks.prf_input, { allow: unsealed })
   if (!touch.prf) throw new PrfUnsupportedError()
   if (prfSeals(ks).some((s) => s.cred === touch.cred)) throw new Error('That passkey already holds your vault key.')
-  const added = await sealUserKey(scalar, ks.user_id, touch.cred, touch.prf)
+  const added = await newPrfSeal(scalar, ks.user_id, touch.cred, touch.prf, pkcs8)
   return putKeyset({ public_jwk: ks.public_jwk as Record<string, unknown>,
                      seals: [...((ks.seals ?? []) as Record<string, unknown>[]), added as unknown as Record<string, unknown>] })
 }
@@ -220,10 +257,12 @@ export async function addPassphraseToVaultKey(prompt: UnlockPrompt, passphrase: 
   const problem = passphraseProblem(passphrase)
   if (problem) throw new Error(problem)
   const ks = await getKeyset()
-  const scalar = await openScalar(ks, prompt)
+  const o = await openKeysetSeal(ks, prompt)
+  const scalar = o.scalar
+  const pkcs8 = (await rsaOf(ks, o).catch(() => undefined))?.pkcs8
   await rememberSelf(ks.user_id, ks.public_jwk as Jwk, scalar).catch(() => undefined)
   const sk = randomBytes(16)
-  const added = await sealUserKey2skd(scalar, ks.user_id, passphrase, sk)
+  const added = await newPassphraseSeal(scalar, ks.user_id, passphrase, sk, pkcs8)
   const keep = ((ks.seals ?? []) as unknown as AnySeal[]).filter((s) => s.alg !== '2skd')
   const keyset = await putKeyset({ public_jwk: ks.public_jwk as Record<string, unknown>,
                                    seals: [...keep, added] as unknown as Record<string, unknown>[] })

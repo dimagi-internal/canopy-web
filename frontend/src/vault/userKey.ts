@@ -2,27 +2,41 @@
 import { registerThisDevice, type PasskeyOut } from '@/api/passkeys'
 import { } from '@/auth/webauthn'
 import {
+  addRsaKey,
   getKeyset,
   putKeyset,
   reportVaultClient,
   type VaultKeysetOut,
 } from '@/api/vault'
+import { getStepUpStatus } from '@/api/passkeys'
 import { } from '@/api/problem'
 import { assertWithPrf, PASSKEY_DID_NOT_OPEN, PrfUnsupportedError, WRONG_PASSPHRASE, type PrfAssertion } from './prf'
 import { rememberSelf } from './trust'
 import {
   importPrivateScalar,
-  openEmptyPrfSeal,
-  openUserKey,
-  openUserKey2skd,
   parseSecretKeyCode,
-  sealUserKey,
   secretKeyCode,
   type AnySeal,
   type PassphraseSeal,
   type PublicJwk,
   type UserKeySeal,
 } from './zk'
+import {
+  bindRsaKey,
+  generateRsaKey,
+  makeRsaStash,
+  openRsaStash,
+  openWithKek,
+  passphraseSealKek,
+  prfSealKek,
+  resealV3,
+  rsaKeyFromPkcs8,
+  sealVersion,
+  type OpenedSeal,
+  type RsaKey,
+  type RsaStash,
+  newPrfSeal,
+} from './keysetV3'
 
 type Jwk = { x?: string; y?: string }
 
@@ -39,6 +53,10 @@ export interface Unlocked {
    *  hybrid post-quantum wrap or `zks2` entry. Never sent anywhere. Keysets gain it in a
    *  later phase; until then it is absent and only v1 opens. */
   kemSeed?: Uint8Array
+  /** The person's RSA-4096 key (zk-v3 §4), when their keyset has one and this unlock opened it:
+   *  from a v3 seal, or the stash. Absent until it is made (an unlock makes it, in the
+   *  background, for the next one). Never sent anywhere. */
+  rsa?: RsaKey
 }
 
 // ---- the person's vault key -----------------------------------------------------------
@@ -102,31 +120,34 @@ export interface HealableKeyset { public_jwk?: unknown; seals?: unknown }
  *  EMPTY output, so the real output does not open it (and its key was never secret). When the real
  *  output fails and the empty one opens it, the key is re-sealed under the real output at once
  *  (`ks` given; best effort, retried on the next unlock if the write is refused) and the browser
- *  reports it, with no secret, to the server log. */
+ *  reports it, with no secret, to the server log. Opens a v1 seal and a v3 one (zk-v3 §4) alike. */
 export async function openPasskeySeal(seal: UserKeySeal, userId: string, prf: Uint8Array,
-                                      ks?: HealableKeyset): Promise<Uint8Array> {
+                                      ks?: HealableKeyset): Promise<OpenedSeal> {
   let cause: unknown
   try {
-    return await openUserKey(seal, userId, prf)
+    if (prf.length !== 32) throw new Error(`A passkey's PRF output must be 32 bytes, got ${prf.length}`)
+    const { kek, info } = await prfSealKek(seal, userId, prf)
+    return await openWithKek(seal, kek, info)
   } catch (e) {
     cause = e
   }
-  let scalar: Uint8Array
+  let opened: OpenedSeal
   try {
-    scalar = await openEmptyPrfSeal(seal, userId)
+    const { kek, info } = await prfSealKek(seal, userId, new Uint8Array(0))
+    opened = await openWithKek(seal, kek, info)
   } catch {
     throw new Error(PASSKEY_DID_NOT_OPEN, { cause })
   }
-  if (ks) await healEmptyPrfSeal(ks, seal, userId, scalar, prf)
-  return scalar
+  if (ks) await healEmptyPrfSeal(ks, seal, userId, opened, prf)
+  return opened
 }
 
-async function healEmptyPrfSeal(ks: HealableKeyset, seal: UserKeySeal, userId: string, scalar: Uint8Array,
+async function healEmptyPrfSeal(ks: HealableKeyset, seal: UserKeySeal, userId: string, opened: OpenedSeal,
                                 prf: Uint8Array): Promise<void> {
   const report = (outcome: 'ok' | 'failed', error: string) =>
     reportVaultClient({ stage: 'heal_empty_prf_seal', method: 'passkey', outcome, error, asked: ['passkey'] })
   try {
-    const fresh = await sealUserKey(scalar, userId, seal.cred, prf)
+    const fresh = await newPrfSeal(opened.scalar, userId, seal.cred, prf, opened.pkcs8)
     const seals = ((ks.seals ?? []) as AnySeal[]).map((s) => (s.alg === 'prf' && s.cred === seal.cred ? fresh : s))
     await putKeyset({ public_jwk: ks.public_jwk as Record<string, unknown>,
                       seals: seals as unknown as Record<string, unknown>[] })
@@ -142,7 +163,14 @@ const sealError = (e: unknown): string => {
   return `PRF seal did not open: ${why instanceof Error ? `${why.name}: ${why.message}` : String(why)}`
 }
 
+/** The scalar alone, for a caller that needs nothing else. */
 export async function openScalar(ks: VaultKeysetOut, prompt: UnlockPrompt): Promise<Uint8Array> {
+  return (await openKeysetSeal(ks, prompt)).scalar
+}
+
+/** Open one of the keyset's seals — passkey or passphrase, as the person chooses — keeping what
+ *  re-seals it (`OpenedSeal`). `steppedUp`: the passkey touch also stepped up. */
+export async function openKeysetSeal(ks: VaultKeysetOut, prompt: UnlockPrompt): Promise<OpenedSeal & { steppedUp?: boolean }> {
   const byPasskey = prfSeals(ks), byPass = passSeals(ks)
   const ask: UnlockAsk = { passkey: byPasskey.length > 0, passphrase: byPass.length > 0,
                            needsSecretKey: !rememberedSecretKey(ks.user_id) }
@@ -171,7 +199,7 @@ export async function openScalar(ks: VaultKeysetOut, prompt: UnlockPrompt): Prom
       throw new PrfUnsupportedError()
     }
     try {
-      return await openPasskeySeal(seal, ks.user_id, touch.prf, ks)
+      return { ...(await openPasskeySeal(seal, ks.user_id, touch.prf, ks)), steppedUp: true }
     } catch (e) {
       fail('passkey', sealError(e))
       throw e
@@ -191,9 +219,10 @@ export async function openScalar(ks: VaultKeysetOut, prompt: UnlockPrompt): Prom
   }
   for (const seal of byPass) {
     try {
-      const scalar = await openUserKey2skd(seal, ks.user_id, choice.passphrase, sk)
+      const { kek, info } = await passphraseSealKek(seal, ks.user_id, choice.passphrase, sk)
+      const opened = await openWithKek(seal, kek, info)
       if (choice.secretKey) rememberSecretKey(ks.user_id, secretKeyCode(sk))
-      return scalar
+      return opened
     } catch {
       // the next passphrase seal, if any
     }
@@ -216,7 +245,7 @@ export async function stepUpAndUnlock(ks: VaultKeysetOut): Promise<Unlocked | nu
     reportTouchFailure(e)
     throw e
   }
-  return unlockWithTouch(ks, touch)
+  return unlockWithTouch(ks, touch, 'step-up')
 }
 
 /** The passkeys whose PRF output opens this keyset: a touch meant to unlock it asks only these. */
@@ -238,7 +267,8 @@ export function reportTouchFailure(e: unknown): void {
 /** Open the keyset with a touch already made — by `stepUpAndUnlock`, or by any ceremony that asked
  *  for the PRF output too (`prf.touchWithPrf`: an approval made for one request). Null when the touched
  *  passkey holds no seal of this keyset or gave no PRF output (the caller then asks for the passphrase). */
-export async function unlockWithTouch(ks: VaultKeysetOut, touch: PrfAssertion): Promise<Unlocked | null> {
+export async function unlockWithTouch(ks: VaultKeysetOut, touch: PrfAssertion,
+                                      steppedUpBy?: 'step-up'): Promise<Unlocked | null> {
   const seal = prfSeals(ks).find((s) => s.cred === touch.cred)
   if (!seal) {
     reportUnlockFailure(`touched passkey has no seal on the keyset (cred=${String(touch.cred).slice(0, 8)})`)
@@ -249,7 +279,7 @@ export async function unlockWithTouch(ks: VaultKeysetOut, touch: PrfAssertion): 
     return null
   }
   try {
-    return opened(ks, await openPasskeySeal(seal, ks.user_id, touch.prf, ks))
+    return opened(ks, await openPasskeySeal(seal, ks.user_id, touch.prf, ks), steppedUpBy === 'step-up')
   } catch (e) {
     reportUnlockFailure(sealError(e))
     throw e
@@ -260,15 +290,86 @@ export async function unlockWithTouch(ks: VaultKeysetOut, touch: PrfAssertion): 
 export async function unlockVaultKey(prompt: UnlockPrompt, ks?: VaultKeysetOut): Promise<Unlocked> {
   ks = ks ?? (await getKeyset())
   if (!ks.exists || !ks.public_jwk) throw new Error('Set up your vault key first (Settings → Security).')
-  return opened(ks, await openScalar(ks, prompt))
+  const o = await openKeysetSeal(ks, prompt)
+  return opened(ks, o, o.steppedUp === true)
 }
 
 /** The key just opened is the person's own, so every unlock pins it (`trust.rememberSelf`):
- *  whichever page opened it, this browser now knows the key they hold. */
-async function opened(ks: VaultKeysetOut, scalar: Uint8Array): Promise<Unlocked> {
+ *  whichever page opened it, this browser now knows the key they hold. It also carries the
+ *  person's RSA key when the keyset has one (`rsaOf`), and moves the keyset on to v3 in the
+ *  background (`settleRsaKey`). */
+async function opened(ks: VaultKeysetOut, o: OpenedSeal, steppedUp: boolean): Promise<Unlocked> {
   const pub = ks.public_jwk as Jwk
-  await rememberSelf(ks.user_id, pub, scalar).catch(() => undefined)
-  return { userId: ks.user_id, privateKey: await importPrivateScalar(scalar, pub), publicJwk: pub, scalar }
+  await rememberSelf(ks.user_id, pub, o.scalar).catch(() => undefined)
+  const rsa = await rsaOf(ks, o).catch(() => undefined)
+  settleRsaKey(ks, o, steppedUp, rsa)
+  return { userId: ks.user_id, privateKey: await importPrivateScalar(o.scalar, pub), publicJwk: pub, scalar: o.scalar,
+           ...(rsa ? { rsa } : {}) }
+}
+
+// ---- the person's RSA key (zk-v3 §4; docs/design/crypto-agility.md § A person's keys) ----------
+
+/** The RSA key a just-opened seal reaches: its own PKCS#8 when it is v3, else the stash. Checked
+ *  against the keyset's kid, so a key the server swapped in is never taken as theirs. */
+export async function rsaOf(ks: VaultKeysetOut, o: OpenedSeal): Promise<RsaKey | undefined> {
+  if (!ks.rsa_kid) return undefined
+  const stash = ks.rsa_stash as unknown as RsaStash | undefined
+  const pkcs8 = o.pkcs8 ?? (stash?.alg === 'scalar-hkdf' ? await openRsaStash(stash, o.scalar, ks.user_id, ks.rsa_kid) : undefined)
+  if (!pkcs8) return undefined
+  const rsa = await rsaKeyFromPkcs8(pkcs8)
+  if (rsa.kid !== ks.rsa_kid) throw new Error('the RSA key this seal holds is not the one your keyset names')
+  return rsa
+}
+
+/** The unlock is done; what is left runs in the background and never costs a touch:
+ *  - no RSA key yet: make one (1-10 s), bind it with the P-256 key and register it with its
+ *    stash (`POST /api/vault/keyset/rsa`, no step-up needed);
+ *  - the seal just opened is v1: re-seal it as v3 with the KEK this unlock derived — only
+ *    while a passkey step-up is in force (`PUT /api/vault/keyset` needs one, and asking for a
+ *    touch here would be a touch the person never asked for). Until then the stash serves.
+ *  A failure is reported (no secret) and retried at the next unlock. */
+export function settleRsaKey(ks: VaultKeysetOut, o: OpenedSeal, steppedUp: boolean, have?: RsaKey): void {
+  // A canopy-web that does not say `rsa_kid` at all has no RSA keys to register.
+  if (ks.test_key || ks.rsa_kid === undefined || ks.rsa_kid === null) return
+  if (ks.rsa_kid && (!have || sealVersion(o.seal) === 3)) return
+  void (async () => {
+    let rsa = have
+    if (!rsa) {
+      rsa = await generateRsaKey()
+      const binding = await bindRsaKey(o.scalar, ks.public_jwk as Jwk, ks.user_id, rsa.kid)
+      const stash = await makeRsaStash(o.scalar, rsa.pkcs8, ks.user_id, rsa.kid)
+      await addRsaKey({ public_jwk: rsa.publicJwk as unknown as Record<string, unknown>,
+                        binding: binding as unknown as Record<string, unknown>,
+                        stash: stash as unknown as Record<string, unknown> })
+      reportVaultClient({ stage: 'rsa_key', method: 'none', outcome: 'ok', error: 'made and registered', asked: [] })
+    }
+    if (!steppedUp && !(await stepUpStillOn())) return
+    const fresh = await resealV3(o, rsa.pkcs8)
+    const now = await getKeyset()
+    const same = (s: AnySeal) => s.alg === o.seal.alg && s.s === o.seal.s && sealVersion(s) === 1
+    const seals = ((now.seals ?? []) as unknown as AnySeal[]).map((s) => (same(s) ? fresh : s))
+    if (!seals.includes(fresh)) return
+    await putKeyset({ public_jwk: now.public_jwk as Record<string, unknown>,
+                      seals: seals as unknown as Record<string, unknown>[] })
+  })().catch((e: unknown) => {
+    try {
+      reportVaultClient({ stage: 'rsa_key', method: 'none', outcome: 'failed', asked: [],
+                          error: e instanceof Error ? `${e.name}: ${e.message}` : String(e) })
+    } catch {
+      // a report that cannot be sent costs nothing: the next unlock tries again
+    }
+  })
+}
+
+/** Is a passkey step-up still in force on this session (a minute left at least)? A read: it
+ *  never prompts. */
+async function stepUpStillOn(): Promise<boolean> {
+  try {
+    const s = await getStepUpStatus()
+    return Boolean(s.active && s.until && Date.parse(s.until) - Date.now() > 60_000)
+  } catch {
+    return false
+  }
 }
 
 /** Whether a passkey can plausibly hold the vault key here: the browser does
@@ -301,8 +402,8 @@ export async function upgradePasskey(label: string): Promise<PasskeyOut> {
   return registerThisDevice(label, { upgrade: true })
 }
 
-export async function unlockedFrom(scalar: Uint8Array, userId: string, publicJwk: PublicJwk): Promise<Unlocked> {
+export async function unlockedFrom(scalar: Uint8Array, userId: string, publicJwk: PublicJwk, rsa?: RsaKey): Promise<Unlocked> {
   const pub = publicJwk as Jwk
-  return { userId, privateKey: await importPrivateScalar(scalar, pub), publicJwk: pub, scalar }
+  return { userId, privateKey: await importPrivateScalar(scalar, pub), publicJwk: pub, scalar, ...(rsa ? { rsa } : {}) }
 }
 

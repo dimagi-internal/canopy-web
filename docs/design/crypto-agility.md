@@ -131,6 +131,13 @@ algorithms). No key succession is needed, because the P-256 key does not change.
   (zk-v3 §4). The seals are AES-256-GCM, so only their length changes. An existing seal is
   re-sealed with the KEK its own opening derived, so it costs no extra touch; v1 seals still
   open.
+- **When it is made.** At the next unlock, in the background (`userKey.ts::settleRsaKey`): the
+  unlock returns at once with the P-256 key; the RSA key is generated (1-10 s), bound,
+  registered with its stash, and the seal just opened is re-sealed as v3 — but only while a
+  passkey step-up is in force (a passkey unlock's own touch makes one). It never asks for a
+  touch: re-sealing a passphrase seal waits for an unlock that happens inside a step-up, and
+  the stash serves until then. A new keyset is made with its RSA key from the start
+  (generated during the touch), so its one seal is v3.
 - **The stash (transitional).** A person with several seals opens one at a time, and a v1
   seal can be re-sealed only when its own factor is used (the recovery code may never be). So
   until every seal is v3 the keyset keeps the RSA PKCS#8 under a key derived from the P-256
@@ -421,8 +428,8 @@ the contract's set (`contract.restrict_algorithms`). The order of a move, and th
 | Sealed values | `zk_seal.check_sealed_value`, `open_for` | `registry.openSealedValue` (zks1 / zks2 / zks3) |
 | Endorsements | `zk_endorse.verify_v3` | `registry.verifyEndorsement` (v1 / v2 / v3; `trust.ts`, `connectionShare.ts`) |
 | Conversations | `conversation_keys._check_key_wrap`, `is_envelope`; `private_attachments` | `sealedChat.ts`, `sealedFiles.ts` → `registry.openEnvelope` (cc1 / cc2 / cc3, cf1-3, cfb1-3) |
-| A person's RSA key | `zk.checked_rsa`, `zk.add_rsa_key`, `zk._settle_rsa`; `POST /api/vault/keyset/rsa` | — (next: the keyset code makes it at unlock) |
+| A person's RSA key | `zk.checked_rsa`, `zk.add_rsa_key`, `zk._settle_rsa`; `POST /api/vault/keyset/rsa` | `keysetV3.ts` (binding, v3 seals, stash); `userKey.ts::settleRsaKey` (made at unlock), `userKeySetup.ts` (made with a new keyset) |
 | A machine's RSA key | `api_device_keys.checked_rsa`, `set_rsa`; `RunnerDeviceKey.rsa_*` | `DeviceKeysTable.tsx` ("adding an RSA key") |
-| Endorsements v3 stored | `zk_endorse.add` (`v: 3`), `_row`; `AgentVaultEndorsement.key_alg` / `sig_alg` | — (next: `trust.ts`) |
+| Endorsements v3 | `zk_endorse.add` (`v: 3`), `_row`; `AgentVaultEndorsement.key_alg` / `sig_alg` | `endorsements.ts::endorseRsa` (made with each machine endorsement); `trust.ts::assess` (`sealTo[].rsa`) |
 | Coverage | `apps/system/crypto_coverage.py`, `manage.py crypto_coverage` | — |
 | Specs | `docs/vault/zk-v3/`, `docs/vault/chat-v3/` | vectors run in `registry.test.ts` |

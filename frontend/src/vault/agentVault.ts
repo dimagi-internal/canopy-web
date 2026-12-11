@@ -27,7 +27,7 @@ import {
   wrapEcdhEs,
   wrapRecovery,
 } from './zk'
-import { openSealedValue, unwrapKey, type Envelope } from './registry'
+import { openSealedValue, unwrapKey, type Envelope, type RsaJwk } from './registry'
 
 import { type Unlock, type Unlocked } from './userKey'
 import { hasRecoveryCode } from './userKeySetup'
@@ -41,17 +41,23 @@ type Jwk = { x?: string; y?: string }
 
 // ---- wrapping to targets ------------------------------------------------------------------
 
-/** Who holds a wrap now or should: the public key to wrap to, per target. */
+/** Who holds a wrap now or should: the public key to wrap to, per target. `rsa`: its
+ *  RSA-4096 key as canopy-web names it (a machine's approved one; a person's with its binding). */
 export interface Target {
   kind: 'device' | 'member'
   target: string
   publicJwk: Jwk
   ecdhJkt: string
+  rsa?: { publicJwk: RsaJwk; kid: string; binding?: Record<string, unknown> }
 }
 
 export function targetOf(t: ZkTargetOut | ZkWrapOut): Target | null {
   if (t.kind === 'recovery' || !t.target || !t.public_jwk) return null
-  return { kind: t.kind, target: t.target, publicJwk: t.public_jwk as Jwk, ecdhJkt: t.ecdh_jkt ?? '' }
+  const rsa = t.rsa_kid && t.rsa_public_jwk
+    ? { rsa: { publicJwk: t.rsa_public_jwk as unknown as RsaJwk, kid: t.rsa_kid,
+               ...(t.rsa_binding ? { binding: t.rsa_binding as Record<string, unknown> } : {}) } }
+    : {}
+  return { kind: t.kind, target: t.target, publicJwk: t.public_jwk as Jwk, ecdhJkt: t.ecdh_jkt ?? '', ...rsa }
 }
 
 export async function wrapTo(vk: Uint8Array, agentId: string, kv: number, t: Target): Promise<ZkWrapIn> {

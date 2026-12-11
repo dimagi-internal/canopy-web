@@ -25,6 +25,17 @@ const prf = vi.hoisted(() => ({ assertWithPrf: vi.fn(), browserSupportsPrf: vi.f
 vi.mock('@/vault/prf', async (orig) => ({ ...(await orig<typeof import('./prf')>()), ...prf }))
 
 const zk = await import('./zk')
+const v3 = await import('./keysetV3')
+
+/** A seal's scalar, whether the flow made it v1 or v3 (zk-v3 §4: v3 also carries the RSA key). */
+async function openPrfAny(seal: Parameters<typeof v3.prfSealKek>[0], user: string, prfOut: Uint8Array) {
+  const { kek, info } = await v3.prfSealKek(seal, user, prfOut)
+  return (await v3.openWithKek(seal, kek, info)).scalar
+}
+async function openPassAny(seal: Parameters<typeof v3.passphraseSealKek>[0], user: string, pass: string, sk: Uint8Array) {
+  const { kek, info } = await v3.passphraseSealKek(seal, user, pass, sk)
+  return (await v3.openWithKek(seal, kek, info)).scalar
+}
 const { VaultKeyPanel } = await import('@/components/settings/VaultKeyPanel')
 const { AgentZkSection, ZK_TRUST_CAVEAT } = await import('@/pages/agents/AgentZkSection')
 const { PASSKEY_DID_NOT_OPEN, USE_A_PASSPHRASE } = await import('./prf')
@@ -71,8 +82,15 @@ describe('Set up vault key', () => {
     await waitFor(() => expect(api.putKeyset).toHaveBeenCalled())
     const body = api.putKeyset.mock.calls[0][0]
     expect(body.seals[0].alg).toBe('prf')
+    // Made with its RSA key beside it (zk-v3 §4): a v3 seal carrying both, the RSA key bound by the P-256 key.
+    expect(body.seals[0].v).toBe(3)
+    const { kek, info } = await v3.prfSealKek(body.seals[0], USER, PRF_OUT)
+    const opened = await v3.openWithKek(body.seals[0], kek, info)
+    const rsa = await v3.rsaKeyFromPkcs8(opened.pkcs8!)
+    expect(rsa.publicJwk).toEqual(body.rsa.public_jwk)
+    expect(await v3.verifyRsaBinding(USER, body.public_jwk, body.rsa.public_jwk, body.rsa.binding)).toBe(true)
     // The seal opens with the PRF output to a scalar that IS the public key's.
-    const scalar = await zk.openUserKey(body.seals[0], USER, PRF_OUT)
+    const scalar = await openPrfAny(body.seals[0], USER, PRF_OUT)
     const priv = await zk.importPrivateScalar(scalar, body.public_jwk)
     const wrap = await zk.wrapEcdhEs(new Uint8Array(32).fill(1), body.public_jwk, 'i')
     expect(Array.from(await zk.unwrapEcdhEs(wrap, priv, body.public_jwk, 'i'))).toEqual(Array(32).fill(1))
@@ -114,7 +132,7 @@ describe('Set up vault key', () => {
     const body = api.putKeyset.mock.calls[0][0]
     expect(body.seals[0]).toMatchObject({ alg: '2skd', kdf: 'pbkdf2-sha256', i: 650000 })
     expect(JSON.stringify(body)).not.toContain('orchid')
-    const scalar = await zk.openUserKey2skd(body.seals[0], USER, 'orchid lantern 42 vapor', zk.parseSecretKeyCode(code))
+    const scalar = await openPassAny(body.seals[0], USER, 'orchid lantern 42 vapor', zk.parseSecretKeyCode(code))
     expect(scalar.length).toBe(32)
     expect(screen.getByTestId('vault-emergency-kit')).toBeTruthy()
   })
@@ -264,7 +282,7 @@ describe('Create a new vault key', () => {
     await waitFor(() => expect(chat.putMyKeyCopies).toHaveBeenCalled())
     const body = api.putKeyset.mock.calls[0][0]
     expect(body.replace).toBe(true)
-    const newScalar = await zk.openUserKey(body.seals[0], USER, PRF_OUT)
+    const newScalar = await openPrfAny(body.seals[0], USER, PRF_OUT)
     const newPrivate = await zk.importPrivateScalar(newScalar, body.public_jwk)
     const stored = chat.putMyKeyCopies.mock.calls[0][0][0]
     expect(Array.from(await zk.unwrapEcdhEs(stored.wrap, newPrivate, body.public_jwk, wrapInfo('c-1', USER))))
@@ -317,7 +335,7 @@ describe('Create a new vault key', () => {
     const body = api.putKeyset.mock.calls[0][0]
     expect(body.replace).toBe(true)
     expect(body.seals[0].alg).toBe('2skd')
-    expect((await zk.openUserKey2skd(body.seals[0], USER, PASS, zk.parseSecretKeyCode(code))).length).toBe(32)
+    expect((await openPassAny(body.seals[0], USER, PASS, zk.parseSecretKeyCode(code))).length).toBe(32)
     expect(screen.getByTestId('vault-emergency-kit')).toBeTruthy()
   })
 

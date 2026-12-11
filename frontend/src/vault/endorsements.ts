@@ -9,6 +9,7 @@ import {
   getKeyset,
   getZkState,
   putZkValues,
+  type ZkEndorsementIn,
   type ZkStateOut,
 } from '@/api/vault'
 import { } from '@/api/problem'
@@ -21,7 +22,9 @@ import {
   unwrapRecovery,
   type RecoveryWrap,
 } from './zk'
-import { unwrapKey, type Envelope } from './registry'
+import { ES256, RSA_OAEP_4096, RSA_PSS_4096, endorseMsgV3, signRsaPss, unwrapKey, type Envelope, type RsaJwk } from './registry'
+import { rsaSigningKey } from './keysetV3'
+import { jkt, signWithScalar } from './zk'
 
 import { type UnlockPrompt, type Unlocked, stepUpAndUnlock, unlockVaultKey } from './userKey'
 
@@ -36,13 +39,15 @@ type Jwk = { x?: string; y?: string }
 // read this agent" — so a writer who holds no vault key can check who a sealed
 // value is for instead of trusting canopy-web's list (`./trust`).
 
-export interface Endorsable { kind: 'device' | 'member'; target: string; publicJwk: Jwk }
+/** A reader to vouch for. `rsa`: its RSA-4096 key, vouched for too (an endorsement v3, zk-v3 §7). */
+export interface Endorsable { kind: 'device' | 'member'; target: string; publicJwk: Jwk; rsa?: { publicJwk: RsaJwk; kid: string } }
 
 export const selfReader = (userId: string, publicJwk: Jwk): Endorsable => ({ kind: 'member', target: userId, publicJwk })
 
 /** A wrap target as §6/§7 name it: a device by its ECDH thumbprint. */
 export const endorsableOf = (t: Target): Endorsable =>
-  ({ kind: t.kind, target: t.kind === 'device' ? t.ecdhJkt : t.target, publicJwk: t.publicJwk })
+  ({ kind: t.kind, target: t.kind === 'device' ? t.ecdhJkt : t.target, publicJwk: t.publicJwk,
+     ...(t.rsa ? { rsa: { publicJwk: t.rsa.publicJwk, kid: t.rsa.kid } } : {}) })
 
 /** Sign and store; never throws (a grant must not fail on its receipt). */
 export async function endorseQuietly(slug: string, agentId: string, me: Unlocked, readers: Endorsable[]): Promise<number> {
@@ -62,8 +67,24 @@ export async function endorseReaders(slug: string, agentId: string, me: Unlocked
     if (!r.target || seen.has(`${r.kind}:${r.target}`)) continue
     seen.add(`${r.kind}:${r.target}`)
     items.push(await endorse(me.scalar, me.publicJwk, agentId, r.kind, r.target, r.publicJwk))
+    // A machine's RSA key is vouched for here; a person's is theirs through their own binding.
+    if (r.rsa && r.kind === 'device') items.push(await endorseRsa(me, agentId, 'device', r.rsa.kid, r.rsa.kid))
   }
   return items.length ? (await addZkEndorsements(slug, items)).stored : 0
+}
+
+/** An endorsement v3 (zk-v3 §7) of a reader's RSA key: signed rsa-pss-4096 with my own RSA key
+ *  when this unlock opened it (the policy's preferred), else es256 with my P-256 key. A machine
+ *  is named by its RSA kid, a person by their id. */
+export async function endorseRsa(me: Unlocked, agentId: string, kind: 'device' | 'member', target: string,
+                                 keyKid: string): Promise<ZkEndorsementIn> {
+  if (me.rsa) {
+    const sig = await signRsaPss(await rsaSigningKey(me.rsa),
+      endorseMsgV3(agentId, kind, target, RSA_OAEP_4096, keyKid, RSA_PSS_4096))
+    return { kind, target, key_jkt: keyKid, by_jkt: me.rsa.kid, sig, v: 3, key_alg: RSA_OAEP_4096, sig_alg: RSA_PSS_4096 }
+  }
+  const sig = await signWithScalar(me.scalar!, me.publicJwk, endorseMsgV3(agentId, kind, target, RSA_OAEP_4096, keyKid, ES256))
+  return { kind, target, key_jkt: keyKid, by_jkt: await jkt(me.publicJwk), sig, v: 3, key_alg: RSA_OAEP_4096, sig_alg: ES256 }
 }
 
 /**
@@ -151,8 +172,7 @@ export async function vouchForMyMachine(key: RunnerDeviceKeyOut, agents: readonl
   if (!key.ecdh_jkt || !key.ecdh_public_jwk) return []
   const done: string[] = []
   for (const a of agents) {
-    const n = await endorseQuietly(a.slug, a.agent_id, me,
-      [{ kind: 'device', target: key.ecdh_jkt, publicJwk: key.ecdh_public_jwk as Jwk }])
+    const n = await endorseQuietly(a.slug, a.agent_id, me, [machineReader(key)])
     if (n) done.push(a.slug)
     await grantMyMachine(key, a, me)
   }
@@ -173,13 +193,19 @@ export async function grantMyMachine(key: RunnerDeviceKeyOut, a: VouchAgent, me:
   }
 }
 
+/** A machine as a reader to vouch for: its ECDH key, and its RSA key once approved. */
+export function machineReader(key: RunnerDeviceKeyOut): Endorsable {
+  const rsa = key.rsa_kid && key.rsa_public_jwk && !key.rsa_waiting
+    ? { rsa: { publicJwk: key.rsa_public_jwk as unknown as RsaJwk, kid: key.rsa_kid } } : {}
+  return { kind: 'device', target: key.ecdh_jkt, publicJwk: key.ecdh_public_jwk as Jwk, ...rsa }
+}
+
 /** Sign "this machine may read this agent" with my own key; best effort. */
 async function endorseMachine(slug: string, key: RunnerDeviceKeyOut, me: Unlocked): Promise<void> {
   if (!key.ecdh_jkt || !key.ecdh_public_jwk) return
   try {
     const state = await getZkState(slug)
-    await endorseQuietly(slug, state.agent_id, me,
-      [{ kind: 'device', target: key.ecdh_jkt, publicJwk: key.ecdh_public_jwk as Jwk }])
+    await endorseQuietly(slug, state.agent_id, me, [machineReader(key)])
   } catch {
     // Nothing more to do here: the agent's page offers "Confirm who can read".
   }

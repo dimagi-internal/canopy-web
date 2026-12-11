@@ -78,6 +78,11 @@ class ZkWrapOut(StrictModel):
     public_jwk: dict[str, Any] | None = None
     #: Device wraps: the same key under the name the device-key rows use.
     ecdh_public_jwk: dict[str, Any] | None = None
+    #: The holder's RSA-4096 key, when it has one (a machine's once approved); a person's
+    #: with their P-256 key's binding of it (docs/design/crypto-agility.md § A person's keys).
+    rsa_public_jwk: dict[str, Any] | None = None
+    rsa_kid: str | None = None
+    rsa_binding: dict[str, Any] | None = None
     wrap: dict[str, Any]
     created_by_email: str = ""
     created_at: dt.datetime
@@ -100,6 +105,11 @@ class ZkTargetOut(StrictModel):
     email: str = ""
     #: Members: their role in the vault (owner, admin, member), recorded in its signed record.
     role: str = ""
+    #: Its RSA-4096 key, when it has one (a machine's once approved), and for a person their
+    #: P-256 key's binding of it.
+    rsa_public_jwk: dict[str, Any] | None = None
+    rsa_kid: str | None = None
+    rsa_binding: dict[str, Any] | None = None
     #: Devices of a runner fleet: the fleet, whose page lets every machine in at once.
     fleet_id: str = ""
     fleet_name: str = ""
