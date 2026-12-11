@@ -195,6 +195,23 @@ Who may write into a Slack thread's conversation is an access decision, so these
 
 **Lineage: dispatch, branch, fork, and reporting back** (`apps/canopy_sessions/lineage.py`, module docstring). Every child session records its parent the same way and says how it stands to it in `Session.relation`. **Only a dispatch starts with the parent's people** (`lineage.inherits_people`, `services._inherit_participants`); a branch or fork says who is in it itself. Any child may report its outcome back (`POST /api/canopy-sessions/lineage/report-back`, `lineage_api.report_back_to_parent`; an agent names its child by `turn_id`): it is a turn in the parent asked by the child's person, who must be able to write there. Who drives a child and must end it (`managed` / `handoff`, the refusals, take over and hand back, the orphan reaper) → [session-ownership.md](session-ownership.md).
 
+## A person's other email addresses
+
+A person may add other addresses (Settings → Account → Contact details, `contacts.models.PersonAddress`). One they
+typed is a label and gives nothing. **A confirmed one counts as them exactly as their sign-in address does**
+(`apps/contacts/address_proof.py`): they opened the link mailed to it, in a browser signed in to the account that
+added it. Confirming writes the verified allauth `EmailAddress` that `contacts.services.user_for_verified_email`
+reads, so there is no second rule: each message from it must still be aligned (DMARC, or DKIM signed by the From:
+domain).
+
+* A token or an agent's login can neither confirm an address nor have a link sent.
+* An address some agent has, or another account has verified or signs in with, is refused.
+* It never signs anyone in and never becomes `User.email` or the primary; allauth's own `/accounts/email/` page,
+  which could do both, redirects to Settings.
+* Removing it ends it: the verified row goes, and contacts linked through it are unlinked (`address_proof.remove`).
+
+→ `tests/test_confirmed_addresses.py`
+
 ## What agents know about a person (the fleet brain)
 
 `apps/contacts/people.py` + `people_api.py` (`/api/people/…`). One `Person` per human: a member (`Person.user`, joined to their correspondent row by a VERIFIED address only) or a contact (`services.person_for(user=…|contact=…)`).

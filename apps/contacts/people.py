@@ -26,6 +26,7 @@ from django.db import transaction
 from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils import timezone
 
+from . import address_proof
 from .models import Contact, Person, PersonAccess, PersonAddress, PersonFact
 
 logger = logging.getLogger(__name__)
@@ -104,13 +105,14 @@ def by_email(address: str) -> Person | None:
     address = services._normalize(address)
     if not address:
         return None
-    hit = Person.objects.filter(issuer="", signer="", email=address).first()
-    if hit is not None:
-        return hit
+    # The account first: a confirmed second address may also have a correspondent
+    # row, from mail sent before it was confirmed.
     user = services.user_for_verified_email(address)
     if user is not None:
-        return Person.objects.filter(user=user).first()
-    return None
+        holder = Person.objects.filter(user=user).first()
+        if holder is not None:
+            return holder
+    return Person.objects.filter(issuer="", signer="", email=address).first()
 
 
 def known_in(person: Person, workspace_slug: str) -> bool:
@@ -419,6 +421,10 @@ def add_address(*, person: Person, kind: str, label: str, value: str) -> PersonA
             validate_email(value)
         except ValidationError:
             raise AddressError("value is not an email address") from None
+        if value == (person.user.email or "").strip().lower():
+            raise AddressError("that is the address you sign in with; it is already yours")
+        if address_proof.is_an_agents(value):
+            raise AddressError("that address belongs to an agent")
     elif not value or set(value) - _PHONE_CHARS or sum(c.isdecimal() for c in value) < 5:
         raise AddressError("value is not a phone number")
     row, _ = PersonAddress.objects.update_or_create(
@@ -432,7 +438,8 @@ def addresses_of(person: Person):
 
 def address_dict(row: PersonAddress) -> dict:
     return {"id": row.pk, "kind": row.kind, "label": row.label, "value": row.value,
-            "created_at": row.created_at.isoformat() if row.created_at else None}
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "confirmed": row.confirmed_at is not None}
 
 
 # --- reads, logged -----------------------------------------------------------------

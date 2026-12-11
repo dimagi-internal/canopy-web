@@ -21355,10 +21355,56 @@ export interface paths {
          * @description Add a labelled email or phone of yours (`kind` email | phone, `label`
          *     such as work or personal). Everyone who shares a workspace with you, and
          *     its agents, can read it. The same kind and value again relabels it.
+         *     A new email is sent a link; once you open it, mail you send from that
+         *     address counts as yours, like the address you sign in with. Adding with a
+         *     token sends no link: only a person at a browser confirms an address.
          *     A request it cannot act on (no workspace named, a value of the wrong form)
          *     is a 400 naming what is wrong.
          */
         readonly post: operations["add_my_address"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/people/me/addresses/confirm/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Confirm an email address of yours
+         * @description Finish adding an email: the token from the link sent to it. You must be
+         *     signed in to the account that added it, in a browser. From then on mail from
+         *     the address counts as yours. 409 when another account or an agent has it.
+         */
+        readonly post: operations["confirm_my_address"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/people/me/addresses/{address_id}/send-link/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Send an address its confirmation link again
+         * @description Email a fresh confirmation link to an address of yours that is not
+         *     confirmed yet. `link` says whether it went.
+         */
+        readonly post: operations["send_my_address_link"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -21375,7 +21421,11 @@ export interface paths {
         readonly get?: never;
         readonly put?: never;
         readonly post?: never;
-        /** Remove a way to reach you */
+        /**
+         * Remove a way to reach you
+         * @description Remove an email or phone of yours. Mail from a confirmed email stops
+         *     counting as yours at once.
+         */
         readonly delete: operations["remove_my_address"];
         readonly options?: never;
         readonly head?: never;
@@ -58393,6 +58443,12 @@ export interface components {
             readonly value: string;
             /** Created At */
             readonly created_at?: string | null;
+            /**
+             * Confirmed
+             * @description An email its owner proved by opening a link sent to it. Mail from it counts as theirs; from any other, it does not.
+             * @default false
+             */
+            readonly confirmed: boolean;
         };
         /**
          * PersonFactDetailOut
@@ -58549,6 +58605,37 @@ export interface components {
              */
             readonly ext_id: string;
         };
+        /** MyAddressOut */
+        readonly MyAddressOut: {
+            /** Id */
+            readonly id: number;
+            /**
+             * Kind
+             * @description email | phone.
+             */
+            readonly kind: string;
+            /**
+             * Label
+             * @description What it is for: work, personal, school …
+             */
+            readonly label: string;
+            /** Value */
+            readonly value: string;
+            /** Created At */
+            readonly created_at?: string | null;
+            /**
+             * Confirmed
+             * @description An email its owner proved by opening a link sent to it. Mail from it counts as theirs; from any other, it does not.
+             * @default false
+             */
+            readonly confirmed: boolean;
+            /**
+             * Link
+             * @description What happened to the confirmation email: sent | throttled (one went moments ago, or too many today) | not_configured | failed. Empty when none was due.
+             * @default
+             */
+            readonly link: string;
+        };
         /** PersonAddressIn */
         readonly PersonAddressIn: {
             /**
@@ -58567,6 +58654,14 @@ export interface components {
              * @description The address or number. The same kind and value again relabels it.
              */
             readonly value: string;
+        };
+        /** ConfirmAddressIn */
+        readonly ConfirmAddressIn: {
+            /**
+             * Token
+             * @description The token in the link that was emailed.
+             */
+            readonly token: string;
         };
         /** AgentMemoryIn */
         readonly AgentMemoryIn: {
@@ -90788,11 +90883,129 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
+                    readonly "application/json": components["schemas"]["MyAddressOut"];
+                };
+            };
+            /** @description Bad Request */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly confirm_my_address: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ConfirmAddressIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
                     readonly "application/json": components["schemas"]["PersonAddressOut"];
                 };
             };
             /** @description Bad Request */
             readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly send_my_address_link: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly address_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MyAddressOut"];
+                };
+            };
+            /** @description Bad Request */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

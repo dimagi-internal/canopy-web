@@ -9,7 +9,7 @@ The rules these pin:
   included, and each read is logged where the person sees it;
 * someone who shares no workspace with them learns nothing;
 * the person sees every row in their own `GET /api/people/me/`;
-* a row never becomes an identity: it joins no one.
+* a row never becomes an identity until its owner confirms it (`test_confirmed_addresses.py`).
 """
 from __future__ import annotations
 

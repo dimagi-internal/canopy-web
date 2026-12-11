@@ -84,6 +84,18 @@ class PersonAddressOut(StrictModel):
     label: str = Field(description="What it is for: work, personal, school …")
     value: str
     created_at: str | None = None
+    confirmed: bool = Field(default=False, description="An email its owner proved by opening a link sent to it. "
+                                                       "Mail from it counts as theirs; from any other, it does not.")
+
+
+class MyAddressOut(PersonAddressOut):
+    link: str = Field(default="", description="What happened to the confirmation email: sent | throttled (one went "
+                                              "moments ago, or too many today) | not_configured | failed. Empty when "
+                                              "none was due.")
+
+
+class ConfirmAddressIn(StrictModel):
+    token: str = Field(description="The token in the link that was emailed.")
 
 
 class PersonAddressesOut(StrictModel):
