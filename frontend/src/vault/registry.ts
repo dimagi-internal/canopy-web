@@ -85,8 +85,19 @@ export interface Envelope { alg: string; n: string; ct: string; kid?: string; wk
  *  made from it, never from the envelope). A P-256 key may carry an ML-KEM seed (dormant).
  *  `Unlocked` and `ConversationKey` are P-256 keys of this shape. */
 export type OpenKey =
-  | { kty?: 'EC'; privateKey: CryptoKey; publicJwk: EcJwk; kemSeed?: Uint8Array }
+  | { kty?: 'EC'; privateKey: CryptoKey; publicJwk: EcJwk; kemSeed?: Uint8Array;
+      /** The same person's RSA key (`Unlocked.rsa`, zk-v3 §4): what opens an rsa-oaep-4096
+       *  envelope made to them. */
+      rsa?: { privateKey: CryptoKey; publicJwk: RsaJwk } }
   | { kty: 'RSA'; privateKey: CryptoKey; publicJwk: RsaJwk }
+
+/** The key of `key` that opens an `alg` envelope: a person's RSA key for rsa-oaep-4096 when
+ *  they hold one beside their P-256 key, else `key` itself. */
+function keyForAlg(alg: string, key: OpenKey): OpenKey {
+  if (alg !== RSA_OAEP_4096 || isRsaJwk(key.publicJwk)) return key
+  const rsa = (key as { rsa?: { privateKey: CryptoKey; publicJwk: RsaJwk } }).rsa
+  return rsa ? { kty: 'RSA', privateKey: rsa.privateKey, publicJwk: rsa.publicJwk } : key
+}
 
 export function kem(alg: unknown): KemEntry {
   if (typeof alg !== 'string' || !Object.prototype.hasOwnProperty.call(KEMS, alg)) {
@@ -177,8 +188,9 @@ export async function rsaKek(secret: Uint8Array, wk: Uint8Array, ownKid: string,
 const NOT_YOUR_KEY_TYPE = 'This was sealed to a kind of key this browser does not hold for you.'
 
 /** The KEK of an envelope sealed to `key`, by the envelope's own alg. */
-export async function envelopeKek(env: Envelope, info: string, key: OpenKey): Promise<Bytes> {
+export async function envelopeKek(env: Envelope, info: string, opener: OpenKey): Promise<Bytes> {
   const entry = kem(env.alg)
+  const key = keyForAlg(env.alg, opener)
   if (!keyTakes(env.alg, key.publicJwk)) throw new Error(NOT_YOUR_KEY_TYPE)
   for (const f of entry.fields) if (typeof (env as unknown as Record<string, unknown>)[f] !== 'string') {
     throw new Error(`an ${env.alg} envelope has ${entry.fields.join(', ')}`)
@@ -264,6 +276,7 @@ export async function openSealedValue(stored: string, agentId: string, name: str
                                       key: OpenKey): Promise<string> {
   if (!stored.startsWith(SEALED_V3_PREFIX)) {
     if (isRsaJwk(key.publicJwk)) throw new Error(NOT_YOUR_KEY_TYPE)
+    // zks1 / zks2 are P-256 only: a person's RSA key, if any, plays no part.
     const ec = key as Extract<OpenKey, { publicJwk: EcJwk }>
     return openSealedValueV1V2(stored, agentId, name, kind, target, ec.privateKey,
       { publicJwk: ec.publicJwk, kemSeed: ec.kemSeed })

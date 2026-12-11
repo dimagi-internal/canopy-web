@@ -306,3 +306,23 @@ def test_coverage_reports_who_holds_an_rsa_key(fleet, settings):
     settings.CRYPTO_POLICY = crypto_policy.TARGET_POLICY
     out = crypto_coverage.report()
     assert out["rsa"]["people"]["disallowed"] == 1  # the stash: the end state cannot keep it
+
+
+# ── what a member's client grants, endorses and rotates from ─────────────────────────
+
+
+def test_wrap_targets_and_wraps_carry_rsa_keys(fleet):
+    _approve_rsa(fleet)
+    assert fleet.client.post("/api/vault/keyset/rsa", data=_rsa_body(fleet),
+                             content_type="application/json").status_code == 200
+    state = zk.state(fleet.agent)
+    pending = {t["kind"]: t for t in state["pending"]}
+    assert pending["device"]["rsa_kid"] == I["rsa_device_kid"] and pending["device"]["rsa_public_jwk"] == RSA_DEVICE_JWK
+    assert pending["member"]["rsa_kid"] == I["rsa_user_kid"] and pending["member"]["rsa_binding"]["sig_alg"] == "es256"
+    res = fleet.client.get("/api/agents/eva/vault/zk")
+    assert res.status_code == 200, res.content
+    out = {t["kind"]: t for t in res.json()["pending"]}
+    assert out["device"]["rsa_kid"] == I["rsa_device_kid"] and out["member"]["rsa_kid"] == I["rsa_user_kid"]
+    # A machine whose RSA key waits for approval is offered nothing RSA.
+    RunnerDeviceKey.objects.filter(pk=fleet.device.pk).update(rsa_approved_at=None)
+    assert "rsa_kid" not in {t["kind"]: t for t in zk.state(fleet.agent)["pending"]}["device"]

@@ -8,6 +8,7 @@ import {
   type ZkRecipientsOut,
 } from '@/api/vault'
 import { endorseReaders, sealAndStore, stepUpAndUnlock, unlockVaultKey, type Unlocked } from '@/vault/operations'
+import type { RsaJwk } from '@/vault/registry'
 import { assess, changedKey, loadPins, newEndorsers, savePins, type Assessment, type Endorser } from '@/vault/trust'
 import { isPasskeyRefusal, PASSKEY_NOT_COMPLETED } from '@/vault/prf'
 import { useUnlockPrompt } from '@/vault/UnlockPrompt'
@@ -158,7 +159,9 @@ export function SecretSealCard({ slug, name, requestId, onStored }: {
       const machines = verdict.unconfirmed.filter((r) => r.kind === 'device')
       await endorseReaders(slug, data.agent_id, me, [
         { kind: 'member', target: me.userId, publicJwk: me.publicJwk },
-        ...machines.map((r) => ({ kind: r.kind, target: r.target, publicJwk: r.public_jwk as { x?: string; y?: string } })),
+        ...machines.map((r) => ({ kind: r.kind, target: r.target, publicJwk: r.public_jwk as { x?: string; y?: string },
+                                  ...(r.rsa_kid && r.rsa_public_jwk
+                                    ? { rsa: { publicJwk: r.rsa_public_jwk as unknown as RsaJwk, kid: r.rsa_kid } } : {}) })),
       ])
       const d = await getZkRecipients(slug, requestId)
       setData(d)

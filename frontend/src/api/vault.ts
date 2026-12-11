@@ -34,8 +34,16 @@ export async function getKeyset(): Promise<VaultKeysetOut> {
 }
 
 export async function putKeyset(body: { public_jwk: Record<string, unknown>; seals: Record<string, unknown>[]; replace?: boolean;
-                                        succession?: { issued_at: string; sig: string } }): Promise<VaultKeysetOut> {
+                                        succession?: { issued_at: string; sig: string };
+                                        rsa?: Record<string, unknown> }): Promise<VaultKeysetOut> {
   return need<VaultKeysetOut>(await apiV2.PUT('/api/vault/keyset', { body: { replace: false, ...body } as never }), 'Could not save your vault key')
+}
+
+/** Register the person's RSA-4096 key beside their vault key (no step-up: the binding is the
+ *  vault key's own signature). */
+export async function addRsaKey(body: { public_jwk: Record<string, unknown>; binding: Record<string, unknown>;
+                                        stash?: Record<string, unknown> }): Promise<VaultKeysetOut> {
+  return need<VaultKeysetOut>(await apiV2.POST('/api/vault/keyset/rsa', { body }), 'Could not save your RSA key')
 }
 
 export async function getZkState(slug: string, values = false): Promise<ZkStateOut> {

@@ -41,7 +41,7 @@ export interface HybridWrap { alg: 'ecdh-es+mlkem1024'; epk: string; kct: string
 /** Any wrap a reader may be handed: it dispatches on `alg`, with no default. */
 export type VaultWrap = EcdhWrap | HybridWrap
 export interface RecoveryWrap { alg: 'recovery'; s: string; n: string; ct: string }
-export interface UserKeySeal { alg: 'prf'; cred: string; s: string; n: string; ct: string }
+export interface UserKeySeal { alg: 'prf'; cred: string; s: string; n: string; ct: string; v?: 3 }
 export interface PublicJwk { kty: 'EC'; crv: 'P-256'; x: string; y: string }
 /** An injected ephemeral key — the vector test's only. */
 export interface Ephemeral { privateKey: CryptoKey; publicJwk: PublicJwk }
@@ -560,13 +560,14 @@ export function parseRecoveryCode(code: string): Bytes {
 // ---- 4b. passphrase + Secret Key seal (2SKD) ------------------------------------------------
 
 export const PBKDF2_ITERATIONS = 650000
-export interface PassphraseSeal { alg: '2skd'; kdf: 'pbkdf2-sha256'; i: number; s: string; n: string; ct: string }
-export interface PersonRecoverySeal { alg: 'recovery'; s: string; n: string; ct: string }
+export interface PassphraseSeal { alg: '2skd'; kdf: 'pbkdf2-sha256'; i: number; s: string; n: string; ct: string; v?: 3 }
+export interface PersonRecoverySeal { alg: 'recovery'; s: string; n: string; ct: string; v?: 3 }
 export type AnySeal = UserKeySeal | PassphraseSeal | PersonRecoverySeal
 
 export const passphraseInfo = (userId: string) => `canopy-vault/v1/user-key|${userId}|passphrase`
 
-async function twoSecretKek(passphrase: string, secretKey: Uint8Array, salt: Uint8Array, userId: string): Promise<Bytes> {
+/** The KEK of a passphrase + Secret Key seal (§4b); a v3 seal (zk-v3 §4) uses the same one. */
+export async function twoSecretKek(passphrase: string, secretKey: Uint8Array, salt: Uint8Array, userId: string): Promise<Bytes> {
   if (secretKey.length !== 16) throw new Error('A Secret Key is 16 bytes')
   const pw = await subtle().importKey('raw', enc.encode(passphrase.normalize('NFKC')), 'PBKDF2', false, ['deriveBits'])
   const k1 = new Uint8Array(await subtle().deriveBits(

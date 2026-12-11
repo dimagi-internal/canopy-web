@@ -15,10 +15,10 @@ import type { Unlocked, UnlockChoice, UnlockPrompt } from './operations'
 import { rememberedSecretKey } from './operations'
 import { prfBytes, PrfUnsupportedError, WRONG_PASSPHRASE } from './prf'
 import { openPasskeySeal } from './userKey'
+import { openWithKek, passphraseSealKek } from './keysetV3'
 import { requirePasskeysHere } from '@/auth/passkeyHere'
 import {
   importPrivateScalar,
-  openUserKey2skd,
   parseSecretKeyCode,
   randomBytes,
   unb64u,
@@ -75,7 +75,7 @@ export async function unlockLocally(ks: KeysetInHand, prompt: UnlockPrompt): Pro
       const seal = byPasskey.find((s) => s.cred === touch.cred)
       if (!seal) throw new Error('That passkey does not hold your vault key.')
       // No `ks`: this panel cannot write the keyset, so an empty-PRF seal is healed in canopy itself.
-      return await done(await openPasskeySeal(seal, ks.user_id, touch.prf))
+      return await done((await openPasskeySeal(seal, ks.user_id, touch.prf)).scalar)
     } catch (e) {
       if (!byPass.length) throw e
       // The passkey could not open it here: the passphrase is the second step.
@@ -90,7 +90,8 @@ export async function unlockLocally(ks: KeysetInHand, prompt: UnlockPrompt): Pro
   const sk = parseSecretKeyCode(code)
   for (const seal of byPass) {
     try {
-      return await done(await openUserKey2skd(seal, ks.user_id, choice.passphrase, sk))
+      const { kek, info } = await passphraseSealKek(seal, ks.user_id, choice.passphrase, sk)
+      return await done((await openWithKek(seal, kek, info)).scalar)
     } catch {
       // the next passphrase seal, if any
     }

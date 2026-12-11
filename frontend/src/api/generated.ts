@@ -38385,6 +38385,16 @@ export interface components {
              * @default
              */
             readonly role: string;
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Rsa Kid */
+            readonly rsa_kid?: string | null;
+            /** Rsa Binding */
+            readonly rsa_binding?: {
+                readonly [key: string]: unknown;
+            } | null;
             /**
              * Fleet Id
              * @default
@@ -38433,6 +38443,16 @@ export interface components {
             } | null;
             /** Ecdh Public Jwk */
             readonly ecdh_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Rsa Kid */
+            readonly rsa_kid?: string | null;
+            /** Rsa Binding */
+            readonly rsa_binding?: {
                 readonly [key: string]: unknown;
             } | null;
             /** Wrap */

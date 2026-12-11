@@ -19,7 +19,8 @@
  */
 import type { ZkEndorsementOut, ZkRecipientOut, ZkRecipientsOut } from '@/api/vault'
 import { jkt, publicJwkOfScalar, type Recipient } from './zk'
-import { verifyEndorsement } from './registry'
+import { RSA_OAEP_4096, RSA_PSS_4096, kid, verifyEndorsement, type RsaJwk } from './registry'
+import { verifyRsaBinding } from './keysetV3'
 
 type Jwk = { x?: string; y?: string }
 
@@ -75,11 +76,16 @@ export interface Endorser {
   covers: string[]
 }
 
+/** A recipient's RSA-4096 key a writer may seal to (zk-v3), once trusted: a machine's
+ *  endorsed (v3) by a trusted person, a person's bound by their trusted P-256 key. */
+export interface TrustedRsa { publicJwk: RsaJwk; kid: string }
+
 export interface Assessment {
   agentId: string
   kv: number
-  /** Endorsed by a trusted key (or the writer's own member key): seal to these. */
-  sealTo: Recipient[]
+  /** Endorsed by a trusted key (or the writer's own member key): seal to these. `rsa`: its RSA
+   *  key, when that is trusted too (docs/design/crypto-agility.md § Who a writer seals RSA to). */
+  sealTo: (Recipient & { rsa?: TrustedRsa })[]
   /** Everyone else the server named, with why. */
   unconfirmed: (ZkRecipientOut & { why: string })[]
   endorsers: Endorser[]
@@ -99,6 +105,8 @@ export async function assess(data: ZkRecipientsOut, opts: { self?: Self | null; 
   // 1. Each recipient's REAL thumbprint; a row whose key does not match what it claims is dropped.
   const real = new Map<string, { r: ZkRecipientOut; jkt: string }>()
   const unconfirmed: Assessment['unconfirmed'] = []
+  // Each recipient's RSA key, by the name an endorsement v3 gives it (a machine's kid, a person's id).
+  const rsaReal = new Map<string, { r: ZkRecipientOut; rsa: TrustedRsa }>()
   for (const r of data.recipients) {
     const k = await jkt(r.public_jwk as Jwk)
     if (k !== r.key_jkt || (r.kind === 'device' && r.target !== k)) {
@@ -106,14 +114,33 @@ export async function assess(data: ZkRecipientsOut, opts: { self?: Self | null; 
       continue
     }
     real.set(keyOf(r.kind, r.target), { r, jkt: k })
+    const rsa = await rsaOfRecipient(r)
+    if (rsa) rsaReal.set(keyOf(r.kind, r.kind === 'device' ? rsa.kid : r.target), { r, rsa })
   }
   // 2. Valid endorsements, grouped by endorser, with each endorser's standing.
   const endorsers = new Map<string, Endorser>()
+  const rsaCovered = new Map<string, Set<string>>()  // endorser → the recipients whose RSA key they vouched for
   for (const e of data.endorsements as ZkEndorsementOut[]) {
-    const hit = real.get(keyOf(e.kind, e.target))
-    if (!hit || hit.jkt !== e.key_jkt || !e.by_public_jwk) continue
-    if (!(await verifyEndorsement(e as unknown as Record<string, unknown>, data.agent_id, e.by_public_jwk as Jwk))) continue
-    const signer = await jkt(e.by_public_jwk as Jwk)
+    let signer: string | null
+    let covers: string
+    if (e.v === 3) {
+      const hit = rsaReal.get(keyOf(e.kind, e.target))
+      if (!hit || e.key_alg !== RSA_OAEP_4096 || hit.rsa.kid !== e.key_jkt) continue
+      signer = await v3Signer(e, data.agent_id)
+      covers = keyOf(hit.r.kind, hit.r.target)
+      if (signer) {
+        const set = rsaCovered.get(e.by) ?? new Set<string>()
+        set.add(covers)
+        rsaCovered.set(e.by, set)
+      }
+    } else {
+      const hit = real.get(keyOf(e.kind, e.target))
+      if (!hit || hit.jkt !== e.key_jkt || !e.by_public_jwk) continue
+      if (!(await verifyEndorsement(e as unknown as Record<string, unknown>, data.agent_id, e.by_public_jwk as Jwk))) continue
+      signer = await jkt(e.by_public_jwk as Jwk)
+      covers = keyOf(e.kind, e.target)
+    }
+    if (!signer) continue
     let en = endorsers.get(e.by)
     if (!en) {
       en = { by: e.by, email: e.by_email ?? '', jkt: signer, status: 'new', covers: [] }
@@ -130,24 +157,65 @@ export async function assess(data: ZkRecipientsOut, opts: { self?: Self | null; 
     } else if (en.jkt !== signer) {
       en.status = 'changed'  // one person, two keys in one answer: refuse
     }
-    en.covers.push(keyOf(e.kind, e.target))
+    if (e.v !== 3) en.covers.push(covers)
   }
   const trusted = new Set<string>()
+  const rsaTrusted = new Set<string>()
   for (const en of endorsers.values()) {
-    if (en.status === 'self' || en.status === 'pinned' || en.status === 'accepted') en.covers.forEach((c) => trusted.add(c))
+    if (en.status === 'self' || en.status === 'pinned' || en.status === 'accepted') {
+      en.covers.forEach((c) => trusted.add(c))
+      rsaCovered.get(en.by)?.forEach((c) => rsaTrusted.add(c))
+    }
   }
   // The writer's own member key needs nobody's word.
   if (opts.self) {
     const mine = real.get(keyOf('member', opts.self.userId))
     if (mine && mine.jkt === selfJkt) trusted.add(keyOf('member', opts.self.userId))
   }
-  const sealTo: Recipient[] = []
+  // A person's RSA key is trusted through their own P-256 key's binding, once that key is.
+  for (const { r, rsa } of rsaReal.values()) {
+    if (r.kind === 'member' && trusted.has(keyOf('member', r.target)) &&
+        (await verifyRsaBinding(r.target, r.public_jwk as Jwk, rsa.publicJwk, r.rsa_binding))) {
+      rsaTrusted.add(keyOf('member', r.target))
+    }
+  }
+  const rsaByRecipient = new Map([...rsaReal.values()].map(({ r, rsa }) => [keyOf(r.kind, r.target), rsa]))
+  const sealTo: Assessment['sealTo'] = []
   for (const [k, { r }] of real) {
-    if (trusted.has(k)) sealTo.push({ kind: r.kind, target: r.target, publicJwk: r.public_jwk as Jwk })
+    const rsa = rsaTrusted.has(k) ? rsaByRecipient.get(k) : undefined
+    if (trusted.has(k)) sealTo.push({ kind: r.kind, target: r.target, publicJwk: r.public_jwk as Jwk, ...(rsa ? { rsa } : {}) })
     else unconfirmed.push({ ...r, why: 'not confirmed by anyone you trust yet' })
   }
   return { agentId: data.agent_id, kv: data.kv, sealTo, unconfirmed, endorsers: [...endorsers.values()],
            reachesAMachine: sealTo.some((r) => r.kind === 'device') }
+}
+
+/** A recipient's RSA key as the server names it, checked against its kid; null when it has none. */
+async function rsaOfRecipient(r: ZkRecipientOut): Promise<TrustedRsa | null> {
+  if (!r.rsa_kid || !r.rsa_public_jwk) return null
+  try {
+    const pub = r.rsa_public_jwk as unknown as RsaJwk
+    const k = await kid(pub)
+    return k === r.rsa_kid ? { publicJwk: { kty: 'RSA', n: pub.n, e: pub.e }, kid: k } : null
+  } catch {
+    return null
+  }
+}
+
+/** The thumbprint of the P-256 key that stands behind a valid endorsement v3 — the key a
+ *  writer pins its endorser by — or null. es256: the signing key itself. rsa-pss-4096: the
+ *  endorser's RSA key, followed to their P-256 key through its binding. */
+async function v3Signer(e: ZkEndorsementOut, agentId: string): Promise<string | null> {
+  if (!e.by_public_jwk) return null
+  const asV3 = { ...e, key_kid: e.key_jkt, by_kid: e.by_jkt } as unknown as Record<string, unknown>
+  if (e.sig_alg === RSA_PSS_4096) {
+    const ec = e.by_ec_public_jwk as Jwk | null | undefined
+    if (!ec || !(await verifyRsaBinding(e.by, ec, e.by_public_jwk, e.by_rsa_binding))) return null
+    if (!(await verifyEndorsement(asV3, agentId, e.by_public_jwk as unknown as RsaJwk))) return null
+    return jkt(ec)
+  }
+  if (!(await verifyEndorsement(asV3, agentId, e.by_public_jwk as Jwk))) return null
+  return jkt(e.by_public_jwk as Jwk)
 }
 
 /** What stops sealing outright: a key that changed under a person you trust. */

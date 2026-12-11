@@ -416,12 +416,25 @@ def device_target(k) -> dict:
             "ecdh_jkt": k.ecdh_jkt, "public_jwk": k.ecdh_public_jwk, "ecdh_public_jwk": k.ecdh_public_jwk,
             # A fleet's machines are let in together, on the fleet's page.
             "fleet_id": str(fleet.pk) if fleet else "", "fleet_name": fleet.name if fleet else "",
-            "fleet_workspace": fleet.workspace_id if fleet else ""}
+            "fleet_workspace": fleet.workspace_id if fleet else "", **rsa_of_device(k)}
+
+
+def rsa_of_device(k) -> dict:
+    """A machine's APPROVED RSA key, for a client to wrap to and endorse (crypto-agility.md
+    § A machine's keys); {} when it has none approved."""
+    return {"rsa_public_jwk": k.rsa_public_jwk, "rsa_kid": k.rsa_kid} if k.rsa_ready else {}
+
+
+def rsa_of_member(ks) -> dict:
+    """A person's RSA key and their P-256 key's binding of it (§ A person's keys); {} when none."""
+    if ks is None or not ks.rsa_kid:
+        return {}
+    return {"rsa_public_jwk": ks.rsa_public_jwk, "rsa_kid": ks.rsa_kid, "rsa_binding": ks.rsa_binding}
 
 
 def member_target(ks, role_of=None) -> dict:
     out = {"kind": "member", "target": str(ks.user_id), "email": ks.user.email,
-           "public_jwk": ks.public_jwk}
+           "public_jwk": ks.public_jwk, **rsa_of_member(ks)}
     if role_of is not None:
         out["role"] = role_of(ks.user_id) or ""
     return out
@@ -451,11 +464,11 @@ def wrap_rows(store: Store) -> list[dict]:
             k = w.device_key
             row.update(target=str(k.pk), label=f"{k.runner.name} · {k.label or k.kind}",
                        ecdh_jkt=k.ecdh_jkt, current=k.pk in devices, public_jwk=k.ecdh_public_jwk or None,
-                       ecdh_public_jwk=k.ecdh_public_jwk or None)
+                       ecdh_public_jwk=k.ecdh_public_jwk or None, **rsa_of_device(k))
         elif w.kind == "member":
             ks = members.get(w.user_id)
             row.update(target=str(w.user_id), label=w.user.email, current=ks is not None,
-                       public_jwk=ks.public_jwk if ks is not None else None)
+                       public_jwk=ks.public_jwk if ks is not None else None, **rsa_of_member(ks))
         out.append(row)
     return out
 
