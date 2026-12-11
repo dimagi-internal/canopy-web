@@ -49,6 +49,7 @@ import { privateTitle } from '@/components/chat/privateConversation'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
 import { useSealedConversation } from '@/vault/useSealedConversation'
 import type { ConversationKey, SealedKey } from '@/vault/sealedChat'
+import { ROTATED_EVENT, continueRotation, rotationPending } from '@/vault/conversationRotation'
 import { useMenuAnswer } from './chat/useMenuAnswer'
 import { useMessageFork } from './chat/useMessageFork'
 import { useRunnerPlacement } from './chat/useRunnerPlacement'
@@ -192,6 +193,27 @@ function ChatPageInner({
     decline: declineJoinRequest,
   }), [id, vault.unlock, personTrust.confirm])
   sealedKeyRef.current = sealed.key
+  // A key rotation left unfinished (this browser closed halfway, or someone else's): once
+  // this browser holds both keys it carries the re-seal on, quietly (vault/conversationRotation.ts).
+  const resumedFor = useRef<string | null>(null)
+  const rotationKey = sealed.key
+  const rotating = rotationPending((meta?.sealed_key ?? null) as SealedKey | null)
+  useEffect(() => {
+    if (!rotating || !rotationKey?.previous?.length || resumedFor.current === id) return
+    resumedFor.current = id
+    void continueRotation(id, rotationKey).catch(() => undefined)
+  }, [id, rotating, rotationKey])
+  // This browser rotated the key (People): read the new `sealed_key`, so new rows open here.
+  useEffect(() => {
+    const onRotated = (e: Event) => {
+      if ((e as CustomEvent<{ sessionId?: string }>).detail?.sessionId !== id) return
+      void getSession(id)
+        .then((m) => setMeta((prev) => (prev ? { ...prev, sealed_key: m.sealed_key } : prev)))
+        .catch(() => undefined)
+    }
+    window.addEventListener(ROTATED_EVENT, onRotated)
+    return () => window.removeEventListener(ROTATED_EVENT, onRotated)
+  }, [id, setMeta])
   // A private conversation's file is sealed here to its people (vault/sealedFiles.ts) as
   // well as uploaded for the agent's one turn; with no key to seal to, it is refused.
   const sealTarget = meta?.sensitive ? meta.sealed_key ?? null : null
@@ -202,7 +224,7 @@ function ChatPageInner({
   const meId = socket.state.current_user_id ?? signedInId
   const privateFiles = useMemo<PrivateFiles | null>(
     () => (sealTarget && meId != null
-      ? { target: { conversation: sealTarget.conversation, public_jwk: sealTarget.public_jwk as { x?: string; y?: string } },
+      ? { target: { conversation: sealTarget.conversation, public_jwk: sealTarget.public_jwk },
           userId: meId }
       : null),
     [sealTarget, meId])

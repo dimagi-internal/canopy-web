@@ -12,14 +12,17 @@ same way, not as an archive:
   (`turn_close.close_turn` → `forget_turn`), whichever comes first. One never sent, or
   whose turn never ran, goes on the sensitive deadline (`sweep`). Forgetting deletes
   the object and blanks the row's `filename`, `storage_key` and exact type.
-* **The people's copy is sealed in their browser** to the conversation's public key
-  with the construction every message is sealed with (ECDH-ES + HKDF-SHA256 +
-  AES-256-GCM, `frontend/src/vault/sealedFiles.ts`), bound to the conversation, the
-  attachment and its uploader: the name, type and size in `sealed_name` (`cf1:`), the
-  bytes as a blob (`cfb1`) at `sealed_blob_key`. canopy-web checks the envelopes'
-  SHAPE (`check_sealed_name`, `check_sealed_blob`) and cannot open either. A send
-  claims only a file whose people's copy is stored, so nothing reaches the agent that
-  its people cannot open again.
+* **The people's copy is sealed in their browser** to the conversation's public key,
+  bound to the conversation, the attachment and its uploader
+  (`frontend/src/vault/sealedFiles.ts`): the name, type and size in `sealed_name`, the
+  bytes as a blob at `sealed_blob_key`. The format follows the conversation's KEY: to an
+  RSA-4096 key `cf3:` / `cfb3` (docs/vault/chat-v3/chat_v3_reference.py §4, §5:
+  "rsa-oaep-4096", chat-v3 info strings), to a P-256 key `cf1:` / `cfb1` (ECDH-ES +
+  HKDF-SHA256 + AES-256-GCM, chat-v1). canopy-web checks the envelopes' SHAPE
+  (`check_sealed_name`, `check_sealed_blob`: the alg the conversation key receives, its
+  kid for RSA) and cannot open either. A send claims only a file whose people's copy is
+  stored, so nothing reaches the agent that its people cannot open again. A key rotation
+  re-seals both copies to the new key (`key_rotation.reseal_attachment`).
 * **No name anywhere else.** The turn's `origin_ref` names the file by id alone; the
   durable row keeps a size bucket (`size_bucket`) and a type family (`family`); no log
   line names a file. The runner learns the name from the one download.
@@ -29,10 +32,7 @@ docs/architecture/tenancy-sensitive-conversations.md § Sensitive conversations 
 The hybrid post-quantum forms `cf2:` / `cfb2` (docs/vault/chat-v2/chat_v2_reference.py
 §4, §5: `alg` "ecdh-es+mlkem1024", a 1568-byte `kct` beside `epk`) are accepted by the
 same checks' shape, and refused at a write by `crypto_policy` (the hybrid is dormant).
-`cf3:` / `cfb3` (docs/vault/chat-v3/chat_v3_reference.py §4, §5) name their alg from the
-registry (`apps/common/crypto_registry.py`): "rsa-oaep-4096" for an RSA conversation key,
-"ecdh-es" for a P-256 one; their info strings are chat-v3's. Every version's alg must be
-one `crypto_policy` allows for a conversation key. Nothing here writes any of them.
+Every version's alg must be one `crypto_policy` allows for a conversation key.
 """
 from __future__ import annotations
 
@@ -148,6 +148,8 @@ def _check_binding(body, attachment: Attachment, conversation, *, version: int =
         raise SealedRefused(f"not an {' / '.join(sorted(_VERSION_ALGS[version]))} envelope")
     if key_jwk is not None and not crypto_registry.key_takes(alg, key_jwk):
         raise SealedRefused(f"an {alg} envelope is not sealed to this conversation's key")
+    if key_jwk is not None and alg == crypto_registry.RSA_OAEP_4096 and body.get("kid") != crypto_registry.kid(key_jwk):
+        raise SealedRefused("this envelope is sealed to another RSA key than this conversation's")
     entry = crypto_registry.kem(alg)
     try:
         if any(k not in body for k in entry.fields | {"n"}):
@@ -182,10 +184,35 @@ def check_sealed_name(value: str, attachment: Attachment, conversation, *, key_j
     return value
 
 
+def name_header(value) -> dict | None:
+    """The clear header of a stored sealed name (`c`, `a`, `u`, `alg`, `kid` …), never
+    opened; None when it is not one. A `cf1:` / `cf2:` header's `alg` is its prefix's."""
+    prefix = next((p for p in _NAME_PREFIXES if isinstance(value, str) and value.startswith(p)), None)
+    if prefix is None:
+        return None
+    try:
+        body = json.loads(_unb64u(value[len(prefix):]))
+    except (ValueError, SealedRefused):
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def blob_header(blob: bytes) -> dict | None:
+    """The clear header of a sealed blob (`c`, `a`, `u`, `alg`, `kid` …); None when it is not one."""
+    if len(blob) < 8 or bytes(blob[:4]) not in _BLOB_MAGICS:
+        return None
+    (n,) = struct.unpack(">I", blob[4:8])
+    try:
+        head = json.loads(bytes(blob[8:8 + n]).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    return head if isinstance(head, dict) else None
+
+
 def check_sealed_blob(blob: bytes, attachment: Attachment, conversation, *, max_bytes: int,
                       key_jwk: dict | None = None) -> None:
-    """A `cfb1` blob sealed for THIS attachment: magic, a header naming it, and a
-    ciphertext with its tag; never bigger than `max_bytes`. SealedRefused otherwise."""
+    """A `cfb1` / `cfb2` / `cfb3` blob sealed for THIS attachment: magic, a header naming it,
+    and a ciphertext with its tag; never bigger than `max_bytes`. SealedRefused otherwise."""
     if len(blob) > max_bytes:
         raise SealedRefused("the sealed copy is larger than the limit")
     if len(blob) < 8 or bytes(blob[:4]) not in _BLOB_MAGICS:
@@ -219,6 +246,11 @@ def _delete_objects(keys) -> None:
             attachment_storage.delete(key)
         except Exception:  # noqa: BLE001 — logged by id-free key only, never a name
             logger.warning("could not delete a private conversation's file object %s", key, exc_info=True)
+
+
+def delete_objects(keys) -> None:
+    """Delete stored objects by key (a re-sealed file's replaced copy), logging a failure."""
+    _delete_objects(keys)
 
 
 def _forget(rows) -> int:

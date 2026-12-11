@@ -20130,6 +20130,100 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/canopy-sessions/{session_id}/conversation-key/rotation": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Where a private chat's key rotation stands, and what is left to re-seal
+         * @description The conversation's key versions, whether a rotation is unfinished, how many messages
+         *     and sent files are still sealed to an older key, the next page of them (sealed: your
+         *     browser opens each with the older key and seals it again to the newest), and who a new
+         *     rotation must wrap its key to. Finishes a rotation with nothing left (the older key
+         *     and its copies are deleted).
+         */
+        readonly get: operations["key_rotation_state"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/{session_id}/conversation-key/rotate": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Rotate a private chat's key to a new RSA-4096 key made in your browser
+         * @description A new RSA-4096 key for the conversation: its public half, and its private half
+         *     wrapped in your browser to everyone who holds a copy of the current key and is still in
+         *     it (409 `missing_wraps` naming who is left out). From now on its words and files are
+         *     sealed to the new key; re-seal what is under the old one (`POST …/reseal`). Posting the
+         *     same key again is harmless; another key while a rotation is unfinished is 409.
+         */
+        readonly post: operations["rotate_conversation_key"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/{session_id}/conversation-key/reseal": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Store messages re-sealed to a private chat's newest key
+         * @description Up to a page of messages your browser opened with an older key and sealed again
+         *     (`cc3`) to the newest one. Each is checked without being opened — its header names the
+         *     newest key, this conversation, and the old envelope's place and speaker — and swapped in
+         *     only where the row still holds what was read (a row someone else re-sealed meanwhile is
+         *     `skipped`). The call that re-seals the last row finishes the rotation.
+         */
+        readonly post: operations["reseal_conversation_messages"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/{session_id}/conversation-key/reseal-attachment/{attachment_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Store a file's people's copy re-sealed to a private chat's newest key
+         * @description One sent file's name (`cf3:`) and bytes (`cfb3`), opened in your browser with an older
+         *     key and sealed again to the newest, bound to the same conversation, file and uploader.
+         *     Multipart, as the file's first sealed copy is (`POST /attachments/{id}/sealed`).
+         */
+        readonly post: operations["reseal_conversation_attachment"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/canopy-sessions/transfer-requests": {
         readonly parameters: {
             readonly query?: never;
@@ -55635,19 +55729,24 @@ export interface components {
         };
         /**
          * ConversationKeyWrapIn
-         * @description A conversation key's private half wrapped to a vault key: `{alg: "ecdh-es", epk,
-         *     n, ct}`.
+         * @description A conversation key's private half wrapped to a vault key, a registry envelope:
+         *     `{alg: "rsa-oaep-4096", kid, wk, n, ct}` to the person's RSA-4096 key (chat-v3 §2), or
+         *     `{alg: "ecdh-es", epk, n, ct}` to their P-256 key.
          */
         readonly ConversationKeyWrapIn: {
             /**
              * Alg
              * @enum {string}
              */
-            readonly alg: "ecdh-es" | "ecdh-es+mlkem1024";
+            readonly alg: "rsa-oaep-4096" | "ecdh-es" | "ecdh-es+mlkem1024";
             /** Epk */
-            readonly epk: string;
+            readonly epk?: string | null;
             /** Kct */
             readonly kct?: string | null;
+            /** Kid */
+            readonly kid?: string | null;
+            /** Wk */
+            readonly wk?: string | null;
             /** N */
             readonly n: string;
             /** Ct */
@@ -55903,6 +56002,29 @@ export interface components {
          * @description Your vault key's public half (`GET /my-vault-key`).
          */
         readonly MyVaultKeyOut: {
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /**
+             * Rsa Kid
+             * @default
+             */
+            readonly rsa_kid: string;
+            /** Rsa Binding */
+            readonly rsa_binding?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /**
+             * Kem Algs
+             * @default []
+             */
+            readonly kem_algs: readonly string[];
+            /**
+             * Conversation Kem Algs
+             * @default []
+             */
+            readonly conversation_kem_algs: readonly string[];
             /** User Id */
             readonly user_id: string;
             /** Public Jwk */
@@ -55926,6 +56048,11 @@ export interface components {
             readonly session_id: string;
             /** Conversation */
             readonly conversation: string;
+            /**
+             * Version
+             * @default 1
+             */
+            readonly version: number;
             /** Public Jwk */
             readonly public_jwk: {
                 readonly [key: string]: unknown;
@@ -55970,6 +56097,11 @@ export interface components {
              * Format: uuid
              */
             readonly session_id: string;
+            /**
+             * Version
+             * @default 1
+             */
+            readonly version: number;
             readonly wrap: components["schemas"]["ConversationKeyWrapIn"];
             /** Recipient Jkt */
             readonly recipient_jkt: string;
@@ -56075,20 +56207,26 @@ export interface components {
         /**
          * SealedKeyWrapIn
          * @description A sensitive conversation's key, wrapped in your browser to the person you add:
-         *     `{alg: "ecdh-es", epk, n, ct}` for info `canopy-chat/v1/wrap|<conversation>|<their
-         *     user id>`, and the thumbprint of the vault key it is for
-         *     (`GET /{id}/participants/recipient`).
+         *     `{alg: "rsa-oaep-4096", kid, wk, n, ct}` to their RSA-4096 key once its binding
+         *     verifies (info `v3_info("canopy-chat/v1/wrap|<conversation>|<their user id>", alg)`), else
+         *     `{alg: "ecdh-es", epk, n, ct}` to their P-256 key (info
+         *     `canopy-chat/v1/wrap|<conversation>|<their user id>`); and the thumbprint of their P-256
+         *     vault key, which names their keyset (`GET /{id}/participants/recipient`).
          */
         readonly SealedKeyWrapIn: {
             /**
              * Alg
              * @enum {string}
              */
-            readonly alg: "ecdh-es" | "ecdh-es+mlkem1024";
+            readonly alg: "rsa-oaep-4096" | "ecdh-es" | "ecdh-es+mlkem1024";
             /** Epk */
-            readonly epk: string;
+            readonly epk?: string | null;
             /** Kct */
             readonly kct?: string | null;
+            /** Kid */
+            readonly kid?: string | null;
+            /** Wk */
+            readonly wk?: string | null;
             /** N */
             readonly n: string;
             /** Ct */
@@ -56119,6 +56257,29 @@ export interface components {
          *     are about to add.
          */
         readonly ParticipantRecipientOut: {
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /**
+             * Rsa Kid
+             * @default
+             */
+            readonly rsa_kid: string;
+            /** Rsa Binding */
+            readonly rsa_binding?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /**
+             * Kem Algs
+             * @default []
+             */
+            readonly kem_algs: readonly string[];
+            /**
+             * Conversation Kem Algs
+             * @default []
+             */
+            readonly conversation_kem_algs: readonly string[];
             /** User Id */
             readonly user_id: number;
             /** Email */
@@ -56145,6 +56306,130 @@ export interface components {
             /** User Id */
             readonly user_id: number;
             readonly wrap: components["schemas"]["SealedKeyWrapIn"];
+        };
+        /**
+         * KeyRotationOut
+         * @description Where a conversation's key rotation stands (`key_rotation.page`): its key versions,
+         *     newest last; whether a rotation is unfinished; how many rows and sent files are still
+         *     under an older key; the next page of them; and who a new rotation must wrap to.
+         */
+        readonly KeyRotationOut: {
+            /** Version */
+            readonly version: number;
+            /** Versions */
+            readonly versions: readonly components["schemas"]["KeyVersionOut"][];
+            /** Pending */
+            readonly pending: boolean;
+            /** Messages Left */
+            readonly messages_left: number;
+            /** Attachments Left */
+            readonly attachments_left: number;
+            /**
+             * Messages
+             * @default []
+             */
+            readonly messages: readonly components["schemas"]["RotationMessageOut"][];
+            /**
+             * Attachments
+             * @default []
+             */
+            readonly attachments: readonly components["schemas"]["RotationAttachmentOut"][];
+            /**
+             * Recipients
+             * @default []
+             */
+            readonly recipients: readonly components["schemas"]["ParticipantRecipientOut"][];
+        };
+        /** KeyVersionOut */
+        readonly KeyVersionOut: {
+            /** Version */
+            readonly version: number;
+            /** Alg */
+            readonly alg: string;
+            /** Kid */
+            readonly kid: string;
+            /** Created At */
+            readonly created_at?: string | null;
+        };
+        /**
+         * RotationAttachmentOut
+         * @description A sent file whose people's copy is still sealed to an older key: its sealed name, and
+         *     where its sealed bytes are read (`blob_url`).
+         */
+        readonly RotationAttachmentOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /** Uploaded By */
+            readonly uploaded_by?: number | null;
+            /** Sealed Name */
+            readonly sealed_name: string;
+            /** Blob Url */
+            readonly blob_url: string;
+        };
+        /**
+         * RotationMessageOut
+         * @description A row still sealed to an older key: your browser opens it and seals it again, as
+         *     `cc3`, to the newest key, keeping its `c`, `i` and `r`.
+         */
+        readonly RotationMessageOut: {
+            /** Id */
+            readonly id: number;
+            /** Turn Index */
+            readonly turn_index: number;
+            /** Role */
+            readonly role: string;
+            /** Sealed */
+            readonly sealed: string;
+        };
+        /**
+         * KeyRotationIn
+         * @description A new RSA-4096 key for this conversation, made in your browser: its public half, and
+         *     its private half (PKCS#8) wrapped to every person who holds a copy of the current key
+         *     and is still in the conversation (`GET …/conversation-key/rotation`'s `recipients`).
+         */
+        readonly KeyRotationIn: {
+            /** Public Jwk */
+            readonly public_jwk: {
+                readonly [key: string]: unknown;
+            };
+            /** Wraps */
+            readonly wraps: readonly components["schemas"]["KeyRotationWrapIn"][];
+        };
+        /**
+         * KeyRotationWrapIn
+         * @description The new conversation key, wrapped in your browser to one person's vault key.
+         */
+        readonly KeyRotationWrapIn: {
+            /** User Id */
+            readonly user_id: number;
+            readonly wrap: components["schemas"]["SealedKeyWrapIn"];
+        };
+        /** ConversationResealOut */
+        readonly ConversationResealOut: {
+            /** Resealed */
+            readonly resealed: number;
+            /** Skipped */
+            readonly skipped: number;
+            /** Finished */
+            readonly finished: boolean;
+        };
+        /**
+         * ConversationResealIn
+         * @description Rows re-sealed in your browser to the newest key (at most a page).
+         */
+        readonly ConversationResealIn: {
+            /** Messages */
+            readonly messages: readonly components["schemas"]["ConversationResealMessageIn"][];
+        };
+        /** ConversationResealMessageIn */
+        readonly ConversationResealMessageIn: {
+            /** Id */
+            readonly id: number;
+            /** Sealed */
+            readonly sealed: string;
         };
         /**
          * HandoffOut
@@ -56563,6 +56848,26 @@ export interface components {
             readonly next_cursor?: string | null;
         };
         /**
+         * PreviousKeyOut
+         * @description An older version of the conversation's key, kept while a rotation is unfinished: its
+         *     public half and YOUR copy of it (null when you hold none), to open the rows still sealed
+         *     to it.
+         */
+        readonly PreviousKeyOut: {
+            /** Version */
+            readonly version: number;
+            /** Public Jwk */
+            readonly public_jwk: {
+                readonly [key: string]: unknown;
+            };
+            readonly wrap?: components["schemas"]["SealedKeyWrapOut"] | null;
+            /**
+             * Recipient Jkt
+             * @default
+             */
+            readonly recipient_jkt: string;
+        };
+        /**
          * SealedKeyOut
          * @description What the reader's browser needs to read a sensitive conversation
          *     (`conversation_keys.reader_key`): unlock your vault key, unwrap `wrap`
@@ -56593,22 +56898,42 @@ export interface components {
              * @default []
              */
             readonly index_offsets: readonly number[] | null;
+            /**
+             * Version
+             * @default 1
+             */
+            readonly version: number;
+            /**
+             * Kem Algs
+             * @default []
+             */
+            readonly kem_algs: readonly string[];
+            /**
+             * Previous
+             * @default []
+             */
+            readonly previous: readonly components["schemas"]["PreviousKeyOut"][];
         };
         /**
          * SealedKeyWrapOut
-         * @description `{alg: "ecdh-es", epk, n, ct}` — the conversation's private key, wrapped to one
-         *     person's vault key (`zk.ts::wrapEcdhEs`).
+         * @description The conversation's private key, wrapped to one person's vault key: `{alg:
+         *     "rsa-oaep-4096", kid, wk, n, ct}` to their RSA key, or `{alg: "ecdh-es", epk, n, ct}`
+         *     to their P-256 key (`registry.ts::unwrapKey`).
          */
         readonly SealedKeyWrapOut: {
             /**
              * Alg
              * @enum {string}
              */
-            readonly alg: "ecdh-es" | "ecdh-es+mlkem1024";
+            readonly alg: "rsa-oaep-4096" | "ecdh-es" | "ecdh-es+mlkem1024";
             /** Epk */
-            readonly epk: string;
+            readonly epk?: string | null;
             /** Kct */
             readonly kct?: string | null;
+            /** Kid */
+            readonly kid?: string | null;
+            /** Wk */
+            readonly wk?: string | null;
             /** N */
             readonly n: string;
             /** Ct */
@@ -88974,6 +89299,115 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["JoinRequestOut"];
+                };
+            };
+        };
+    };
+    readonly key_rotation_state: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly session_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["KeyRotationOut"];
+                };
+            };
+        };
+    };
+    readonly rotate_conversation_key: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly session_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["KeyRotationIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["KeyRotationOut"];
+                };
+            };
+        };
+    };
+    readonly reseal_conversation_messages: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly session_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ConversationResealIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConversationResealOut"];
+                };
+            };
+        };
+    };
+    readonly reseal_conversation_attachment: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly session_id: string;
+                readonly attachment_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "multipart/form-data": {
+                    /** Sealed Name */
+                    readonly sealed_name: string;
+                    /**
+                     * File
+                     * Format: binary
+                     */
+                    readonly file: string;
+                };
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConversationResealOut"];
                 };
             };
         };

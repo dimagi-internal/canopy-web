@@ -472,31 +472,49 @@ class SessionKey(models.Model):
 
     Every stored message's words are sealed to `public_jwk`; the private half exists
     only wrapped to each of the conversation's people (`SessionKeyWrap`), so canopy-web
-    can write the conversation and never read it back."""
+    can write the conversation and never read it back.
 
-    session = models.OneToOneField(Session, on_delete=models.CASCADE, related_name="conversation_key")
+    A conversation may hold several VERSIONS while a rotation is unfinished
+    (`key_rotation`): the newest is the one new words are sealed to; an older one stays
+    until no stored row is sealed to it any more, and is then deleted with its wraps.
+    Every version is bound to the same `conversation`."""
+
+    session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="conversation_keys")
+    #: 1 for the key a conversation is born with; each rotation adds the next.
+    version = models.PositiveIntegerField(default=1, db_default=1)
     #: The conversation the key pair was made for, bound into every seal and wrap. The
     #: session's own id, except on a fork or successor that carries the same key on.
     conversation = models.UUIDField()
-    #: {kty, crv, x, y} — EC P-256, public members only.
+    #: The public half: an EC P-256 JWK {kty, crv, x, y}, or (chat-v3) an RSA-4096 one
+    #: {kty, n, e}.
     public_jwk = models.JSONField()
     created_at = models.DateTimeField(auto_now_add=True)
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["session", "version"], name="one_session_key_per_version"),
+        ]
+
     def __str__(self) -> str:  # pragma: no cover
-        return f"session-key:{self.session_id.hex[:8]}"
+        return f"session-key:{self.session_id.hex[:8]}:v{self.version}"
 
 
 class SessionKeyWrap(models.Model):
-    """One person's copy of a conversation's private key, wrapped (ECDH-ES) to their
-    vault key. Made by canopy-web for the starter when the key is made, and by a
-    browser already in the conversation for anyone it adds."""
+    """One person's copy of a conversation's private key (one version of it), wrapped to
+    their vault key: ECDH-ES to their P-256 key, or (chat-v3) RSA-OAEP to their RSA-4096
+    key. Made by canopy-web for the starter when the key is made, and by a browser
+    already in the conversation for anyone it adds or rotates the key for."""
 
     session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="key_wraps")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
-    #: {"alg": "ecdh-es", "epk", "n", "ct"} — `zk.ts::wrapEcdhEs`.
+    #: Which `SessionKey.version` this is a copy of.
+    version = models.PositiveIntegerField(default=1, db_default=1)
+    #: A registry envelope: {"alg": "ecdh-es", "epk", "n", "ct"} or
+    #: {"alg": "rsa-oaep-4096", "kid", "wk", "n", "ct"}.
     wrap = models.JSONField()
-    #: The RFC 7638 thumbprint of the vault key it was wrapped to: a person who has
-    #: since replaced their vault key is told so instead of failing to open it.
+    #: The RFC 7638 thumbprint of the person's P-256 vault key (it names their keyset;
+    #: their RSA key is bound to it): a person who has since replaced their vault key is
+    #: told so instead of failing to open it.
     recipient_jkt = models.CharField(max_length=64)
     created_at = models.DateTimeField(auto_now_add=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
@@ -504,11 +522,12 @@ class SessionKeyWrap(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["session", "user"], name="one_key_wrap_per_session_user"),
+            models.UniqueConstraint(fields=["session", "user", "version"],
+                                    name="one_key_wrap_per_session_user_version"),
         ]
 
     def __str__(self) -> str:  # pragma: no cover
-        return f"session-key-wrap:{self.session_id.hex[:8]}:{self.user_id}"
+        return f"session-key-wrap:{self.session_id.hex[:8]}:{self.user_id}:v{self.version}"
 
 
 class PageAction(models.Model):

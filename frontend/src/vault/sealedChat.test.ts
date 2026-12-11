@@ -111,7 +111,7 @@ describe('reading a row', () => {
                                    scalar: conv.scalar }
     const them = await generateKeyPair()
     const wrap = await wrapForRecipient(key, { user_id: 9, public_jwk: them.publicJwk, jkt: 'j' })
-    const opened = await unwrapEcdhEs(wrap, them.privateKey, them.publicJwk, wrapInfo('c', 9))
+    const opened = await unwrapEcdhEs(wrap as EcdhWrap, them.privateKey, them.publicJwk, wrapInfo('c', 9))
     expect(Array.from(opened)).toEqual(Array.from(conv.scalar))
     // And the envelope a server would write opens with it.
     const env = await wrapEcdhEs(new TextEncoder().encode(JSON.stringify({ plaintext: 'x', content: {} })),

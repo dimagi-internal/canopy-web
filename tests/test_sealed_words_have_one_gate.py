@@ -32,6 +32,11 @@ ALLOWED = {
                                                  "it becomes sensitive (`seal_existing`), and counts "
                                                  "envelopes by alg from their headers, never opening "
                                                  "one (`message_algs`, the crypto coverage report)",
+    "apps/canopy_sessions/key_rotation.py": "a key rotation: hands a page of rows still sealed to an "
+                                            "older key to the conversation's own people (its route "
+                                            "asks `sensitivity.reads_content`), and swaps in their "
+                                            "re-sealed envelopes after checking the headers, never "
+                                            "opening one",
 }
 
 

@@ -6,7 +6,9 @@ import uuid
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.http import HttpRequest
+from ninja import File, Form
 from ninja.errors import HttpError
+from ninja.files import UploadedFile
 
 from apps.agents import refusals, session_context, turn_context
 from apps.agents.models import Agent
@@ -19,6 +21,7 @@ from apps.workspaces import services as wsvc
 from . import (
     access,
     conversation_keys,
+    key_rotation,
     serializers,
     services,
 )
@@ -26,6 +29,10 @@ from . import join_requests
 from .models import Session, SessionParticipant
 from .schemas import (
     KeyCopyIn,
+    KeyRotationIn,
+    KeyRotationOut,
+    ConversationResealIn,
+    ConversationResealOut,
     MyKeyCopiesIn,
     MyKeyCopiesOut,
     MyKeyCopyOut,
@@ -65,8 +72,7 @@ def my_vault_key(request: HttpRequest):
     keyset = (conversation_keys.keyset_for_browser(request.user)
               if sensitivity.request_is_chat_surface(request)
               and sensitivity.request_is_panel_browser(request) else None)
-    return {"user_id": str(found["user_id"]), "public_jwk": found["public_jwk"], "jkt": found["jkt"],
-            "keyset": keyset}
+    return {**found, "user_id": str(found["user_id"]), "keyset": keyset}
 
 
 def _own_browser_or_403(request: HttpRequest) -> None:
@@ -101,7 +107,8 @@ def put_my_key_copies(request: HttpRequest, payload: MyKeyCopiesIn):
     _own_browser_or_403(request)
     try:
         n = conversation_keys.replace_my_copies(request.user, [
-            {"session_id": c.session_id, "wrap": c.wrap.model_dump(), "recipient_jkt": c.recipient_jkt}
+            {"session_id": c.session_id, "version": c.version, "wrap": c.wrap.model_dump(),
+             "recipient_jkt": c.recipient_jkt}
             for c in payload.copies])
     except conversation_keys.WrapRefused as exc:
         raise HttpError(422, str(exc)) from None
@@ -363,8 +370,9 @@ def remove_participant(request: HttpRequest, session_id: uuid.UUID, user_id: int
     if user_id != request.user.pk and not access.can_share(request.user, session):
         raise HttpError(403, "only the chat's owner can remove someone else")
     SessionParticipant.objects.filter(session=session, user_id=user_id).delete()
-    # Their copy of a sensitive conversation's key goes with them. (The key itself is
-    # not rotated: they could have kept what they read.)
+    # Their copies of a sensitive conversation's key go with them. The key itself is not
+    # rotated here (they could have kept what they read); anyone still in it may rotate
+    # it (`POST /{id}/conversation-key/rotate`), so their old copy opens nothing new.
     conversation_keys.drop_wrap(session, user_id)
     # A tab they still hold on it re-asks who may read it — for a sensitive
     # conversation, someone no longer in it must stop hearing it now.
@@ -403,3 +411,98 @@ def list_join_requests(request: HttpRequest, session_id: uuid.UUID):
     if not join_requests.may_see(request.user, session):
         return []
     return [_join_request_out(r) for r in join_requests.pending_for(session)]
+
+
+# ---- rotating a private conversation's key (`key_rotation`) ----
+
+def _rotator_or_403(request: HttpRequest, session_id: uuid.UUID) -> Session:
+    """A sensitive conversation with a key, for one of its own people at a browser (the gate
+    its words go out through, `sensitivity.reads_content`, on a chat surface — never a
+    contact, MCP or a site's backend) who may write in it and holds a copy of its current
+    key."""
+    session = _session_or_404(request, session_id)
+    if getattr(request, "contact", None) is not None or not sensitivity.is_sensitive(session) \
+            or conversation_keys.key_of(session) is None:
+        raise HttpError(409, "this conversation has no key to rotate")
+    if not sensitivity.reads_content(session, user=request.user,
+                                     chat_surface=sensitivity.request_is_chat_surface(request)) \
+            or not sensitivity.request_is_panel_browser(request):
+        raise HttpError(403, "a private conversation's key is rotated from its people's browsers")
+    if not access.can_write(request.user, session) \
+            or not conversation_keys.has_current_wrap(session, request.user):
+        raise HttpError(403, "only an editor or the owner of this conversation holding a copy of its "
+                             "current key can rotate it")
+    return session
+
+
+def _rotation_out(session: Session) -> dict:
+    return {**key_rotation.page(session), "recipients": key_rotation.recipients(session)}
+
+
+def _refused(exc: key_rotation.RotationRefused):
+    if exc.missing:
+        return ProblemError(exc.status, "Someone is left out", type_=TYPE_CONFLICT, detail=str(exc),
+                            members={"error": "missing_wraps", "missing": exc.missing})
+    return HttpError(exc.status, str(exc))
+
+
+@router.get("/{session_id}/conversation-key/rotation", response=KeyRotationOut,
+            summary="Where a private chat's key rotation stands, and what is left to re-seal")
+@gate("session-acl")  # its people, holding a current copy (`_rotator_or_403`)
+def key_rotation_state(request: HttpRequest, session_id: uuid.UUID):
+    """The conversation's key versions, whether a rotation is unfinished, how many messages
+    and sent files are still sealed to an older key, the next page of them (sealed: your
+    browser opens each with the older key and seals it again to the newest), and who a new
+    rotation must wrap its key to. Finishes a rotation with nothing left (the older key
+    and its copies are deleted)."""
+    return _rotation_out(_rotator_or_403(request, session_id))
+
+
+@router.post("/{session_id}/conversation-key/rotate", response=KeyRotationOut,
+             summary="Rotate a private chat's key to a new RSA-4096 key made in your browser")
+@gate("session-acl", setting=True)  # its people, holding a current copy (`_rotator_or_403`)
+def rotate_conversation_key(request: HttpRequest, session_id: uuid.UUID, payload: KeyRotationIn):
+    """A new RSA-4096 key for the conversation: its public half, and its private half
+    wrapped in your browser to everyone who holds a copy of the current key and is still in
+    it (409 `missing_wraps` naming who is left out). From now on its words and files are
+    sealed to the new key; re-seal what is under the old one (`POST …/reseal`). Posting the
+    same key again is harmless; another key while a rotation is unfinished is 409."""
+    session = _rotator_or_403(request, session_id)
+    try:
+        key_rotation.rotate(session, request.user, payload.public_jwk, [
+            {"user_id": w.user_id, "wrap": w.wrap.model_dump(exclude={"recipient_jkt"}),
+             "recipient_jkt": w.wrap.recipient_jkt} for w in payload.wraps])
+    except key_rotation.RotationRefused as exc:
+        raise _refused(exc) from None
+    return _rotation_out(session)
+
+
+@router.post("/{session_id}/conversation-key/reseal", response=ConversationResealOut,
+             summary="Store messages re-sealed to a private chat's newest key")
+@gate("session-acl", kind="conversation")  # its people, holding a current copy (`_rotator_or_403`)
+def reseal_conversation_messages(request: HttpRequest, session_id: uuid.UUID, payload: ConversationResealIn):
+    """Up to a page of messages your browser opened with an older key and sealed again
+    (`cc3`) to the newest one. Each is checked without being opened — its header names the
+    newest key, this conversation, and the old envelope's place and speaker — and swapped in
+    only where the row still holds what was read (a row someone else re-sealed meanwhile is
+    `skipped`). The call that re-seals the last row finishes the rotation."""
+    session = _rotator_or_403(request, session_id)
+    try:
+        return key_rotation.reseal_messages(session, payload.model_dump()["messages"])
+    except key_rotation.RotationRefused as exc:
+        raise _refused(exc) from None
+
+
+@router.post("/{session_id}/conversation-key/reseal-attachment/{attachment_id}", response=ConversationResealOut,
+             summary="Store a file's people's copy re-sealed to a private chat's newest key")
+@gate("session-acl", kind="conversation")  # its people, holding a current copy (`_rotator_or_403`)
+def reseal_conversation_attachment(request: HttpRequest, session_id: uuid.UUID, attachment_id: uuid.UUID,
+                                   sealed_name: Form[str], file: UploadedFile = File(...)):
+    """One sent file's name (`cf3:`) and bytes (`cfb3`), opened in your browser with an older
+    key and sealed again to the newest, bound to the same conversation, file and uploader.
+    Multipart, as the file's first sealed copy is (`POST /attachments/{id}/sealed`)."""
+    session = _rotator_or_403(request, session_id)
+    try:
+        return key_rotation.reseal_attachment(session, attachment_id, sealed_name, file.read())
+    except key_rotation.RotationRefused as exc:
+        raise _refused(exc) from None

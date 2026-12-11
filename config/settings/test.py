@@ -60,3 +60,10 @@ CONTACT_SEND_PER_DAY = 100_000
 # The turn-end settle archives sessions whose turn ran unattended: off here so a test that
 # ends a turn keeps its session; the settle's own tests turn it on.
 SESSION_SETTLE_ENABLED = False
+
+# A conversation key canopy-web makes itself (`conversation_keys.ensure_key`) is RSA-4096 under
+# the default policy: a second or so of CPU per sensitive conversation, which every sensitive
+# suite would pay many times over. Here a conversation's key prefers P-256 (still allowing
+# RSA); the RSA writers' own suites set the policy back to the default
+# (`tests/test_conversation_keys_rsa.py`, `tests/test_conversation_key_rotation.py`).
+CRYPTO_POLICY = {"kem": {"conversation": ["ecdh-es", "rsa-oaep-4096"]}}

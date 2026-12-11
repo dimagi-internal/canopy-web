@@ -196,7 +196,8 @@ def test_the_target_policy_stores_no_p256_wrap_for_anyone(settings):
     assert "es256" in crypto_policy.policy()["sig"]["device-hardware"]
 
 
-def test_the_default_policy_is_the_decision_in_its_migration_form():
+def test_the_default_policy_is_the_decision_in_its_migration_form(settings):
+    settings.CRYPTO_POLICY = None  # the test settings narrow a conversation key to P-256 first
     p = crypto_policy.policy()
     for principal in crypto_policy.PRINCIPALS:
         assert "ecdh-es+mlkem1024" not in p["kem"][principal]  # dormant

@@ -22,8 +22,12 @@ name none, the one their format fixes):
   sealed    every recipient entry of a sealed value (`zks1` → ecdh-es, `zks2` → the
             hybrid, `zks3` → each entry's own alg) in an agent's credentials, sealed
             AWS keys, chat secrets and connection envelopes
-  messages  sensitive conversation rows by format (`cc1` → ecdh-es, `cc2` → hybrid,
-            `cc3` → its alg)
+  conversations
+            sensitive conversations: their keys by version and alg, rotations unfinished
+            (more than one version kept, `key_rotation`), conversation-key wraps by alg
+            (per version), messages by format (`cc1` → ecdh-es, `cc2` → hybrid, `cc3` → its
+            alg), and files' sealed names (`cf1` / `cf2` / `cf3` → their alg) and blobs (by
+            the format their stored object key's row names: the name's)
   rsa       who holds an RSA-4096 key yet (phase 2's gate): people with and without one,
             and with one still reachable through their P-256 scalar (`rsa_stash`, kept
             only while a seal made before it is not v3); active machines with an approved
@@ -40,8 +44,8 @@ from collections import Counter, defaultdict
 
 from apps.agents.credentials import zk_seal
 from apps.agents.models import Agent, AgentCredential, AgentVaultWrap, AwsSealedKey, Vault, VaultKeyWrap
-from apps.canopy_sessions import conversation_keys
-from apps.canopy_sessions.models import SessionKey, SessionKeyWrap, SessionSecret
+from apps.canopy_sessions import conversation_keys, key_rotation, private_attachments
+from apps.canopy_sessions.models import Attachment, SessionKey, SessionKeyWrap, SessionSecret
 from apps.common import crypto_policy, crypto_registry
 from apps.connections.models import Connection
 from apps.harness import canopy_release
@@ -151,6 +155,25 @@ def rsa_holders() -> dict:
                          "by_store": dict(sorted(by_store.items()))}}
 
 
+def attachment_algs():
+    """`(prefix, alg)` for every sensitive file's people's copy: from its sealed name's
+    header, never opened (`cf1` → ecdh-es, `cf2` → the hybrid, `cf3` → the alg it names)."""
+    for value in (Attachment.objects.filter(sensitive=True).exclude(sealed_name__isnull=True)
+                  .exclude(sealed_blob_key="").values_list("sealed_name", flat=True).iterator()):
+        head = private_attachments.name_header(value)
+        fixed = {private_attachments.NAME_PREFIX: crypto_registry.ECDH_ES,
+                 private_attachments.NAME_PREFIX_V2: crypto_registry.ECDH_ES_MLKEM1024}.get(value[:4])
+        yield value[:4], fixed or (str(head.get("alg", "unknown")) if head else "unreadable")
+
+
+def conversation_key_versions() -> dict:
+    """Conversation keys per version and alg: `{"1": {"ecdh-es": n, …}, "2": {…}}`."""
+    out: dict[str, Counter] = defaultdict(Counter)
+    for version, jwk in SessionKey.objects.values_list("version", "public_jwk").iterator():
+        out[str(version)][_key_alg(jwk)] += 1
+    return {v: dict(sorted(c.items())) for v, c in sorted(out.items(), key=lambda kv: int(kv[0]))}
+
+
 def report() -> dict:
     """The whole report: `keys`, `vaults` (one row per vault with anything public-key in
     it), `conversations` and `connections`, each a `{"by_alg", "disallowed"}` tally, and
@@ -192,11 +215,15 @@ def report() -> dict:
             for kind, alg in sealed_entry_algs(value):
                 other[name].add(alg, crypto_policy.sealed_entry_principals(kind))
 
-    conv = {"wraps": _Tally(), "messages": _Tally()}
+    conv = {"wraps": _Tally(), "messages": _Tally(), "attachment_names": _Tally(), "attachment_blobs": _Tally()}
     for wrap in SessionKeyWrap.objects.values_list("wrap", flat=True).iterator():
         conv["wraps"].add((wrap or {}).get("alg", "unknown"), (crypto_policy.PERSON,))
     for alg, n in conversation_keys.message_algs().items():
         conv["messages"].add(alg, (crypto_policy.CONVERSATION,), n)
+    for _prefix, alg in attachment_algs():
+        conv["attachment_names"].add(alg, (crypto_policy.CONVERSATION,))
+        # A file's two copies are sealed together, to the same key, and swapped together.
+        conv["attachment_blobs"].add(alg, (crypto_policy.CONVERSATION,))
 
     out = {
         "policy": crypto_policy.policy(),
@@ -205,7 +232,8 @@ def report() -> dict:
         "vaults": {v: {k: t.out() for k, t in parts.items()} for v, parts in sorted(vaults.items())},
         "sealed_elsewhere": {k: t.out() for k, t in other.items()},
         "connections": connection_versions(),
-        "conversations": {k: t.out() for k, t in conv.items()},
+        "conversations": {**{k: t.out() for k, t in conv.items()},
+                          "key_versions": conversation_key_versions(), **key_rotation.coverage()},
     }
     out["totals"] = {"disallowed": (
         sum(t.disallowed for t in keys.values()) + sum(t.disallowed for t in other.values())

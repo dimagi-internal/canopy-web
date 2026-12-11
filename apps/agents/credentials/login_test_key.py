@@ -166,8 +166,9 @@ def state(agent: Agent) -> dict:
         "has_key": ks is not None,
         "key_jkt": ecdh_es.jkt(ks.public_jwk) if ks is not None else "",
         "key_made_at": ks.created_at if ks is not None else None,
-        "conversations": (SessionKeyWrap.objects.filter(user_id=agent.user_id).count()
-                          if agent.user_id else 0),
+        # Conversations, not copies: a conversation mid-rotation holds a copy per key version.
+        "conversations": (SessionKeyWrap.objects.filter(user_id=agent.user_id).values("session_id")
+                          .distinct().count() if agent.user_id else 0),
     }
 
 
