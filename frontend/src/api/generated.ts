@@ -10579,6 +10579,30 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/vault/keyset/rsa": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Add my RSA-4096 key (signed by my vault key)
+         * @description Register the RSA-4096 key the browser made at an unlock, beside the P-256 vault key:
+         *     `{public_jwk, binding, stash}`. The binding is the P-256 key's es256 signature over the
+         *     RSA key; the stash keeps its private half reachable from every seal made before it
+         *     until each is re-sealed as v3 (`PUT /keyset`). Once: a different RSA key is 409
+         *     `zk_rsa_key_exists` (it changes only with a new vault key).
+         */
+        readonly post: operations["add_vault_rsa_key"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/vault/test-key": {
         readonly parameters: {
             readonly query?: never;
@@ -25084,7 +25108,8 @@ export interface components {
         };
         /**
          * ZkEndorsementOut
-         * @description A person's §7 signature that `key_jkt` may read this agent.
+         * @description A person's §7 signature that `key_jkt` may read this agent. With `v: 3` (zk-v3 §7)
+         *     `key_jkt` is the endorsed key's kid and `by_jkt` the kid of the key that signed.
          */
         readonly ZkEndorsementOut: {
             /**
@@ -25111,6 +25136,20 @@ export interface components {
             } | null;
             /** Sig */
             readonly sig: string;
+            /** V */
+            readonly v?: number | null;
+            /** Key Alg */
+            readonly key_alg?: string | null;
+            /** Sig Alg */
+            readonly sig_alg?: string | null;
+            /** By Ec Public Jwk */
+            readonly by_ec_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** By Rsa Binding */
+            readonly by_rsa_binding?: {
+                readonly [key: string]: unknown;
+            } | null;
             /**
              * Agent Id
              * @default
@@ -38068,6 +38107,28 @@ export interface components {
              */
             readonly ecdh_waiting: boolean;
             /**
+             * Rsa Kid
+             * @default
+             */
+            readonly rsa_kid: string;
+            /**
+             * Rsa Public Jwk
+             * @default {}
+             */
+            readonly rsa_public_jwk: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Rsa Store
+             * @default
+             */
+            readonly rsa_store: string;
+            /**
+             * Rsa Waiting
+             * @default false
+             */
+            readonly rsa_waiting: boolean;
+            /**
              * Status
              * @enum {string}
              */
@@ -38658,6 +38719,19 @@ export interface components {
             };
             /** Key Jkt */
             readonly key_jkt: string;
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /**
+             * Rsa Kid
+             * @default
+             */
+            readonly rsa_kid: string;
+            /** Rsa Binding */
+            readonly rsa_binding?: {
+                readonly [key: string]: unknown;
+            } | null;
         };
         /**
          * ZkRecipientsOut
@@ -38700,6 +38774,12 @@ export interface components {
             readonly by_jkt: string;
             /** Sig */
             readonly sig: string;
+            /** V */
+            readonly v?: number | null;
+            /** Key Alg */
+            readonly key_alg?: string | null;
+            /** Sig Alg */
+            readonly sig_alg?: string | null;
         };
         /** ZkEndorsementsIn */
         readonly ZkEndorsementsIn: {
@@ -42914,6 +42994,23 @@ export interface components {
             readonly successions?: readonly {
                 readonly [key: string]: unknown;
             }[];
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Rsa Kid
+             * @default
+             */
+            readonly rsa_kid: string;
+            /** Rsa Binding */
+            readonly rsa_binding?: {
+                readonly [key: string]: unknown;
+            };
+            /** Rsa Stash */
+            readonly rsa_stash?: {
+                readonly [key: string]: unknown;
+            };
         };
         /** VaultKeysetPasskeyOut */
         readonly VaultKeysetPasskeyOut: {
@@ -42943,6 +43040,25 @@ export interface components {
             readonly replace: boolean;
             /** Succession */
             readonly succession?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Rsa */
+            readonly rsa?: {
+                readonly [key: string]: unknown;
+            } | null;
+        };
+        /** VaultRsaKeyIn */
+        readonly VaultRsaKeyIn: {
+            /** Public Jwk */
+            readonly public_jwk: {
+                readonly [key: string]: unknown;
+            };
+            /** Binding */
+            readonly binding: {
+                readonly [key: string]: unknown;
+            };
+            /** Stash */
+            readonly stash?: {
                 readonly [key: string]: unknown;
             } | null;
         };
@@ -53187,6 +53303,11 @@ export interface components {
              * @default
              */
             readonly ecdh_jkt: string;
+            /**
+             * Rsa Kid
+             * @default
+             */
+            readonly rsa_kid: string;
         };
         /**
          * RunnerDeviceKeyIn
@@ -53241,6 +53362,15 @@ export interface components {
              * @default
              */
             readonly ecdh_store: string;
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /**
+             * Rsa Store
+             * @default
+             */
+            readonly rsa_store: string;
         };
         /**
          * RunnerSessionOut
@@ -53315,6 +53445,15 @@ export interface components {
              * @default
              */
             readonly ecdh_store: string;
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /**
+             * Rsa Store
+             * @default
+             */
+            readonly rsa_store: string;
             /** Owner Token */
             readonly owner_token: string;
         };
@@ -77231,6 +77370,30 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["VaultKeysetIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["VaultKeysetOut"];
+                };
+            };
+        };
+    };
+    readonly add_vault_rsa_key: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["VaultRsaKeyIn"];
             };
         };
         readonly responses: {

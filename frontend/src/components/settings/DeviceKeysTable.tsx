@@ -179,6 +179,12 @@ export function DeviceKeysTable({
                     <span className="text-warning" data-testid={`device-key-ecdh-waiting-${k.id}`}>
                       New key waiting — approve to give it access
                     </span>
+                  ) : k.rsa_waiting ? (
+                    // The same approved machine, adding an RSA-4096 key beside its key: it keeps
+                    // reading what it reads now; approving lets new secrets be sealed to the RSA key.
+                    <span className="text-warning" data-testid={`device-key-rsa-waiting-${k.id}`}>
+                      Adding an RSA key — the same machine; approve to use it
+                    </span>
                   ) : (
                     <span className="text-muted-foreground">
                       Approved{k.approved_by_email ? ` by ${k.approved_by_email}` : ''}
@@ -226,7 +232,7 @@ export function DeviceKeysTable({
                     Give access
                   </button>
                 )}
-                {k.can_manage && (k.status === 'pending' || k.ecdh_waiting) && (
+                {k.can_manage && (k.status === 'pending' || k.ecdh_waiting || k.rsa_waiting) && (
                   <button
                     type="button"
                     data-testid={`device-key-approve-${k.id}`}
@@ -304,7 +310,7 @@ interface FleetGroup {
 /** A key shown inside its fleet's one row: a fleet member's, with nothing of its own to
  *  approve or sign for (a machine waiting on its person's Confirm access keeps its row). */
 function inFleetRow(k: RunnerDeviceKeyOut): boolean {
-  return !!k.fleet && k.status === 'active' && !k.ecdh_waiting
+  return !!k.fleet && k.status === 'active' && !k.ecdh_waiting && !k.rsa_waiting
     && !(k.zk_vouch_agents ?? []).length && !(k.zk_sign_agents ?? []).length
 }
 

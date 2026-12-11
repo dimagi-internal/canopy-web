@@ -98,7 +98,7 @@ def test_register_returns_the_contract_shape_and_is_idempotent(fleet):
     res = _register(fleet)
     assert res.status_code == 201
     body = res.json()
-    assert set(body) == {"id", "jkt", "status", "approve_url", "ecdh_jkt"}
+    assert set(body) == {"id", "jkt", "status", "approve_url", "ecdh_jkt", "rsa_kid"}
     assert body["status"] == "pending"
     assert body["approve_url"].endswith(f"/settings?device_key={body['id']}#your-runners")
     from canopy_sdk.contract import jwk_thumbprint

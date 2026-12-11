@@ -73,6 +73,21 @@ class VaultKeysetIn(StrictModel):
     #: OLD key's P-256 signature over `canopy-vault/v1/succession|<user id>|<old jkt>|<new
     #: jkt>|<issued_at>`. Keepers then give the new key every vault the old one had.
     succession: dict[str, Any] | None = None
+    #: The person's RSA-4096 key, made in the browser: `{public_jwk: {kty: "RSA", n, e},
+    #: binding: {sig_alg: "es256", by_kid, sig}, stash?}`. The binding is `public_jwk`'s
+    #: es256 signature over `canopy-vault/v3/rsa-key|<user id>|<P-256 jkt>|rsa-oaep-4096|<RSA
+    #: kid>`. Omitted: the stored RSA key is kept (dropped with a replaced P-256 key).
+    rsa: dict[str, Any] | None = None
+
+
+class VaultRsaKeyIn(StrictModel):
+    #: {kty: "RSA", n, e}: exactly 4096 bits, e = 65537.
+    public_jwk: dict[str, Any]
+    #: {sig_alg: "es256", by_kid: <the P-256 key's thumbprint>, sig}.
+    binding: dict[str, Any]
+    #: {alg: "scalar-hkdf", n, ct}: the RSA PKCS#8 for the seals made before it (required
+    #: while any seal is v1, which is every seal until one is re-sealed as v3).
+    stash: dict[str, Any] | None = None
 
 
 class VaultKeysetPasskeyOut(StrictModel):
@@ -98,6 +113,12 @@ class VaultKeysetOut(StrictModel):
     test_key: bool = False
     #: The key's successions, oldest first (each signed by the key it replaced).
     successions: list[dict[str, Any]] = Field(default_factory=list)
+    #: The person's RSA-4096 key ({} / "" until made), its binding by `public_jwk`, and the
+    #: transitional stash of its private half (docs/design/crypto-agility.md § A person's keys).
+    rsa_public_jwk: dict[str, Any] = Field(default_factory=dict)
+    rsa_kid: str = ""
+    rsa_binding: dict[str, Any] = Field(default_factory=dict)
+    rsa_stash: dict[str, Any] = Field(default_factory=dict)
 
 
 class VaultClientReportIn(StrictModel):

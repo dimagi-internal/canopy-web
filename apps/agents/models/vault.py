@@ -294,15 +294,20 @@ class AgentVaultEndorsement(models.Model):
     endorser = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
     #: Thumbprint of the endorser's vault key when they signed.
     endorser_jkt = models.CharField(max_length=64)
-    #: b64u IEEE P1363 r||s.
-    sig = models.CharField(max_length=100)
+    #: b64u: IEEE P1363 r||s (es256), or a 512-byte RSA-PSS signature (rsa-pss-4096).
+    sig = models.CharField(max_length=700)
+    #: Endorsement v3 (zk-v3 §7): the endorsed key's KEM alg and the signature's alg, both
+    #: signed. "" for v1, whose key is P-256 and whose signature es256. For a v3 row,
+    #: `key_jkt` holds the endorsed key's kid and `endorser_jkt` the kid of the key that signed.
+    key_alg = models.CharField(max_length=24, blank=True, default="")
+    sig_alg = models.CharField(max_length=16, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["agent_id", "kind", "target", "created_at"]
         constraints = [
-            models.UniqueConstraint(fields=["agent", "kind", "target", "endorser"],
-                                    name="one_endorsement_per_target_per_endorser"),
+            models.UniqueConstraint(fields=["agent", "kind", "target", "endorser", "key_alg"],
+                                    name="one_endorsement_per_target_key_alg_per_endorser"),
         ]
 
     def __str__(self) -> str:

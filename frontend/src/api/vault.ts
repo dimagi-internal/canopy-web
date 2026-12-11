@@ -28,7 +28,7 @@ export async function getKeyset(): Promise<VaultKeysetOut> {
   const err = (res as { error?: unknown }).error as (Partial<VaultKeysetOut> & { error?: string }) | undefined
   if (res.response?.status === 404 && err?.error === 'no_vault_keyset' && err.user_id) {
     return { user_id: err.user_id, prf_input: err.prf_input ?? '', exists: false, public_jwk: null, seals: [],
-             passkeys: err.passkeys ?? [], test_key: false } as VaultKeysetOut
+             passkeys: err.passkeys ?? [], test_key: false, rsa_kid: '' } as VaultKeysetOut
   }
   return need<VaultKeysetOut>(res, 'Could not load your vault key')
 }

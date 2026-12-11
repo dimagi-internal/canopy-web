@@ -23,6 +23,7 @@ const KEY = {
   label: 'laptop', role_arn: '', status: 'pending' as const, created_at: '2026-10-16T00:00:00Z', approved_at: null,
   approved_by_email: '', revoked_at: null, last_used_at: null, can_manage: true,
   ecdh_jkt: '', ecdh_public_jwk: {}, zk_pending_agents: [] as string[], reapproval: false, ecdh_waiting: false,
+  rsa_kid: '', rsa_public_jwk: {}, rsa_store: '', rsa_waiting: false,
   runner_host: '', runner_kind: 'emdash', ecdh_store: '', can_open: [] as { slug: string; name: string }[],
   zk_vouch_agents: [] as { slug: string; agent_id: string; kv: number }[],
   zk_sign_agents: [] as { slug: string; agent_id: string; kv: number }[],
@@ -74,6 +75,16 @@ describe('DeviceKeysTable', () => {
     expect(screen.queryByTestId('device-key-give-k1')).toBeNull()
     fireEvent.click(screen.getByTestId('device-key-approve-k1'))
     await waitFor(() => expect(approveAndGrant).toHaveBeenCalledWith('k1', ['hal', 'eva'], expect.any(Function), []))
+  })
+
+  it('shows an approved machine adding an RSA key as that, not as a new machine, and approves it', async () => {
+    const adding = { ...KEY, status: 'active' as const, rsa_waiting: true, rsa_kid: 'kid', zk_pending_agents: [] }
+    approveRunnerDeviceKey.mockResolvedValue({ ...adding, rsa_waiting: false })
+    render(<DeviceKeysTable keys={[adding]} onChange={vi.fn()} />)
+    expect(screen.getByTestId('device-key-rsa-waiting-k1').textContent).toMatch(/Adding an RSA key/)
+    expect(screen.getByTestId('device-key-status-k1').textContent).not.toMatch(/Waiting for your approval/)
+    fireEvent.click(screen.getByTestId('device-key-approve-k1'))
+    await waitFor(() => expect(approveRunnerDeviceKey).toHaveBeenCalledWith('k1'))
   })
 
   it('approves and grants in one go when zero-knowledge agents wait on the key (canopy-web#1550)', async () => {

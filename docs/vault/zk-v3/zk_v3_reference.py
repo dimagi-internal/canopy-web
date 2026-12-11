@@ -47,8 +47,10 @@ that name through one registry (`apps/common/crypto_registry.py`,
    trusts from the envelope (the envelope's "kid" only says which key to try).
 
 1b. ECDH-ES ("ecdh-es") is zk-v1 §3's KEM: E fresh, Z = ECDH(E, Q),
-     KEK = HKDF-SHA256(Z, salt = E_pub || Q, info). It is kept for recipients whose key
-   lives in hardware that cannot hold RSA-4096 (a Mac's Secure Enclave, most Windows TPMs).
+     KEK = HKDF-SHA256(Z, salt = E_pub || Q, info). Every key stored before v3 is P-256, so
+   it stays readable; by policy it is migrated away, and in the end state no stored wrap
+   or entry is ecdh-es (a Secure Enclave / TPM machine holds an RSA key too, sealed at rest
+   by its hardware key; docs/design/crypto-agility.md § Hardware-bound machines).
 
 2. THE ENVELOPE — every format below is one registry envelope plus its own binding fields:
      "rsa-oaep-4096":      {"alg","kid","wk","n","ct"}
@@ -72,6 +74,25 @@ that name through one registry (`apps/common/crypto_registry.py`,
      wrap = {"alg":"rsa-oaep-4096","kid":kid,"wk":b64u(wk),"n":b64u(nonce12),
              "ct":b64u(AES-GCM(KEK, nonce, VK, aad=info))}        (ct 48 bytes for VK)
    A device's target in the info is its key's kid (for an EC device, its ECDH jkt, as v1).
+
+4. A PERSON'S KEYSET, v3 — the RSA-4096 key beside the P-256 one:
+     binding = es256 by the person's P-256 key over
+               "canopy-vault/v3/rsa-key|{user_id}|{ec_jkt}|rsa-oaep-4096|{rsa_kid}"
+               stored as {"sig_alg":"es256","by_kid":ec_jkt,"sig":b64u(r||s)}
+   A writer that trusts the person's P-256 key trusts the RSA key through it.
+   SEAL v3 (zk-v1 §4 prf, §4b 2skd, §4c recovery): the v1 seal object plus "v": 3, with
+     KEK   = exactly the v1 seal's KEK (same derivation, same salt s)
+     aad   = the v1 seal's info with "canopy-vault/v1/" replaced by "canopy-vault/v3/"
+     ct    = AES-256-GCM(KEK, n, scalar32 || PKCS#8 DER of the RSA private key, aad)
+   so whoever opens a seal gets both private keys, and an existing seal is re-sealed as
+   v3 with the KEK its opening already derived (a fresh nonce, no new touch).
+   STASH (transitional): a seal made before the RSA key holds only the scalar, and can be
+   re-sealed only when its own factor is used. Until every seal is v3 the keyset also keeps
+     KEK   = HKDF-SHA256(ikm = scalar32, salt = empty, info)
+     info  = "canopy-vault/v3/rsa-stash|{user_id}|{rsa_kid}"
+     stash = {"alg":"scalar-hkdf","n":b64u(nonce12),"ct":b64u(AES-256-GCM(KEK, n, PKCS#8, aad=info))}
+   It is P-256-derived (a P-256 break yields the scalar, so the RSA key), which is why it
+   exists only while a v1 seal does and the end-state gate counts it as disallowed.
 
 6. VALUE SEALED TO RECIPIENTS — "zks3" (supersedes zks1 for new writes; zks2 stays dormant):
    ALGORITHM PER RECIPIENT ENTRY, not per value, so one value can be sealed to a person's
@@ -392,6 +413,51 @@ def unwrap_vk(wrap: dict, recipient_priv, info: str) -> bytes:
     return open_envelope(wrap, recipient_priv, info, info.encode())
 
 
+# --- 4. keyset v3 --------------------------------------------------------------------------------------
+def rsa_binding_msg(user_id, ec_jkt: str, rsa_kid: str) -> str:
+    return f"canopy-vault/v3/rsa-key|{user_id}|{ec_jkt}|{ALG_RSA_OAEP}|{rsa_kid}"
+
+
+def rsa_binding(ec_priv, user_id, rsa_pub_jwk: dict) -> dict:
+    ec_jkt = kid(ec_jwk(ec_priv.public_key()))
+    msg = rsa_binding_msg(user_id, ec_jkt, kid(rsa_pub_jwk))
+    return {"sig_alg": SIG_ES256, "by_kid": ec_jkt, "sig": b64u(sign(SIG_ES256, ec_priv, msg))}
+
+
+def keyset_v3_aad(v1_info: str) -> bytes:
+    if not v1_info.startswith("canopy-vault/v1/"):
+        raise ValueError(f"not a v1 info string: {v1_info!r}")
+    return ("canopy-vault/v3/" + v1_info[len("canopy-vault/v1/"):]).encode()
+
+
+def seal_keyset_v3(v1_seal: dict, kek: bytes, v1_info: str, scalar32: bytes, pkcs8: bytes, nonce: bytes) -> dict:
+    """The v3 form of a v1 seal, under the KEK the v1 seal's own derivation gives."""
+    ct = AESGCM(kek).encrypt(nonce, scalar32 + pkcs8, keyset_v3_aad(v1_info))
+    return {**{k: v for k, v in v1_seal.items() if k not in ("n", "ct")}, "v": 3, "n": b64u(nonce), "ct": b64u(ct)}
+
+
+def open_keyset_v3(seal: dict, kek: bytes, v1_info: str) -> tuple[bytes, bytes]:
+    if seal.get("v") != 3:
+        raise ValueError("not a v3 seal")
+    pt = AESGCM(kek).decrypt(unb64u(seal["n"]), unb64u(seal["ct"]), keyset_v3_aad(v1_info))
+    return pt[:32], pt[32:]
+
+
+def rsa_stash_info(user_id, rsa_kid: str) -> str:
+    return f"canopy-vault/v3/rsa-stash|{user_id}|{rsa_kid}"
+
+
+def rsa_stash(scalar32: bytes, pkcs8: bytes, user_id, rsa_kid: str, nonce: bytes) -> dict:
+    info = rsa_stash_info(user_id, rsa_kid)
+    ct = AESGCM(hkdf(scalar32, b"", info)).encrypt(nonce, pkcs8, info.encode())
+    return {"alg": "scalar-hkdf", "n": b64u(nonce), "ct": b64u(ct)}
+
+
+def open_rsa_stash(stash: dict, scalar32: bytes, user_id, rsa_kid: str) -> bytes:
+    info = rsa_stash_info(user_id, rsa_kid)
+    return AESGCM(hkdf(scalar32, b"", info)).decrypt(unb64u(stash["n"]), unb64u(stash["ct"]), info.encode())
+
+
 # --- 6. zks3 ------------------------------------------------------------------------------------------
 def value_aad(agent_id, name, kv) -> bytes:
     return f"canopy-vault/v1/value|{agent_id}|{name}|{kv}".encode()
@@ -600,6 +666,30 @@ def vectors() -> dict:
     assert not verify_endorsement(e_rsa, "43", u_jwk)
     assert not verify_endorsement(e_rsa, agent_id, d_jwk)
 
+    # §4: the person's keyset — zk-v1's P-256 person key (3c..) binds the RSA user key; a v1
+    # prf seal (zk-v1 §4, under a fixed PRF output) re-sealed as v3; the transitional stash.
+    ec_user_jkt = kid(ec_jwk(ec_user.public_key()))
+    binding = rsa_binding(ec_user, user_id, u_jwk)
+    assert verify(SIG_ES256, ec_jwk(ec_user.public_key()), rsa_binding_msg(user_id, ec_user_jkt, u_kid),
+                  unb64u(binding["sig"]))
+    ec_scalar = bytes.fromhex("3c" * 32)
+    u_pkcs8 = unb64u(_pkcs8(rsa_user))
+    cred, prf_out, k_salt = b64u(b"cred-1"), _h("test-keyset-prf"), _h("test-keyset-salt", 16)
+    prf_info = f"canopy-vault/v1/user-key|{user_id}|{cred}"
+    prf_kek = hkdf(prf_out, k_salt, prf_info)
+    v1_seal = {"alg": "prf", "cred": cred, "s": b64u(k_salt), "n": b64u(nonce),
+               "ct": b64u(AESGCM(prf_kek).encrypt(nonce, ec_scalar, prf_info.encode()))}
+    v3_seal = seal_keyset_v3(v1_seal, prf_kek, prf_info, ec_scalar, u_pkcs8, nonce2)
+    assert open_keyset_v3(v3_seal, prf_kek, prf_info) == (ec_scalar, u_pkcs8)
+    stash = rsa_stash(ec_scalar, u_pkcs8, user_id, u_kid, nonce)
+    assert open_rsa_stash(stash, ec_scalar, user_id, u_kid) == u_pkcs8
+    _must_fail(
+        lambda: open_keyset_v3({**v3_seal, "v": 1}, prf_kek, prf_info),                       # not v3
+        lambda: AESGCM(prf_kek).decrypt(unb64u(v3_seal["n"]), unb64u(v3_seal["ct"]), prf_info.encode()),  # v1 aad
+        lambda: open_rsa_stash(stash, ec_scalar, "8", u_kid),                                  # another person
+        lambda: open_rsa_stash(stash, ec_scalar, user_id, d_kid),                              # another key
+    )
+
     return {
         "format": "canopy-vault/zk/v3",
         "conventions": {
@@ -626,6 +716,7 @@ def vectors() -> dict:
             "oaep_secret_seal_member_hex": s_seal.hex(), "oaep_seed_seal_member_hex": seed_seal.hex(),
             "ephemeral_seal_device_scalar_hex": "5e" * 32,
             "pss_salt_endorsement_hex": pss_salt.hex(),
+            "keyset_cred_b64u": cred, "keyset_prf_output_hex": prf_out.hex(), "keyset_salt_hex": k_salt.hex(),
         },
         "outputs": {
             "device_wrap_info": dinfo,
@@ -643,6 +734,14 @@ def vectors() -> dict:
             "endorsement_rsa": e_rsa,
             "endorse_msg_es256": endorse_msg(agent_id, "device", se_kid, ALG_ECDH_ES, se_kid, SIG_ES256),
             "endorsement_es256": e_es,
+            "rsa_binding_msg": rsa_binding_msg(user_id, ec_user_jkt, u_kid),
+            "rsa_binding": binding,
+            "keyset_v1_seal": v1_seal,
+            "keyset_v1_seal_kek_hex": prf_kek.hex(),
+            "keyset_v3_seal": v3_seal,
+            "keyset_v3_aad": keyset_v3_aad(prf_info).decode(),
+            "rsa_stash": stash,
+            "rsa_stash_info": rsa_stash_info(user_id, u_kid),
         },
     }
 

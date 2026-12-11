@@ -60,7 +60,7 @@ def machine(key) -> str:
     return label or f"a {key.kind} key"
 
 
-def notify_pending(key, *, reapproval: bool = False) -> dict:
+def notify_pending(key, *, reapproval: bool = False, adding_rsa: bool = False) -> dict:
     """Email + Web Push each approver about `key`, now pending. Never raises.
 
     A NEW pending key on a runner that lives in a workspace is the
@@ -78,7 +78,13 @@ def notify_pending(key, *, reapproval: bool = False) -> dict:
         runner = key.runner
         link = approve_url(key)
         where = f"{runner.name}, the canopy runner on {machine(key)},"
-        if reapproval:
+        if reapproval and adding_rsa:
+            subject = f"Canopy · {runner.name} is adding an RSA key"
+            detail = (f"{where} is adding an RSA-4096 key for reading agents' private secrets, beside the "
+                      f"key you approved before (the move off P-256). It is the same machine. It keeps "
+                      f"reading what it reads today; approve the RSA key — one passkey touch — and new "
+                      f"secrets are sealed to it.")
+        elif reapproval:
             subject = f"Canopy · {runner.name} needs re-approving"
             detail = (f"{where} has a new key for reading agents' private secrets. It stays "
                       f"online and keeps running other agents, but it cannot read those secrets until you "
@@ -159,12 +165,12 @@ def notify_invitation_on_commit(invitation, link: str) -> None:
         logger.exception("runner invitation notice could not be scheduled")
 
 
-def notify_pending_on_commit(key, *, reapproval: bool = False) -> None:
+def notify_pending_on_commit(key, *, reapproval: bool = False, adding_rsa: bool = False) -> None:
     """Send after the row is committed, so the link opens a key that exists."""
     from django.db import transaction
 
     try:
-        transaction.on_commit(lambda: notify_pending(key, reapproval=reapproval))
+        transaction.on_commit(lambda: notify_pending(key, reapproval=reapproval, adding_rsa=adding_rsa))
     except Exception:  # noqa: BLE001
         logger.exception("device key notice could not be scheduled")
 

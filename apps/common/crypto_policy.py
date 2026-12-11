@@ -18,7 +18,8 @@ principal missing from the setting takes `DEFAULT_POLICY`'s list.
 
 Principals:
   person           a person's vault key (made in their browser)
-  device-hardware  a machine key held in a Secure Enclave or a TPM (P-256 only, mostly)
+  device-hardware  a machine whose P-256 key is held in a Secure Enclave or a TPM (its RSA key
+                   is sealed at rest by that key)
   device-software  a machine key in a 0600 file / DPAPI
   device-kms       a machine key held by AWS KMS (cloud runners, fleets)
   conversation     a sensitive conversation's own key
@@ -36,13 +37,15 @@ PRINCIPALS = (PERSON, DEVICE_HARDWARE, DEVICE_SOFTWARE, DEVICE_KMS, CONVERSATION
 DEVICES = (DEVICE_HARDWARE, DEVICE_SOFTWARE, DEVICE_KMS)
 
 #: The policy in force until settings say otherwise: the decision (crypto-agility.md § The decision), in its
-#: MIGRATION form. RSA-4096 is preferred everywhere it can be held; ecdh-es is still
+#: MIGRATION form. RSA-4096 is preferred for every principal — a Secure Enclave / TPM
+#: machine too, which holds an RSA key sealed at rest by its hardware key, so that no
+#: stored wrap is P-256 (crypto-agility.md § Hardware-bound machines); ecdh-es is still
 #: allowed for every principal because every key stored today is P-256 and must keep
 #: working until it is rotated; the hybrid post-quantum KEM is allowed nowhere (dormant).
 DEFAULT_POLICY: dict[str, dict[str, list[str]]] = {
     "kem": {
         PERSON: [reg.RSA_OAEP_4096, reg.ECDH_ES],
-        DEVICE_HARDWARE: [reg.ECDH_ES, reg.RSA_OAEP_4096],
+        DEVICE_HARDWARE: [reg.RSA_OAEP_4096, reg.ECDH_ES],
         DEVICE_SOFTWARE: [reg.RSA_OAEP_4096, reg.ECDH_ES],
         DEVICE_KMS: [reg.RSA_OAEP_4096, reg.ECDH_ES],
         CONVERSATION: [reg.RSA_OAEP_4096, reg.ECDH_ES],
@@ -59,12 +62,15 @@ DEFAULT_POLICY: dict[str, dict[str, list[str]]] = {
 }
 
 #: The policy the rollout ENDS on (docs/design/crypto-agility.md § Rollout, "enforce"):
-#: P-256 only where the key lives in hardware that cannot hold RSA-4096. Set
+#: every STORED wrap and sealed entry is RSA-4096, for every principal. A vault is only as
+#: strong as its weakest stored wrap, so a hardware-bound machine takes RSA too (its P-256
+#: key protects the RSA key on the machine, and never yields ciphertext canopy-web stores).
+#: Its P-256 key still signs DPoP proofs (authentication, outside this policy). Set
 #: `CRYPTO_POLICY = TARGET_POLICY` once the coverage report shows nothing else left on it.
 TARGET_POLICY: dict[str, dict[str, list[str]]] = {
     "kem": {
         PERSON: [reg.RSA_OAEP_4096],
-        DEVICE_HARDWARE: [reg.ECDH_ES, reg.RSA_OAEP_4096],
+        DEVICE_HARDWARE: [reg.RSA_OAEP_4096],
         DEVICE_SOFTWARE: [reg.RSA_OAEP_4096],
         DEVICE_KMS: [reg.RSA_OAEP_4096],
         CONVERSATION: [reg.RSA_OAEP_4096],

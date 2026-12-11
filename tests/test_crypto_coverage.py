@@ -56,10 +56,10 @@ def test_under_the_target_policy_the_report_shows_what_is_left(vault, settings):
     out = crypto_coverage.report()
     row = _only_vault(out)
     assert row["wraps"]["disallowed"] == 1  # a person's P-256 wrap
-    # zks1's member entry; the device entries may be a Secure Enclave's, so they are not counted.
-    assert row["sealed"]["disallowed"] == 1
+    # Every P-256 entry, a Secure Enclave machine's too: no stored wrap stays P-256.
+    assert row["sealed"]["disallowed"] == 3
     assert out["keys"]["people"]["disallowed"] == 1
-    assert out["totals"]["disallowed"] == 3
+    assert out["totals"]["disallowed"] == 5
 
 
 def test_the_command_prints_json_and_gates_on_disallowed(vault, settings):
@@ -70,7 +70,7 @@ def test_the_command_prints_json_and_gates_on_disallowed(vault, settings):
     buf = StringIO()
     call_command("crypto_coverage", "--disallowed", stdout=buf)
     shown = json.loads(buf.getvalue())
-    assert shown["totals"]["disallowed"] == 3 and "policy" not in shown
+    assert shown["totals"]["disallowed"] == 5 and "policy" not in shown
     assert shown["keys"] == {"people": {"by_alg": {"ecdh-es": 1}, "disallowed": 1}}
     with pytest.raises(SystemExit):
         call_command("crypto_coverage", "--fail-on-disallowed", stdout=StringIO())

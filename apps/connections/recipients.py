@@ -165,7 +165,8 @@ def snapshot_owner_endorsements(conn: Connection) -> list[dict]:
     agents = statement_agent_pks(conn.statement)
     wanted = {str(a) for a in agents}
     kept = {(e["agent_id"], e["target"]): e for e in conn.owner_endorsements or [] if e["agent_id"] in wanted}
-    rows = (AgentVaultEndorsement.objects.filter(agent_id__in=agents, kind="device", endorser_jkt=conn.owner_key)
+    rows = (AgentVaultEndorsement.objects.filter(agent_id__in=agents, kind="device", endorser_jkt=conn.owner_key,
+                                                 key_alg="")
             .select_related("endorser"))
     for r in rows:
         e = {"kind": r.kind, "target": r.target, "key_jkt": r.key_jkt, "by": str(r.endorser_id),

@@ -14,6 +14,7 @@ from ninja.errors import HttpError
 from apps.agents.models import Agent
 from apps.api.auth import session_auth
 from apps.api.route_gates import gate
+from apps.common import crypto_registry
 from apps.events import audit
 from apps.passkeys import stepup
 
@@ -66,7 +67,7 @@ def waiting_approval_url(runner) -> str:
     or active with a new ECDH key not yet approved — or "" when none does."""
     keys = RunnerDeviceKey.objects.filter(runner=runner).exclude(status=RunnerDeviceKey.REVOKED)
     for key in keys.order_by("-created_at"):
-        if key.status == RunnerDeviceKey.PENDING or key.ecdh_waiting:
+        if key.status == RunnerDeviceKey.PENDING or key.ecdh_waiting or key.rsa_waiting:
             return approve_url(key)
     return ""
 
@@ -104,12 +105,15 @@ def register_runner_device_key(request: HttpRequest, payload: RunnerDeviceKeyIn)
         jkt = device_keys.thumbprint(jwk)
     ecdh_jwk, ecdh_jkt = checked_ecdh(payload)
     store = payload.ecdh_store if ecdh_jwk is not None and payload.ecdh_store in ECDH_STORES else ""
+    rsa_jwk, rsa_kid = checked_rsa(payload)
+    rsa_store = payload.rsa_store if rsa_jwk is not None and payload.rsa_store in RSA_STORES else ""
 
     existing = RunnerDeviceKey.objects.filter(jkt=jkt).first()
     if existing is not None:
         if existing.runner_id != runner.pk:
             raise HttpError(409, "this key is already registered to a different runner")
         set_ecdh_and_store(existing, ecdh_jwk, ecdh_jkt, store)
+        set_rsa(existing, rsa_jwk, rsa_kid, rsa_store)
         return 200, created_out(existing)
     try:
         with transaction.atomic():
@@ -117,10 +121,12 @@ def register_runner_device_key(request: HttpRequest, payload: RunnerDeviceKeyIn)
                 runner=runner, public_jwk=jwk, role_arn=role_arn, jkt=jkt, kind=payload.kind,
                 label=payload.label.strip(), created_by=request.user,
                 ecdh_public_jwk=ecdh_jwk or {}, ecdh_jkt=ecdh_jkt, ecdh_store=store,
+                rsa_public_jwk=rsa_jwk or {}, rsa_kid=rsa_kid, rsa_store=rsa_store,
             )
     except IntegrityError:  # a concurrent identical POST won the race
         key = RunnerDeviceKey.objects.get(jkt=jkt)
         set_ecdh_and_store(key, ecdh_jwk, ecdh_jkt, store)
+        set_rsa(key, rsa_jwk, rsa_kid, rsa_store)
         return 200, created_out(key)
     device_key_notify.notify_pending_on_commit(key)
     return 201, created_out(key)
@@ -149,9 +155,54 @@ def set_ecdh_and_store(key: RunnerDeviceKey, jwk: dict | None, jkt: str, store: 
         key.save(update_fields=["ecdh_store"])
 
 
+#: Where a box may say its RSA private key lives (`RunnerDeviceKey.rsa_store`). A machine
+#: whose ECDH key is in a Secure Enclave or TPM keeps an RSA key too, sealed at rest by
+#: that hardware key ("…-sealed"): the wraps stored here are then RSA for every machine.
+RSA_STORES = frozenset({"software", "dpapi", "secure-enclave-sealed", "tpm-sealed", "aws-kms", "kms-broker"})
+
+
+def checked_rsa(payload: RunnerDeviceKeyIn) -> tuple[dict | None, str]:
+    """The registration's RSA public key — exactly RSA-4096, e = 65537 — and its kid."""
+    if not payload.rsa_public_jwk:
+        return None, ""
+    try:
+        crypto_registry.rsa_public(payload.rsa_public_jwk)
+    except crypto_registry.ShapeError as exc:
+        raise HttpError(422, f"rsa_public_jwk: {exc}") from exc
+    jwk = {"kty": "RSA", "n": payload.rsa_public_jwk["n"], "e": payload.rsa_public_jwk["e"]}
+    return jwk, crypto_registry.kid(jwk)
+
+
+def set_rsa(key: RunnerDeviceKey, jwk: dict | None, kid: str, store: str) -> None:
+    """Attach or change a known key's RSA key, as `set_ecdh` does an ECDH key: the new RSA
+    key waits for a person (`rsa_approved_at` cleared); the box keeps signing in and reading
+    with its approved ECDH key meanwhile, so an approved machine ADDING an RSA key is one
+    approval, shown as that (`rsa_waiting`), never a new machine. Wraps to a replaced RSA
+    key are dropped (they name its kid). Same key, or none: only the store label moves."""
+    if jwk is None or key.status == RunnerDeviceKey.REVOKED:
+        return
+    if kid == key.rsa_kid:
+        if store and store != key.rsa_store:
+            key.rsa_store = store
+            key.save(update_fields=["rsa_store"])
+        return
+    from apps.agents.credentials import zk  # noqa: PLC0415 — agents imports harness, as in set_ecdh
+
+    adding = not key.rsa_kid
+    with transaction.atomic():
+        key.rsa_public_jwk, key.rsa_kid, key.rsa_store = jwk, kid, store
+        key.rsa_approved_at, key.rsa_approved_by = None, None
+        key.save(update_fields=["rsa_public_jwk", "rsa_kid", "rsa_store", "rsa_approved_at", "rsa_approved_by"])
+        zk.forget_device_wraps(key, only=(crypto_registry.RSA_OAEP_4096,))
+    if key.status == RunnerDeviceKey.ACTIVE:
+        audit.note_change(scope=f"runner-device-key:{key.runner.name}/{key.jkt[:12]}/rsa",
+                          before="none" if adding else "approved", after="waiting")
+        device_key_notify.notify_pending_on_commit(key, reapproval=True, adding_rsa=True)
+
+
 def created_out(key: RunnerDeviceKey) -> RunnerDeviceKeyCreatedOut:
     return RunnerDeviceKeyCreatedOut(id=key.pk, jkt=key.jkt, status=key.status,
-                                     approve_url=approve_url(key), ecdh_jkt=key.ecdh_jkt)
+                                     approve_url=approve_url(key), ecdh_jkt=key.ecdh_jkt, rsa_kid=key.rsa_kid)
 
 
 def checked_ecdh(payload: RunnerDeviceKeyIn) -> tuple[dict | None, str]:
@@ -182,7 +233,8 @@ def set_ecdh(key: RunnerDeviceKey, jwk: dict | None, jkt: str) -> None:
         key.ecdh_public_jwk, key.ecdh_jkt = jwk, jkt
         key.ecdh_approved_at, key.ecdh_approved_by = None, None
         key.save(update_fields=["ecdh_public_jwk", "ecdh_jkt", "ecdh_approved_at", "ecdh_approved_by"])
-        zk.forget_device_wraps(key)
+        # Wraps to its RSA key stay good: they name the RSA key's kid, not the ECDH key.
+        zk.forget_device_wraps(key, keep=(crypto_registry.RSA_OAEP_4096,))
     if key.status == RunnerDeviceKey.ACTIVE:
         audit.note_change(scope=f"runner-device-key:{key.runner.name}/{key.jkt[:12]}/ecdh",
                           before="approved", after="waiting")
@@ -280,6 +332,9 @@ def approve_runner_device_key(request: HttpRequest, key_id: uuid.UUID):
     if key.ecdh_jkt and key.ecdh_approved_at is None:
         key.ecdh_approved_by, key.ecdh_approved_at = request.user, now
         fields += ["ecdh_approved_by", "ecdh_approved_at"]
+    if key.rsa_kid and key.rsa_approved_at is None:
+        key.rsa_approved_by, key.rsa_approved_at = request.user, now
+        fields += ["rsa_approved_by", "rsa_approved_at"]
     if fields:
         key.save(update_fields=fields)
     if key.kind == RunnerDeviceKey.AWS_IAM and key.role_arn:

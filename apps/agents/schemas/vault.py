@@ -472,10 +472,18 @@ class ZkRecipientOut(StrictModel):
     public_jwk: dict[str, Any]
     #: RFC 7638 thumbprint of `public_jwk` — what an endorsement signs.
     key_jkt: str
+    #: Its RSA-4096 key, when it has one a writer may use (a machine's once approved): the
+    #: JWK and its kid — a machine's target in a zks3 entry, and what an endorsement v3 names.
+    rsa_public_jwk: dict[str, Any] | None = None
+    rsa_kid: str = ""
+    #: A person's: their P-256 key's es256 signature over the RSA key, {sig_alg, by_kid, sig}
+    #: over `canopy-vault/v3/rsa-key|<user id>|<P-256 jkt>|rsa-oaep-4096|<RSA kid>`.
+    rsa_binding: dict[str, Any] | None = None
 
 
 class ZkEndorsementOut(StrictModel):
-    """A person's §7 signature that `key_jkt` may read this agent."""
+    """A person's §7 signature that `key_jkt` may read this agent. With `v: 3` (zk-v3 §7)
+    `key_jkt` is the endorsed key's kid and `by_jkt` the kid of the key that signed."""
 
     kind: Literal["device", "member"]
     target: str
@@ -485,6 +493,14 @@ class ZkEndorsementOut(StrictModel):
     by_jkt: str
     by_public_jwk: dict[str, Any] | None = None
     sig: str
+    #: 3 for an endorsement v3; absent for v1.
+    v: int | None = None
+    key_alg: str | None = None
+    sig_alg: str | None = None
+    #: An rsa-pss-4096 endorsement: the endorser's P-256 key and its binding of the RSA key
+    #: that signed (`by_public_jwk`), to follow from a P-256 key the reader trusts.
+    by_ec_public_jwk: dict[str, Any] | None = None
+    by_rsa_binding: dict[str, Any] | None = None
     #: The agent the signature was made for, when it is not the one being read
     #: (a keeper's workspace-vault work verifies an attached agent's endorsement).
     agent_id: str = ""
@@ -507,10 +523,17 @@ class ZkRecipientsOut(StrictModel):
 class ZkEndorsementIn(StrictModel):
     kind: Literal["device", "member"]
     target: str = Field(max_length=64)
+    #: The endorsed key's thumbprint (v3: its kid).
     key_jkt: str = Field(max_length=64)
-    #: Thumbprint of the signer's vault key — must be the caller's own.
+    #: Thumbprint of the signer's vault key — must be the caller's own (v3: the kid of the
+    #: key that signed, their P-256 key for es256 or their RSA key for rsa-pss-4096).
     by_jkt: str = Field(max_length=64)
-    sig: str = Field(max_length=100)
+    sig: str = Field(max_length=700)
+    #: 3 for an endorsement v3 (zk-v3 §7): signed over `canopy-vault/v3/endorse|<agent>|
+    #: <kind>|<target>|<key_alg>|<key_kid>|<sig_alg>`. Absent: v1.
+    v: int | None = None
+    key_alg: str | None = Field(default=None, max_length=24)
+    sig_alg: str | None = Field(default=None, max_length=16)
 
 
 class ZkEndorsementsIn(StrictModel):

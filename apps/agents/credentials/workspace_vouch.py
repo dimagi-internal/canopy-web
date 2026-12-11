@@ -78,7 +78,7 @@ def _signed(key: RunnerDeviceKey, agents: list, facts) -> bool:
     """Has a current member of one of `agents`' vaults already signed for this exact key?
     Then a keeper grants it (or its own line says whom it does not trust): nothing to ask."""
     rows = AgentVaultEndorsement.objects.filter(
-        agent_id__in=[a.pk for a in agents], kind="device", target=key.ecdh_jkt, key_jkt=key.ecdh_jkt,
+        agent_id__in=[a.pk for a in agents], kind="device", target=key.ecdh_jkt, key_jkt=key.ecdh_jkt, key_alg="",
     ).values_list("agent_id", "endorser_id")
     by_agent = {a.pk: a for a in agents}
     return any(uid in zk.member_ids(by_agent[aid], facts) for aid, uid in rows)
