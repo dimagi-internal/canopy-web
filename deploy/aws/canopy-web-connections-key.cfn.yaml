@@ -6,6 +6,9 @@ Description: >-
   can only DeriveSharedSecret and GetPublicKey with it. Its own small stack, so the app
   stack never replaces it. NOT deployed by the pipeline: a person deploys it, then sets the
   canopy-web stack's ConnectionsServerKmsKey parameter to this stack's KeyAlias output.
+  Connections v3 (server_key_rsa.py) add RsaKey (RSA_4096 ENCRYPT_DECRYPT, Decrypt only) and
+  RsaSignKey (RSA_4096 SIGN_VERIFY, Sign only); their aliases go to ConnectionsServerRsaKmsKey
+  and ConnectionsServerRsaSignKmsKey. The P-256 key stays while anything is sealed to it.
 
 Parameters:
   TaskRoleArn:
@@ -63,8 +66,114 @@ Resources:
       AliasName: alias/canopy-web-connections
       TargetKeyId: !Ref ConnectionsKey
 
+  RsaKey:
+    Type: AWS::KMS::Key
+    # Every v3 envelope sealed to this key is lost with it: never delete it with the stack.
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub '${AWS::StackName} canopy-web sealed-connection RSA-OAEP key (connections v3)'
+      KeySpec: RSA_4096
+      KeyUsage: ENCRYPT_DECRYPT
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountAdministersButCannotDecrypt
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:Create*
+              - kms:Describe*
+              - kms:Enable*
+              - kms:List*
+              - kms:Put*
+              - kms:Update*
+              - kms:Revoke*
+              - kms:Disable*
+              - kms:Get*
+              - kms:Delete*
+              - kms:TagResource
+              - kms:UntagResource
+              - kms:ScheduleKeyDeletion
+              - kms:CancelKeyDeletion
+            Resource: '*'
+          - Sid: OnlyCanopyWebDecrypts
+            Effect: Allow
+            Principal: { AWS: !Ref TaskRoleArn }
+            Action:
+              - kms:Decrypt
+              - kms:GetPublicKey
+            Resource: '*'
+      Tags:
+        - { Key: purpose, Value: canopy-web-connections }
+
+  RsaSignKey:
+    Type: AWS::KMS::Key
+    # Statements name it: replacing it means every owner re-shares. Never delete it with the stack.
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub '${AWS::StackName} canopy-web sealed-connection RSA-PSS writer key (connections v3)'
+      KeySpec: RSA_4096
+      KeyUsage: SIGN_VERIFY
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountAdministersButCannotSign
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:Create*
+              - kms:Describe*
+              - kms:Enable*
+              - kms:List*
+              - kms:Put*
+              - kms:Update*
+              - kms:Revoke*
+              - kms:Disable*
+              - kms:Get*
+              - kms:Delete*
+              - kms:TagResource
+              - kms:UntagResource
+              - kms:ScheduleKeyDeletion
+              - kms:CancelKeyDeletion
+            Resource: '*'
+          - Sid: OnlyCanopyWebSigns
+            Effect: Allow
+            Principal: { AWS: !Ref TaskRoleArn }
+            Action:
+              - kms:Sign
+              - kms:GetPublicKey
+            Resource: '*'
+      Tags:
+        - { Key: purpose, Value: canopy-web-connections }
+
+  RsaKeyAlias:
+    Type: AWS::KMS::Alias
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AliasName: alias/canopy-web-connections-rsa
+      TargetKeyId: !Ref RsaKey
+
+  RsaSignKeyAlias:
+    Type: AWS::KMS::Alias
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AliasName: alias/canopy-web-connections-rsa-sign
+      TargetKeyId: !Ref RsaSignKey
+
 Outputs:
   KeyArn:
     Value: !GetAtt ConnectionsKey.Arn
   KeyAlias:
     Value: !Ref ConnectionsKeyAlias
+  RsaKeyArn:
+    Value: !GetAtt RsaKey.Arn
+  RsaKeyAlias:
+    Value: !Ref RsaKeyAlias
+  RsaSignKeyArn:
+    Value: !GetAtt RsaSignKey.Arn
+  RsaSignKeyAlias:
+    Value: !Ref RsaSignKeyAlias

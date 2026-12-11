@@ -12,9 +12,11 @@ it leaves only in a material response to an authenticated machine.
 WHERE THINGS LIVE
 - `services.py` connect and disconnect; the audit/log vocabulary (`record()`)
 - `sharing.py` the signed statement and the envelope sealed to it
-- `recipients.py` who may open a connection; `wire.py` the envelope wire format
+- `recipients.py` who may open a connection; `wire.py` the envelope wire format (v1), `wire_v3.py` v3's
+  (RSA-4096: docs/vault/connections-v3/)
 - `tokens.py` / `proofs.py` material, lease, write-back; device proof
-- `server_tokens.py` canopy-web opening, refreshing and revoking through its own key (`server_key.py`)
+- `server_tokens.py` canopy-web opening, refreshing and revoking through its own key (`server_key.py`;
+  a v3 connection through its RSA keys, `server_key_rsa.py`)
 - `keeper.py` re-seal, revoke confirmation, the sweeps
 - `providers/` one module per provider
 

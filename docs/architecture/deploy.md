@@ -38,6 +38,8 @@ The per-connection switch "canopy-web can use this" ([`vault-connections.md`](va
 
 Read the settings from the running task's environment (ECS Exec) or the task definition; `GET /api/connections/{id}/share` shows `server.available` (key readable now) and `server.statements_enabled`.
 
+Connections v3 (RSA-4096) add two keys to the same stack and two parameters, `ConnectionsServerRsaKmsKey` and `ConnectionsServerRsaSignKmsKey` (`CONNECTIONS_SERVER_RSA_KMS_KEY`, `CONNECTIONS_SERVER_RSA_SIGN_KMS_KEY`; both empty by default = v1 only). The order and the owners' re-share are [`docs/runbooks/connections-rsa-keys.md`](../runbooks/connections-rsa-keys.md).
+
 - **Roll back the image, not the setting.** With the key unset, a rotated token a machine writes back no longer includes canopy-web, so canopy-web drops out of that envelope until the owner's next share. A named canopy-web entry already in an envelope is kept, not stripped, while the key is unset.
 - **Cut canopy-web off at once:** remove the task role's grant from the key's policy (redeploy the key stack without it). Every open and derive then fails; nothing in the database changes. KMS use is in CloudTrail.
 

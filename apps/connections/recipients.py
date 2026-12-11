@@ -37,12 +37,13 @@ from django.utils import timezone
 from apps.agents import access
 from apps.agents.credentials import accounts, vault_engine, zk_endorse, zk_seal
 from apps.agents.models import Agent, AgentVaultEndorsement
+from apps.common import crypto_registry
 from apps.harness import device_keys
 from apps.harness.models import Runner, RunnerDeviceKey
 from apps.harness.routing import ServingFacts
 from apps.passkeys.models import UserVaultKeyset
 
-from . import server_key, wire
+from . import server_key, wire, wire_v3
 from .models import Connection
 
 Recipient = tuple[str, str, dict]
@@ -440,6 +441,63 @@ def _writer_provable(conn: Connection, sig: dict | None) -> bool:
                                       endorser_jwk=jwk)):
             return True
     return False
+
+
+def owner_rsa_jwk(conn: Connection) -> dict | None:
+    """The owner's RSA person key, from the keyset `owner_key` names (its P-256 key, which bound the
+    RSA key when it was stored: `zk.add_rsa_key`). None for an owner with no RSA key yet."""
+    if not conn.owner_user_id or not conn.owner_key or not str(conn.owner_user_id).isdecimal():
+        return None
+    ks = UserVaultKeyset.objects.filter(user_id=int(conn.owner_user_id)).first()
+    if ks is None or not ks.rsa_kid or device_keys.thumbprint(ks.public_jwk) != conn.owner_key:
+        return None
+    return ks.rsa_public_jwk
+
+
+def _endorsed_v3(conn: Connection, st: dict, target: str) -> bool:
+    """Does a person the v3 statement trusts (the owner, or an `endorsers` jkt) vouch by an
+    endorsement v3 for the machine key `target`, for an agent the statement names?"""
+    trusted = {conn.owner_key, *st.get("endorsers", [])} - {""}
+    rows = (AgentVaultEndorsement.objects
+            .filter(agent_id__in=statement_agent_pks(st), kind="device", target=target, key_jkt=target)
+            .exclude(key_alg=""))
+    keysets = {ks.user_id: ks for ks in UserVaultKeyset.objects.filter(user_id__in={e.endorser_id for e in rows})}
+    for e in rows:
+        ks = keysets.get(e.endorser_id)
+        if ks is None or device_keys.thumbprint(ks.public_jwk) not in trusted:
+            continue
+        signer = ks.rsa_public_jwk if e.sig_alg == crypto_registry.RSA_PSS_4096 and ks.rsa_kid == e.endorser_jkt \
+            else ks.public_jwk if device_keys.thumbprint(ks.public_jwk) == e.endorser_jkt else None
+        if signer and zk_endorse.verify_v3(e.agent_id, kind="device", target=target, key_alg=e.key_alg,
+                                           key_kid=target, sig_alg=e.sig_alg, sig=e.sig, endorser_jwk=signer):
+            return True
+    return False
+
+
+def writer_provable_v3(conn: Connection, by: dict, *, server_kid: str = "", server_signer_kid: str = "") -> bool:
+    """Could a reader accept a v3 envelope written by `by` (a shape-checked v3 writer sig's)? Its key
+    must be the owner's RSA key, canopy-web's signing key under its recipient kid when the v3
+    statement names both, or a machine's own key that is one of the statement's computers or that a
+    trusted person vouches for (connections v3 §3, §4). Judged by the stored statement, never by
+    today's recipients."""
+    st = conn.statement or {}
+    if not wire_v3.is_v3_statement(st):
+        return False
+    try:
+        key = crypto_registry.kid(by["public_jwk"])
+    except (crypto_registry.ShapeError, KeyError, TypeError):
+        return False
+    if by.get("kind") == "member":
+        owner = owner_rsa_jwk(conn)
+        return by.get("target") == str(conn.owner_user_id) and owner is not None and key == crypto_registry.kid(owner)
+    target = by.get("target")
+    if by.get("kind") != "device" or not target:
+        return False
+    if "canopy_web" in st and target == st["canopy_web"]:
+        return target == server_kid and key == st.get("canopy_web_signer") == server_signer_kid
+    if key != target:
+        return False
+    return target in st.get("my_computers", []) or _endorsed_v3(conn, st, target)
 
 
 def revokers(conn: Connection) -> list[str]:

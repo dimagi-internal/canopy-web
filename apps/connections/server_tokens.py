@@ -52,7 +52,7 @@ from apps.agents.credentials import vault_engine, zk_seal
 from apps.agents.credentials.zk import ZkError
 from apps.harness import device_keys
 
-from . import providers, server_key, services, tokens, wire
+from . import providers, server_key, server_key_rsa, services, tokens, wire, wire_v3
 from . import recipients as rcpt
 from .models import Connection
 from .wire import WireError
@@ -226,11 +226,44 @@ def _writer_accepted(row: Connection, by: dict, me: str) -> bool:
     return by["target"] == me or rcpt._writer_provable(row, {"by": by})
 
 
+def _is_v3(value) -> bool:
+    return isinstance(value, str) and value.startswith(zk_seal.SEALED_V3_PREFIX)
+
+
+def _me(row: Connection) -> str:
+    """canopy-web's target in `row`'s envelopes: its RSA recipient key's kid in a v3 (`zks3`) row,
+    else its P-256 key's thumbprint. `server_key.Unavailable` when that key can't be read."""
+    return server_key_rsa.kid(server_key_rsa.RECIPIENT) if _is_v3(row.sealed) else server_key.thumbprint()
+
+
+def _key_available(row: Connection) -> bool:
+    return server_key_rsa.available() if _is_v3(row.sealed) else server_key.available()
+
+
+def _check_writer_v3(row: Connection, value: str, sig, name: str, me: str) -> None:
+    """Connections v3 §4: a writer SIGNATURE, which canopy-web verifies with the writer's public key
+    (no KMS call), by a writer the v3 statement allows."""
+    if not (_is_v3(value) and wire_v3.is_v3_sig(sig)):
+        raise _refused(row, f"{name} mixes a v1 and a v3 writer")
+    try:
+        wire_v3.check_writer_sig(value, sig)
+    except WireError:
+        raise _refused(row, f"{name} has a malformed writer") from None
+    signer = server_key_rsa.kid(server_key_rsa.SIGNER)
+    if not rcpt.writer_provable_v3(row, sig["by"], server_kid=me, server_signer_kid=signer):
+        raise _refused(row, f"{name} was written by someone the statement does not allow")
+    if not wire_v3.writer_verifies(value, sig, binding=row.binding, name=name, kind="device", target=me):
+        raise _refused(row, f"{name} has a writer signature that does not verify")
+
+
 def _check_writer(row: Connection, value: str, sig, name: str, me: str) -> None:
     if sig is None:
         if name == wire.REFRESH_NAME and row.state in (Connection.UNSHARED, Connection.REVOKING):
             return  # canopy-web's own first seal: a row never shared, or that one being disconnected
         raise _refused(row, f"{name} has no writer")
+    if _is_v3(value) or wire_v3.is_v3_sig(sig):
+        _check_writer_v3(row, value, sig, name, me)
+        return
     try:
         wire.check_writer_sig(value, sig)
     except WireError:
@@ -245,8 +278,13 @@ def _check_writer(row: Connection, value: str, sig, name: str, me: str) -> None:
 def _open(row: Connection, value: str, sig, name: str, me: str, keys: frozenset) -> dict:
     _check_writer(row, value, sig, name, me)
     try:
-        text = zk_seal.open_for(value, agent_id=row.binding, name=name, kv=_KV, kind="device", target=me,
-                                derive=server_key.derive)
+        if _is_v3(value):  # canopy-web's entry is rsa-oaep-4096 to its recipient key: KMS Decrypt
+            ops = server_key_rsa.key_ops()
+            text = zk_seal.open_for(value, agent_id=row.binding, name=name, kv=_KV, kind="device", target=me,
+                                    decrypt=ops.decrypt, own_jwk=ops.jwk)
+        else:
+            text = zk_seal.open_for(value, agent_id=row.binding, name=name, kv=_KV, kind="device", target=me,
+                                    derive=server_key.derive)
         plain = json.loads(text)
     except (ZkError, ValueError):
         raise _refused(row, f"{name} does not open") from None
@@ -304,7 +342,7 @@ def _usable(row: Connection) -> None:
     if row.needs_reconnect:
         title = tokens._title(row)
         raise _connect_again(services.NotConnected, f"This {title} connection no longer works.")
-    if not server_key.available():
+    if not _key_available(row):
         raise ServerUseOff(why="no_key")
     if row.limited:
         raise ServerUseOff(why="limited")
@@ -312,8 +350,16 @@ def _usable(row: Connection) -> None:
         raise ServerUseOff()
 
 
+def _v3_names_me(row: Connection, me: str) -> bool:
+    """A v3 row may be opened by canopy-web while its v3 statement names both its keys."""
+    st = row.statement or {}
+    return (row.server_use and wire_v3.is_v3_statement(st) and st.get("canopy_web") == me
+            and st.get("canopy_web_signer") == server_key_rsa.kid(server_key_rsa.SIGNER))
+
+
 def _sealed_to_me(row: Connection, me: str) -> None:
-    if ("device", me) not in zk_seal.sealed_targets(row.sealed) or rcpt.server_recipient(row) is None:
+    named = _v3_names_me(row, me) if _is_v3(row.sealed) else rcpt.server_recipient(row) is not None
+    if ("device", me) not in zk_seal.sealed_targets(row.sealed) or not named:
         raise ServerUseOff("What is stored for this connection isn't sealed so that canopy-web can open it.",
                            why="not_sealed")
 
@@ -357,7 +403,7 @@ def access(conn: Connection, *, sleep=None) -> Access:
     hit = _cached(row)
     if hit is not None:
         return hit
-    me = server_key.thumbprint()
+    me = _me(row)
     writer = tokens.Writer(me, NAME, refreshed="server_refreshed")
     for polled in range(WAIT_SECONDS + 1):
         if polled:
@@ -387,6 +433,11 @@ def _refreshed(row: Connection, writer: tokens.Writer, sleep) -> Access | None:
     the lease stays held, and its expiry says what may be lost (`lease_expired_unwritten`); if the
     row was disconnected meanwhile it is revoked instead (`_revoke_rotated`)."""
     pk = row.pk
+    if _is_v3(row.sealed):
+        # Reading v3 comes first (crypto-agility.md § Rollout): canopy-web opens a v3 access token but
+        # does not yet seal and sign a v3 write-back, so a machine refreshes a v3 connection.
+        raise ServerUseOff("canopy-web can read this connection's token but can't refresh it yet.",
+                           why="not_sealed")
     try:
         lease = _Lease(tokens.take_lease(row, writer)["lease_id"])
     except WireError as e:

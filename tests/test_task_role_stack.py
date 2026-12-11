@@ -146,3 +146,27 @@ def test_the_connections_key_is_granted_by_its_key_policy_not_by_the_role():
     assert {"Name": "CONNECTIONS_SERVER_KMS_KEY", "Value": {"Ref": "ConnectionsServerKmsKey"}} in env
     assert app["Parameters"]["ConnectionsServerStatements"]["Default"] == "false"
     assert {"Name": "CONNECTIONS_SERVER_STATEMENTS", "Value": {"Ref": "ConnectionsServerStatements"}} in env
+
+
+def test_the_rsa_connections_keys_sit_beside_the_p256_key_and_are_off_by_default():
+    """Connections v3 (apps/connections/server_key_rsa.py): an RSA_4096 ENCRYPT_DECRYPT key canopy-web may
+    only Decrypt with and an RSA_4096 SIGN_VERIFY key it may only Sign with, in the same stack as the
+    P-256 key, which is unchanged; the app stack passes both as empty-by-default parameters."""
+    t = _load("canopy-web-connections-key.cfn.yaml")
+    res = t["Resources"]
+    assert (res["ConnectionsKey"]["Properties"]["KeySpec"], res["ConnectionsKey"]["Properties"]["KeyUsage"]) == (
+        "ECC_NIST_P256", "KEY_AGREEMENT")
+    for name, usage, actions in (("RsaKey", "ENCRYPT_DECRYPT", ["kms:Decrypt", "kms:GetPublicKey"]),
+                                 ("RsaSignKey", "SIGN_VERIFY", ["kms:Sign", "kms:GetPublicKey"])):
+        props = res[name]["Properties"]
+        assert (props["KeySpec"], props["KeyUsage"]) == ("RSA_4096", usage)
+        assert res[name]["DeletionPolicy"] == "Retain"
+        task = [s for s in props["KeyPolicy"]["Statement"] if s["Principal"] == {"AWS": {"Ref": "TaskRoleArn"}}]
+        assert [s["Action"] for s in task] == [actions]
+    assert {"RsaKeyAlias", "RsaSignKeyAlias", "KeyAlias"} <= set(t["Outputs"])
+    app = _load("canopy-web.cfn.yaml")
+    env = app["Resources"]["TaskDefinition"]["Properties"]["ContainerDefinitions"][0]["Environment"]
+    for param, var in (("ConnectionsServerRsaKmsKey", "CONNECTIONS_SERVER_RSA_KMS_KEY"),
+                       ("ConnectionsServerRsaSignKmsKey", "CONNECTIONS_SERVER_RSA_SIGN_KMS_KEY")):
+        assert app["Parameters"][param]["Default"] == ""
+        assert {"Name": var, "Value": {"Ref": param}} in env

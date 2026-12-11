@@ -25006,6 +25006,35 @@ export interface components {
              * @description The stored envelope is sealed to canopy-web's key now, so it can use the connection. False when the switch is off, or on but the key could not be used at sign-in. Null when the switch is on and the key can't be read right now.
              */
             readonly reachable: boolean | null;
+            /** @description canopy-web's RSA-4096 keys for connections v3 (docs/vault/connections-v3/), when this deployment has them and they could be read just now; null otherwise, and a share stays v1. */
+            readonly rsa?: components["schemas"]["ShareServerRsaOut"] | null;
+        };
+        /** ShareServerRsaOut */
+        readonly ShareServerRsaOut: {
+            /**
+             * Kid
+             * @description The RSA-4096 recipient key's thumbprint: what a v3 statement's `canopy_web` names.
+             */
+            readonly kid: string;
+            /**
+             * Public Jwk
+             * @description The recipient key (RSA public JWK) a v3 entry is sealed to, rsa-oaep-4096.
+             */
+            readonly public_jwk: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Signer Kid
+             * @description The RSA-4096 signing key's thumbprint: what a v3 statement's `canopy_web_signer` names.
+             */
+            readonly signer_kid: string;
+            /**
+             * Signer Public Jwk
+             * @description The key canopy-web signs its v3 writes with (rsa-pss-4096).
+             */
+            readonly signer_public_jwk: {
+                readonly [key: string]: unknown;
+            };
         };
         /** ShareStateOut */
         readonly ShareStateOut: {

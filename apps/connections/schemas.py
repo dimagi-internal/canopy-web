@@ -332,6 +332,16 @@ class ShareAgentOut(StrictModel):
     name: str
 
 
+class ShareServerRsaOut(StrictModel):
+    kid: str = Field(description="The RSA-4096 recipient key's thumbprint: what a v3 statement's `canopy_web` names.")
+    public_jwk: dict[str, Any] = Field(description="The recipient key (RSA public JWK) a v3 entry is sealed to, "
+                                                   "rsa-oaep-4096.")
+    signer_kid: str = Field(description="The RSA-4096 signing key's thumbprint: what a v3 statement's "
+                                        "`canopy_web_signer` names.")
+    signer_public_jwk: dict[str, Any] = Field(description="The key canopy-web signs its v3 writes with "
+                                                          "(rsa-pss-4096).")
+
+
 class ShareServerOut(StrictModel):
     available: bool = Field(
         description="canopy-web has a key it can be sealed to and could read it just now. False when none is set "
@@ -349,6 +359,10 @@ class ShareServerOut(StrictModel):
         description="The stored envelope is sealed to canopy-web's key now, so it can use the connection. False "
                     "when the switch is off, or on but the key could not be used at sign-in. Null when the switch "
                     "is on and the key can't be read right now.")
+    rsa: ShareServerRsaOut | None = Field(
+        default=None, description="canopy-web's RSA-4096 keys for connections v3 (docs/vault/connections-v3/), when "
+                                  "this deployment has them and they could be read just now; null otherwise, and a "
+                                  "share stays v1.")
 
 
 class ShareStateOut(StrictModel):
