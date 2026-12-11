@@ -35,10 +35,11 @@ from django.db import transaction
 from apps.agents.credentials import vault_engine, zk_endorse, zk_seal
 from apps.agents.credentials.zk import ZkError
 from apps.agents.models import Agent
+from apps.common import crypto_registry
 from apps.harness import device_keys
 from apps.passkeys.models import UserVaultKeyset
 
-from . import providers, server_key, services, tokens, wire
+from . import providers, server_key, server_key_rsa, services, tokens, wire
 from . import recipients as rcpt
 from .models import Connection, ConnectionGrant
 from .wire import WireError
@@ -99,7 +100,21 @@ def server_state(conn: Connection) -> dict:
             "public_jwk": jwk, "on": conn.server_use,
             "statements_enabled": bool(getattr(settings, "CONNECTIONS_SERVER_STATEMENTS", False)),
             "provider_calls": bool(cls and cls.server_calls and not conn.limited),
-            "reachable": rcpt.server_reachable(conn)}
+            "reachable": rcpt.server_reachable(conn), "rsa": server_rsa_state()}
+
+
+def server_rsa_state() -> dict | None:
+    """canopy-web's v3 keys as a writer targets them (connections v3 §3): the recipient key and
+    the signing key with their kids. None when they are not set up or KMS can't be read now."""
+    if not server_key_rsa.available():
+        return None
+    try:
+        recipient = server_key_rsa.public_jwk(server_key_rsa.RECIPIENT)
+        signer = server_key_rsa.public_jwk(server_key_rsa.SIGNER)
+    except server_key.Unavailable:
+        return None
+    return {"kid": crypto_registry.kid(recipient), "public_jwk": recipient,
+            "signer_kid": crypto_registry.kid(signer), "signer_public_jwk": signer}
 
 
 def share_state(conn: Connection, user) -> dict:

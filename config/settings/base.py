@@ -792,6 +792,11 @@ TESTING = False
 # canopy-web's own KMS key as a sealed-connection recipient (deploy/aws/canopy-web-connections-key.cfn.yaml):
 # a key id, ARN or alias. Unset, canopy-web can't use any connection on its own.
 CONNECTIONS_SERVER_KMS_KEY = env("CONNECTIONS_SERVER_KMS_KEY", default="")
+# canopy-web's RSA-4096 keys for connections v3 (apps/connections/server_key_rsa.py, the same stack): the
+# RSA_4096 ENCRYPT_DECRYPT recipient key and the RSA_4096 SIGN_VERIFY signing key. canopy-web is offered as a
+# v3 recipient only when both are set; empty (the default) = v1 only, exactly as before.
+CONNECTIONS_SERVER_RSA_KMS_KEY = env("CONNECTIONS_SERVER_RSA_KMS_KEY", default="")
+CONNECTIONS_SERVER_RSA_SIGN_KMS_KEY = env("CONNECTIONS_SERVER_RSA_SIGN_KMS_KEY", default="")
 # Accept a `canopy_web` key in a connection's signed share statement. Off until the CLI that
 # understands it has shipped to every machine.
 CONNECTIONS_SERVER_STATEMENTS = env.bool("CONNECTIONS_SERVER_STATEMENTS", default=False)

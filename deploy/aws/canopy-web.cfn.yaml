@@ -60,6 +60,15 @@ Parameters:
   ConnectionsServerKmsKey:
     Type: String
     Default: ""
+  # canopy-web's RSA-4096 connection keys for connections v3 (the same stack's RsaKeyAlias and
+  # RsaSignKeyAlias outputs). Both empty = v1 only; canopy-web is offered as a v3 recipient only
+  # when both are set.
+  ConnectionsServerRsaKmsKey:
+    Type: String
+    Default: ""
+  ConnectionsServerRsaSignKmsKey:
+    Type: String
+    Default: ""
   # Accept `canopy_web` in an owner's signed statement. Turn on only once cloud boxes run a CLI
   # that understands it (CONNECTIONS_ZK_MIN_CLI); an older CLI refuses such a statement.
   ConnectionsServerStatements:
@@ -542,6 +551,9 @@ Resources:
             - { Name: CANOPY_EMAIL_ENABLED, Value: "true" }
             # canopy-web's own sealed-connection key (apps/connections/server_key.py); empty = off.
             - { Name: CONNECTIONS_SERVER_KMS_KEY, Value: !Ref ConnectionsServerKmsKey }
+            # Its RSA-4096 keys for connections v3 (apps/connections/server_key_rsa.py); empty = off.
+            - { Name: CONNECTIONS_SERVER_RSA_KMS_KEY, Value: !Ref ConnectionsServerRsaKmsKey }
+            - { Name: CONNECTIONS_SERVER_RSA_SIGN_KMS_KEY, Value: !Ref ConnectionsServerRsaSignKmsKey }
             - { Name: CONNECTIONS_SERVER_STATEMENTS, Value: !Ref ConnectionsServerStatements }
             # Workspace email domains (apps/mail): off until canopy-mail.cfn.yaml is
             # deployed and its Outputs are passed in as the Mail* parameters.

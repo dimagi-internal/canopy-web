@@ -774,7 +774,7 @@ def test_share_state_describes_canopy_web(world, key):
     conn = _sf_unshared_on(world)
     s = sharing.share_state(conn, world.person)["server"]
     assert s == {"available": True, "thumbprint": server_key.thumbprint(), "public_jwk": server_key.public_jwk(),
-                 "on": True, "statements_enabled": True, "provider_calls": True, "reachable": True}
+                 "on": True, "statements_enabled": True, "provider_calls": True, "reachable": True, "rsa": None}
 
 
 def test_share_state_without_a_key_has_no_thumbprint(world):

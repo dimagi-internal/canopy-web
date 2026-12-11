@@ -288,7 +288,7 @@ own messages. Readers verify through the registry (`zk_endorse.verify_v3`); they
 | Machine, software | `ecdh.pem` (P-256), 0600 / DPAPI | **RSA-4096** PEM, same protection | `canopy` CLI; one approval |
 | Cloud runner / fleet (`aws-kms`, `kms-broker`) | KMS `ECC_NIST_P256` `KEY_AGREEMENT` | **KMS `RSA_4096` `ENCRYPT_DECRYPT`**, `kms:Decrypt` with `RSAES_OAEP_SHA_256` | new key in `runner/ec2/ecdh-kms.cfn.yaml`, broker op `decrypt` beside `derive` |
 | Conversation | P-256 pair, private half only in `SessionKeyWrap`s | **RSA-4096** | in the starter's browser (or canopy-web, write-only, as `ensure_key` does today) |
-| canopy-web's connections key | KMS `ECC_NIST_P256` | **KMS `RSA_4096` `ENCRYPT_DECRYPT`** | new key, owners re-share (statement names its `kid`) |
+| canopy-web's connections key | KMS `ECC_NIST_P256` | **KMS `RSA_4096` `ENCRYPT_DECRYPT`**, plus a KMS `RSA_4096` `SIGN_VERIFY` key for what it writes (§ Connections v3) | new keys in `canopy-web-connections-key.cfn.yaml`, owners re-share (statement names both `kid`s) |
 
 The server never holds a private key it could use to open a vault, unchanged. For canopy-web's own
 KMS keys, `crypto_registry.KeyOps` takes `decrypt=` (KMS `Decrypt`) beside `derive=` (KMS
@@ -438,14 +438,48 @@ What each verifier accepts is policy, not code: `CANOPY_ACCEPTED_JWS_ALGORITHMS`
 the contract's set (`contract.restrict_algorithms`). The order of a move, and the secrets, are
 `docs/runbooks/jws-signing-keys.md`.
 
+## Connections v3
+
+A connection's envelopes, statement and writer MACs were P-256 throughout (connections v1).
+Connections v3 (`docs/vault/connections-v3/connections_v3_reference.py`, vectors beside it) is v1
+with this registry in place of P-256:
+
+- **Envelopes** are `zks3`, an alg per entry: the owner's RSA key, each machine's RSA key (or
+  `ecdh-es` to a machine with none yet, while the migration policy allows it), and canopy-web's
+  RSA recipient key. The plaintexts are v1's unchanged.
+- **The statement** is `"v": 3`, signed `rsa-pss-4096` by the owner's RSA person key; `sig_alg` and
+  `by_kid` are inside the signed bytes. It names machines by key kid and canopy-web by two kids:
+  `canopy_web` (its recipient key) and `canopy_web_signer` (its signing key), both or neither.
+- **Writer authentication is a signature, not a MAC.** v1 MACs each entry with a static-static
+  ECDH secret between writer and recipient; RSA has no key agreement, so a v3 writer signs once,
+  over the binding, the name, `expect` and the digest of every entry it wrote. A reader checks its
+  own entry's digest is listed, which keeps the signature valid after `keep_only` drops others. A
+  signature is also checkable by canopy-web, which could check no v1 MAC.
+- **canopy-web holds two KMS keys**, since a KMS RSA key decrypts or signs, never both:
+  `RSA_4096` `ENCRYPT_DECRYPT` (`kms:Decrypt`, `RSAES_OAEP_SHA_256`) and `RSA_4096` `SIGN_VERIFY`
+  (`kms:Sign`, `RSASSA_PSS_SHA_256` over a SHA-256 digest), in `canopy-web-connections-key.cfn.yaml`
+  beside the P-256 key, named by `CONNECTIONS_SERVER_RSA_KMS_KEY` and
+  `CONNECTIONS_SERVER_RSA_SIGN_KMS_KEY` (`server_key_rsa.py`; both unset = v1 only).
+- **Moving is the owner re-sharing**: the statement names the keys, so nothing moves a connection
+  but its owner. A v1 connection keeps working on the P-256 key until then. The human steps are
+  `docs/runbooks/connections-rsa-keys.md`.
+
+What is in place: the spec and vectors, the keys, canopy-web reading a v3 connection
+(`server_tokens` opens a `zks3` access envelope through KMS `Decrypt` and checks the v3 writer
+signature and statement through `wire_v3`), its RSA keys published to the owner's browser
+(`ShareServerOut.rsa`), and the coverage report's `connections` section. **Deferred**: the
+browser writing a v3 share and `sharing.share` accepting it (with a wider `statement_sig`
+column), canopy-web refreshing a v3 connection itself (it leaves a v3 refresh to a machine), and
+the canopy CLI reading v3. Until the browser writes v3 every share is v1.
+
 ## Out of scope
 
 - Post-quantum (deferred by the decision; `ecdh-es+mlkem1024` stays dormant and readable).
 - DPoP (`ES256` from device keys) and passkeys: authentication, not encryption at rest; DPoP keys
   in hardware stay P-256. Software DPoP keys may be RSA (`PS256`), below.
 - The listen relay (`relaycrypto.py`): in transit only, P-256; same registry later.
-- Writer MACs on connection envelopes (static-static ECDH + HMAC): authentication only; they move
-  with the connections key.
+- Writer MACs on v1 connection envelopes (static-static ECDH + HMAC): authentication only; v3
+  replaces them with a signature (§ Connections v3).
 - Attestation of `ecdh_store`.
 
 ## Code map
@@ -462,4 +496,5 @@ the contract's set (`contract.restrict_algorithms`). The order of a move, and th
 | A machine's RSA key | `api_device_keys.checked_rsa`, `set_rsa`; `RunnerDeviceKey.rsa_*` | `DeviceKeysTable.tsx` ("adding an RSA key") |
 | Endorsements v3 | `zk_endorse.add` (`v: 3`), `_row`; `AgentVaultEndorsement.key_alg` / `sig_alg` | `endorsements.ts::endorseRsa` (made with each machine endorsement); `trust.ts::assess` (`sealTo[].rsa`) |
 | Coverage | `apps/system/crypto_coverage.py`, `manage.py crypto_coverage` | — |
-| Specs | `docs/vault/zk-v3/`, `docs/vault/chat-v3/` | vectors run in `registry.test.ts` |
+| Connections v3 | `wire_v3.py`, `server_key_rsa.py`, `server_tokens._check_writer_v3`, `recipients.writer_provable_v3` | — (writer deferred) |
+| Specs | `docs/vault/zk-v3/`, `docs/vault/chat-v3/`, `docs/vault/connections-v3/` | vectors run in `registry.test.ts` |

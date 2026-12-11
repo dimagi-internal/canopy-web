@@ -29,6 +29,10 @@ name none, the one their format fixes):
             only while a seal made before it is not v3); active machines with an approved
             RSA key, one waiting for approval, and none, by where they say it lives; online
             runners whose canopy CLI reads zk-v3 (`canopy_release.VAULT_V3_MIN_CLI`)
+  connections  connections v1 against v3 (docs/vault/connections-v3/): envelopes by format
+            (`zks1` = v1, `zks3` = v3) with their entries by alg, statements by version, and
+            writer authentication by kind (v1's static-static ECDH MAC, v3's signature alg).
+            Their entries are also in `sealed_elsewhere.connections`, which the totals count.
 """
 from __future__ import annotations
 
@@ -79,6 +83,35 @@ class _Tally:
 
     def out(self) -> dict:
         return {"by_alg": dict(sorted(self.by_alg.items())), "disallowed": self.disallowed}
+
+
+_CONNECTION_FORMATS = {zk_seal.SEALED_PREFIX: "v1", zk_seal.SEALED_V3_PREFIX: "v3"}
+#: v1's writer authentication: a MAC per entry under a static-static P-256 ECDH secret.
+V1_WRITER_MAC = "ecdh-es-hmac"
+
+
+def connection_versions() -> dict:
+    """Connections by wire version: what owners still have to re-share (v1 is P-256 throughout:
+    canopy-web's KMS key, the statement's es256 signature, the writer MACs)."""
+    envelopes, entries = Counter(), defaultdict(Counter)
+    statements, writers = Counter(), Counter()
+    rows = Connection.objects.values_list("sealed", "access_sealed", "sealed_sig", "access_sig", "statement")
+    for sealed, access_sealed, sealed_sig, access_sig, statement in rows.iterator():
+        for value in (sealed, access_sealed):
+            if not value:
+                continue
+            version = _CONNECTION_FORMATS.get(value[:5], "other")
+            envelopes[version] += 1
+            for _kind, alg in sealed_entry_algs(value):
+                entries[version][alg] += 1
+        for sig in (sealed_sig, access_sig):
+            if isinstance(sig, dict):
+                writers[sig.get("sig_alg", "unknown") if sig.get("v") == 3 else V1_WRITER_MAC] += 1
+        if isinstance(statement, dict):
+            statements[f"v{statement.get('v', '?')}"] += 1
+    return {"envelopes": dict(sorted(envelopes.items())),
+            "entries": {v: dict(sorted(c.items())) for v, c in sorted(entries.items())},
+            "statements": dict(sorted(statements.items())), "writers": dict(sorted(writers.items()))}
 
 
 def _wrap_principal(w) -> tuple[str, ...]:
@@ -171,6 +204,7 @@ def report() -> dict:
         "keys": {k: t.out() for k, t in keys.items()},
         "vaults": {v: {k: t.out() for k, t in parts.items()} for v, parts in sorted(vaults.items())},
         "sealed_elsewhere": {k: t.out() for k, t in other.items()},
+        "connections": connection_versions(),
         "conversations": {k: t.out() for k, t in conv.items()},
     }
     out["totals"] = {"disallowed": (
