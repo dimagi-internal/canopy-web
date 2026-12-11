@@ -28,16 +28,18 @@ from apps.api.auth import session_auth
 from apps.api.errors import TYPE_FORBIDDEN, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError, refusals
 from apps.api.route_gates import gate
 from apps.embedding import defaults as agent_defaults
+from apps.passkeys import stepup
 from apps.tokens import kinds
 from apps.workspaces import services as wsvc
 
-from . import hcp, learning_mode, people, session_review_asks, session_reviewers, viewers
+from . import address_proof, hcp, learning_mode, people, session_review_asks, session_reviewers, viewers
 from . import services as contact_services
 from .models import MemoryCollection, Person, PersonAccess, PersonAddress, PersonFact, PersonGrant
 from .people_schemas import (
     AgentGrantIn,
     AgentMemoryIn,
     AgentMemoryOut,
+    ConfirmAddressIn,
     DefaultAgentIn,
     DefaultAgentOut,
     GrantCollectionIn,
@@ -51,6 +53,7 @@ from .people_schemas import (
     MemoryPageOut,
     MemoryViewerIn,
     MemoryViewersOut,
+    MyAddressOut,
     PeopleCoverageOut,
     PersonAddressesOut,
     PersonAddressIn,
@@ -242,13 +245,16 @@ def _the_person_themself(request: HttpRequest) -> Person:
     return person
 
 
-@router.post("/me/addresses/", response={201: PersonAddressOut, **refusals(400)},
+@router.post("/me/addresses/", response={201: MyAddressOut, **refusals(400)},
              summary="Add a way to reach you")
 @gate("self", kind="person-data")  # only the person: never an agent's login or a caller token
 def add_my_address(request: HttpRequest, payload: PersonAddressIn):
     """Add a labelled email or phone of yours (`kind` email | phone, `label`
     such as work or personal). Everyone who shares a workspace with you, and
     its agents, can read it. The same kind and value again relabels it.
+    A new email is sent a link; once you open it, mail you send from that
+    address counts as yours, like the address you sign in with. Adding with a
+    token sends no link: only a person at a browser confirms an address.
     A request it cannot act on (no workspace named, a value of the wrong form)
     is a 400 naming what is wrong."""
     person = _the_person_themself(request)
@@ -257,17 +263,64 @@ def add_my_address(request: HttpRequest, payload: PersonAddressIn):
                                  value=payload.value)
     except people.AddressError as exc:
         raise _bad(str(exc)) from None
-    return 201, people.address_dict(row)
+    link = ""
+    if (row.kind == PersonAddress.EMAIL and row.confirmed_at is None and row.link_sent_at is None
+            and stepup.is_browser(request)):
+        link = address_proof.send_link(row)
+    return 201, {**people.address_dict(row), "link": link}
+
+
+def _refused(exc: address_proof.ProofRefused) -> ProblemError:
+    return ProblemError(exc.status, "Address not confirmed", detail=str(exc),
+                        type_=TYPE_FORBIDDEN if exc.status == 403 else TYPE_VALIDATION)
+
+
+# Above the `{address_id}` route: that pattern matches this path too.
+@router.post("/me/addresses/confirm/", response={200: PersonAddressOut, **refusals(400, 403, 404, 409)},
+             summary="Confirm an email address of yours")
+# No passkey: a browser session can already mint a token that acts as its person, which is more.
+@gate("self", kind="person-data", step_up="browser only, bound to the account; its sign-in address is told")
+def confirm_my_address(request: HttpRequest, payload: ConfirmAddressIn):
+    """Finish adding an email: the token from the link sent to it. You must be
+    signed in to the account that added it, in a browser. From then on mail from
+    the address counts as yours. 409 when another account or an agent has it."""
+    stepup.require_browser(request, "Confirming an address")
+    _the_person_themself(request)
+    try:
+        return people.address_dict(address_proof.confirm(request.user, payload.token))
+    except address_proof.ProofRefused as exc:
+        raise _refused(exc) from None
+
+
+@router.post("/me/addresses/{address_id}/send-link/", response={200: MyAddressOut, **refusals(400, 403, 404, 409)},
+             summary="Send an address its confirmation link again")
+@gate("self", kind="person-data")  # a person at a browser; someone else's row is 404
+def send_my_address_link(request: HttpRequest, address_id: int):
+    """Email a fresh confirmation link to an address of yours that is not
+    confirmed yet. `link` says whether it went."""
+    stepup.require_browser(request, "Sending a confirmation link")
+    person = _the_person_themself(request)
+    row = PersonAddress.objects.select_related("person__user").filter(pk=address_id, person=person).first()
+    if row is None:
+        raise _not_found("Address not found")
+    try:
+        link = address_proof.send_link(row)
+    except address_proof.ProofRefused as exc:
+        raise _refused(exc) from None
+    return {**people.address_dict(row), "link": link}
 
 
 @router.delete("/me/addresses/{address_id}/", response={204: None},
                summary="Remove a way to reach you")
 @gate("self", kind="person-data")  # only the person; someone else's row is 404
 def remove_my_address(request: HttpRequest, address_id: int):
+    """Remove an email or phone of yours. Mail from a confirmed email stops
+    counting as yours at once."""
     person = _the_person_themself(request)
-    deleted, _ = PersonAddress.objects.filter(pk=address_id, person=person).delete()
-    if not deleted:
+    row = PersonAddress.objects.select_related("person__user").filter(pk=address_id, person=person).first()
+    if row is None:
         raise _not_found("Address not found")
+    address_proof.remove(row)
     return 204, None
 
 

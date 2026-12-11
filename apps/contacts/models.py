@@ -888,10 +888,11 @@ class PersonAddress(models.Model):
     "personal") beyond the address that identifies them.
 
     `Person.email` is an IDENTITY — the key a correspondent is matched on — so
-    it is one address and stays one. Someone's work email is not who they are;
-    it is where agents should reach them for some things (invite Gina's work
-    address to the family calendar). Putting it on the identity would let a
-    second address join two people; here it joins nothing.
+    it is one address and stays one. A row here is only where to reach them
+    (invite Gina's work address to the family calendar), and joins nothing, until
+    they CONFIRM an email by opening a link sent to it (`address_proof.py`). A
+    confirmed one is also a verified address of their account, so mail from it is
+    theirs exactly as mail from the address they sign in with is.
 
     **The account's own, not a workspace's.** A person keeps one set of contact
     details, like their name, and only they change it — not a workspace admin,
@@ -912,6 +913,10 @@ class PersonAddress(models.Model):
     label = models.CharField(max_length=40)
     value = models.CharField(max_length=254)
     created_at = models.DateTimeField(auto_now_add=True)
+    #: When they opened the link mailed to it. Null = only what they typed. Set
+    #: together with the account's verified `EmailAddress` (`address_proof.confirm`).
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    link_sent_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "contact_person_addresses"

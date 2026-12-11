@@ -3,7 +3,9 @@ import { Button, Input } from 'canopy-ui/ui'
 import {
   addMyAddress,
   removeMyAddress,
+  sendMyAddressLink,
   type AddressKind,
+  type MyAddress,
   type PersonAddress,
 } from '@/api/people'
 import { errorText } from '../../api/problem'
@@ -12,17 +14,35 @@ import { errorText } from '../../api/problem'
 // labelled email or phone beside the login that identifies them — Gina's work
 // email, say — which agents read when they act (invite her work address to the
 // family calendar). They belong to the person's ACCOUNT, not a workspace, and
-// only the person changes them, in account settings.
+// only the person changes them, in account settings. An email counts as them
+// only once they open the link sent to it (apps/contacts/address_proof.py).
 
-/** One person's addresses; a Remove on each when they are yours. */
+/** What to say about the confirmation email the server did or did not send. */
+function linkNotice(row: MyAddress): string | null {
+  switch (row.link) {
+    case 'sent':
+      return `We sent a link to ${row.value}. Open it within 24 hours, signed in as you are now.`
+    case 'throttled':
+      return `No link was sent to ${row.value}: one went moments ago, or you have sent too many today. Try again later.`
+    case 'not_configured':
+    case 'failed':
+      return `The link to ${row.value} could not be sent. Try "Send link" again.`
+    default:
+      return null
+  }
+}
+
+/** One person's addresses; Send link and Remove on each when they are yours. */
 export function AddressList({
   addresses,
   who,
   onRemove,
+  onSendLink,
 }: {
   addresses: PersonAddress[]
   who: string
   onRemove?: (id: number) => void
+  onSendLink?: (id: number) => void
 }): JSX.Element {
   if (addresses.length === 0) return <p className="mt-2 text-[12px] text-muted-foreground">No other addresses.</p>
   return (
@@ -31,13 +51,28 @@ export function AddressList({
         <li key={a.id} className="flex items-center gap-2 text-[12px]">
           <span className="w-20 shrink-0 capitalize text-muted-foreground">{a.label}</span>
           <code className="min-w-0 truncate rounded bg-muted px-1.5 py-0.5 text-foreground">{a.value}</code>
-          <span className="text-muted-foreground">{a.kind}</span>
+          <span className="text-muted-foreground">
+            {a.kind}
+            {a.kind === 'email' && (a.confirmed ? ', confirmed' : ', not confirmed')}
+          </span>
+          {onSendLink && a.kind === 'email' && !a.confirmed && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="ml-auto"
+              aria-label={`Send link to ${a.value}`}
+              onClick={() => onSendLink(a.id)}
+            >
+              Send link
+            </Button>
+          )}
           {onRemove && (
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="ml-auto"
+              className={a.kind === 'email' && !a.confirmed && onSendLink ? '' : 'ml-auto'}
               aria-label={`Remove ${a.label} ${a.kind} for ${who}`}
               onClick={() => onRemove(a.id)}
             >
@@ -61,9 +96,21 @@ export function MyAddressesEditor({
   onChange: (next: PersonAddress[]) => void
 }): JSX.Element {
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  async function sendLink(id: number) {
+    setError(null)
+    setNotice(null)
+    try {
+      setNotice(linkNotice(await sendMyAddressLink(id)))
+    } catch (e) {
+      setError(errorText(e, 'Failed to send the link'))
+    }
+  }
 
   async function remove(id: number) {
     setError(null)
+    setNotice(null)
     try {
       await removeMyAddress(id)
       onChange(addresses.filter((a) => a.id !== id))
@@ -75,11 +122,23 @@ export function MyAddressesEditor({
   return (
     <>
       {error && <div className="mt-2 text-[12px] text-destructive">{error}</div>}
-      <AddressList addresses={addresses} who={who} onRemove={(id) => void remove(id)} />
+      {notice && (
+        <div role="status" className="mt-2 text-[12px] text-foreground">
+          {notice}
+        </div>
+      )}
+      <AddressList
+        addresses={addresses}
+        who={who}
+        onRemove={(id) => void remove(id)}
+        onSendLink={(id) => void sendLink(id)}
+      />
       <AddAddressForm
         who={who}
         onAdd={async (kind, label, value) => {
+          setNotice(null)
           const row = await addMyAddress({ kind, label, value })
+          setNotice(linkNotice(row))
           onChange([...addresses.filter((a) => a.id !== row.id), row])
         }}
       />

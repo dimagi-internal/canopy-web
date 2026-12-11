@@ -90,12 +90,29 @@ export async function listMyAddresses(): Promise<PersonAddress[]> {
   return [...((await getMyPerson()).addresses ?? [])]
 }
 
+/** A change to one of yours, with what happened to its confirmation email (`link`). */
+export type MyAddress = components['schemas']['MyAddressOut']
+
 /** Add one of yours; only you change your own. The same kind and value again
- *  relabels it. Rejects with the server's reason (not an email, …). */
-export async function addMyAddress(body: { kind: AddressKind; label: string; value: string }): Promise<PersonAddress> {
+ *  relabels it. A new email is sent a link to confirm it. Rejects with the
+ *  server's reason (not an email, …). */
+export async function addMyAddress(body: { kind: AddressKind; label: string; value: string }): Promise<MyAddress> {
   const res = await apiV2.POST('/api/people/me/addresses/', { body })
-  const data = unwrap(res, 'Failed to add that address')
-  return data as PersonAddress
+  return unwrap(res, 'Failed to add that address') as MyAddress
+}
+
+/** Email the address its confirmation link again. */
+export async function sendMyAddressLink(addressId: number): Promise<MyAddress> {
+  const res = await apiV2.POST('/api/people/me/addresses/{address_id}/send-link/', {
+    params: { path: { address_id: addressId } },
+  })
+  return unwrap(res, 'Failed to send the link') as MyAddress
+}
+
+/** Finish adding an email: the token from the link sent to it. */
+export async function confirmMyAddress(token: string): Promise<PersonAddress> {
+  const res = await apiV2.POST('/api/people/me/addresses/confirm/', { body: { token } })
+  return unwrap(res, 'Failed to confirm that address') as PersonAddress
 }
 
 export async function removeMyAddress(addressId: number): Promise<void> {
