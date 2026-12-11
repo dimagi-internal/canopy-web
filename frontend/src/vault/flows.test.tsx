@@ -4,7 +4,7 @@
 // which `prf.test.ts` covers against navigator.credentials). Each test opens
 // what the UI sent with the keys only the person/device holds — proving the
 // payloads are the protocol, not just that a call was made.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 const api = vi.hoisted(() => ({
@@ -23,9 +23,19 @@ const chat = vi.hoisted(() => ({ myKeyCopies: vi.fn(), putMyKeyCopies: vi.fn() }
 vi.mock('@/api/chat', async (orig) => ({ ...(await orig<typeof import('@/api/chat')>()), ...chat }))
 const prf = vi.hoisted(() => ({ assertWithPrf: vi.fn(), browserSupportsPrf: vi.fn() }))
 vi.mock('@/vault/prf', async (orig) => ({ ...(await orig<typeof import('./prf')>()), ...prf }))
+// A real RSA-4096 key takes seconds to make (more on a CI box): one is made for the whole file
+// and handed to every flow, so they are timed by what they test. keysetV3.test.ts makes them.
+const rsaFixture = vi.hoisted(() => ({ key: null as unknown }))
+vi.mock('./keysetV3', async (orig) => {
+  const actual = await orig<typeof import('./keysetV3')>()
+  return { ...actual, generateRsaKey: async () => (rsaFixture.key ??= await actual.generateRsaKey()) }
+})
 
 const zk = await import('./zk')
 const v3 = await import('./keysetV3')
+
+// Made before any flow runs, with time to spare, so no flow waits on it.
+beforeAll(async () => { await v3.generateRsaKey() }, 120_000)
 
 /** A seal's scalar, whether the flow made it v1 or v3 (zk-v3 §4: v3 also carries the RSA key). */
 async function openPrfAny(seal: Parameters<typeof v3.prfSealKek>[0], user: string, prfOut: Uint8Array) {
