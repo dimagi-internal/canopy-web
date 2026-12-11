@@ -27,6 +27,7 @@ from apps.passkeys.schemas import (
     VaultKeysetIn,
     VaultKeysetOut,
     VaultKeysetPasskeyOut,
+    VaultRsaKeyIn,
     VaultSetupOut,
 )
 
@@ -64,6 +65,8 @@ def _out(user) -> VaultKeysetOut:
         public_jwk=ks.public_jwk if ks else None, seals=list(ks.seals) if ks else [],
         updated_at=ks.updated_at if ks else None,
         successions=list(ks.successions or []) if ks else [],
+        rsa_public_jwk=dict(ks.rsa_public_jwk or {}) if ks else {}, rsa_kid=ks.rsa_kid if ks else "",
+        rsa_binding=dict(ks.rsa_binding or {}) if ks else {}, rsa_stash=dict(ks.rsa_stash or {}) if ks else {},
         passkeys=[VaultKeysetPasskeyOut(credential_id=p.credential_id, label=p.label,
                                         prf_enabled=p.prf_enabled, sealed=p.credential_id in sealed)
                   for p in Passkey.objects.filter(user=user)],
@@ -131,7 +134,7 @@ def put_vault_keyset(request: HttpRequest, payload: VaultKeysetIn) -> VaultKeyse
     try:
         zk.put_keyset(request.user, public_jwk=payload.public_jwk, seals=payload.seals,
                       replace=payload.replace, succession=payload.succession,
-                      browser=browser_of(request.META.get("HTTP_USER_AGENT", "")))
+                      browser=browser_of(request.META.get("HTTP_USER_AGENT", "")), rsa=payload.rsa)
     except zk.ZkError as exc:
         vault_log.log("keyset_write_refused", request, level=logging.WARNING, code=exc.code, status=exc.status,
                       replace=payload.replace,
@@ -141,6 +144,28 @@ def put_vault_keyset(request: HttpRequest, payload: VaultKeysetIn) -> VaultKeyse
             members={"error": exc.code}) from exc
     vault_log.log("keyset_written", request, replace=payload.replace,
                   new_seals=",".join(sorted(str(s.get("alg")) for s in payload.seals)) or "-")
+    return _out(request.user)
+
+
+@router.post("/keyset/rsa", response=VaultKeysetOut, summary="Add my RSA-4096 key (signed by my vault key)")
+# no step-up: the binding is the P-256 key's own signature, which a session alone cannot make
+@gate("self", setting=True)
+def add_vault_rsa_key(request: HttpRequest, payload: VaultRsaKeyIn) -> VaultKeysetOut:
+    """Register the RSA-4096 key the browser made at an unlock, beside the P-256 vault key:
+    `{public_jwk, binding, stash}`. The binding is the P-256 key's es256 signature over the
+    RSA key; the stash keeps its private half reachable from every seal made before it
+    until each is re-sealed as v3 (`PUT /keyset`). Once: a different RSA key is 409
+    `zk_rsa_key_exists` (it changes only with a new vault key)."""
+    from apps.agents.credentials import zk  # noqa: PLC0415 — agents imports passkeys
+
+    try:
+        zk.add_rsa_key(request.user, rsa=payload.model_dump())
+    except zk.ZkError as exc:
+        vault_log.log("rsa_key_refused", request, level=logging.WARNING, code=exc.code, status=exc.status)
+        raise ProblemError(exc.status, "Vault key", type_=(
+            TYPE_CONFLICT if exc.status == 409 else TYPE_VALIDATION), detail=str(exc),
+            members={"error": exc.code}) from exc
+    vault_log.log("rsa_key_added", request)
     return _out(request.user)
 
 

@@ -339,6 +339,19 @@ class RunnerDeviceKey(models.Model):
     #: "aws-kms" or "software" (a 0600 file); "" = not said. Self-reported and
     #: shown to people only ("key held by AWS"); nothing trusts it.
     ecdh_store = models.CharField(max_length=16, blank=True, default="")
+    #: The machine's RSA-4096 key (docs/design/crypto-agility.md § A machine's keys): what
+    #: vault keys are wrapped and values sealed to once it is approved, on EVERY machine — a
+    #: Secure Enclave / TPM machine too, which keeps the RSA private key sealed at rest by its
+    #: hardware key, so no stored wrap to it is P-256. Approved on its own, like the ECDH key.
+    rsa_public_jwk = models.JSONField(default=dict, blank=True)
+    #: RFC 7638 thumbprint of `rsa_public_jwk`: the device's `target` in a zks3 entry, and
+    #: bound into every RSA wrap to it.
+    rsa_kid = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    rsa_approved_at = models.DateTimeField(null=True, blank=True)
+    rsa_approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                        null=True, blank=True, related_name="+")
+    #: Where the box SAYS the RSA private key lives (`api_device_keys.RSA_STORES`). Display only.
+    rsa_store = models.CharField(max_length=24, blank=True, default="")
     jkt = models.CharField(max_length=64, unique=True)
     kind = models.CharField(max_length=16, choices=KIND_CHOICES)
     label = models.CharField(max_length=120, blank=True, default="")
@@ -369,6 +382,16 @@ class RunnerDeviceKey(models.Model):
     def ecdh_waiting(self) -> bool:
         """Active, signing in, but its (new) ECDH key awaits a person's approval."""
         return self.status == self.ACTIVE and bool(self.ecdh_jkt) and self.ecdh_approved_at is None
+
+    @property
+    def rsa_ready(self) -> bool:
+        """May vault keys be wrapped (and values sealed) to this key's RSA key?"""
+        return self.status == self.ACTIVE and bool(self.rsa_kid) and self.rsa_approved_at is not None
+
+    @property
+    def rsa_waiting(self) -> bool:
+        """Active, signing in, but its (new) RSA key awaits a person's approval."""
+        return self.status == self.ACTIVE and bool(self.rsa_kid) and self.rsa_approved_at is None
 
 
 class RunnerAccessToken(models.Model):

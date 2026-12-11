@@ -97,7 +97,7 @@ def request_runner_device_key(request: HttpRequest, payload: RunnerDeviceKeyRequ
     """Prove a token of the runner's owner (revoked within 30 days is fine) and the
     key being registered; get a PENDING key and its `approve_url`. The owner is
     emailed and pushed the link."""
-    from .api_device_keys import checked_ecdh, created_out, set_ecdh
+    from .api_device_keys import RSA_STORES, checked_ecdh, checked_rsa, created_out, set_ecdh, set_rsa
 
     runner = (Runner.objects.exclude(status=Runner.RETIRED).select_related("owner")
               .filter(pk=payload.runner).first())
@@ -105,6 +105,8 @@ def request_runner_device_key(request: HttpRequest, payload: RunnerDeviceKeyRequ
         raise _refuse("no such runner, or the token is not its owner's")
     jwk, role_arn, jkt = _holds_key(request, payload)
     ecdh_jwk, ecdh_jkt = checked_ecdh(payload)
+    rsa_jwk, rsa_kid = checked_rsa(payload)
+    rsa_store = payload.rsa_store if rsa_jwk is not None and payload.rsa_store in RSA_STORES else ""
 
     existing = RunnerDeviceKey.objects.filter(jkt=jkt).first()
     if existing is not None:
@@ -112,6 +114,7 @@ def request_runner_device_key(request: HttpRequest, payload: RunnerDeviceKeyRequ
             raise _refuse("the key belongs to another runner")
         if existing.status == RunnerDeviceKey.PENDING:
             set_ecdh(existing, ecdh_jwk, ecdh_jkt)
+            set_rsa(existing, rsa_jwk, rsa_kid, rsa_store)
         return 200, created_out(existing)
     if RunnerDeviceKey.objects.filter(runner=runner, status=RunnerDeviceKey.PENDING).count() >= MAX_PENDING:
         raise ProblemError(429, "Too many pending keys",
@@ -120,6 +123,7 @@ def request_runner_device_key(request: HttpRequest, payload: RunnerDeviceKeyRequ
         runner=runner, public_jwk=jwk, role_arn=role_arn, jkt=jkt, kind=payload.kind,
         label=payload.label.strip(), created_by=runner.owner,
         ecdh_public_jwk=ecdh_jwk or {}, ecdh_jkt=ecdh_jkt,
+        rsa_public_jwk=rsa_jwk or {}, rsa_kid=rsa_kid, rsa_store=rsa_store,
     )
     from . import device_key_notify
 

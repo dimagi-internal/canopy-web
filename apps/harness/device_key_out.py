@@ -44,6 +44,8 @@ def key_out(key: RunnerDeviceKey, *, can_manage: bool, fleets_seen: dict | None 
         ecdh_jkt=key.ecdh_jkt, ecdh_public_jwk=key.ecdh_public_jwk or {}, ecdh_store=key.ecdh_store,
         reapproval=key.status == RunnerDeviceKey.PENDING and key.approved_at is not None,
         ecdh_waiting=key.ecdh_waiting,
+        rsa_kid=key.rsa_kid, rsa_public_jwk=key.rsa_public_jwk or {}, rsa_store=key.rsa_store,
+        rsa_waiting=key.rsa_waiting,
         created_at=key.created_at,
         approved_at=key.approved_at,
         approved_by_email=(key.approved_by.email if key.approved_by_id else ""),

@@ -1,7 +1,8 @@
 # Crypto agility and RSA-4096 for the vault (design)
 
-Status: phase 1 ("design, registry, readers") is built; writers, key generation, migration and
-enforcement are the next phases (§ Rollout). Tracking issue: "Crypto agility: algorithm registry, RSA-4096, rotation".
+Status: phase 1 ("design, registry, readers") is built; phase 2 ("keys": people's and machines'
+RSA keys, endorsements v3 stored) is being built; writers, migration and enforcement follow
+(§ Rollout). Tracking issue: "Crypto agility: algorithm registry, RSA-4096, rotation".
 Inventory: [`docs/security/crypto-inventory.md`](../security/crypto-inventory.md). The hybrid
 post-quantum design ([`pq-hybrid-vault-wraps.md`](pq-hybrid-vault-wraps.md)) is deferred by the
 decision below; its formats stay specified and readable, and are disabled by policy.
@@ -15,13 +16,16 @@ Dimagi's CTO decided the policy on 10 December 2026:
 - **Be ready to switch algorithm or rotate keys** whenever we need to.
 - **Do not move to post-quantum yet.**
 
-"Wherever we can" has three known limits, and those keys stay as they are:
+"Wherever we can" has three known limits on what a KEY can be:
 
 | Key | Why it cannot be RSA-4096 | What it stays |
 |---|---|---|
-| A Mac's Secure Enclave key | the Enclave holds only P-256 | `ecdh-es` (P-256) for wraps, `es256` for its signatures |
-| A Windows TPM key | most TPMs cannot hold RSA-4096 (RSA-2048 at most, P-256 commonly) | `ecdh-es` / `es256` |
+| A Mac's Secure Enclave key | the Enclave holds only P-256 | P-256: it signs DPoP proofs (`ES256`) and, on the machine only, protects the machine's RSA key (§ Hardware-bound machines) |
+| A Windows TPM key | most TPMs cannot hold RSA-4096 (RSA-2048 at most, P-256 commonly) | the same, with DPAPI / TPM sealing |
 | A passkey (WebAuthn) | the authenticator picks its own algorithm | unchanged (sign-in and step-up only; it never wraps a vault key) |
+
+None of them limits what is STORED: every wrap and sealed entry canopy-web keeps is
+RSA-4096 in the end state, for every recipient (§ Hardware-bound machines).
 
 Everything else can do RSA-4096: browsers (WebCrypto `RSA-OAEP` / `RSA-PSS` with a 4096-bit
 `modulusLength`), AWS KMS (`RSA_4096` keys: `RSAES_OAEP_SHA_256` for `ENCRYPT_DECRYPT`,
@@ -44,8 +48,8 @@ An unknown name is refused, never guessed.
 
 | `alg` | Construction | Envelope fields | Who may receive it | Status |
 |---|---|---|---|---|
-| `rsa-oaep-4096` | RSAES-OAEP, SHA-256, MGF1-SHA-256, **empty label**, 4096-bit key, e = 65537; wraps a fresh 32-byte secret `s`; `KEK = HKDF-SHA256(s, salt = SHA-256(wk) ‖ kid, info)`; AES-256-GCM | `alg, kid, wk, n, ct` | people, software machines, KMS machines, conversation keys, canopy-web's connections key | **preferred** |
-| `ecdh-es` | P-256 ECDH-ES, `KEK = HKDF-SHA256(Z, salt = E_pub ‖ Q, info)`, AES-256-GCM (zk-v1 §3) | `alg, epk, n, ct` | **only keys held in a Secure Enclave or a TPM** (by the target policy; every principal during migration) | restricted |
+| `rsa-oaep-4096` | RSAES-OAEP, SHA-256, MGF1-SHA-256, **empty label**, 4096-bit key, e = 65537; wraps a fresh 32-byte secret `s`; `KEK = HKDF-SHA256(s, salt = SHA-256(wk) ‖ kid, info)`; AES-256-GCM | `alg, kid, wk, n, ct` | people, every machine (hardware-bound ones too), KMS machines, conversation keys, canopy-web's connections key | **preferred** |
+| `ecdh-es` | P-256 ECDH-ES, `KEK = HKDF-SHA256(Z, salt = E_pub ‖ Q, info)`, AES-256-GCM (zk-v1 §3) | `alg, epk, n, ct` | every principal during migration (every key stored today is P-256); **nobody** under the target policy | restricted |
 | `ecdh-es+mlkem1024` | the hybrid of zk-v2 §1 | `alg, epk, kct, n, ct` | nobody | **dormant** |
 
 Why each choice in `rsa-oaep-4096`:
@@ -66,7 +70,7 @@ Why each choice in `rsa-oaep-4096`:
 | `alg` | Construction | Who may sign with it | Status |
 |---|---|---|---|
 | `rsa-pss-4096` | RSASSA-PSS, SHA-256, MGF1-SHA-256, salt length 32 (= KMS `RSASSA_PSS_SHA_256`, WebCrypto `{saltLength: 32}`), 512-byte signature | people, software / KMS keys | **preferred** |
-| `es256` | ECDSA P-256 SHA-256, IEEE P1363 `r‖s` (zk-v1 §7) | hardware-bound keys | restricted |
+| `es256` | ECDSA P-256 SHA-256, IEEE P1363 `r‖s` (zk-v1 §7) | a person's P-256 key during migration (binding their RSA key, endorsing); hardware-bound keys | restricted |
 
 A person's keyset holds **one** RSA-4096 key for both OAEP (decrypt) and PSS (sign), as it holds one
 P-256 key for ECDH and ECDSA today. The two paddings keep the uses apart: Haber and Pinkas (CCS
@@ -83,6 +87,91 @@ for an EC key this is the `jkt` zk-v1 already uses, so every stored name stays v
 maps a key to what it receives: an RSA key `rsa-oaep-4096` / `rsa-pss-4096`, a P-256 key
 `ecdh-es` / `es256`. A wrap whose alg the recipient's key cannot receive is refused at the write,
 whatever the policy says (`crypto_registry.key_takes`).
+
+## Hardware-bound machines
+
+A vault is only as strong as its weakest STORED wrap. If any recipient's wrap of a vault key
+in canopy-web's database is P-256, a P-256 break (classical or quantum) opens that wrap, and
+so the vault key, and so every value in the vault: it does not matter that every other
+recipient is RSA. "Keep P-256 for machines whose hardware can hold nothing else" would keep
+every vault such a machine reads exposed to exactly the break the decision guards against.
+
+So a Secure Enclave or TPM machine gets an **RSA-4096 key too**, and its hardware key
+protects that RSA key **on the machine**: the RSA PKCS#8 is encrypted under a key derived on
+the device from the Enclave / TPM key (a local ECIES whose ciphertext never leaves the
+machine), or sealed with DPAPI / the TPM on Windows. canopy-web stores only the RSA public key
+and wraps to it. The P-256 step happens locally, at unseal time, and never produces
+ciphertext anyone can harvest. A stolen disk still needs the hardware to unseal the RSA key;
+a database dump holds RSA wraps only.
+
+What stays P-256 on such a machine is authentication, not stored ciphertext: its DPoP proofs
+(`ES256`, made by the hardware key) and the local unseal. The end-state `TARGET_POLICY`
+therefore allows only `rsa-oaep-4096` for every principal's stored wraps and sealed entries,
+`device-hardware` included. How the machine seals its RSA key is the canopy CLI's job; the
+server side is § A machine's keys.
+
+## A person's keys
+
+A person keeps their P-256 key (their identity today: it is what keepers pin, what
+endorsements are signed with, what successions chain) and gains **one RSA-4096 key beside
+it**, made in their browser at an unlock (WebCrypto `generateKey({name: "RSA-OAEP",
+modulusLength: 4096, publicExponent: 65537, hash: "SHA-256"})`, exported as PKCS#8). The
+same PKCS#8 is imported as `RSA-PSS` to sign: one key for OAEP and PSS (§ Signature
+algorithms). No key succession is needed, because the P-256 key does not change.
+
+- **Binding.** The P-256 key signs (`es256`) `canopy-vault/v3/rsa-key|{user_id}|{ec_jkt}|rsa-oaep-4096|{rsa_kid}`
+  (zk-v3 §4). canopy-web checks it (`zk.checked_rsa`); a writer that trusts the person's P-256
+  key trusts the RSA key through it. It is also why registering the RSA key
+  (`POST /api/vault/keyset/rsa`) needs no passkey step-up: a stolen session cannot make the
+  signature, so it can neither add nor swap a person's RSA key. A second, different RSA key
+  under the same P-256 key is refused; a new P-256 key (`replace`) drops the RSA key bound to
+  the old one.
+- **Seals v3.** Every seal (passkey PRF, passphrase + Secret Key, recovery code) becomes `"v":
+  3`: the same KEK as its v1 form, the v3 aad, and the scalar AND the RSA PKCS#8 as plaintext
+  (zk-v3 §4). The seals are AES-256-GCM, so only their length changes. An existing seal is
+  re-sealed with the KEK its own opening derived, so it costs no extra touch; v1 seals still
+  open.
+- **The stash (transitional).** A person with several seals opens one at a time, and a v1
+  seal can be re-sealed only when its own factor is used (the recovery code may never be). So
+  until every seal is v3 the keyset keeps the RSA PKCS#8 under a key derived from the P-256
+  scalar (`UserVaultKeyset.rsa_stash`). That is P-256-derived protection of the RSA key —
+  the exposure § Hardware-bound machines rules out — so it exists only while a v1 seal does
+  (`zk._settle_rsa` drops it when the last one is re-sealed, and refuses a new v1 seal once
+  it is gone), and `crypto_coverage` counts it as disallowed under the target policy: before
+  enforcement, a person's remaining v1 seals are re-sealed or replaced (a new recovery code).
+
+## A machine's keys
+
+A machine registers its RSA public key beside its ECDH key on the device-key route
+(`POST /api/runner-device-keys/`, `rsa_public_jwk` + `rsa_store`; `api_device_keys.set_rsa`). The
+approval semantics are the ECDH key's: a new machine's one approval approves both; an
+approved machine ADDING an RSA key keeps signing in and reading with its approved ECDH key,
+and its RSA key waits for one approval (`RunnerDeviceKey.rsa_waiting`), shown and mailed as
+"adding an RSA key", never as a new machine. A changed RSA key drops only the wraps to the old
+one (they name its kid); a changed ECDH key keeps the RSA wraps. `rsa_store` says where the
+machine keeps the RSA private key ("software", "dpapi", "secure-enclave-sealed",
+"tpm-sealed", "aws-kms", "kms-broker"): self-reported, display only, like `ecdh_store`.
+
+A machine's RSA key is its `target` in a `zks3` entry and in an endorsement v3 (its kid),
+and an RSA wrap to it is bound to that kid. Fleets and cloud runners whose ECDH key is in
+KMS take the same fields; making their KMS `RSA_4096` keys is infrastructure (CloudFormation,
+the broker's `decrypt` op), deferred.
+
+## Who a writer seals RSA to
+
+A writer that holds no vault key seals only to keys endorsed by someone it trusts
+(`trust.ts`). For RSA:
+
+- **A machine's RSA key** must carry an **endorsement v3** (`key_alg: "rsa-oaep-4096"`,
+  `key_kid` = the machine's RSA kid) by a person the writer trusts — signed `es256` with the
+  endorser's P-256 key, or `rsa-pss-4096` with their RSA key (then served with the endorser's
+  P-256 key and binding, so a reader that knows them by their P-256 key can follow it).
+  Stored as `AgentVaultEndorsement` rows with `key_alg` / `sig_alg` (empty for v1); one per
+  (agent, kind, target, endorser, key_alg).
+- **A person's RSA key** is trusted through their binding, once their P-256 key is.
+
+canopy-web serves both with the recipients (`zk_endorse.recipients`, `endorsements`); a
+writer that cannot verify a recipient's RSA key does not seal RSA to it.
 
 ## Formats
 
@@ -137,8 +226,8 @@ side; `check_sealed_value` dispatches on the prefix and, for `zks3`, on each ent
 `sig_alg`. The endorsement object is `{"v": 3, "kind", "target", "key_alg", "key_kid", "by",
 "by_kid", "sig_alg", "sig"}`. It names both the endorsed key's KEM alg and the signature's alg, so
 neither can be swapped under one signature. v1 endorsements (no `v`) and dormant v2 ones keep their
-own messages. Readers verify through the registry (`zk_endorse.verify_v3`); storing v3
-endorsements needs two columns (`key_alg`, `sig_alg`) and comes with the RSA keys (phase 2).
+own messages. Readers verify through the registry (`zk_endorse.verify_v3`); they are stored in
+`AgentVaultEndorsement` with `key_alg` / `sig_alg` set (§ Who a writer seals RSA to).
 
 ### Conversations: chat-v3
 
@@ -156,10 +245,10 @@ endorsements needs two columns (`key_alg`, `sig_alg`) and comes with the RSA key
 
 | Principal | Today | Under the decision | Generation (phase 2) |
 |---|---|---|---|
-| Person | P-256 scalar sealed in `UserVaultKeyset.seals` (PRF / 2SKD / recovery, AES-256-GCM) | **RSA-4096**, its PKCS#8 sealed the same way (the seals are symmetric, so only their length changes) | in the browser at the next unlock: `generateKey({name: "RSA-OAEP", modulusLength: 4096, …})` takes 1-10 s, so it runs once, in the background, and the key changes by the existing **key succession** (`zk.succession_msg`, signed by the old key) |
-| Machine, Secure Enclave | P-256 `se-ecdh.key` | **stays P-256** (`ecdh-es`) | — |
-| Machine, Windows TPM | P-256 in the Platform Crypto Provider | **stays P-256** unless the TPM reports RSA-4096 support | — |
-| Machine, software | `ecdh.pem` (P-256), 0600 / DPAPI | **RSA-4096** PEM, same protection | `canopy` CLI, re-enrol + approval |
+| Person | P-256 scalar sealed in `UserVaultKeyset.seals` (PRF / 2SKD / recovery, AES-256-GCM) | **RSA-4096 beside the P-256 key**, its PKCS#8 in every v3 seal with the scalar (§ A person's keys) | in the browser at the next unlock, in the background (1-10 s); bound by the P-256 key; no succession |
+| Machine, Secure Enclave | P-256 `se-ecdh.key` | **RSA-4096**, its PKCS#8 sealed at rest under a key the Enclave key derives on the machine; the Enclave key stays for DPoP and the local unseal | `canopy` CLI; one approval ("adding an RSA key") |
+| Machine, Windows TPM | P-256 in the Platform Crypto Provider | **RSA-4096**, sealed with DPAPI / the TPM; the TPM key stays for DPoP | `canopy` CLI; one approval |
+| Machine, software | `ecdh.pem` (P-256), 0600 / DPAPI | **RSA-4096** PEM, same protection | `canopy` CLI; one approval |
 | Cloud runner / fleet (`aws-kms`, `kms-broker`) | KMS `ECC_NIST_P256` `KEY_AGREEMENT` | **KMS `RSA_4096` `ENCRYPT_DECRYPT`**, `kms:Decrypt` with `RSAES_OAEP_SHA_256` | new key in `runner/ec2/ecdh-kms.cfn.yaml`, broker op `decrypt` beside `derive` |
 | Conversation | P-256 pair, private half only in `SessionKeyWrap`s | **RSA-4096** | in the starter's browser (or canopy-web, write-only, as `ensure_key` does today) |
 | canopy-web's connections key | KMS `ECC_NIST_P256` | **KMS `RSA_4096` `ENCRYPT_DECRYPT`** | new key, owners re-share (statement names its `kid`) |
@@ -169,10 +258,11 @@ KMS keys, `crypto_registry.KeyOps` takes `decrypt=` (KMS `Decrypt`) beside `deri
 `DeriveSharedSecret`), and `zk_seal.open_for` opens a `zks3` entry with whichever the entry's alg needs.
 
 **Device keys say where they live, and nothing attests it.** `RunnerDeviceKey.ecdh_store` is
-self-reported ("secure-enclave", "tpm", "software", "aws-kms", "kms-broker"). The policy's
-`device-hardware` principal trusts it (`crypto_policy.device_principal`). A box that lies can keep a
-software P-256 key under the hardware exemption; attestation (Apple App Attest / TPM quotes) would
-close that and is out of scope here.
+self-reported ("secure-enclave", "tpm", "software", "aws-kms", "kms-broker"), and so is
+`rsa_store`. The policy's `device-hardware` principal is read from it
+(`crypto_policy.device_principal`); since the end state gives that principal no P-256 exemption,
+a box that lies about its store gains nothing there. Attestation (Apple App Attest / TPM
+quotes) would let a person see where a key really lives and is out of scope here.
 
 ## Policy
 
@@ -183,8 +273,11 @@ rest are **allowed**. Principals: `person`, `device-hardware`, `device-software`
 
 | Policy | person | device-hardware | device-software / device-kms | conversation, service |
 |---|---|---|---|---|
-| `DEFAULT_POLICY` (migration, in force now) | rsa-oaep-4096, ecdh-es | ecdh-es, rsa-oaep-4096 | rsa-oaep-4096, ecdh-es | rsa-oaep-4096, ecdh-es |
-| `TARGET_POLICY` (the end state) | rsa-oaep-4096 | ecdh-es, rsa-oaep-4096 | rsa-oaep-4096 | rsa-oaep-4096 |
+| `DEFAULT_POLICY` (migration, in force now) | rsa-oaep-4096, ecdh-es | rsa-oaep-4096, ecdh-es | rsa-oaep-4096, ecdh-es | rsa-oaep-4096, ecdh-es |
+| `TARGET_POLICY` (the end state) | rsa-oaep-4096 | **rsa-oaep-4096** | rsa-oaep-4096 | rsa-oaep-4096 |
+
+(KEM lists shown; the `sig` lists keep `es256` for hardware-bound keys, whose signatures are
+authentication, not stored ciphertext.)
 
 `ecdh-es+mlkem1024` is in neither: dormant. `ecdh-es` is allowed everywhere during migration
 because every key stored today is P-256 and must keep working until it is rotated.
@@ -225,21 +318,25 @@ the old P-256 wrap of that key valid.
 | Workspace vault key | `workspace_vaults.rotate`; browser `rotateWorkspaceVaultKey` (`workspaceVault.ts`) | same | none |
 | Keeper-held vaults | `vault_keeper.rotate` (a keeper box rotates) | the keeper's CLI writes the preferred alg | CLI support (canopy repo) |
 | `zks1` values | settled into `zk1` at enable / rotate, or resealed by a holder | new seals are `zks3` | none |
-| A person's vault key (P-256 → RSA) | key succession (`zk.put_keyset(replace=True)` with `zk.succession_msg` signed by the old key); `confirmNewKey.ts`, `conversationCopies.storeOnNewKey` re-wrap their copies | the new key is RSA; the succession is `es256`-signed by the old key | `check_seal` and the keyset model take a 32-byte scalar only; the RSA PKCS#8 needs a longer seal |
-| A machine's key | re-enrol + approve (a new `RunnerDeviceKey` ECDH key, then grants) | a software / KMS machine enrols RSA | `ecdh_public_jwk` and the approval page assume P-256 |
+| A person's vault key (gaining RSA) | an RSA key beside the P-256 one (§ A person's keys): `POST /api/vault/keyset/rsa`, v3 seals | wraps to the person are made to the RSA key once a writer trusts it | the stash, until every seal is v3 |
+| A machine's key | register the RSA key beside the ECDH key, one approval (§ A machine's keys) | every machine, hardware-bound ones included | KMS `RSA_4096` keys for cloud runners and fleets (infrastructure) |
 | KMS keys (cloud runners, connections key) | **none in place**: KMS cannot rotate asymmetric keys | a new `RSA_4096` key; for the connections key every owner **re-shares** (the statement names the key) | new key per runner in CloudFormation; owners' re-share |
 | Conversation keys | **none**: `conversation_keys.py` has `ensure_key`, `copy_key`, `add_wrap`, no rotate | a browser makes a new RSA conversation key, wraps it to each person, re-seals the history as `cc3` page by page (pq-hybrid-vault-wraps.md § Conversation-key rotation, with RSA in place of the hybrid) | **new code**: a `SessionKey` version column and the re-seal endpoint |
 | Long-lived secrets (OAuth refresh tokens, Gmail tokens, IAM keys, PATs) | reissue (provider sign-in, `aws_sealed.py`, `pat_rotation.rotate`) | resealing hides nothing already copied; the secret is replaced | none |
 
 ## Mixed recipient sets
 
-A vault holds keys of different algorithms for as long as hardware-bound machines exist — that is
-the permanent state, not a migration artefact. Hence:
+A vault holds keys of different algorithms for as long as the migration runs: a recipient that
+has no RSA key yet (a person who has not unlocked since, a machine on an older CLI, a KMS runner
+before its RSA key exists) still has only P-256. In the end state every stored wrap is RSA
+(§ Hardware-bound machines), but the formats stay per recipient so the next switch works the
+same way. Hence:
 
 - The alg is chosen **per recipient**, never per vault or per value: per wrap row (one row per
   recipient), per `zks3` entry, per conversation-key wrap.
 - A writer seals to each recipient in `crypto_policy.preferred(kem, principal)` **that its key can
-  receive**: RSA to a person, P-256 to a Secure Enclave.
+  receive and that the writer trusts** (§ Who a writer seals RSA to): RSA to a recipient with an
+  endorsed RSA key, P-256 to one without (migration policy only).
 - A reader picks its own entry by `(kind, target)`, then dispatches on that entry's alg.
 
 The vectors pin exactly this case: one `zks3` sealed to a person's RSA key and a Secure Enclave's
@@ -263,11 +360,11 @@ Readers before writers, keys before wraps, migrate before enforce. Each phase sh
 | Phase | What | Gate to move on |
 |---|---|---|
 | 1. Readers (this) | registry (server + browser), zk-v3 / chat-v3 specs and vectors; server shape checks and openers and browser readers take `rsa-oaep-4096`, `zks3`, `cc3`, `cf3`, `cfb3`, endorsement v3; `CRYPTO_POLICY` with the migration default; coverage report. Nothing writes RSA. | vectors pass in Python, TypeScript and the canopy CLI; every online runner reports a CLI that reads v3 (bump the CLI minimum as `CONNECTIONS_ZK_MIN_CLI` does) |
-| 2. Keys | people get an RSA keyset at unlock (key succession); software machines and KMS runners enrol RSA keys; canopy-web gets an RSA connections key; endorsement v3 stored | coverage: share of principals with an RSA key, per vault |
+| 2. Keys | people get an RSA key beside their P-256 one at unlock (binding, v3 seals); every machine registers an RSA key (one approval); endorsement v3 stored; KMS runners' and the connections key's RSA keys (infrastructure) | `crypto_coverage`'s `rsa` section: people and machines with an RSA key |
 | 3. Writers | every writer (browser, CLI, canopy-web's `zk_seal.seal_to`, `conversation_keys`) uses `crypto_policy.preferred` per recipient; new seals are `zks3`, new messages `cc3` | — |
 | 4. Migrate / rotate | rotate every agent, workspace and keeper vault; reseal `zks1` as `zks3`; rotate conversation keys (new code); owners re-share connections | coverage under `TARGET_POLICY`: no wrap at a current kv, no sealed entry, on a disallowed alg |
 | 5. Reissue | OAuth refresh tokens, Gmail tokens, sealed IAM keys, agent PATs | each item issued after its vault's migration |
-| 6. Enforce | `CRYPTO_POLICY = TARGET_POLICY`: P-256 only for hardware-bound keys; then refuse classical key registration for software / KMS machines | `crypto_coverage --fail-on-disallowed` passes |
+| 6. Enforce | `CRYPTO_POLICY = TARGET_POLICY`: no stored P-256 wrap or entry for anyone; then refuse a machine registration without an RSA key | `crypto_coverage --fail-on-disallowed` passes (it counts people's stashes too) |
 
 Switching algorithm again later (post-quantum, or away from RSA) is the same table with a new
 registry entry: add the entry and its readers, add it to the policy, generate keys, write, rotate,
@@ -306,5 +403,8 @@ enforce. The hybrid `ecdh-es+mlkem1024` is already phase 1 of that.
 | Sealed values | `zk_seal.check_sealed_value`, `open_for` | `registry.openSealedValue` (zks1 / zks2 / zks3) |
 | Endorsements | `zk_endorse.verify_v3` | `registry.verifyEndorsement` (v1 / v2 / v3; `trust.ts`, `connectionShare.ts`) |
 | Conversations | `conversation_keys._check_key_wrap`, `is_envelope`; `private_attachments` | `sealedChat.ts`, `sealedFiles.ts` → `registry.openEnvelope` (cc1 / cc2 / cc3, cf1-3, cfb1-3) |
+| A person's RSA key | `zk.checked_rsa`, `zk.add_rsa_key`, `zk._settle_rsa`; `POST /api/vault/keyset/rsa` | — (next: the keyset code makes it at unlock) |
+| A machine's RSA key | `api_device_keys.checked_rsa`, `set_rsa`; `RunnerDeviceKey.rsa_*` | `DeviceKeysTable.tsx` ("adding an RSA key") |
+| Endorsements v3 stored | `zk_endorse.add` (`v: 3`), `_row`; `AgentVaultEndorsement.key_alg` / `sig_alg` | — (next: `trust.ts`) |
 | Coverage | `apps/system/crypto_coverage.py`, `manage.py crypto_coverage` | — |
 | Specs | `docs/vault/zk-v3/`, `docs/vault/chat-v3/` | vectors run in `registry.test.ts` |

@@ -53,6 +53,15 @@ class RunnerDeviceKeyIn(Schema):
     #: Where the ECDH private key lives ("secure-enclave", "tpm", "aws-kms",
     #: "software"), for people to read on Settings. Self-reported; display only.
     ecdh_store: str = Field(default="", max_length=16)
+    #: The machine's RSA-4096 public key {kty: "RSA", n, e} (docs/design/crypto-agility.md
+    #: § A machine's keys), beside the ECDH key: what vault keys are wrapped to once a person
+    #: approves it. Adding one to an active key waits for ONE approval ("adding an RSA key"),
+    #: while the box keeps reading with its approved ECDH key.
+    rsa_public_jwk: dict[str, Any] | None = None
+    #: Where the RSA private key lives: "software" (0600 file), "dpapi", "secure-enclave-sealed"
+    #: / "tpm-sealed" (a software key sealed at rest by the hardware key), "aws-kms",
+    #: "kms-broker". Self-reported; display only.
+    rsa_store: str = Field(default="", max_length=24)
 
 
 class DeviceKeyAgentOut(Schema):
@@ -84,6 +93,8 @@ class RunnerDeviceKeyCreatedOut(Schema):
     approve_url: str
     #: RFC 7638 thumbprint of the ECDH key ("" when none was sent).
     ecdh_jkt: str = ""
+    #: RFC 7638 thumbprint of the RSA key ("" when none was sent).
+    rsa_kid: str = ""
 
 
 class RunnerDeviceKeyFleetOut(Schema):
@@ -123,6 +134,12 @@ class RunnerDeviceKeyOut(Schema):
     #: Active and signing in, but its new ECDH key waits for approval: it
     #: cannot read zero-knowledge agents until a person approves it.
     ecdh_waiting: bool = False
+    #: The machine's RSA key ("" / {} if none), where it says it lives, and whether it
+    #: waits for a person's approval (an approved machine adding an RSA key: not a new one).
+    rsa_kid: str = ""
+    rsa_public_jwk: dict[str, Any] = {}
+    rsa_store: str = ""
+    rsa_waiting: bool = False
     status: DeviceKeyStatus
     created_at: dt.datetime
     approved_at: dt.datetime | None = None

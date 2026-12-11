@@ -24,6 +24,10 @@ name none, the one their format fixes):
             AWS keys, chat secrets and connection envelopes
   messages  sensitive conversation rows by format (`cc1` → ecdh-es, `cc2` → hybrid,
             `cc3` → its alg)
+  rsa       who holds an RSA-4096 key yet (phase 2's gate): people with and without one,
+            and with one still reachable through their P-256 scalar (`rsa_stash`, kept
+            only while a seal made before it is not v3); active machines with an approved
+            RSA key, one waiting for approval, and none, by where they say it lives
 """
 from __future__ import annotations
 
@@ -81,6 +85,30 @@ def _wrap_principal(w) -> tuple[str, ...]:
     return (crypto_policy.device_principal(w.device_key),) if w.device_key_id else crypto_policy.DEVICES
 
 
+def rsa_holders() -> dict:
+    """Who holds an RSA-4096 key: `people` {with, without, p256_reachable} and `machines`
+    {approved, waiting, none, by_store}. Active machines with an ECDH key only (the ones a
+    vault key can be wrapped to today)."""
+    people = Counter()
+    for kid, stash in UserVaultKeyset.objects.values_list("rsa_kid", "rsa_stash").iterator():
+        people["with" if kid else "without"] += 1
+        if kid and stash:
+            people["p256_reachable"] += 1
+    machines, by_store = Counter(), Counter()
+    for dk in (RunnerDeviceKey.objects.filter(status=RunnerDeviceKey.ACTIVE).exclude(ecdh_jkt="")
+               .only("status", "rsa_kid", "rsa_approved_at", "rsa_store", "ecdh_store").iterator()):
+        state = "approved" if dk.rsa_ready else "waiting" if dk.rsa_waiting else "none"
+        machines[state] += 1
+        by_store[f"{dk.ecdh_store or '?'}/{dk.rsa_store or '-'}"] += 1
+    # A stash is the RSA key under a P-256-derived key: what the end-state policy cannot keep.
+    stash_disallowed = 0 if crypto_policy.allowed("kem", crypto_registry.ECDH_ES, crypto_policy.PERSON) \
+        else people["p256_reachable"]
+    return {"people": {**{k: people[k] for k in ("with", "without", "p256_reachable")},
+                       "disallowed": stash_disallowed},
+            "machines": {**{k: machines[k] for k in ("approved", "waiting", "none")},
+                         "by_store": dict(sorted(by_store.items()))}}
+
+
 def report() -> dict:
     """The whole report: `keys`, `vaults` (one row per vault with anything public-key in
     it), `conversations` and `connections`, each a `{"by_alg", "disallowed"}` tally, and
@@ -130,6 +158,7 @@ def report() -> dict:
 
     out = {
         "policy": crypto_policy.policy(),
+        "rsa": rsa_holders(),
         "keys": {k: t.out() for k, t in keys.items()},
         "vaults": {v: {k: t.out() for k, t in parts.items()} for v, parts in sorted(vaults.items())},
         "sealed_elsewhere": {k: t.out() for k, t in other.items()},
@@ -137,6 +166,6 @@ def report() -> dict:
     }
     out["totals"] = {"disallowed": (
         sum(t.disallowed for t in keys.values()) + sum(t.disallowed for t in other.values())
-        + sum(t.disallowed for t in conv.values())
+        + sum(t.disallowed for t in conv.values()) + out["rsa"]["people"]["disallowed"]
         + sum(t.disallowed for parts in vaults.values() for t in parts.values()))}
     return out

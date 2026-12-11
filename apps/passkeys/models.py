@@ -79,6 +79,20 @@ class UserVaultKeyset(models.Model):
     #: How the CURRENT key was set up: {how: "first"|"succession"|"fresh", seal:
     #: "passkey"|"passphrase", at, browser}. What an admin confirming a new key is shown.
     key_setup = models.JSONField(default=dict, blank=True)
+    #: The person's RSA-4096 key (docs/design/crypto-agility.md § A person's keys), beside
+    #: the P-256 one: the public JWK {kty: "RSA", n, e} and its RFC 7638 thumbprint. Made in
+    #: their browser at an unlock; its PKCS#8 is sealed with the P-256 scalar in every v3
+    #: seal (`zk.check_seal`). {} / "" until made.
+    rsa_public_jwk = models.JSONField(default=dict, blank=True)
+    rsa_kid = models.CharField(max_length=64, blank=True, default="")
+    #: The P-256 key's es256 signature over `zk.rsa_binding_msg`: what makes the RSA key the
+    #: person's, for a writer that trusts their P-256 key. {sig_alg, by_kid, sig}.
+    rsa_binding = models.JSONField(default=dict, blank=True)
+    #: TRANSITIONAL: the RSA PKCS#8 sealed under a key derived from the P-256 scalar, so a seal
+    #: made before the RSA key (v1, scalar only) still opens it. Exists only while such a seal
+    #: does (`zk.put_keyset` drops it once every seal is v3): a P-256 break would open it.
+    rsa_stash = models.JSONField(default=dict, blank=True)
+    rsa_added_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

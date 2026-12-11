@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from django.db import transaction
 
-from apps.common import crypto_registry
+from apps.common import crypto_policy, crypto_registry
 from apps.harness import device_keys
 from apps.passkeys.models import UserVaultKeyset
 
@@ -72,33 +72,70 @@ def verify(agent_id, *, kind: str, target: str, key_jkt: str, sig: str, endorser
     return verify_p1363(endorse_msg(agent_id, kind, target, key_jkt).encode(), sig, endorser_jwk)
 
 
+def _v3_signer(ks: UserVaultKeyset, by_kid: str, sig_alg: str, what: str) -> dict:
+    """The caller's own key an endorsement v3 says it is signed with (`by_kid`): their P-256
+    key for es256, their RSA key for rsa-pss-4096 — and a sig alg the policy lets a person
+    write."""
+    try:
+        crypto_policy.require("sig", sig_alg, crypto_policy.PERSON, what)
+    except crypto_policy.AlgRefused as exc:
+        raise ZkError(422, crypto_policy.AlgRefused.code, str(exc)) from None
+    if sig_alg == crypto_registry.ES256 and by_kid == device_keys.thumbprint(ks.public_jwk):
+        return ks.public_jwk
+    if sig_alg == crypto_registry.RSA_PSS_4096 and ks.rsa_kid and by_kid == ks.rsa_kid:
+        return ks.rsa_public_jwk
+    raise ZkError(422, "zk_not_your_key", f"{what}: sign with your own vault key ({sig_alg})")
+
+
 def recipients(agent, facts=None) -> list[dict]:
     """Every principal a `zks1` value for `agent` may be sealed to, with the
     public key and its thumbprint — `zk_seal.recipients_for`, labelled. `facts`:
-    `device_keys.serving_facts`, when asking for several agents."""
+    `device_keys.serving_facts`, when asking for several agents.
+
+    Each also carries its RSA-4096 key when it has one a writer may use: a machine's
+    APPROVED RSA key (`rsa_kid` is its target in a zks3 entry, and what an endorsement v3
+    of it names), a person's with its `rsa_binding` (their P-256 key's signature over it,
+    `zk.rsa_binding_msg`). A writer seals RSA to it only once that key is endorsed by a
+    key it trusts (docs/design/crypto-agility.md § Who a writer seals RSA to)."""
 
     out = [{"kind": "device", "target": k.ecdh_jkt, "label": f"{k.runner.name} · {k.label or k.kind}",
-            "public_jwk": k.ecdh_public_jwk, "key_jkt": device_keys.thumbprint(k.ecdh_public_jwk)}
+            "public_jwk": k.ecdh_public_jwk, "key_jkt": device_keys.thumbprint(k.ecdh_public_jwk),
+            **({"rsa_public_jwk": k.rsa_public_jwk, "rsa_kid": k.rsa_kid} if k.rsa_ready else {})}
            for k in zk.eligible_device_keys(agent, facts)]
     out += [{"kind": "member", "target": str(ks.user_id), "label": ks.user.email,
-             "public_jwk": ks.public_jwk, "key_jkt": device_keys.thumbprint(ks.public_jwk)}
+             "public_jwk": ks.public_jwk, "key_jkt": device_keys.thumbprint(ks.public_jwk),
+             **({"rsa_public_jwk": ks.rsa_public_jwk, "rsa_kid": ks.rsa_kid, "rsa_binding": ks.rsa_binding}
+                if ks.rsa_kid else {})}
             for ks in zk.eligible_members(agent, facts)]
     return out
 
 
-def endorsements(agent, facts=None) -> list[dict]:
-    """Every endorsement of a CURRENT recipient's CURRENT key, with the
-    endorser's public key so a client can verify it without a second read.
-    `facts`: `device_keys.serving_facts`, when asking for several agents."""
+def _live(recips: list[dict]) -> set[tuple[str, str, str, str]]:
+    """(kind, target, key, key_alg) of every current recipient's current keys: its P-256 key
+    (key_alg "", a v1 endorsement's) and its RSA key (a v3 one's; a machine's RSA target
+    is its kid)."""
+    out = set()
+    for r in recips:
+        out.add((r["kind"], r["target"], r["key_jkt"], ""))
+        if r.get("rsa_kid"):
+            target = r["rsa_kid"] if r["kind"] == "device" else r["target"]
+            out.add((r["kind"], target, r["rsa_kid"], crypto_registry.RSA_OAEP_4096))
+    return out
 
-    live = {(r["kind"], r["target"], r["key_jkt"]) for r in recipients(agent, facts)}
+
+def endorsements(agent, facts=None) -> list[dict]:
+    """Every endorsement of a CURRENT recipient's CURRENT key (v1 of its P-256 key, v3 of
+    its RSA key), with the endorser's public key so a client can verify it without a
+    second read. `facts`: `device_keys.serving_facts`, when asking for several agents."""
+
+    live = _live(recipients(agent, facts))
     # Vouched for by someone who is a member NOW: an endorser who left vouches for nobody.
     endorsers = zk.member_ids(agent, facts)
     rows = [e for e in AgentVaultEndorsement.objects.filter(agent=agent, endorser_id__in=endorsers)
             .select_related("endorser")
-            if (e.kind, e.target, e.key_jkt) in live]
+            if (e.kind, e.target, e.key_jkt, e.key_alg) in live]
     keys = _endorser_keys(rows)
-    return [_row(e, keys) for e in rows]
+    return [r for r in (_row(e, keys) for e in rows) if r is not None]
 
 
 def endorsements_of_device(agent_ids, jkt: str) -> list[dict]:
@@ -109,20 +146,34 @@ def endorsements_of_device(agent_ids, jkt: str) -> list[dict]:
     longer has a key can be verified by nobody, so it is left out."""
 
     rows = list(AgentVaultEndorsement.objects.filter(agent_id__in=list(agent_ids), kind="device", target=jkt,
-                                                     key_jkt=jkt).select_related("endorser"))
+                                                     key_jkt=jkt, key_alg="").select_related("endorser"))
     keys = _endorser_keys(rows)
     return [{**_row(e, keys), "agent_id": str(e.agent_id)} for e in rows if e.endorser_id in keys]
 
 
-def _endorser_keys(rows) -> dict[int, dict]:
-    return {ks.user_id: ks.public_jwk for ks in
-            UserVaultKeyset.objects.filter(user_id__in={e.endorser_id for e in rows})}
+def _endorser_keys(rows) -> dict[int, UserVaultKeyset]:
+    return {ks.user_id: ks for ks in UserVaultKeyset.objects.filter(user_id__in={e.endorser_id for e in rows})}
 
 
-def _row(e: AgentVaultEndorsement, keys: dict[int, dict]) -> dict:
-    return {"kind": e.kind, "target": e.target, "key_jkt": e.key_jkt, "by": str(e.endorser_id),
-            "by_email": e.endorser.email, "by_jkt": e.endorser_jkt, "by_public_jwk": keys.get(e.endorser_id),
-            "sig": e.sig}
+def _row(e: AgentVaultEndorsement, keys: dict[int, UserVaultKeyset]) -> dict | None:
+    """The endorsement as a client verifies it, with the key that signed it. A v3 one
+    signed by the endorser's RSA key also carries their P-256 key and its binding of the
+    RSA key, so a client that knows them by their P-256 key can follow it. None for a v3
+    row whose signing key the endorser no longer holds."""
+    ks = keys.get(e.endorser_id)
+    out = {"kind": e.kind, "target": e.target, "key_jkt": e.key_jkt, "by": str(e.endorser_id),
+           "by_email": e.endorser.email, "by_jkt": e.endorser_jkt, "by_public_jwk": ks.public_jwk if ks else None,
+           "sig": e.sig}
+    if not e.key_alg:
+        return out
+    out.update(v=3, key_alg=e.key_alg, sig_alg=e.sig_alg)
+    if e.sig_alg == crypto_registry.RSA_PSS_4096:
+        if ks is None or ks.rsa_kid != e.endorser_jkt:
+            return None
+        out.update(by_public_jwk=ks.rsa_public_jwk, by_ec_public_jwk=ks.public_jwk, by_rsa_binding=ks.rsa_binding)
+    elif ks is None or device_keys.thumbprint(ks.public_jwk) != e.endorser_jkt:
+        return None
+    return out
 
 
 def add(agent, *, user, items: list, own_machines_only: bool = False) -> int:
@@ -141,7 +192,9 @@ def add(agent, *, user, items: list, own_machines_only: bool = False) -> int:
         raise ZkError(403, "not_a_person",
                       "an agent's login is not a person, and vouches for no key")
     if own_machines_only:
-        mine = {k.ecdh_jkt for k in zk.eligible_device_keys(agent) if vault_members.person_of_device(k) == user.pk}
+        own = [k for k in zk.eligible_device_keys(agent) if vault_members.person_of_device(k) == user.pk]
+        # A machine is named by its ECDH thumbprint, or (an endorsement v3) by its RSA kid.
+        mine = {k.ecdh_jkt for k in own} | {k.rsa_kid for k in own if k.rsa_ready}
         for i, it in enumerate(items):
             if it.kind != "device" or str(it.target) not in mine:
                 raise ZkError(403, "zk_not_your_machine",
@@ -151,24 +204,37 @@ def add(agent, *, user, items: list, own_machines_only: bool = False) -> int:
     if ks is None:
         raise ZkError(409, "zk_no_keyset", "set up your vault key first (Settings → Security)")
     my_jkt = device_keys.thumbprint(ks.public_jwk)
-    live = {(r["kind"], r["target"]): r["key_jkt"] for r in recipients(agent)}
+    live = _live(recipients(agent))
     rows = []
     for i, it in enumerate(items):
         what = f"endorsements[{i}]"
         kind, target, key_jkt, sig = it.kind, str(it.target), it.key_jkt, it.sig
-        if it.by_jkt != my_jkt:
-            raise ZkError(422, "zk_not_your_key", f"{what}: sign with your own vault key")
-        if live.get((kind, target)) != key_jkt:
-            raise ZkError(422, "zk_invalid_target",
-                          f"{what}: {kind} {target} is not a current reader of {agent.slug} with that key")
-        if not verify(agent.pk, kind=kind, target=target, key_jkt=key_jkt, sig=sig, endorser_jwk=ks.public_jwk):
-            raise ZkError(422, "zk_bad_signature", f"{what}: the signature does not verify")
-        rows.append((kind, target, key_jkt, sig))
+        v3 = getattr(it, "v", None) == 3
+        key_alg = (it.key_alg or "") if v3 else ""
+        sig_alg = (it.sig_alg or "") if v3 else ""
+        if v3:
+            signer = _v3_signer(ks, it.by_jkt, sig_alg, what)
+            if (kind, target, key_jkt, key_alg) not in live:
+                raise ZkError(422, "zk_invalid_target",
+                              f"{what}: {kind} {target} is not a current reader of {agent.slug} with that "
+                              f"{key_alg or '?'} key")
+            if not verify_v3(agent.pk, kind=kind, target=target, key_alg=key_alg, key_kid=key_jkt,
+                             sig_alg=sig_alg, sig=sig, endorser_jwk=signer):
+                raise ZkError(422, "zk_bad_signature", f"{what}: the signature does not verify")
+        else:
+            if it.by_jkt != my_jkt:
+                raise ZkError(422, "zk_not_your_key", f"{what}: sign with your own vault key")
+            if (kind, target, key_jkt, "") not in live:
+                raise ZkError(422, "zk_invalid_target",
+                              f"{what}: {kind} {target} is not a current reader of {agent.slug} with that key")
+            if not verify(agent.pk, kind=kind, target=target, key_jkt=key_jkt, sig=sig, endorser_jwk=ks.public_jwk):
+                raise ZkError(422, "zk_bad_signature", f"{what}: the signature does not verify")
+        rows.append((kind, target, key_jkt, sig, key_alg, sig_alg, it.by_jkt))
     with transaction.atomic():
-        for kind, target, key_jkt, sig in rows:
+        for kind, target, key_jkt, sig, key_alg, sig_alg, by in rows:
             AgentVaultEndorsement.objects.update_or_create(
-                agent=agent, kind=kind, target=target, endorser=user,
-                defaults={"key_jkt": key_jkt, "endorser_jkt": my_jkt, "sig": sig})
+                agent=agent, kind=kind, target=target, endorser=user, key_alg=key_alg,
+                defaults={"key_jkt": key_jkt, "endorser_jkt": by, "sig": sig, "sig_alg": sig_alg})
         # A machine a keeper refused for want of an endorsement may now be trusted. Every
         # keeper: a workspace vault checks its machines against its agents' endorsements.
         if rows:

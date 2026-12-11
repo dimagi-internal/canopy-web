@@ -169,7 +169,9 @@ def test_a_wrap_is_written_only_in_an_alg_its_recipient_key_takes_and_policy_all
     assert e.value.code == "crypto_alg_not_allowed"
 
 
-def test_the_target_policy_keeps_p256_for_hardware_only(settings):
+def test_the_target_policy_stores_no_p256_wrap_for_anyone(settings):
+    """A vault is only as strong as its weakest stored wrap: under the end state even a
+    Secure Enclave / TPM machine takes RSA (its hardware key protects its RSA key locally)."""
     settings.CRYPTO_POLICY = crypto_policy.TARGET_POLICY
     ec_jwk = V1["inputs"]["device_pub_jwk"]
     se = SimpleNamespace(ecdh_store="secure-enclave", kind="secure-enclave")
@@ -178,26 +180,27 @@ def test_the_target_policy_keeps_p256_for_hardware_only(settings):
     kms = SimpleNamespace(ecdh_store="aws-kms", kind="aws-iam")
     unsaid = SimpleNamespace(ecdh_store="", kind="secure-enclave")
     w = V1["outputs"]["device_wrap"]
-    for dk in (se, tpm, unsaid):
-        assert vault_engine.check_wrap_for(w, ec_jwk, crypto_policy.device_principal(dk), "w")
-    for dk in (soft, kms):
+    for dk in (se, tpm, unsaid, soft, kms):
         with pytest.raises(ZkError, match="not allowed"):
             vault_engine.check_wrap_for(w, ec_jwk, crypto_policy.device_principal(dk), "w")
+    for dk in (se, tpm, soft, kms):
+        assert vault_engine.check_wrap_for(O["device_wrap"], RSA_DEVICE_JWK, crypto_policy.device_principal(dk), "w")
     with pytest.raises(ZkError, match="not allowed"):
         vault_engine.check_wrap_for(V1["outputs"]["member_wrap"], V1["inputs"]["user_pub_jwk"],
                                     crypto_policy.PERSON, "w")
     assert vault_engine.check_wrap_for(O["device_wrap"], RSA_DEVICE_JWK, crypto_policy.device_principal(soft), "w")
     assert crypto_policy.preferred("kem", crypto_policy.PERSON) == "rsa-oaep-4096"
-    assert crypto_policy.preferred("kem", crypto_policy.DEVICE_HARDWARE) == "ecdh-es"
+    assert crypto_policy.preferred("kem", crypto_policy.DEVICE_HARDWARE) == "rsa-oaep-4096"
+    assert crypto_policy.policy()["kem"]["device-hardware"] == ["rsa-oaep-4096"]
+    # Signatures are not stored ciphertext: a hardware key still signs (DPoP stays ES256).
+    assert "es256" in crypto_policy.policy()["sig"]["device-hardware"]
 
 
 def test_the_default_policy_is_the_decision_in_its_migration_form():
     p = crypto_policy.policy()
     for principal in crypto_policy.PRINCIPALS:
         assert "ecdh-es+mlkem1024" not in p["kem"][principal]  # dormant
-    assert all(p["kem"][x][0] == "rsa-oaep-4096" for x in ("person", "device-software", "device-kms",
-                                                            "conversation", "service"))
-    assert p["kem"]["device-hardware"][0] == "ecdh-es"
+    assert all(p["kem"][x][0] == "rsa-oaep-4096" for x in crypto_policy.PRINCIPALS)  # hardware-bound too
     assert all("ecdh-es" in p["kem"][x] for x in crypto_policy.PRINCIPALS)  # every stored key still works
 
 
@@ -295,12 +298,13 @@ def test_a_zks3_entry_is_refused_by_policy_per_recipient_kind(settings):
     with pytest.raises(ZkError) as e:
         zk_seal.check_sealed_value(hybrid)
     assert e.value.code == "crypto_alg_not_allowed"
+    assert zk_seal.check_sealed_value(O["sealed_value"]) == O["sealed_value"]  # the migration policy
     settings.CRYPTO_POLICY = crypto_policy.TARGET_POLICY
-    # A Secure Enclave device entry on P-256 is still allowed; a member's P-256 entry is not.
-    assert zk_seal.check_sealed_value(O["sealed_value"]) == O["sealed_value"]
-    member_p256 = _rebody(O["sealed_value"], lambda b: b["r"][1].update(kind="member", target="8"))
+    # No P-256 entry is stored under the end state, a Secure Enclave machine's included.
     with pytest.raises(ZkError, match="not allowed"):
-        zk_seal.check_sealed_value(member_p256)
+        zk_seal.check_sealed_value(O["sealed_value"])
+    rsa_only = _rebody(O["sealed_value"], lambda b: b["r"].pop(1))
+    assert zk_seal.check_sealed_value(rsa_only) == rsa_only
     with pytest.raises(ZkError, match="not allowed"):
         zk_seal.check_sealed_value(V1["outputs"]["sealed_value"])  # zks1 has a member entry
 

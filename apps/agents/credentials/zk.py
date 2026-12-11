@@ -134,6 +134,14 @@ def check_recovery_wrap(wrap, what: str = "wrap") -> dict:
 
 PBKDF2_ITERATIONS = 650000
 MAX_SEALS = 20
+#: A v3 seal's plaintext is the 32-byte P-256 scalar followed by the person's RSA-4096 key as
+#: PKCS#8 DER (about 2.37 KB; docs/design/crypto-agility.md § A person's keys).
+SEAL_V3_PKCS8 = range(2200, 2600)
+
+
+def seal_version(seal) -> int:
+    """1 (the scalar alone) or 3 (the scalar and the RSA key's PKCS#8)."""
+    return 3 if isinstance(seal, dict) and seal.get("v") == 3 else 1
 
 
 def check_seal(seal, what: str = "seal") -> dict:
@@ -141,7 +149,14 @@ def check_seal(seal, what: str = "seal") -> dict:
     "s": 16, "n": 12, "ct": 48} —, a passphrase + Secret Key seal (§4b) —
     {"alg": "2skd", "kdf": "pbkdf2-sha256", "i": 650000, "s", "n", "ct"} — or the
     person's recovery-code seal (§4c) — {"alg": "recovery", "s", "n", "ct"}.
-    canopy-web never receives a passphrase, a Secret Key or a PRF output."""
+    canopy-web never receives a passphrase, a Secret Key or a PRF output.
+
+    A v3 seal is the same object plus `"v": 3`, its `ct` the scalar AND the person's RSA
+    PKCS#8 (`SEAL_V3_PKCS8`), under the same KEK and with the v3 aad (crypto-agility.md
+    § A person's keys)."""
+    v3 = seal_version(seal) == 3
+    if v3:
+        seal = {k: v for k, v in seal.items() if k != "v"}
     alg = seal.get("alg") if isinstance(seal, dict) else None
     if alg == "prf":
         _keys(seal, {"alg", "cred", "s", "n", "ct"}, what)
@@ -161,8 +176,106 @@ def check_seal(seal, what: str = "seal") -> dict:
         raise _shape(f"{what}: alg must be 'prf', '2skd' or 'recovery'")
     _exact(seal["s"], SALT_LEN, f"{what}.s")
     _exact(seal["n"], NONCE_LEN, f"{what}.n")
-    _exact(seal["ct"], WRAPPED_LEN, f"{what}.ct")
-    return dict(seal)
+    if not v3:
+        _exact(seal["ct"], WRAPPED_LEN, f"{what}.ct")
+        return dict(seal)
+    if len(b64u_bytes(seal["ct"], f"{what}.ct")) - WRAPPED_LEN not in SEAL_V3_PKCS8:
+        raise _shape(f"{what}.ct: a v3 seal holds the 32-byte scalar and an RSA-4096 PKCS#8 key")
+    return {**seal, "v": 3}
+
+
+def rsa_binding_msg(user_id, ec_jkt: str, rsa_kid: str) -> str:
+    """What a person's P-256 vault key signs (es256) to make their RSA key theirs: a writer
+    that trusts the P-256 key trusts the RSA key through it (browser `vault/keyset.ts
+    rsaBindingMsg`, canopy `vault_record.rsa_binding_msg`)."""
+    return f"canopy-vault/v3/rsa-key|{user_id}|{ec_jkt}|{crypto_registry.RSA_OAEP_4096}|{rsa_kid}"
+
+
+def check_rsa_stash(stash, what: str = "rsa_stash") -> dict:
+    """{"alg": "scalar-hkdf", "n": 12, "ct": PKCS#8 + 16}: the RSA key sealed under a key the
+    P-256 scalar derives, for the seals made before it (transitional; see the model)."""
+    _keys(stash, {"alg", "n", "ct"}, what)
+    if stash["alg"] != "scalar-hkdf":
+        raise _shape(f"{what}: alg must be 'scalar-hkdf'")
+    _exact(stash["n"], NONCE_LEN, f"{what}.n")
+    if len(b64u_bytes(stash["ct"], f"{what}.ct")) - TAG_LEN not in SEAL_V3_PKCS8:
+        raise _shape(f"{what}.ct must hold an RSA-4096 PKCS#8 key")
+    return dict(stash)
+
+
+def checked_rsa(user, ec_jwk: dict, rsa: dict) -> dict:
+    """The person's RSA key, as `put_keyset` / `add_rsa_key` take it — {public_jwk, binding:
+    {sig_alg: "es256", by_kid, sig}, stash?} — checked: exactly RSA-4096 with e = 65537, and
+    bound by the P-256 key `ec_jwk` (its es256 signature over `rsa_binding_msg`). Returns the
+    model's fields."""
+    from . import zk_endorse  # noqa: PLC0415 — zk_endorse imports zk
+
+    if not isinstance(rsa, dict):
+        raise _shape("rsa must be an object")
+    try:
+        crypto_registry.rsa_public(rsa.get("public_jwk"))
+    except crypto_registry.ShapeError as exc:
+        raise _shape(f"rsa.public_jwk: {exc}") from None
+    jwk = {"kty": "RSA", "n": rsa["public_jwk"]["n"], "e": rsa["public_jwk"]["e"]}
+    kid = crypto_registry.kid(jwk)
+    ec_jkt = device_keys.thumbprint(ec_jwk)
+    binding = rsa.get("binding")
+    if (not isinstance(binding, dict) or set(binding) != {"sig_alg", "by_kid", "sig"}
+            or binding["sig_alg"] != crypto_registry.ES256 or binding["by_kid"] != ec_jkt):
+        raise _shape("rsa.binding must be {sig_alg: 'es256', by_kid: <your vault key's thumbprint>, sig}")
+    if not zk_endorse.verify_p1363(rsa_binding_msg(user.pk, ec_jkt, kid).encode(), binding["sig"], ec_jwk):
+        raise ZkError(422, "zk_bad_signature", "rsa.binding: your vault key's signature does not verify")
+    stash = rsa.get("stash")
+    return {"rsa_public_jwk": jwk, "rsa_kid": kid, "rsa_binding": dict(binding),
+            "rsa_stash": check_rsa_stash(stash) if stash else {}}
+
+
+def _settle_rsa(ks, rsa_fields: dict | None) -> None:
+    """Apply `rsa_fields` (from `checked_rsa`) to a keyset whose P-256 key is final, and hold
+    the invariant: a keyset with an RSA key has a v3 seal or a stash for every seal (else
+    some seal would open the scalar but never the RSA key), and keeps the stash only while a
+    v1 seal needs it. A v3 seal on a keyset with no RSA key is refused."""
+    if rsa_fields is not None:
+        if ks.rsa_kid and ks.rsa_kid != rsa_fields["rsa_kid"]:
+            raise ZkError(409, "zk_rsa_key_exists",
+                          "you already have an RSA key; it changes only with a new vault key (replace)")
+        stash = rsa_fields["rsa_stash"] or ks.rsa_stash or {}
+        if not ks.rsa_kid:
+            ks.rsa_added_at = timezone.now()
+        ks.rsa_public_jwk, ks.rsa_kid, ks.rsa_binding = (rsa_fields["rsa_public_jwk"], rsa_fields["rsa_kid"],
+                                                         rsa_fields["rsa_binding"])
+        ks.rsa_stash = stash
+    versions = {seal_version(s) for s in ks.seals}
+    if not ks.rsa_kid:
+        if 3 in versions:
+            raise _shape("a v3 seal carries your RSA key: send the RSA key with it")
+        return
+    if 1 not in versions:
+        ks.rsa_stash = {}
+    elif not ks.rsa_stash:
+        raise ZkError(422, "zk_rsa_seal_required",
+                      "every seal of a vault key with an RSA key must carry it (a v3 seal)")
+
+
+def rsa_fields_cleared() -> dict:
+    return {"rsa_public_jwk": {}, "rsa_kid": "", "rsa_binding": {}, "rsa_stash": {}, "rsa_added_at": None}
+
+
+_RSA_FIELDS = ["rsa_public_jwk", "rsa_kid", "rsa_binding", "rsa_stash", "rsa_added_at"]
+
+
+def add_rsa_key(user, *, rsa: dict) -> UserVaultKeyset:
+    """Register the person's RSA key beside their P-256 one, with no passkey step-up: the
+    binding (their P-256 key's signature) is what proves it theirs, so a stolen session can
+    neither add nor change one. Once: a second, different RSA key is 409. The seals are not
+    touched; the stash keeps the key reachable from every seal until each is v3."""
+    with transaction.atomic():
+        ks = UserVaultKeyset.objects.select_for_update().filter(user=user).first()
+        if ks is None:
+            raise ZkError(409, "zk_no_keyset", "set up your vault key first (Settings → Security)")
+        _settle_rsa(ks, checked_rsa(user, ks.public_jwk, rsa))
+        ks.save(update_fields=[*_RSA_FIELDS, "updated_at"])
+    return ks
 
 
 # ---- who may hold a wrap ---------------------------------------------------------
@@ -341,12 +454,20 @@ def settle_keeper_rotation(vault) -> None:
         vault.save(update_fields=["keeper_rotate"])
 
 
-def forget_device_wraps(device_key) -> int:
-    """A device's ECDH key changed: its wraps were to the old key (and bound to
-    the old thumbprint), so they are useless — drop them; it shows as pending."""
+def forget_device_wraps(device_key, *, only: tuple[str, ...] | None = None, keep: tuple[str, ...] = ()) -> int:
+    """A device's ECDH (or RSA) key changed: its wraps to the old key (bound to the old
+    thumbprint) are useless — drop them; it shows as pending. `only`: drop just the wraps
+    of those algs (an RSA key changed); `keep`: drop all but those (an ECDH key changed,
+    and its RSA wraps still open)."""
 
-    deleted, _ = AgentVaultWrap.objects.filter(device_key=device_key).delete()
-    more, _ = VaultKeyWrap.objects.filter(device_key=device_key).delete()
+    agent_rows = AgentVaultWrap.objects.filter(device_key=device_key)
+    vault_rows = VaultKeyWrap.objects.filter(device_key=device_key)
+    if only is not None:
+        agent_rows, vault_rows = agent_rows.filter(wrap__alg__in=only), vault_rows.filter(wrap__alg__in=only)
+    if keep:
+        agent_rows, vault_rows = agent_rows.exclude(wrap__alg__in=keep), vault_rows.exclude(wrap__alg__in=keep)
+    deleted, _ = agent_rows.delete()
+    more, _ = vault_rows.delete()
     return deleted + more
 
 
@@ -543,7 +664,8 @@ def wrap_route(agent, device_key) -> str:
         return "keeper"
     if zk_endorse.endorsements_of_device([agent.pk], device_key.ecdh_jkt):
         newest = (AgentVaultEndorsement.objects
-                  .filter(agent=agent, kind="device", target=device_key.ecdh_jkt, key_jkt=device_key.ecdh_jkt)
+                  .filter(agent=agent, kind="device", target=device_key.ecdh_jkt, key_jkt=device_key.ecdh_jkt,
+                          key_alg="")
                   .order_by("-created_at").values_list("created_at", flat=True).first())
         if newest is not None and timezone.now() - newest < KEEPER_GRACE:
             return "keeper"
@@ -669,7 +791,7 @@ def _setup(how: str, seals: list, browser: str) -> dict:
 
 
 def put_keyset(user, *, public_jwk: dict, seals: list, replace: bool = False,
-               succession: dict | None = None, browser: str = ""):
+               succession: dict | None = None, browser: str = "", rsa: dict | None = None):
     """Create or extend the caller's keyset. Changing the PUBLIC key is a new
     identity: it needs `replace`, and drops every member wrap to the old one
     (those agents then list the person as pending). With `succession` ({issued_at,
@@ -678,6 +800,10 @@ def put_keyset(user, *, public_jwk: dict, seals: list, replace: bool = False,
     admin is asked. Without one it is a fresh start (`replaced_at`), which an admin
     must confirm. `browser` (a short description of the browser) is kept with how the
     key was set up, for that admin.
+
+    `rsa` ({public_jwk, binding, stash?}, `checked_rsa`): the person's RSA key, bound by
+    `public_jwk`. Kept when omitted; dropped with the P-256 key it was bound to, unless a
+    new one comes with the new key (`_settle_rsa` holds the seal invariant).
 
     A login that is not a person writes one only as an agent's TEST vault key
     (`login_test_key.check_keyset_write`): passphrase seals only, and a second one only
@@ -717,6 +843,7 @@ def put_keyset(user, *, public_jwk: dict, seals: list, replace: bool = False,
             raise _shape(f"seals[{i}]: a second seal for the same passkey")
         creds.add(seal["cred"])
         checked.append(seal)
+    rsa_fields = checked_rsa(user, jwk, rsa) if rsa is not None else None
     with transaction.atomic():
         ks = UserVaultKeyset.objects.select_for_update().filter(user=user).first()
         _test_key_check(ks is not None)  # again under the lock: two first writes make one key
@@ -730,8 +857,10 @@ def put_keyset(user, *, public_jwk: dict, seals: list, replace: bool = False,
                 # A test key's new key starts with nothing the old one was given.
                 login_test_key.drop_held(user)
         if ks is None:
-            ks = UserVaultKeyset.objects.create(user=user, public_jwk=jwk, seals=checked,
-                                                key_setup=_setup("first", checked, browser))
+            ks = UserVaultKeyset(user=user, public_jwk=jwk, seals=checked,
+                                 key_setup=_setup("first", checked, browser))
+            _settle_rsa(ks, rsa_fields)
+            ks.save()
         else:
             changed = ks.public_jwk != jwk
             if changed:
@@ -744,6 +873,11 @@ def put_keyset(user, *, public_jwk: dict, seals: list, replace: bool = False,
                 else:
                     ks.replaced_at = timezone.now()
                     ks.key_setup = _setup("fresh", checked, browser)
+                # The RSA key was bound to the old P-256 key: it goes with it.
+                for field, value in rsa_fields_cleared().items():
+                    setattr(ks, field, value)
             ks.public_jwk, ks.seals = jwk, checked
-            ks.save(update_fields=["public_jwk", "seals", "replaced_at", "successions", "key_setup", "updated_at"])
+            _settle_rsa(ks, rsa_fields)
+            ks.save(update_fields=["public_jwk", "seals", "replaced_at", "successions", "key_setup",
+                                   *_RSA_FIELDS, "updated_at"])
     return ks
