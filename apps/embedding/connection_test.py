@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from canopy_sdk import conformance, fetch
+from canopy_sdk import conformance, contract, fetch
 
 from apps.host_grants import client_identity, outbound, self_host
 
@@ -122,10 +122,13 @@ def _pasted_key_rows(pems, *, allow_rsa: bool) -> list[Row]:
             rows.append(Row(name, "pass", "Ed25519 (EdDSA)"))
         elif isinstance(key, ec.EllipticCurvePublicKey) and key.curve.name == "secp256r1":
             rows.append(Row(name, "pass", "P-256 (ES256)"))
+        elif isinstance(key, rsa.RSAPublicKey) and key.key_size >= contract.RSA_MIN_BITS:
+            rows.append(Row(name, "pass", f"RSA-{key.key_size} (PS256)"))
         elif isinstance(key, rsa.RSAPublicKey):
             rows.append(Row(name, "pass" if allow_rsa else "fail",
-                            "RSA — fine for visitor assertions" if allow_rsa
-                            else "RSA cannot sign an ID-JAG; use Ed25519 or P-256"))
+                            f"RSA-{key.key_size} — fine for visitor assertions; a new key should be RSA-4096"
+                            if allow_rsa
+                            else f"RSA-{key.key_size} cannot sign an ID-JAG; use RSA-{contract.RSA_MIN_BITS} (PS256)"))
         else:
             rows.append(Row(name, "fail", f"unsupported key type {type(key).__name__}"))
     return rows

@@ -89,8 +89,9 @@ class HostConfig:
     other site.
     """
 
-    #: The host's signing key (PEM or loaded key; Ed25519 or P-256). Signs the
-    #: visitor assertion AND the ID-JAG — canopy verifies both with the same key.
+    #: The host's signing key (PEM or loaded key; RSA-4096, Ed25519 or P-256 — it
+    #: signs PS256, EdDSA or ES256 accordingly). Signs the visitor assertion AND
+    #: the ID-JAG — canopy verifies both with the same key.
     signing_key: object
     #: Where the visitor assertion is addressed: the canopy deployment's base URL
     #: (e.g. ``https://labs.connect.dimagi.com/canopy``). Also where the host
@@ -137,6 +138,12 @@ class HostConfig:
     #: ``reply_webhook_url``): the ``aud`` ``canopy_sdk.host.replies.verify_reply``
     #: requires. Empty = the host takes no reply push.
     reply_url: str = ""
+    #: The algorithms this host accepts on what canopy signs (client assertions,
+    #: execution / subject / view statements, replies, DPoP proofs) and on its own
+    #: ID-JAGs: ``contract.GRANT_ALGORITHMS`` narrowed by policy
+    #: (``contract.restrict_algorithms``). ``None`` accepts all of them; e.g.
+    #: ``["PS256"]`` once canopy and this host have both moved to RSA keys.
+    accepted_algorithms: Sequence[str] | None = None
 
     def __post_init__(self):
         set_ = object.__setattr__
@@ -150,6 +157,8 @@ class HostConfig:
         set_(self, "runner_requirements",
              contract.parse_runner_requirements(list(self.runner_requirements)))
         set_(self, "workspace", contract.parse_workspace_claim(self.workspace or None))
+        set_(self, "accepted_algorithms",
+             contract.restrict_algorithms(contract.GRANT_ALGORITHMS, self.accepted_algorithms))
         if not 0 < self.assertion_ttl <= contract.ASSERTION_MAX_LIFETIME:
             raise ValueError(f"assertion_ttl must be 1..{contract.ASSERTION_MAX_LIFETIME}s")
         if not 0 < self.id_jag_ttl <= contract.ID_JAG_MAX_LIFETIME:
@@ -223,3 +232,10 @@ class HostConfig:
 
     def tools_for_scopes(self, scopes) -> frozenset[str]:
         return contract.tools_for_scopes(scopes, self.scope_tools)
+
+
+def accepted_algorithms(config) -> tuple[str, ...]:
+    """The JWS algorithms ``config`` accepts — a ``HostConfig``'s
+    ``accepted_algorithms``, or the whole contract set for any other object a
+    caller passes as a config."""
+    return tuple(getattr(config, "accepted_algorithms", None) or contract.GRANT_ALGORITHMS)

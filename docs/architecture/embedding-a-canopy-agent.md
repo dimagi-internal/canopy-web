@@ -137,10 +137,11 @@ link and neither tenant can see the other's record.
 
 ## 2. Keep the private key private
 
-Generate a key pair on your side (Ed25519 is the simplest):
+Generate a key pair on your side. RSA-4096 (signing `PS256`) is what the crypto policy asks for;
+Ed25519 and P-256 keys still work but are being retired:
 
 ```bash
-openssl genpkey -algorithm ed25519 -out canopy-signing.pem
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out canopy-signing.pem
 openssl pkey -in canopy-signing.pem -pubout
 ```
 

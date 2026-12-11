@@ -967,7 +967,7 @@ wheels = [
 
 [[package]]
 name = "dimagi-canopy"
-version = "0.41.1"
+version = "0.42.0"
 source = { editable = "sdk/python" }
 dependencies = [
     { name = "pyjwt", extra = ["crypto"] },

@@ -22,6 +22,7 @@ import base64
 import hashlib
 
 import jwt
+from canopy_sdk import contract
 from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_context, get_http_headers
 
@@ -131,7 +132,7 @@ class FakeLabs:
         proof = headers.get("dpop", "")
         try:
             jwk = jwt.get_unverified_header(proof)["jwk"]
-            claims = jwt.decode(proof, jwt.PyJWK.from_dict(jwk).key, algorithms=["EdDSA", "ES256"])
+            claims = jwt.decode(proof, jwt.PyJWK.from_dict(jwk).key, algorithms=list(contract.GRANT_ALGORITHMS))
         except Exception as exc:  # noqa: BLE001
             return f"bad proof {exc}"
         if client_identity.thumbprint(jwk) != client_identity.dpop_jkt():

@@ -199,6 +199,14 @@ def test_an_rsa_key_is_fine_for_assertions_but_not_for_grants(tenant, monkeypatc
     assert row["status"] == "fail" and "ID-JAG" in row["detail"]
 
 
+def test_an_rsa_4096_key_is_fine_for_grants(tenant, monkeypatch):
+    _wire(monkeypatch, Host())
+    granting = _site(tenant, "rsa-granting", public_keys=[public_pem(generate_private_key("PS256"))],
+                     host_issuer=ISSUER, host_mcp_resource=RESOURCE)
+    row = _by_name(_test(tenant["owner"], granting).json())["pasted_key[0]_type"]
+    assert row["status"] == "pass" and "PS256" in row["detail"]
+
+
 def test_a_private_address_is_never_fetched(tenant, monkeypatch):
     import requests
 

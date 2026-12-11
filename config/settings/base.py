@@ -635,8 +635,9 @@ FIELD_ENCRYPTION_ACCEPT_LEGACY = env.bool("FIELD_ENCRYPTION_ACCEPT_LEGACY", defa
 # is in Secrets Manager for historical uniformity; there is no security reason to
 # copy that here, and keeping it plain removes a manual step per deployment.)
 # canopy as an OAuth CLIENT of a host site (host grant contract v1,
-# docs/architecture/host-grant-contract.md). Two private keys, both EdDSA
-# (Ed25519) or ES256 PEMs, and deliberately two:
+# docs/architecture/host-grant-contract.md). Two private keys, each an RSA-4096
+# (PS256, what the crypto policy asks for) or a legacy Ed25519 (EdDSA) or P-256
+# (ES256) PEM — the algorithm follows the key — and deliberately two:
 #   * the CLIENT key signs canopy's `private_key_jwt` client assertion when it
 #     redeems a host-issued ID-JAG; its public half is canopy's JWKS
 #     ({CANOPY_PUBLIC_BASE_URL}/oauth/jwks.json), named by canopy's Client ID
@@ -659,10 +660,21 @@ CANOPY_OAUTH_EPHEMERAL_KEYS = env.bool("CANOPY_OAUTH_EPHEMERAL_KEYS", default=DE
 # host grant contract a host site implements. This key signs the ID-JAGs
 # canopy issues for its own pages; its public half is served at
 # {CANOPY_PUBLIC_BASE_URL}/oauth/host/jwks.json, which is what the `canopy-web`
-# Host site's JWKS URL names. Ed25519 or P-256 PEM. "PLACEHOLDER" / empty =
+# Host site's JWKS URL names. RSA-4096 (or legacy Ed25519 / P-256) PEM. "PLACEHOLDER" / empty =
 # off (every host endpoint answers 503 and no grant is issued); with
 # CANOPY_OAUTH_EPHEMERAL_KEYS (dev, tests) one is generated per process.
 CANOPY_HOST_SIGNING_KEY = env("CANOPY_HOST_SIGNING_KEY", default="").replace("\\n", "\n")
+# Public halves of host signing keys retired by a rotation, pipe-separated PEMs:
+# still published and still verifying the ID-JAGs signed before the switch.
+CANOPY_HOST_RETIRED_PUBLIC_KEYS = env("CANOPY_HOST_RETIRED_PUBLIC_KEYS", default="")
+# The JWS algorithms canopy accepts on what host sites sign (visitor assertions,
+# ID-JAGs, sign-offs, site documents and every other site request), and, as a
+# host of its own MCP, on what canopy's client keys sign. Comma-separated; empty
+# = every algorithm the contract allows (canopy_sdk.contract). The crypto policy
+# moves every key to PS256 over RSA-4096; once every site and canopy's own keys
+# have moved, narrowing this (e.g. to "PS256,RS256") turns EdDSA and ES256 off
+# without a release. Hardware-bound device keys (DPoP) are not governed by it.
+CANOPY_ACCEPTED_JWS_ALGORITHMS = env.list("CANOPY_ACCEPTED_JWS_ALGORITHMS", default=[])
 # The dedicated user canopy's LIVE PROBE acts as at canopy's own MCP (the probe
 # of the `canopy-web` host site; apps/host_grants/live_probe.py). Non-secret. Empty
 # = the probe endpoint 404s. The user is created by tokens/0026_probe_user: a

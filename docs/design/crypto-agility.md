@@ -383,11 +383,29 @@ enforce. The hybrid `ecdh-es+mlkem1024` is already phase 1 of that.
   prime search, vectors only); implementations import them, they do not re-derive them.
 - P-256 ephemerals and nonces are fixed as in zk-v1.
 
+## Service signing keys
+
+The keys services sign JWS with to each other follow the same policy: canopy's OAuth client and
+DPoP keys, canopy-web's own host key, and every host site's signing key (visitor assertions,
+ID-JAGs, site requests). The SDK (`canopy_sdk.contract`, `canopy_sdk.keys`) accepts `PS256`
+(RSASSA-PSS, SHA-256, MGF1-SHA-256, 32-byte salt) over RSA of at least 4096 bits beside the
+legacy `EdDSA` and `ES256`, and a signer's algorithm follows its key, so moving a party is a key
+swap. A JWKS publishes an RSA key with its RFC 7638 thumbprint as `kid`, so old and new verify
+side by side through the rollover window (retired public keys stay published). An RSA key under
+4096 bits never verifies a `PS256` signature; `RS256` stays for visitor assertions only, for
+sites that registered an RSA key before this.
+
+What each verifier accepts is policy, not code: `CANOPY_ACCEPTED_JWS_ALGORITHMS` on canopy-web
+(`assertions.allowed_algorithms`, `host_grants.id_jag_algorithms`, and canopy-web as its own host),
+`CANOPY_HOST["ACCEPTED_ALGORITHMS"]` on a host (`HostConfig.accepted_algorithms`). Both only narrow
+the contract's set (`contract.restrict_algorithms`). The order of a move, and the secrets, are
+`docs/runbooks/jws-signing-keys.md`.
+
 ## Out of scope
 
 - Post-quantum (deferred by the decision; `ecdh-es+mlkem1024` stays dormant and readable).
 - DPoP (`ES256` from device keys) and passkeys: authentication, not encryption at rest; DPoP keys
-  in hardware stay P-256, and software ones can move to `PS256` with the JOSE libraries later.
+  in hardware stay P-256. Software DPoP keys may be RSA (`PS256`), below.
 - The listen relay (`relaycrypto.py`): in transit only, P-256; same registry later.
 - Writer MACs on connection envelopes (static-static ECDH + HMAC): authentication only; they move
   with the connections key.

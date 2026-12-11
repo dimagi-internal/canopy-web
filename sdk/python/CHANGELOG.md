@@ -2,6 +2,36 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.42.0 — 2026-12-11
+
+**PS256 over RSA-4096: switching a party's algorithm is swapping its key.**
+
+The crypto policy rules out Ed25519 and the NIST curves for keys we hold. Every JWS in the
+contract now also accepts `PS256` (RSASSA-PSS, SHA-256, MGF1-SHA-256, 32-byte salt) over an RSA
+key of at least 4096 bits, and the algorithm a party signs with follows from its configured key.
+
+- `contract.GRANT_ALGORITHMS` and `ASSERTION_ALGORITHMS` include `PS256`. New:
+  `TARGET_ALGORITHMS` (`PS256`), `LEGACY_ALGORITHMS` (`EdDSA`, `ES256`), `RSA_MIN_BITS` (4096),
+  and `restrict_algorithms(base, accepted)`, the policy switch that turns a legacy algorithm off
+  without a release (it only narrows; an unknown name is an error).
+- `keys`: an RSA-4096 private key loads and signs `PS256`; RSA under 4096 bits is refused for
+  signing, and a `PS256` signature is never verified by one (`public_key_for`, and every
+  verifier that takes PEMs, via `too_weak_for`). `public_jwk` publishes RSA keys with their
+  RFC 7638 thumbprint as `kid`; `contract.jwk_thumbprint` takes RSA JWKs.
+  `generate_private_key()` now defaults to `PS256` (RSA-4096); pass `"EdDSA"` / `"ES256"` for
+  a legacy key.
+- `HostConfig.accepted_algorithms` (Django: `CANOPY_HOST["ACCEPTED_ALGORITHMS"]`, a list or a
+  comma string): what the host accepts on everything canopy signs (client assertions, execution,
+  subject and view statements, replies, DPoP proofs) and on its own ID-JAGs, also what its
+  metadata advertises. Unset accepts all of `GRANT_ALGORITHMS`.
+- `verify_dpop_proof(..., algorithms=)`: a software DPoP key may be RSA (`PS256`); a
+  hardware-bound key stays ES256.
+- Conformance: an RSA JWK of at least 4096 bits passes for a grant-signing host, with its `kid`
+  checked as the thumbprint; a smaller one only for a site that signs visitor assertions alone.
+
+Moving a host: deploy this version (it verifies both), set the new RSA-4096 key as the signing
+key and the old public key in `RETIRED_KEYS`, then drop the retired key after the window.
+
 ## 0.41.1 — 2026-12-02
 
 **An on-demand capability's broker can launch only the stack's instance type.**

@@ -27,7 +27,9 @@ trusted — whoever held it could sign for anyone at every host site. Here a
 host trusts canopy's keys only to say "this request is canopy", and a grant
 naming a user is signed by the HOST's key, which never leaves the host.
 
-Asymmetric only: EdDSA (Ed25519) or ES256 (P-256), chosen by the key's type.
+Asymmetric only: PS256 (RSA-4096, what the crypto policy asks for), or a
+legacy EdDSA (Ed25519) or ES256 (P-256) key, chosen by the key's type — so
+moving canopy to RSA is swapping the configured key.
 Keys come from settings (Secrets Manager in a deployment); "PLACEHOLDER" and
 empty read as UNCONFIGURED, which is a real state — the deployment is simply not
 a client of any host. In dev and tests an ephemeral key is generated per
@@ -81,9 +83,7 @@ def _load_private(name: str):
         return None
     with _lock:
         if name not in _ephemeral:
-            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-            _ephemeral[name] = Ed25519PrivateKey.generate()
+            _ephemeral[name] = keys.generate_private_key()  # RSA-4096, PS256
         return _ephemeral[name]
 
 

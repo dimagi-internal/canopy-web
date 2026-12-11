@@ -99,9 +99,9 @@ def check_metadata(issuer: str, resource: str, *, fetch_json: Callable[[str], di
 
 def check_jwks(jwks_url: str, *, fetch_json: Callable[[str], dict] | None = None,
                allow_rsa: bool = False) -> Report:
-    """The host's published signing keys. RSA is tolerated only for a key that
-    signs visitor ASSERTIONS alone (``allow_rsa``); an ID-JAG key must be EdDSA
-    or ES256."""
+    """The host's published signing keys: RSA of at least ``RSA_MIN_BITS``
+    (PS256), Ed25519 or P-256. A smaller RSA key is tolerated only for a key that
+    signs visitor ASSERTIONS alone (``allow_rsa``)."""
     get = fetch_json or fetch.get_json
     report = Report()
     try:
@@ -121,10 +121,14 @@ def check_jwks(jwks_url: str, *, fetch_json: Callable[[str], dict] | None = None
         report.add(f"{label}_public_only", not (contract.PRIVATE_JWK_MEMBERS & set(jwk)),
                    "a published key must carry no private members")
         kty = jwk.get("kty")
-        allowed = {"OKP", "EC"} | ({"RSA"} if allow_rsa else set())
-        report.add(f"{label}_asymmetric", kty in allowed, f"kty {kty!r}")
+        report.add(f"{label}_asymmetric", kty in ("OKP", "EC", "RSA"), f"kty {kty!r}")
+        if kty == "RSA":
+            bits = _rsa_bits(jwk)
+            report.add(f"{label}_rsa_size", bits >= contract.RSA_MIN_BITS or allow_rsa,
+                       f"an RSA key signs PS256 only at {contract.RSA_MIN_BITS} bits or more "
+                       f"(this one: {bits}); smaller RSA keys may sign visitor assertions alone")
         report.add(f"{label}_signing", jwk.get("use") in (None, "sig"), "use must be sig")
-        if kty in ("OKP", "EC"):
+        if kty in ("OKP", "EC") or (kty == "RSA" and _rsa_bits(jwk) >= contract.RSA_MIN_BITS):
             try:
                 ok = jwk.get("kid") == contract.jwk_thumbprint(jwk)
                 report.add(f"{label}_kid_is_thumbprint", ok,
@@ -132,6 +136,19 @@ def check_jwks(jwks_url: str, *, fetch_json: Callable[[str], dict] | None = None
             except contract.ContractError as exc:
                 report.add(f"{label}_kid_is_thumbprint", False, exc.message)
     return report
+
+
+def _rsa_bits(jwk: dict) -> int:
+    """The modulus size of a published RSA JWK, 0 when unreadable."""
+    import base64
+
+    n = jwk.get("n")
+    if not isinstance(n, str):
+        return 0
+    try:
+        return int.from_bytes(base64.urlsafe_b64decode(n + "=" * (-len(n) % 4)), "big").bit_length()
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 # --- the grant ------------------------------------------------------------------------------

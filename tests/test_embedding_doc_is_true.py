@@ -455,8 +455,8 @@ def test_canopy_uses_the_sdks_constants_not_copies():
     assert client_identity.CLIENT_ASSERTION_TYPE is contract.CLIENT_ASSERTION_TYPE
     assert host_grants.ID_JAG_TYP is contract.ID_JAG_TYP
     assert host_gateway.ACTOR_HEADER is contract.ACTOR_HEADER
-    assert assertions.ALLOWED_ALGORITHMS == list(contract.ASSERTION_ALGORITHMS)
-    assert host_grants.ID_JAG_ALGORITHMS == list(contract.GRANT_ALGORITHMS)
+    assert assertions.allowed_algorithms() == list(contract.ASSERTION_ALGORITHMS)
+    assert host_grants.id_jag_algorithms() == list(contract.GRANT_ALGORITHMS)
     assert assertions.MAX_LIFETIME_SECONDS == contract.ASSERTION_MAX_LIFETIME
     assert host_grants.MAX_ID_JAG_LIFETIME == contract.ID_JAG_MAX_LIFETIME
     assert host_grants.MAX_TOKEN_SECONDS == contract.ACCESS_TOKEN_MAX_LIFETIME

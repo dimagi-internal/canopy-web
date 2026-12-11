@@ -32,7 +32,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from . import contract
 from .contract import ContractError, normalize_url
 from .jose import new_jti, sign, unverified_header
-from .keys import load_private_key, public_jwk
+from .keys import load_private_key, public_jwk, too_weak_for
 
 #: Where canopy takes a host's contact updates, and its erasures, under its base URL.
 UPDATE_PATH = "/api/sites/contacts"
@@ -261,6 +261,8 @@ def _verify(token: str, keys: Sequence, typ: str, required, *, audiences: Iterab
     claims = None
     last: Exception | None = None
     for key in keys:
+        if too_weak_for(key, header.get("alg")):
+            continue
         try:
             claims = jwt.decode(token, key, algorithms=list(algorithms), audience=wanted, leeway=leeway,
                                 options={"require": list(required), "verify_aud": True, "verify_exp": True})

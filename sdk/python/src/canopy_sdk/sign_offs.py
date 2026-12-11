@@ -49,7 +49,7 @@ from urllib.parse import quote
 from . import contract
 from .contract import ContractError, constant_time_equal, normalize_url
 from .jose import decode, new_jti, sign, unverified_header
-from .keys import load_private_key, public_jwk, public_key_for
+from .keys import load_private_key, public_jwk, public_key_for, too_weak_for
 
 #: Where a site asks, under canopy's base URL; a request's status is ``PATH/<id>``.
 PATH = "/api/sites/sign-offs"
@@ -295,6 +295,8 @@ def verify_request(token: str, keys: Sequence, *, audiences: Iterable[str], aski
     claims = None
     last: Exception | None = None
     for key in keys:
+        if too_weak_for(key, header.get("alg")):
+            continue
         try:
             claims = jwt.decode(token, key, algorithms=list(algorithms), audience=wanted, leeway=leeway,
                                 options={"require": list(REQUEST_REQUIRED_CLAIMS),

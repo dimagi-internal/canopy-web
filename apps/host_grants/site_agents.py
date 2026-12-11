@@ -117,7 +117,7 @@ def verify_request(token: str):
 
     try:
         claims = wire.verify_request(token, keys, audiences=audiences(), spend_jti=spend,
-                                     algorithms=assertions.ALLOWED_ALGORITHMS)
+                                     algorithms=assertions.allowed_algorithms())
     except wire.SiteAgentsError as exc:
         raise SiteAgentsRefused(exc.code, exc.message, 400 if exc.code in ("malformed", "bad_alg") else 401) from exc
     if claims.get("iss") != app.name:

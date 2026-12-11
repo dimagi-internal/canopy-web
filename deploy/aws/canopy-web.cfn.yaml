@@ -263,7 +263,7 @@ Resources:
 
   # canopy-web as a HOST of its own MCP (apps/host_grants/self_host.py): signs the
   # ID-JAGs canopy issues for its own pages, so agents there call canopy's own
-  # /api/mcp/ as the visitor. Ed25519 or P-256 private key PEM. Born
+  # /api/mcp/ as the visitor. RSA-4096 (or legacy Ed25519 / P-256) private key PEM. Born
   # "PLACEHOLDER", which the app reads as unset (every host endpoint 503s and no
   # grant is issued) — set the real value with put-secret-value, then force a
   # new deployment.
@@ -271,6 +271,22 @@ Resources:
     Type: AWS::SecretsManager::Secret
     Properties:
       Name: canopy-web/host-signing-key
+      SecretString: "PLACEHOLDER"
+
+  # The public halves a key rotation retired (docs/runbooks/jws-signing-keys.md),
+  # pipe-separated PEMs, kept published and verifying through the rollover window.
+  # Not secret, but they move with the keys they shadow. Born "PLACEHOLDER", which
+  # the app reads as none.
+  OauthClientRetiredPublicKeys:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: canopy-web/oauth-client-retired-public-keys
+      SecretString: "PLACEHOLDER"
+
+  HostRetiredPublicKeys:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: canopy-web/host-retired-public-keys
       SecretString: "PLACEHOLDER"
 
   # Slack front door (apps/slack). Born "PLACEHOLDER", which the app reads as
@@ -573,6 +589,8 @@ Resources:
             - { Name: CANOPY_OAUTH_CLIENT_KEY, ValueFrom: !Ref OauthClientKey }
             - { Name: CANOPY_OAUTH_DPOP_KEY, ValueFrom: !Ref OauthDpopKey }
             - { Name: CANOPY_HOST_SIGNING_KEY, ValueFrom: !Ref HostSigningKey }
+            - { Name: CANOPY_OAUTH_CLIENT_RETIRED_PUBLIC_KEYS, ValueFrom: !Ref OauthClientRetiredPublicKeys }
+            - { Name: CANOPY_HOST_RETIRED_PUBLIC_KEYS, ValueFrom: !Ref HostRetiredPublicKeys }
             - { Name: SLACK_CLIENT_SECRET, ValueFrom: !Ref SlackClientSecret }
             - { Name: SLACK_SIGNING_SECRET, ValueFrom: !Ref SlackSigningSecret }
             - { Name: FIELD_ENCRYPTION_KEY, ValueFrom: !Ref FieldEncryptionKey }

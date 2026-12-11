@@ -52,6 +52,7 @@ from .. import contract
 from ..contract import ContractError, constant_time_equal
 from ..jose import decode, unverified_header, verify_dpop_proof
 from ..keys import public_key_for
+from .config import accepted_algorithms
 from ..stores import MemoryJtiStore, Replayed
 from .client_keys import ClientKeyResolver, MetadataError
 from .execution import _get, _headers
@@ -145,11 +146,11 @@ def verify_subject(request, *, config, client_keys=None, replay_store=None, meth
     keys = client_keys if client_keys is not None else _default_keys
     jtis = replay_store if replay_store is not None else _default_jtis
     try:
-        header = unverified_header(raw)
+        header = unverified_header(raw, algorithms=accepted_algorithms(config))
         if header.get("typ") != contract.SUBJECT_TYP:
             raise ContractError("bad_typ", "not a canopy subject statement")
         jwk = keys.key_for(client_id, header.get("kid"))
-        key = public_key_for(jwk, header["alg"])
+        key = public_key_for(jwk, header["alg"], algorithms=accepted_algorithms(config))
         claims = decode(raw, key, algorithms=[header["alg"]], audience=[resource],
                         required=contract.SUBJECT_REQUIRED_CLAIMS, leeway=contract.LEEWAY_SECONDS)
         contract.check_lifetime(claims, contract.SUBJECT_MAX_LIFETIME, what="a subject statement")
@@ -176,6 +177,7 @@ def verify_subject(request, *, config, client_keys=None, replay_store=None, meth
         raise SubjectRefused("no_proof", "send exactly one DPoP proof with a subject statement")
     try:
         jkt, proof_jti, proof_iat = verify_dpop_proof(proofs[0], htm=_method(request, method), htu=resource,
+                                                      algorithms=accepted_algorithms(config),
                                                       access_token=None, now=now)
     except ContractError as exc:
         raise SubjectRefused("bad_proof", exc.message) from exc

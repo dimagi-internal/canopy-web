@@ -33,7 +33,7 @@ from .. import contract
 from ..contract import ContractError, constant_time_equal
 from ..jose import verify_dpop_proof
 from ..stores import JtiStore, Replayed, TokenStore
-from .config import HostConfig
+from .config import HostConfig, accepted_algorithms
 
 log = logging.getLogger("canopy_sdk.host")
 
@@ -107,6 +107,7 @@ class ResourceVerifier:
             raise DPoPRefused("no_proof", "send exactly one DPoP proof with a DPoP-bound token")
         try:
             jkt, jti, iat = verify_dpop_proof(proofs[0], htm=method, htu=self.config.resource,
+                                              algorithms=accepted_algorithms(self.config),
                                               access_token=access_token, now=now)
         except ContractError as exc:
             raise DPoPRefused(exc.code, exc.message) from exc

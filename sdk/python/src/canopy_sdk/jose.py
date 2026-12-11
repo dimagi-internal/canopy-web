@@ -74,7 +74,7 @@ def decode(token: str, key, *, algorithms, audience=None, required=(), leeway: i
 
 
 def sign(claims: dict, key, *, headers: dict | None = None) -> str:
-    """Sign with the algorithm the key's type dictates (EdDSA or ES256)."""
+    """Sign with the algorithm the key's type dictates (PS256, EdDSA or ES256)."""
     import jwt
 
     return jwt.encode(claims, key, algorithm=alg_for(key), headers=headers or None)
@@ -110,20 +110,22 @@ def make_dpop_proof(key, htm: str, htu: str, *, access_token: str | None = None,
 
 
 def verify_dpop_proof(proof, *, htm: str, htu: str, access_token: str | None = None,
-                      now: float | None = None) -> tuple[str, str, int]:
+                      now: float | None = None,
+                      algorithms=contract.GRANT_ALGORITHMS) -> tuple[str, str, int]:
     """Verify a DPoP proof. Returns ``(jkt, jti, iat)``; the CALLER consumes the jti.
 
     Checks ``typ``, an allowed ``alg``, an embedded PUBLIC key of the matching
     shape, the signature against that key, ``htm``, ``htu``, ``iat`` within
     ±60s, a ``jti``, and — when an access token is presented — ``ath``. At the
     token endpoint (no access token) a proof carrying ``ath`` is refused.
+    ``algorithms`` is the verifier's accepted set (``contract.restrict_algorithms``).
     """
-    header = unverified_header(proof)
+    header = unverified_header(proof, algorithms=algorithms)
     if header.get("typ") != contract.DPOP_TYP:
         raise ContractError("bad_proof", "a DPoP proof must have typ dpop+jwt")
     alg = header["alg"]
     jwk = header.get("jwk")
-    key = public_key_for(jwk, alg)
+    key = public_key_for(jwk, alg, algorithms=algorithms)
     # The leeway lets PyJWT's own "iat is not in the future" check absorb the
     # same skew the window below allows; the window is the real freshness rule.
     claims = decode(proof, key, algorithms=[alg], required=contract.DPOP_REQUIRED_CLAIMS,

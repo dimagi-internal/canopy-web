@@ -38,8 +38,8 @@ def test_the_lifetime_caps_are_the_contracts():
 
 
 def test_only_asymmetric_algorithms_anywhere():
-    assert set(contract.GRANT_ALGORITHMS) == {"EdDSA", "ES256"}
-    assert set(contract.ASSERTION_ALGORITHMS) == {"EdDSA", "ES256", "RS256"}
+    assert set(contract.GRANT_ALGORITHMS) == {"PS256", "EdDSA", "ES256"}
+    assert set(contract.ASSERTION_ALGORITHMS) == {"PS256", "EdDSA", "ES256", "RS256"}
     for alg in contract.ASSERTION_ALGORITHMS:
         assert not alg.startswith("HS") and alg != "none"
 
@@ -50,7 +50,7 @@ def test_the_thumbprint_is_rfc_7638_rfc_8037_appendix_a3():
     assert contract.jwk_thumbprint({**jwk, "kid": "x", "use": "sig"}) == contract.jwk_thumbprint(jwk)
 
 
-@pytest.mark.parametrize("jwk", [{"kty": "RSA", "n": "x", "e": "AQAB"}, {"kty": "OKP"}, {}, "nope"])
+@pytest.mark.parametrize("jwk", [{"kty": "RSA", "n": "x"}, {"kty": "oct", "k": "x"}, {"kty": "OKP"}, {}, "nope"])
 def test_a_thumbprint_of_an_unusable_key_is_refused(jwk):
     with pytest.raises(ContractError):
         contract.jwk_thumbprint(jwk)
@@ -129,7 +129,7 @@ def test_select_key_is_unambiguous_or_nothing():
     assert select_key([{**a, "use": "enc"}], a["kid"]) is None
 
 
-def test_load_private_key_refuses_rsa():
+def test_load_private_key_refuses_rsa_under_4096_bits():
     from cryptography.hazmat.primitives.asymmetric import rsa
 
     with pytest.raises(ContractError):

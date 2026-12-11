@@ -66,7 +66,7 @@ def _fetch(app, url: str) -> wire.SiteNeeds:
     except assertions.AssertionError_ as exc:
         raise wire.SiteDocumentError(exc.code, exc.message) from exc
     return wire.verify_site_document(token, keys, site_name=app.name,
-                                     algorithms=assertions.ALLOWED_ALGORITHMS)
+                                     algorithms=assertions.allowed_algorithms())
 
 
 def _keys(app, url: str) -> tuple[str, str]:
@@ -242,7 +242,7 @@ def _published_keys(jwks_url: str, token: str) -> list:
 
 def _verifies(token: str, keys: list, name: str) -> bool:
     try:
-        wire.verify_site_document(token, keys, site_name=name, algorithms=assertions.ALLOWED_ALGORITHMS)
+        wire.verify_site_document(token, keys, site_name=name, algorithms=assertions.allowed_algorithms())
     except wire.SiteDocumentError as exc:
         if exc.code == "bad_signature":
             return False

@@ -15,6 +15,7 @@ from datetime import timedelta
 import httpx2
 import jwt
 from asgiref.sync import async_to_sync
+from canopy_sdk import contract
 from django.contrib.auth.models import User
 from django.utils import timezone
 from fastmcp import FastMCP
@@ -107,7 +108,7 @@ class HostMCP:
         try:
             jwk = jwt.get_unverified_header(proof)["jwk"]
             claims = jwt.decode(proof, jwt.PyJWK.from_dict(jwk).key,
-                                algorithms=["EdDSA", "ES256"])
+                                algorithms=list(contract.GRANT_ALGORITHMS))
         except Exception as exc:  # noqa: BLE001
             return f"bad proof {exc}"
         if jwt.get_unverified_header(proof).get("typ") != "dpop+jwt":

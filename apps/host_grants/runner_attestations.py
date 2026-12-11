@@ -62,7 +62,7 @@ def verify_request(token: str):
 
     try:
         claims = wire.verify_request(token, keys, audiences=audiences(), asking=False, spend_jti=spend,
-                                     algorithms=assertions.ALLOWED_ALGORITHMS)
+                                     algorithms=assertions.allowed_algorithms())
     except wire.SignOffError as exc:
         raise SiteAgentsRefused(exc.code, exc.message, 400 if exc.code == "malformed" else 401) from exc
     if claims.get("iss") != app.name:

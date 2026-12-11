@@ -44,10 +44,16 @@ log = logging.getLogger(__name__)
 # builds against too — so canopy and every host read ONE definition. Re-exported
 # under the names this module has always had.
 
-#: Signature algorithms canopy will accept. Asymmetric ONLY: with a symmetric
-#: alg the verification key is the signing key, so publishing a "public" key
-#: would publish the ability to sign.
-ALLOWED_ALGORITHMS = list(contract.ASSERTION_ALGORITHMS)
+
+def allowed_algorithms() -> list[str]:
+    """Signature algorithms canopy will accept from a site: the contract's
+    assertion set narrowed by `CANOPY_ACCEPTED_JWS_ALGORITHMS`. Asymmetric ONLY:
+    with a symmetric alg the verification key is the signing key, so publishing
+    a "public" key would publish the ability to sign. A policy that leaves
+    nothing, or names an unknown algorithm, raises: it fails closed."""
+    policy = getattr(settings, "CANOPY_ACCEPTED_JWS_ALGORITHMS", None) or None
+    return list(contract.restrict_algorithms(contract.ASSERTION_ALGORITHMS, policy))
+
 
 #: The longest an assertion may live. Short because it is used once, at the
 #: start of a session, and a longer window is only useful to someone who
@@ -149,7 +155,7 @@ def verify(token: str, *, app) -> dict:
         audience=audience(),
         label=app.name,
         spend_jti=lambda claims: _spend_jti(app, claims),
-        algorithms=ALLOWED_ALGORITHMS,
+        algorithms=allowed_algorithms(),
         leeway=LEEWAY_SECONDS,
         max_lifetime=MAX_LIFETIME_SECONDS,
     )

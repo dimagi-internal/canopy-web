@@ -31,8 +31,8 @@ def authorization_server_metadata(config: HostConfig, base: dict | None = None) 
     doc["grant_types_supported"] = _union(doc.get("grant_types_supported"), contract.JWT_BEARER_GRANT)
     doc["token_endpoint_auth_methods_supported"] = _union(
         doc.get("token_endpoint_auth_methods_supported"), contract.TOKEN_ENDPOINT_AUTH_METHOD)
-    doc["token_endpoint_auth_signing_alg_values_supported"] = list(contract.GRANT_ALGORITHMS)
-    doc["dpop_signing_alg_values_supported"] = list(contract.GRANT_ALGORITHMS)
+    doc["token_endpoint_auth_signing_alg_values_supported"] = list(config.accepted_algorithms)
+    doc["dpop_signing_alg_values_supported"] = list(config.accepted_algorithms)
     doc["scopes_supported"] = _union(doc.get("scopes_supported"), *sorted(config.scope_tools))
     if config.probe_enabled:
         # A namespaced extension field (RFC 8414 §2 allows them): where canopy
@@ -49,7 +49,7 @@ def protected_resource_metadata(config: HostConfig, base: dict | None = None) ->
     doc["authorization_servers"] = _union(doc.get("authorization_servers"), config.issuer)
     doc.setdefault("bearer_methods_supported", ["header"])
     if config.grant_enabled:
-        doc["dpop_signing_alg_values_supported"] = list(contract.GRANT_ALGORITHMS)
+        doc["dpop_signing_alg_values_supported"] = list(config.accepted_algorithms)
     # scopes_supported is left as the host wrote it. An interactive MCP client
     # (Claude Code) registers for exactly this list, and a host's registration
     # typically accepts only its sign-in scopes -- adding the grant's tool scopes

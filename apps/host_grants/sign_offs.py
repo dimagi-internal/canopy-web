@@ -77,7 +77,7 @@ def verify_request(token: str, *, sign_off_id: str | None = None):
     audiences = create_audiences() if asking else status_audiences(sign_off_id)
     try:
         claims = wire.verify_request(token, keys, audiences=audiences, asking=asking, spend_jti=spend,
-                                     algorithms=assertions.ALLOWED_ALGORITHMS)
+                                     algorithms=assertions.allowed_algorithms())
     except wire.SignOffError as exc:
         status = 422 if exc.code == wire.BAD_RETURN_URL else 400 if exc.code in ("malformed", "bad_alg") else 401
         raise SiteAgentsRefused(exc.code, exc.message, status) from exc

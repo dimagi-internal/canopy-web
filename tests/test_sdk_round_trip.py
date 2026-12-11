@@ -87,8 +87,8 @@ def _clean():
 class Host:
     """A host built ONLY from `canopy_sdk.host` — no canopy code on this side."""
 
-    def __init__(self):
-        self.key = generate_private_key("EdDSA")
+    def __init__(self, alg="EdDSA"):
+        self.key = generate_private_key(alg)
         self.config = HostConfig(
             signing_key=self.key,
             canopy_base_url=assertions.audience(),
@@ -142,8 +142,9 @@ class Host:
 
 
 @pytest.fixture()
-def host(monkeypatch):
-    h = Host()
+def host(request, monkeypatch):
+    # A legacy (EdDSA) host by default; parametrize `host` indirectly for one on RSA (PS256).
+    h = Host(getattr(request, "param", "EdDSA"))
     monkeypatch.setattr(outbound, "get_json", h.get_json)
     monkeypatch.setattr(outbound, "post_form", h.post_form)
     monkeypatch.setattr(outbound, "check_url", lambda url, what="URL": url)
@@ -242,6 +243,7 @@ def _turn_for_the_visitor(site, visitor):
                                initiator_kind="user", capability="connect")
 
 
+@pytest.mark.parametrize("host", ["EdDSA", "PS256"], indirect=True)
 def test_the_sdk_host_and_canopy_complete_the_whole_contract(site, host):
     # 1 + 2: arrival and redemption, across the real seam.
     r = _arrive(host)

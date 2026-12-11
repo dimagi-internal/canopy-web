@@ -29,6 +29,7 @@ from __future__ import annotations
 import jwt
 from canopy_sdk import contract
 from canopy_sdk.contract import ContractError, normalize_url
+from canopy_sdk.keys import too_weak_for
 from django.conf import settings
 from django.core.cache import cache
 from django.http import HttpRequest, JsonResponse
@@ -76,12 +77,15 @@ def verify(token: str):
         raise SiteLeaseRefused(400, "malformed", "the body is not a compact JWS") from exc
     if header.get("typ") != TYP:
         raise SiteLeaseRefused(401, "bad_typ", f"this request must have typ {TYP}")
-    if header.get("alg") not in assertions.ALLOWED_ALGORITHMS:
+    accepted = assertions.allowed_algorithms()
+    if header.get("alg") not in accepted:
         raise SiteLeaseRefused(400, "bad_alg", "unsupported signing algorithm")
     claims, last = None, None
     for key in keys:
+        if too_weak_for(key, header.get("alg")):
+            continue
         try:
-            claims = jwt.decode(token, key, algorithms=list(assertions.ALLOWED_ALGORITHMS), audience=audiences(),
+            claims = jwt.decode(token, key, algorithms=accepted, audience=audiences(),
                                 leeway=contract.LEEWAY_SECONDS,
                                 options={"require": list(REQUIRED), "verify_aud": True, "verify_exp": True})
             break

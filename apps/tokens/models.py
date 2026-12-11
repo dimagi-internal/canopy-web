@@ -314,7 +314,7 @@ class AppCredential(models.Model):
     #: the new key alongside the old, switch the signer, then drop the old one.
     #: A single column would make every rotation an outage.
     #:
-    #: Public keys only, and `assertions.ALLOWED_ALGORITHMS` is asymmetric-only
+    #: Public keys only, and `assertions.allowed_algorithms()` is asymmetric-only
     #: for the reason that matters: with a symmetric algorithm the verification
     #: key IS the signing key, so a column called "public" would hold the
     #: ability to forge.

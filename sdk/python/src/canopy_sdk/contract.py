@@ -53,18 +53,55 @@ TOKEN_ENDPOINT_AUTH_METHOD = "private_key_jwt"
 #: symmetric algorithm the verification key is the signing key, so publishing a
 #: "public" key would publish the ability to sign. RS256 is accepted here (and
 #: only here) because early hosts registered RSA keys for the assertion.
-ASSERTION_ALGORITHMS: tuple[str, ...] = ("EdDSA", "ES256", "RS256")
+ASSERTION_ALGORITHMS: tuple[str, ...] = ("PS256", "EdDSA", "ES256", "RS256")
 #: What every OTHER JWT in the contract may use: the ID-JAG, canopy's client
-#: assertion, and every DPoP proof. Never RSA, never HMAC.
-GRANT_ALGORITHMS: tuple[str, ...] = ("EdDSA", "ES256")
+#: assertion, and every DPoP proof. Never RSA PKCS#1 v1.5, never HMAC.
+GRANT_ALGORITHMS: tuple[str, ...] = ("PS256", "EdDSA", "ES256")
+
+#: The algorithm new keys sign with: RSASSA-PSS, SHA-256, MGF1-SHA-256, a 32-byte
+#: salt (RFC 7518 §3.5 — PyJWT's ``PS256`` is exactly this), over an RSA key of at
+#: least ``RSA_MIN_BITS``. The crypto policy rules out Ed25519 and the NIST curves
+#: for keys we hold, so a key a party generates today is RSA-4096.
+TARGET_ALGORITHMS: tuple[str, ...] = ("PS256",)
+#: Still verified so keys already deployed keep working through a rotation window.
+#: A verifier turns them off by narrowing its accepted set (``restrict_algorithms``),
+#: not by a new release. Hardware-bound DPoP keys (Secure Enclave, TPM) can only
+#: sign ES256 and keep it.
+LEGACY_ALGORITHMS: tuple[str, ...] = ("EdDSA", "ES256")
+#: The smallest RSA modulus a PS256 key may have, signing or verifying.
+RSA_MIN_BITS = 4096
 
 #: Key type and curve each grant algorithm needs, so a proof cannot pair
 #: ``alg: ES256`` with an Ed25519 key (or the reverse) and slip through a
-#: library's key coercion.
-KEY_SHAPES: dict[str, tuple[str, str]] = {
+#: library's key coercion. An RSA key has no curve.
+KEY_SHAPES: dict[str, tuple[str, str | None]] = {
+    "PS256": ("RSA", None),
     "EdDSA": ("OKP", "Ed25519"),
     "ES256": ("EC", "P-256"),
 }
+
+
+def restrict_algorithms(base: Iterable[str], accepted: Iterable[str] | None) -> tuple[str, ...]:
+    """``base`` narrowed to what a verifier's policy ``accepted`` — the switch that
+    turns a legacy algorithm off without a release. ``None`` accepts all of
+    ``base``. An algorithm outside ``base`` is never added: policy can only take
+    away. Raises ``ValueError`` if nothing is left, or ``accepted`` names an
+    algorithm the contract does not know (a typo must not read as "accept none")."""
+    base = tuple(base)
+    if accepted is None:
+        return base
+    if isinstance(accepted, str):
+        accepted = [a.strip() for a in accepted.split(",")]
+    wanted = {a for a in accepted if a}
+    unknown = wanted - set(ASSERTION_ALGORITHMS) - set(GRANT_ALGORITHMS)
+    if unknown:
+        raise ValueError(f"unknown JWS algorithm(s): {', '.join(sorted(unknown))}")
+    out = tuple(a for a in base if a in wanted)
+    if not out:
+        raise ValueError(f"no accepted algorithm is left of {list(base)}")
+    return out
+
+
 #: The private members of a JWK. A "public" JWK carrying one is a key leak at
 #: best and a confused sender at worst; refused either way.
 PRIVATE_JWK_MEMBERS = frozenset({"d", "p", "q", "dp", "dq", "qi", "k"})
@@ -443,7 +480,7 @@ def constant_time_equal(a, b) -> bool:
 
 
 def jwk_thumbprint(jwk: Mapping) -> str:
-    """RFC 7638 SHA-256 thumbprint of a public OKP or EC JWK.
+    """RFC 7638 SHA-256 thumbprint of a public OKP, EC or RSA JWK.
 
     It is the ``kid`` canopy (and a host) publish, and the ``jkt`` a host binds a
     DPoP token to (``cnf.jkt``), so it must be the value any other library
@@ -454,6 +491,8 @@ def jwk_thumbprint(jwk: Mapping) -> str:
         members = ("crv", "kty", "x")
     elif kty == "EC":
         members = ("crv", "kty", "x", "y")
+    elif kty == "RSA":
+        members = ("e", "kty", "n")
     else:
         raise ContractError("bad_key", f"unsupported key type {kty!r}")
     if not all(isinstance(jwk.get(m), str) for m in members):
