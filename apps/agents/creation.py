@@ -153,8 +153,8 @@ def creator_administers(created, creator) -> None:
 
 def _agent_of_login(user):
     """The agent `user` is the own login of (`initiator._agent_login_of`), or None."""
-    slug = who._agent_login_of(user) if user is not None else None
-    return Agent.objects.filter(slug=slug).select_related("owner").first() if slug else None
+    found = who._agent_login_of(user) if user is not None else None
+    return Agent.objects.filter(pk=found.pk).select_related("owner").first() if found is not None else None
 
 
 def _may_create(person, home) -> bool:

@@ -18,19 +18,26 @@ Routes, bodies and size limits are `api.py` / `schemas.py` and the OpenAPI schem
 
 ## Rules
 
-- **Creating is exactly an agent turn's gate.** `api.create_agent_task` runs
-  `turn_gates.check_shape`, `resolve_target`, `check_asker` and `clis.refusal`, so a
-  route here can never be wider than `POST /api/harness/turns/`. The task and ONE turn
+- **Creating is an agent turn's gate, or one agent asking another (below).** `api.create_agent_task` runs
+  `turn_gates.check_shape`, `resolve_target`, `check_asker` and `clis.refusal`, so for
+  a person this route is never wider than `POST /api/harness/turns/`. The task and ONE turn
   are written in one transaction (`services.enqueue_turn` with `origin: api`,
   `idempotency_key: agent-task:<id>`, `origin_ref: {"agent_task": "<id>"}`).
 - **A reader who may not read it gets a 404, never a 403**, so a task's existence does
   not leak (`api._task_or_404`). `input` is returned only to the agent's own login
   (`api._out`).
-- **Only the agent's own login submits a result**: its PAT, or the login canopy issues
-  a runner for one turn (`turn_agent_tokens`). Anyone else who can read the task gets
-  a 403. A confined turn (a caller's read mode or host site) reaches canopy as its
-  asker, not as the agent, so it cannot submit: agent tasks are for turns that run as
-  the agent.
+- **Only the agent itself submits a result**: its own login (its PAT, or the login
+  canopy issues a runner for one turn, `turn_agent_tokens`), or the turn that holds the
+  task, through its caller token on MCP. Anyone else who can read the task gets a 403.
+- **A turn held to a caller token answers its OWN task and no other.** Such a turn
+  reaches canopy as its asker, so `api._role` judges it by its turn: it is the agent for
+  the one task in its `origin_ref`, and a confined one is nobody for any other, the
+  asker's own tasks included. A confined turn's profile gains `get_agent_task`,
+  `submit_agent_task_result` and `ToolSearch` (`published_profiles.with_agent_task`), in
+  the envelope the guard enforces and in the token alike, and loses its `entry`: a
+  read-mode entry starts on an email thread and a task has none, so the session starts
+  from the task's prompt. A sensitive turn gets neither tool, and a profile that no
+  longer resolves stays `deny_all`.
 - **A refused result keeps the task open.** The result is validated against
   `output_schema` (`services.result_errors`); a failure is a 422 whose `errors` lists
   `{path, message}` so the agent fixes each path and submits again.
@@ -42,6 +49,32 @@ Routes, bodies and size limits are `api.py` / `schemas.py` and the OpenAPI schem
   (`harness/turn_gates.py`).
 - Tenancy derives from the agent (`agent.workspace`), as an agent turn's does, so a
   moved agent takes its tasks.
+
+## One agent asks another
+
+**This is how an agent asks an agent for something**, not an email to its mailbox
+(`canopy agent ask`). Agents of one organisation often live in different workspaces and
+are members only of their own, so `agents/agent_ask.py` lets an agent signed in as itself
+create a task for an agent in another workspace of the **same tenant tree**:
+
+- **It gets what its verified email would get, and no more.** THE rule grades it on the
+  target's own access list, where it counts as a known, proven sender
+  (`agent_ask.known_sender`), so the contact and domain lines that match its mail match
+  its ask. Typically that is read mode; it is the whole agent only where a line says
+  write. Nothing is granted and no line is added.
+- **Anything else is the 404 of a missing agent**: another organisation, an access list
+  that admits no such sender, a sender the target's workspace blocked, an agent in a
+  lowered role. A person is never let in this way.
+- An agent that IS a member of the target's workspace, in any role, is graded as a member.
+- **The grade belongs to the task, not the login**: only a turn holding a task canopy
+  wrote for that agent, created by that login, has it. It is asked again at the claim and
+  for a follow-up.
+- The asking agent reads, long-polls and cancels its own task without being a member.
+- The receiving agent sees who asks: `who.agent_login`, `who.agent_workspace`, and
+  `who.on_behalf_of`, the person that agent was working for when there is one.
+- **Nobody is handed the session.** Once the task has ended, the turn-end settle archives
+  it whatever its closing words say, unless they carry a `For <Agent>'s owner:` line
+  (`canopy_sessions.ownership.classify`).
 
 ## The completion rule
 
@@ -56,7 +89,9 @@ soon"), so a turn's end is never read as an answer. Two rails hold the rule:
    it) fails the task; any other end sends a follow-up turn (`services._nudge`) — a
    fresh agent turn with `origin_ref: {"agent_task": id, "agent_task_nudge": n}`,
    `parent` the ended turn, canopy as its initiator accountable to the task's creator
-   — up to `MAX_NUDGES`; the next end fails the task. A follow-up is not a send into
+   — up to `MAX_NUDGES`. Canopy's own turn has the whole agent, so when the first turn was
+   confined, or another agent asked from outside, the follow-up keeps that asker instead
+   (`services._held_to_its_asker`) and can never be wider than the ask; the next end fails the task. A follow-up is not a send into
    the ended turn's session: that is a person's chat send path (its ACL, sealing and
    authorship), and a nudge has no person behind it. On a laptop runner a turn
    finishes as soon as its session exists while the agent works on in it, so nothing

@@ -9,10 +9,13 @@ Every route is also an MCP tool, which is how the agent reaches them.
 Who may call (docs/architecture/agent-tasks.md):
 
 - create — whoever may enqueue a turn for the agent (`agent.work`: the same gates
-  `POST /api/harness/turns/` runs, in the same order);
-- read — its creator, the agent's admins, and the agent's own login (its PAT or
-  the login canopy issued for one turn); anyone else gets a 404;
-- result — the agent's own login only, while the task is open;
+  `POST /api/harness/turns/` runs, in the same order); and another agent of the same
+  organisation, as itself, when the target's access list admits its verified mail
+  (`agents.agent_ask`);
+- read — its creator, the agent's admins, and the agent itself: its own login (its PAT
+  or the login canopy issued for one turn), or the confined turn that holds the task;
+  anyone else gets a 404;
+- result — the agent itself only, while the task is open;
 - cancel — its creator or the agent's admins.
 """
 from __future__ import annotations
@@ -26,8 +29,13 @@ from ninja.errors import HttpError
 from apps.api.auth import session_auth
 from apps.api.errors import TYPE_CONFLICT, TYPE_PAYLOAD_TOO_LARGE, TYPE_VALIDATION, ProblemError, refusals
 from apps.api.route_gates import gate
-from apps.harness import clis, turn_gates
+from apps.agents import agent_ask
+from apps.agents.models import Agent
+from apps.harness import clis, sensitivity, turn_gates
+from apps.harness import initiator as who
+from apps.harness.models import Turn
 from apps.harness.schemas import TurnIn
+from apps.tokens import kinds
 from apps.workspaces import permissions as perms
 
 from . import services
@@ -39,17 +47,48 @@ router = Router(auth=session_auth, tags=["agent-tasks"])
 AGENT, ADMIN, CREATOR = "agent", "admin", "creator"
 
 
+def _caller_turn(request: HttpRequest) -> Turn | None:
+    """The turn whose caller token this request carries, or None for any other request."""
+    if kinds.of_request(request) is not kinds.KINDS[kinds.CALLER_TOKEN]:
+        return None
+    return Turn.objects.filter(pk=request.auth_credential.get("turn_id") or None).first()
+
+
 def _role(request: HttpRequest, task: AgentTask) -> str | None:
     user = request.user
     agent = task.agent
+    turn = _caller_turn(request)
+    if turn is not None:
+        # A caller token's request runs as the turn's ASKER, so it is judged by the turn first: it is the agent for
+        # the one task the turn holds. A confined turn is nobody for any other, its asker's own tasks included.
+        holds = (turn.origin_ref or {}).get("agent_task") == str(task.pk) and turn.agent_id == task.agent_id
+        if holds and not sensitivity.is_sensitive(turn):
+            return AGENT
+        if turn.capability:
+            return None
     if agent.is_own_login(user):
         return AGENT
     if agent.is_admin(user):
         return ADMIN
-    if (task.created_by_id is not None and task.created_by_id == getattr(user, "pk", None)
-            and perms.can(user, agent.workspace_id, perms.READ)):
-        return CREATOR
+    if task.created_by_id is not None and task.created_by_id == getattr(user, "pk", None):
+        asking = agent_ask.asking_agent(user)
+        if perms.can(user, agent.workspace_id, perms.READ) or (
+                asking is not None and agent_ask.same_tree(asking, agent)):
+            return CREATOR
     return None
+
+
+def _asked_from_outside(request: HttpRequest, slug: str):
+    """`(agent, initiator)` when this is another agent of the same organisation asking as itself, and `slug`'s access
+    list admits its verified mail (`agent_ask.may_ask`); None for everyone else, who meet an agent turn's own gates."""
+    if agent_ask.asking_agent(request.user) is None or kinds.speaks_for_a_turn(request):
+        return None
+    agent = Agent.objects.select_related("workspace").filter(slug=slug).first()
+    if agent is None:
+        return None
+    initiator = who.for_request(request, via="api")
+    verified = initiator.kind == who.USER and initiator.assurance in turn_gates.TURN_MODE_VERIFIED
+    return (agent, initiator) if agent_ask.may_ask(request.user, agent, verified=verified) else None
 
 
 def _task_or_404(request: HttpRequest, task_id: uuid.UUID) -> tuple[AgentTask, str]:
@@ -78,7 +117,7 @@ def _too_large(what: str, limit: int) -> ProblemError:
 
 
 @router.post("/", response={201: AgentTaskCallOut, **refusals(422)}, summary="Give an agent a task and get a structured result")
-@gate("agent.work", kind="turn")  # the same gates as enqueue_turn
+@gate("agent.work", "agent-login", kind="turn")  # enqueue_turn's gates; or ANOTHER agent's login, as a known sender
 def create_agent_task(request: HttpRequest, payload: AgentTaskCallIn):
     """Ask an agent to do one task and answer with JSON that validates against
     `output_schema`. Queues one turn for the agent; poll `get_agent_task` (with
@@ -89,20 +128,27 @@ def create_agent_task(request: HttpRequest, payload: AgentTaskCallIn):
     of its skills to use. Read-and-answer only: the agent is told to take no
     outbound action. `output_schema` must be a valid JSON Schema (422); `input` is at
     most 1 MiB as JSON (413). Who may create one: whoever may enqueue a turn for
-    the agent.
+    the agent; and another agent in the same organisation, signed in as itself, when
+    the agent's access list would answer its email (the turn gets what that email
+    would get). This is how one agent asks another for something.
     An `output_schema` that is not a JSON Schema, or a turn the agent's rules refuse, is a 422."""
     # A TurnIn for the gates enqueue_turn runs, so this route can never be wider.
     turn_in = TurnIn(agent_slug=payload.agent, origin="api", idempotency_key="agent-task",
                      routing=payload.routing, parent=payload.parent)
     turn_gates.check_shape(turn_in)
-    agent, workspace = turn_gates.resolve_target(request, turn_in)
+    outside = _asked_from_outside(request, payload.agent)
+    if outside is not None:
+        (agent, initiator), workspace = outside, None
+    else:
+        agent, workspace = turn_gates.resolve_target(request, turn_in)
     if why := services.schema_problem(payload.output_schema):
         raise ProblemError(422, "Invalid output_schema", type_=TYPE_VALIDATION, detail=why)
     if services.json_size(payload.output_schema) > services.MAX_SCHEMA_BYTES:
         raise _too_large("output_schema", services.MAX_SCHEMA_BYTES)
     if services.json_size(payload.input) > services.MAX_INPUT_BYTES:
         raise _too_large("input", services.MAX_INPUT_BYTES)
-    initiator = turn_gates.check_asker(request, turn_in, agent)
+    if outside is None:
+        initiator = turn_gates.check_asker(request, turn_in, agent)
     if (refused := clis.refusal(agent, "")) is not None:
         raise HttpError(422, refused)
     task = services.create(
@@ -114,13 +160,14 @@ def create_agent_task(request: HttpRequest, payload: AgentTaskCallIn):
 
 
 @router.get("/{task_id}", response=AgentTaskCallOut, summary="Read an agent task (long-poll with wait_s)")
-@gate("self", "agent-admin", "agent-login")  # its creator, the agent's admins, the agent itself
+@gate("self", "agent-admin", "agent-login", "caller-token")  # its creator, the agent's admins, the agent itself
 def get_agent_task(request: HttpRequest, task_id: uuid.UUID, wait_s: int = Query(0, ge=0, le=20)):
     """An agent task's status, its `result` once done and `error` once failed or
     cancelled. `wait_s` (0–20) long-polls: the request returns as soon as the status
     changes from the one it had, else after `wait_s`.
 
-    Called by the agent itself (its own login), this is how it READS its task:
+    Called by the agent itself (its own login, or the confined turn that holds this
+    task), this is how it READS its task:
     `instructions`, `input` and `output_schema`, and the task becomes `running`. It
     then answers with `submit_agent_task_result`. Readable by its creator, the
     agent's admins and the agent's own login; 404 for anyone else."""
@@ -132,13 +179,14 @@ def get_agent_task(request: HttpRequest, task_id: uuid.UUID, wait_s: int = Query
 
 
 @router.post("/{task_id}/result", response=AgentTaskCallOut, summary="Submit an agent task's result")
-@gate("agent-login", kind="turn")
+@gate("agent-login", "caller-token", kind="turn")  # the confined turn that holds THIS task, through MCP
 def submit_agent_task_result(request: HttpRequest, task_id: uuid.UUID, payload: AgentTaskResultIn):
     """The agent's answer to its task — the ONLY way a task completes. `result` must
     validate against the task's `output_schema`: if it does not, 422 with `errors`, a
     list of `{path, message}` (`path` a JSON Pointer into `result`, "" for the whole
     of it), and the task stays open — fix every path and submit again. Valid → the
-    task is `done`. Only the agent's own login, while the task is queued or running
+    task is `done`. Only the agent itself (its own login, or the confined turn that
+    holds this task), while the task is queued or running
     (409 once it has ended); at most 1 MiB as JSON (413)."""
     task, role = _task_or_404(request, task_id)
     if role != AGENT:

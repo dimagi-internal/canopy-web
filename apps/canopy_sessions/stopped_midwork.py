@@ -61,6 +61,8 @@ def judge(session: Session, now) -> tuple[str, Turn | None]:
     last = turns.order_by("-created_at").first()
     if last is None or last.status != Turn.DONE or turns.filter(status__in=list(Turn.NON_TERMINAL)).exists():
         return "", None
+    if (task := ownership.task_held_by(last)) is not None and task.status in (task.DONE, task.CANCELLED):
+        return "", None  # submitting the result IS the end of an agent task's turn: no closing words are owed
     newest = _unanswered_tool_row(session, binding)
     if newest is None or _person_in(session, turns) or RunnerDrill.objects.filter(turn__in=turns).exists():
         return "", None

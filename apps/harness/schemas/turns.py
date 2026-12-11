@@ -117,6 +117,8 @@ class InitiatorOut(Schema):
     # The user is an AGENT'S OWN LOGIN (its slug), not a person; `self` when it is
     # this turn's own agent — the agent started this turn itself (e.g. testing).
     agent_login: str | None = None
+    # That agent's workspace: an agent asking from another one is not a member here.
+    agent_workspace: str | None = None
     self: bool = False
     # On an agent's turn: the person it was working for — {user, relationship (to the
     # agent receiving the work), via_agent, turn} — or null when it acted on its own.

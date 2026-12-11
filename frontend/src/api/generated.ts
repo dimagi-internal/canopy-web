@@ -10129,7 +10129,9 @@ export interface paths {
          *     of its skills to use. Read-and-answer only: the agent is told to take no
          *     outbound action. `output_schema` must be a valid JSON Schema (422); `input` is at
          *     most 1 MiB as JSON (413). Who may create one: whoever may enqueue a turn for
-         *     the agent.
+         *     the agent; and another agent in the same organisation, signed in as itself, when
+         *     the agent's access list would answer its email (the turn gets what that email
+         *     would get). This is how one agent asks another for something.
          *     An `output_schema` that is not a JSON Schema, or a turn the agent's rules refuse, is a 422.
          */
         readonly post: operations["create_agent_task"];
@@ -10152,7 +10154,8 @@ export interface paths {
          *     cancelled. `wait_s` (0–20) long-polls: the request returns as soon as the status
          *     changes from the one it had, else after `wait_s`.
          *
-         *     Called by the agent itself (its own login), this is how it READS its task:
+         *     Called by the agent itself (its own login, or the confined turn that holds this
+         *     task), this is how it READS its task:
          *     `instructions`, `input` and `output_schema`, and the task becomes `running`. It
          *     then answers with `submit_agent_task_result`. Readable by its creator, the
          *     agent's admins and the agent's own login; 404 for anyone else.
@@ -10181,7 +10184,8 @@ export interface paths {
          *     validate against the task's `output_schema`: if it does not, 422 with `errors`, a
          *     list of `{path, message}` (`path` a JSON Pointer into `result`, "" for the whole
          *     of it), and the task stays open — fix every path and submit again. Valid → the
-         *     task is `done`. Only the agent's own login, while the task is queued or running
+         *     task is `done`. Only the agent itself (its own login, or the confined turn that
+         *     holds this task), while the task is queued or running
          *     (409 once it has ended); at most 1 MiB as JSON (413).
          */
         readonly post: operations["submit_agent_task_result"];
@@ -28848,6 +28852,8 @@ export interface components {
             readonly agent?: string | null;
             /** Agent Login */
             readonly agent_login?: string | null;
+            /** Agent Workspace */
+            readonly agent_workspace?: string | null;
             /**
              * Self
              * @default false

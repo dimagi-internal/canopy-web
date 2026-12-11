@@ -581,6 +581,13 @@ def _is_heading(line: str) -> bool:
     return len(bare) < 45 and (line.strip().endswith(":") or line.strip().startswith(("**", "#")))
 
 
+def task_held_by(turn):
+    """The agent task (`apps.agent_tasks`) `turn` was started to answer, or None."""
+    from apps.agents import agent_ask  # noqa: PLC0415 — only a session being judged pays for it
+
+    return agent_ask.task_of(turn, turn.acting_agent)
+
+
 def classify(session: Session, *, empty_is_inert: bool = True) -> tuple[str, str]:
     """`(verdict, why)` for a session nobody is driving. INERT: nothing running or queued,
     no dialog waiting, its last turn finished cleanly, and its last reply (an agent's)
@@ -607,8 +614,16 @@ def classify(session: Session, *, empty_is_inert: bool = True) -> tuple[str, str
         return UNSURE, "no turn of it to judge by"
     if last.status != Turn.DONE:
         return UNSURE, f"its last turn ended {last.status}"
+    task = task_held_by(last)
+    if task is not None and task.status in task.OPEN:
+        return UNSURE, "its agent task is still open"
     rows = transcript_read.with_last_reply(Session.objects.filter(pk=session.pk))
     text, agent_last = transcript_read.last_reply_of(rows.first() or session, binding)
+    if task is not None:
+        # The answer went to whoever asked, as the task's result, or the ask is over: its closing words wait on
+        # nobody, unless they name something for the agent's owner.
+        owners = _owner_lines(text or "") if agent_last else []
+        return (ASKS, one_line(" / ".join(owners))) if owners else (INERT, f"its agent task is {task.status}")
     if not agent_last or not text:
         return UNSURE, "its last reply is not an agent's, or could not be read"
     if _asks_something(text):

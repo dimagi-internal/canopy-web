@@ -45,7 +45,7 @@ from apps.harness import caller_context as cc
 from apps.harness import initiator as initiator_mod
 from apps.harness.caller_context import is_verified
 
-from . import app_entries, grants, refusals, roles, sensitive_data
+from . import agent_ask, app_entries, grants, refusals, roles, sensitive_data
 from . import published_profiles as profiles_mod
 from . import session_context as sc
 from .standings import standing_of
@@ -99,6 +99,8 @@ class Asker:
     lines: list | None = None
     #: Whether this asker is at one of a sensitive conversation's chat surfaces (a preview's stage 0).
     chat_surface: bool = True
+    #: Another agent's own login, known to this agent only as a sender (`agent_ask.may_ask`). A turn says it itself.
+    known_sender: bool = False
 
     @classmethod
     def of_turn(cls, turn) -> Asker:
@@ -171,10 +173,16 @@ class Profile:
     app: str | None = None
     #: The Doc a `doc_comment` profile is bound to (`doc_comment.DocComment`), None for any other kind.
     doc: object | None = None
+    #: The turn holds an agent task: the profile also reads it and answers it, and starts from its prompt.
+    agent_task: bool = False
     _agent: object = field(default=None, compare=False, repr=False)
 
     @cached_property
     def _definition(self) -> dict | None:
+        found = self._base_definition()
+        return profiles_mod.with_agent_task(found) if self.agent_task and found is not None else found
+
+    def _base_definition(self) -> dict | None:
         if self.kind in (WHOLE_AGENT, NO_AGENT):
             return None
         if self.kind == DOC_COMMENT:
@@ -332,15 +340,18 @@ def _no_list_stage(agent, asker: Asker, session_ctx, turn, trace: list) -> _Reac
                   facts=(("automated", rel == CONTACT and bool(asker.verified)),))
 
 
-def _list_asker(asker: Asker, turn) -> grants.Identity:
-    """The asker as the access list sees them: a canopy user, or a contact known by address."""
+def _list_asker(asker: Asker, turn, agent) -> grants.Identity:
+    """The asker as the access list sees them: a canopy user, or a contact known by address. Another agent asking
+    through an agent task from outside this agent's workspace is both: its login, and the sender its mail is
+    (`agent_ask.known_sender`)."""
     user, contact, verified = asker.user, asker.contact, asker.verified
     if turn is not None:
         user = turn.initiator_user if turn.initiator_kind == initiator_mod.USER else None
         contact = turn.initiator_contact if turn.initiator_kind == initiator_mod.CONTACT else None
         verified = is_verified(turn)
+    sender = contact is not None or asker.known_sender or (turn is not None and agent_ask.asked_by_sender(turn, agent))
     email = (getattr(user, "email", "") or getattr(contact, "email", "") or "").strip().lower()
-    return grants.Identity(user=user, email=email, verified=bool(verified), contact=contact is not None,
+    return grants.Identity(user=user, email=email, verified=bool(verified), contact=sender,
                         workspace_roles=getattr(asker.standing, "roles", None),
                         descendants=getattr(asker.standing, "descendants", None))
 
@@ -408,7 +419,7 @@ def _base_stage(agent, reach: _Reach, asker: Asker, requested, session_ctx, turn
     """Stage 1's access list, then stage 2's base."""
     if reach.access == FULL:
         return reach
-    who = _list_asker(asker, turn)
+    who = _list_asker(asker, turn, agent)
     lines = asker.lines if asker.lines is not None else getattr(asker.standing, "lines", None)
     got = grants.resolve(agent, who, lines)
     if not got.permissions:
@@ -550,7 +561,10 @@ def _profile_of(agent, name: str, session_ctx) -> Profile:
     return Profile(kind=kind, name=name, _agent=agent,
                    site=_site_of(agent, name, session_ctx) if kind == HOST_SITE else None,
                    app=app_entries.stamp_of(agent.workspace_id, app) if app else None,
-                   doc=session_ctx.doc_comment if kind == DOC_COMMENT else None)
+                   doc=session_ctx.doc_comment if kind == DOC_COMMENT else None,
+                   # Never a sensitive turn's: its profile may hold only what cannot carry its data away.
+                   agent_task=(session_ctx.agent_task and not session_ctx.sensitive
+                               and kind in (READ_MODE, HOST_SITE, APP_ENTRY)))
 
 
 def stamped_profile(agent, stamp: str, session_ctx) -> Profile:

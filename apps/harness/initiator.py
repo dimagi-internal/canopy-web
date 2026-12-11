@@ -168,13 +168,13 @@ def channel(request, default: str) -> str:
     return f"relay:{app.name}:{relay}" if relay else f"widget:{app.name}"
 
 
-def _agent_login_of(user) -> str | None:
-    """The slug of the agent whose own login `user` is — `Agent.user`, or, for an
+def _agent_login_of(user) -> Agent | None:
+    """The agent whose own login `user` is — `Agent.user`, or, for an
     agent whose login predates that link, the user holding its mailbox address."""
-    agent = Agent.objects.filter(user_id=user.pk).only("slug").first()
+    agent = Agent.objects.filter(user_id=user.pk).only("slug", "workspace_id").first()
     if agent is None and user.email:
-        agent = Agent.objects.filter(email__iexact=user.email).only("slug").first()
-    return agent.slug if agent is not None else None
+        agent = Agent.objects.filter(email__iexact=user.email).only("slug", "workspace_id").first()
+    return agent
 
 
 def _on_behalf_of(turn) -> dict | None:
@@ -218,9 +218,11 @@ def describe(turn) -> dict:
         # driving a widget to test itself, calling canopy as itself) must never be
         # read as someone's request (an agent that saw its own widget test runs under its own
         # login could conclude the widget hides who asks). Say it outright.
-        login_of = _agent_login_of(user)
-        if login_of:
+        asking = _agent_login_of(user)
+        if asking is not None:
+            login_of = asking.slug
             out["agent_login"] = login_of
+            out["agent_workspace"] = asking.workspace_id
             out["self"] = bool(turn.agent_id) and login_of == getattr(turn.agent, "slug", None)
             # WHO THE AGENT WAS WORKING FOR. Always present on an agent's turn — the
             # person, or null when it acted on its own — so the agent receiving the work
