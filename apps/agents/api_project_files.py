@@ -114,34 +114,19 @@ def _publisher(request: HttpRequest, workspace: str, handle: str):
     return project, kind, who
 
 
-def _tell_the_people(project, rev, agent, *, what: str) -> None:
-    """An agent changed the code that runs with the project's vault: tell its people, with the
-    change a click away. An event on the workspace, and one email to each person on it. Never raises."""
-    from django.conf import settings  # noqa: PLC0415 — only an agent's publish pays
-    from django.core.mail import send_mail  # noqa: PLC0415 — only an agent's publish pays
-
+def _record_agent_publish(project, rev, agent, *, what: str) -> None:
+    """An agent changed the code that runs with the project's vault: record it as an event on
+    the workspace, with the change a click away. No email: a mail per publish tells the project's
+    people nothing the files tab (every revision, to review or roll back) does not. Never raises."""
     url = links.scoped_url(project.workspace, f"/projects/{project.handle}") + "#files"
-    name = agent.display_name
-    summary = f"{name} {what} revision {rev.number} of {project.address}'s files"
+    summary = f"{agent.display_name} {what} revision {rev.number} of {project.address}'s files"
     try:
         events.record([{"source": "agents.project_files", "kind": "project.files.published_by_agent",
                         "level": "info", "key": f"{project.pk}:{rev.number}", "summary": summary,
                         "payload": {"project": project.address, "revision": rev.number, "agent": agent.slug,
                                     "message": rev.message[:500], "url": url}}], workspace=project.workspace)
-    except Exception:  # noqa: BLE001 — the notice must not undo the publish
+    except Exception:  # noqa: BLE001 — the record must not undo the publish
         logger.exception("project files: could not record %s", summary)
-    changes = "\n".join(f"  {c['change']}: {c['path']}" for c in pf.changes_between(rev.parent, rev)) or "  (none)"
-    for m in project_members.members(project).values():
-        email = getattr(m.user, "email", "")
-        if not email:
-            continue
-        try:
-            send_mail(subject=f"{name} published new files on {project.name}",
-                      message=(f"{summary}.\n\n{rev.message}\n\nFiles changed:\n{changes}\n\n"
-                               f"Review or roll it back: {url}\n"),
-                      from_email=settings.DEFAULT_FROM_EMAIL, recipient_list=[email], fail_silently=True)
-        except Exception:  # noqa: BLE001 — see docstring
-            logger.exception("project files: could not email %s", email)
 
 
 def _who(user) -> str:
@@ -252,7 +237,7 @@ def publish_project_files(request: HttpRequest, workspace: str, handle: str, num
     attached to the project, so it is published only by the people and agents those vaults
     already open to: a person on it, or its lead or a member agent unless the project has
     only a person publish when its people turn that on
-    (`person_publishes`, off by default). An agent's publish is told to the project's people."""
+    (`person_publishes`, off by default). An agent's publish is recorded as a workspace event."""
     project, kind, who = _publisher(request, workspace, handle)
     if stepup.is_browser(request):
         stepup.require_recent_step_up(request)
@@ -266,7 +251,7 @@ def publish_project_files(request: HttpRequest, workspace: str, handle: str, num
                       after={"revision": rev.number, "root_sha256": rev.root_sha256}, workspace=project.workspace,
                       summary=f"published revision {rev.number} of {project.address}'s files")
     if kind == AGENT:
-        _tell_the_people(project, rev, who, what="published")
+        _record_agent_publish(project, rev, who, what="published")
     return _revision_out(rev)
 
 
@@ -308,7 +293,7 @@ def rollback_project_files(request: HttpRequest, workspace: str, handle: str, nu
                       after={"revision": rev.number, "root_sha256": rev.root_sha256}, workspace=project.workspace,
                       summary=f"rolled {project.address}'s files back to revision {number} (now {rev.number})")
     if kind == AGENT:
-        _tell_the_people(project, rev, who, what=f"rolled back to revision {number}, as")
+        _record_agent_publish(project, rev, who, what=f"rolled back to revision {number}, as")
     return _revision_out(rev)
 
 

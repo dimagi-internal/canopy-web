@@ -11727,7 +11727,7 @@ export interface paths {
          *     attached to the project, so it is published only by the people and agents those vaults
          *     already open to: a person on it, or its lead or a member agent unless the project has
          *     only a person publish when its people turn that on
-         *     (`person_publishes`, off by default). An agent's publish is told to the project's people.
+         *     (`person_publishes`, off by default). An agent's publish is recorded as a workspace event.
          */
         readonly post: operations["publish_project_files"];
         readonly delete?: never;

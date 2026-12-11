@@ -19,6 +19,7 @@ from apps.harness import caller_tokens
 from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.canopy_sessions.models import Session
+from apps.events.models import Event
 from apps.passkeys.testing import grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -100,9 +101,10 @@ def test_the_policy_refuses_an_executable_a_secret_and_a_stray_path():
 
 # -- drafting and publishing ----------------------------------------------------------
 
-def test_a_member_agent_drafts_and_publishes_and_the_people_are_told(w, mailoutbox):
+def test_a_member_agent_drafts_and_publishes_and_it_is_recorded_not_mailed(w, mailoutbox):
     """A member agent's turns already hold the project's vault, so it may publish its files
-    (unless only a person publishes here); its people are told, with the change."""
+    (unless only a person publishes here); it is recorded as a workspace event, and nobody
+    is emailed (the per-publish mail had no value to the project's people)."""
     hal = Client()
     resp = _draft(hal, headers=_pat(w.hal_login))
     assert resp.status_code == 200, resp.content
@@ -114,9 +116,9 @@ def test_a_member_agent_drafts_and_publishes_and_the_people_are_told(w, mailoutb
                          content_type="application/json", **_pat(w.hal_login))
     assert published.status_code == 200, published.content
     assert published.json()["status"] == "published" and published.json()["published_by"] == w.hal_login.email
-    told = [m for m in mailoutbox if "lead@dimagi.com" in m.to]
-    assert told and "Hal published new files on Intacct" == told[0].subject
-    assert "skills/intacct-login/login.py" in told[0].body
+    assert not [m for m in mailoutbox if "published new files" in m.subject]
+    recorded = Event.objects.get(kind="project.files.published_by_agent")
+    assert recorded.payload["agent"] == "hal" and recorded.payload["revision"] == body["number"]
 
     listing = _client(w.viewer).get(f"{BASE}/").json()
     assert listing["live"]["number"] == body["number"] and listing["draft"] is None
