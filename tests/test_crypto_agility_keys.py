@@ -22,15 +22,13 @@ from apps.harness import device_key_notify
 from apps.harness.models import RunnerDeviceKey
 from apps.passkeys.models import UserVaultKeyset
 from apps.system import crypto_coverage
-from tests import test_canopy_vault_zk as zk_tests
-from tests.test_canopy_vault_zk import _jwk
-from tests.test_crypto_agility import I, O, RSA_DEVICE_JWK, RSA_USER_JWK, ref as v3
+from tests.fixtures.crypto_agility import I, O, RSA_DEVICE_JWK, RSA_USER_JWK, v3, zk_world
+from tests.fixtures.crypto_agility import header_jwk as _jwk
 
 pytestmark = pytest.mark.django_db
 
-# The zero-knowledge suite's world: one approved machine, one person with a keyset.
-_fresh_cache = zk_tests._fresh_cache
-fleet = zk_tests.fleet
+# One approved machine, one person with a keyset (tests/fixtures/crypto_agility.py).
+fleet = zk_world
 
 U_PKCS8 = reg.unb64u(I["rsa_user_pkcs8_b64u"])
 
