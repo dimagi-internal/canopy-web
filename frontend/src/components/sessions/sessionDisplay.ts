@@ -29,7 +29,8 @@ export type SessionDisplayInput = SessionRunnerLiveness & {
 
 export type SessionDisplay = {
   tone: DotTone
-  /** "runner offline", "runner paused", "waiting on you", "running", "stalled" or "idle". */
+  /** "runner offline", "runner paused", "waiting on you", "running", "stalled",
+   *  "waiting to start" or "idle". */
   label: string
   /** The runner to name for it; a requested-but-unbound runner reads "→ name".
    *  Null when it has no runner at all (an unbound web chat). */
@@ -83,7 +84,9 @@ export function runningState(
  * 3. running — a run in flight always; the engine's flag alone unless its last
  *    activity says otherwise (`runningState`): "stalled" after half an hour's
  *    quiet, "idle" after a day;
- * 4. idle.
+ * 4. waiting to start — nothing is running and a message is queued: no runner has
+ *    taken it yet;
+ * 5. idle.
  *
  * Runner: the bound runner, else the one its latest turn ran on, else the one
  * it was asked to start on.
@@ -99,7 +102,9 @@ export function sessionDisplay(s: SessionDisplayInput, now: number = Date.now())
         ? { tone: 'running', label: 'running' }
         : run === 'stalled'
           ? { tone: 'held', label: 'stalled' }
-          : { tone: 'idle', label: 'idle' }
+          : (s.queued_turns ?? 0) > 0
+            ? { tone: 'held', label: 'waiting to start' }
+            : { tone: 'idle', label: 'idle' }
   const bound = s.runner_name || s.turn_runner_name || null
   const requested = !bound && s.requested_runner_name ? s.requested_runner_name : null
   const subagents = status.tone === 'running' ? Math.max(0, s.subagents_running ?? 0) : 0

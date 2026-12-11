@@ -59,6 +59,8 @@ CREATED = "session.created"
 CLOSED = "session.closed"
 #: A close relayed to the box holding it; `session.closed` follows when its report retires it.
 CLOSE_REQUESTED = "session.close_requested"
+#: Someone stopped what it was doing (`control.stop_session`); `route` says which way.
+STOP_REQUESTED = "session.stop_requested"
 #: Archived by hand, by a contact, as stale, or because a successor took its binding over.
 ARCHIVED = "session.archived"
 UNARCHIVED = "session.unarchived"
@@ -82,7 +84,7 @@ CONTENT_DELETED = "session.content_deleted"
 FORKED = "session.forked"
 TRANSFERRED = "session.transferred"
 
-KINDS = (CREATED, CLOSED, CLOSE_REQUESTED, ARCHIVED, UNARCHIVED, DELETED, MOVED, SLACK_BOUND,
+KINDS = (CREATED, CLOSED, CLOSE_REQUESTED, STOP_REQUESTED, ARCHIVED, UNARCHIVED, DELETED, MOVED, SLACK_BOUND,
          SLACK_DETACHED, SLACK_REBOUND, PARTICIPANT_ADDED, PARTICIPANT_REMOVED,
          PARTICIPANT_ROLE_CHANGED, SHARING_CHANGED, SENSITIVITY_CHANGED, RESET, CONTENT_DELETED, FORKED,
          TRANSFERRED)
@@ -234,7 +236,8 @@ def _agent_slug(session) -> str:
 
 
 _VERBS = {
-    CREATED: "started", CLOSED: "closed", CLOSE_REQUESTED: "asked to close", ARCHIVED: "archived",
+    CREATED: "started", CLOSED: "closed", CLOSE_REQUESTED: "asked to close",
+    STOP_REQUESTED: "stopped", ARCHIVED: "archived",
     UNARCHIVED: "unarchived", DELETED: "deleted", MOVED: "moved", SLACK_BOUND: "bound to Slack",
     SLACK_DETACHED: "detached from Slack", SLACK_REBOUND: "moved to another Slack thread",
     PARTICIPANT_ADDED: "participant added", PARTICIPANT_REMOVED: "participant removed",

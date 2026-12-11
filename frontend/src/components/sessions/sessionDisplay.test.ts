@@ -82,9 +82,11 @@ describe('sessionDisplay — what kind of running', () => {
     expect(sessionDisplay({ running: false, subagents_running: 3 }).subagents).toBe(0)
   })
 
-  it('a message waiting for a runner is queued on an idle session too', () => {
+  it('a message no runner has taken is waiting to start, never idle', () => {
     const d = sessionDisplay({ queued_turns: 2 })
-    expect(d).toMatchObject({ tone: 'idle', queued: 2, detail: 'idle · 2 messages queued' })
+    expect(d).toMatchObject({ tone: 'held', queued: 2, detail: 'waiting to start · 2 messages queued' })
+    expect(sessionDisplay({ queued_turns: 1, running: true, runner_online: true }).label).toBe('running')
+    expect(sessionDisplay({ queued_turns: 1, waiting_on_you: true }).label).toBe('waiting on you')
   })
 
   it('a plain status has no extras', () => {

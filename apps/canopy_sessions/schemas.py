@@ -655,7 +655,7 @@ class SessionOut(Schema):
     started_by_name: str = ""
     #: The session is the reader's own: they started it, it was found on their own
     #: box and is not an agent's own work (`access.sessions_of_q`), a schedule they set
-    #: up fired it, or an agent dispatched it from one of those (`access.started_by_you_among`).
+    #: up fired it, an email they sent an agent started it, or an agent dispatched it from one of those (`access.started_by_you_among`).
     started_by_you: bool = False
     #: The page it was started on: the `resource` its page first declared, set once
     #: (`Session.origin_resource`). "" when it was not started on a page that names one.

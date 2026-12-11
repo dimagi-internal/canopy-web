@@ -162,7 +162,7 @@ def withdraw(person: Person, session, *, user) -> bool:
                       purpose=f"withdrew {_name(r.agent)}'s review of one session")
     for r in rows:
         if r.review_session is not None:
-            control.stop_session(r.review_session, by=control.person_name(user))
+            control.stop_session(r.review_session, by=control.person_name(user), user=user)
     return bool(rows)
 
 

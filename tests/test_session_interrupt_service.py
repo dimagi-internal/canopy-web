@@ -163,7 +163,7 @@ def test_a_chat_session_with_a_live_turn_is_not_double_interrupted(seeded, monke
 
     interrupted = []
     monkeypatch.setattr(session_control, "interrupt_session",
-                        lambda s: interrupted.append(s) or "sent")
+                        lambda s, *, by="": interrupted.append(s) or "sent")
 
     consumer = SessionConsumer()
     consumer.session = session
@@ -181,7 +181,7 @@ def test_stop_falls_through_to_the_session_when_no_turn_owns_it(seeded, monkeypa
 
     interrupted = []
     monkeypatch.setattr(session_control, "interrupt_session",
-                        lambda s: interrupted.append(s) or "sent")
+                        lambda s, *, by="": interrupted.append(s) or "sent")
 
     consumer = SessionConsumer()
     consumer.session = session

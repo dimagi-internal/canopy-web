@@ -464,6 +464,16 @@ def _scheduled_by(user, pks) -> set:
                .values_list("pk", flat=True))
 
 
+def _mailed_by(user, pks) -> set:
+    """The pks among `pks` driven by an email `user` sent an agent: the thread's
+    anchor session and the one the work runs in. Neither has a `created_by`."""
+    if not pks:
+        return set()
+    theirs = staleness.driving_turns().filter(origin=Turn.ORIGIN_EMAIL, initiator_user=user)
+    return set(Session.objects.filter(pk__in=pks, created_by__isnull=True).filter(Exists(theirs))
+               .values_list("pk", flat=True))
+
+
 def _typed_on_your_box(user, pks) -> set:
     """The pks among `pks` that `user` typed straight into an agent's repo on a box
     they own: runner-discovered, filed as the agent's (`session_sync.session_home`
@@ -483,7 +493,8 @@ def _typed_on_your_box(user, pks) -> set:
 def started_by_you_among(user, sessions) -> set:
     """The pks among `sessions` that `user` started: their own (`is_own_session`),
     one they typed into an agent's repo on their own box (`_typed_on_your_box`),
-    one a schedule of theirs fired (`_scheduled_by`), or one dispatched from any —
+    one a schedule of theirs fired (`_scheduled_by`), one an email of theirs started
+    (`_mailed_by`), or one dispatched from any —
     an agent created it under its own login, so `created_by` is the agent, but
     `parent_session` leads back to the chat they typed in or the scheduled run they
     set up. A few queries per level of nesting for the whole page.
@@ -496,6 +507,7 @@ def started_by_you_among(user, sessions) -> set:
     mine = {s.pk for s in sessions if is_own_session(user, s)}
     mine |= _typed_on_your_box(user, {s.pk for s in sessions} - mine)
     mine |= _scheduled_by(user, {s.pk for s in sessions} - mine)
+    mine |= _mailed_by(user, {s.pk for s in sessions} - mine)
     # frontier: row pk -> the ancestor we are asking about
     frontier = {s.pk: s.parent_session_id for s in sessions
                 if s.pk not in mine and s.parent_session_id}
@@ -507,6 +519,7 @@ def started_by_you_among(user, sessions) -> set:
                   .values_list("pk", flat=True))
         own |= _typed_on_your_box(user, asked - own)
         own |= _scheduled_by(user, asked - own)
+        own |= _mailed_by(user, asked - own)
         parents = dict(Session.objects.filter(pk__in=asked - own, parent_session_id__isnull=False)
                        .values_list("pk", "parent_session_id"))
         nxt = {}
