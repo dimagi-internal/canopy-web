@@ -451,6 +451,33 @@ def test_a_machine_that_holds_it_reseals_it_for_a_new_one(agent, owner, github, 
     assert r.status_code == 409 and r.json()["error"] == "zk_value_changed"
 
 
+def test_the_delegated_work_carries_the_agents_record_for_a_box_that_holds_its_key(
+        agent, owner, github, machine, runner):
+    """A box that holds the agent's current vault key gets, beside the credential, its own
+    copy of that key and the vault's record (ciphertext), so it can check a fleet charter
+    itself even when no vault work came for the agent. Without a copy, no record."""
+    key, _, _ = machine
+    _lend(agent, owner, github)
+    a_machine(runner, runner.owner)
+    c = _client(runner.owner)
+    url = f"/api/harness/runners/{runner.pk}/vault-keeper"
+    [work] = c.get(url).json()["delegated"]
+    assert work["record"] is None
+
+    agent.zk_kv = 2
+    agent.save(update_fields=["zk_kv"])
+    wrap = {"alg": "ecdh-es", "epk": "e", "n": "n", "ct": "c"}
+    AgentVaultWrap.objects.create(agent=agent, kind=AgentVaultWrap.DEVICE, device_key=key, kv=1, wrap={"old": 1})
+    [work] = c.get(url).json()["delegated"]
+    assert work["record"] is None                          # a copy of an older key is no copy
+    AgentVaultWrap.objects.create(agent=agent, kind=AgentVaultWrap.DEVICE, device_key=key, kv=2, wrap=wrap)
+    [work] = c.get(url).json()["delegated"]
+    rec = work["record"]
+    assert rec["kv"] == 2 and rec["wrap"] == wrap and rec["device_key"] == str(key.pk)
+    assert set(rec["pins"]) == {"value", "kv", "version"} and rec["withdrawn"] == []
+    assert rec["successions"] == {}
+
+
 def _sign_offers(agent, user) -> dict:
     rows = _client(user).get(f"/api/agents/{agent.slug}/device-keys").json()
     return {r["ecdh_jkt"]: [a["slug"] for a in r["zk_sign_agents"]] for r in rows}
