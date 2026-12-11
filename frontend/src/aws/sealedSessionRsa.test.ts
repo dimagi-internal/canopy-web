@@ -1,0 +1,122 @@
+// The session an approver's browser seals to an agent's machines, per machine
+// (docs/design/crypto-agility.md § Writers): RSA-4096 to a machine whose RSA key a trusted person
+// endorsed (v3), P-256 to one without, in one zks3; zks1 while a machine's CLI cannot read
+// zk-v3. The vectors' RSA key stands in for the machine's: no RSA key is generated here.
+import { describe, expect, it, vi } from 'vitest'
+import zkRaw from '../../../docs/vault/zk-v3/zk_v3_vectors.json?raw'
+import type { AwsSealedHolder, AwsSealing } from '@/api/awsSealed'
+import type { ZkRecipientsOut } from '@/api/vault'
+import { bindRsaKey, rsaKeyFromPkcs8 } from '@/vault/keysetV3'
+import { endorseMsgV3, openSealedValue } from '@/vault/registry'
+import type { Unlocked } from '@/vault/userKey'
+import { sealTo } from '@/vault/writers'
+import { endorse, generateKeyPair, jkt, openSealedValue as openZks1, sealValue, signWithScalar, unb64u } from '@/vault/zk'
+import { holderTarget, machinesToSealTo, makeSealedSession } from './sealedSession'
+
+// STS is not what this suite is about (sts.test.ts is): the session it answers is fixed.
+vi.mock('./sts', () => ({
+  assumeRole: vi.fn(async () => ({ Version: 1, AccessKeyId: 'ASIAMINTED', SecretAccessKey: 's', SessionToken: 't',
+                                   Expiration: '2030-01-01T01:00:00Z' })),
+}))
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the vectors file, read as JSON
+const I = (JSON.parse(zkRaw) as { inputs: Record<string, any> }).inputs
+const BOTH = ['rsa-oaep-4096', 'ecdh-es']
+const AGENT = '42'
+
+async function world(reads: { rsaBox: boolean; ecBox: boolean }) {
+  const me = await generateKeyPair()
+  const unlocked = { userId: '7', privateKey: me.privateKey, publicJwk: me.publicJwk, scalar: me.scalar } as Unlocked
+  const rsa = await rsaKeyFromPkcs8(unb64u(I.rsa_device_pkcs8_b64u))
+  const rsaBox = await generateKeyPair()
+  const ecBox = await generateKeyPair()
+  const [rsaJkt, ecJkt] = [await jkt(rsaBox.publicJwk), await jkt(ecBox.publicJwk)]
+  const by = { by: '7', by_email: 'jj@dimagi.com', by_public_jwk: me.publicJwk }
+  const machines = {
+    agent: 'ace', agent_id: AGENT, kv: 0, declared: [], stored: [],
+    recipients: [
+      { kind: 'device', target: rsaJkt, label: 'cloud', public_jwk: rsaBox.publicJwk, key_jkt: rsaJkt,
+        rsa_public_jwk: rsa.publicJwk, rsa_kid: rsa.kid, kem_algs: BOTH, reads_v3: reads.rsaBox },
+      { kind: 'device', target: ecJkt, label: 'mbp', public_jwk: ecBox.publicJwk, key_jkt: ecJkt,
+        kem_algs: BOTH, reads_v3: reads.ecBox },
+    ],
+    endorsements: [
+      { ...(await endorse(me.scalar, me.publicJwk, AGENT, 'device', rsaJkt, rsaBox.publicJwk)), ...by },
+      { ...(await endorse(me.scalar, me.publicJwk, AGENT, 'device', ecJkt, ecBox.publicJwk)), ...by },
+      { kind: 'device', target: rsa.kid, key_jkt: rsa.kid, by_jkt: await jkt(me.publicJwk), v: 3,
+        key_alg: 'rsa-oaep-4096', sig_alg: 'es256', ...by,
+        sig: await signWithScalar(me.scalar, me.publicJwk,
+                                  endorseMsgV3(AGENT, 'device', rsa.kid, 'rsa-oaep-4096', rsa.kid, 'es256')) },
+    ],
+  }
+  const sealing = {
+    grant: 5, role: 'labs-readwrite', key_binding: 'aws-role:labs-readwrite', key_name: 'AWS_ACCESS_KEY', kv: 0,
+    key_value_zk: await sealValue(JSON.stringify({ AccessKeyId: 'AKIAROLEKEY', SecretAccessKey: 'role-secret' }),
+                                  'aws-role:labs-readwrite', 'AWS_ACCESS_KEY', 0,
+                                  [{ kind: 'member', target: '7', publicJwk: me.publicJwk }]),
+    session_binding: 'aws-grant:5', session_name: 'AWS_SESSION', grant_expires_at: null, machines,
+    sts: { role_arn: 'arn:aws:iam::1:role/r', role_session_name: 'canopy-ace', source_identity: 'canopy-agent-ace',
+           tags: [], duration_seconds: 3600, region: 'us-east-1' },
+  } as unknown as AwsSealing
+  const decided = await machinesToSealTo(machines as unknown as ZkRecipientsOut, { userId: '7', publicJwk: me.publicJwk },
+                                         new Set())
+  if (!('to' in decided)) throw new Error('expected machines to seal to')
+  const { valueZk } = await makeSealedSession(sealing, unlocked, decided.to)
+  return { rsa, rsaBox, ecBox, ecJkt, rsaJkt, valueZk }
+}
+
+describe('sealing an AWS session to the agent\'s machines', () => {
+  it('zks3 with two algs: RSA to the endorsed RSA key, P-256 to the other; each opens its own', async () => {
+    const w = await world({ rsaBox: true, ecBox: true })
+    expect(w.valueZk.startsWith('zks3:')).toBe(true)
+    const r = (JSON.parse(new TextDecoder().decode(unb64u(w.valueZk.slice(5)))) as { r: { target: string; alg: string }[] }).r
+    expect(Object.fromEntries(r.map((e) => [e.target, e.alg]))).toEqual({ [w.rsa.kid]: 'rsa-oaep-4096', [w.ecJkt]: 'ecdh-es' })
+    const viaRsa = await openSealedValue(w.valueZk, 'aws-grant:5', 'AWS_SESSION', 'device', w.rsa.kid,
+                                         { kty: 'RSA', privateKey: w.rsa.privateKey, publicJwk: w.rsa.publicJwk })
+    expect(JSON.parse(viaRsa)).toMatchObject({ AccessKeyId: 'ASIAMINTED' })
+    const viaEc = await openSealedValue(w.valueZk, 'aws-grant:5', 'AWS_SESSION', 'device', w.ecJkt,
+                                        { privateKey: w.ecBox.privateKey, publicJwk: w.ecBox.publicJwk })
+    expect(JSON.parse(viaEc)).toMatchObject({ AccessKeyId: 'ASIAMINTED' })
+    expect(w.valueZk).not.toContain('role-secret')
+  })
+
+  it('stays zks1 while a machine among them runs a CLI that cannot read zk-v3', async () => {
+    const w = await world({ rsaBox: true, ecBox: false })
+    expect(w.valueZk.startsWith('zks1:')).toBe(true)
+    expect(JSON.parse(await openZks1(w.valueZk, 'aws-grant:5', 'AWS_SESSION', 'device', w.rsaJkt, w.rsaBox.privateKey)))
+      .toMatchObject({ AccessKeyId: 'ASIAMINTED' })
+  })
+})
+
+describe('sealing a role key to its approvers', () => {
+  async function approver(userId: string) {
+    const ec = await generateKeyPair()
+    const rsa = await rsaKeyFromPkcs8(unb64u(I.rsa_user_pkcs8_b64u))
+    const binding = await bindRsaKey(ec.scalar, ec.publicJwk, userId, rsa.kid)
+    const holder = { user_id: userId, email: `${userId}@x`, public_jwk: ec.publicJwk, jkt: await jkt(ec.publicJwk),
+                     rsa_public_jwk: rsa.publicJwk, rsa_kid: rsa.kid, rsa_binding: binding, kem_algs: BOTH } as unknown as AwsSealedHolder
+    return { ec, rsa, holder, me: { privateKey: ec.privateKey, publicJwk: ec.publicJwk, rsa } }
+  }
+
+  it('RSA to an approver whose binding verifies, P-256 to one without an RSA key: one zks3, each opens their own', async () => {
+    const jj = await approver('7')
+    const bo = await generateKeyPair()
+    const plain = { user_id: '9', email: 'bo@x', public_jwk: bo.publicJwk, jkt: await jkt(bo.publicJwk),
+                    kem_algs: BOTH } as unknown as AwsSealedHolder
+    const value = await sealTo('{"AccessKeyId":"AKIA"}', 'aws-role:r', 'AWS_ACCESS_KEY', 0,
+                               [holderTarget(jj.holder), holderTarget(plain)])
+    expect(value.startsWith('zks3:')).toBe(true)
+    const r = (JSON.parse(new TextDecoder().decode(unb64u(value.slice(5)))) as { r: { target: string; alg: string }[] }).r
+    expect(Object.fromEntries(r.map((e) => [e.target, e.alg]))).toEqual({ 7: 'rsa-oaep-4096', 9: 'ecdh-es' })
+    expect(await openSealedValue(value, 'aws-role:r', 'AWS_ACCESS_KEY', 'member', '7', jj.me)).toBe('{"AccessKeyId":"AKIA"}')
+    expect(await openSealedValue(value, 'aws-role:r', 'AWS_ACCESS_KEY', 'member', '9',
+                                 { privateKey: bo.privateKey, publicJwk: bo.publicJwk })).toBe('{"AccessKeyId":"AKIA"}')
+  })
+
+  it('a binding that does not verify leaves the RSA key unused', async () => {
+    const jj = await approver('7')
+    const forged = { ...jj.holder, rsa_binding: { sig_alg: 'es256', by_kid: 'x', sig: 'y' } } as AwsSealedHolder
+    const value = await sealTo('k', 'aws-role:r', 'AWS_ACCESS_KEY', 0, [holderTarget(forged)])
+    expect(value.startsWith('zks1:')).toBe(true)
+  })
+})

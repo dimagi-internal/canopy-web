@@ -215,8 +215,17 @@ hard-codes the policy (`writers.ts::kemFor`).
   one to an RSA holder while `CRYPTO_REFUSE_DOWNGRADE` is on. Words to an RSA key are `cc3`, files
   `cf3` / `cfb3`. A conversation keyed P-256 before keeps writing `cc1` / `cf1` until its key is
   rotated: the format follows the key.
-- **Not yet RSA**: connection envelopes, delegated credentials, AWS sealed keys and chat secrets
-  (they still seal `zks1`), and the CLI's own writes (keepers, `canopy vault`).
+- **Delegated credentials, AWS sealed keys and chat secrets**, the same rule per recipient.
+  canopy-web seals a delegated credential (`accounts.seal` → `zk_seal.seal_for_readers`); the
+  browser seals an AWS role key to its approvers (RSA to a person whose binding verifies) or to a
+  standing agent's machines, an AWS session to the agent's machines (`trust.assess`), and a chat
+  secret to the chat's machine (`ShareSecret.sealForChat`, the key canopy-web names, as for its
+  P-256 key), all through `writers.sealTo`. Each write passes `check_sealed_value` and
+  `refuse_downgraded_seal`, and a machine is named by either key (`zk.device_targets`). A keeper
+  that re-seals a delegated credential still writes `zks1`: canopy-web offers it each machine
+  sealed to by its RSA kid by its ECDH key, so that machine is kept (`accounts.keeper_work`).
+- **Not yet RSA**: connection envelopes, and the CLI's own writes (keepers, `canopy vault`, a
+  delegated Google sign-in).
 
 ## Formats
 

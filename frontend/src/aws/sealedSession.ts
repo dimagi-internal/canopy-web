@@ -8,18 +8,22 @@
  *   2. ask STS for the agent's session, straight from this browser (`sts.ts`);
  *   3. seal the session to the agent's machines — only device keys endorsed by someone this browser
  *      trusts (`trust.assess`), decided BEFORE the touch, so a canopy-web that names a key of its own
- *      gets nothing and nobody is asked to trust anyone while a challenge ticks;
+ *      gets nothing and nobody is asked to trust anyone while a challenge ticks. RSA-4096 to a machine
+ *      whose RSA key carries an endorsement v3 by someone trusted (`zks3`), else P-256; `zks1` while a
+ *      machine's CLI cannot read zk-v3 (`writers.sealTo`);
  *   4. send the assertion with the sealed session (`attachment`): the server approves and stores it
  *      in one transaction, so a grant is never approved without its keys.
  * A keyset with no passkey seal opens with the passphrase first, then the touch approves.
  */
 import { finishPasskeyApproval, beginPasskeyApproval, type ApprovalCard } from '@/api/approvals'
-import type { AwsSealing } from '@/api/awsSealed'
+import type { AwsSealedHolder, AwsSealing } from '@/api/awsSealed'
 import type { VaultKeysetOut, ZkRecipientsOut } from '@/api/vault'
 import { touchWithPrf } from '@/vault/prf'
 import { assess, changedKey, loadPins, newEndorsers, type Endorser, type Self } from '@/vault/trust'
 import { prfCreds, unlockWithTouch, type Unlocked } from '@/vault/userKey'
-import { sealValue, type PublicJwk, type Recipient } from '@/vault/zk'
+import type { RsaJwk } from '@/vault/registry'
+import { sealTo, type WriteTarget } from '@/vault/writers'
+import type { PublicJwk } from '@/vault/zk'
 import { openSealedValue } from '@/vault/registry'
 import { assumeRole, type AwsKey, type StsRequest } from './sts'
 
@@ -31,7 +35,7 @@ export const selfOf = (ks: VaultKeysetOut): Self => ({ userId: ks.user_id, publi
 
 /** The machines to seal to, or the people the approver must decide about first. */
 export async function machinesToSealTo(machines: ZkRecipientsOut, self: Self, accept: Set<string>):
-    Promise<{ to: Recipient[] } | { people: Endorser[] }> {
+    Promise<{ to: WriteTarget[] } | { people: Endorser[] }> {
   const a = await assess(machines, { self, pins: loadPins(), accept })
   const changed = changedKey(a)
   if (changed) {
@@ -46,8 +50,21 @@ export async function machinesToSealTo(machines: ZkRecipientsOut, self: Self, ac
     + 'its keys cannot be sealed to it. An admin of the agent vouches for its machines on the agent\'s vault page.')
 }
 
+/** A role key's holder (an approver) as a writer seals to them, once their P-256 key is trusted:
+ *  their RSA key goes with its binding, and is sealed to only if the binding verifies against
+ *  that P-256 key (`writers.usableRsa`); else P-256. */
+export function holderTarget(h: AwsSealedHolder): WriteTarget {
+  return {
+    kind: 'member', target: h.user_id, publicJwk: h.public_jwk as unknown as PublicJwk,
+    ...(h.rsa_kid && h.rsa_public_jwk
+      ? { rsa: { publicJwk: h.rsa_public_jwk as unknown as RsaJwk, kid: h.rsa_kid, binding: h.rsa_binding ?? undefined } }
+      : {}),
+    ...(h.kem_algs ? { kemAlgs: h.kem_algs } : {}),
+  }
+}
+
 /** Open the role key with the unlocked vault key, ask STS, seal the session to `to`. */
-export async function makeSealedSession(sealing: AwsSealing, me: Unlocked, to: Recipient[],
+export async function makeSealedSession(sealing: AwsSealing, me: Unlocked, to: WriteTarget[],
                                         fetcher: typeof fetch = fetch.bind(globalThis)): Promise<SealedSession> {
   let key: AwsKey
   try {
@@ -58,8 +75,8 @@ export async function makeSealedSession(sealing: AwsSealing, me: Unlocked, to: R
       + 'Someone who holds it re-seals it for you (the Sealed AWS keys page).')
   }
   const session = await assumeRole(key, sealing.sts as unknown as StsRequest, fetcher)
-  const valueZk = await sealValue(JSON.stringify(session), sealing.session_binding, sealing.session_name,
-                                  sealing.kv ?? 0, to)
+  const valueZk = await sealTo(JSON.stringify(session), sealing.session_binding, sealing.session_name,
+                               sealing.kv ?? 0, to)
   return { valueZk, expiresAt: session.Expiration }
 }
 

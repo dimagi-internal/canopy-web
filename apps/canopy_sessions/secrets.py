@@ -7,13 +7,15 @@ secrets"), and the agent running that chat finds and spends it with
 
 The rules, each load-bearing:
 
-* **canopy-web cannot read it.** The person's browser seals the value (`zks1`,
-  zk-v1 §6) to the device keys of the machine running the chat — the runner
-  the chat is bound to, each ACTIVE device key with an approved ECDH key
-  (`recipients`). canopy-web hands out those public keys, stores the sealed
-  value, and refuses plaintext. Only that machine's `canopy secret exec` opens
-  it, with its own ECDH key. Bound as `session:<id>` where an agent id goes in
-  the AAD and HKDF info, at kv 0.
+* **canopy-web cannot read it.** The person's browser seals the value to the
+  device keys of the machine running the chat — the runner the chat is bound
+  to, each ACTIVE device key with an approved ECDH key (`recipients`): `zks3`
+  (zk-v3 §6), RSA-4096 to a key whose RSA half is approved, when the machine's
+  CLI reads zk-v3; else `zks1` (zk-v1 §6) (`frontend/src/vault/writers.ts`).
+  canopy-web hands out those public keys, stores the sealed value, and refuses
+  plaintext. Only that machine's `canopy secret exec` opens it, with its own
+  key. Bound as `session:<id>` where an agent id goes in the AAD and HKDF info,
+  at kv 0.
 * **The value never enters the chat.** Nothing here writes a `Message`, and
   nothing a browser can reach returns even the sealed value — the list is names
   and times.
@@ -40,8 +42,10 @@ from dataclasses import dataclass, field
 
 from django.utils import timezone
 
+from apps.agents.credentials import vault_engine, zk
 from apps.agents.credentials.zk import ZkError, b64u_bytes
 from apps.agents.credentials.zk_seal import SEALED_PREFIXES, check_sealed_value
+from apps.common import crypto_policy
 from apps.events import services as events
 from apps.harness.models import RunnerDeviceKey
 
@@ -110,6 +114,22 @@ def recipients(session: Session) -> Recipients:
     return out
 
 
+def recipient_rows(who: Recipients) -> list[dict]:
+    """`who.keys` as a writer needs them: the ECDH key, and beside it the approved RSA key,
+    the policy list and whether the machine's CLI reads zk-v3 (as `zk_endorse.recipients`
+    serves an agent's machines). The browser seals RSA to a key named here as it seals
+    P-256 to one: canopy-web names both (the module's honest limits)."""
+    from apps.harness import canopy_release  # noqa: PLC0415 — harness imports agents
+
+    kem = crypto_policy.policy()["kem"]
+    reads_v3 = canopy_release.reads_vault_v3(who.runner.health) if who.runner is not None else False
+    return [{"kind": "device", "target": k.ecdh_jkt, "label": k.label or who.runner.name,
+             "public_jwk": k.ecdh_public_jwk, "kem_algs": kem[crypto_policy.device_principal(k)],
+             "reads_v3": reads_v3,
+             **({"rsa_public_jwk": k.rsa_public_jwk, "rsa_kid": k.rsa_kid} if k.rsa_ready else {})}
+            for k in who.keys]
+
+
 def expires_at(row: SessionSecret) -> dt.datetime:
     return row.updated_at + TTL
 
@@ -150,7 +170,12 @@ def set_secret(session: Session, name: str, value_zk: str, *, user=None) -> Sess
     who = recipients(session)
     if not who.keys:
         raise ShareRefusedError(409, who.code, who.refusal)
-    allowed = {k.ecdh_jkt for k in who.keys}
+    try:
+        vault_engine.refuse_downgraded_seal(name, value_zk, who.keys, [])
+    except ZkError as exc:
+        raise ShareRefusedError(exc.status, exc.code, str(exc)) from exc
+    # A machine is named by its ECDH thumbprint, or its RSA kid once that key is approved.
+    allowed = {t for k in who.keys for _, t in zk.device_targets(k)}
     targets = {(r["kind"], r["target"]) for r in body["r"]}
     if any(kind != "device" or target not in allowed for kind, target in targets):
         raise ShareRefusedError(409, "stale_recipients",

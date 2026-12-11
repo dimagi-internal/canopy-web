@@ -384,6 +384,14 @@ class VaultKeeperRecipientOut(StrictModel):
     target: str
     public_jwk: dict[str, Any]
     runner_name: str = ""
+    #: As `ZkRecipientOut` carries them, for a keeper that seals RSA: the RSA-4096 key and kid
+    #: (a machine's once approved; a person's with `rsa_binding`), the policy list, and
+    #: whether the machine's CLI reads zk-v3.
+    rsa_public_jwk: dict[str, Any] | None = None
+    rsa_kid: str = ""
+    rsa_binding: dict[str, Any] | None = None
+    kem_algs: list[str] | None = None
+    reads_v3: bool | None = None
 
 
 class VaultKeeperDelegatedOut(StrictModel):
@@ -401,7 +409,8 @@ class VaultKeeperDelegatedOut(StrictModel):
     expect: str
     #: Everyone it may be sealed to now (the machines that run the agent, and its person).
     recipients: list[VaultKeeperRecipientOut]
-    #: The targets (ECDH thumbprints) of the machines still waiting.
+    #: The targets (ECDH thumbprints) of the machines still waiting, and of each machine whose
+    #: entry names only its RSA kid (a keeper that writes P-256 keeps it by its ECDH key).
     waiting: list[str]
     endorsements: list[ZkEndorsementOut]
     reseal_path: str
@@ -436,7 +445,7 @@ class RunnerDelegatedCheckOut(StrictModel):
 
 
 class DelegatedResealIn(StrictModel):
-    #: The value re-sealed (`zks1:`) to the machines that run the agent.
+    #: The value re-sealed (`zks1:` or `zks3:`) to the machines that run the agent.
     value_zk: str
     #: `expect` from the keeper's work: the digest of the value this box opened.
     expect: str

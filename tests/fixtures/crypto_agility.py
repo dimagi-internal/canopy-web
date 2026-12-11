@@ -17,6 +17,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
+from apps.harness import device_keys
 from apps.harness.models import Runner, RunnerAssignment, RunnerDeviceKey
 from apps.passkeys.models import Passkey, UserVaultKeyset
 from apps.passkeys.testing import grant_step_up
@@ -86,3 +87,17 @@ def zk_world(client):
     f.keyset = UserVaultKeyset.objects.create(user=f.user, public_jwk=v3.ec_jwk(f.member_priv.public_key()),
                                               seals=[seal])
     return f
+
+
+def add_machine(f, name: str):
+    """A second cloud runner serving `f.agent`, owned by `f.user`, with an approved software
+    ECDH key. Returns `(device key row, its ECDH private key)`."""
+    runner = Runner.objects.create(name=name, kind=Runner.CLOUD, owner=f.user, status=Runner.ONLINE,
+                                   workspace=f.ws, last_heartbeat_at=timezone.now(), capabilities={})
+    RunnerAssignment.objects.create(agent=f.agent, runner=runner, rank=1)
+    priv = ec.generate_private_key(ec.SECP256R1())
+    jwk = v3.ec_jwk(priv.public_key())
+    row = RunnerDeviceKey.objects.create(
+        runner=runner, kind=RunnerDeviceKey.SOFTWARE, status=RunnerDeviceKey.ACTIVE, jkt=f"sig-{name}",
+        public_jwk={}, ecdh_public_jwk=jwk, ecdh_jkt=device_keys.thumbprint(jwk), ecdh_approved_at=timezone.now())
+    return row, priv

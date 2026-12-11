@@ -389,11 +389,15 @@ def _finish_delegated(runner, mint: AgentGoogleMint, *, value_zk: str, account: 
         zk_seal.check_sealed_value(value_zk, entry_name)
     except Exception as exc:  # noqa: BLE001 — the shape error names what is wrong
         raise MintRefused(422, "not_ciphertext", str(exc)) from exc
-    allowed = {(kind, target) for kind, target, _ in accounts.recipients(agent, person)}
+    devices = accounts.delegated_devices(agent, person)
     targets = zk_seal.sealed_targets(value_zk)
-    if targets - allowed:
+    if targets - accounts.allowed_targets(devices, person.pk):
         raise MintRefused(422, "foreign_reader", "the token is sealed to a reader that may not hold a "
                           f"credential of {person.email}'s for {agent.slug}")
+    try:
+        accounts.check_write(agent, entry_name, value_zk, devices, person)
+    except zk.ZkError as exc:
+        raise MintRefused(exc.status, exc.code, str(exc)) from exc
     if not any(kind == "device" for kind, _ in targets):
         return _fail(mint, "zk-no-recipients", f"no machine that runs {agent.slug} could open it", account=account)
     services_ = list(mint.services or google_oauth.DEFAULT_DELEGATED_SERVICES)

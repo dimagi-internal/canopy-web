@@ -211,24 +211,42 @@ def seal_to_v3(plaintext: str, *, agent_id, name: str, kv: int, recipients: list
 
 
 def recipients_v3(agent) -> tuple[list[tuple[str, str, dict, str]], bool]:
-    """`(recipients, readable)`: each principal that may read `agent` with the key and alg a
-    zks3 entry to it uses — the first alg of its policy list it holds a key for (an approved
-    RSA key for a machine, the RSA key for a person) — and whether every machine among them
-    reads zk-v3. canopy-web seals to the keys it names; it is the server, so the endorsement
-    check a browser writer makes (`trust.ts`) has nothing to add here."""
+    """`(recipients, readable)` for everyone who may read `agent` (`entries_for`)."""
+    return entries_for(zk.eligible_device_keys(agent), zk.eligible_members(agent))
+
+
+def entries_for(devices, keysets) -> tuple[list[tuple[str, str, dict, str]], bool]:
+    """`(recipients, readable)`: each of `devices` (RunnerDeviceKey) and `keysets`
+    (UserVaultKeyset) with the key and alg a zks3 entry to it uses — the first alg of its
+    policy list it holds a key for (an approved RSA key for a machine, the RSA key for a
+    person) — and whether every machine among them reads zk-v3. canopy-web seals to the keys
+    it names; it is the server, so the endorsement check a browser writer makes (`trust.ts`)
+    has nothing to add here."""
     from apps.harness import canopy_release  # noqa: PLC0415 — harness imports agents
 
     out, readable = [], True
-    for k in zk.eligible_device_keys(agent):
+    for k in devices:
         alg = _pick(crypto_policy.device_principal(k), rsa=k.rsa_ready)
         out.append(("device", k.rsa_kid, k.rsa_public_jwk, alg) if alg == crypto_registry.RSA_OAEP_4096
                    else ("device", k.ecdh_jkt, k.ecdh_public_jwk, alg))
         readable = readable and canopy_release.reads_vault_v3(k.runner.health)
-    for ks in zk.eligible_members(agent):
+    for ks in keysets:
         alg = _pick(crypto_policy.PERSON, rsa=bool(ks.rsa_kid))
         out.append(("member", str(ks.user_id), ks.rsa_public_jwk if alg == crypto_registry.RSA_OAEP_4096
                     else ks.public_jwk, alg))
     return out, readable
+
+
+def seal_for_readers(plaintext: str, *, agent_id, name: str, kv: int, devices, keysets) -> str:
+    """Seal one value canopy-web made to exactly `devices` and `keysets`: zks3, an alg per
+    entry, when any of them has an RSA key it may be sealed to and every machine reads
+    zk-v3; else zks1 (P-256 to each)."""
+    v3, readable = entries_for(devices, keysets)
+    if readable and any(alg == crypto_registry.RSA_OAEP_4096 for *_, alg in v3):
+        return seal_to_v3(plaintext, agent_id=agent_id, name=name, kv=kv, recipients=v3)
+    return seal_to(plaintext, agent_id=agent_id, name=name, kv=kv,
+                   recipients=[("device", k.ecdh_jkt, k.ecdh_public_jwk) for k in devices]
+                   + [("member", str(ks.user_id), ks.public_jwk) for ks in keysets])
 
 
 def _pick(principal: str, *, rsa: bool) -> str:
@@ -303,11 +321,8 @@ def keep_only(value: str, allowed: set[tuple[str, str]]) -> tuple[str, set[tuple
 def seal_for_agent(agent, name: str, plaintext: str) -> str:
     """Seal one server-minted value to everyone who may read `agent`, at its kv: zks3 when
     any of them has an RSA key it may be sealed to and every machine reads zk-v3, else zks1."""
-    v3, readable = recipients_v3(agent)
-    if readable and any(alg == crypto_registry.RSA_OAEP_4096 for *_, alg in v3):
-        return seal_to_v3(plaintext, agent_id=str(agent.pk), name=name, kv=agent.zk_kv, recipients=v3)
-    return seal_to(plaintext, agent_id=str(agent.pk), name=name, kv=agent.zk_kv,
-                   recipients=recipients_for(agent))
+    return seal_for_readers(plaintext, agent_id=str(agent.pk), name=name, kv=agent.zk_kv,
+                            devices=zk.eligible_device_keys(agent), keysets=zk.eligible_members(agent))
 
 
 def sealed_entries(value: str) -> list[tuple[str, str, str]]:

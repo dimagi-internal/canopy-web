@@ -1576,7 +1576,7 @@ class SessionSecretIn(Schema):
     (`GET …/secrets/recipients`). Nothing is posted into the chat."""
     #: Env-var shaped (`GH_TOKEN`): the seal binds it, so it is not reshaped here.
     name: str
-    #: `zks1:` sealed to the recipients' device keys, bound to `binding_id` at kv 0.
+    #: `zks1:` or `zks3:` sealed to the recipients' device keys, bound to `binding_id` at kv 0.
     value_zk: str = ""
     # A plaintext `value` is refused (422 `sealed_only`), never stored; it is
     # accepted here only so the refusal can say why.
@@ -1604,10 +1604,18 @@ class SessionSecretValueOut(Schema):
 
 class SessionSecretRecipientOut(Schema):
     kind: str
-    #: The ECDH key's thumbprint: the `target` its sealed entry carries.
+    #: The ECDH key's thumbprint: the `target` its sealed entry carries (a zks3 RSA entry
+    #: carries `rsa_kid` instead).
     target: str
     label: str
     public_jwk: dict
+    #: Its approved RSA-4096 key and kid, when it has one: a zks3 entry to it is RSA.
+    rsa_public_jwk: dict | None = None
+    rsa_kid: str = ""
+    #: What a writer may seal to it, preferred first (`CRYPTO_POLICY` for this machine).
+    kem_algs: list[str] | None = None
+    #: The machine's canopy CLI reads zk-v3 (`zks3`).
+    reads_v3: bool | None = None
 
 
 class SessionSecretRecipientsOut(Schema):

@@ -11,7 +11,9 @@ import { getZkRecipients } from "@/api/vault";
 import { SecretSealCard } from "@/components/vault/SecretSealCard";
 import { passkeysWorkHere } from "@/auth/passkeyHere";
 import { PasskeyInBrowserNotice } from "@/auth/PasskeyInBrowserNotice";
-import { fingerprint, jkt, sealValue } from "@/vault/zk";
+import { kid, type RsaJwk } from "@/vault/registry";
+import { sealTo as sealToTargets, type WriteTarget } from "@/vault/writers";
+import { fingerprint, jkt } from "@/vault/zk";
 
 /**
  * "Secrets", opened from the chat's session menu: what this chat holds, and a
@@ -19,7 +21,8 @@ import { fingerprint, jkt, sealValue } from "@/vault/zk";
  *
  * Typing a token into the chat puts it in the transcript, the runner's
  * terminal and the model's context. A secret added here is sealed in THIS
- * browser (`zks1`) to the device keys of the machine running the chat, and
+ * browser to the device keys of the machine running the chat (`zks3`, RSA-4096 to
+ * a key whose RSA half is approved, when its CLI reads zk-v3; else `zks1`), and
  * canopy keeps only that — it cannot read it. NOTHING is posted into the
  * conversation: mention it by name ("put GH_TOKEN in the repo's Actions
  * secrets"), and the session bound to this chat finds it with `canopy secret
@@ -42,13 +45,32 @@ export function secretName(raw: string): string {
 /** The plaintext cap, as the server's `secrets.VALUE_MAX` was. */
 const VALUE_MAX = 16_384;
 
-/** Seal `value` to every key the server named, each target recomputed from its key here. */
+/** Seal `value` to every key the server named, each name recomputed from its key here: the
+ *  ECDH thumbprint, and an RSA key only when its kid is its own thumbprint. The alg per key
+ *  is the writer's (`writers.sealTo`): RSA to an approved RSA key, zks1 while the machine's
+ *  CLI cannot read zk-v3. Both keys are trusted as canopy-web names them (the server's
+ *  `secrets.py`, honest limits): this is one machine of a chat, not an agent's vault. */
 export async function sealForChat(r: SecretRecipients, name: string, value: string): Promise<string> {
   if (!r.recipients.length) throw new Error(r.refusal ?? "Nothing can open a secret in this chat yet.");
-  const to = await Promise.all(r.recipients.map(async (x) => ({
-    kind: "device" as const, target: await jkt(x.public_jwk), publicJwk: x.public_jwk,
-  })));
-  return sealValue(value, r.binding_id, name, r.kv, to);
+  const to = await Promise.all(r.recipients.map(async (x): Promise<WriteTarget> => {
+    const rsa = x.rsa_kid && x.rsa_public_jwk ? await rsaOf(x.rsa_public_jwk as unknown as RsaJwk, x.rsa_kid) : null;
+    return {
+      kind: "device", target: await jkt(x.public_jwk), publicJwk: x.public_jwk,
+      ...(rsa ? { rsa } : {}),
+      ...(x.kem_algs ? { kemAlgs: x.kem_algs } : {}),
+      readsV3: x.reads_v3 === true,
+    };
+  }));
+  return sealToTargets(value, r.binding_id, name, r.kv, to);
+}
+
+async function rsaOf(pub: RsaJwk, claimed: string): Promise<WriteTarget["rsa"] | null> {
+  try {
+    const publicJwk: RsaJwk = { kty: "RSA", n: pub.n, e: pub.e };
+    return (await kid(publicJwk)) === claimed ? { publicJwk, kid: claimed } : null;
+  } catch {
+    return null;
+  }
 }
 
 export function ShareSecretForm({ sessionId, agentSlug, onDone }: {

@@ -24,9 +24,7 @@ class Command(BaseCommand):
             if apply:
                 dropped = accounts.prune(entry, agent)
             else:
-                allowed = {("device", k.ecdh_jkt) for k in accounts.entry_devices(entry, agent)}
-                if entry.delegated_by_id:
-                    allowed.add(("member", str(entry.delegated_by_id)))
+                allowed = accounts.allowed_targets(accounts.entry_devices(entry, agent), entry.delegated_by_id)
                 _, gone = zk_seal.keep_only(entry.value_zk, allowed)
                 dropped = sorted(t for _, t in gone)
             verb = "dropped" if apply else "would drop"

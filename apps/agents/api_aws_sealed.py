@@ -69,12 +69,19 @@ class AwsSealedHolderOut(Schema):
     email: str
     public_jwk: dict
     jkt: str
+    #: Their RSA-4096 key, its kid and their P-256 key's signature over it (`rsa_binding`),
+    #: when they have one: a writer verifies the binding, then seals RSA to it.
+    rsa_public_jwk: dict | None = None
+    rsa_kid: str = ""
+    rsa_binding: dict | None = None
+    #: The policy's algs for a person, preferred first (`crypto_policy`).
+    kem_algs: list[str] | None = None
 
 
 class AwsSealedKeyIn(Schema):
     access_key_id: str = Field(pattern=r"^(AKIA|ASIA)[A-Z0-9]{12,28}$",
                                description="The key's id (not secret), so people can match it to its IAM user.")
-    #: The key, `{"AccessKeyId", "SecretAccessKey"}` as JSON, sealed in your browser (`zks1`,
+    #: The key, `{"AccessKeyId", "SecretAccessKey"}` as JSON, sealed in your browser (`zks1` or `zks3`,
     #: binding `aws-role:<role>` or `aws-role:<role>@<agent>`, name `AWS_ACCESS_KEY`, kv 0).
     value_zk: str = Field(max_length=65536)
     #: A standing agent's machines; "" for the approvers.

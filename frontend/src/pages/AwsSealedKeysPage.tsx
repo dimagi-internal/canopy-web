@@ -5,16 +5,19 @@ import {
   type AwsSealedHolder, type AwsSealedRole,
 } from '@/api/awsSealed'
 import type { ZkRecipientsOut } from '@/api/vault'
-import { machinesToSealTo, SealedSessionError } from '@/aws/sealedSession'
+import { holderTarget, machinesToSealTo, SealedSessionError } from '@/aws/sealedSession'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { TrustPeoplePrompt } from '@/components/vault/TrustPeoplePrompt'
 import { savePins, trustPerson, type Endorser } from '@/vault/trust'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
-import { fingerprint, jkt, sealValue, type Recipient } from '@/vault/zk'
+import { sealTo, type WriteTarget } from '@/vault/writers'
+import { fingerprint, jkt, type Recipient } from '@/vault/zk'
 
 /**
  * Sealed AWS keys (`/aws-keys`, superusers): register each labs role's OWN AWS key, sealed in this
- * browser — to the people who approve grants, or to the machines of an agent standing for the role.
+ * browser — to the people who approve grants, or to the machines of an agent standing for the role:
+ * RSA-4096 to each that has an RSA key this browser can verify (`zks3`), P-256 to the rest
+ * (`writers.sealTo`).
  * canopy-web keeps only ciphertext and the key's id (`apps/agents/aws_sealed.py`). The secret you
  * paste never leaves this page unsealed.
  */
@@ -53,7 +56,7 @@ export function AwsSealedKeysPage(): JSX.Element {
       if (!binding) throw new Error(`canopy-web names no seal for ${role}${agent ? ` for ${agent}` : ''}.`)
       const me = await vault.unlock()
       const self = { userId: me.userId, publicJwk: me.publicJwk }
-      let to: Recipient[]
+      let to: WriteTarget[]
       if (agent) {
         const decided = await machinesToSealTo(await getAgentMachines(agent) as ZkRecipientsOut, self, accept)
         if ('people' in decided) {
@@ -68,12 +71,12 @@ export function AwsSealedKeysPage(): JSX.Element {
           if (v.status === 'changed' || v.status === 'bad') throw new Error(`${h.email}'s vault key is not the one this browser trusts.`)
           if (v.status === 'new' && !checked.has(h.user_id)) throw new Error(`Check ${h.email}'s fingerprint with them, then tick it.`)
           if (v.status === 'new') savePins([{ by: h.user_id, jkt: v.jkt, email: h.email }])
-          to.push({ kind: 'member', target: h.user_id, publicJwk: h.public_jwk as Recipient['publicJwk'] })
+          to.push(holderTarget(h))
         }
       }
       setPeople(null)
       const plaintext = JSON.stringify({ AccessKeyId: akid.trim(), SecretAccessKey: secret.trim() })
-      const valueZk = await sealValue(plaintext, binding, current.key_name ?? 'AWS_ACCESS_KEY', 0, to)
+      const valueZk = await sealTo(plaintext, binding, current.key_name ?? 'AWS_ACCESS_KEY', 0, to)
       await putSealedKey(role, { access_key_id: akid.trim(), value_zk: valueZk, agent })
       setSecret('')
       setSaved(`${role}${agent ? ` for ${agent}` : ''}: sealed to ${to.length} ${agent ? 'machine' : 'person'}${to.length === 1 ? '' : agent ? 's' : 's'}.`)

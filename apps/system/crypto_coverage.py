@@ -20,8 +20,9 @@ name none, the one their format fixes):
             (`AgentVaultWrap`, `VaultKeyWrap`) and of a conversation key
             (`SessionKeyWrap`), by its `alg` (recovery wraps are symmetric and left out)
   sealed    every recipient entry of a sealed value (`zks1` → ecdh-es, `zks2` → the
-            hybrid, `zks3` → each entry's own alg) in an agent's credentials, sealed
-            AWS keys, chat secrets and connection envelopes
+            hybrid, `zks3` → each entry's own alg) in an agent's credentials (delegated
+            ones included, under their vault), sealed AWS keys and the AWS sessions sealed
+            to a grant, chat secrets and connection envelopes
   conversations
             sensitive conversations: their keys by version and alg, rotations unfinished
             (more than one version kept, `key_rotation`), conversation-key wraps by alg
@@ -43,7 +44,15 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 from apps.agents.credentials import zk_seal
-from apps.agents.models import Agent, AgentCredential, AgentVaultWrap, AwsSealedKey, Vault, VaultKeyWrap
+from apps.agents.models import (
+    Agent,
+    AgentAwsRoleRequest,
+    AgentCredential,
+    AgentVaultWrap,
+    AwsSealedKey,
+    Vault,
+    VaultKeyWrap,
+)
 from apps.canopy_sessions import conversation_keys, key_rotation, private_attachments
 from apps.canopy_sessions.models import Attachment, SessionKey, SessionKeyWrap, SessionSecret
 from apps.common import crypto_policy, crypto_registry
@@ -205,8 +214,10 @@ def report() -> dict:
         for kind, alg in sealed_entry_algs(value):
             vaults[vault_of_agent(agent_id)]["sealed"].add(alg, crypto_policy.sealed_entry_principals(kind))
 
-    other = {name: _Tally() for name in ("aws_sealed_keys", "chat_secrets", "connections")}
+    other = {name: _Tally() for name in ("aws_sealed_keys", "aws_sessions", "chat_secrets", "connections")}
     sources = (("aws_sealed_keys", AwsSealedKey.objects.values_list("value_zk", flat=True)),
+               ("aws_sessions", AgentAwsRoleRequest.objects.exclude(sealed_session="")
+                .values_list("sealed_session", flat=True)),
                ("chat_secrets", SessionSecret.objects.values_list("value_zk", flat=True)),
                ("connections", Connection.objects.exclude(sealed="").values_list("sealed", flat=True)),
                ("connections", Connection.objects.exclude(access_sealed="").values_list("access_sealed", flat=True)))

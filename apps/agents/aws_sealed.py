@@ -3,8 +3,10 @@
 The custodial path (`api_aws.py`) assumes a role with canopy-web's own task role, so whoever
 runs code inside canopy-web can do the same, approval or not. Here each role has its OWN AWS
 access key (an IAM user, `canopy-sealed/<role>`, that may assume only that role; connect-labs
-`infra/canopy-sealed-keys.yml`), and canopy-web stores it only as a `zks1` value sealed in a
-person's browser (`AwsSealedKey`). Two holders:
+`infra/canopy-sealed-keys.yml`), and canopy-web stores it only as a value sealed in a person's
+browser (`AwsSealedKey`): `zks3`, an alg per recipient (RSA-4096 to a person or machine that has
+an RSA key the browser trusts), or `zks1` while a machine's CLI cannot read zk-v3
+(`frontend/src/vault/writers.ts::sealTo`). Two holders:
 
 * **A fenced role's approvers** (`agent` null): the key is sealed to their vault keys. When one
   approves a SEALED grant (`AgentAwsRoleRequest.delivery`), ONE passkey touch on the approval's
@@ -18,8 +20,9 @@ person's browser (`AwsSealedKey`). Two holders:
   is sealed to the machines that run that agent, which open it and ask STS themselves
   (`canopy aws credentials`, the canopy CLI).
 
-canopy-web checks each value's SHAPE and that it is sealed only to who it should be
-(`check_holders`, `check_devices`); it never decrypts anything. The browser, not this list,
+canopy-web checks each value's SHAPE and policy, that it is sealed only to who it should be
+(`check_holders`, `check_devices`; a machine by its ECDH thumbprint or its RSA kid), and that
+it is no downgrade (`vault_engine.refuse_downgraded_seal`); it never decrypts anything. The browser, not this list,
 decides which device keys to trust: it seals only to keys endorsed by someone it trusts
 (`frontend/src/vault/trust.ts::assess`), so a canopy-web that names its own key gets nothing.
 """
@@ -35,7 +38,9 @@ from . import aws_grants
 from apps.harness import device_keys
 from apps.passkeys.models import UserVaultKeyset
 
-from .credentials import zk, zk_endorse
+from apps.common import crypto_policy
+
+from .credentials import vault_engine, zk, zk_endorse
 from .credentials.zk import ZkError
 from .credentials.zk_seal import check_sealed_value, sealed_targets
 from .models import AgentAwsRoleRequest, AwsSealedKey
@@ -97,11 +102,16 @@ def may_mint(user, role: str) -> bool:
 
 
 def holder_candidates() -> list[dict]:
-    """Everyone a role's approver key may be sealed to, with their vault public key."""
+    """Everyone a role's approver key may be sealed to, with their vault public key, and —
+    as `zk_endorse.recipients` serves a person — their RSA key bound by it (`rsa_binding`)
+    and the policy list (`kem_algs`) a writer picks the alg from."""
     users = get_user_model().objects.filter(is_superuser=True, is_active=True)
     keysets = {ks.user_id: ks for ks in UserVaultKeyset.objects.filter(user__in=users).select_related("user")}
+    kem = crypto_policy.policy()["kem"][crypto_policy.PERSON]
     return [{"user_id": str(uid), "email": ks.user.email, "public_jwk": ks.public_jwk,
-             "jkt": device_keys.thumbprint(ks.public_jwk)}
+             "jkt": device_keys.thumbprint(ks.public_jwk), "kem_algs": kem,
+             **({"rsa_public_jwk": ks.rsa_public_jwk, "rsa_kid": ks.rsa_kid, "rsa_binding": ks.rsa_binding}
+                if ks.rsa_kid else {})}
             for uid, ks in sorted(keysets.items())]
 
 
@@ -114,13 +124,10 @@ def agent_devices(agent) -> dict:
             "declared": [], "stored": []}
 
 
-def device_targets(agent) -> set[str]:
-    return {k.ecdh_jkt for k in zk.eligible_device_keys(agent)}
-
-
-def _check(value: str, what: str) -> set[tuple[str, str]]:
+def _check(value: str, what: str, devices=(), members=()) -> set[tuple[str, str]]:
     try:
         check_sealed_value(value, what)
+        vault_engine.refuse_downgraded_seal(what, value, devices, members)
     except ZkError as exc:
         raise SealedError(getattr(exc, "message", None) or str(exc)) from exc
     return sealed_targets(value)
@@ -128,7 +135,8 @@ def _check(value: str, what: str) -> set[tuple[str, str]]:
 
 def check_holders(value: str) -> set[int]:
     """A role's approver key, sealed only to people who may hold it. Returns their ids."""
-    targets = _check(value, KEY_NAME)
+    ids = {int(t) for kind, t in sealed_targets(value) if kind == "member" and t.isdecimal()}
+    targets = _check(value, KEY_NAME, members=UserVaultKeyset.objects.filter(user_id__in=ids))
     if any(kind != "member" for kind, _ in targets):
         raise SealedError("a role's approver key is sealed to people only, never to a machine")
     ids = {int(t) for _, t in targets if t.isdecimal()}
@@ -140,8 +148,10 @@ def check_holders(value: str) -> set[int]:
 
 def check_devices(value: str, agent, what: str) -> None:
     """A value for `agent`'s machines, sealed only to the device keys that run it now."""
-    targets = _check(value, what)
-    allowed = device_targets(agent)
+    devices = zk.eligible_device_keys(agent)
+    targets = _check(value, what, devices=devices)
+    # A machine is named by its ECDH thumbprint, or its RSA kid once that key is approved.
+    allowed = {t for k in devices for _, t in zk.device_targets(k)}
     if any(kind != "device" or t not in allowed for kind, t in targets):
         raise SealedError(f"{what} is sealed only to the machines that run {agent.slug} now; "
                           "read the recipients again and seal to those")

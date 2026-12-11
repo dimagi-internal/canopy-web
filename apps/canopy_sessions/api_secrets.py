@@ -63,8 +63,7 @@ def secret_recipients(request: HttpRequest, session_id: uuid.UUID):
         "kv": secrets.KV,
         "runner_id": str(who.runner.pk) if who.runner is not None else None,
         "runner_name": who.runner.name if who.runner is not None else None,
-        "recipients": [{"kind": "device", "target": k.ecdh_jkt, "label": k.label or who.runner.name,
-                        "public_jwk": k.ecdh_public_jwk} for k in who.keys],
+        "recipients": secrets.recipient_rows(who),
         "refusal": who.refusal or None,
         "error": who.code or None,
     }
@@ -74,7 +73,7 @@ def secret_recipients(request: HttpRequest, session_id: uuid.UUID):
              summary="Share a secret with this chat, sealed to the machine running it (write-only)")
 @gate("session-acl", kind="conversation", step_up=True)  # write; browser: + step-up; token allowed
 def share_secret(request: HttpRequest, session_id: uuid.UUID, payload: SessionSecretIn):
-    """Takes the value only sealed (`value_zk`, `zks1`) to the keys `…/secrets/recipients`
+    """Takes the value only sealed (`value_zk`, `zks1` or `zks3`) to the keys `…/secrets/recipients`
     names, and keeps that: canopy-web cannot open it. A plaintext `value` is refused
     (422 `sealed_only`). Posts NOTHING into the chat: the person refers to it by name,
     and the session finds it with `canopy secret list`. A browser needs a passkey step-up."""

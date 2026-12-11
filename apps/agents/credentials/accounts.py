@@ -15,11 +15,15 @@ asks this module, never the columns:
 - `serves(entry, agent)`: may a resolve hand it out now. Never refuses on a date.
 - `label(entry, agent)`: the one sentence every screen and alert uses.
 
-A delegated value is sealed (`zks1`, zk-v1 §6) to each of `delegated_devices`, and
-never under the vault key, so no member's browser and not canopy-web can open it. It
-is never "settled" into the vault key either: generic value writes refuse its name
-(`refuse_delegated_names`), and it leaves canopy-web only in a resolve's `delegated`
-field, to a runner read proved by one of those machines (`resolve_payload`).
+A delegated value is sealed to each of `delegated_devices` (and its person): `zks3`, an
+alg per entry (`zk_seal.seal_for_readers`), when one of them has an RSA key and every machine
+reads zk-v3, else `zks1` (zk-v1 §6). A machine is named by the key its entry is sealed to —
+its ECDH thumbprint or its RSA kid (`zk.device_targets`), so "is it sealed to this machine"
+is asked of both (`holds`). Never under the vault key, so no member's browser and not
+canopy-web can open it. It is never "settled" into the vault key either: generic value
+writes refuse its name (`refuse_delegated_names`), and it leaves canopy-web only in a
+resolve's `delegated` field, to a runner read proved by one of those machines
+(`resolve_payload`).
 
 """
 from __future__ import annotations
@@ -27,8 +31,10 @@ from __future__ import annotations
 import datetime as dt
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
+from apps.common import crypto_policy
 from apps.harness import device_keys
 from apps.harness.models import Runner, RunnerDeviceKey
 from apps.passkeys.models import UserVaultKeyset
@@ -107,30 +113,61 @@ def entry_devices(entry, agent, facts=None) -> list:
     return delegated_devices(agent, entry.delegated_by, facts)
 
 
+def _keyset(person):
+    return UserVaultKeyset.objects.filter(user=person).first() if person is not None else None
+
+
 def recipients(agent, person) -> list[tuple[str, str, dict]]:
     """Who a delegated value is sealed to: each machine that runs `agent`, and the person
-    it came from when they have a vault key (so a browser of theirs could re-seal it)."""
+    it came from when they have a vault key (so a browser of theirs could re-seal it).
+    P-256 keys: what a `zks1` writer (a runner's CLI) seals to."""
 
     out = [("device", k.ecdh_jkt, k.ecdh_public_jwk) for k in delegated_devices(agent, person)]
-    ks = UserVaultKeyset.objects.filter(user=person).first() if person is not None else None
+    ks = _keyset(person)
     if ks is not None:
         out.append(("member", str(ks.user_id), ks.public_jwk))
     return out
 
 
+def holds(value: str, k) -> bool:
+    """Is `value` sealed to machine `k`, under either of its names?"""
+    return bool(zk.device_targets(k) & zk_seal.sealed_targets(value))
+
+
+def allowed_targets(devices, person_id) -> set[tuple[str, str]]:
+    """Every `(kind, target)` an entry for `devices` or the person may carry."""
+    out = set().union(*(zk.device_targets(k) for k in devices))
+    if person_id:
+        out.add(("member", str(person_id)))
+    return out
+
+
+def check_write(agent, name: str, value: str, devices, person) -> str:
+    """The write gates every delegated value passes, whoever sealed it: its shape and the
+    policy (`check_sealed_value`), and no downgrade to a reader that has an RSA key
+    (`vault_engine.refuse_downgraded_seal`, with `CRYPTO_REFUSE_DOWNGRADE`)."""
+    value = zk_seal.check_sealed_value(value, name)
+    ks = _keyset(person)
+    vault_engine.refuse_downgraded_seal(name, value, devices, [ks] if ks is not None else [])
+    return value
+
+
 def seal(agent, name: str, plaintext: str, person) -> tuple[str, list[str]]:
-    """`(zks1 value, names of the machines that can open it)`. Refused (409) when no
-    machine that runs `agent` can open one yet: a credential nobody can use is a
-    credential nobody notices is missing."""
-    to = recipients(agent, person)
-    machines = sorted({k.runner.name for k in delegated_devices(agent, person)})
+    """`(sealed value, names of the machines that can open it)`: zks3 with an alg per
+    recipient when one has an RSA key and every machine reads zk-v3, else zks1
+    (`zk_seal.seal_for_readers`). Refused (409) when no machine that runs `agent` can open
+    one yet: a credential nobody can use is a credential nobody notices is missing."""
+    devices = delegated_devices(agent, person)
+    machines = sorted({k.runner.name for k in devices})
     if not machines:
         raise ZkError(409, "no_machine_can_open",
                       f"no machine that runs {agent.slug} can open a credential of yours yet: a cloud "
                       f"runner that serves {agent.slug}, or a runner of your own, needs an approved "
                       "device key")
-    return zk_seal.seal_to(plaintext, agent_id=str(agent.pk), name=name, kv=agent.zk_kv,
-                           recipients=to), machines
+    ks = _keyset(person)
+    value = zk_seal.seal_for_readers(plaintext, agent_id=str(agent.pk), name=name, kv=agent.zk_kv,
+                                     devices=devices, keysets=[ks] if ks is not None else [])
+    return check_write(agent, name, value, devices, person), machines
 
 
 # ---- reading ---------------------------------------------------------------------
@@ -183,16 +220,16 @@ def serves(entry, agent) -> bool:
 def machines_that_can_open(entry) -> list[str]:
     """Names of the machines a delegated value is sealed to, as stored."""
 
-    jkts = {t for kind, t in zk_seal.sealed_targets(entry.value_zk) if kind == "device"}
-    return sorted(set(RunnerDeviceKey.objects.filter(ecdh_jkt__in=jkts, status=RunnerDeviceKey.ACTIVE)
+    names = {t for kind, t in zk_seal.sealed_targets(entry.value_zk) if kind == "device"}
+    return sorted(set(RunnerDeviceKey.objects.filter(Q(ecdh_jkt__in=names) | Q(rsa_kid__in=names),
+                                                     status=RunnerDeviceKey.ACTIVE)
                       .values_list("runner__name", flat=True)))
 
 
 def waiting_machines(entry, agent) -> list:
     """Machines that run `agent` and could open `entry`, but it was not sealed to them
     yet: a machine that holds it re-seals it to them (`reseal`)."""
-    have = {t for kind, t in zk_seal.sealed_targets(entry.value_zk) if kind == "device"}
-    return [k for k in entry_devices(entry, agent) if k.ecdh_jkt not in have]
+    return [k for k in entry_devices(entry, agent) if not holds(entry.value_zk, k)]
 
 
 def unsigned_waiting(agent) -> set[str]:
@@ -219,7 +256,7 @@ def resolve_payload(agent, device_key) -> dict:
     for entry in delegated_entries(agent):
         if not serves(entry, agent):
             continue
-        if ("device", device_key.ecdh_jkt) not in zk_seal.sealed_targets(entry.value_zk):
+        if not holds(entry.value_zk, device_key):
             continue
         # Sealed to it once is not enough: it must still be a machine this entry's person
         # lets hold it (a laptop of someone else's never is, whatever it was sealed to).
@@ -295,12 +332,21 @@ def _recipient_rows(entry, agent, devices=None) -> list[dict]:
     person when they have a vault key."""
 
     devices = entry_devices(entry, agent) if devices is None else devices
+    from apps.harness import canopy_release  # noqa: PLC0415 — harness imports agents
+
+    # Beside each P-256 key, what a writer that seals RSA needs, as `zk_endorse.recipients`
+    # serves it: the RSA key and kid, the policy list, and whether the machine reads zk-v3.
+    kem = crypto_policy.policy()["kem"]
     out = [{"kind": "device", "target": k.ecdh_jkt, "public_jwk": k.ecdh_public_jwk,
-            "runner_name": k.runner.name} for k in devices]
+            "runner_name": k.runner.name, "kem_algs": kem[crypto_policy.device_principal(k)],
+            **({"rsa_public_jwk": k.rsa_public_jwk, "rsa_kid": k.rsa_kid} if k.rsa_ready else {}),
+            "reads_v3": canopy_release.reads_vault_v3(k.runner.health)} for k in devices]
     ks = UserVaultKeyset.objects.filter(user_id=entry.delegated_by_id).first() if entry.delegated_by_id else None
     if ks is not None:
         out.append({"kind": "member", "target": str(ks.user_id), "public_jwk": ks.public_jwk,
-                    "runner_name": ""})
+                    "runner_name": "", "kem_algs": kem[crypto_policy.PERSON],
+                    **({"rsa_public_jwk": ks.rsa_public_jwk, "rsa_kid": ks.rsa_kid,
+                        "rsa_binding": ks.rsa_binding} if ks.rsa_kid else {})})
     return out
 
 
@@ -309,11 +355,10 @@ def _held_by(runner) -> list:
     it can open, so the only ones it can keep. One read of the box's keys and one of the
     delegated entries; the sealed envelope names its recipients without a query."""
 
-    jkts = set(RunnerDeviceKey.objects.filter(runner=runner, status=RunnerDeviceKey.ACTIVE)
-               .exclude(ecdh_jkt="").values_list("ecdh_jkt", flat=True))
-    if not jkts:
+    keys = RunnerDeviceKey.objects.filter(runner=runner, status=RunnerDeviceKey.ACTIVE).exclude(ecdh_jkt="")
+    mine = set().union(*(zk.device_targets(k) for k in keys))
+    if not mine:
         return []
-    mine = {("device", t) for t in jkts}
     return [e for e in (AgentCredential.objects.filter(account=VaultEntryAccount.DELEGATED)
                         .only("pk", "agent_id", "value_zk"))
             if mine & zk_seal.sealed_targets(e.value_zk)]
@@ -342,12 +387,16 @@ def keeper_work(runner) -> list[dict]:
             mine = [k for k in devices if k.runner_id == runner.pk]
             if not mine:
                 continue
-            sealed = zk_seal.sealed_targets(entry.value_zk)
-            holder = next((k for k in mine if ("device", k.ecdh_jkt) in sealed), None)
-            have = {t for kind, t in sealed if kind == "device"}
-            waiting = [k.ecdh_jkt for k in devices if k.ecdh_jkt not in have]
+            holder = next((k for k in mine if holds(entry.value_zk, k)), None)
+            waiting = [k.ecdh_jkt for k in devices if not holds(entry.value_zk, k)]
             if holder is None or not waiting or not serves(entry, agent):
                 continue
+            # A machine whose entry names only its RSA kid is offered beside the waiting ones,
+            # by its ECDH key: a keeper whose CLI writes P-256 (zks1) can then keep it in the
+            # re-seal, which `reseal` requires; one that writes RSA re-seals it to that key.
+            sealed = zk_seal.sealed_targets(entry.value_zk)
+            waiting += [k.ecdh_jkt for k in devices
+                        if holds(entry.value_zk, k) and ("device", k.ecdh_jkt) not in sealed]
             out.append({
                 "agent": agent.slug, "agent_id": str(agent.pk), "name": entry.name,
                 "device_jkt": holder.ecdh_jkt, "value_zk": entry.value_zk,
@@ -377,19 +426,22 @@ def reseal(agent, name: str, *, value_zk: str, expect: str, runner) -> list[str]
         if vault_engine.value_digest(entry.value_zk) != (expect or "").strip().lower():
             raise ZkError(409, "zk_value_changed", f"{name} changed since you read it")
         eligible = entry_devices(entry, agent)
-        allowed = {("device", k.ecdh_jkt) for k in eligible}
-        if entry.delegated_by_id:
-            allowed.add(("member", str(entry.delegated_by_id)))
+        allowed = allowed_targets(eligible, entry.delegated_by_id)
         old, given = zk_seal.sealed_targets(entry.value_zk), zk_seal.sealed_targets(value_zk)
-        mine = {("device", k.ecdh_jkt) for k in eligible if k.runner_id == runner.pk}
-        if not (mine & old) or not (mine & given):
+        mine = [k for k in eligible if k.runner_id == runner.pk]
+        if not any(holds(entry.value_zk, k) for k in mine) or not any(holds(value_zk, k) for k in mine):
             raise ZkError(403, "zk_not_a_holder", f"this runner holds no copy of {agent.slug}'s {name}")
         stray = sorted(t for _, t in given - allowed)
         if stray:
             raise ZkError(422, "zk_invalid_target",
                           f"{name} may be sealed only to the machines that run {agent.slug}: {', '.join(stray)}")
-        if not (old & allowed) <= given:
+        # Per machine, under either of its names: a keeper that writes P-256 keeps a machine
+        # sealed to its RSA kid by its ECDH key.
+        person = {t for t in old & allowed if t[0] == "member"}
+        if (any(holds(entry.value_zk, k) and not holds(value_zk, k) for k in eligible)
+                or not person <= given):
             raise ZkError(422, "zk_rewrap_required", f"{name} must stay sealed to every machine that holds it")
+        check_write(agent, name, value_zk, eligible, entry.delegated_by)
         entry.value_zk = value_zk
         entry.save(update_fields=["value_zk", "updated_at"])
     return machines_that_can_open(entry)
@@ -405,9 +457,7 @@ def prune(entry, agent) -> list[str]:
     A machine that opened it before keeps what it saw: its person replaces the token at
     the provider for that. Returns the runner names dropped; empty when nothing changed."""
 
-    allowed = {("device", k.ecdh_jkt) for k in entry_devices(entry, agent)}
-    if entry.delegated_by_id:
-        allowed.add(("member", str(entry.delegated_by_id)))
+    allowed = allowed_targets(entry_devices(entry, agent), entry.delegated_by_id)
     kept, dropped = zk_seal.keep_only(entry.value_zk, allowed)
     if not dropped:
         return []
@@ -422,4 +472,5 @@ def prune(entry, agent) -> list[str]:
         fresh.save(update_fields=["value_zk", "updated_at"])
     jkts = [t for kind, t in dropped if kind == "device"]
     names = dict(RunnerDeviceKey.objects.filter(ecdh_jkt__in=jkts).values_list("ecdh_jkt", "runner__name"))
+    names.update(RunnerDeviceKey.objects.filter(rsa_kid__in=jkts).values_list("rsa_kid", "runner__name"))
     return sorted({names.get(t, t) for t in jkts} | {f"person {t}" for kind, t in dropped if kind == "member"})

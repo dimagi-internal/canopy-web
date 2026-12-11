@@ -659,7 +659,13 @@ export interface SecretRecipients {
   kv: number;
   runner_id: string | null;
   runner_name: string | null;
-  recipients: { kind: "device"; target: string; label: string; public_jwk: { x?: string; y?: string } }[];
+  recipients: {
+    kind: "device"; target: string; label: string; public_jwk: { x?: string; y?: string };
+    /** Its approved RSA-4096 key and kid: a zks3 entry to it is RSA. */
+    rsa_public_jwk?: Record<string, unknown> | null; rsa_kid?: string;
+    /** The policy's algs for this machine, preferred first; whether its canopy CLI reads zk-v3. */
+    kem_algs?: string[] | null; reads_v3?: boolean | null;
+  }[];
   /** Why nothing can be shared yet, as a sentence; null when it can. */
   refusal: string | null;
 }
@@ -671,7 +677,7 @@ export async function getSecretRecipients(id: string): Promise<SecretRecipients>
 }
 
 /**
- * Hand this chat a secret, already sealed (`zks1`) in this browser to the
+ * Hand this chat a secret, already sealed (`zks3`, or `zks1`) in this browser to the
  * recipients above — canopy-web takes nothing it can read. Nothing is posted
  * into the chat: mention it by name, and the session bound to this chat finds
  * it with `canopy secret list`.
