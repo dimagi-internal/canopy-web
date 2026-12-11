@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from canopy_transcript import BLOCK_STRIDE, contract
 from django.db import transaction
 from django.db.models import OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.agents.credentials import secret_requests
@@ -743,9 +744,14 @@ def last_message_at():
     Not `Max("messages__created_at")`: that joins every message row into the
     query and groups them back down, a sequential scan of the message table on
     every session-list call. This is one probe per session on the
-    (session, turn_index) unique index."""
-    return Subquery(
-        Message.objects.filter(session=OuterRef("pk")).order_by("-turn_index").values("created_at")[:1]
+    (session, turn_index) unique index.
+
+    A mail thread's anchor session holds no messages (the work runs in another
+    session), so there it is its newest turn's time: the last mail that came in."""
+    turns = Turn.objects.filter(chat_session=OuterRef("pk"))
+    return Coalesce(
+        Subquery(Message.objects.filter(session=OuterRef("pk")).order_by("-turn_index").values("created_at")[:1]),
+        Subquery(turns.order_by("-created_at").values("created_at")[:1]),
     )
 
 
@@ -753,8 +759,6 @@ def with_activity(sessions):
     """Annotate `_last_msg_at` and `_activity`: `last_activity_at`'s rule (binding >
     newest message > created) in SQL, so a list can window, sort or aggregate on it.
     The one SQL spelling, for the session list and the workspace health dashboard."""
-    from django.db.models.functions import Coalesce
-
     return sessions.annotate(_last_msg_at=last_message_at()).annotate(
         _activity=Coalesce("runner_binding__last_interacted_at", "_last_msg_at", "created_at"))
 

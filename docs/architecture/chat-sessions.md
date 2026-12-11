@@ -214,6 +214,23 @@ organisations, you lost your read) or, with no event because it is derived on ev
 read and never written, when no runner has reported it within `SESSION_LIVE_WINDOW`
 (`staleness.unseen_q`); a later report brings it straight back.
 
+**Who stopped it.** Every stop (`control.stop_session`) writes `session.stop_requested`
+with who asked and the route it took. On a turn it is also the `cancel_requested` ledger
+row; an interrupt, which no turn owns, leaves nothing there, so the event is its only
+record. Stopping the work session of a mail stops the mail's turn, which names the
+thread's anchor and not the session it works in.
+
+## A person is told when their message is stuck
+
+`apps/push/stuck.py` (a tick, no agent and no model in the path) emails and pushes the
+sender of a message that waited too long for a runner, or whose run ended with no answer
+and no stop on record. It says `harness.waiting.explain`'s reason and links the
+conversation. Once per run (the `notified` ledger row), at most one per conversation an
+hour, and one email however many of a person's messages are stuck. An agent's own work,
+a refusal (admission has its own notices) and anyone outside the workspace are left out.
+In the lists, a session with a message no runner has taken reads "Waiting to start",
+never "Idle" (`sessionDisplay`).
+
 ## Subagents on an `Agent` row
 
 - A subagent writes only to `<transcript-stem>/subagents/agent-<id>.jsonl`, never to the

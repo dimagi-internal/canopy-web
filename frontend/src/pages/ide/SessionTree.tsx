@@ -162,7 +162,7 @@ export function IdeTree({
                   </span>
                 )}
                 {folder.counts.held > 0 && (
-                  <span className="flex items-center gap-1" title="held behind an offline or paused runner">
+                  <span className="flex items-center gap-1" title="waiting for a runner to take it or come back">
                     <StateDot state="held" />
                     {folder.counts.held}
                   </span>

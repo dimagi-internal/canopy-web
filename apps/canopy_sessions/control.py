@@ -94,7 +94,7 @@ def answer_menu(*, session: Session, option: int | None,
     return "sent"
 
 
-def interrupt_session(session: Session) -> str:
+def interrupt_session(session: Session, *, by: str = "") -> str:
     """Stop whatever this session's agent is doing, by interrupting its session on
     the runner — the stop for work no Turn owns (an agent, board or scheduled turn
     goes terminal the moment its prompt is delivered, and the agent works on).
@@ -103,7 +103,8 @@ def interrupt_session(session: Session) -> str:
 
     Recorded as `RunnerBinding.pending_interrupt` before the frame is published,
     so a frame lost on a down control channel costs the runner a poll tick, not
-    the stop (`GET /runners/{id}/session-interrupts`).
+    the stop (`GET /runners/{id}/session-interrupts`). `by` is who asked; the event
+    log keeps it after the runner retires the record (`lifecycle.STOP_REQUESTED`).
 
     Returns "sent" | "unavailable" | "unbound", mirroring `answer_menu`'s refusal
     shape rather than raising — a session can go idle between a thumb reaching the
@@ -117,7 +118,7 @@ def interrupt_session(session: Session) -> str:
     if not binding.runner.is_reachable:
         return "unavailable"
     interrupt_id = str(uuid.uuid4())
-    binding.pending_interrupt = {"id": interrupt_id, "at": time.time()}
+    binding.pending_interrupt = {"id": interrupt_id, "at": time.time(), **({"by": by} if by else {})}
     with transaction.atomic():
         binding.save(update_fields=["pending_interrupt"])
         runner_sync.bump(binding.runner_id)
@@ -164,12 +165,14 @@ def cancel_session_turns(session: Session, *, by: str = "") -> bool:
     `session_key` — matched on the binding's runner and the session's own target
     too, because a laptop's key is an emdash task name, unique per project only.
     On a cloud runner such a turn stays RUNNING for the whole of the work, so this
-    is how a stop reaches it.
+    is how a stop reaches it. A MAIL turn names its thread's anchor session and works
+    in another one (`canopy_session`): stopping that one stops the turn while it
+    executes there. Not while it is queued, when the link is a past delivery's.
     """
     from apps.harness import services as harness_services
     from apps.harness.models import Turn
 
-    owned = Q(chat_session=session)
+    owned = Q(chat_session=session) | Q(canopy_session=session, status__in=list(EXECUTING))
     binding = getattr(session, "runner_binding", None)
     if binding is not None and binding.runner_id is not None and binding.session_key:
         bound = Q(session_key=binding.session_key, claimed_by_id=binding.runner_id,
@@ -204,10 +207,10 @@ def cut_off_session(session: Session, *, by: str = "") -> str:
             cut = True
     if cut:
         return "turns"
-    return "session" if interrupt_session(session) == "sent" else ""
+    return "session" if interrupt_session(session, by=by) == "sent" else ""
 
 
-def stop_session(session: Session, *, by: str = "") -> str:
+def stop_session(session: Session, *, by: str = "", user=None) -> str:
     """Stop this session, by whichever route owns the running work. Returns WHICH
     route fired: "turns" | "session" | "".
 
@@ -221,12 +224,18 @@ def stop_session(session: Session, *, by: str = "") -> str:
     interrupts the same session, and a second interrupt could land after the agent
     moved on.
 
+    `by` is the name a channel shows; `user` is the person the event log records (a
+    socket has no request to read them from).
+
     The one stop a person makes: the session socket, REST/MCP (`POST /canopy-sessions/{id}/stop`),
     a contact's stop and Slack's all call this.
     """
-    if cancel_session_turns(session, by=by):
-        return "turns"
-    return "session" if interrupt_session(session) == "sent" else ""
+    route = ("turns" if cancel_session_turns(session, by=by)
+             else "session" if interrupt_session(session, by=by) == "sent" else "")
+    if route:
+        # Who asked, whichever way it went: the interrupt leaves nothing on a turn's ledger.
+        lifecycle.record(lifecycle.STOP_REQUESTED, session, by=user, route=route)
+    return route
 
 
 def stop_everything(*, by: str = "", workspaces: set[str] | None = None) -> dict[str, int]:

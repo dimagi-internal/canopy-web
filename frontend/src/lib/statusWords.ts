@@ -33,6 +33,8 @@ const SESSION: Record<string, StatusWord> = {
   running: { label: 'Running', tone: 'info' },
   // Says it is running but has written nothing for half an hour.
   stalled: { label: 'Stalled', tone: 'warning' },
+  // A message is queued and no computer has taken it.
+  'waiting to start': { label: 'Waiting to start', tone: 'warning' },
   idle: { label: 'Idle', tone: 'neutral' },
   // Where it runs is offline or paused, so nothing moves until that computer is back.
   'runner offline': { label: 'Computer offline', tone: 'neutral' },

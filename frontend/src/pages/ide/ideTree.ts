@@ -34,13 +34,15 @@ export type IdeSession = {
   runner_status?: string | null
   turn_runner_name?: string | null
   requested_runner_name?: string | null
+  /** Messages queued and not yet taken by a runner (`SessionOut.queued_turns`). */
+  queued_turns?: number
   /** The bound runner is online but Claude is not signed in on it. */
   runner_signed_out?: boolean
   agent_slug?: string | null
   emdash_project?: string
   project?: string
   runner_reported?: boolean
-  /** You started it, it was found on your own box, a schedule you set up fired it, or an agent dispatched it from one of those (`SessionOut.started_by_you`). */
+  /** You started it, it was found on your own box, a schedule you set up fired it, an email you sent started it, or an agent dispatched it from one of those (`SessionOut.started_by_you`). */
   started_by_you?: boolean
   /** The session this one was started from: forked, Slack-branched or dispatched. */
   parent_session_id?: string | null
@@ -56,7 +58,8 @@ export type IdeSession = {
 }
 
 /** What a session is doing right now, as reported, never inferred: `held`
- *  behind an offline or paused runner, waiting for `input`, `running`, `idle`. */
+ *  behind an offline or paused runner or with a message no runner has taken,
+ *  waiting for `input`, `running`, `idle`. */
 export type IdeState = 'held' | 'running' | 'input' | 'idle'
 
 /** Every state, in the order the state filters show them. */

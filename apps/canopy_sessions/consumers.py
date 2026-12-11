@@ -516,8 +516,8 @@ class SessionConsumer(AsyncJsonWebsocketConsumer):
         `POST /canopy-sessions/{id}/stop` so the two can never disagree again
         (REST must not stop at the turns and do nothing to an agent).
         """
-        return chat_control.stop_session(
-            self.session, by=chat_control.person_name((getattr(self, "scope", None) or {}).get("user")))
+        user = (getattr(self, "scope", None) or {}).get("user")
+        return chat_control.stop_session(self.session, by=chat_control.person_name(user), user=user)
 
     def _stored_identity_sync(self, turn_id, evt) -> tuple[str, int | None]:
         """(message id, stored turn_index) for a `chat.turn_event`: the row's own,
