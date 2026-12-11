@@ -84,13 +84,15 @@ export function useSealedConversation<M extends Row>(
   const keyRef = useRef<ConversationKey | null>(null)
   keyRef.current = key
   const conversation = sealedKey?.conversation ?? null
+  const version = sealedKey?.version ?? 1
 
-  // Another conversation: nothing opened for this one carries over.
+  // Another conversation, or its key rotated to a new version: nothing opened with the key
+  // held so far carries over (it is opened again, with the new version and the old ones).
   useEffect(() => {
     opened.current = new Map()
     setKey(null)
     setError(null)
-  }, [conversation])
+  }, [conversation, version])
   // What was heard is reset as the conversation changes, in the render itself: an effect
   // would run after this render has already recorded the new conversation's rows.
   const heardFor = useRef(conversation)

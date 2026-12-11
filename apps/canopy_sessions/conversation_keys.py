@@ -1,44 +1,53 @@
 """A sensitive conversation's key: canopy-web can WRITE the conversation and never read
 it back.
 
-**The key pair.** When a session becomes sensitive it gets a P-256 ECDH key pair
-(`ensure_key`). The public half is `SessionKey.public_jwk`; the private half is wrapped
-at once to the starter's vault key (`UserVaultKeyset.public_jwk`) and let go. canopy-web
-saw it once because it made it — the same stance as `zk_seal` — and cannot open
-anything sealed to it afterwards.
+**The key pair.** When a session becomes sensitive it gets a key pair (`ensure_key`): an
+RSA-4096 one when `crypto_policy` prefers "rsa-oaep-4096" for a conversation (the default),
+else P-256. The public half is `SessionKey.public_jwk`; the private half (an RSA key's
+PKCS#8, or a P-256 scalar) is wrapped at once to the starter's vault key and let go.
+canopy-web saw it once because it made it — the same stance as `zk_seal` — and cannot open
+anything sealed to it afterwards. A key the starter's BROWSER made (`check_offer`) is
+preferred: canopy-web never sees its private half.
 
-**Sealing** (`seal_words`): each stored message's words go into an ECIES envelope —
-`apps/common/ecdh_es.py`, the vault's own `wrapEcdhEs` — with the conversation's public
-key as recipient and `message_info` (`canopy-chat/v1/message|<conversation>|<turn_index>|<role>`)
-as HKDF info and AES-GCM associated data:
+**Sealing** (`seal_words`): each stored message's words go into one registry envelope
+(`apps/common/crypto_registry.py`) sealed to the conversation's public key, bound to the
+conversation, the row's index and its speaker. The format follows the KEY:
 
-    cc1: + b64u(JSON {"c": conversation, "i": turn_index, "r": role, "alg": "ecdh-es", "epk", "n", "ct"})
+    RSA key  (chat-v3 §3)  cc3: + b64u(JSON {"c", "i", "r", "alg": "rsa-oaep-4096", "kid", "wk", "n", "ct"}),
+                           info = aad = v3_info("canopy-chat/v1/message|<c>|<i>|<r>", alg)
+    P-256 key (chat-v1)    cc1: + b64u(JSON {"c", "i", "r", "alg": "ecdh-es", "epk", "n", "ct"}),
+                           info = aad = "canopy-chat/v1/message|<c>|<i>|<r>"
 
-where `ct` opens to JSON `{"plaintext", "content"}`. `c`, `i` and `r` say what the envelope
-was bound to when it was sealed (a fork carries the same envelope at a new index).
+A conversation keyed P-256 before RSA writers keeps writing `cc1` until its key is rotated
+(`key_rotation`): the format follows the key, so one conversation never mixes two formats
+under one key. `ct` opens to JSON `{"plaintext", "content"}`. `c`, `i` and `r` say what the
+envelope was bound to when it was sealed (a fork carries the same envelope at a new index).
 
-**Wraps**: `{"alg": "ecdh-es", "epk", "n", "ct"}` of the 32-byte private scalar, info
-`canopy-chat/v1/wrap|<conversation>|<user id>`. One per person (`SessionKeyWrap`): the
-starter's is made here; anyone added later gets one from a browser already in the
-conversation, which unwraps its own and wraps it again (`add_wrap` checks the shape).
+**Wraps** (`SessionKeyWrap`, one per person and key version): the private half in an
+envelope whose alg follows the PERSON's key — "rsa-oaep-4096" to their RSA-4096 key
+(bound by their P-256 key, `UserVaultKeyset.rsa_binding`; info `v3_info(wrap_info, alg)`,
+chat-v3 §2), else chat-v1's "ecdh-es" to their P-256 key (info `wrap_info`). The starter's
+is made here or in their browser; anyone added later gets one from a browser already in
+the conversation, which unwraps its own and wraps it again (`add_wrap` checks the shape,
+the person's key, and the downgrade guard).
+
+**Versions.** A conversation's key can be rotated (`key_rotation`): a new RSA key is a
+new `SessionKey.version`, every new row is sealed to it at once, and the rows sealed to
+an older one are re-sealed by a browser in the conversation; the old version and its
+wraps are deleted when none is left. `key_of` is the newest; `reader_key` also hands a
+reader their copies of the older ones while a rotation is unfinished.
 
 Byte compatibility with the browser (`frontend/src/vault/sealedChat.ts`) is pinned by
-`docs/vault/chat-v1/chat_v1_vectors.json`, which `vectors()` produces and both
-`tests/test_conversation_keys.py` and `sealedChat.test.ts` check.
+`docs/vault/chat-v1/chat_v1_vectors.json` (`vectors()`) and
+`docs/vault/chat-v3/chat_v3_vectors.json` (the reference's), which both
+`tests/test_conversation_keys.py` / `tests/test_crypto_agility.py` and the browser's tests
+check.
 
 **v2 (hybrid post-quantum), read only.** `docs/vault/chat-v2/chat_v2_reference.py`
 defines `cc2:` envelopes and the hybrid wrap (`alg` "ecdh-es+mlkem1024", info
 `canopy-chat/v2/wrap|…`) whose plaintext is the conversation key's scalar, or its scalar
-and ML-KEM seed (96 bytes). Stored rows and wraps of either version are accepted here
-(`is_envelope`, `_check_key_wrap`); this module still writes only v1.
-
-**v3 (algorithm-agile, RSA-4096), read only.** `docs/vault/chat-v3/chat_v3_reference.py`
-defines `cc3:` envelopes, which name their alg from the registry
-(`apps/common/crypto_registry.py`), and the "rsa-oaep-4096" wrap of a conversation key to
-a person whose vault key is RSA (its plaintext is a P-256 scalar or an RSA key's PKCS#8).
-`cc3` rows are envelopes (`is_envelope`); a wrap is taken only when its alg is one the
-person's key receives and `crypto_policy` allows for a person (the dormant hybrid is not,
-by default).
+and ML-KEM seed (96 bytes). Stored rows and wraps are accepted here (`is_envelope`,
+`_check_key_wrap`); a write is refused by policy (the hybrid is dormant).
 """
 from __future__ import annotations
 
@@ -46,7 +55,9 @@ import json
 import logging
 import uuid
 
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from django.conf import settings
 from django.db import IntegrityError, transaction
 
 from apps.common import crypto_policy, crypto_registry, ecdh_es
@@ -58,10 +69,12 @@ from .models import Message, Session, SessionKey, SessionKeyWrap
 
 log = logging.getLogger(__name__)
 
+RSA, EC = crypto_registry.RSA_OAEP_4096, crypto_registry.ECDH_ES
+#: chat-v1 §3: a message sealed to a P-256 conversation key.
 PREFIX = "cc1:"
-#: chat-v2 §3: a message sealed with the hybrid KEM. Read, never written here yet.
+#: chat-v2 §3: a message sealed with the hybrid KEM. Read, never written (dormant).
 PREFIX_V2 = "cc2:"
-#: chat-v3 §3: a message sealed with any registry alg. Read, never written here yet.
+#: chat-v3 §3: a message sealed with any registry alg; written for an RSA conversation key.
 PREFIX_V3 = "cc3:"
 #: What a wrapped conversation key may be: its P-256 scalar, (chat-v2 §1, only in a
 #: hybrid wrap) its scalar and its 64-byte ML-KEM seed, or (chat-v3 §1) an RSA-4096 key's
@@ -119,14 +132,78 @@ def check_holder(*, user=None, contact=None) -> None:
         raise CannotHold()
 
 
-def key_of(session: Session) -> SessionKey | None:
-    cached = getattr(session, "_conversation_key", None)
+def key_of(session: Session, *, fresh: bool = False) -> SessionKey | None:
+    """The conversation's CURRENT key: its newest version. `fresh` skips the copy cached on
+    `session`, for a writer that must seal to the newest even if a rotation landed since."""
+    cached = None if fresh else getattr(session, "_conversation_key", None)
     if cached is not None:
         return cached
-    key = SessionKey.objects.filter(session_id=session.pk).first()
+    key = SessionKey.objects.filter(session_id=session.pk).order_by("-version").first()
     if key is not None:
         session._conversation_key = key
     return key
+
+
+def keys_of(session: Session) -> list[SessionKey]:
+    """Every version the conversation still holds, oldest first: more than one only while a
+    rotation is unfinished (`key_rotation`)."""
+    return list(SessionKey.objects.filter(session_id=session.pk).order_by("version"))
+
+
+def kid_of(key: SessionKey) -> str:
+    """The key's RFC 7638 thumbprint: what a cc3 / cf3 / cfb3 envelope to an RSA key names."""
+    return crypto_registry.kid(key.public_jwk)
+
+
+def conversation_kem_algs() -> list[str]:
+    """What the policy lets a conversation key be, preferred first (the browser makes the first)."""
+    return list(crypto_policy.policy()["kem"][crypto_policy.CONVERSATION])
+
+
+def person_kem_algs() -> list[str]:
+    """What the policy lets a person's copy of a conversation key be wrapped with, preferred first."""
+    return list(crypto_policy.policy()["kem"][crypto_policy.PERSON])
+
+
+def rsa_of(keyset) -> dict:
+    """A person's RSA-4096 key and its binding by their P-256 key (checked when it was
+    registered, `zk.checked_rsa`), as a browser verifies it before wrapping to it; {} when
+    they have none."""
+    if keyset is None or not keyset.rsa_kid:
+        return {}
+    return {"rsa_public_jwk": keyset.rsa_public_jwk, "rsa_kid": keyset.rsa_kid,
+            "rsa_binding": keyset.rsa_binding}
+
+
+def _new_key_pair() -> tuple[bytes, dict]:
+    """A conversation key pair, of the kind the policy prefers for a conversation: an
+    RSA-4096 key's PKCS#8 DER and public JWK, or a P-256 scalar and public JWK. Its private
+    half is wrapped at once and let go (`ensure_key`)."""
+    if crypto_policy.preferred("kem", crypto_policy.CONVERSATION) != RSA:
+        return ecdh_es.generate()
+    priv = rsa.generate_private_key(public_exponent=crypto_registry.RSA_E, key_size=crypto_registry.RSA_BITS)
+    der = priv.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
+                             serialization.NoEncryption())
+    return der, rsa_jwk(priv.public_key())
+
+
+def rsa_jwk(pub) -> dict:
+    """The public JWK of an RSA key, as chat-v3 and zk-v3 write it ({kty, n, e})."""
+    numbers = pub.public_numbers()
+    return {"kty": "RSA", "n": crypto_registry.b64u(numbers.n.to_bytes(crypto_registry.RSA_BYTES, "big")),
+            "e": crypto_registry.b64u(numbers.e.to_bytes(3, "big"))}
+
+
+def wrap_for(keyset, private_half: bytes, conversation, user_id) -> dict:
+    """The conversation key's private half wrapped to a person, by canopy-web: to their RSA
+    key when they have one and the policy allows RSA for a person, else to their P-256 key
+    (a policy that allows no RSA for them is the one case that falls back)."""
+    v1 = wrap_info(conversation, user_id)
+    rsa_jwk_ = rsa_of(keyset).get("rsa_public_jwk")
+    if rsa_jwk_ and crypto_policy.allowed("kem", RSA, crypto_policy.PERSON):
+        info = crypto_registry.bare_info(RSA, v1)
+        return crypto_registry.seal_envelope(RSA, private_half, rsa_jwk_, info=info, aad=info.encode())
+    return ecdh_es.wrap(private_half, keyset.public_jwk, v1)
 
 
 def ensure_key(session: Session, *, starter=None, offered: dict | None = None) -> SessionKey | None:
@@ -142,9 +219,10 @@ def ensure_key(session: Session, *, starter=None, offered: dict | None = None) -
     * a key pair its starter's BROWSER made (`offered`, checked by `check_offer`) →
       that one: canopy-web never sees its private half;
     * otherwise — no browser was there: a conversation made sensitive mid-turn, from
-      Slack, by a host's grant — a new pair made here, wrapped to its starter
-      (`created_by`, else `starter`, the person whose act made it sensitive) when they
-      have a vault key; None when not."""
+      Slack, by a host's grant — a new pair made here (RSA-4096 under the default policy:
+      a second or so of CPU, once per conversation), wrapped to its starter (`created_by`,
+      else `starter`, the person whose act made it sensitive) when they have a vault key;
+      None when not."""
     key = key_of(session)
     if key is not None:
         return key
@@ -157,18 +235,18 @@ def ensure_key(session: Session, *, starter=None, offered: dict | None = None) -
     keyset = _keyset(person)
     if keyset is None:
         return None
-    scalar, public_jwk = ecdh_es.generate()
+    private_half, public_jwk = _new_key_pair()
     try:
         with transaction.atomic():
             key = SessionKey.objects.create(session=session, conversation=session.pk, public_jwk=public_jwk)
             SessionKeyWrap.objects.create(
                 session=session, user_id=person.pk, recipient_jkt=ecdh_es.jkt(keyset.public_jwk),
-                wrap=ecdh_es.wrap(scalar, keyset.public_jwk, wrap_info(session.pk, person.pk)))
+                wrap=wrap_for(keyset, private_half, session.pk, person.pk))
     except IntegrityError:
         # A concurrent writer made it first: theirs is the conversation's key.
-        key = SessionKey.objects.filter(session_id=session.pk).first()
+        key = key_of(session, fresh=True)
     finally:
-        del scalar
+        del private_half
     if key is not None:
         session._conversation_key = key
     return key
@@ -201,23 +279,21 @@ def require_key(session: Session, *, user=None, contact=None) -> SessionKey:
 def check_offer(user, offered) -> dict:
     """A conversation key pair made in `user`'s browser (`SessionCreateIn.conversation_key`):
     its public half, and its private half wrapped there to `user`'s CURRENT vault key.
-    The server cannot open the wrap; it checks the public key is a P-256 point, the wrap
-    is the shape and length of a wrapped scalar, and `recipient_jkt` names `user`'s
-    vault key. Returns the cleaned offer, or raises WrapRefused."""
+    The server cannot open the wrap; it checks the public key is a P-256 point or an
+    RSA-4096 key (e = 65537) of a kind the policy allows a conversation key to be, the wrap
+    is the shape and length of that key's private half wrapped to `user`'s P-256 key or
+    (rsa-oaep-4096, naming its kid) RSA key, and `recipient_jkt` names `user`'s vault key.
+    Returns the cleaned offer, or raises WrapRefused."""
     keyset = _keyset(user)
     if keyset is None:
         raise WrapRefused("you have no vault key to hold a conversation key")
     if not isinstance(offered, dict):
         raise WrapRefused("a conversation key is {public_jwk, wrap, recipient_jkt}")
-    jwk = offered.get("public_jwk")
-    try:
-        public = ecdh_es.jwk_of(ecdh_es.public_key(jwk if isinstance(jwk, dict) else {}))
-    except (ValueError, TypeError):
-        raise WrapRefused("public_jwk is not a P-256 public key") from None
+    public = checked_conversation_jwk(offered.get("public_jwk"))
     if offered.get("recipient_jkt") != ecdh_es.jkt(keyset.public_jwk):
         raise WrapRefused("that key is not wrapped to your current vault key; reload and try again")
     try:
-        wrap = _check_key_wrap(offered.get("wrap"), recipient_jwk=keyset.public_jwk, conversation_jwk=public)
+        wrap = check_person_wrap(offered.get("wrap"), keyset, conversation_jwk=public)
     except ecdh_es.ShapeError as exc:
         raise WrapRefused(f"not a conversation key wrap: {exc}") from None
     try:
@@ -226,6 +302,26 @@ def check_offer(user, offered) -> dict:
         raise WrapRefused("conversation must be a UUID") from None
     return {"conversation": conversation, "public_jwk": public, "wrap": wrap,
             "recipient_jkt": offered["recipient_jkt"], "user_id": user.pk}
+
+
+def checked_conversation_jwk(jwk, *, rsa_only: bool = False) -> dict:
+    """A conversation key's public half, cleaned: a P-256 point ({kty, crv, x, y}) or an
+    RSA-4096 key with e = 65537 ({kty, n, e}), of a kind the policy allows a conversation
+    key to receive (`crypto_policy.require`, CONVERSATION). WrapRefused otherwise."""
+    try:
+        kty = crypto_registry.key_type(jwk)
+    except (crypto_registry.ShapeError, TypeError, AttributeError):
+        raise WrapRefused("public_jwk is not a P-256 or RSA-4096 public key") from None
+    if rsa_only and kty != "RSA":
+        raise WrapRefused("a rotated conversation key is RSA-4096")
+    public = ({"kty": "RSA", "n": jwk["n"], "e": jwk["e"]} if kty == "RSA"
+              else ecdh_es.jwk_of(ecdh_es.public_key(jwk)))
+    try:
+        crypto_policy.require("kem", crypto_registry.kem_for_key(public), crypto_policy.CONVERSATION,
+                              "conversation key")
+    except crypto_policy.AlgRefused as exc:
+        raise WrapRefused(str(exc)) from None
+    return public
 
 
 def _store_offer(session: Session, offer: dict) -> SessionKey | None:
@@ -242,37 +338,39 @@ def _store_offer(session: Session, offer: dict) -> SessionKey | None:
             SessionKeyWrap.objects.create(session=session, user_id=session.created_by_id,
                                           recipient_jkt=offer["recipient_jkt"], wrap=offer["wrap"])
     except IntegrityError:
-        key = SessionKey.objects.filter(session_id=session.pk).first()
+        key = key_of(session, fresh=True)
     if key is not None:
         session._conversation_key = key
     return key
 
 
 def copy_key(source: Session, target: Session) -> SessionKey | None:
-    """`target` carries `source`'s conversation on (a fork): the same key pair, bound to
-    the same conversation, and every wrap `source` has. Whatever key `target` was given
-    on its own at birth is replaced."""
-    key = key_of(source)
-    if key is None:
+    """`target` carries `source`'s conversation on (a fork): the same key pair — every
+    version, while a rotation is unfinished — bound to the same conversation, and every
+    wrap `source` has. Whatever key `target` was given on its own at birth is replaced."""
+    keys = keys_of(source)
+    if not keys:
         return None
     with transaction.atomic():
         SessionKeyWrap.objects.filter(session=target).delete()
         SessionKey.objects.filter(session=target).delete()
-        copied = SessionKey.objects.create(session=target, conversation=key.conversation,
-                                           public_jwk=key.public_jwk)
+        copied = SessionKey.objects.bulk_create([
+            SessionKey(session=target, version=k.version, conversation=k.conversation, public_jwk=k.public_jwk)
+            for k in keys])
         SessionKeyWrap.objects.bulk_create([
-            SessionKeyWrap(session=target, user_id=w.user_id, wrap=w.wrap,
+            SessionKeyWrap(session=target, user_id=w.user_id, version=w.version, wrap=w.wrap,
                            recipient_jkt=w.recipient_jkt, created_by_id=w.created_by_id)
             for w in SessionKeyWrap.objects.filter(session=source)])
-    target._conversation_key = copied
-    return copied
+    target._conversation_key = copied[-1]
+    return copied[-1]
 
 
 def seal_words(session: Session, index: int, words: dict, role: str | None = None) -> str | None:
-    """`words` sealed to the conversation's public key at `index`, or None when the
+    """`words` sealed to the conversation's CURRENT public key at `index` (read fresh, so a
+    rotation that landed since this session was loaded is honoured), or None when the
     conversation has no key (its starter has no vault key): then nothing of the words
     is kept, rather than kept where canopy-web could read them."""
-    key = key_of(session)
+    key = key_of(session, fresh=True)
     if key is None:
         log.warning("sensitive session %s has no conversation key; its words at %s are not kept",
                     session.pk, index)
@@ -282,10 +380,35 @@ def seal_words(session: Session, index: int, words: dict, role: str | None = Non
 
 def envelope(conversation, public_jwk: dict, index: int, words: dict, *, role: str | None = None,
              **pinned) -> str:
+    """One message's words sealed to the conversation key `public_jwk`: `cc3` (chat-v3 §3)
+    to an RSA key, `cc1` (chat-v1) to a P-256 one — the format follows the key."""
     body = json.dumps(words, sort_keys=True, separators=(",", ":")).encode()
-    sealed = ecdh_es.wrap(body, public_jwk, message_info(conversation, index, role), **pinned)
-    out = {"c": str(conversation), "i": int(index), **({"r": role} if role else {}), **sealed}
-    return PREFIX + ecdh_es.b64u(json.dumps(out, separators=(",", ":")).encode())
+    v1 = message_info(conversation, index, role)
+    bound = {"c": str(conversation), "i": int(index), **({"r": role} if role else {})}
+    if crypto_registry.declared_kty(public_jwk) == "RSA":
+        info = crypto_registry.v3_info(v1, RSA)
+        sealed = crypto_registry.seal_envelope(RSA, body, public_jwk, info=info, aad=info.encode(), **pinned)
+        return PREFIX_V3 + ecdh_es.b64u(json.dumps({**bound, **sealed}, separators=(",", ":")).encode())
+    sealed = ecdh_es.wrap(body, public_jwk, v1, **pinned)
+    return PREFIX + ecdh_es.b64u(json.dumps({**bound, **sealed}, separators=(",", ":")).encode())
+
+
+def header(sealed) -> dict | None:
+    """The clear header of a stored `cc1:` / `cc2:` / `cc3:` envelope — `c`, `i`, `r` and the
+    envelope's own fields (`alg`, `kid` …) — without opening it; None for anything else. A
+    `cc1` / `cc2` header's `alg` is the one its prefix fixes."""
+    if not is_envelope(sealed):
+        return None
+    try:
+        body = json.loads(crypto_registry.unb64u(sealed[4:]))
+    except (ValueError, crypto_registry.ShapeError):
+        return None
+    if not isinstance(body, dict):
+        return None
+    fixed = _PREFIX_ALG.get(sealed[:4])
+    if fixed is not None:
+        body["alg"] = fixed
+    return body
 
 
 def is_envelope(value) -> bool:
@@ -302,12 +425,8 @@ def message_algs() -> dict[str, int]:
     canopy-web holds no key that could."""
     counts: dict[str, int] = {}
     for sealed in Message.objects.filter(sealed__startswith="cc").values_list("sealed", flat=True).iterator():
-        alg = _PREFIX_ALG.get(sealed[:4])
-        if alg is None:
-            try:
-                alg = str(json.loads(crypto_registry.unb64u(sealed[4:])).get("alg", "unknown"))
-            except (ValueError, AttributeError, crypto_registry.ShapeError):
-                alg = "unreadable"
+        body = header(sealed)
+        alg = str(body.get("alg", "unknown")) if body is not None else "unreadable"
         counts[alg] = counts.get(alg, 0) + 1
     return counts
 
@@ -342,6 +461,33 @@ def _check_key_wrap(wrap, *, recipient_jwk: dict | None = None, conversation_jwk
     return clean
 
 
+def downgrade_refused() -> bool:
+    """Is the downgrade guard on (`CRYPTO_REFUSE_DOWNGRADE`, the vault's own switch,
+    `vault_engine.downgrade_refused`)? Browsers never downgrade (`writers.kemFor`), guard or
+    not; the switch exists for the canopy CLI, which writes only P-256 until it writes RSA."""
+    return bool(getattr(settings, "CRYPTO_REFUSE_DOWNGRADE", False))
+
+
+def check_person_wrap(wrap, keyset, *, conversation_jwk: dict | None = None, policy: bool = True) -> dict:
+    """A copy of a conversation key wrapped to the person whose vault keyset is `keyset`:
+    an "rsa-oaep-4096" wrap is checked against their RSA key (it must name its kid,
+    `UserVaultKeyset.rsa_kid`); any other alg against their P-256 key — and, once they hold
+    an RSA key, refused as a downgrade while the guard is on. Raises ecdh_es.ShapeError."""
+    alg = wrap.get("alg") if isinstance(wrap, dict) else None
+    if alg == RSA:
+        if not keyset.rsa_kid:
+            raise ecdh_es.ShapeError("an rsa-oaep-4096 wrap needs the person's RSA key, and they have none")
+        clean = _check_key_wrap(wrap, recipient_jwk=keyset.rsa_public_jwk, conversation_jwk=conversation_jwk,
+                                policy=policy)
+        if clean["kid"] != keyset.rsa_kid:
+            raise ecdh_es.ShapeError("that rsa-oaep-4096 wrap is not to the person's current RSA key")
+        return clean
+    if keyset.rsa_kid and downgrade_refused():
+        raise ecdh_es.ShapeError(f"this person has an RSA-4096 key; a new {alg} copy to them is refused "
+                                 "(crypto_downgrade_refused)")
+    return _check_key_wrap(wrap, recipient_jwk=keyset.public_jwk, conversation_jwk=conversation_jwk, policy=policy)
+
+
 def seal_existing(session: Session) -> int:
     """Every row `session` stored IN CLEAR before it became sensitive, as a sensitive
     conversation stores it (`sensitivity.seal`): metadata columns, the words sealed to
@@ -373,27 +519,38 @@ def seal_existing(session: Session) -> int:
 
 
 def reader_key(session: Session, user) -> dict | None:
-    """What a reader's browser needs to open the conversation: its public key, the
-    conversation it is bound to, and the reader's OWN wrap (None when they were never
-    given one, or their vault key changed since — `current` says which). Asked only
-    for a reader `sensitivity.reads_content` admitted. None for a conversation with
-    no key."""
-    key = key_of(session)
-    if key is None:
+    """What a reader's browser needs to open the conversation: its CURRENT public key
+    (`version`), the conversation it is bound to, and the reader's OWN wrap of it (None when
+    they were never given one, or their vault key changed since — `current` says which).
+    While a rotation is unfinished (`key_rotation`), `previous` holds each older version
+    still kept — its public key and the reader's wrap of it, if any — so the browser opens
+    a row sealed to an older key (and re-seals it). Asked only for a reader
+    `sensitivity.reads_content` admitted. None for a conversation with no key."""
+    keys = keys_of(session)
+    if not keys:
         return None
-    mine = None
+    key = keys[-1]
+    session._conversation_key = key
     keyset = _keyset(user)
+    mine: dict[int, SessionKeyWrap] = {}
     if user is not None and getattr(user, "is_authenticated", False):
-        mine = SessionKeyWrap.objects.filter(session=session, user_id=user.pk).first()
-    current = bool(mine and keyset and mine.recipient_jkt == ecdh_es.jkt(keyset.public_jwk))
+        mine = {w.version: w for w in SessionKeyWrap.objects.filter(session=session, user_id=user.pk)}
+    jkt = ecdh_es.jkt(keyset.public_jwk) if keyset else None
+    held = mine.get(key.version)
     return {
         "conversation": str(key.conversation),
+        "version": key.version,
         "public_jwk": key.public_jwk,
-        "wrap": mine.wrap if mine else None,
-        "recipient_jkt": mine.recipient_jkt if mine else "",
-        "current": current,
+        "wrap": held.wrap if held else None,
+        "recipient_jkt": held.recipient_jkt if held else "",
+        "current": bool(held and jkt and held.recipient_jkt == jkt),
         "keyset": _keyset_out(user, keyset) if keyset else None,
         "index_offsets": index_offsets(session),
+        "kem_algs": conversation_kem_algs(),
+        "previous": [{"version": k.version, "public_jwk": k.public_jwk,
+                      "wrap": mine[k.version].wrap if k.version in mine else None,
+                      "recipient_jkt": mine[k.version].recipient_jkt if k.version in mine else ""}
+                     for k in keys[:-1]],
     }
 
 
@@ -426,11 +583,16 @@ def _keyset_out(user, keyset) -> dict:
 
 
 def recipient(user) -> dict | None:
-    """A person's current vault public key, to wrap the conversation key to."""
+    """A person's current vault public key, to wrap the conversation key to: their P-256
+    key (its thumbprint names the keyset), their RSA-4096 key and its binding by the P-256
+    key when they have one, and the algs the policy lets a copy to a person be wrapped
+    with (`kem_algs`, preferred first): a browser wraps RSA once the binding verifies
+    (`writers.kemFor`). `conversation_kem_algs`: what a NEW conversation key may be."""
     keyset = _keyset(user)
     if keyset is None:
         return None
-    return {"user_id": user.pk, "public_jwk": keyset.public_jwk, "jkt": ecdh_es.jkt(keyset.public_jwk)}
+    return {"user_id": user.pk, "public_jwk": keyset.public_jwk, "jkt": ecdh_es.jkt(keyset.public_jwk),
+            **rsa_of(keyset), "kem_algs": person_kem_algs(), "conversation_kem_algs": conversation_kem_algs()}
 
 
 class WrapRefused(ValueError):
@@ -449,20 +611,14 @@ class CopyExists(WrapRefused):
                          "then someone in it gives them a fresh one")
 
 
-def add_wrap(session: Session, user, wrap, *, recipient_jkt: str, by) -> SessionKeyWrap:
-    """Store `wrap`, made in `by`'s browser, as `user`'s copy of the conversation key.
-    The server cannot open it; it checks what it can: the shape, that it is the length
-    of a wrapped P-256 scalar, and that it names `user`'s CURRENT vault key.
-
-    It is written only where `user` holds no copy for that key (CopyExists otherwise):
-    a copy for an OLDER vault key is provably stale (its `recipient_jkt` names a key
-    they no longer have) and is replaced; a current one that does not open is set
-    aside by its holder first (`set_aside_my_copy`)."""
+def checked_wrap_to(session: Session, user, wrap, *, recipient_jkt: str, conversation_jwk: dict):
+    """(keyset, cleaned wrap): `wrap`, made in a browser, as `user`'s copy of the conversation
+    key `conversation_jwk` — checked for what canopy-web can check (`check_person_wrap`: the
+    shape, the length of that key's private half, the person's P-256 or RSA key, the
+    downgrade guard), and that it names `user`'s CURRENT vault key. WrapRefused otherwise."""
     from apps.agents.credentials import login_test_key  # noqa: PLC0415 — agents imports this app
     from apps.harness import sensitivity  # noqa: PLC0415 — harness's gate reads this module lazily
 
-    if key_of(session) is None:
-        raise WrapRefused("this conversation has no key to share")
     # An agent login's test vault key receives a copy only of a conversation that
     # login is itself in — never one it was merely named to.
     if not login_test_key.is_person(user) and not sensitivity.is_conversation_person(session, user=user):
@@ -472,34 +628,55 @@ def add_wrap(session: Session, user, wrap, *, recipient_jkt: str, by) -> Session
     if keyset is None:
         raise WrapRefused(f"{getattr(user, 'email', 'they')} has no vault key yet, so they cannot "
                           "read a sensitive conversation; ask them to set one up first")
-    current = ecdh_es.jkt(keyset.public_jwk)
-    if recipient_jkt != current:
+    if recipient_jkt != ecdh_es.jkt(keyset.public_jwk):
         raise WrapRefused("that wrap is not for their current vault key; reload and try again")
     try:
-        clean = _check_key_wrap(wrap, recipient_jwk=keyset.public_jwk, conversation_jwk=key_of(session).public_jwk)
+        return keyset, check_person_wrap(wrap, keyset, conversation_jwk=conversation_jwk)
     except ecdh_es.ShapeError as exc:
         raise WrapRefused(f"not a conversation key wrap: {exc}") from None
+
+
+def add_wrap(session: Session, user, wrap, *, recipient_jkt: str, by) -> SessionKeyWrap:
+    """Store `wrap`, made in `by`'s browser, as `user`'s copy of the conversation's CURRENT
+    key (`checked_wrap_to`). Someone added while a rotation is unfinished gets the current
+    version only: they read the rows still sealed to an older one once the re-seal is done.
+
+    It is written only where `user` holds no copy for that key (CopyExists otherwise):
+    a copy for an OLDER vault key is provably stale (its `recipient_jkt` names a key
+    they no longer have) and is replaced; a current one that does not open is set
+    aside by its holder first (`set_aside_my_copy`)."""
+    key = key_of(session, fresh=True)
+    if key is None:
+        raise WrapRefused("this conversation has no key to share")
+    keyset, clean = checked_wrap_to(session, user, wrap, recipient_jkt=recipient_jkt,
+                                    conversation_jwk=key.public_jwk)
+    current = ecdh_es.jkt(keyset.public_jwk)
     with transaction.atomic():
-        held = SessionKeyWrap.objects.select_for_update().filter(session=session, user=user).first()
+        held = (SessionKeyWrap.objects.select_for_update()
+                .filter(session=session, user=user, version=key.version).first())
         if held is not None and held.recipient_jkt == current:
             raise CopyExists(user)
         row, _ = SessionKeyWrap.objects.update_or_create(
-            session=session, user=user,
+            session=session, user=user, version=key.version,
             defaults={"wrap": clean, "recipient_jkt": recipient_jkt, "created_by": by})
     return row
 
 
 def set_aside_my_copy(session: Session, user) -> bool:
     """`user`'s own act: their copy of this conversation's key does not open for them
-    (broken, or wrapped to a key they lost), so they drop it and someone in it can give
-    them a fresh one (`add_wrap`). Only the holder can; True if they held one."""
+    (broken, or wrapped to a key they lost), so they drop it — every version they hold —
+    and someone in it can give them a fresh one (`add_wrap`). Only the holder can; True if
+    they held one."""
     return SessionKeyWrap.objects.filter(session=session, user_id=user.pk).delete()[0] > 0
 
 
 def has_current_wrap(session: Session, user) -> bool:
+    """Whether `user` holds a copy of the CURRENT key version for their current vault key."""
     keyset = _keyset(user)
-    return bool(keyset) and SessionKeyWrap.objects.filter(
-        session=session, user_id=user.pk, recipient_jkt=ecdh_es.jkt(keyset.public_jwk)).exists()
+    key = key_of(session, fresh=True)
+    return bool(keyset) and key is not None and SessionKeyWrap.objects.filter(
+        session=session, user_id=user.pk, version=key.version,
+        recipient_jkt=ecdh_es.jkt(keyset.public_jwk)).exists()
 
 
 def holds_copy(session: Session, user) -> bool:
@@ -516,33 +693,36 @@ def holds_copy(session: Session, user) -> bool:
 
 
 def without_current_copy(session: Session, user_ids) -> set:
-    """Which of `user_ids` hold no copy of the key for their CURRENT vault key: someone
-    added before it became sensitive, or whose vault key changed since. One read for
+    """Which of `user_ids` hold no copy of the CURRENT key for their CURRENT vault key:
+    someone added before it became sensitive, or whose vault key changed since. One read for
     the people list (`ParticipantOut.needs_key`). Empty for a conversation with no key."""
-    if key_of(session) is None:
+    key = key_of(session, fresh=True)
+    if key is None:
         return set()
     ids = set(user_ids)
     current = {k.user_id: ecdh_es.jkt(k.public_jwk)
                for k in UserVaultKeyset.objects.filter(user_id__in=ids)}
-    held = {w.user_id: w.recipient_jkt for w in SessionKeyWrap.objects.filter(session=session, user_id__in=ids)}
+    held = {w.user_id: w.recipient_jkt for w in SessionKeyWrap.objects.filter(
+        session=session, user_id__in=ids, version=key.version)}
     return {uid for uid in ids if uid not in current or held.get(uid) != current[uid]}
 
 
 def my_copies(user) -> list[dict]:
-    """Every conversation key `user` holds a copy of, for their browser to re-wrap
-    before they replace their vault key (`PUT /my-keys` after). What is said is never
-    here: a wrap, the conversation's public key, and enough to name it to its owner
-    (the agent, when it started)."""
-    rows = (SessionKeyWrap.objects.filter(user_id=user.pk)
-            .select_related("session", "session__agent"))
+    """Every conversation key `user` holds a copy of — one entry per key version while a
+    rotation is unfinished — for their browser to re-wrap before they replace their vault
+    key (`PUT /my-keys` after). What is said is never here: a wrap, the conversation's
+    public key, and enough to name it to its owner (the agent, when it started)."""
+    rows = list(SessionKeyWrap.objects.filter(user_id=user.pk).select_related("session", "session__agent"))
+    keys = {(k.session_id, k.version): k
+            for k in SessionKey.objects.filter(session_id__in={w.session_id for w in rows})}
     out = []
     for w in rows:
-        key = SessionKey.objects.filter(session_id=w.session_id).first()
+        key = keys.get((w.session_id, w.version))
         if key is None:
             continue
         agent = w.session.agent
         out.append({
-            "session_id": str(w.session_id), "conversation": str(key.conversation),
+            "session_id": str(w.session_id), "conversation": str(key.conversation), "version": w.version,
             "public_jwk": key.public_jwk, "wrap": w.wrap, "recipient_jkt": w.recipient_jkt,
             "agent_name": (agent.name if agent is not None else "") or "",
             "workspace": w.session.workspace_id or "",
@@ -552,11 +732,11 @@ def my_copies(user) -> list[dict]:
 
 
 def replace_my_copies(user, copies: list[dict]) -> int:
-    """Store `copies` — `{session_id, wrap, recipient_jkt}`, each re-wrapped in the
-    person's browser to their NEW vault key — over the copies they already hold. Only
-    a copy they hold is replaced (this never puts them in a conversation), and only to
-    their current vault key. Returns how many were stored; raises WrapRefused on the
-    first bad one, storing none."""
+    """Store `copies` — `{session_id, version, wrap, recipient_jkt}`, each re-wrapped in the
+    person's browser to their NEW vault key (its RSA key when it has one) — over the copies
+    they already hold. Only a copy they hold is replaced (this never puts them in a
+    conversation), and only to their current vault key. Returns how many were stored;
+    raises WrapRefused on the first bad one, storing none."""
     keyset = _keyset(user)
     if keyset is None:
         raise WrapRefused("you have no vault key")
@@ -566,18 +746,21 @@ def replace_my_copies(user, copies: list[dict]) -> int:
         if c.get("recipient_jkt") != want:
             raise WrapRefused(f"copies[{i}] is not for your current vault key")
         try:
-            clean.append((str(c.get("session_id")), _check_key_wrap(c.get("wrap"), recipient_jwk=keyset.public_jwk)))
+            clean.append((str(c.get("session_id")), int(c.get("version") or 1),
+                          check_person_wrap(c.get("wrap"), keyset)))
         except ecdh_es.ShapeError as exc:
             raise WrapRefused(f"copies[{i}]: not a conversation key wrap: {exc}") from None
     n = 0
     with transaction.atomic():
-        for session_id, wrap in clean:
-            n += SessionKeyWrap.objects.filter(session_id=session_id, user_id=user.pk).update(
+        for session_id, version, wrap in clean:
+            n += SessionKeyWrap.objects.filter(session_id=session_id, user_id=user.pk, version=version).update(
                 wrap=wrap, recipient_jkt=want, created_by=user)
     return n
 
 
 def drop_wrap(session: Session, user_id) -> None:
+    """A person leaves: every copy they hold, of every version, goes. (The key itself is
+    not rotated by this: a member may rotate it, `key_rotation.rotate`.)"""
     SessionKeyWrap.objects.filter(session=session, user_id=user_id).delete()
 
 

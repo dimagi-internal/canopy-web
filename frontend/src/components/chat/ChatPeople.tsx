@@ -16,6 +16,7 @@ import {
   type SealedKeyWrapIn,
 } from "@/api/chat";
 import { openConversationKey, whyNot, wrapForRecipient, type ConversationKey, type SealedKey } from "@/vault/sealedChat";
+import { progressText, rotateKey, rotationPending, type RotationProgress } from "@/vault/conversationRotation";
 import type { Unlocked } from "@/vault/operations";
 import { pinPerson, trustPerson } from "@/vault/trust";
 import { refuseUnconfirmed, usePersonTrust, type ConfirmPerson } from "@/vault/PersonTrustPrompt";
@@ -228,6 +229,9 @@ export function ChatPeoplePanel({ sessionId, myRole, canAddPeople = false }: {
           ))}
         </div>
       )}
+      {(myRole === "owner" || myRole === "editor") && (
+        <RotateKey sessionId={sessionId} left={people} unlock={vault.unlock} confirm={trust.confirm} />
+      )}
       {added && (
         <CannotTakeATurn
           sessionId={sessionId}
@@ -257,6 +261,66 @@ export function ChatPeoplePanel({ sessionId, myRole, canAddPeople = false }: {
       )}
       {trust.element}
       {vault.element}
+      {error && <p className="text-destructive">{error}</p>}
+    </div>
+  );
+}
+
+/**
+ * "Rotate this conversation's key", for an editor or the owner of a PRIVATE conversation who
+ * holds a copy of its current key: a new key made in this browser, given to everyone still
+ * in it, and the history re-sealed to it here (vault/conversationRotation.ts), so the copy
+ * someone who left still holds opens nothing canopy keeps. An unfinished rotation (this
+ * browser closed halfway, or someone else's) is continued from here.
+ */
+export function RotateKey({ sessionId, left, unlock, confirm, load = getSession }: {
+  sessionId: string;
+  /** The people list: re-read when it changes (someone left). */
+  left: unknown;
+  unlock: () => Promise<Unlocked>;
+  confirm: ConfirmPerson;
+  load?: (id: string) => Promise<{ sensitive?: boolean | null; sealed_key?: unknown }>;
+}) {
+  const [sealedKey, setSealedKey] = useState<SealedKey | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<RotationProgress | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    load(sessionId)
+      .then((s) => !cancelled && setSealedKey(s.sensitive ? ((s.sealed_key ?? null) as SealedKey | null) : null))
+      .catch(() => !cancelled && setSealedKey(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, left, load, progress?.finished]);
+
+  if (!sealedKey || !sealedKey.wrap || whyNot(sealedKey)) return null;
+  const pending = rotationPending(sealedKey) && !progress?.finished;
+  return (
+    <div className="space-y-1" data-testid="rotate-key">
+      <p className="text-muted-foreground">
+        {pending
+          ? "This conversation's key is being replaced: what was said before is still being re-sealed to the new key."
+          : "Someone who left still holds a copy of this conversation's key. Rotating it gives everyone still in it a "
+            + "new key and re-seals what was said, here in your browser, so that old copy opens nothing."}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" disabled={busy} data-testid="rotate-key-button"
+          className="rounded-md border border-input px-2 py-0.5 text-foreground disabled:opacity-50"
+          onClick={() => {
+            setBusy(true);
+            setError("");
+            rotateKey(sessionId, sealedKey, unlock, confirm, { onProgress: setProgress })
+              .then(setProgress)
+              .catch((e) => setError(e instanceof Error ? e.message : "Could not rotate the key."))
+              .finally(() => setBusy(false));
+          }}>
+          {busy ? "Rotating…" : pending ? "Continue re-sealing" : "Rotate this conversation's key"}
+        </button>
+        {progress && <span className="text-muted-foreground" data-testid="rotate-key-progress">{progressText(progress)}</span>}
+      </div>
       {error && <p className="text-destructive">{error}</p>}
     </div>
   );

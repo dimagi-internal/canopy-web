@@ -206,9 +206,17 @@ hard-codes the policy (`writers.ts::kemFor`).
   with one exception: a `zks1` value is allowed while a machine among its readers cannot read
   `zks3`. The server rule is off until the canopy CLI writes RSA (`CRYPTO_REFUSE_DOWNGRADE`):
   keepers and machines granting themselves still write only P-256.
-- **Not yet RSA**: conversation keys and their wraps (chat-v3 writers), connection envelopes,
-  delegated credentials, AWS sealed keys and chat secrets (they still seal `zks1`), and the
-  CLI's own writes (keepers, `canopy vault`).
+- **Conversations** (chat-v3 writers, `conversation_keys.py`, `sealedChat.ts`, `sealedFiles.ts`):
+  a new conversation's key is RSA-4096 when the policy prefers it for a `conversation` — made in
+  the starter's browser (`newConversationKey`, one made ahead per tab), else by canopy-web
+  (`ensure_key`, which keeps no private half). Its copies go per person by `kemFor`:
+  `rsa-oaep-4096` to a person whose RSA key's binding verifies, else `ecdh-es`; canopy-web
+  checks an RSA copy names the person's `rsa_kid` (`check_person_wrap`) and refuses an `ecdh-es`
+  one to an RSA holder while `CRYPTO_REFUSE_DOWNGRADE` is on. Words to an RSA key are `cc3`, files
+  `cf3` / `cfb3`. A conversation keyed P-256 before keeps writing `cc1` / `cf1` until its key is
+  rotated: the format follows the key.
+- **Not yet RSA**: connection envelopes, delegated credentials, AWS sealed keys and chat secrets
+  (they still seal `zks1`), and the CLI's own writes (keepers, `canopy vault`).
 
 ## Formats
 
@@ -277,6 +285,26 @@ own messages. Readers verify through the registry (`zk_endorse.verify_v3`); they
   receives. **`cf3:`** and **`cfb3`** are the attachment name and bytes, the same way. New prefixes
   (though `cc1` already names its alg) so a v1 reader refuses before it parses, and `cc1` / `cf1` /
   `cfb1` keep meaning exactly what stored rows mean.
+- **What is written.** `cc3` / `cf3` / `cfb3` to an RSA conversation key; `cc1` / `cf1` / `cfb1`
+  to a P-256 one (not `cc3` with `ecdh-es`: the format follows the key, so a conversation never
+  mixes two formats under one key, and moving it off P-256 is a rotation, below).
+- **Versions and rotation** (`key_rotation.py`, `conversationRotation.ts`). A conversation holds
+  one `SessionKey` per version (`version`, unique per session; every version bound to the same
+  `conversation`) and one `SessionKeyWrap` per person and version. A person in it who holds a
+  current copy rotates from their browser: a new RSA-4096 key, wrapped to everyone holding a copy
+  of the current key who is still in it (`POST …/conversation-key/rotate`, 409 naming who is left
+  out; the same key again is idempotent, another while one is unfinished is 409). New words and
+  files go to the newest key at once. The browser re-seals the history a page at a time
+  (`GET …/conversation-key/rotation`, `POST …/reseal`, `POST …/reseal-attachment/{id}`); canopy-web
+  checks each new envelope's header against the old one's without opening it (`cc3`,
+  `rsa-oaep-4096`, the new key's `kid`, the same `c`, `i`, `r` — for a file `c`, `a`, `u`) and swaps
+  compare-and-swap. A row is under the new key exactly when it is `rsa-oaep-4096` naming the newest
+  key's kid. When nothing is left, the older versions and every copy of them are deleted. A reader's
+  `sealed_key.previous` carries their copies of the older versions while a rotation is unfinished,
+  so rows open by the key their envelope names (an RSA envelope by its kid, any other by the P-256
+  key); an interrupted rotation is carried on by the next browser of someone in it who holds both.
+  Someone added mid-rotation gets the newest version only and reads the older rows once the re-seal
+  is done. A fork copies every version and copy (`copy_key`).
 
 ## Where private keys live
 
@@ -326,7 +354,8 @@ stays readable until it is rotated away.
 |---|---|
 | `vault_engine.parse_wraps` → `check_wrap_for` (enable, rotate, grants, keeper wraps; agent and workspace vaults) | the device key's principal, or `person`; plus the key-type check |
 | `zk_seal.check_sealed_value` (every `zks*` a client posts: secret requests, chat secrets, slot data, delegated credentials, AWS sealed keys, connection envelopes) | per entry: `person` for a member, any device principal for a device (the shape check does not resolve which device; writers, which do, will check the exact one) |
-| `conversation_keys._check_key_wrap` (offer, `add_wrap`, `replace_my_copies`) | `person`; plus the key-type check |
+| `conversation_keys.check_person_wrap` (offer, `add_wrap`, `replace_my_copies`, a rotation's wraps) | `person`; plus the key-type check, the RSA copy's `kid`, and the downgrade guard |
+| `conversation_keys.checked_conversation_jwk` (a browser-made key, a rotation's new key) | `conversation`: the key's own alg (an RSA key must be 4096 bits, e = 65537) |
 | `private_attachments.check_sealed_name` / `check_sealed_blob` | `conversation`; plus the conversation key's type |
 
 A refusal is a 422 with code `crypto_alg_not_allowed` (`zk_wrong_key_alg` for a key-type mismatch).
@@ -337,8 +366,10 @@ A refusal is a 422 with code `crypto_alg_not_allowed` (`zk_wrong_key_alg` for a 
 It counts, by the alg each stored object names: people's, machines' and conversations' public keys;
 every wrap of a vault key at its **current** kv, per vault; every recipient entry of every sealed
 value (`zks1` counts as `ecdh-es`, `zks2` as the hybrid, `zks3` per entry), per vault, plus AWS
-sealed keys, chat secrets and connection envelopes; conversation-key wraps and messages
-(`cc1` → `ecdh-es`, `cc3` → its alg). Each tally carries `disallowed`: how many the policy in force
+sealed keys, chat secrets and connection envelopes; conversation-key wraps, messages
+(`cc1` → `ecdh-es`, `cc3` → its alg) and files' sealed names and blobs (`cf1` → `ecdh-es`, `cf3` →
+its alg); conversation keys per version and alg (`key_versions`) and unfinished rotations
+(`rotations_in_progress`). Each tally carries `disallowed`: how many the policy in force
 would refuse to write today. Counts only; it names a vault by its id and reads no plaintext.
 
 The rollout's gates read it: tighten the policy only when the report, run against the new policy,
@@ -358,7 +389,7 @@ the old P-256 wrap of that key valid.
 | A person's vault key (gaining RSA) | an RSA key beside the P-256 one (§ A person's keys): `POST /api/vault/keyset/rsa`, v3 seals | wraps to the person are made to the RSA key once a writer trusts it | the stash, until every seal is v3 |
 | A machine's key | register the RSA key beside the ECDH key, one approval (§ A machine's keys) | every machine, hardware-bound ones included | KMS `RSA_4096` keys for cloud runners and fleets (infrastructure) |
 | KMS keys (cloud runners, connections key) | **none in place**: KMS cannot rotate asymmetric keys | a new `RSA_4096` key; for the connections key every owner **re-shares** (the statement names the key) | new key per runner in CloudFormation; owners' re-share |
-| Conversation keys | **none**: `conversation_keys.py` has `ensure_key`, `copy_key`, `add_wrap`, no rotate | a browser makes a new RSA conversation key, wraps it to each person, re-seals the history as `cc3` page by page (pq-hybrid-vault-wraps.md § Conversation-key rotation, with RSA in place of the hybrid) | **new code**: a `SessionKey` version column and the re-seal endpoint |
+| Conversation keys | `key_rotation.py` (`POST …/conversation-key/rotate`, `…/reseal`, `…/reseal-attachment/{id}`); browser `conversationRotation.ts` (People → "Rotate this conversation's key", resumed on open) | a browser makes a new RSA conversation key, wraps it to each person still in it, re-seals the history as `cc3` / `cf3` / `cfb3` page by page; the old version and its copies are deleted at the end (§ Conversations: chat-v3) | someone must open each P-256 conversation to rotate it: no batch run; rows in backups age out |
 | Long-lived secrets (OAuth refresh tokens, Gmail tokens, IAM keys, PATs) | reissue (provider sign-in, `aws_sealed.py`, `pat_rotation.rotate`) | resealing hides nothing already copied; the secret is replaced | none |
 
 ## Mixed recipient sets
@@ -491,7 +522,8 @@ the canopy CLI reading v3. Until the browser writes v3 every share is v1.
 | Vault wraps | `zk.check_key_wrap`, `vault_engine.check_wrap_for` | `registry.unwrapKey` (`agentVault.ts`, `endorsements.ts`, `conversationCopies.ts`) |
 | Sealed values | `zk_seal.check_sealed_value`, `open_for` | `registry.openSealedValue` (zks1 / zks2 / zks3) |
 | Endorsements | `zk_endorse.verify_v3` | `registry.verifyEndorsement` (v1 / v2 / v3; `trust.ts`, `connectionShare.ts`) |
-| Conversations | `conversation_keys._check_key_wrap`, `is_envelope`; `private_attachments` | `sealedChat.ts`, `sealedFiles.ts` → `registry.openEnvelope` (cc1 / cc2 / cc3, cf1-3, cfb1-3) |
+| Conversations | `conversation_keys` (`ensure_key`, `envelope` → cc3 / cc1, `wrap_for`, `check_person_wrap`, `reader_key`); `private_attachments` | `sealedChat.ts` (`newConversationKey`, `wrapConversationKey`, `keyForEnvelope`), `sealedFiles.ts` (cf3 / cfb3 writer) → `registry` (cc1 / cc2 / cc3, cf1-3, cfb1-3) |
+| Conversation-key rotation | `key_rotation.py`; `SessionKey.version`, `SessionKeyWrap.version` | `conversationRotation.ts`; `ChatPeople.tsx::RotateKey`; resumed by `ChatPage.tsx` |
 | A person's RSA key | `zk.checked_rsa`, `zk.add_rsa_key`, `zk._settle_rsa`; `POST /api/vault/keyset/rsa` | `keysetV3.ts` (binding, v3 seals, stash); `userKey.ts::settleRsaKey` (made at unlock), `userKeySetup.ts` (made with a new keyset) |
 | A machine's RSA key | `api_device_keys.checked_rsa`, `set_rsa`; `RunnerDeviceKey.rsa_*` | `DeviceKeysTable.tsx` ("adding an RSA key") |
 | Endorsements v3 | `zk_endorse.add` (`v: 3`), `_row`; `AgentVaultEndorsement.key_alg` / `sig_alg` | `endorsements.ts::endorseRsa` (made with each machine endorsement); `trust.ts::assess` (`sealTo[].rsa`) |

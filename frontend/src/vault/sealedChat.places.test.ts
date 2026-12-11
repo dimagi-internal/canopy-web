@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import raw from '../../../docs/vault/chat-v1/chat_v1_vectors.json?raw'
 import { messageInfo, newConversationKey, openConversationKey, openSealed, wrapInfo } from './sealedChat'
 import { pinPerson } from './trust'
-import { generateKeyPair, hexToBytes, importPrivateScalar, jkt, publicJwk, publicJwkOfScalar, unwrapEcdhEs } from './zk'
+import { generateKeyPair, hexToBytes, importPrivateScalar, jkt, publicJwk, publicJwkOfScalar, unwrapEcdhEs, type EcdhWrap } from './zk'
 
 const V = JSON.parse(raw)
 const I = V.inputs
@@ -63,10 +63,10 @@ describe('a chat started in this browser makes its own key', () => {
     pinPerson('7', thumb, '')  // this browser opened it before
     const offer = await newConversationKey({ user_id: '7', public_jwk: mine.publicJwk, jkt: thumb })
     expect(offer.recipient_jkt).toBe(thumb)
-    const scalar = await unwrapEcdhEs(offer.wrap, mine.privateKey, mine.publicJwk, wrapInfo(offer.conversation, '7'))
+    const scalar = await unwrapEcdhEs(offer.wrap as EcdhWrap, mine.privateKey, mine.publicJwk, wrapInfo(offer.conversation, '7'))
     expect(publicJwk(await publicJwkOfScalar(scalar))).toEqual(offer.public_jwk)
     const stranger = await generateKeyPair()
-    await expect(unwrapEcdhEs(offer.wrap, stranger.privateKey, stranger.publicJwk,
+    await expect(unwrapEcdhEs(offer.wrap as EcdhWrap, stranger.privateKey, stranger.publicJwk,
       wrapInfo(offer.conversation, '7'))).rejects.toThrow()
   })
 

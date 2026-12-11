@@ -23,13 +23,18 @@ from . import transcript_read
 
 
 class ConversationKeyWrapIn(Schema):
-    """A conversation key's private half wrapped to a vault key: `{alg: "ecdh-es", epk,
-    n, ct}`."""
-    alg: Literal["ecdh-es", "ecdh-es+mlkem1024"]
-    epk: str
+    """A conversation key's private half wrapped to a vault key, a registry envelope:
+    `{alg: "rsa-oaep-4096", kid, wk, n, ct}` to the person's RSA-4096 key (chat-v3 §2), or
+    `{alg: "ecdh-es", epk, n, ct}` to their P-256 key."""
+    alg: Literal["rsa-oaep-4096", "ecdh-es", "ecdh-es+mlkem1024"]
+    #: The ephemeral P-256 point of an "ecdh-es" (or hybrid) wrap.
+    epk: str | None = None
     #: The ML-KEM-1024 ciphertext of a hybrid wrap (`alg` "ecdh-es+mlkem1024",
-    #: docs/vault/zk-v2/zk_v2_reference.py §1); absent for "ecdh-es".
+    #: docs/vault/zk-v2/zk_v2_reference.py §1); absent otherwise.
     kct: str | None = None
+    #: An "rsa-oaep-4096" wrap: the person's RSA key's kid, and the 512-byte OAEP ciphertext.
+    kid: str | None = None
+    wk: str | None = None
     n: str
     ct: str
 
@@ -392,15 +397,28 @@ class MessageOut(Schema):
 
 
 class SealedKeyWrapOut(Schema):
-    """`{alg: "ecdh-es", epk, n, ct}` — the conversation's private key, wrapped to one
-    person's vault key (`zk.ts::wrapEcdhEs`)."""
-    alg: Literal["ecdh-es", "ecdh-es+mlkem1024"]
-    epk: str
+    """The conversation's private key, wrapped to one person's vault key: `{alg:
+    "rsa-oaep-4096", kid, wk, n, ct}` to their RSA key, or `{alg: "ecdh-es", epk, n, ct}`
+    to their P-256 key (`registry.ts::unwrapKey`)."""
+    alg: Literal["rsa-oaep-4096", "ecdh-es", "ecdh-es+mlkem1024"]
+    epk: str | None = None
     #: The ML-KEM-1024 ciphertext of a hybrid wrap (`alg` "ecdh-es+mlkem1024",
-    #: docs/vault/zk-v2/zk_v2_reference.py §1); absent for "ecdh-es".
+    #: docs/vault/zk-v2/zk_v2_reference.py §1); absent otherwise.
     kct: str | None = None
+    kid: str | None = None
+    wk: str | None = None
     n: str
     ct: str
+
+
+class PreviousKeyOut(Schema):
+    """An older version of the conversation's key, kept while a rotation is unfinished: its
+    public half and YOUR copy of it (null when you hold none), to open the rows still sealed
+    to it."""
+    version: int
+    public_jwk: dict
+    wrap: SealedKeyWrapOut | None = None
+    recipient_jkt: str = ""
 
 
 class SealedKeysetOut(Schema):
@@ -430,6 +448,14 @@ class SealedKeyOut(Schema):
     #: envelope at row `turn_index` must say `i == turn_index + d` for d in [0, *these].
     #: Null for a fork made before this was recorded.
     index_offsets: list[int] | None = []
+    #: Which version of the conversation's key this is (1 until it is first rotated).
+    version: int = 1
+    #: What the policy lets a conversation key be, preferred first: a rotation makes the first.
+    kem_algs: list[str] = []
+    #: Older versions still kept while a rotation is unfinished (oldest first): a row sealed
+    #: to one opens with it — a `cc3` RSA row by its `kid`, a `cc1` / `cc2` / ecdh-es row with
+    #: the P-256 key. Empty otherwise.
+    previous: list[PreviousKeyOut] = []
 
 
 class MessagePageOut(Schema):
@@ -1146,14 +1172,18 @@ class ParticipantOut(Schema):
 
 class SealedKeyWrapIn(Schema):
     """A sensitive conversation's key, wrapped in your browser to the person you add:
-    `{alg: "ecdh-es", epk, n, ct}` for info `canopy-chat/v1/wrap|<conversation>|<their
-    user id>`, and the thumbprint of the vault key it is for
-    (`GET /{id}/participants/recipient`)."""
-    alg: Literal["ecdh-es", "ecdh-es+mlkem1024"]
-    epk: str
+    `{alg: "rsa-oaep-4096", kid, wk, n, ct}` to their RSA-4096 key once its binding
+    verifies (info `v3_info("canopy-chat/v1/wrap|<conversation>|<their user id>", alg)`), else
+    `{alg: "ecdh-es", epk, n, ct}` to their P-256 key (info
+    `canopy-chat/v1/wrap|<conversation>|<their user id>`); and the thumbprint of their P-256
+    vault key, which names their keyset (`GET /{id}/participants/recipient`)."""
+    alg: Literal["rsa-oaep-4096", "ecdh-es", "ecdh-es+mlkem1024"]
+    epk: str | None = None
     #: The ML-KEM-1024 ciphertext of a hybrid wrap (`alg` "ecdh-es+mlkem1024",
-    #: docs/vault/zk-v2/zk_v2_reference.py §1); absent for "ecdh-es".
+    #: docs/vault/zk-v2/zk_v2_reference.py §1); absent otherwise.
     kct: str | None = None
+    kid: str | None = None
+    wk: str | None = None
     n: str
     ct: str
     recipient_jkt: str
@@ -1181,6 +1211,9 @@ class MyKeyCopyOut(Schema):
     to re-wrap it to a new vault key, and enough to name it to you."""
     session_id: str
     conversation: str
+    #: Which version of the conversation's key this copy is of (several while a rotation
+    #: is unfinished); sent back with its re-wrapped copy.
+    version: int = 1
     public_jwk: dict
     wrap: dict
     recipient_jkt: str
@@ -1189,7 +1222,19 @@ class MyKeyCopyOut(Schema):
     started_at: dt.datetime | None = None
 
 
-class MyVaultKeyOut(Schema):
+class PersonKeysFields(Schema):
+    """A person's RSA-4096 key, bound by their P-256 key, and the algs the policy lets a
+    copy of a conversation key to them be wrapped with (preferred first): a browser wraps
+    "rsa-oaep-4096" to the RSA key once the binding verifies (`writers.kemFor`)."""
+    rsa_public_jwk: dict | None = None
+    rsa_kid: str = ""
+    rsa_binding: dict | None = None
+    kem_algs: list[str] = []
+    #: What a NEW conversation key may be, preferred first: the browser makes the first.
+    conversation_kem_algs: list[str] = []
+
+
+class MyVaultKeyOut(PersonKeysFields):
     """Your vault key's public half (`GET /my-vault-key`)."""
     user_id: str
     public_jwk: dict
@@ -1203,6 +1248,8 @@ class MyVaultKeyOut(Schema):
 
 class MyKeyCopyIn(Schema):
     session_id: uuid.UUID
+    #: The key version this copy is of (`MyKeyCopyOut.version`).
+    version: int = 1
     wrap: ConversationKeyWrapIn
     recipient_jkt: str
 
@@ -1217,7 +1264,7 @@ class MyKeyCopiesOut(Schema):
     stored: int
 
 
-class ParticipantRecipientOut(Schema):
+class ParticipantRecipientOut(PersonKeysFields):
     """The vault key to wrap a sensitive conversation's key to, for the person you
     are about to add."""
     user_id: int
@@ -1226,6 +1273,77 @@ class ParticipantRecipientOut(Schema):
     jkt: str
     #: The key is an agent login's TEST vault key, not a person's.
     test_key: bool = False
+
+
+class KeyRotationWrapIn(Schema):
+    """The new conversation key, wrapped in your browser to one person's vault key."""
+    user_id: int
+    wrap: SealedKeyWrapIn
+
+
+class KeyRotationIn(Schema):
+    """A new RSA-4096 key for this conversation, made in your browser: its public half, and
+    its private half (PKCS#8) wrapped to every person who holds a copy of the current key
+    and is still in the conversation (`GET …/conversation-key/rotation`'s `recipients`)."""
+    public_jwk: dict
+    wraps: list[KeyRotationWrapIn]
+
+
+class KeyVersionOut(Schema):
+    version: int
+    alg: str
+    kid: str
+    created_at: dt.datetime | None = None
+
+
+class RotationMessageOut(Schema):
+    """A row still sealed to an older key: your browser opens it and seals it again, as
+    `cc3`, to the newest key, keeping its `c`, `i` and `r`."""
+    id: int
+    turn_index: int
+    role: str
+    sealed: str
+
+
+class RotationAttachmentOut(Schema):
+    """A sent file whose people's copy is still sealed to an older key: its sealed name, and
+    where its sealed bytes are read (`blob_url`)."""
+    id: uuid.UUID
+    uploaded_by: int | None = None
+    sealed_name: str
+    blob_url: str
+
+
+class KeyRotationOut(Schema):
+    """Where a conversation's key rotation stands (`key_rotation.page`): its key versions,
+    newest last; whether a rotation is unfinished; how many rows and sent files are still
+    under an older key; the next page of them; and who a new rotation must wrap to."""
+    version: int
+    versions: list[KeyVersionOut]
+    pending: bool
+    messages_left: int
+    attachments_left: int
+    messages: list[RotationMessageOut] = []
+    attachments: list[RotationAttachmentOut] = []
+    recipients: list[ParticipantRecipientOut] = []
+
+
+class ConversationResealMessageIn(Schema):
+    id: int
+    sealed: str
+
+
+class ConversationResealIn(Schema):
+    """Rows re-sealed in your browser to the newest key (at most a page)."""
+    messages: list[ConversationResealMessageIn]
+
+
+class ConversationResealOut(Schema):
+    resealed: int
+    #: Rows already re-sealed (by you or someone else) or changed since: left alone.
+    skipped: int
+    #: The rotation is over: the older key and every copy of it are gone.
+    finished: bool
 
 
 class StreamStateOut(Schema):

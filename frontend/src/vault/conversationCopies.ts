@@ -9,16 +9,25 @@
  *
  * A copy that does not open with the old key (already stale) cannot be carried; someone
  * else in that conversation can give you a fresh one (People → Give key).
+ *
+ * What is carried is the conversation key's private half as wrapped — a P-256 scalar or an
+ * RSA-4096 key's PKCS#8 (chat-v3 §1) — one copy per key version while a rotation is
+ * unfinished. It goes to the new keyset's RSA key when it has one and the policy prefers
+ * RSA for a person (chat-v3 §2), else to its P-256 key.
  */
 import { myKeyCopies, putMyKeyCopies, type MyKeyCopy } from '@/api/chat'
+import type { components } from '@/api/generated'
 import type { VaultKeysetOut } from '@/api/vault'
 import type { Unlocked } from './operations'
 import { wrapInfo } from './sealedChat'
 import { rememberSelf } from './trust'
 import { jkt, wrapEcdhEs, type PublicJwk } from './zk'
-import { unwrapKey, type Envelope } from './registry'
+import { RSA_OAEP_4096, bareInfo, sealEnvelope, unwrapKey, type Envelope, type RsaJwk } from './registry'
+
+const enc = new TextEncoder()
 
 type Jwk = { x?: string; y?: string }
+type MyKeyCopyWrap = components['schemas']['MyKeyCopyIn']['wrap']
 
 /** How a person reads one of their private conversations in a sentence. */
 export function nameOf(c: Pick<MyKeyCopy, 'agent_name' | 'started_at'>): string {
@@ -60,17 +69,31 @@ export async function openMyCopies(copies: MyKeyCopy[], old: Unlocked):
   return { opened, lost }
 }
 
-/** Wrap each opened conversation key to the NEW vault key and store them, retrying a
- *  failed store; the opened keys are wiped from memory afterwards either way. */
+/** The new keyset's RSA key, when copies go RSA: it has one, and the policy's list for a
+ *  person (`kem_algs`, absent from an older canopy-web: P-256 only) prefers RSA. It is this
+ *  browser's own, just made or opened, so no binding needs checking. */
+export interface NewRsa { publicJwk: RsaJwk; kemAlgs?: readonly string[] }
+
+/** Wrap each opened conversation key to the NEW vault key — its RSA key when `rsa` says so —
+ *  and store them, retrying a failed store; the opened keys are wiped from memory afterwards
+ *  either way. */
 export async function storeOnNewKey(opened: { copy: MyKeyCopy; scalar: Uint8Array }[], userId: string,
-                                    newPublic: Jwk, opts: { retries?: number; pause?: (ms: number) => Promise<void> } = {}):
+                                    newPublic: Jwk, opts: { retries?: number; pause?: (ms: number) => Promise<void>;
+                                                            rsa?: NewRsa } = {}):
     Promise<number> {
   if (!opened.length) return 0
   const thumb = await jkt(newPublic)
+  const toRsa = opts.rsa && opts.rsa.kemAlgs?.[0] === RSA_OAEP_4096 ? opts.rsa.publicJwk : null
+  const wrapTo = async (scalar: Uint8Array, conversation: string) => {
+    if (!toRsa) return wrapEcdhEs(scalar, newPublic as PublicJwk, wrapInfo(conversation, userId))
+    const info = bareInfo(RSA_OAEP_4096, wrapInfo(conversation, userId))
+    return sealEnvelope(RSA_OAEP_4096, scalar, toRsa, info, enc.encode(info))
+  }
   try {
     const copies = await Promise.all(opened.map(async ({ copy, scalar }) => ({
       session_id: copy.session_id,
-      wrap: await wrapEcdhEs(scalar, newPublic as PublicJwk, wrapInfo(copy.conversation, userId)),
+      version: copy.version ?? 1,
+      wrap: (await wrapTo(scalar, copy.conversation)) as MyKeyCopyWrap,
       recipient_jkt: thumb,
     })))
     const retries = opts.retries ?? 3
@@ -119,7 +142,8 @@ export async function replaceKeepingConversations(
   await rememberSelf(made.me.userId, made.me.publicJwk, made.me.scalar).catch(() => undefined)
   let carried = 0
   try {
-    carried = await storeOnNewKey(opened, made.me.userId, made.me.publicJwk)
+    const rsa = made.me.rsa ? { publicJwk: made.me.rsa.publicJwk, kemAlgs: made.keyset.kem_algs ?? undefined } : undefined
+    carried = await storeOnNewKey(opened, made.me.userId, made.me.publicJwk, { rsa })
   } catch (e) {
     throw new Error('Your new vault key is set, but your private conversations could not be carried over to it '
       + `(${e instanceof Error ? e.message : 'the request failed'}). Ask someone in each to give you a fresh copy `

@@ -592,9 +592,8 @@ export function myKeyCopies(): Promise<MyKeyCopy[]> {
   return request<MyKeyCopy[]>("/api/canopy-sessions/my-keys");
 }
 
-/** Store my copies, re-wrapped to my NEW vault key. */
-export function putMyKeyCopies(copies: { session_id: string; wrap: { alg: "ecdh-es"; epk: string; n: string; ct: string };
-                                         recipient_jkt: string }[]): Promise<{ stored: number }> {
+/** Store my copies, re-wrapped to my NEW vault key (to its RSA key when it has one). */
+export function putMyKeyCopies(copies: components["schemas"]["MyKeyCopyIn"][]): Promise<{ stored: number }> {
   return request<{ stored: number }>("/api/canopy-sessions/my-keys", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -730,4 +729,50 @@ export function appHostFor(sessionId: string, updates?: AppResourceUpdates): App
     // A View may ask to fill the window (a results table, a chart).
     fullscreen: true,
   };
+}
+
+export type KeyRotation = components["schemas"]["KeyRotationOut"];
+export type KeyRotationIn = components["schemas"]["KeyRotationIn"];
+export type ResealResult = components["schemas"]["ConversationResealOut"];
+
+/** Where a private chat's key rotation stands, the next page of what is still sealed to an
+ *  older key, and who a new rotation must wrap to (vault/conversationRotation.ts). */
+export function keyRotation(id: string): Promise<KeyRotation> {
+  return request<KeyRotation>(`/api/canopy-sessions/${encodeURIComponent(id)}/conversation-key/rotation`);
+}
+
+/** Start a rotation: a new RSA-4096 key made in this browser, wrapped to everyone still in the chat. */
+export function rotateConversationKey(id: string, body: KeyRotationIn): Promise<KeyRotation> {
+  return request<KeyRotation>(`/api/canopy-sessions/${encodeURIComponent(id)}/conversation-key/rotate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+/** Store messages re-sealed in this browser to the chat's newest key. */
+export function resealMessages(id: string, messages: { id: number; sealed: string }[]): Promise<ResealResult> {
+  return request<ResealResult>(`/api/canopy-sessions/${encodeURIComponent(id)}/conversation-key/reseal`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages }),
+  });
+}
+
+/** Store one file's people's copy re-sealed in this browser to the chat's newest key. */
+export async function resealAttachmentCopy(id: string, attachmentId: string, sealedName: string,
+                                           blob: Uint8Array): Promise<ResealResult> {
+  const body = new FormData();
+  body.append("sealed_name", sealedName);
+  body.append("file", new Blob([blob as Uint8Array<ArrayBuffer>], { type: "application/octet-stream" }), "sealed");
+  const res = await fetch(apiUrl(
+    `/api/canopy-sessions/${encodeURIComponent(id)}/conversation-key/reseal-attachment/${encodeURIComponent(attachmentId)}`), {
+    method: "POST",
+    credentials: "include",
+    headers: { "X-CSRFToken": getCsrfToken() },
+    body,
+  });
+  const out = await res.json().catch(() => undefined);
+  if (!res.ok) throw ApiError.from(res.status, out, `re-sealing the file failed (${res.status})`);
+  return out as ResealResult;
 }

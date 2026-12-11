@@ -24,9 +24,12 @@
  *
  * chat-v3 §4-5 (`docs/vault/chat-v3/chat_v3_reference.py`): `cf3:` / `cfb3` name their alg
  * from the registry (./registry.ts) — "rsa-oaep-4096" for an RSA-4096 conversation key —
- * with chat-v3's info strings. Every envelope is opened through the registry, by its alg.
+ * with chat-v3's info strings. They are WRITTEN here to an RSA conversation key (the
+ * format follows the key: a P-256 key still gets `cf1:` / `cfb1`). Every envelope is opened
+ * through the registry, by its alg, with the key version it names
+ * (`sealedChat.keyForEnvelope`: a rotated conversation's older key, until re-sealed).
  */
-import type { ConversationKey } from './sealedChat'
+import { keyForEnvelope, type ConversationKey } from './sealedChat'
 import {
   b64u,
   concat,
@@ -41,7 +44,18 @@ import {
   ALG_HYBRID,
   type Bytes,
 } from './zk'
-import { bareInfo, envelopeOf, kem, openEnvelope, v3Info } from './registry'
+import {
+  RSA_OAEP_4096,
+  bareInfo,
+  checkRsaJwk,
+  envelopeOf,
+  isRsaJwk,
+  kem,
+  openEnvelope,
+  sealEnvelope,
+  v3Info,
+  type RsaJwk,
+} from './registry'
 
 export const NAME_PREFIX = 'cf1:'
 export const NAME_PREFIX_V2 = 'cf2:'
@@ -61,8 +75,9 @@ export interface FileMeta { name: string; type: string; size: number }
 /** Where a sealed file belongs: what its envelopes must name to open. */
 export interface FilePlace { id: string; uploadedBy: string | number }
 
-/** The target to seal to: the conversation and its public key (`SealedKey`). */
-export interface SealTarget { conversation: string; public_jwk: { x?: string; y?: string } }
+/** The target to seal to: the conversation and its public key (`SealedKey`): a P-256 key,
+ *  or (chat-v3) an RSA-4096 one. */
+export interface SealTarget { conversation: string; public_jwk: { x?: string; y?: string } | RsaJwk | Record<string, unknown> }
 
 /** The size a file is padded to before sealing: a 4 KiB floor, then the next multiple of
  *  an eighth of the power of two below it — never more than an eighth bigger than the file. */
@@ -79,8 +94,9 @@ export async function sealAttachment(target: SealTarget, place: FilePlace,
   const c = target.conversation
   const a = place.id
   const u = String(place.uploadedBy)
-  const recipient = publicJwk(target.public_jwk)
   const meta: FileMeta = { name: file.name, type: file.type, size: file.bytes.length }
+  if (isRsaJwk(target.public_jwk)) return sealAttachmentV3(checkRsaJwk(target.public_jwk), c, a, u, meta, file.bytes)
+  const recipient = publicJwk(target.public_jwk as { x?: string; y?: string })
   const head = await wrapEcdhEs(enc.encode(JSON.stringify(meta)), recipient, nameInfo(c, a, u))
   const sealedName = NAME_PREFIX + b64u(enc.encode(JSON.stringify({ c, a, u, ...head })))
 
@@ -98,6 +114,38 @@ export async function sealAttachment(target: SealTarget, place: FilePlace,
   const len = new Uint8Array(4)
   new DataView(len.buffer).setUint32(0, header.length)
   return { sealedName, blob: concat(MAGIC, len, header, ct) }
+}
+
+/** chat-v3 §4-5: `cf3:` and `cfb3` to an RSA-4096 conversation key. */
+async function sealAttachmentV3(key: RsaJwk, c: string, a: string, u: string, meta: FileMeta,
+                                bytes: Uint8Array): Promise<{ sealedName: string; blob: Bytes }> {
+  const ni = v3Info(nameInfo(c, a, u), RSA_OAEP_4096)
+  const head = await sealEnvelope(RSA_OAEP_4096, enc.encode(JSON.stringify(meta)), key, ni, enc.encode(ni))
+  const sealedName = NAME_PREFIX_V3 + b64u(enc.encode(JSON.stringify({ c, a, u, ...head })))
+  const padded = new Uint8Array(paddedLength(bytes.length))
+  padded.set(bytes)
+  const bi = v3Info(blobInfo(c, a, u), RSA_OAEP_4096)
+  const env = await sealEnvelope(RSA_OAEP_4096, padded, key, bi, enc.encode(bi))
+  const { ct, ...rest } = env
+  const header = enc.encode(JSON.stringify({ c, a, u, ...rest }))
+  const len = new Uint8Array(4)
+  new DataView(len.buffer).setUint32(0, header.length)
+  return { sealedName, blob: concat(MAGIC_V3, len, header, unb64u(ct)) }
+}
+
+/** A file's people's copy sealed again, for a key rotation: opened with the older key its
+ *  envelopes name and sealed `cf3:` / `cfb3` to the CURRENT (RSA-4096) key, bound to the
+ *  same conversation, attachment and uploader (`key_rotation.reseal_attachment`). */
+export async function resealAttachment(sealedName: string, blob: Uint8Array, key: ConversationKey,
+                                       at: FilePlace): Promise<{ sealedName: string; blob: Bytes }> {
+  if (key.kty !== 'RSA') throw new Error('a conversation key is rotated to an RSA-4096 key')
+  const meta = await openSealedName(sealedName, key, at)
+  const bytes = await openSealedBlob(blob, key, at, meta)
+  try {
+    return await sealAttachmentV3(key.publicJwk, key.conversation, at.id, String(at.uploadedBy), meta, bytes)
+  } finally {
+    bytes.fill(0)
+  }
 }
 
 /** The info an envelope of `version` derives under: v3 names any registry alg (chat-v3);
@@ -127,7 +175,7 @@ export async function openSealedName(sealedName: string, key: ConversationKey, a
     { c: string; a: string; u: string; alg: string; n: string; ct: string } & Record<string, unknown>
   checkPlace(body, key, at)
   const info = infoOf(version, body.alg, nameInfo(body.c, body.a, body.u))
-  const raw = await openEnvelope(envelopeOf(body), info, enc.encode(info), key)
+  const raw = await openEnvelope(envelopeOf(body), info, enc.encode(info), keyForEnvelope(key, body.alg, body.kid))
   const meta = JSON.parse(dec.decode(raw)) as Partial<FileMeta>
   return { name: String(meta.name ?? 'Attachment'), type: String(meta.type ?? 'application/octet-stream'),
            size: Number(meta.size ?? 0) }
@@ -145,7 +193,8 @@ export async function openSealedBlob(blob: Uint8Array, key: ConversationKey, at:
     { c: string; a: string; u: string; alg: string; n: string } & Record<string, unknown>
   checkPlace(header, key, at)
   const info = infoOf(version, header.alg, blobInfo(header.c, header.a, header.u))
-  const plain = await openEnvelope(envelopeOf(header, b64u(blob.subarray(8 + n))), info, enc.encode(info), key)
+  const plain = await openEnvelope(envelopeOf(header, b64u(blob.subarray(8 + n))), info, enc.encode(info),
+    keyForEnvelope(key, header.alg, header.kid))
   if (meta.size > plain.length) throw new Error('the file is shorter than its name says')
   return plain.slice(0, meta.size)
 }
