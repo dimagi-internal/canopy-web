@@ -33,6 +33,7 @@ from canopy_transcript.usage_limit import limit_at_transcript_end
 
 from .client import ClientError
 from .tail import TailReader
+from .transcript_follow import FollowingReader
 
 logger = logging.getLogger("canopy_runner.execute")
 
@@ -318,13 +319,10 @@ def _open_verifier(target: str, task: str, cfg):
     path = _resolve_transcript_path(target, task, emdash_db=getattr(cfg, "emdash_db", None))
     if path is None:
         return None
-    reader = TailReader(str(path))
-    reader.seek_end()
-    # What `_transcript_evidence` compares against once a send goes unconfirmed.
-    reader.sent_at_size = reader.offset
-    reader.reresolve = lambda: _resolve_transcript_path(
-        target, task, emdash_db=getattr(cfg, "emdash_db", None))
-    return reader
+    # Follows the session to a new transcript file (a re-created task, /clear, a
+    # resume), so a message that lands there is not read as lost.
+    return FollowingReader(path, lambda: _resolve_transcript_path(
+        target, task, emdash_db=getattr(cfg, "emdash_db", None)))
 
 
 def _transcript_evidence(verifier) -> dict:
@@ -336,8 +334,9 @@ def _transcript_evidence(verifier) -> dict:
                                Code was writing somewhere else.
       transcript_still_current whether resolving the session's transcript now gives
                                the same file. False means the session moved to a new
-                               transcript (a /clear, a resume), and our message may be
-                               in that one.
+                               transcript (a re-created task, /clear, a resume).
+      followed                 how many new transcript files the verifier followed the
+                               session to (and read for our message) after the send.
 
     Best-effort and content-free: sizes and a yes/no, never a line. Never raises."""
     out: dict = {}
@@ -348,6 +347,9 @@ def _transcript_evidence(verifier) -> dict:
             out["transcript_grew_bytes"] = max(0, os.path.getsize(path) - start)
         except OSError:
             out["transcript_grew_bytes"] = -1
+    followed = getattr(verifier, "followed", None)
+    if isinstance(followed, list):
+        out["followed"] = len(followed)
     reresolve = getattr(verifier, "reresolve", None)
     if path and callable(reresolve):
         try:

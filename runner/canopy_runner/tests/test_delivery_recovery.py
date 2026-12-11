@@ -543,6 +543,34 @@ def test_an_undelivered_event_says_the_session_moved_to_another_transcript(
     assert ev["transcript_still_current"] is False
 
 
+def test_a_message_that_lands_in_a_new_transcript_is_delivered(monkeypatch, transcript, tmp_path):
+    """The session moved to a new transcript file after the send (a re-created task,
+    /clear, a resume): the verifier follows it, so the message is not read as lost."""
+    from canopy_runner import transcript_follow
+    monkeypatch.setattr(transcript_follow, "RERESOLVE_EVERY_S", 0.0)
+    moved = tmp_path / "moved.jsonl"
+    calls = {"n": 0}
+
+    def resolve(*a, **k):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return transcript
+        if not moved.exists():
+            rec = _user(PROMPT)
+            rec["timestamp"] = "2999-01-01T00:00:00Z"
+            moved.write_text(json.dumps(rec) + "\n")
+        return moved
+    monkeypatch.setattr(execute, "_resolve_transcript_path", resolve)
+    s = _Session(monkeypatch, transcript, looks=[BUSY])
+    client = _Client()
+
+    out = execute.execute_chat_turn(_cfg(), client, "r-1", _chat_turn())
+
+    assert out.startswith("chat:t1"), client.failed
+    assert len(s.sends) == 1
+    assert "undelivered" not in client.statuses()
+
+
 def test_a_snapshot_of_the_composer_is_posted_right_after_the_send(monkeypatch, transcript):
     monkeypatch.setattr(execute, "SNAPSHOT_AFTER_SEND", True)
     snap = _state(typed="", screen="❯ ", running=True)
