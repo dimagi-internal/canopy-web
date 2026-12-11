@@ -8,7 +8,7 @@ a key reaches the secrets of the chat it was issued for and no other.
 
 Bearer only. Anyone refused gets the same 404 as "nothing here", so the answer
 never says whether a chat exists or which check failed. What comes back is the
-value sealed (`zks1`) to the machine running the chat — canopy-web cannot open
+value sealed (`zks1` or `zks3`) to the machine running the chat — canopy-web cannot open
 it; `canopy secret exec` opens it with that machine's ECDH key.
 """
 from __future__ import annotations
@@ -68,8 +68,8 @@ UPDATE_CANOPY = ("this secret is sealed to the machine running the chat, and thi
             summary="The SEALED value — for `canopy secret exec` in the session holding this chat's key")
 @gate("runner", step_up="bearer only, a browser is 403; the value is sealed to the chat's machine")  # X-Canopy-Chat-Key
 def value_for_key(request: HttpRequest, name: str, sealed: bool = False):
-    """`zks1`, sealed to the device keys of the machine running the chat; the CLI
-    opens it with its own ECDH key, bound to `binding_id` at `kv`. canopy-web holds
+    """`zks1` or `zks3`, sealed to the device keys of the machine running the chat; the
+    CLI opens it with its own ECDH or RSA key, bound to `binding_id` at `kv`. canopy-web holds
     no plaintext. Without `?sealed=true` (an older CLI, which expects plaintext) a
     409 `update_canopy` says to update."""
     session = _keyed(request)

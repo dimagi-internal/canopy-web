@@ -154,7 +154,7 @@ def resolve_agent_credentials(request: HttpRequest, slug: str, refs: str | None 
 
     **Delegated credentials** (a token a person gave the agent from their own
     account, such as its GitHub token) never ride `values`. They come only in
-    `delegated`, sealed (`zks1:`) to the machines that run the agent, and only to a
+    `delegated`, sealed (`zks1:` or `zks3:`) to the machines that run the agent, and only to a
     box that runs it reading with its own device proof — never to an admin or a
     license holder.
 

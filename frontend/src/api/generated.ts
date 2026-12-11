@@ -7660,7 +7660,7 @@ export interface paths {
          *
          *     **Delegated credentials** (a token a person gave the agent from their own
          *     account, such as its GitHub token) never ride `values`. They come only in
-         *     `delegated`, sealed (`zks1:`) to the machines that run the agent, and only to a
+         *     `delegated`, sealed (`zks1:` or `zks3:`) to the machines that run the agent, and only to a
          *     box that runs it reading with its own device proof — never to an admin or a
          *     license holder.
          *
@@ -21061,7 +21061,7 @@ export interface paths {
         readonly put?: never;
         /**
          * Share a secret with this chat, sealed to the machine running it (write-only)
-         * @description Takes the value only sealed (`value_zk`, `zks1`) to the keys `…/secrets/recipients`
+         * @description Takes the value only sealed (`value_zk`, `zks1` or `zks3`) to the keys `…/secrets/recipients`
          *     names, and keeps that: canopy-web cannot open it. A plaintext `value` is refused
          *     (422 `sealed_only`). Posts NOTHING into the chat: the person refers to it by name,
          *     and the session finds it with `canopy secret list`. A browser needs a passkey step-up.
@@ -21259,8 +21259,8 @@ export interface paths {
         };
         /**
          * The SEALED value — for `canopy secret exec` in the session holding this chat's key
-         * @description `zks1`, sealed to the device keys of the machine running the chat; the CLI
-         *     opens it with its own ECDH key, bound to `binding_id` at `kv`. canopy-web holds
+         * @description `zks1` or `zks3`, sealed to the device keys of the machine running the chat; the
+         *     CLI opens it with its own ECDH or RSA key, bound to `binding_id` at `kv`. canopy-web holds
          *     no plaintext. Without `?sealed=true` (an older CLI, which expects plaintext) a
          *     409 `update_canopy` says to update.
          */
@@ -40321,6 +40321,21 @@ export interface components {
             };
             /** Jkt */
             readonly jkt: string;
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /**
+             * Rsa Kid
+             * @default
+             */
+            readonly rsa_kid: string;
+            /** Rsa Binding */
+            readonly rsa_binding?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Kem Algs */
+            readonly kem_algs?: readonly string[] | null;
         };
         /** AwsSealedKeyIn */
         readonly AwsSealedKeyIn: {
@@ -49345,6 +49360,23 @@ export interface components {
              * @default
              */
             readonly runner_name: string;
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /**
+             * Rsa Kid
+             * @default
+             */
+            readonly rsa_kid: string;
+            /** Rsa Binding */
+            readonly rsa_binding?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Kem Algs */
+            readonly kem_algs?: readonly string[] | null;
+            /** Reads V3 */
+            readonly reads_v3?: boolean | null;
         };
         /**
          * VaultKeeperRotateOut
@@ -58053,6 +58085,19 @@ export interface components {
             readonly public_jwk: {
                 readonly [key: string]: unknown;
             };
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /**
+             * Rsa Kid
+             * @default
+             */
+            readonly rsa_kid: string;
+            /** Kem Algs */
+            readonly kem_algs?: readonly string[] | null;
+            /** Reads V3 */
+            readonly reads_v3?: boolean | null;
         };
         /**
          * SessionSecretRecipientsOut

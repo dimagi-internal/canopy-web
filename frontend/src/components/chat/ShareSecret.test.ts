@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
+import zkRaw from "../../../../docs/vault/zk-v3/zk_v3_vectors.json?raw";
 import type { SecretRecipients } from "@/api/chat";
-import { jkt, openSealedValue } from "@/vault/zk";
+import { rsaKeyFromPkcs8 } from "@/vault/keysetV3";
+import { openSealedValue as openAny } from "@/vault/registry";
+import { jkt, openSealedValue, unb64u } from "@/vault/zk";
 import { sealForChat, secretName } from "./ShareSecret";
 
 const ECDH = { name: "ECDH", namedCurve: "P-256" } as const;
@@ -54,5 +57,52 @@ describe("sealForChat", () => {
   it("refuses with the server's sentence when nothing can open it", async () => {
     const r = { ...recipients([]), refusal: "This chat is not running on a machine yet." };
     await expect(sealForChat(r, "GH_TOKEN", "v")).rejects.toThrow("not running on a machine yet");
+  });
+});
+
+// RSA writers (docs/design/crypto-agility.md § Writers): RSA-4096 to a key whose RSA half is
+// approved, zks3 when the machine's CLI reads zk-v3. The vectors' RSA key stands in for the
+// machine's: no RSA key is generated here.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the vectors file, read as JSON
+const I = (JSON.parse(zkRaw) as { inputs: Record<string, any> }).inputs;
+const BOTH = ["rsa-oaep-4096", "ecdh-es"];
+
+describe("sealForChat, per key", () => {
+  async function chat(readsV3: boolean, claimedKid?: string) {
+    const rsa = await rsaKeyFromPkcs8(unb64u(I.rsa_device_pkcs8_b64u));
+    const withRsa = await machine();
+    const plain = await machine();
+    const r = recipients([withRsa, plain]);
+    r.recipients[0] = { ...r.recipients[0], rsa_public_jwk: rsa.publicJwk as unknown as Record<string, unknown>,
+                        rsa_kid: claimedKid ?? rsa.kid, kem_algs: BOTH, reads_v3: readsV3 };
+    r.recipients[1] = { ...r.recipients[1], kem_algs: BOTH, reads_v3: readsV3 };
+    return { rsa, withRsa, plain, r };
+  }
+
+  it("zks3 with two algs: RSA to the approved RSA key (named by its kid), P-256 to the other", async () => {
+    const c = await chat(true);
+    const stored = await sealForChat(c.r, "GH_TOKEN", "ghp_secret");
+    expect(stored.startsWith("zks3:")).toBe(true);
+    const entries = (JSON.parse(new TextDecoder().decode(unb64u(stored.slice(5)))) as
+      { r: { target: string; alg: string }[] }).r;
+    expect(Object.fromEntries(entries.map((e) => [e.target, e.alg])))
+      .toEqual({ [c.rsa.kid]: "rsa-oaep-4096", [c.plain.target]: "ecdh-es" });
+    expect(await openAny(stored, c.r.binding_id, "GH_TOKEN", "device", c.rsa.kid,
+                         { kty: "RSA", privateKey: c.rsa.privateKey, publicJwk: c.rsa.publicJwk })).toBe("ghp_secret");
+    expect(await openAny(stored, c.r.binding_id, "GH_TOKEN", "device", c.plain.target,
+                         { privateKey: c.plain.priv, publicJwk: c.plain.public_jwk as never })).toBe("ghp_secret");
+  });
+
+  it("stays zks1 while the machine's CLI cannot read zk-v3", async () => {
+    const c = await chat(false);
+    const stored = await sealForChat(c.r, "GH_TOKEN", "v");
+    expect(stored.startsWith("zks1:")).toBe(true);
+    expect(await openSealedValue(stored, c.r.binding_id, "GH_TOKEN", "device", c.withRsa.target, c.withRsa.priv)).toBe("v");
+  });
+
+  it("an RSA key whose kid is not its own thumbprint is not sealed to", async () => {
+    const c = await chat(true, "server-said-so");
+    const stored = await sealForChat(c.r, "GH_TOKEN", "v");
+    expect(stored.startsWith("zks1:")).toBe(true);
   });
 });
