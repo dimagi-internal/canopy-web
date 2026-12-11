@@ -1,7 +1,6 @@
 import { apiV2 } from './client.v2'
 import type { components } from './generated'
 import { unwrap } from './problem'
-import { pin } from './requestHelpers'
 
 export type Coach = components['schemas']['CoachingRoleOut']
 export type CoachIn = components['schemas']['CoachingRoleIn']
@@ -26,9 +25,11 @@ export async function removeCoach(slug: string, roleId: number): Promise<void> {
   unwrap(res, 'Failed to remove the coach')
 }
 
-/** The agents of this workspace and the ones below it you can see: who may be named a coach here. */
-export async function listWorkspaceAgents(slug: string): Promise<{ slug: string; name: string }[]> {
-  const res = await apiV2.GET('/api/agents/', { params: { query: { limit: 200 } }, ...pin(slug) })
-  const body = unwrap(res, 'Failed to load the agents') as { readonly items: ArrayLike<{ slug: string; name?: string }> }
-  return Array.from(body.items).map((a) => ({ slug: a.slug, name: a.name || a.slug }))
+export type CoachCandidate = components['schemas']['CoachCandidateOut']
+
+/** Owners: the agents they may name as this workspace's coach: its tree's, and their own agents elsewhere whose
+ *  login is a member here. */
+export async function listCoachCandidates(slug: string): Promise<CoachCandidate[]> {
+  const res = await apiV2.GET('/api/coaching/workspaces/{slug}/coach-candidates/', { params: { path: { slug } } })
+  return unwrap(res, 'Failed to load the agents') as CoachCandidate[]
 }

@@ -68,7 +68,7 @@ def full_upload_session_ids(runner) -> set:
 
 def designate(workspace, *, agent, by) -> CoachingRole:
     """Make an agent a coach for `workspace` and everything below it. Doing it again is a no-op. The
-    caller has checked `by` owns the workspace and that `agent` lives in its tree."""
+    caller has checked `by` owns the workspace and that `agent` may coach it (`api_coaching.coach_candidates`)."""
     with transaction.atomic():
         existing = CoachingRole.objects.filter(workspace=workspace, agent=agent,
                                                revoked_at__isnull=True).first()

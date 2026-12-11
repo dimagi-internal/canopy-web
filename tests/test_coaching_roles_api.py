@@ -96,3 +96,48 @@ def test_designating_a_coach_reads_nobody_until_a_person_opts_in_and_removing_en
     _c(w["owner"]).delete(f"/api/coaching/workspaces/dimagi/coaches/{role['id']}/")
     assert reads() is False
     assert CoachingRole.objects.filter(revoked_at__isnull=False).count() == 1
+
+
+@pytest.fixture()
+def family(w):
+    """A second tree the same owner runs (a family workspace): its own agent, and the owner's work agent (Trellis,
+    of `dimagi`) whose login the owner made a member there. Another person's agent with a login there too."""
+    fam = Workspace.objects.create(slug="family", display_name="Family", created_by=w["owner"])
+    WorkspaceMembership.objects.create(user=w["owner"], workspace=fam, role=WorkspaceMembership.OWNER)
+    kid = User.objects.create_user("kid", "kid@example.org", "pw")
+    WorkspaceMembership.objects.create(user=kid, workspace=fam, role=WorkspaceMembership.EDITOR)
+    home_login = User.objects.create_user("home-login", "home@family.org", "pw")
+    WorkspaceMembership.objects.create(user=home_login, workspace=fam, role=WorkspaceMembership.ADMIN)
+    home = Agent.objects.create(slug="home", name="Home", workspace=fam, owner=w["owner"], user=home_login)
+    WorkspaceMembership.objects.create(user=w["trellis"].user, workspace=fam, role=WorkspaceMembership.ADMIN)
+    their_login = User.objects.create_user("theirs-login", "theirs@dimagi-ai.com", "pw")
+    WorkspaceMembership.objects.create(user=their_login, workspace=w["ws"], role=WorkspaceMembership.EDITOR)
+    WorkspaceMembership.objects.create(user=their_login, workspace=fam, role=WorkspaceMembership.EDITOR)
+    Agent.objects.create(slug="theirs", name="Theirs", workspace=w["ws"], owner=w["ed"], user=their_login)
+    return {"ws": fam, "kid": kid, "home": home}
+
+
+def test_an_owner_may_name_an_agent_they_own_elsewhere_whose_login_is_a_member(w, family):
+    """The family owner's work agent may coach the family; another person's agent may not, nor an agent of the
+    owner's whose login is not in the family, nor any of it for someone who does not own the family."""
+    got = _c(w["owner"]).get("/api/coaching/workspaces/family/coach-candidates/").json()
+    assert [(a["slug"], a["workspace"]) for a in got] == [("home", "family"), ("trellis", "dimagi")]
+    assert _post(w["owner"], {"agent": "theirs"}, slug="family").status_code == 404     # not the owner's agent
+    assert _post(w["owner"], {"agent": "foreign"}, slug="family").status_code == 404    # the owner's, no login there
+    assert _c(family["kid"]).get("/api/coaching/workspaces/family/coach-candidates/").status_code == 403
+    r = _post(w["owner"], {"agent": "trellis"}, slug="family")
+    assert r.status_code == 200 and (r.json()["slug"], r.json()["workspace"]) == ("trellis", "family")
+
+
+def test_a_coach_from_another_tree_reads_only_people_who_opted_in(w, family):
+    s = Session.objects.create(workspace=family["ws"], created_by=family["kid"], origin=Session.ORIGIN_WEB)
+
+    def reads() -> bool:
+        return coach_in_turn(w["trellis"], asked_by=family["kid"]).get(
+            f"/api/canopy-sessions/{s.pk}").status_code == 200
+
+    assert reads() is False
+    _post(w["owner"], {"agent": "trellis"}, slug="family")
+    assert reads() is False                                    # named, but nobody opted in
+    CoachingOptIn.objects.create(user=family["kid"])
+    assert reads() is True

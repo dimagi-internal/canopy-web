@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
 import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'canopy-ui/ui'
 
-import { addCoach, listCoaches, listWorkspaceAgents, removeCoach, type Coach } from '@/api/coaching'
+import { addCoach, listCoachCandidates, listCoaches, removeCoach, type Coach, type CoachCandidate } from '@/api/coaching'
+import { AgentPicker } from '@/components/agents/AgentPicker'
 
 /** The members page: who coaches this workspace and the ones below it — what a person agrees to when they opt in to
- *  coaching. Every member sees the list; an owner names a coach (an agent of this workspace's tree; coaching is an
- *  agent's role, never a person's) and stops one. A coach reads nobody until that person opts in (Settings →
+ *  coaching. Every member sees the list; an owner names a coach (an agent of this workspace's tree, or one the owner
+ *  runs elsewhere whose login is a member here; coaching is an agent's role, never a person's) and stops one. A coach reads nobody until that person opts in (Settings →
  *  Account, or Learning mode below). */
 export function WorkspaceCoachesSection({ slug, canManage }: { slug: string; canManage: boolean }) {
   const [coaches, setCoaches] = useState<Coach[] | null>(null)
-  const [agents, setAgents] = useState<{ slug: string; name: string }[]>([])
+  const [agents, setAgents] = useState<CoachCandidate[] | null>(null)
   const [agent, setAgent] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -19,12 +20,12 @@ export function WorkspaceCoachesSection({ slug, canManage }: { slug: string; can
       .then(setCoaches)
       .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Could not load the coaches'))
     if (canManage) {
-      listWorkspaceAgents(slug).then(setAgents).catch(() => setAgents([]))
+      listCoachCandidates(slug).then(setAgents).catch(() => setAgents([]))
     }
   }, [slug, canManage])
 
   const coachingAgents = new Set((coaches ?? []).map((c) => c.slug))
-  const choices = agents.filter((a) => !coachingAgents.has(a.slug))
+  const choices = (agents ?? []).filter((a) => !coachingAgents.has(a.slug))
 
   const act = async (what: () => Promise<void>) => {
     setBusy(true)
@@ -84,16 +85,16 @@ export function WorkspaceCoachesSection({ slug, canManage }: { slug: string; can
           </TableBody>
         </Table>
       )}
-      {canManage && (
+      {canManage && agents !== null && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <form aria-label="Add an agent as a coach" className="flex items-center gap-2"
                 onSubmit={(e) => { e.preventDefault(); if (agent) void add(agent) }}>
-            <select aria-label="Agent to coach" value={agent} onChange={(e) => setAgent(e.target.value)}
-                    className={field}>
-              <option value="">Choose an agent…</option>
-              {choices.map((a) => <option key={a.slug} value={a.slug}>{a.name}</option>)}
-            </select>
-            <Button size="sm" variant="outline" type="submit" disabled={busy || !agent}>Add agent</Button>
+            <AgentPicker agents={choices} value={agent} onChange={setAgent} label="Agent to coach"
+                         className={field}
+                         empty={coachingAgents.size > 0
+                           ? 'Every agent that may coach here already does. An agent can coach this workspace when it belongs to this workspace (or one above or below it), or when you own it and its login is a member here.'
+                           : 'No agent may coach here yet. An agent can coach this workspace when it belongs to this workspace (or one above or below it), or when you own it and its login is a member here.'} />
+            {choices.length > 0 && <Button size="sm" variant="outline" type="submit" disabled={busy || !agent}>Add agent</Button>}
           </form>
         </div>
       )}

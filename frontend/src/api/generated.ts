@@ -9379,12 +9379,34 @@ export interface paths {
         readonly put?: never;
         /**
          * Designate a coach for this workspace and below (owner-only)
-         * @description Owner-only. Name an `agent` (its slug; it must live in this workspace's tree). It may then read
-         *     people who opted into coaching and are in this workspace or below, read-only, never sensitive sessions
-         *     (`canopy_sessions.access`, leg 5), only inside its own running turns. Nobody is read until they opt in
-         *     themselves. Designating the same coach again is a no-op.
+         * @description Owner-only. Name an `agent` (its slug): one of this workspace's tree, or one you own elsewhere whose own
+         *     login is a member here (`coach-candidates` lists them). It may then read people who opted into coaching and
+         *     are in this workspace or below, read-only, never sensitive sessions (`canopy_sessions.access`, leg 5), only
+         *     inside its own running turns. Nobody is read until they opt in themselves. Designating the same coach again
+         *     is a no-op.
          */
         readonly post: operations["add_coach"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/coaching/workspaces/{slug}/coach-candidates/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The agents an owner may name as this workspace's coach
+         * @description Owner-only. Who `POST .../coaches/` accepts: the agents of this workspace's tree, and the agents you own
+         *     elsewhere whose own login is a member here. Agents already coaching are included; the page leaves them out.
+         */
+        readonly get: operations["list_coach_candidates"];
+        readonly put?: never;
+        readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -41136,6 +41158,15 @@ export interface components {
         readonly CoachingRoleIn: {
             /** Agent */
             readonly agent: string;
+        };
+        /** CoachCandidateOut */
+        readonly CoachCandidateOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
         };
         /** MemberLearningModeOut */
         readonly MemberLearningModeOut: {
@@ -76193,6 +76224,46 @@ export interface operations {
             };
             /** @description Unprocessable Content */
             readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly list_coach_candidates: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["CoachCandidateOut"][];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

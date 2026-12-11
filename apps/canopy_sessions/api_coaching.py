@@ -136,23 +136,54 @@ def list_coaches(request: HttpRequest, slug: str) -> list[dict]:
     return [_coach_out(r) for r in coaching.roles_in(m.workspace)]
 
 
+class CoachCandidateOut(Schema):
+    slug: str
+    name: str
+    workspace: str
+
+
+def coach_candidates(user, ws) -> list[Agent]:
+    """The agents `user`, an owner of `ws`, may name as its coach: every agent of `ws`'s tree, and every agent
+    `user` owns elsewhere whose own login is already a member of `ws` (a family workspace coached by the
+    owner's work agent). Ordered by name. Naming one still reads nobody until a person opts in."""
+    tree = wsvc.with_ancestors({ws.slug}) | wsvc.descendant_slugs({ws.slug})
+    in_tree = list(Agent.objects.filter(workspace_id__in=tree).select_related("user"))
+    owned = [a for a in Agent.objects.filter(owner=user, user__isnull=False).exclude(workspace_id__in=tree)
+             .select_related("user")]
+    roles = wsvc.member_roles_of([a.user for a in owned]) if owned else {}
+    elsewhere = [a for a in owned if ws.slug in roles.get(a.user_id, {})]
+    return sorted(in_tree + elsewhere, key=lambda a: (a.display_name or a.slug).lower())
+
+
+@router.get("/workspaces/{slug}/coach-candidates/", response={200: list[CoachCandidateOut], **refusals(403, 404)},
+            summary="The agents an owner may name as this workspace's coach")
+@gate("own")
+def list_coach_candidates(request: HttpRequest, slug: str) -> list[dict]:
+    """Owner-only. Who `POST .../coaches/` accepts: the agents of this workspace's tree, and the agents you own
+    elsewhere whose own login is a member here. Agents already coaching are included; the page leaves them out."""
+    m = require_role(request.user, slug, perms.OWN)
+    return [{"slug": a.slug, "name": a.display_name, "workspace": a.workspace_id}
+            for a in coach_candidates(request.user, m.workspace)]
+
+
 @router.post("/workspaces/{slug}/coaches/", response={200: CoachingRoleOut, **refusals(403, 404, 422)},
              summary="Designate a coach for this workspace and below (owner-only)")
 @gate("own", setting=True)
 def add_coach(request: HttpRequest, slug: str, payload: CoachingRoleIn) -> dict:
-    """Owner-only. Name an `agent` (its slug; it must live in this workspace's tree). It may then read
-    people who opted into coaching and are in this workspace or below, read-only, never sensitive sessions
-    (`canopy_sessions.access`, leg 5), only inside its own running turns. Nobody is read until they opt in
-    themselves. Designating the same coach again is a no-op."""
+    """Owner-only. Name an `agent` (its slug): one of this workspace's tree, or one you own elsewhere whose own
+    login is a member here (`coach-candidates` lists them). It may then read people who opted into coaching and
+    are in this workspace or below, read-only, never sensitive sessions (`canopy_sessions.access`, leg 5), only
+    inside its own running turns. Nobody is read until they opt in themselves. Designating the same coach again
+    is a no-op."""
     m = require_role(request.user, slug, perms.OWN)
     ws = m.workspace
     agent_slug = payload.agent.strip()
     if not agent_slug:
         raise HttpError(422, "name the agent to make a coach (its slug)")
-    tree = wsvc.with_ancestors({ws.slug}) | wsvc.descendant_slugs({ws.slug})
-    agent = Agent.objects.filter(slug=agent_slug, workspace_id__in=tree).first()
+    agent = next((a for a in coach_candidates(request.user, ws) if a.slug == agent_slug), None)
     if agent is None:
-        raise HttpError(404, f"no agent {agent_slug!r} in this workspace's tree")
+        raise HttpError(404, f"no agent {agent_slug!r} may coach here: name one of this workspace's tree, or one "
+                             "you own whose login is a member here")
     return _coach_out(coaching.designate(ws, agent=agent, by=request.user))
 
 
