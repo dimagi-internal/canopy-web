@@ -16,7 +16,6 @@ import {
   decryptValue,
   encryptValue,
   isSealed,
-  sealValue,
   jkt,
   randomBytes,
 } from './zk'
@@ -25,7 +24,8 @@ import { type Unlock, type Unlocked } from './userKey'
 import { type PinsBody, type RecordBody, addCharters, addPeople, myCharters, readRecord, writeRecord } from './record'
 import { hasRecoveryCode } from './userKeySetup'
 
-import { type Target, freshRecovery, grantPending, openStored, openVk, prepareTurnOnZk, recipientsOf, targetOf, wrapTo } from './agentVault'
+import { type Target, freshRecovery, grantPending, openStored, openVk, prepareTurnOnZk, targetOf, wrapTo, writeTargetsOf } from './agentVault'
+import { sealTo } from './writers'
 import { endorsableOf, selfReader } from './endorsements'
 
 import { endorseQuietly } from './endorsements'
@@ -140,7 +140,7 @@ export async function setZkValue(slug: string, name: string, plaintext: string, 
   if (state.kv === 0) {
     // No vault key yet (born zero-knowledge): seal it to every recipient here.
     return putZkValues(slug, { kv: 0,
-      values: [{ name, value_zk: await sealValue(plaintext, state.agent_id, name, 0, recipientsOf(state)) }] })
+      values: [{ name, value_zk: await sealTo(plaintext, state.agent_id, name, 0, writeTargetsOf(state)) }] })
   }
   const vk = await openVk(state, await unlock())
   return putZkValues(slug, { kv: state.kv,

@@ -85,7 +85,7 @@ export interface Assessment {
   kv: number
   /** Endorsed by a trusted key (or the writer's own member key): seal to these. `rsa`: its RSA
    *  key, when that is trusted too (docs/design/crypto-agility.md § Who a writer seals RSA to). */
-  sealTo: (Recipient & { rsa?: TrustedRsa })[]
+  sealTo: (Recipient & { rsa?: TrustedRsa; kemAlgs?: readonly string[]; readsV3?: boolean })[]
   /** Everyone else the server named, with why. */
   unconfirmed: (ZkRecipientOut & { why: string })[]
   endorsers: Endorser[]
@@ -183,7 +183,10 @@ export async function assess(data: ZkRecipientsOut, opts: { self?: Self | null; 
   const sealTo: Assessment['sealTo'] = []
   for (const [k, { r }] of real) {
     const rsa = rsaTrusted.has(k) ? rsaByRecipient.get(k) : undefined
-    if (trusted.has(k)) sealTo.push({ kind: r.kind, target: r.target, publicJwk: r.public_jwk as Jwk, ...(rsa ? { rsa } : {}) })
+    if (trusted.has(k)) {
+      sealTo.push({ kind: r.kind, target: r.target, publicJwk: r.public_jwk as Jwk, ...(rsa ? { rsa } : {}),
+                    ...(r.kem_algs ? { kemAlgs: r.kem_algs } : {}), ...(r.reads_v3 != null ? { readsV3: r.reads_v3 } : {}) })
+    }
     else unconfirmed.push({ ...r, why: 'not confirmed by anyone you trust yet' })
   }
   return { agentId: data.agent_id, kv: data.kv, sealTo, unconfirmed, endorsers: [...endorsers.values()],

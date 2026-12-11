@@ -25,8 +25,11 @@ post-quantum form (docs/vault/zk-v2/zk_v2_reference.py §6), one alg per value. 
 is READ wherever a `zks1` value is (`is_sealed`, `sealed_targets`, `sealed_kv`,
 `keep_only`); `check_sealed_value`, the gate every write passes, also refuses an entry
 whose alg `crypto_policy` does not allow (by default the hybrid, everywhere). canopy-web
-writes only zks1 here (`seal_to`); `open_for` opens zks1 and zks3 entries to a key it
-holds, never zks2 (its keys have no ML-KEM half).
+writes zks1 (`seal_to`) and zks3 (`seal_to_v3`): `seal_for_agent` picks zks3, with an alg
+per recipient (`crypto_policy.preferred` among the keys it holds), when any recipient has
+an RSA key and every machine among them runs a CLI that reads zk-v3
+(`canopy_release.reads_vault_v3`). `open_for` opens zks1 and zks3 entries to a key it holds,
+never zks2 (its keys have no ML-KEM half).
 """
 from __future__ import annotations
 
@@ -188,6 +191,55 @@ def _open_v3(value: str, *, agent_id, name: str, kv: int, kind: str, target: str
         raise ZkError(422, "zk_bad_seal", "this sealed value could not be opened") from None
 
 
+def seal_to_v3(plaintext: str, *, agent_id, name: str, kv: int, recipients: list[tuple[str, str, dict, str]]) -> str:
+    """`zks3:` value (zk-v3 §6) sealed to each `(kind, target, public_jwk, alg)`: one registry
+    envelope per entry, `info` naming its alg, `aad` zk-v1's value aad. A machine's `target` is
+    the kid of the key the entry is sealed to."""
+    if not recipients:
+        raise ZkError(409, "zk_no_recipients",
+                      "nobody can read this agent's secrets yet: approve a device or set up a vault key")
+    if len(recipients) > MAX_RECIPIENTS:
+        raise ZkError(422, "zk_too_many_recipients", f"at most {MAX_RECIPIENTS} recipients")
+    aad = value_aad(agent_id, name, kv)
+    out = []
+    for kind, target, jwk, alg in recipients:
+        env = crypto_registry.seal_envelope(alg, plaintext.encode(), jwk, aad=aad,
+                                            info=seal_info_v3(agent_id, name, kv, kind, target, alg))
+        out.append({"kind": kind, "target": target, **env})
+    body = json.dumps({"v": 3, "kv": kv, "r": out}, separators=(",", ":"))
+    return SEALED_V3_PREFIX + _b64u(body.encode())
+
+
+def recipients_v3(agent) -> tuple[list[tuple[str, str, dict, str]], bool]:
+    """`(recipients, readable)`: each principal that may read `agent` with the key and alg a
+    zks3 entry to it uses — the first alg of its policy list it holds a key for (an approved
+    RSA key for a machine, the RSA key for a person) — and whether every machine among them
+    reads zk-v3. canopy-web seals to the keys it names; it is the server, so the endorsement
+    check a browser writer makes (`trust.ts`) has nothing to add here."""
+    from apps.harness import canopy_release  # noqa: PLC0415 — harness imports agents
+
+    out, readable = [], True
+    for k in zk.eligible_device_keys(agent):
+        alg = _pick(crypto_policy.device_principal(k), rsa=k.rsa_ready)
+        out.append(("device", k.rsa_kid, k.rsa_public_jwk, alg) if alg == crypto_registry.RSA_OAEP_4096
+                   else ("device", k.ecdh_jkt, k.ecdh_public_jwk, alg))
+        readable = readable and canopy_release.reads_vault_v3(k.runner.health)
+    for ks in zk.eligible_members(agent):
+        alg = _pick(crypto_policy.PERSON, rsa=bool(ks.rsa_kid))
+        out.append(("member", str(ks.user_id), ks.rsa_public_jwk if alg == crypto_registry.RSA_OAEP_4096
+                    else ks.public_jwk, alg))
+    return out, readable
+
+
+def _pick(principal: str, *, rsa: bool) -> str:
+    for alg in crypto_policy.policy()["kem"][principal]:
+        if alg == crypto_registry.RSA_OAEP_4096 and rsa:
+            return alg
+        if alg == crypto_registry.ECDH_ES:
+            return alg
+    raise ZkError(422, crypto_policy.AlgRefused.code, f"no algorithm the policy allows can be written to a {principal}")
+
+
 def recipients_for(agent) -> list[tuple[str, str, dict]]:
     """Every principal that may read `agent` now: each eligible device (target =
     its ECDH key's thumbprint) and each member with a vault key (target = user id)."""
@@ -249,9 +301,25 @@ def keep_only(value: str, allowed: set[tuple[str, str]]) -> tuple[str, set[tuple
 
 
 def seal_for_agent(agent, name: str, plaintext: str) -> str:
-    """Seal one server-minted value to everyone who may read `agent`, at its kv."""
+    """Seal one server-minted value to everyone who may read `agent`, at its kv: zks3 when
+    any of them has an RSA key it may be sealed to and every machine reads zk-v3, else zks1."""
+    v3, readable = recipients_v3(agent)
+    if readable and any(alg == crypto_registry.RSA_OAEP_4096 for *_, alg in v3):
+        return seal_to_v3(plaintext, agent_id=str(agent.pk), name=name, kv=agent.zk_kv, recipients=v3)
     return seal_to(plaintext, agent_id=str(agent.pk), name=name, kv=agent.zk_kv,
                    recipients=recipients_for(agent))
+
+
+def sealed_entries(value: str) -> list[tuple[str, str, str]]:
+    """`[(kind, target, alg)]` of a sealed value's entries (zks1: ecdh-es; zks2: the hybrid)."""
+    if not is_sealed(value):
+        return []
+    try:
+        body = _body(value)
+        legacy = {SEALED_PREFIX: crypto_registry.ECDH_ES, SEALED_V2_PREFIX: ALG_HYBRID}.get(_prefix(value))
+        return [(r["kind"], r["target"], legacy or r.get("alg", "")) for r in body["r"]]
+    except (ValueError, KeyError, TypeError, ZkError):
+        return []
 
 
 def check_sealed_value(value, name: str = "value", *, policy: bool = True) -> str:

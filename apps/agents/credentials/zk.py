@@ -278,6 +278,16 @@ def add_rsa_key(user, *, rsa: dict) -> UserVaultKeyset:
     return ks
 
 
+def device_targets(k) -> set[tuple[str, str]]:
+    """The names a sealed entry for machine `k` may carry (zk-v3 §6: a device's target is the
+    kid of the key the entry is sealed to): its ECDH thumbprint, and its RSA kid once a person
+    approved that key."""
+    out = {("device", k.ecdh_jkt)} if k.ecdh_jkt else set()
+    if k.rsa_ready:
+        out.add(("device", k.rsa_kid))
+    return out
+
+
 # ---- who may hold a wrap ---------------------------------------------------------
 
 def eligible_device_keys(agent, facts=None) -> list:
@@ -326,7 +336,7 @@ def devices_waiting(agent, keys) -> set:
     if agent.zk_kv == 0:
         stored = [sealed_targets(v) for v in AgentCredential.objects.filter(agent=agent)
                   .exclude(value_zk="").exclude(account="delegated").values_list("value_zk", flat=True)]
-        return {k.pk for k in keys if any(("device", k.ecdh_jkt) not in t for t in stored)}
+        return {k.pk for k in keys if any(not (device_targets(k) & t) for t in stored)}
     wrapped = set(AgentVaultWrap.objects.filter(agent=agent, kv=agent.zk_kv, kind="device",
                                                 device_key__in=keys).values_list("device_key_id", flat=True))
     return {k.pk for k in keys if k.pk not in wrapped}

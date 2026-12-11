@@ -38395,6 +38395,10 @@ export interface components {
             readonly rsa_binding?: {
                 readonly [key: string]: unknown;
             } | null;
+            /** Kem Algs */
+            readonly kem_algs?: readonly string[] | null;
+            /** Reads V3 */
+            readonly reads_v3?: boolean | null;
             /**
              * Fleet Id
              * @default
@@ -38455,6 +38459,10 @@ export interface components {
             readonly rsa_binding?: {
                 readonly [key: string]: unknown;
             } | null;
+            /** Kem Algs */
+            readonly kem_algs?: readonly string[] | null;
+            /** Reads V3 */
+            readonly reads_v3?: boolean | null;
             /** Wrap */
             readonly wrap: {
                 readonly [key: string]: unknown;
@@ -38752,6 +38760,10 @@ export interface components {
             readonly rsa_binding?: {
                 readonly [key: string]: unknown;
             } | null;
+            /** Kem Algs */
+            readonly kem_algs?: readonly string[] | null;
+            /** Reads V3 */
+            readonly reads_v3?: boolean | null;
         };
         /**
          * ZkRecipientsOut
@@ -43031,6 +43043,8 @@ export interface components {
             readonly rsa_stash?: {
                 readonly [key: string]: unknown;
             };
+            /** Kem Algs */
+            readonly kem_algs?: readonly string[] | null;
         };
         /** VaultKeysetPasskeyOut */
         readonly VaultKeysetPasskeyOut: {

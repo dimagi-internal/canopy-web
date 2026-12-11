@@ -11,6 +11,7 @@ import {
   type ZkTargetOut,
   type ZkWrapIn,
   type ZkWrapOut,
+  type VaultKeysetOut,
 } from '@/api/vault'
 import { } from '@/api/problem'
 import type { } from './trust'
@@ -24,10 +25,10 @@ import {
   memberInfo,
   randomBytes,
   recoveryCode,
-  wrapEcdhEs,
   wrapRecovery,
 } from './zk'
 import { openSealedValue, unwrapKey, type Envelope, type RsaJwk } from './registry'
+import { wrapKeyTo, type WriteTarget } from './writers'
 
 import { type Unlock, type Unlocked } from './userKey'
 import { hasRecoveryCode } from './userKeySetup'
@@ -49,6 +50,10 @@ export interface Target {
   publicJwk: Jwk
   ecdhJkt: string
   rsa?: { publicJwk: RsaJwk; kid: string; binding?: Record<string, unknown> }
+  /** Its policy list, preferred first (`kem_algs`); absent from an older canopy-web: P-256 only. */
+  kemAlgs?: readonly string[]
+  /** A machine's CLI reads zk-v3 (`reads_v3`). */
+  readsV3?: boolean
 }
 
 export function targetOf(t: ZkTargetOut | ZkWrapOut): Target | null {
@@ -57,13 +62,39 @@ export function targetOf(t: ZkTargetOut | ZkWrapOut): Target | null {
     ? { rsa: { publicJwk: t.rsa_public_jwk as unknown as RsaJwk, kid: t.rsa_kid,
                ...(t.rsa_binding ? { binding: t.rsa_binding as Record<string, unknown> } : {}) } }
     : {}
-  return { kind: t.kind, target: t.target, publicJwk: t.public_jwk as Jwk, ecdhJkt: t.ecdh_jkt ?? '', ...rsa }
+  return { kind: t.kind, target: t.target, publicJwk: t.public_jwk as Jwk, ecdhJkt: t.ecdh_jkt ?? '', ...rsa,
+           ...(t.kem_algs ? { kemAlgs: t.kem_algs } : {}), ...(t.reads_v3 != null ? { readsV3: t.reads_v3 } : {}) }
 }
 
+/** The writer's own member target, from their keyset: their RSA key (bound) and the policy's
+ *  list for a person, so their own copy is RSA too once they have one. */
+export function ownTarget(ks: VaultKeysetOut): Target {
+  const rsa = ks.rsa_kid && ks.rsa_public_jwk
+    ? { rsa: { publicJwk: ks.rsa_public_jwk as unknown as RsaJwk, kid: ks.rsa_kid,
+               binding: (ks.rsa_binding ?? {}) as Record<string, unknown> } }
+    : {}
+  return { kind: 'member', target: ks.user_id, publicJwk: ks.public_jwk as Jwk, ecdhJkt: '', ...rsa,
+           ...(ks.kem_algs ? { kemAlgs: ks.kem_algs } : {}) }
+}
+
+/** The vault key wrapped to `t`, by the alg its policy and keys choose (`writers.kemFor`). */
 export async function wrapTo(vk: Uint8Array, agentId: string, kv: number, t: Target): Promise<ZkWrapIn> {
-  const info = t.kind === 'device' ? deviceInfo(agentId, kv, t.ecdhJkt) : memberInfo(agentId, kv, t.target)
-  const wrap = await wrapEcdhEs(vk, t.publicJwk, info)
-  return { kind: t.kind, target: t.target, wrap: wrap as unknown as Record<string, unknown> }
+  const wrap = await wrapKeyTo(vk, t,
+    (name) => (t.kind === 'device' ? deviceInfo(agentId, kv, name) : memberInfo(agentId, kv, t.target)), t.ecdhJkt)
+  return { kind: t.kind, target: t.target, wrap }
+}
+
+/** Every principal that should read the agent now, as a writer that seals without the vault key
+ *  sees it (`writers.sealTo`). */
+export function writeTargetsOf(state: ZkStateOut): WriteTarget[] {
+  const out = new Map<string, WriteTarget>()
+  for (const t of [...state.wraps.filter((w) => w.kv === state.kv && w.current), ...state.pending]) {
+    const tg = targetOf(t)
+    if (!tg) continue
+    const target = tg.kind === 'device' ? tg.ecdhJkt : tg.target
+    if (target) out.set(`${tg.kind}:${target}`, { ...tg, target })
+  }
+  return [...out.values()]
 }
 
 /** VK at the current kv, opened with the person's keyset. */
@@ -163,8 +194,7 @@ export async function prepareTurnOnZk(slug: string, storedNames: string[], unloc
     const plain = await openSealedValue(stored, state.agent_id, name, 'member', me.userId, me)
     values.push({ name, value_zk: await encryptValue(vk, state.agent_id, name, kv, plain) })
   }
-  const wraps: ZkWrapIn[] = [await wrapTo(vk, state.agent_id, kv,
-    { kind: 'member', target: ks.user_id, publicJwk: ks.public_jwk as Jwk, ecdhJkt: '' })]
+  const wraps: ZkWrapIn[] = [await wrapTo(vk, state.agent_id, kv, ownTarget(ks))]
   for (const p of state.pending) {
     const t = targetOf(p)
     if (t && !(t.kind === 'member' && t.target === ks.user_id)) wraps.push(await wrapTo(vk, state.agent_id, kv, t))

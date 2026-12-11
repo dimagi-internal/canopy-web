@@ -186,7 +186,7 @@ def apply(row: AgentCredentialChange, user) -> dict:
     if row.sealed:
         if agent.zk_kv != row.kv:
             raise ChangeError("the agent's vault key was rotated after this was asked; ask again", 409)
-        allowed = ({("device", k.ecdh_jkt) for k in zk.eligible_device_keys(agent)}
+        allowed = (set().union(*(zk.device_targets(k) for k in zk.eligible_device_keys(agent)))
                    | {("member", str(ks.user_id)) for ks in zk.eligible_members(agent)})
         values = []
         for name in row.names(SET):

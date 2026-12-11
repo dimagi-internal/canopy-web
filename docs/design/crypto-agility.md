@@ -1,8 +1,9 @@
 # Crypto agility and RSA-4096 for the vault (design)
 
-Status: phase 1 ("design, registry, readers") is built; phase 2 ("keys": people's and machines'
-RSA keys, endorsements v3 stored) is being built; writers, migration and enforcement follow
-(§ Rollout). Tracking issue: "Crypto agility: algorithm registry, RSA-4096, rotation".
+Status: phase 1 ("design, registry, readers") and phase 2 ("keys") are built, except the KMS
+RSA keys (infrastructure); phase 3 ("writers") is built for the browser's vault-key wraps,
+rotations and secret seals and canopy-web's own seals; migration and enforcement follow
+(§ Rollout, § Writers). Tracking issue: "Crypto agility: algorithm registry, RSA-4096, rotation".
 Inventory: [`docs/security/crypto-inventory.md`](../security/crypto-inventory.md). The hybrid
 post-quantum design ([`pq-hybrid-vault-wraps.md`](pq-hybrid-vault-wraps.md)) is deferred by the
 decision below; its formats stay specified and readable, and are disabled by policy.
@@ -179,6 +180,35 @@ A writer that holds no vault key seals only to keys endorsed by someone it trust
 
 canopy-web serves both with the recipients (`zk_endorse.recipients`, `endorsements`); a
 writer that cannot verify a recipient's RSA key does not seal RSA to it.
+
+## Writers
+
+Every writer picks the alg PER RECIPIENT: the first alg of the recipient's policy list that it
+holds a usable key for. canopy-web resolves the list (`kem_algs`, from `CRYPTO_POLICY` for that
+kind of principal) and sends it with each wrap target and recipient, so the browser never
+hard-codes the policy (`writers.ts::kemFor`).
+
+- **Vault-key wraps and rotations** (`agentVault.wrapTo`, so `grantPending`, enable, `rotateWith`,
+  `rotateWorkspaceVaultKey` and the workspace grants): RSA to a person whose binding verifies and
+  to a machine with an approved RSA key; the writer's own copy too (`agentVault.ownTarget`).
+- **Sealed values without the vault key** (`writers.sealTo`: the secret seal card, a value saved
+  at kv 0) and canopy-web's own (`zk_seal.seal_for_agent`): `zks3`, an alg per entry, when any
+  entry is RSA and every machine among the readers runs a canopy CLI that reads zk-v3
+  (`canopy_release.VAULT_V3_MIN_CLI`, `reads_vault_v3`, from the CLI version a box reports);
+  otherwise `zks1`, as before. That is the vault's CLI minimum, applied the way
+  `CONNECTIONS_ZK_MIN_CLI` is (runner/ec2/cloud_runner.py): the feature waits for the box rather
+  than failing on it. The browser seals RSA to a machine only once its RSA key carries an
+  endorsement v3 by someone it trusts (`trust.assess`).
+- **The downgrade guard.** A writer never makes a P-256 wrap or entry to a recipient that has a
+  usable RSA key; if the policy allowed no RSA for it, the browser refuses rather than falls
+  back (`writers.DowngradeRefused`). canopy-web holds the same rule at the write
+  (`vault_engine.refuse_downgrade`, `refuse_downgraded_seal`; `crypto_downgrade_refused`),
+  with one exception: a `zks1` value is allowed while a machine among its readers cannot read
+  `zks3`. The server rule is off until the canopy CLI writes RSA (`CRYPTO_REFUSE_DOWNGRADE`):
+  keepers and machines granting themselves still write only P-256.
+- **Not yet RSA**: conversation keys and their wraps (chat-v3 writers), connection envelopes,
+  delegated credentials, AWS sealed keys and chat secrets (they still seal `zks1`), and the
+  CLI's own writes (keepers, `canopy vault`).
 
 ## Formats
 
@@ -368,7 +398,7 @@ Readers before writers, keys before wraps, migrate before enforce. Each phase sh
 |---|---|---|
 | 1. Readers (this) | registry (server + browser), zk-v3 / chat-v3 specs and vectors; server shape checks and openers and browser readers take `rsa-oaep-4096`, `zks3`, `cc3`, `cf3`, `cfb3`, endorsement v3; `CRYPTO_POLICY` with the migration default; coverage report. Nothing writes RSA. | vectors pass in Python, TypeScript and the canopy CLI; every online runner reports a CLI that reads v3 (bump the CLI minimum as `CONNECTIONS_ZK_MIN_CLI` does) |
 | 2. Keys | people get an RSA key beside their P-256 one at unlock (binding, v3 seals); every machine registers an RSA key (one approval); endorsement v3 stored; KMS runners' and the connections key's RSA keys (infrastructure) | `crypto_coverage`'s `rsa` section: people and machines with an RSA key |
-| 3. Writers | every writer (browser, CLI, canopy-web's `zk_seal.seal_to`, `conversation_keys`) uses `crypto_policy.preferred` per recipient; new seals are `zks3`, new messages `cc3` | — |
+| 3. Writers | every writer (browser, CLI, canopy-web's `zk_seal.seal_for_agent`, `conversation_keys`) uses the policy per recipient; new seals are `zks3`, new messages `cc3` (§ Writers says which are done) | `crypto_coverage`'s `rsa.runners`: every online runner reads zk-v3; then `CRYPTO_REFUSE_DOWNGRADE` once the CLI writes RSA |
 | 4. Migrate / rotate | rotate every agent, workspace and keeper vault; reseal `zks1` as `zks3`; rotate conversation keys (new code); owners re-share connections | coverage under `TARGET_POLICY`: no wrap at a current kv, no sealed entry, on a disallowed alg |
 | 5. Reissue | OAuth refresh tokens, Gmail tokens, sealed IAM keys, agent PATs | each item issued after its vault's migration |
 | 6. Enforce | `CRYPTO_POLICY = TARGET_POLICY`: no stored P-256 wrap or entry for anyone; then refuse a machine registration without an RSA key | `crypto_coverage --fail-on-disallowed` passes (it counts people's stashes too) |

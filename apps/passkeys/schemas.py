@@ -119,6 +119,9 @@ class VaultKeysetOut(StrictModel):
     rsa_kid: str = ""
     rsa_binding: dict[str, Any] = Field(default_factory=dict)
     rsa_stash: dict[str, Any] = Field(default_factory=dict)
+    #: What a writer may wrap to a person, preferred first (`CRYPTO_POLICY`): the caller's own
+    #: copy of a vault key follows it too.
+    kem_algs: list[str] | None = None
 
 
 class VaultClientReportIn(StrictModel):

@@ -25,7 +25,7 @@ import {
 
 import { type Unlocked } from './userKey'
 import { hasRecoveryCode } from './userKeySetup'
-import { type Target, openVk, targetOf, wrapTo } from './agentVault'
+import { type Target, openVk, ownTarget, targetOf, wrapTo } from './agentVault'
 import { recordGranted, rotateWith, selfTarget, withMyCharters } from './agentKeyOps'
 import { addPeople, writeRecord } from './record'
 
@@ -49,8 +49,7 @@ export async function makeWorkspaceVaultKey(vaultId: string, me: Unlocked): Prom
   if (state.kv !== 0) return state
   const kv = 1
   const vk = randomBytes(32)
-  const wraps: ZkWrapIn[] = [await wrapTo(vk, state.agent_id, kv,
-    { kind: 'member', target: me.userId, publicJwk: me.publicJwk, ecdhJkt: '' })]
+  const wraps: ZkWrapIn[] = [await wrapTo(vk, state.agent_id, kv, ownTarget(ks))]
   for (const p of state.pending) {
     const t = targetOf(p)
     if (t && !(t.kind === 'member' && t.target === me.userId)) wraps.push(await wrapTo(vk, state.agent_id, kv, t))

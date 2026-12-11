@@ -83,6 +83,10 @@ class ZkWrapOut(StrictModel):
     rsa_public_jwk: dict[str, Any] | None = None
     rsa_kid: str | None = None
     rsa_binding: dict[str, Any] | None = None
+    #: What a rotation may wrap to it, preferred first (`CRYPTO_POLICY`), and for a machine
+    #: whether its canopy CLI reads zk-v3.
+    kem_algs: list[str] | None = None
+    reads_v3: bool | None = None
     wrap: dict[str, Any]
     created_by_email: str = ""
     created_at: dt.datetime
@@ -110,6 +114,10 @@ class ZkTargetOut(StrictModel):
     rsa_public_jwk: dict[str, Any] | None = None
     rsa_kid: str | None = None
     rsa_binding: dict[str, Any] | None = None
+    #: What a writer may wrap to it, preferred first (`CRYPTO_POLICY`), and for a machine
+    #: whether its canopy CLI reads zk-v3.
+    kem_algs: list[str] | None = None
+    reads_v3: bool | None = None
     #: Devices of a runner fleet: the fleet, whose page lets every machine in at once.
     fleet_id: str = ""
     fleet_name: str = ""
@@ -489,6 +497,10 @@ class ZkRecipientOut(StrictModel):
     #: A person's: their P-256 key's es256 signature over the RSA key, {sig_alg, by_kid, sig}
     #: over `canopy-vault/v3/rsa-key|<user id>|<P-256 jkt>|rsa-oaep-4096|<RSA kid>`.
     rsa_binding: dict[str, Any] | None = None
+    #: What a writer may seal to it, preferred first (`CRYPTO_POLICY` for its kind of principal).
+    kem_algs: list[str] | None = None
+    #: A machine's: its canopy CLI reads zk-v3 (`zks3`); a value is zks3 only if every machine does.
+    reads_v3: bool | None = None
 
 
 class ZkEndorsementOut(StrictModel):
