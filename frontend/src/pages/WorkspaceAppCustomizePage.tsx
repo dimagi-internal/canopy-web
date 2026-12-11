@@ -76,6 +76,37 @@ const BTN = 'rounded-md border border-border px-3 py-1.5 text-sm font-medium hov
 const PRIMARY = 'rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-80 disabled:opacity-50'
 const INPUT = 'w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm'
 
+/** A member without the maintainer role: say what this page is, who can change the app, and the way back. */
+export function NotAMaintainer({ workspace, app }: { workspace: string; app: InstalledApp }) {
+  const scoped = useScopedPath()
+  const [admins, setAdmins] = useState<MemberOut[] | null>(null)
+  useEffect(() => {
+    listMembers(workspace).then((ms) => setAdmins(ms.filter((m) => m.role === 'owner' || m.role === 'admin')), () => setAdmins([]))
+  }, [workspace])
+  return (
+    <div className="mx-auto max-w-3xl space-y-4 p-6">
+      <header>
+        <div className="text-xs text-muted-foreground">
+          <Link className="hover:underline" to={scoped('/apps')}>Apps</Link> · <Link className="hover:underline" to={scoped(`/apps/${app.key}`)}>{app.name}</Link>
+        </div>
+        <h1 className="text-2xl font-semibold">Customize {app.name}</h1>
+        <p className="text-sm text-muted-foreground">This is where new versions of {app.name} are drafted, tested and published.</p>
+      </header>
+      <Section title="You can't change this app yet">
+        <p className="mb-2 text-sm">Changing it needs the app's maintainer role. A workspace admin can give it to you on this page.</p>
+        {admins === null ? <p className="text-sm text-muted-foreground">Loading admins…</p>
+          : admins.length > 0 ? (
+            <ul className="mb-3 space-y-0.5 text-sm">
+              {admins.map((a) => <li key={a.user_id}><a className="hover:underline" href={`mailto:${a.email}`}>{a.display_name || a.email}</a>
+                <span className="ml-1 text-xs text-muted-foreground">{a.role}</span></li>)}
+            </ul>
+          ) : <p className="mb-3 text-sm text-muted-foreground">Ask a workspace admin.</p>}
+        <Link className={BTN} to={scoped(`/apps/${app.key}`)}>Open {app.name}</Link>
+      </Section>
+    </div>
+  )
+}
+
 export default function WorkspaceAppCustomizePage() {
   const { workspace = '', appKey = '' } = useParams()
   const scoped = useScopedPath()
@@ -123,9 +154,7 @@ export default function WorkspaceAppCustomizePage() {
 
   if (error && !app) return <div className="p-6 text-sm text-destructive">{error}</div>
   if (!app) return <div className="p-6 text-sm text-muted-foreground">Loading…</div>
-  if (!app.may_maintain) {
-    return <div className="p-6 text-sm text-muted-foreground">Customizing {app.name} needs its maintainer role. Ask a workspace admin.</div>
-  }
+  if (!app.may_maintain) return <NotAMaintainer workspace={workspace} app={app} />
   const m = (draftApp?.manifest ?? app.manifest) as unknown as Manifest
   const testHref = (slug: string) => scoped(`/apps/${app.key}/${slug}?draft=${draft?.id}`)
 
@@ -741,12 +770,16 @@ function Publishers({ workspace, app }: { workspace: string; app: InstalledApp }
   }
   return (
     <Section title="Who can publish new versions">
-      <p className="mb-2 text-sm text-muted-foreground">
-        A maintainer drafts, tests and publishes new versions of {app.name} without asking an admin each time — the person who
-        runs it, or an agent that works on it. <b>Content only</b>: versions that change nothing about who can see or do what.{' '}
-        <b>Content and permissions</b>: also versions that change its Salesforce calls, the browser tabs it opens beside, its
-        roles or its public pages — you approve that ahead of time. Every version records who published it and what it changed.
-      </p>
+      <p className="mb-1 text-sm">Maintainers draft, test and publish new versions of {app.name} without asking an admin each time.</p>
+      <details className="mb-3 text-sm text-muted-foreground">
+        <summary className="cursor-pointer select-none">What the two levels allow</summary>
+        <ul className="mt-1 list-disc space-y-0.5 pl-5">
+          <li><b>Content only</b>: versions that change nothing about who can see or do what.</li>
+          <li><b>Content and permissions</b>: also versions that change its roles, actions, public pages, Salesforce calls or
+            the browser tabs it opens beside. Choose this for someone who reworks the app itself.</li>
+        </ul>
+        <p className="mt-1">Every version records who published it and what it changed.</p>
+      </details>
       {error && <div className="mb-2 text-sm text-destructive">{error}</div>}
       <table className="mb-3 w-full text-sm">
         <tbody>
