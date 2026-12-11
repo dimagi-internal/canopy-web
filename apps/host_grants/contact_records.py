@@ -68,7 +68,7 @@ def verify(token: str, kind: str):
     check = wire.verify_update if kind == UPDATE else wire.verify_erase
     try:
         claims = check(token, keys, audiences=audiences(kind), spend_jti=spend,
-                       algorithms=assertions.ALLOWED_ALGORITHMS)
+                       algorithms=assertions.allowed_algorithms())
     except wire.ContactRecordError as exc:
         status = 400 if exc.code in ("malformed", "bad_alg", "too_many", "bad_sub") else 401
         raise SiteAgentsRefused(exc.code, exc.message, status) from exc

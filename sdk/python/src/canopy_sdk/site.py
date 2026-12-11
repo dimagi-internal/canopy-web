@@ -104,7 +104,7 @@ from urllib.parse import urlsplit
 from . import contract
 from .contract import ContractError
 from .jose import sign, unverified_header
-from .keys import load_private_key, public_jwk
+from .keys import load_private_key, public_jwk, too_weak_for
 
 SITE_DOCUMENT_VERSION = 1
 SITE_TYP = "canopy-site+jwt"
@@ -577,6 +577,8 @@ def verify_site_document(token: str, keys: Sequence, *, site_name: str,
     claims = None
     last: Exception | None = None
     for key in keys:
+        if too_weak_for(key, header.get("alg")):
+            continue
         try:
             claims = jwt.decode(token, key, algorithms=list(algorithms),
                                 options={"require": ["v", "iss", "iat"], "verify_aud": False},

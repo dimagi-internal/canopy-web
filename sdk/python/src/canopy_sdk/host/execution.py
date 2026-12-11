@@ -47,6 +47,7 @@ from .. import contract
 from ..contract import ContractError, constant_time_equal
 from ..jose import decode, unverified_header
 from ..keys import public_key_for
+from .config import accepted_algorithms
 from ..stores import Replayed
 from .asgi import presented_dpop_jkt
 from .client_keys import MetadataError
@@ -165,11 +166,11 @@ def verify_execution(request, *, config, client_keys, replay_store, jkt: str | N
     if not client_id or not resource:
         raise ExecutionRefused("not_configured", "this host trusts no canopy (canopy_client_id, resource)")
     try:
-        header = unverified_header(raw)
+        header = unverified_header(raw, algorithms=accepted_algorithms(config))
         if header.get("typ") != contract.EXECUTION_TYP:
             raise ContractError("bad_typ", "not a canopy execution statement")
         jwk = client_keys.key_for(client_id, header.get("kid"))
-        key = public_key_for(jwk, header["alg"])
+        key = public_key_for(jwk, header["alg"], algorithms=accepted_algorithms(config))
         claims = decode(raw, key, algorithms=[header["alg"]], audience=[resource],
                         required=contract.EXECUTION_REQUIRED_CLAIMS,
                         leeway=contract.LEEWAY_SECONDS)

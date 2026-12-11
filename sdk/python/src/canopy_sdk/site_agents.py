@@ -53,7 +53,7 @@ from dataclasses import dataclass, field, replace
 from . import contract
 from .contract import ContractError, constant_time_equal, normalize_url
 from .jose import decode, new_jti, sign, unverified_header
-from .keys import load_private_key, public_jwk, public_key_for
+from .keys import load_private_key, public_jwk, public_key_for, too_weak_for
 
 #: Where canopy answers, under its base URL.
 PATH = "/api/sites/agents"
@@ -191,6 +191,8 @@ def verify_request(token: str, keys: Sequence, *, audiences: Iterable[str],
     claims = None
     last: Exception | None = None
     for key in keys:
+        if too_weak_for(key, header.get("alg")):
+            continue
         try:
             claims = jwt.decode(token, key, algorithms=list(algorithms), audience=wanted,
                                 leeway=leeway,

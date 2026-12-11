@@ -43,7 +43,7 @@ from ..contract import ContractError, constant_time_equal
 from ..jose import verify_dpop_proof
 from ..stores import JtiStore, Replayed
 from .client_keys import ClientKeyResolver
-from .config import HostConfig, HostNotConfigured
+from .config import HostConfig, HostNotConfigured, accepted_algorithms
 from .grant import GrantHandler, GrantRefused
 from .signing import issue_id_jag
 
@@ -149,7 +149,8 @@ class ProbeHandler:
         if not proofs or "," in proofs:
             raise GrantRefused("invalid_dpop_proof", "Send exactly one DPoP proof.", reason="no_dpop_proof")
         try:
-            jkt, proof_jti, proof_iat = verify_dpop_proof(proofs, htm="POST", htu=probe.endpoint)
+            jkt, proof_jti, proof_iat = verify_dpop_proof(proofs, htm="POST", htu=probe.endpoint,
+                                                          algorithms=accepted_algorithms(config))
         except ContractError as exc:
             raise GrantRefused("invalid_dpop_proof", f"The DPoP proof was refused: {exc.message}.",
                                reason=exc.code) from exc

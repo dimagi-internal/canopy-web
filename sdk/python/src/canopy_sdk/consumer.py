@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from . import contract
 from .contract import constant_time_equal, normalize_url
 from .jose import make_dpop_proof, new_jti, sign
-from .keys import alg_for, load_private_key, public_jwk
+from .keys import alg_for, load_private_key, public_jwk, too_weak_for
 
 
 class ConsumerError(Exception):
@@ -79,7 +79,11 @@ def verify_visitor_assertion(token: str, keys: Sequence, *, audience: str, label
 
     claims = None
     last_error: Exception | None = None
+    alg = _header_alg(token)
     for key in keys:
+        if too_weak_for(key, alg):
+            last_error = ValueError(f"an RSA key under {contract.RSA_MIN_BITS} bits cannot verify {alg}")
+            continue
         try:
             claims = jwt.decode(
                 token, key,
@@ -120,6 +124,17 @@ def verify_visitor_assertion(token: str, keys: Sequence, *, audience: str, label
     return claims
 
 
+def _header_alg(token: str) -> str:
+    """The header's ``alg``, read only to refuse a key too small for it; an
+    unreadable header is left for ``jwt.decode`` to refuse."""
+    import jwt
+
+    try:
+        return str((jwt.get_unverified_header(token) or {}).get("alg") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 # --- the ID-JAG ------------------------------------------------------------------------
 
 
@@ -150,6 +165,9 @@ def check_id_jag(id_jag: str, keys, *, issuer: str, client_id: str, resource: st
     claims = None
     last: Exception | None = None
     for key in keys:
+        if too_weak_for(key, header.get("alg")):
+            last = ValueError("an RSA key too small for PS256")
+            continue
         try:
             claims = jwt.decode(
                 id_jag, key,

@@ -107,9 +107,10 @@ needs two keys and one row; nothing here can assert a user — the host signs
 every grant, canopy only redeems.
 
 ```bash
-# 1. real keys in place of the PLACEHOLDERs CFN creates (Ed25519; two DIFFERENT keys)
-openssl genpkey -algorithm ed25519 -out /tmp/client.pem
-openssl genpkey -algorithm ed25519 -out /tmp/dpop.pem
+# 1. real keys in place of the PLACEHOLDERs CFN creates (RSA-4096; two DIFFERENT keys).
+#    Replacing keys already in use is a rotation: docs/runbooks/jws-signing-keys.md.
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out /tmp/client.pem
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out /tmp/dpop.pem
 AWS_PROFILE=labs aws secretsmanager put-secret-value \
     --secret-id canopy-web/oauth-client-key --secret-string "file:///tmp/client.pem"
 AWS_PROFILE=labs aws secretsmanager put-secret-value \
@@ -117,7 +118,7 @@ AWS_PROFILE=labs aws secretsmanager put-secret-value \
 rm /tmp/client.pem /tmp/dpop.pem
 # 2. restart the service so the container picks them up, then confirm:
 curl -s https://canopy.dimagi.com/oauth/client.json   # the CIMD, not a 503
-curl -s https://canopy.dimagi.com/oauth/jwks.json     # one EdDSA key
+curl -s https://canopy.dimagi.com/oauth/jwks.json     # one RSA key, alg PS256
 ```
 
 3. On the site's host-site row set **Sign-in issuer** (its RFC 8414

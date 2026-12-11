@@ -53,7 +53,7 @@ canopy's own client only: a real ID-JAG for the dedicated `canopy-probe` user
 (`CANOPY_HOST_PROBE_USERNAME`; no membership, so `list_fleet_tasks` reads nothing),
 which `live_probe.py` redeems and uses exactly as it does for a host site.
 
-**Off until configured.** Needs `CANOPY_HOST_SIGNING_KEY` (Ed25519 or P-256 PEM;
+**Off until configured.** Needs `CANOPY_HOST_SIGNING_KEY` (RSA-4096, or legacy Ed25519 or P-256, PEM;
 "PLACEHOLDER" reads as unset; dev and tests generate one per process) AND
 canopy's client keys (`client_identity.configured()`), and a grant is issued only
 for the host site whose `host_issuer` / `host_mcp_resource` name THIS
@@ -81,6 +81,7 @@ from canopy_sdk.host import (
     issue_id_jag,
     protected_resource_metadata,
 )
+from canopy_sdk.keys import generate_private_key
 from django.conf import settings
 
 from . import client_identity
@@ -202,9 +203,7 @@ def _signing_key():
         return None
     with _lock:
         if "host" not in _ephemeral:
-            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-            _ephemeral["host"] = Ed25519PrivateKey.generate()
+            _ephemeral["host"] = generate_private_key()  # RSA-4096, PS256
         return _ephemeral["host"]
 
 
@@ -239,7 +238,16 @@ def config(*, with_probe: bool = False) -> HostConfig:
         canopy_client_id=client_identity.client_id(),
         scope_tools=SCOPE_TOOLS,
         probe=probe_identity() if with_probe else None,
+        retired_keys=_retired_public(),
+        accepted_algorithms=getattr(settings, "CANOPY_ACCEPTED_JWS_ALGORITHMS", None) or None,
     )
+
+
+def _retired_public() -> tuple[str, ...]:
+    """`CANOPY_HOST_RETIRED_PUBLIC_KEYS`: the public halves a rotation retired, kept
+    verifiable (and published) for the ID-JAGs signed just before it."""
+    raw = getattr(settings, "CANOPY_HOST_RETIRED_PUBLIC_KEYS", "") or ""
+    return tuple(p.strip() for p in raw.split("|") if p.strip() and p.strip() != "PLACEHOLDER")
 
 
 def site_document() -> str:

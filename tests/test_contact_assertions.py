@@ -194,7 +194,7 @@ def test_no_symmetric_algorithm_is_accepted():
     assertion that actually holds the line.
     """
     symmetric = {"HS256", "HS384", "HS512", "none"}
-    assert not symmetric & set(assertions.ALLOWED_ALGORITHMS)
+    assert not symmetric & set(assertions.allowed_algorithms())
 
 
 def test_a_signature_from_the_wrong_key_is_refused():

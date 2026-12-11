@@ -30,7 +30,7 @@ from collections.abc import Callable, Sequence
 from . import contract
 from .contract import ContractError, constant_time_equal
 from .jose import new_jti, sign
-from .keys import load_private_key, public_jwk
+from .keys import load_private_key, public_jwk, too_weak_for
 
 #: ``typ`` of the host's signed context: distinct from every other token either side
 #: signs, so none can be replayed as another.
@@ -112,6 +112,8 @@ def verify_context(token: str, keys: Sequence, *, site: str, sub: str, session: 
     claims = None
     last: Exception | None = None
     for key in keys:
+        if too_weak_for(key, header.get("alg")):
+            continue
         try:
             claims = jwt.decode(token, key, algorithms=list(algorithms), leeway=leeway,
                                 options={"require": list(CONTEXT_REQUIRED_CLAIMS), "verify_aud": False,

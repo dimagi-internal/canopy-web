@@ -26,10 +26,10 @@ with the sdist and wheel attached):
 
 ```
 # requirements.txt / pyproject — from the tag
-dimagi-canopy @ git+https://github.com/dimagi-internal/canopy-web@dimagi-canopy-v0.41.1#subdirectory=sdk/python
+dimagi-canopy @ git+https://github.com/dimagi-internal/canopy-web@dimagi-canopy-v0.42.0#subdirectory=sdk/python
 
 # or from the Release's wheel
-dimagi-canopy @ https://github.com/dimagi-internal/canopy-web/releases/download/dimagi-canopy-v0.41.1/dimagi_canopy-0.41.1-py3-none-any.whl
+dimagi-canopy @ https://github.com/dimagi-internal/canopy-web/releases/download/dimagi-canopy-v0.42.0/dimagi_canopy-0.42.0-py3-none-any.whl
 ```
 
 Add the `django` extra (`dimagi-canopy[django] @ ...`) for `canopy_sdk.django`,
@@ -877,7 +877,8 @@ constant in `canopy_sdk.contract`.
     "grant_types": ["urn:ietf:params:oauth:grant-type:jwt-bearer"],
     "dpop_bound_access_tokens": true}`
 - Canopy JWKS: `{CANOPY_PUBLIC_BASE}/oauth/jwks.json` — the CLIENT-AUTH public key(s)
-  (`use: sig`, with `kid`). Algorithms: EdDSA (Ed25519) or ES256. Never HMAC.
+  (`use: sig`, with `kid`). Algorithms: PS256 over RSA-4096 (what a new key should be), or the
+  legacy EdDSA (Ed25519) or ES256. Never HMAC.
 - Host issuer / authorization server: the host's RFC 8414 metadata. Canopy
   discovers `token_endpoint` from it and validates `issuer`.
 - Host MCP resource: the host's RFC 9728 `resource`.
@@ -885,7 +886,7 @@ constant in `canopy_sdk.contract`.
 ### 0. The visitor assertion (arrival)
 The host POSTs `{"assertion": <JWS>, "agent_slug": "<agent>"}` to
 `{canopy base}/api/auth/contact-token`, server to server. The assertion: signed
-with the host's key (EdDSA, ES256 or RS256 — asymmetric only; `kid` = the key's
+with the host's key (PS256 over RSA-4096 for a new key; legacy EdDSA, ES256 or RS256 — asymmetric only; `kid` = the key's
 RFC 7638 thumbprint), `iss` = the host's host-site name, `sub` = the host's
 OWN id for its signed-in user (never anything the browser sent), `aud` = canopy's
 base URL, `iat`, `exp` ≤ 120s after `iat`, a single-use `jti`; optional `name`,

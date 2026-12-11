@@ -33,7 +33,7 @@ from ..jose import decode, unverified_header, verify_dpop_proof
 from ..keys import alg_for, public_key_for
 from ..stores import IssuedToken, JtiStore, Replayed, TokenStore
 from .client_keys import ClientKeyResolver, MetadataError
-from .config import HostConfig
+from .config import HostConfig, accepted_algorithms
 
 log = logging.getLogger("canopy_sdk.host")
 
@@ -128,7 +128,8 @@ class GrantHandler:
         if not proofs or "," in proofs:
             raise GrantRefused("invalid_dpop_proof", "Send exactly one DPoP proof.", reason="no_dpop_proof")
         try:
-            jkt, proof_jti, proof_iat = verify_dpop_proof(proofs, htm="POST", htu=self.config.token_endpoint)
+            jkt, proof_jti, proof_iat = verify_dpop_proof(proofs, htm="POST", htu=self.config.token_endpoint,
+                                                          algorithms=accepted_algorithms(self.config))
         except ContractError as exc:
             raise GrantRefused("invalid_dpop_proof", f"The DPoP proof was refused: {exc.message}.",
                                reason=exc.code) from exc
@@ -183,12 +184,12 @@ class GrantHandler:
         ``audience`` defaults to this host's issuer or token endpoint; the probe
         endpoint passes its own URL instead of the token endpoint."""
         try:
-            header = unverified_header(assertion)
+            header = unverified_header(assertion, algorithms=accepted_algorithms(self.config))
         except ContractError as exc:
             raise GrantRefused("invalid_client", "The client assertion is not usable.", 401, exc.code) from exc
         try:
             jwk = self.client_keys.key_for(client_id, header.get("kid"))
-            key = public_key_for(jwk, header["alg"])
+            key = public_key_for(jwk, header["alg"], algorithms=accepted_algorithms(self.config))
             claims = decode(
                 assertion, key, algorithms=[header["alg"]],
                 audience=audience or [self.config.issuer, self.config.token_endpoint],
@@ -218,7 +219,7 @@ class GrantHandler:
         """An ID-JAG this host itself signed, for a subject it still recognises."""
         config = self.config
         try:
-            header = unverified_header(assertion)
+            header = unverified_header(assertion, algorithms=accepted_algorithms(config))
             if header.get("typ") != contract.ID_JAG_TYP:
                 raise ContractError("bad_typ", "the assertion is not an ID-JAG")
             keys = config.verification_keys()

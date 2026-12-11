@@ -58,7 +58,7 @@ def test_a_bad_assertion_is_refused_with_a_stable_code(world, over, code):
 
 def test_an_assertion_by_an_unregistered_key_is_refused(world):
     with pytest.raises(consumer.AssertionRefused) as info:
-        consumer.verify_visitor_assertion(_assertion(generate_private_key()), [_pub(world)], audience=CANOPY,
+        consumer.verify_visitor_assertion(_assertion(generate_private_key("EdDSA")), [_pub(world)], audience=CANOPY,
                                           label="connect-labs")
     assert info.value.code == "bad_signature" and "'connect-labs'" in info.value.message
 
@@ -119,7 +119,7 @@ def test_the_id_jag_typ_is_checked_before_keys_are_resolved(world):
 
 def test_an_id_jag_by_another_key_is_bad_signature(world):
     with pytest.raises(consumer.RedemptionRefused) as info:
-        _check(world, world.id_jag(key=generate_private_key()))
+        _check(world, world.id_jag(key=generate_private_key("EdDSA")))
     assert info.value.code == "bad_signature"
 
 

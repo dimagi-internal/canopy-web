@@ -798,7 +798,7 @@ def _attested_context(request: HttpRequest, session, token: str) -> dict:
     try:
         claims = wire.verify_context(token, keys, site=app.name, sub=session.contact.external_id,
                                      session=str(session.pk), spend_jti=spend,
-                                     algorithms=assertions.ALLOWED_ALGORITHMS)
+                                     algorithms=assertions.allowed_algorithms())
     except wire.ContextError as exc:
         if exc.code == "mismatch":
             raise HttpError(422, f"context_mismatch: {exc.message}") from None

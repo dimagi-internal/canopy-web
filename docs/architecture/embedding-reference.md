@@ -98,7 +98,7 @@ module docstring is the design. What holds:
 
 **Turning it on** (everything is off until all of it is set; `self_host.py` "Off until configured"):
 
-1. `CANOPY_HOST_SIGNING_KEY` (an Ed25519 or P-256 private key PEM; Secrets Manager
+1. `CANOPY_HOST_SIGNING_KEY` (an RSA-4096 private key PEM, or a legacy Ed25519 / P-256 one; Secrets Manager
    `canopy-web/host-signing-key`, see `deploy/aws/canopy-web.cfn.yaml`; `PLACEHOLDER` reads as off),
    plus canopy's client keys `CANOPY_OAUTH_CLIENT_KEY` / `CANOPY_OAUTH_DPOP_KEY`, since the only client
    canopy grants to is itself. Dev and tests generate all three per process.

@@ -4,7 +4,11 @@
 
     CANOPY_HOST = {
         # The arrival (visitor assertion). Required for the panel.
-        "SIGNING_KEY": env("CANOPY_SIGNING_KEY"),        # Ed25519 / P-256 PEM
+        "SIGNING_KEY": env("CANOPY_SIGNING_KEY"),        # RSA-4096 PEM (PS256); legacy Ed25519 / P-256
+        # What this host accepts on what canopy signs: a subset of
+        # contract.GRANT_ALGORITHMS (list or comma string). Unset accepts all of
+        # them; narrow it (e.g. "PS256") once the rotation window has closed.
+        "ACCEPTED_ALGORITHMS": None,
         "CANOPY_BASE_URL": "https://labs.connect.dimagi.com/canopy",
         "APP_NAME": "connect-labs",                       # your host-site name
         "WORKSPACE": "connect",     # the canopy workspace (tenant) the site is registered in
@@ -181,6 +185,7 @@ def get_host_config() -> HostConfig:
         runner_requirements=tuple(cfg.get("RUNNER_REQUIREMENTS") or ()),
         workspace=str(cfg.get("WORKSPACE") or ""),
         reply_url=str(cfg.get("REPLY_URL") or ""),
+        accepted_algorithms=cfg.get("ACCEPTED_ALGORITHMS") or None,
     )
 
 

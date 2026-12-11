@@ -186,12 +186,12 @@
 "apps/harness/turn_mode.py" = ["PLC0415"]  # 8
 "apps/harness/turn_status.py" = ["PLC0415"]  # 7
 "apps/harness/views.py" = ["PLC0415"]  # 6
-"apps/host_grants/client_identity.py" = ["PLC0415"]  # 3
+"apps/host_grants/client_identity.py" = ["PLC0415"]  # 2
 "apps/host_grants/host_gateway.py" = ["PLC0415"]  # 23
 "apps/host_grants/host_grants.py" = ["PLC0415"]  # 3
 "apps/host_grants/live_probe.py" = ["PLC0415"]  # 11
 "apps/host_grants/outbound.py" = ["PLC0415"]  # 3
-"apps/host_grants/self_host.py" = ["PLC0415"]  # 10
+"apps/host_grants/self_host.py" = ["PLC0415"]  # 9
 "apps/huddles/checkins.py" = ["PLC0415"]  # 16
 "apps/huddles/checkins_api.py" = ["PLC0415"]  # 2
 "apps/huddles/services.py" = ["PLC0415"]  # 3

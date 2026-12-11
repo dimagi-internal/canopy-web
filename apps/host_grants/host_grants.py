@@ -39,6 +39,7 @@ import logging
 from datetime import timedelta
 
 from canopy_sdk import consumer, contract
+from django.conf import settings
 from django.core.cache import cache
 from django.db import models
 from django.utils import timezone
@@ -58,8 +59,14 @@ LEEWAY_SECONDS = contract.LEEWAY_SECONDS
 #: never trusted — a host bug must not make a visitor's token outlive the visit.
 MAX_TOKEN_SECONDS = contract.ACCESS_TOKEN_MAX_LIFETIME
 ID_JAG_TYP = contract.ID_JAG_TYP
-#: What canopy accepts a host to sign with. The contract: EdDSA or ES256.
-ID_JAG_ALGORITHMS = list(contract.GRANT_ALGORITHMS)
+
+
+def id_jag_algorithms() -> list[str]:
+    """What canopy accepts a host's ID-JAG signed with: the contract's grant set
+    (PS256, EdDSA, ES256) narrowed by `CANOPY_ACCEPTED_JWS_ALGORITHMS`."""
+    policy = getattr(settings, "CANOPY_ACCEPTED_JWS_ALGORITHMS", None) or None
+    return list(contract.restrict_algorithms(contract.GRANT_ALGORITHMS, policy))
+
 METADATA_CACHE_SECONDS = 600
 #: An ID-JAG is a handful of claims; anything this large is not one, and is
 #: refused before a signature check spends CPU on it.
@@ -155,7 +162,7 @@ def check_id_jag(app, id_jag: str, *, subject: str) -> dict:
         resource=app.host_mcp_resource,
         subject=subject,
         label=app.name,
-        algorithms=ID_JAG_ALGORITHMS,
+        algorithms=id_jag_algorithms(),
         leeway=LEEWAY_SECONDS,
         max_lifetime=MAX_ID_JAG_LIFETIME,
     )

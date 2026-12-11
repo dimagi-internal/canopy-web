@@ -42,6 +42,7 @@ from ..jose import decode, new_jti, sign
 from ..keys import public_jwk, public_key_for
 from ..stores import MemoryJtiStore, Replayed
 from .client_keys import ClientKeyResolver, MetadataError
+from .config import accepted_algorithms
 
 log = logging.getLogger("canopy_sdk.host")
 
@@ -137,11 +138,11 @@ def verify_reply(token, *, config, audience: str | None = None,
         raise ReplyRefused("not_configured",
                            "this host trusts no canopy for replies (canopy_client_id, app_name, reply_url)")
     try:
-        header = _header(token)
+        header = _header(token, accepted_algorithms(config))
         if header.get("typ") != REPLY_TYP:
             raise ContractError("bad_typ", "not a canopy reply")
         jwk = (client_keys or _keys()).key_for(client_id, header.get("kid"))
-        key = public_key_for(jwk, header["alg"])
+        key = public_key_for(jwk, header["alg"], algorithms=accepted_algorithms(config))
         claims = decode(token, key, algorithms=[header["alg"]], audience=[aud],
                         required=REPLY_REQUIRED_CLAIMS, leeway=contract.LEEWAY_SECONDS)
         contract.check_lifetime(claims, REPLY_MAX_LIFETIME, what="a reply")
@@ -172,7 +173,7 @@ def verify_reply(token, *, config, audience: str | None = None,
                  error=str(claims.get("error") or ""), claims=dict(claims))
 
 
-def _header(token: str) -> Mapping:
+def _header(token: str, algorithms=contract.GRANT_ALGORITHMS) -> Mapping:
     # `unverified_header` bounds a JWS at `contract.MAX_JWT_BYTES`; a reply carries a
     # turn's prose and is bounded by the caller instead.
     import jwt
@@ -181,7 +182,7 @@ def _header(token: str) -> Mapping:
         header = jwt.get_unverified_header(token)
     except jwt.PyJWTError as exc:
         raise ContractError("malformed", "not a compact JWS") from exc
-    if header.get("alg") not in contract.GRANT_ALGORITHMS:
+    if header.get("alg") not in algorithms:
         raise ContractError("bad_alg", f"algorithm {header.get('alg')!r} is not accepted")
     return header
 

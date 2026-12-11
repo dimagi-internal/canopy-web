@@ -31,7 +31,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from . import contract
 from .contract import ContractError, constant_time_equal, normalize_url
 from .jose import new_jti, sign, unverified_header
-from .keys import load_private_key, public_jwk
+from .keys import load_private_key, public_jwk, too_weak_for
 
 #: The MCP content type of a link (MCP 2025-06-18, ``ResourceLink``).
 RESOURCE_LINK = "resource_link"
@@ -299,6 +299,8 @@ def verify_updated_notification(token: str, keys: Sequence, *, audiences: Iterab
     claims = None
     last: Exception | None = None
     for key in keys:
+        if too_weak_for(key, header.get("alg")):
+            continue
         try:
             claims = jwt.decode(token, key, algorithms=list(algorithms), audience=wanted, leeway=leeway,
                                 options={"require": list(UPDATED_REQUIRED_CLAIMS),
