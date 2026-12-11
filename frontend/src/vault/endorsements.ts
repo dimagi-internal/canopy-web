@@ -17,7 +17,6 @@ import type { Assessment } from './trust'
 import {
   endorse,
   memberInfo,
-  sealValue,
   parseRecoveryCode,
   unwrapRecovery,
   type RecoveryWrap,
@@ -28,7 +27,8 @@ import { jkt, signWithScalar } from './zk'
 
 import { type UnlockPrompt, type Unlocked, stepUpAndUnlock, unlockVaultKey } from './userKey'
 
-import { type Target, wrapTo } from './agentVault'
+import { type Target, ownTarget, wrapTo } from './agentVault'
+import { sealTo } from './writers'
 import { giveAccess } from './agentKeyOps'
 
 type Jwk = { x?: string; y?: string }
@@ -95,7 +95,7 @@ export async function endorseRsa(me: Unlocked, agentId: string, kind: 'device' |
 export async function sealAndStore(slug: string, name: string, plaintext: string, a: Assessment,
                                    requestId?: string): Promise<void> {
   if (!a.sealTo.length) throw new Error('Nobody you trust can read this agent yet — nothing was sent.')
-  const value_zk = await sealValue(plaintext, a.agentId, name, a.kv, a.sealTo)
+  const value_zk = await sealTo(plaintext, a.agentId, name, a.kv, a.sealTo)
   if (requestId) await fulfilSecretRequest(slug, requestId, { kv: a.kv, value_zk })
   else await putZkValues(slug, { kv: a.kv, values: [{ name, value_zk }] })
 }
@@ -113,8 +113,7 @@ export async function recoverWithCode(slug: string, code: string): Promise<ZkSta
   } catch {
     throw new Error('That recovery code does not open this agent\'s vault key (it may be from before a rotation).')
   }
-  const wrap = await wrapTo(vk, state.agent_id, state.kv,
-    { kind: 'member', target: ks.user_id, publicJwk: ks.public_jwk as Jwk, ecdhJkt: '' })
+  const wrap = await wrapTo(vk, state.agent_id, state.kv, ownTarget(ks))
   return addZkWraps(slug, { kv: state.kv, wraps: [wrap] })
 }
 

@@ -94,6 +94,20 @@ def reported(health: dict | None) -> str:
     return ""
 
 
+#: The first canopy CLI that reads zk-v3 (`zks3` values, RSA wraps). A value sealed to a machine is `zks3` only when every machine among its readers
+#: runs this or later (`reads_vault_v3`); otherwise its writer keeps it `zks1`, as the runner
+#: keeps a connection unstaged for a CLI older than CONNECTIONS_ZK_MIN_CLI
+#: (runner/ec2/cloud_runner.py): the feature waits for the box rather than failing on it.
+VAULT_V3_MIN_CLI = "0.2.988"
+
+
+def reads_vault_v3(health: dict | None) -> bool:
+    """Does the box report a canopy CLI that reads zk-v3? A box that reports none is not
+    assumed to: a zks3 it cannot open costs it every secret sealed so."""
+    have = parse(reported(health))
+    return bool(have) and have >= parse(VAULT_V3_MIN_CLI)
+
+
 def behind(have: str, want: str) -> bool:
     """Strictly lower. Either side unknown is not behind."""
     h, w = parse(have), parse(want)

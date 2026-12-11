@@ -98,14 +98,19 @@ def recipients(agent, facts=None) -> list[dict]:
     `zk.rsa_binding_msg`). A writer seals RSA to it only once that key is endorsed by a
     key it trusts (docs/design/crypto-agility.md § Who a writer seals RSA to)."""
 
+    from apps.harness import canopy_release  # noqa: PLC0415 — harness imports agents
+
+    kem = crypto_policy.policy()["kem"]
     out = [{"kind": "device", "target": k.ecdh_jkt, "label": f"{k.runner.name} · {k.label or k.kind}",
             "public_jwk": k.ecdh_public_jwk, "key_jkt": device_keys.thumbprint(k.ecdh_public_jwk),
-            **({"rsa_public_jwk": k.rsa_public_jwk, "rsa_kid": k.rsa_kid} if k.rsa_ready else {})}
+            **({"rsa_public_jwk": k.rsa_public_jwk, "rsa_kid": k.rsa_kid} if k.rsa_ready else {}),
+            "kem_algs": kem[crypto_policy.device_principal(k)],
+            "reads_v3": canopy_release.reads_vault_v3(k.runner.health)}
            for k in zk.eligible_device_keys(agent, facts)]
     out += [{"kind": "member", "target": str(ks.user_id), "label": ks.user.email,
              "public_jwk": ks.public_jwk, "key_jkt": device_keys.thumbprint(ks.public_jwk),
              **({"rsa_public_jwk": ks.rsa_public_jwk, "rsa_kid": ks.rsa_kid, "rsa_binding": ks.rsa_binding}
-                if ks.rsa_kid else {})}
+                if ks.rsa_kid else {}), "kem_algs": kem[crypto_policy.PERSON]}
             for ks in zk.eligible_members(agent, facts)]
     return out
 

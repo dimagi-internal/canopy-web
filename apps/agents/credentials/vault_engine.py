@@ -22,6 +22,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from django.conf import settings
 from django.db import transaction
 
 from apps.common import crypto_policy, crypto_registry
@@ -93,11 +94,20 @@ def _refuse_logins_that_are_not_people(member_targets, what: str) -> None:
                           "nothing in any vault")
 
 
-def check_wrap_for(wrap: dict, recipient_jwk: dict, principal: str, what: str) -> dict:
+def check_wrap_for(wrap: dict, recipient_jwk: dict, principal: str, what: str, *,
+                   rsa_jwk: dict | None = None) -> dict:
     """A shape-checked wrap (`zk.check_key_wrap`) that may be WRITTEN to this recipient:
     its alg is one the recipient's key can receive (an RSA key takes rsa-oaep-4096, a
-    P-256 key ecdh-es) and one `crypto_policy` allows for that kind of principal."""
+    P-256 key ecdh-es) and one `crypto_policy` allows for that kind of principal.
+
+    `rsa_jwk`: the recipient's RSA key, when it has one a wrap may be made to (a machine's
+    approved one, a person's). An rsa-oaep-4096 wrap is checked against it; and once it
+    exists, an ecdh-es wrap is a DOWNGRADE (`refuse_downgrade`)."""
     wrap = _zk.check_key_wrap(wrap, what)
+    if wrap["alg"] == crypto_registry.RSA_OAEP_4096 and rsa_jwk:
+        recipient_jwk = rsa_jwk
+    elif rsa_jwk:
+        refuse_downgrade(wrap["alg"], what)
     if not crypto_registry.key_takes(wrap["alg"], recipient_jwk):
         raise _zk.ZkError(422, "zk_wrong_key_alg",
                           f"{what}: an {wrap['alg']} wrap cannot be made to this recipient's key")
@@ -106,6 +116,29 @@ def check_wrap_for(wrap: dict, recipient_jwk: dict, principal: str, what: str) -
     except crypto_policy.AlgRefused as exc:
         raise _zk.ZkError(422, crypto_policy.AlgRefused.code, str(exc)) from None
     return wrap
+
+
+def downgrade_refused() -> bool:
+    """Is the downgrade guard on? `CRYPTO_REFUSE_DOWNGRADE` (default off): the canopy CLI —
+    keepers, machines granting themselves — writes only ecdh-es until it writes RSA, so the
+    guard is turned on with that CLI (docs/design/crypto-agility.md § Rollout). The browser
+    never downgrades (`writers.ts`), guard or not."""
+    return bool(getattr(settings, "CRYPTO_REFUSE_DOWNGRADE", False))
+
+
+def refuse_downgrade(alg: str, what: str) -> None:
+    """Refuse a new P-256 (or hybrid) wrap or entry to a recipient that has an RSA key."""
+    if alg != crypto_registry.RSA_OAEP_4096 and downgrade_refused():
+        raise _zk.ZkError(422, "crypto_downgrade_refused",
+                          f"{what}: this recipient has an RSA-4096 key; a new {alg} copy to it is refused")
+
+
+def device_rsa(k) -> dict | None:
+    return k.rsa_public_jwk if k.rsa_ready else None
+
+
+def member_rsa(ks) -> dict | None:
+    return ks.rsa_public_jwk if ks.rsa_kid else None
 
 
 def parse_wraps(store: Store, kv: int, wraps: list, *, allow_recovery: bool) -> list:
@@ -130,7 +163,8 @@ def parse_wraps(store: Store, kv: int, wraps: list, *, allow_recovery: bool) -> 
                               f"key {store.device_scope}")
             row = store.wrap_model(**store.owner_kw, kv=kv, kind=kind, device_key=key,
                                    wrap=check_wrap_for(wrap, key.ecdh_public_jwk,
-                                                       crypto_policy.device_principal(key), what))
+                                                       crypto_policy.device_principal(key), what,
+                                                       rsa_jwk=device_rsa(key)))
         elif kind == "member":
             ks = members.get(str(target))
             if ks is None:
@@ -138,7 +172,8 @@ def parse_wraps(store: Store, kv: int, wraps: list, *, allow_recovery: bool) -> 
                               f"{what}: user {target} is not a member of {store.member_scope} "
                               "with a vault key (Settings → Security)")
             row = store.wrap_model(**store.owner_kw, kv=kv, kind=kind, user=ks.user,
-                                   wrap=check_wrap_for(wrap, ks.public_jwk, crypto_policy.PERSON, what))
+                                   wrap=check_wrap_for(wrap, ks.public_jwk, crypto_policy.PERSON, what,
+                                                       rsa_jwk=member_rsa(ks)))
         elif kind == "recovery":
             if not allow_recovery:
                 raise _zk.ZkError(422, "zk_invalid_target",
@@ -330,9 +365,11 @@ def _require_readable_seals(store: Store, vals: dict[str, str]) -> None:
     sealed = {n: v for n, v in vals.items() if is_sealed(v)}
     if not sealed:
         return
-    allowed = ({("device", k.ecdh_jkt) for k in store.eligible_devices()}
-               | {("member", str(ks.user_id)) for ks in store.eligible_members()})
+    devices, members = store.eligible_devices(), store.eligible_members()
+    allowed = (set().union(*(_zk.device_targets(k) for k in devices))
+               | {("member", str(ks.user_id)) for ks in members})
     for name, value in sealed.items():
+        refuse_downgraded_seal(name, value, devices, members)
         if sealed_kv(value) != store.kv:
             raise _zk.ZkError(422, "zk_kv_mismatch",
                               f"{name}: sealed at key version {sealed_kv(value)}, but {store.label} is at "
@@ -342,6 +379,31 @@ def _require_readable_seals(store: Store, vals: dict[str, str]) -> None:
             raise _zk.ZkError(422, "zk_unknown_recipient",
                               f"{name}: sealed to someone who may not read {store.label} (or who was removed "
                               "since the page loaded) — reload and try again")
+
+
+def refuse_downgraded_seal(name: str, value: str, devices, members) -> None:
+    """With the downgrade guard on: a sealed value must not reach a recipient that has an RSA
+    key through P-256. A zks3 entry to it must be RSA. A zks1 value (P-256 for everyone) to
+    one is allowed only while a machine among its readers runs a CLI that cannot read zks3
+    (`canopy_release.reads_vault_v3`): the one case the writer cannot do better."""
+    from apps.harness import canopy_release  # noqa: PLC0415 — harness imports agents
+    from .zk_seal import SEALED_V3_PREFIX, sealed_entries  # cycle: zk_seal -> zk  # noqa: PLC0415
+
+    if not downgrade_refused():
+        return
+    rsa_names = ({("device", k.ecdh_jkt) for k in devices if k.rsa_ready}
+                 | {("member", str(ks.user_id)) for ks in members if ks.rsa_kid})
+    entries = sealed_entries(value)
+    to_rsa_holders = [(kind, target, alg) for kind, target, alg in entries if (kind, target) in rsa_names]
+    if not to_rsa_holders:
+        return
+    if value.startswith(SEALED_V3_PREFIX):
+        refuse_downgrade(to_rsa_holders[0][2], f"{name}: {to_rsa_holders[0][0]} {to_rsa_holders[0][1]}")
+        return
+    readers = {k.ecdh_jkt: k for k in devices}
+    if all(canopy_release.reads_vault_v3(readers[t].runner.health) for kind, t, _ in entries
+           if kind == "device" and t in readers):
+        refuse_downgrade(to_rsa_holders[0][2], f"{name}: {to_rsa_holders[0][0]} {to_rsa_holders[0][1]}")
 
 
 def add_wraps(store: Store, *, kv: int, wraps: list, user, only_new: bool = False) -> int:
@@ -410,19 +472,28 @@ def rotate(store: Store, *, new_kv: int, wraps: list, values: list, user, keeper
 # ---- the read a member's client grants and rotates from ----------------------------------
 
 def device_target(k) -> dict:
+    from apps.harness import canopy_release  # noqa: PLC0415 — harness imports agents
+
     fleet = k.runner.fleet if k.runner.fleet_id else None
     return {"kind": "device", "target": str(k.pk), "runner": str(k.runner_id),
             "runner_name": k.runner.name, "label": k.label, "device_kind": k.kind,
             "ecdh_jkt": k.ecdh_jkt, "public_jwk": k.ecdh_public_jwk, "ecdh_public_jwk": k.ecdh_public_jwk,
             # A fleet's machines are let in together, on the fleet's page.
             "fleet_id": str(fleet.pk) if fleet else "", "fleet_name": fleet.name if fleet else "",
-            "fleet_workspace": fleet.workspace_id if fleet else "", **rsa_of_device(k)}
+            "fleet_workspace": fleet.workspace_id if fleet else "", **rsa_of_device(k),
+            # What a writer may make for it, preferred first, and whether its CLI reads zk-v3.
+            "kem_algs": crypto_policy.policy()["kem"][crypto_policy.device_principal(k)],
+            "reads_v3": canopy_release.reads_vault_v3(k.runner.health)}
 
 
 def rsa_of_device(k) -> dict:
     """A machine's APPROVED RSA key, for a client to wrap to and endorse (crypto-agility.md
     § A machine's keys); {} when it has none approved."""
     return {"rsa_public_jwk": k.rsa_public_jwk, "rsa_kid": k.rsa_kid} if k.rsa_ready else {}
+
+
+def person_kem_algs() -> list[str]:
+    return list(crypto_policy.policy()["kem"][crypto_policy.PERSON])
 
 
 def rsa_of_member(ks) -> dict:
@@ -434,7 +505,7 @@ def rsa_of_member(ks) -> dict:
 
 def member_target(ks, role_of=None) -> dict:
     out = {"kind": "member", "target": str(ks.user_id), "email": ks.user.email,
-           "public_jwk": ks.public_jwk, **rsa_of_member(ks)}
+           "public_jwk": ks.public_jwk, **rsa_of_member(ks), "kem_algs": person_kem_algs()}
     if role_of is not None:
         out["role"] = role_of(ks.user_id) or ""
     return out
@@ -452,6 +523,8 @@ def pending_targets(store: Store, *, has_key: bool) -> list[dict]:
 
 def wrap_rows(store: Store) -> list[dict]:
     """Every wrap, public data, each saying whether its holder still qualifies."""
+    from apps.harness import canopy_release  # noqa: PLC0415 — harness imports agents
+
     devices = {k.pk for k in store.eligible_devices()}
     members = {ks.user_id: ks for ks in store.eligible_members()}
     out = []
@@ -464,11 +537,14 @@ def wrap_rows(store: Store) -> list[dict]:
             k = w.device_key
             row.update(target=str(k.pk), label=f"{k.runner.name} · {k.label or k.kind}",
                        ecdh_jkt=k.ecdh_jkt, current=k.pk in devices, public_jwk=k.ecdh_public_jwk or None,
-                       ecdh_public_jwk=k.ecdh_public_jwk or None, **rsa_of_device(k))
+                       ecdh_public_jwk=k.ecdh_public_jwk or None, **rsa_of_device(k),
+                       kem_algs=crypto_policy.policy()["kem"][crypto_policy.device_principal(k)],
+                       reads_v3=canopy_release.reads_vault_v3(k.runner.health))
         elif w.kind == "member":
             ks = members.get(w.user_id)
             row.update(target=str(w.user_id), label=w.user.email, current=ks is not None,
-                       public_jwk=ks.public_jwk if ks is not None else None, **rsa_of_member(ks))
+                       public_jwk=ks.public_jwk if ks is not None else None, **rsa_of_member(ks),
+                       kem_algs=person_kem_algs())
         out.append(row)
     return out
 

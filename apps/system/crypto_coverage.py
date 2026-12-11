@@ -27,7 +27,8 @@ name none, the one their format fixes):
   rsa       who holds an RSA-4096 key yet (phase 2's gate): people with and without one,
             and with one still reachable through their P-256 scalar (`rsa_stash`, kept
             only while a seal made before it is not v3); active machines with an approved
-            RSA key, one waiting for approval, and none, by where they say it lives
+            RSA key, one waiting for approval, and none, by where they say it lives; online
+            runners whose canopy CLI reads zk-v3 (`canopy_release.VAULT_V3_MIN_CLI`)
 """
 from __future__ import annotations
 
@@ -39,7 +40,8 @@ from apps.canopy_sessions import conversation_keys
 from apps.canopy_sessions.models import SessionKey, SessionKeyWrap, SessionSecret
 from apps.common import crypto_policy, crypto_registry
 from apps.connections.models import Connection
-from apps.harness.models import RunnerDeviceKey
+from apps.harness import canopy_release
+from apps.harness.models import Runner, RunnerDeviceKey
 from apps.passkeys.models import UserVaultKeyset
 
 _LEGACY_SEALED_ALG = {zk_seal.SEALED_PREFIX: crypto_registry.ECDH_ES,
@@ -103,7 +105,14 @@ def rsa_holders() -> dict:
     # A stash is the RSA key under a P-256-derived key: what the end-state policy cannot keep.
     stash_disallowed = 0 if crypto_policy.allowed("kem", crypto_registry.ECDH_ES, crypto_policy.PERSON) \
         else people["p256_reachable"]
-    return {"people": {**{k: people[k] for k in ("with", "without", "p256_reachable")},
+    # Online runners, by whether their canopy CLI reads zk-v3: a value is sealed zks3 only
+    # when every machine among its readers does (`canopy_release.VAULT_V3_MIN_CLI`).
+    runners = Counter()
+    for health in Runner.objects.filter(status=Runner.ONLINE).values_list("health", flat=True).iterator():
+        runners["reads_v3" if canopy_release.reads_vault_v3(health)
+                else "unknown" if not canopy_release.reported(health) else "older"] += 1
+    return {"runners": {k: runners[k] for k in ("reads_v3", "older", "unknown")},
+            "people": {**{k: people[k] for k in ("with", "without", "p256_reachable")},
                        "disallowed": stash_disallowed},
             "machines": {**{k: machines[k] for k in ("approved", "waiting", "none")},
                          "by_store": dict(sorted(by_store.items()))}}

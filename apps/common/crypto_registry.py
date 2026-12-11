@@ -33,6 +33,7 @@ import base64
 import binascii
 import hashlib
 import json
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -280,6 +281,31 @@ def check_envelope(value, *, what: str = "wrap", plaintext_len: int | tuple[int,
     if len(ct) < TAG_LEN or (lens is not None and len(ct) - TAG_LEN not in lens):
         raise ShapeError(f"{what}.ct is not the length this envelope must have")
     return dict(value)
+
+
+def seal_envelope(alg: str, plaintext: bytes, recipient_jwk: dict, *, info: str, aad: bytes,
+                  _secret: bytes | None = None, _nonce: bytes | None = None, _ephemeral=None) -> dict:
+    """`plaintext` in an `alg` envelope to the public key `recipient_jwk` (zk-v3 §1, §1b):
+    canopy-web's writer for what it mints itself (`zk_seal.seal_for_agent`). The `_` keyword
+    arguments exist only so a test can pin the randomness; OAEP's own seed is always random."""
+    entry = kem(alg)
+    if not key_takes(alg, recipient_jwk):
+        raise ShapeError(f"an {alg} envelope cannot be made to this key")
+    nonce = _nonce or os.urandom(NONCE_LEN)
+    if alg == RSA_OAEP_4096:
+        secret = _secret or os.urandom(SECRET_LEN)
+        wk = rsa_public(recipient_jwk).encrypt(
+            secret, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+        own = kid(recipient_jwk)
+        k = _hkdf(secret, hashlib.sha256(wk).digest() + unb64u(own), info)
+        return {"alg": alg, "kid": own, "wk": b64u(wk), "n": b64u(nonce), "ct": b64u(AESGCM(k).encrypt(nonce, plaintext, aad))}
+    if entry.name == ECDH_ES:
+        e = _ephemeral or ec.generate_private_key(ec.SECP256R1())
+        q = ec_public(recipient_jwk)
+        epk = _point(e.public_key())
+        k = _hkdf(e.exchange(ec.ECDH(), q), epk + _point(q), info)
+        return {"alg": alg, "epk": b64u(epk), "n": b64u(nonce), "ct": b64u(AESGCM(k).encrypt(nonce, plaintext, aad))}
+    raise ShapeError(f"{alg} is dormant: nothing writes it")
 
 
 def envelope_fields(alg: str) -> frozenset:

@@ -18,6 +18,7 @@ from ninja import Router, Status
 from apps.api.auth import session_auth
 from apps.api.errors import TYPE_AUTH, TYPE_CONFLICT, TYPE_FORBIDDEN, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError
 from apps.api.route_gates import gate
+from apps.common import crypto_policy
 from apps.passkeys import stepup, vault_log
 from apps.passkeys.models import Passkey, UserVaultKeyset
 from apps.passkeys.schemas import (
@@ -67,6 +68,7 @@ def _out(user) -> VaultKeysetOut:
         successions=list(ks.successions or []) if ks else [],
         rsa_public_jwk=dict(ks.rsa_public_jwk or {}) if ks else {}, rsa_kid=ks.rsa_kid if ks else "",
         rsa_binding=dict(ks.rsa_binding or {}) if ks else {}, rsa_stash=dict(ks.rsa_stash or {}) if ks else {},
+        kem_algs=crypto_policy.policy()["kem"][crypto_policy.PERSON],
         passkeys=[VaultKeysetPasskeyOut(credential_id=p.credential_id, label=p.label,
                                         prf_enabled=p.prf_enabled, sealed=p.credential_id in sealed)
                   for p in Passkey.objects.filter(user=user)],
