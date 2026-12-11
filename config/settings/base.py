@@ -871,9 +871,9 @@ else:
 MAIL_ENABLED = env.bool("MAIL_ENABLED", default=False)
 MAIL_SES_REGION = env("MAIL_SES_REGION", default=CANOPY_SES_REGION)
 
-# AWS roles canopy-web vends to agents for at most an hour at a time (apps/agents/api_aws.py):
-# name -> role ARN, JSON. Each role's trust policy must also name canopy-web's task
-# role, and the task role must be allowed to assume it (canopy-web-task-role.cfn.yaml).
+# The labs AWS roles agents get, an hour at a time (apps/agents/aws_sealed.py): name -> role ARN,
+# JSON. Each role is reached with its own key, which canopy-web carries only sealed; each role's
+# trust names that key's IAM user (connect-labs infra/canopy-sealed-keys.yml).
 # What each role can do is CANOPY_AWS_ROLE_SUMMARIES, the line an approver reads.
 CANOPY_AWS_ROLES = env.json("CANOPY_AWS_ROLES", default={
     "labs-read": "arn:aws:iam::858923557655:role/labs-jj-observe-readonly",
@@ -906,11 +906,6 @@ CANOPY_AWS_ROLE_AGENTS = env.json("CANOPY_AWS_ROLE_AGENTS", default={
     "labs-readwrite": [],
     "labs-config": [],
 })
-# Roles canopy-web never assumes itself: they reach an agent only SEALED (apps/agents/aws_sealed.py),
-# made in an approver's browser with the role's own key on a passkey touch. Their trust no longer
-# names canopy-web's task role (connect-labs infra/labs-agent-readwrite.yml, labs-agent-config.yml),
-# so a custodial request or vend for one is refused here rather than failing at AWS.
-CANOPY_AWS_SEALED_ONLY_ROLES = env.list("CANOPY_AWS_SEALED_ONLY_ROLES", default=["labs-readwrite", "labs-config"])
 CANOPY_AWS_STS_REGION = env("CANOPY_AWS_STS_REGION", default="us-east-1")
 MAIL_INBOUND_BUCKET = env("MAIL_INBOUND_BUCKET", default="")
 MAIL_INBOUND_TOPIC_ARN = env("MAIL_INBOUND_TOPIC_ARN", default="")

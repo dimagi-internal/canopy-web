@@ -22,9 +22,11 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from django.test import Client
 from django.utils import timezone
 
-from apps.agents import api_aws, aws_sealed
+from apps.agents import aws_sealed
 from apps.agents.credentials import zk, zk_seal
-from apps.agents.models import Agent, AgentAwsRoleRequest, AwsSealedKey
+from apps.agents.models import Agent, AgentAdmin, AgentAwsRoleRequest, AwsSealedKey
+from apps.approvals import kinds, services
+from apps.approvals.models import ApprovalRequest
 from apps.harness import device_keys
 from apps.harness.models import Runner, RunnerDeviceKey
 from apps.passkeys.models import UserVaultKeyset
@@ -61,9 +63,6 @@ def _derive(priv):
 def roles(settings):
     settings.CANOPY_AWS_ROLES = {"labs-read": READ_ARN, "labs-readwrite": RW_ARN}
     settings.CANOPY_AWS_ROLE_AGENTS = {"labs-read": ["hal"], "labs-readwrite": []}
-    # The custodial machinery itself, on a write role; the shipped sealed-only fence is pinned in
-    # tests/test_aws_role_requests.py.
-    settings.CANOPY_AWS_SEALED_ONLY_ROLES = []
 
 
 @pytest.fixture()
@@ -78,10 +77,14 @@ def w(roles, monkeypatch):
     w.owner.save()
     w.other_owner = a_member(ws, email="bo@dimagi.com", role=M.OWNER)   # may approve, holds no key
     w.editor = a_member(ws, email="ed@dimagi.com", role=M.EDITOR)
+    w.admin = a_member(ws, email="ad@dimagi.com", role=M.ADMIN)
+    w.viewer = a_member(ws, email="vi@dimagi.com", role=M.VIEWER)
     w.ace_login = a_member(ws, email="ace@dimagi-ai.com", role=M.VIEWER)
     w.hal_login = a_member(ws, email="hal@dimagi-ai.com", role=M.VIEWER)
     w.ace = Agent.objects.create(slug="ace", name="ACE", workspace=ws, owner=w.editor, user=w.ace_login)
     w.hal = Agent.objects.create(slug="hal", name="Hal", workspace=ws, owner=w.owner, user=w.hal_login)
+    # The agent's own admin is not enough to approve: these are AWS account rights.
+    AgentAdmin.objects.create(agent=w.ace, user=w.admin)
     # jj's vault key (the approver's half) and one machine that runs each agent (the machine's half).
     w.jj_priv, jj_jwk = _keypair()
     UserVaultKeyset.objects.create(user=w.owner, seals=[], public_jwk=jj_jwk)
@@ -202,11 +205,10 @@ def test_a_standing_agents_machine_gets_its_key_sealed_to_it_and_what_to_ask_sts
 # --- a sealed grant -----------------------------------------------------------------------------
 
 
-def _ask(w, delivery="sealed", minutes=60):
-    return pat_client(w.ace_login).post(
-        "/api/agents/ace/aws-role-requests",
-        json.dumps({"role": "labs-readwrite", "reason": "resize the labs RDS", "minutes": minutes,
-                    "delivery": delivery}), content_type=J)
+def _ask(w, minutes=60, *, role="labs-readwrite", reason="resize the labs RDS", client=None, slug="ace", **extra):
+    return (client or pat_client(w.ace_login)).post(
+        f"/api/agents/{slug}/aws-role-requests",
+        json.dumps({"role": role, "reason": reason, "minutes": minutes, **extra}), content_type=J)
 
 
 def test_a_sealed_request_needs_the_roles_key_and_only_a_holder_may_approve_it(w):
@@ -264,13 +266,6 @@ def test_a_sealed_grant_is_approved_only_together_with_its_session(w):
     assert aws_sealed.session_ok(row)
 
 
-def test_a_custodial_grant_takes_nothing_with_its_approval(w):
-    gid = _ask(w, delivery="custodial").json()["id"]
-    row = AgentAwsRoleRequest.objects.get(pk=gid)
-    assert approve_approval(w.owner, row.approval_id, attachment={"value_zk": "x"}).status_code == 422
-    assert approve_approval(w.owner, row.approval_id).json()["status"] == "done"
-
-
 def test_the_approvers_browser_gets_the_key_sealed_to_them_and_the_agents_machines(w):
     _register(_browser(w.owner), "labs-readwrite", _seal_to_jj(w))
     gid = _ask(w).json()["id"]
@@ -291,9 +286,7 @@ def _hand_over(c, w, row, value, expires):
                  json.dumps({"value_zk": value, "expires_at": expires.isoformat()}), content_type=J)
 
 
-def test_the_machine_opens_the_session_and_the_approver_renews_it_sealed_to_its_machines_only(w, monkeypatch):
-    custodial = []
-    monkeypatch.setattr(api_aws, "sts_client", lambda: custodial.append(1))
+def test_the_machine_opens_the_session_and_the_approver_renews_it_sealed_to_its_machines_only(w):
     row = _approved_sealed_grant(w)
     binding = aws_sealed.session_binding(row)
     body = _sealed_creds(pat_client(w.ace_login), "ace", "labs-readwrite").json()
@@ -310,11 +303,10 @@ def test_the_machine_opens_the_session_and_the_approver_renews_it_sealed_to_its_
     assert _hand_over(_browser(w.owner), w, row, good, row.expires_at + dt.timedelta(hours=2)).status_code == 422
     assert _hand_over(_browser(w.other_owner), w, row, good, ends).status_code == 404
     assert _hand_over(_browser(w.owner), w, row, good, ends).status_code == 200
-    # canopy-web's own role never vends a sealed grant.
-    refused = pat_client(w.ace_login).post("/api/agents/ace/aws-credentials", json.dumps({"role": "labs-readwrite"}),
-                                           content_type=J)
-    assert refused.status_code == 403 and refused.json()["error"] == "approval_required"
-    assert custodial == []
+    # canopy-web vends nothing itself: its own custodial route is gone.
+    gone = pat_client(w.ace_login).post("/api/agents/ace/aws-credentials", json.dumps({"role": "labs-readwrite"}),
+                                        content_type=J)
+    assert gone.status_code in (404, 405)
 
 
 def test_an_expired_session_waits_for_the_approver_to_renew_it(w):
@@ -329,13 +321,6 @@ def test_a_revoked_sealed_grant_hands_out_nothing(w):
     assert _sealed_creds(pat_client(w.ace_login), "ace", "labs-readwrite").status_code == 200
     assert _browser(w.owner).delete(f"/api/agents/ace/aws-role-requests/{row.pk}").status_code == 200
     assert _sealed_creds(pat_client(w.ace_login), "ace", "labs-readwrite").status_code == 404
-
-
-def test_a_custodial_request_is_unchanged(w, monkeypatch):
-    r = _ask(w, delivery="custodial")
-    assert r.status_code == 201 and r.json()["delivery"] == "custodial"
-    page = _browser(w.owner).get(f"/api/approvals/{AgentAwsRoleRequest.objects.get(pk=r.json()['id']).approval_id}")
-    assert page.json()["client_step"] is None
 
 
 def test_a_sealed_session_is_asked_for_an_hour_at_most_whatever_the_grant(w):
@@ -432,3 +417,120 @@ def test_the_agents_machine_reads_the_vouches_the_box_broker_accepts(w, monkeypa
 
     # Another agent's login reads nobody's vouches but its own.
     assert pat_client(w.ace_login).get("/api/agents/hal/aws-credentials/vouches").status_code in (403, 404)
+
+
+# --- the rules every grant keeps (asking, approving, revoking) ---------------------------------
+
+
+def test_no_grant_is_a_404_naming_how_to_ask(w):
+    r = _sealed_creds(pat_client(w.ace_login), "ace", "labs-readwrite")
+    assert r.status_code == 404
+    assert r.json()["error"] == "no_sealed_source"
+    assert r.json()["request_with"] == "POST /api/agents/ace/aws-role-requests"
+
+
+def test_the_request_and_its_approval_preview_are_the_servers(w):
+    _register(_browser(w.owner), "labs-readwrite", _seal_to_jj(w))
+    card = _ask(w, minutes=120).json()
+    assert card["status"] == "pending" and card["role"] == "labs-readwrite" and card["minutes"] == 120
+    assert card["delivery"] == "sealed" and card["approval_url"].endswith(f"/approvals/{card['approval_id']}")
+    approval = ApprovalRequest.objects.get(pk=card["approval_id"])
+    assert approval.kind == "agent.aws_role" and approval.requested_by_agent == w.ace
+    assert "ACE" in approval.title and "labs-readwrite" in approval.title and "2 hours" in approval.title
+    assert any(RW_ARN in line for line in approval.plan)
+    assert approval.reason == "resize the labs RDS"
+    # Filing the kind by hand for that request cannot approve it: the handler refuses.
+    row = AgentAwsRoleRequest.objects.get(pk=card["id"])
+    stray, _ = services.create(kind="agent.aws_role", params={"request": row.pk}, requested_by_user=w.editor)
+    assert approve_approval(w.owner, stray.pk, attachment=_attachment(w, row)).json()["status"] == "failed"
+    assert AgentAwsRoleRequest.objects.get(pk=row.pk).status == "pending"
+
+
+def test_an_agent_never_approves_nor_does_anyone_without_the_roles_key(w):
+    row = _pending_sealed_grant(w)
+    approval = ApprovalRequest.objects.get(pk=row.approval_id)
+    k, p = kinds.parse(approval.kind, approval.params)
+    d = k.describe(p)
+    for who in (w.hal_login, w.ace_login, w.admin, w.editor, w.other_owner):
+        assert not k.may_approve(who, p, d), who.email
+    assert k.may_approve(w.owner, p, d)
+    approvers = {u.pk for u in k.approvers(p, d)}
+    assert w.owner.pk in approvers
+    assert not approvers & {w.hal_login.pk, w.ace_login.pk, w.admin.pk, w.editor.pk, w.other_owner.pk}
+
+
+def test_an_expired_grant_hands_out_nothing(w):
+    row = _approved_sealed_grant(w)
+    AgentAwsRoleRequest.objects.filter(pk=row.pk).update(expires_at=timezone.now() - dt.timedelta(seconds=1))
+    assert _sealed_creds(pat_client(w.ace_login), "ace", "labs-readwrite").status_code == 404
+    assert pat_client(w.ace_login).get("/api/agents/ace/aws-role-requests").json()[0]["status"] == "expired"
+
+
+def test_only_the_approver_or_an_owner_revokes(w):
+    row = _approved_sealed_grant(w)
+    url = f"/api/agents/ace/aws-role-requests/{row.pk}"
+    assert pat_client(w.editor).delete(url).status_code == 403
+    assert pat_client(w.admin).delete(url).status_code == 403      # the agent's admin is not enough
+    assert pat_client(w.ace_login).delete(url).status_code == 403  # nor the agent itself
+    r = pat_client(w.owner).delete(url)
+    assert r.status_code == 200 and r.json()["status"] == "revoked" and r.json()["revoked_by"] == "jj@dimagi.com"
+    assert pat_client(w.owner).delete(url).status_code == 409
+
+
+def test_a_declined_or_withdrawn_request_hands_out_nothing(w):
+    row = _pending_sealed_grant(w)
+    c = _browser(w.owner)
+    assert c.post(f"/api/approvals/{row.approval_id}/decide", {"decision": "decline"},
+                  content_type=J).json()["status"] == "declined"
+    assert _sealed_creds(pat_client(w.ace_login), "ace", "labs-readwrite").status_code == 404
+    assert pat_client(w.ace_login).get("/api/agents/ace/aws-role-requests").json()[0]["status"] == "declined"
+    again = _ask(w).json()
+    r = pat_client(w.ace_login).delete(f"/api/agents/ace/aws-role-requests/{again['id']}")
+    assert r.status_code == 200 and r.json()["status"] == "cancelled"
+    assert ApprovalRequest.objects.get(pk=again["approval_id"]).status == "cancelled"
+
+
+def test_asking_again_while_pending_returns_the_same_request(w):
+    first = _pending_sealed_grant(w)
+    again = _ask(w)
+    assert again.status_code == 200 and again.json()["id"] == first.pk
+    assert ApprovalRequest.objects.filter(kind="agent.aws_role").count() == 1
+
+
+def test_what_cannot_be_requested(w):
+    _register(_browser(w.owner), "labs-readwrite", _seal_to_jj(w))
+    assert _ask(w, role="labs-admin").status_code == 404                     # not a role canopy knows
+    assert _ask(w, role="labs-read").status_code == 422                      # no approvers' key for it
+    r = _ask(w, role="labs-read", client=pat_client(w.hal_login), slug="hal")   # hal stands for it
+    assert r.status_code == 422 and "no approval" in r.json()["detail"]
+    assert _ask(w, minutes=8 * 60 + 1).status_code == 422
+    assert _ask(w, minutes=5).status_code == 422
+    assert _ask(w, reason="").status_code == 422
+    assert _ask(w, delivery="custodial").status_code == 422                  # canopy-web delivers nothing itself
+    assert not AgentAwsRoleRequest.objects.exists()
+
+
+def test_who_may_ask_and_who_may_read(w):
+    _register(_browser(w.owner), "labs-readwrite", _seal_to_jj(w))
+    assert _ask(w, client=pat_client(w.viewer)).status_code == 403
+    r = _ask(w, client=pat_client(w.editor))
+    assert r.status_code == 201
+    assert ApprovalRequest.objects.get(pk=r.json()["approval_id"]).requested_by_user == w.editor
+    assert _sealed_creds(pat_client(w.viewer), "ace", "labs-readwrite").status_code == 403
+    assert _sealed_creds(pat_client(w.ace_login), "ace", "no-such-role").status_code == 404
+
+
+def test_an_old_custodial_request_cannot_be_approved(w):
+    row = _pending_sealed_grant(w)
+    AgentAwsRoleRequest.objects.filter(pk=row.pk).update(delivery=AgentAwsRoleRequest.CUSTODIAL)
+    r = approve_approval(w.owner, row.approval_id, attachment=_attachment(w, row))
+    assert r.status_code == 422 and "retired" in r.json()["detail"]
+    assert AgentAwsRoleRequest.objects.get(pk=row.pk).status == "pending"
+
+
+def test_the_shipped_settings_fence_every_role_and_write_roles_have_no_standing_agent():
+    from django.conf import settings as live
+
+    assert set(live.CANOPY_AWS_ROLE_AGENTS) == set(live.CANOPY_AWS_ROLES)
+    assert live.CANOPY_AWS_ROLE_AGENTS["labs-readwrite"] == live.CANOPY_AWS_ROLE_AGENTS["labs-config"] == []
+    assert live.CANOPY_AWS_ROLES["labs-read"] == live.CANOPY_AWS_ROLES["labs-observe"]

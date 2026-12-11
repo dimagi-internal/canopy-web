@@ -1,6 +1,6 @@
 """Which AWS roles need a person's approval, and the grants that hold one (`AgentAwsRoleRequest`).
 
-The rules are `apps/agents/api_aws.py`'s module docstring. This module reads settings and the
+The rules are `apps/agents/aws_sealed.py`'s module docstring. This module reads settings and the
 agent's own rows only; filing and deciding the approval is `apps/approvals` (kind `agent.aws_role`,
 routes `apps/approvals/api_aws_roles.py`).
 """
@@ -31,11 +31,6 @@ def is_fenced(role: str) -> bool:
     return standing(role) is not None
 
 
-def sealed_only(role: str) -> bool:
-    """Is `role` delivered only sealed (`settings.CANOPY_AWS_SEALED_ONLY_ROLES`)? canopy-web's own
-    task role cannot assume it, so it is never vended custodially, to a standing agent or under a grant."""
-    return role in (getattr(settings, "CANOPY_AWS_SEALED_ONLY_ROLES", None) or [])
-
 
 def summary(role: str) -> str:
     """What the role can do, in one line (`settings.CANOPY_AWS_ROLE_SUMMARIES`)."""
@@ -55,13 +50,3 @@ def settle(row: AgentAwsRoleRequest, now=None) -> AgentAwsRoleRequest:
         row.status = new
         row.save(update_fields=["status"])
     return row
-
-
-def live_grant(agent, role: str, now=None) -> AgentAwsRoleRequest | None:
-    """The agent's approved, unrevoked CUSTODIAL grant for `role` that ends last, if one is live
-    now. A sealed grant is never vended by canopy-web's task role (`aws_sealed.live_sealed_grant`)."""
-    now = now or timezone.now()
-    return (AgentAwsRoleRequest.objects.filter(agent=agent, role=role, status=AgentAwsRoleRequest.APPROVED,
-                                               delivery=AgentAwsRoleRequest.CUSTODIAL,
-                                               revoked_at__isnull=True, expires_at__gt=now)
-            .order_by("-expires_at").first())

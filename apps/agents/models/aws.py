@@ -1,6 +1,6 @@
 """Agent models: an agent's request for a fenced AWS role, and the grant a person's yes makes it.
 
-The rules are `apps/agents/api_aws.py`'s module docstring; this row is the record of one ask.
+The rules are `apps/agents/aws_sealed.py`'s module docstring; this row is the record of one ask.
 """
 from __future__ import annotations
 
@@ -17,16 +17,17 @@ class AgentAwsRoleRequest(models.Model):
     It is filed with an approval request of kind `agent.aws_role` (`approval`). A workspace owner
     of the agent's workspace, or a canopy superuser, approves it on the approval's page with a
     passkey; approving makes it a grant that lasts `minutes` from then (`expires_at`). Until
-    then, or once it is declined, withdrawn, expired or revoked, `aws-credentials` refuses the
-    role to the agent."""
+    then, or once it is declined, withdrawn, expired or revoked, `aws-credentials/sealed` hands
+    the agent nothing for the role."""
 
     PENDING, APPROVED, DECLINED, CANCELLED, EXPIRED, REVOKED = (
         "pending", "approved", "declined", "cancelled", "expired", "revoked")
     STATUSES = (PENDING, APPROVED, DECLINED, CANCELLED, EXPIRED, REVOKED)
-    #: How the keys reach the agent. `custodial`: canopy-web assumes the role with its own task
-    #: role (`aws-credentials`). `sealed`: the approver's browser opens the role's sealed key
+    #: How the keys reach the agent: `sealed`, the approver's browser opens the role's sealed key
     #: (`AwsSealedKey`), makes the session itself and seals it to the agent's machines
     #: (`sealed_session`); canopy-web never holds a usable key (`apps/agents/aws_sealed.py`).
+    #: `custodial` (canopy-web assuming the role with its own task role) is retired: only old
+    #: rows carry it, and none can be approved.
     CUSTODIAL, SEALED = "custodial", "sealed"
     DELIVERIES = (CUSTODIAL, SEALED)
 
@@ -53,7 +54,7 @@ class AgentAwsRoleRequest(models.Model):
                                    related_name="+")
     revoked_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
-    delivery = models.CharField(max_length=10, default=CUSTODIAL)
+    delivery = models.CharField(max_length=10, default=SEALED)
     #: A sealed grant's AWS session (`zks1`, sealed in the approver's browser to the agent's
     #: machines, binding `aws_sealed.session_binding`): ciphertext canopy-web cannot open.
     sealed_session = models.TextField(blank=True, default="")

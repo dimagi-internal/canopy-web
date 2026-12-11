@@ -3,9 +3,11 @@
 Filed by `POST /api/agents/{slug}/aws-role-requests` (`apps/approvals/api_aws_roles.py`), never by
 hand: its one param is the server-made `AgentAwsRoleRequest`, which holds the agent, the role, the
 duration and the reason. These are AWS account rights, so the bar is a workspace owner of the
-agent's workspace or a canopy superuser, with a passkey; never an agent, and never the agent's own
-admins as such. Approving makes the request a grant that lasts its minutes from now; `aws-credentials`
-then vends the role to the agent until the grant ends or is revoked (`apps/agents/api_aws.py`).
+agent's workspace or a canopy superuser who also holds the role's sealed key, with a passkey; never
+an agent, and never the agent's own admins as such. Approving makes the request a grant that lasts
+its minutes from now, together with the session the approver's browser made for it; the agent's
+machine reads it through `aws-credentials/sealed` until the grant ends or is revoked
+(`apps/agents/aws_sealed.py`).
 """
 from __future__ import annotations
 
@@ -74,10 +76,6 @@ class AgentAwsRole(Kind):
         arn = aws_grants.roles().get(row.role, "")
         what = aws_grants.summary(row.role) or "(canopy has no summary for this role)"
         lasts = duration_words(row.minutes)
-        sealed = row.delivery == AgentAwsRoleRequest.SEALED
-        how = ("Your browser makes the keys with the role's sealed key, after your passkey touch, and seals them "
-               f"to {name}'s machines: canopy-web never holds a usable key"
-               if sealed else "canopy-web makes the keys with its own AWS role")
         return Described(
             workspace=agent.workspace_id,
             title=f"Let {name} take the AWS role {row.role} for {lasts}",
@@ -85,11 +83,10 @@ class AgentAwsRole(Kind):
             plan=[f"The agent {name} ({agent.workspace_id}) may take the AWS role {row.role}"
                   + (f" ({arn})" if arn else ""),
                   f"What {row.role} can do: {what}",
-                  (f"For {lasts} from your approval; each set of keys your browser makes lasts at most an hour "
-                   "(a longer grant gets new keys from this page) and never past that"
-                   if sealed else
-                   f"For {lasts} from your approval; each set of keys lasts at most an hour and never past that"),
-                  how,
+                  f"For {lasts} from your approval; each set of keys your browser makes lasts at most an hour "
+                  "(a longer grant gets new keys from this page) and never past that",
+                  "Your browser makes the keys with the role's sealed key, after your passkey touch, and seals them "
+                  f"to {name}'s machines: canopy-web never holds a usable key",
                   f"AWS records every call as canopy-agent-{agent.slug}",
                   "You or an owner of the workspace can revoke it at any time; keys already handed out "
                   "last until their own expiry",
@@ -106,22 +103,21 @@ class AgentAwsRole(Kind):
             return False
         if not (bool(user.is_superuser) or perms.can(user, d.workspace, perms.OWN)):
             return False
-        row = _row(p.request)
-        # A sealed grant is useless unless its approver's browser can make the session.
-        return row.delivery != AgentAwsRoleRequest.SEALED or aws_sealed.may_mint(user, row.role)
+        # Only someone holding the role's sealed key can make the grant's session.
+        return aws_sealed.may_mint(user, _row(p.request).role)
 
     def client_step(self, p: Params) -> dict | None:
         row = _row(p.request)
-        if row.delivery != AgentAwsRoleRequest.SEALED:
-            return None
         return {"name": "aws.sealed_session", "agent": row.agent.slug, "request": row.pk}
 
     def attachment(self, p: Params, raw: dict | None) -> SealedSession | None:
-        """A sealed grant is approved together with its session, so it is never approved and left
-        without keys: required for one, refused for a custodial one. Checked before anything runs."""
+        """A grant is approved together with its session, so it is never approved and left without
+        keys. Checked before anything runs. A request filed for canopy-web's own delivery, which is
+        retired, cannot be approved: the agent asks again."""
         row = _row(p.request)
         if row.delivery != AgentAwsRoleRequest.SEALED:
-            return super().attachment(p, raw)
+            raise KindError("this request was filed for canopy-web's own AWS delivery, which is retired; "
+                            "the agent asks again (canopy aws request)")
         if not raw:
             raise KindError("a sealed AWS grant is approved with its session, sealed in your browser to the "
                             "agent's machines (the request's page makes it)")
