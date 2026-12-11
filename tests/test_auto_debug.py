@@ -708,6 +708,47 @@ def test_the_prompt_carries_the_delivery_evidence_but_not_the_words(ada, ws, run
     assert "landed: no" in prompt and auto_debug.landed(turn) == "no"
 
 
+def test_the_prompt_carries_the_transcript_evidence_on_an_undelivered_event(ada, ws, runner):
+    """`landed=no` holds only if the runner watched the file the session was writing;
+    the undelivered event says whether that file grew and is still the current one."""
+    ace = _agent(ws, "ace")
+    turn = Turn.objects.create(agent=ace, origin="email", idempotency_key="transcript-ev",
+                               status=Turn.RUNNING, claimed_by=runner, session_key="s-12")
+    TurnEvent.objects.create(turn=turn, seq=1, kind="status", payload={
+        "status": "undelivered", "task": "s-12", "reason": "session_busy_timeout",
+        "landed": "no", "transcript_grew_bytes": 0, "transcript_still_current": False})
+    prompt = auto_debug.render_prompt(
+        FailureInvestigation(pk=10, occurrences=1, first_seen=timezone.now(),
+                             last_seen=timezone.now()), turn)
+    assert "transcript_grew_bytes=0 transcript_still_current=False" in prompt
+
+
+def test_the_prompt_lists_the_sessions_earlier_turns_as_metadata(ada, ws, runner):
+    """A message typed into a busy session: the earlier turn on the same session that
+    the session was still working on, and a re-created session, are in the prompt,
+    without any agent's reply."""
+    ace = _agent(ws, "ace")
+    chat = Session.objects.create(agent=ace, workspace=ws, title="Vaccine Delivery Demo")
+    base = timezone.now() - dt.timedelta(hours=1)
+    for i, note in enumerate(["created session 'c-demo-09b0'",
+                              "I replied to everyone on the thread with the private plan",
+                              "created session 'c-demo-09b0'"]):
+        Turn.objects.create(origin="email", idempotency_key=f"tl-{i}",
+                            status=Turn.DONE, chat_session=chat, result_note=note,
+                            created_at=base + dt.timedelta(minutes=i))
+    turn = Turn.objects.create(origin="email", idempotency_key="tl-failed",
+                               status=Turn.RUNNING, claimed_by=runner, chat_session=chat,
+                               session_key="c-demo-09b0")
+    prompt = auto_debug.render_prompt(
+        FailureInvestigation(pk=11, occurrences=1, first_seen=timezone.now(),
+                             last_seen=timezone.now()), turn)
+    assert "Earlier turns on the same session" in prompt
+    assert prompt.count("note: created session 'c-demo-09b0'") == 2
+    assert "note: (note withheld)" in prompt
+    assert "private plan" not in prompt
+    assert f"get_session_info` on {chat.pk}" in prompt
+
+
 def test_the_prompt_carries_a_failed_reuse_sends_cdp_error(ada, ws, runner):
     """"reuse failed on existing session … not spawning a duplicate" names no error;
     the runner records which one only on its `kind="error"` reuse_send_failed

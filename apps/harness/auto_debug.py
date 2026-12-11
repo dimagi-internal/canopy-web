@@ -592,8 +592,13 @@ _EVIDENCE_ERROR_STATUSES = re.compile(r"^reuse_send_failed$")
 #: `landed` is the RUNNER's own verdict on whether the message reached the
 #: session's transcript (yes / no / unknown — execute.py), so the debugger never
 #: needs the transcript to answer the first question every delivery failure asks.
+#: `transcript_grew_bytes` / `transcript_still_current` (on `undelivered`) say whether
+#: `landed=no` was read off the file the session was writing: growth with no prompt
+#: means lost; no growth, or a transcript that no longer resolves to the watched file,
+#: means the runner watched the wrong one.
 _EVIDENCE_KEYS = ("status", "attempt", "action", "reason", "found", "running", "verdict",
-                  "landed", "waited_seconds", "max_seconds", "detail")
+                  "landed", "waited_seconds", "max_seconds", "detail",
+                  "transcript_grew_bytes", "transcript_still_current", "followed")
 _CONTENT_KEYS = ("line", "screen_tail", "pre_line")
 EVIDENCE_MAX_EVENTS = 30
 LANDED_VALUES = ("yes", "no", "unknown")
@@ -638,6 +643,34 @@ def _lifecycle_evidence(turn: Turn) -> list[str]:
         if fields:
             rows.append(f"- {_iso(ev.ts)} {fields}")
     return rows[-EVIDENCE_MAX_EVENTS:]
+
+
+#: How many earlier turns on the same chat session the prompt lists.
+SESSION_TIMELINE_TURNS = 6
+#: Result notes the timeline quotes, because the runner writes them and they carry no
+#: person's or agent's words. Every other note is withheld: an agent's final reply is
+#: a turn's result note too.
+_RUNNER_NOTE = re.compile(r"^(?:created session '[^']*'|delivered to existing session '[^']*')$")
+
+
+def _session_timeline(turn: Turn) -> list[str]:
+    """The turns that drove the same chat session before the failed one, oldest first:
+    origin, status, times, and the runner's own delivery note. A delivery that failed
+    because the session was busy is usually explained by an earlier turn still being
+    worked on, and a re-created session (a second "created session") means a new
+    transcript file. Metadata only, the same rule as the delivery events."""
+    if not turn.chat_session_id:
+        return []
+    earlier = list(Turn.objects.filter(chat_session_id=turn.chat_session_id,
+                                       created_at__lt=turn.created_at)
+                   .order_by("-created_at")[:SESSION_TIMELINE_TURNS])
+    rows = []
+    for t in reversed(earlier):
+        note = (t.result_note or "").strip()
+        shown = note if _RUNNER_NOTE.match(note) else ("(note withheld)" if note else "-")
+        rows.append(f"- {t.pk} origin={t.origin} status={t.status} created={_iso(t.created_at)} "
+                    f"started={_iso(t.started_at)} finished={_iso(t.finished_at)} note: {shown}")
+    return rows
 
 
 def landed(turn: Turn) -> str:
@@ -869,6 +902,15 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
                   "The runner's delivery events on the failed turn (diagnostic fields "
                   "only; the withheld ones are readable by the chat's participants):"]
         lines += evidence
+    timeline = _session_timeline(turn)
+    if turn.chat_session_id:
+        lines += ["", "Earlier turns on the same session (metadata only). A runner turn "
+                      "finishes once its message is delivered, so the session can still be "
+                      "working on an earlier one; two `created session` notes mean it was "
+                      "re-created, with a new transcript file. Later turns, the runner "
+                      "binding and the worktrees: `get_session_info` on "
+                      f"{turn.chat_session_id} (an admin login reads it).",
+                  *(timeline or ["- (none: this was the session's first turn)"])]
     lifecycle = _lifecycle_evidence(turn)
     if lifecycle:
         lines += ["", "What the runner did with the failed turn (its lifecycle events; "
