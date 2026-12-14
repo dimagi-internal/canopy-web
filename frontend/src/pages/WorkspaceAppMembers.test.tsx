@@ -1,0 +1,72 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
+import { cleanup, render, screen, waitFor, fireEvent } from '@testing-library/react'
+
+const api = vi.hoisted(() => ({
+  listMembers: vi.fn(),
+  listInvites: vi.fn(),
+  createInvite: vi.fn(),
+  setAppMemberApp: vi.fn(),
+  removeAppMemberApp: vi.fn(),
+  revokeInvite: vi.fn(),
+}))
+vi.mock('@/api/workspaces', async (orig) => ({ ...(await orig<object>()), ...api }))
+
+import { AppMembers } from './WorkspaceAppMembers'
+
+const app = { key: 'home', name: 'Home', app_member_roles: ['family', 'household'] } as never
+const future = new Date(Date.now() + 5 * 86_400_000).toISOString()
+
+describe('App members of one app', () => {
+  afterEach(cleanup)
+  beforeEach(() => {
+    vi.clearAllMocks()
+    api.listMembers.mockResolvedValue([
+      { user_id: 9, email: 'sav@example.com', display_name: 'Savannah', role: 'app_member',
+        scope: { apps: { home: 'household' } }, label: 'App member: Home (household)', joined_at: '' },
+      { user_id: 3, email: 'other@example.com', display_name: '', role: 'app_member',
+        scope: { apps: { garden: 'helper' } }, label: 'App member: Garden (helper)', joined_at: '' },
+      { user_id: 1, email: 'gina@example.com', display_name: 'Gina', role: 'editor', scope: {}, label: '', joined_at: '' },
+    ])
+    api.listInvites.mockResolvedValue([
+      { id: 4, email: 'new@example.com', role: 'app_member', scope: { apps: { home: 'household' } }, token: 't',
+        expires_at: future, accepted_at: null, revoked_at: null },
+      { id: 5, email: 'viewer@example.com', role: 'viewer', scope: {}, token: 't2',
+        expires_at: future, accepted_at: null, revoked_at: null },
+    ])
+    api.createInvite.mockResolvedValue({ id: 7, email: 'amy@example.com', role: 'app_member', token: 'tok',
+      scope: { apps: { home: 'family' } }, expires_at: future, email_status: 'sent' })
+    api.setAppMemberApp.mockResolvedValue({})
+    api.removeAppMemberApp.mockResolvedValue(null)
+  })
+
+  it('lists only this app\'s app members and invites, not members or other apps', async () => {
+    render(<AppMembers workspace="marshellis" app={app} />)
+    expect(await screen.findByText('Savannah')).toBeTruthy()
+    expect(screen.getByText('new@example.com')).toBeTruthy()
+    expect(screen.queryByText('other@example.com')).toBeNull()
+    expect(screen.queryByText('Gina')).toBeNull()
+    expect(screen.queryByText('viewer@example.com')).toBeNull()
+  })
+
+  it('invites someone to this app at the app role chosen', async () => {
+    render(<AppMembers workspace="marshellis" app={app} />)
+    await screen.findByText('Savannah')
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'amy@example.com' } })
+    fireEvent.change(screen.getByLabelText('App role'), { target: { value: 'family' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Invite to Home' }))
+    await waitFor(() => expect(api.createInvite).toHaveBeenCalledWith('marshellis', 'amy@example.com', 'app_member',
+      { home: 'family' }))
+    expect(await screen.findByText(/Emailed the invite to amy@example.com/)).toBeTruthy()
+  })
+
+  it('changes an app role and takes someone out of the app, warning when it is their only one', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<AppMembers workspace="marshellis" app={app} />)
+    fireEvent.change(await screen.findByLabelText('App role for sav@example.com'), { target: { value: 'family' } })
+    await waitFor(() => expect(api.setAppMemberApp).toHaveBeenCalledWith('marshellis', 9, 'home', 'family'))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from Home' }))
+    expect(confirm.mock.calls[0][0]).toMatch(/only app, so they leave the workspace/)
+    await waitFor(() => expect(api.removeAppMemberApp).toHaveBeenCalledWith('marshellis', 9, 'home'))
+  })
+})

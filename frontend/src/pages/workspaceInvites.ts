@@ -48,3 +48,16 @@ export function emailOutcomeText(status: EmailStatus | null | undefined, email: 
       return `Canopy didn't email this invite — send ${email} this link yourself (Slack, email, whatever you use).`
   }
 }
+
+// The absolute, copy-pasteable accept link — the same one the email carries,
+// and the fallback whenever the email did not go out.
+export function inviteLink(token: string): string {
+  const base = (import.meta.env.BASE_URL || '/').replace(/\/$/, '')
+  return `${window.location.origin}${base}/invite/${token}`
+}
+
+/** The outstanding invites that would make someone an app member of `appKey`. */
+export function appInvites(invites: readonly InviteOut[], appKey: string): InviteOut[] {
+  return invites.filter((i) => i.role === 'app_member' && isInviteOutstanding(i)
+    && typeof (i.scope as { apps?: Record<string, string> } | undefined)?.apps?.[appKey] === 'string')
+}

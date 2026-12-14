@@ -38,7 +38,9 @@ from .schemas import (
     AccessRequestIn,
     AccessRequestOut,
     AccessSettingsIn,
+    AppMemberAppIn,
     GuestWorkspaceOut,
+    InviteAppOut,
     InviteCreateIn,
     InviteOut,
     InvitePreviewOut,
@@ -623,6 +625,51 @@ def set_member_role(request: HttpRequest, slug: str, user_id: int, payload: Memb
     return _member_out(updated)
 
 
+_APP_MEMBER_APP_ERROR_MESSAGES = {
+    "not_found": "member not found",
+    "invalid_role": "not an app member: their workspace role already says what they reach",
+    "last_owner": "cannot remove the last owner",
+}
+
+
+@router.put("/{slug}/members/{user_id}/apps/{app_key}", response=MemberOut,
+            summary="Put an app member in one app at an app role (admin or owner)")
+@gate("members.manage", setting=True)  # + the right to maintain the app (guests.validate_scope)
+def set_app_member_app(request: HttpRequest, slug: str, user_id: int, app_key: str,
+                       payload: AppMemberAppIn) -> MemberOut:
+    """Adds the app to an app member's apps, or changes their app role in it; their other
+    apps are untouched. Like inviting one, it needs the right to maintain the app beside
+    managing members. 422 for a full member: their workspace role already reaches every app."""
+    m = _require(request.user, slug, perms.MEMBERS_MANAGE)
+    _require_may_manage(m, _target_role(slug, user_id))
+    try:
+        scope = guests.validate_scope(slug, {"apps": {app_key: payload.app_role}}, by=request.user)
+    except guests.ScopeError as exc:
+        raise HttpError(exc.status, str(exc)) from exc
+    try:
+        updated = services.set_app_member_app(workspace=m.workspace, user_id=user_id, app_key=app_key,
+                                              app_role=scope["apps"][app_key], by=request.user)
+    except services.MemberError as exc:
+        raise HttpError(_MEMBER_ERROR_STATUS[exc.code], _APP_MEMBER_APP_ERROR_MESSAGES[exc.code])
+    return _member_out(updated)
+
+
+@router.delete("/{slug}/members/{user_id}/apps/{app_key}", response={200: MemberOut, 204: None},
+               summary="Take an app member out of one app (admin or owner)")
+@gate("members.manage", setting=True)  # + may_manage_member
+def remove_app_member_app(request: HttpRequest, slug: str, user_id: int, app_key: str):
+    """Their other apps are untouched (200, the member as they now are). Taking them out of
+    their last app removes them from the workspace, as removing the member would (204)."""
+    m = _require(request.user, slug, perms.MEMBERS_MANAGE)
+    _require_may_manage(m, _target_role(slug, user_id))
+    try:
+        updated = services.set_app_member_app(workspace=m.workspace, user_id=user_id, app_key=app_key,
+                                              app_role=None, by=request.user)
+    except services.MemberError as exc:
+        raise HttpError(_MEMBER_ERROR_STATUS[exc.code], _APP_MEMBER_APP_ERROR_MESSAGES[exc.code])
+    return Status(204, None) if updated is None else Status(200, _member_out(updated))
+
+
 # ---- invites ----
 @router.post("/{slug}/invites/", response={201: InviteOut}, summary="Invite by email (admin or owner)",)
 @gate("members.manage", setting=True, step_up="an invite link")
@@ -741,7 +788,17 @@ def preview_invite(request: HttpRequest, token: str) -> InvitePreviewOut:
         workspace_slug=inv.workspace.slug,
         workspace_display_name=inv.workspace.display_name,
         role=guests.public_role(inv.role),
+        apps=_invite_apps(inv),
     )
+
+
+def _invite_apps(inv: WorkspaceInvite) -> list[InviteAppOut]:
+    """The apps an app-member invite opens, each with how it reads ("Home (household)")."""
+    if inv.role != WorkspaceMembership.GUEST:
+        return []
+    apps = (inv.scope or {}).get("apps") or {}
+    return [InviteAppOut(key=key, label=label)
+            for key, label in zip(apps, guests.parts(inv.workspace_id, {"apps": apps}), strict=True)]
 
 
 @router.post("/invites/{token}/accept", response=WorkspaceOut,

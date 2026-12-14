@@ -163,7 +163,16 @@ workspace role. Answers translate with `guests.public_role`. Invariants:
   AND maintain each named app; the scope is vouched for by the app that owns it (`guests.register`, from
   `workspace_apps`' `AppConfig.ready()`; no validator, no guest). Accepting grants exactly it (`services._grant`
   merges a further guest invite's apps; a full member stays a full member). A role change never makes a guest;
-  promoting one drops the scope.
+  promoting one drops the scope. The screens make the same invite: an app's **App members** section on its
+  customize page (`pages/WorkspaceAppMembers.tsx`) and "Invite someone to use one app" on the members page, both
+  `components/people/InviteAppMemberForm.tsx`, offering only the roles `workspace_apps.access.app_member_roles`
+  allows. The invite email, the `/invite/<token>` page (`InvitePreviewOut.apps`) and the landing after accepting
+  name the app, not the workspace.
+* **One app at a time.** `PUT`/`DELETE /api/workspaces/{slug}/members/{user_id}/apps/{app_key}`
+  (`services.set_app_member_app`) puts an app member in one app at an app role, or takes them out of it, leaving
+  their other apps; the PUT needs the same rights as inviting. Out of their last app they are removed from the
+  workspace (`remove_member`, its sweep). Nothing else to revoke: every reader of what they reach in an app reads
+  the scope live. A full member is refused (422): their role already reaches every app.
 * `tests/test_app_members_never_leak.py` walks every GET as an app member and checks the non-route decisions.
 
 ## Getting into a workspace

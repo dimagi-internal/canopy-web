@@ -227,7 +227,8 @@ def _out(request: HttpRequest, inst: AppInstallation, space: str = LIVE) -> Inst
                            data_model=_schema(m), settings=_settings(m),
                            draft=draft, connections=m.get("connections") or [],
                            manifest=m if maintain else None, agents=_offered_agents(inst, maintain),
-                           host_events=m.get("host_events") or [])
+                           host_events=m.get("host_events") or [],
+                           app_member_roles=access.app_member_roles(m) if maintain else [])
 
 
 def _offered_agents(inst: AppInstallation, maintain: bool) -> list[AppAgentOut]:

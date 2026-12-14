@@ -12178,6 +12178,33 @@ export interface paths {
         readonly patch: operations["set_member_role"];
         readonly trace?: never;
     };
+    readonly "/api/workspaces/{slug}/members/{user_id}/apps/{app_key}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Put an app member in one app at an app role (admin or owner)
+         * @description Adds the app to an app member's apps, or changes their app role in it; their other
+         *     apps are untouched. Like inviting one, it needs the right to maintain the app beside
+         *     managing members. 422 for a full member: their workspace role already reaches every app.
+         */
+        readonly put: operations["set_app_member_app"];
+        readonly post?: never;
+        /**
+         * Take an app member out of one app (admin or owner)
+         * @description Their other apps are untouched (200, the member as they now are). Taking them out of
+         *     their last app removes them from the workspace, as removing the member would (204).
+         */
+        readonly delete: operations["remove_app_member_app"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/workspaces/{slug}/invites/": {
         readonly parameters: {
             readonly query?: never;
@@ -31187,6 +31214,11 @@ export interface components {
             readonly host_events: readonly {
                 readonly [key: string]: unknown;
             }[];
+            /**
+             * App Member Roles
+             * @default []
+             */
+            readonly app_member_roles: readonly string[];
         };
         /** MenuGroupOut */
         readonly MenuGroupOut: {
@@ -45259,6 +45291,11 @@ export interface components {
              */
             readonly role: "superuser" | "owner" | "admin" | "editor" | "viewer";
         };
+        /** AppMemberAppIn */
+        readonly AppMemberAppIn: {
+            /** App Role */
+            readonly app_role: string;
+        };
         /** InviteOut */
         readonly InviteOut: {
             /** Id */
@@ -45313,6 +45350,16 @@ export interface components {
             } | null;
         };
         /**
+         * InviteAppOut
+         * @description One app an app-member invite opens: its key and how it reads, "Home (household)".
+         */
+        readonly InviteAppOut: {
+            /** Key */
+            readonly key: string;
+            /** Label */
+            readonly label: string;
+        };
+        /**
          * InvitePreviewOut
          * @description Pre-auth invite preview — deliberately minimal disclosure. For any
          *     non-pending status, workspace_slug/workspace_display_name/role stay None:
@@ -45333,6 +45380,11 @@ export interface components {
             readonly workspace_display_name?: string | null;
             /** Role */
             readonly role?: string | null;
+            /**
+             * Apps
+             * @default []
+             */
+            readonly apps: readonly components["schemas"]["InviteAppOut"][];
         };
         /** AnalyticsAgentOut */
         readonly AnalyticsAgentOut: {
@@ -80527,6 +80579,65 @@ export interface operations {
                 content: {
                     readonly "application/json": components["schemas"]["MemberOut"];
                 };
+            };
+        };
+    };
+    readonly set_app_member_app: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly user_id: number;
+                readonly app_key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AppMemberAppIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MemberOut"];
+                };
+            };
+        };
+    };
+    readonly remove_app_member_app: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly user_id: number;
+                readonly app_key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["MemberOut"];
+                };
+            };
+            /** @description No Content */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

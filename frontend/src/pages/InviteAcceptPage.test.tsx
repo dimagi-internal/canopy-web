@@ -35,6 +35,7 @@ function preview(overrides: Partial<InvitePreviewOut> = {}): InvitePreviewOut {
     workspace_slug: 'connect',
     workspace_display_name: 'Connect',
     role: 'editor',
+    apps: [],
     ...overrides,
   }
 }
@@ -45,6 +46,7 @@ function renderPage(initialEntry = '/invite/tok-abc') {
       <Routes>
         <Route path="/invite/:token" element={<InviteAcceptPage />} />
         <Route path="/w/:workspace" element={<div>WORKSPACE HOME</div>} />
+        <Route path="/w/:workspace/apps/:appKey" element={<div>APP HOME</div>} />
       </Routes>
     </MemoryRouter>,
   )
@@ -96,11 +98,31 @@ describe('InviteAcceptPage', () => {
     expect(await screen.findByText('WORKSPACE HOME')).toBeTruthy()
   })
 
+  it('an app-member invite says which app it is for and accepting lands in that app', async () => {
+    mockAuth = { status: 'authenticated', user: { email: 's@example.com', name: 'S', avatar_url: null } }
+    previewInvite.mockResolvedValue(preview({
+      workspace_slug: 'marshellis', workspace_display_name: 'Marshellis', role: 'app_member',
+      apps: [{ key: 'home', label: 'Home (household)' }],
+    }))
+    acceptInvite.mockResolvedValue({
+      slug: 'marshellis', display_name: 'Marshellis', access_request_domains: [], auto_approve_role: '',
+      role: 'app_member', created_at: new Date().toISOString(), parent: null, root: 'marshellis',
+      inherited: false, pinned_read_covers_descendants: true,
+    })
+
+    renderPage()
+
+    expect(await screen.findByText(/invited to use Home \(household\)/)).toBeTruthy()
+    expect(screen.getByText(/nothing else of the workspace/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /accept/i }))
+    expect(await screen.findByText('APP HOME')).toBeTruthy()
+  })
+
   it.each(['expired', 'revoked', 'accepted'] as const)(
     '%s shows a terminal message with no Accept button',
     async (status) => {
       mockAuth = { status: 'authenticated', user: { email: 'j@dimagi.com', name: 'J', avatar_url: null } }
-      previewInvite.mockResolvedValue({ status, email_hint: 'j•••@dimagi.com' })
+      previewInvite.mockResolvedValue({ status, email_hint: 'j•••@dimagi.com', apps: [] })
 
       renderPage()
 
