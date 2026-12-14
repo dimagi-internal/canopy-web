@@ -70,8 +70,8 @@ def test_list_shows_providers_and_only_my_connections(client, user, other):
                                   "workspace_name": "jj", "configured": True},
                                  {"name": "google", "title": "Google", "workspace": "",
                                   "workspace_name": "", "configured": False},
-                                 {"name": "descript", "title": "Descript", "workspace": "",
-                                  "workspace_name": "", "configured": False}]
+                                 {"name": "descript", "title": "Descript", "workspace": "jj-home",
+                                  "workspace_name": "jj", "configured": True}]
     assert [c["id"] for c in body["connections"]] == [str(mine.pk)]
     c = body["connections"][0]
     assert c["provider"] == "salesforce" and c["account_label"] == "jj@dimagi.com"

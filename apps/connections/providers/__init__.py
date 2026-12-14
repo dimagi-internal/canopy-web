@@ -23,6 +23,7 @@ screen may call a provider only once `calls._RULES` has rules for it:
    admin creates an OAuth client at the provider, registers canopy's callback
    for that workspace, `/auth/connections/<provider>/<workspace>/callback/`,
    and saves the client id and secret (and any options) as the workspace's app.
+   A provider with `register_url` needs none of this: canopy registers the client itself.
 """
 from __future__ import annotations
 

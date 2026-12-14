@@ -64,6 +64,9 @@ What a provider declares, and where providers differ:
   the verified `email` when the provider vouches for one (what `check_owner`
   compares; the label is display only).
 - `pkce`: whether the provider takes a PKCE challenge (default yes).
+- `register_url`: the provider's client registration endpoint (RFC 7591), for one where
+  anyone may register a client (Descript). canopy then registers the workspace's client
+  itself at the first connect (`register`, `services.app_or_register`), so no admin sets it up.
 
 Revocation follows RFC 7009: the token, its `token_type_hint` (a refresh token,
 or the access token of a grant refused before it had one), and the client's
@@ -191,6 +194,7 @@ class Provider:
     # Adding a browser-held login is this flag and that check here, and one sign-in file in the extension.
     browser_signin: ClassVar[bool] = False
     pkce: ClassVar[bool] = True
+    register_url: ClassVar[str] = ""
     default_access_token_seconds: ClassVar[int] = 3600
 
     def __init__(self, app: ConnectionApp | None = None) -> None:
@@ -378,6 +382,24 @@ class Provider:
         resp = self._call(requests.post, url, "revoke", data=data, allow_redirects=False, **auth)
         if resp.status_code != 200:
             raise self._error(resp, "revoke")
+
+    def register(self, redirect_uri: str) -> tuple[str, str]:
+        """`(client_id, client_secret)` of a new client of canopy's at `register_url` (RFC 7591),
+        for this one callback."""
+        resp = self._call(requests.post, self.register_url, "client registration", allow_redirects=False,
+                          headers={"Accept": "application/json"}, json={
+                              "client_name": "Canopy", "redirect_uris": [redirect_uri],
+                              "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
+                              "token_endpoint_auth_method": ("client_secret_post" if self.client_auth == "body"
+                                                             else "client_secret_basic"),
+                              "scope": " ".join(self.scopes)})
+        if resp.status_code not in (200, 201):
+            raise self._error(resp, "client registration")
+        body = self._json(resp, "client registration")
+        client_id, secret = body.get("client_id"), body.get("client_secret")
+        if not (isinstance(client_id, str) and client_id and isinstance(secret, str) and secret):
+            raise ProviderError(f"{self.title} client registration returned no client id and secret")
+        return client_id, secret
 
     # ---- shared plumbing ----------------------------------------------------
 

@@ -89,9 +89,10 @@ def _person_provider_rows(user) -> list[ProviderOut]:
     # provider set up nowhere of mine still lists once, unconfigured.
     rows = []
     for c in providers.CLASSES.values():
-        found = services.apps_for_person(user, c.name)
-        rows += [ProviderOut(name=c.name, title=c.title, workspace=a.workspace_id,
-                             workspace_name=a.workspace.display_name, configured=True) for a in found]
+        found = (services.self_registering_for_person(user, c.name) if c.register_url
+                 else [a.workspace for a in services.apps_for_person(user, c.name)])
+        rows += [ProviderOut(name=c.name, title=c.title, workspace=w.slug,
+                             workspace_name=w.display_name, configured=True) for w in found]
         if not found:
             rows.append(ProviderOut(name=c.name, title=c.title, configured=False))
     return rows
@@ -102,7 +103,8 @@ def _agent_provider_rows(agent: Agent) -> list[ProviderOut]:
     apps = {a.provider: a for a in ConnectionApp.objects.filter(workspace_id=agent.workspace_id)}
     name = agent.workspace.display_name
     return [ProviderOut(name=c.name, title=c.title, workspace=agent.workspace_id, workspace_name=name,
-                        configured=c.name in apps and providers.for_app(apps[c.name]).is_configured())
+                        configured=bool(c.register_url)
+                        or (c.name in apps and providers.for_app(apps[c.name]).is_configured()))
             for c in providers.CLASSES.values()]
 
 
@@ -770,6 +772,7 @@ def _app_out(request: HttpRequest, slug: str, cls: type[providers.Provider],
     return ConnectionAppOut(
         provider=cls.name, title=cls.title,
         configured=app is not None and providers.for_app(app).is_configured(),
+        registers_itself=bool(cls.register_url),
         client_id=app.client_id if app is not None else "",
         # Readable, not merely stored: one the key can no longer open is not a secret.
         has_secret=bool(app is not None and app.client_secret),

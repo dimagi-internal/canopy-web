@@ -7,8 +7,8 @@ the refresh token may rotate; the API host is fixed (no per-account `instance_ur
 identity is the OpenID Connect userinfo. A connection reaches the one Descript Drive the
 person was signed in to when they clicked Allow.
 
-Descript has no page for creating an OAuth client: one is made with its registration
-endpoint (RFC 7591; `docs/architecture/vault-connections.md` § Setting up Descript).
+Descript has no page for creating an OAuth client: canopy registers the workspace's own
+at the first connect (`register_url`), so nobody sets Descript up.
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from .base import Identity, Provider, ProviderError, TokenResponse
 AUTHORIZE_URL = "https://web.descript.com/authorize"
 TOKEN_URL = "https://auth.descript.com/v1/oauth2/token"
 REVOKE_URL = "https://auth.descript.com/v1/oauth2/revoke"
+REGISTER_URL = "https://auth.descript.com/v1/oauth2/register"
 USERINFO_URL = "https://auth.descript.com/v1/oauth2/userinfo"
 #: What an access token is for, and where a holder sends it.
 MCP_URL = "https://api.descript.com/v2/mcp"
@@ -35,6 +36,7 @@ class DescriptProvider(Provider):
     # A grant with no refresh token is refused on its own, whatever its scopes say.
     required_scopes = ("openid", "mcp:call_tool")
     rotates_refresh_token = True
+    register_url = REGISTER_URL
 
     def authorize_url_base(self) -> str:
         return AUTHORIZE_URL
