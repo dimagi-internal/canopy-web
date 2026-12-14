@@ -14,6 +14,7 @@ import { InviteAppMemberForm } from '@/components/people/InviteAppMemberForm'
 import { RoleSelect } from '@/components/people/RoleSelect'
 import { roleOptions } from '@/components/people/roles'
 import { isAppMember } from '@/lib/workspaceRoles'
+import { Td, Tr } from '@/components/DataTable'
 import { appInvites, inviteExpiryLabel } from './workspaceInvites'
 
 type Apps = { apps?: Record<string, string> }
@@ -71,40 +72,40 @@ export function AppMembers({ workspace, app }: { workspace: string; app: Install
             {(members ?? []).map((m) => {
               const others = Object.keys(appsOf(m.scope)).filter((k) => k !== app.key)
               return (
-                <tr key={m.user_id} className="border-b border-border last:border-0">
-                  <td className="py-1.5">
+                <Tr rule="bottom-last" key={m.user_id}>
+                  <Td density="cozy">
                     {m.display_name || m.email}
                     {m.display_name && <div className="text-xs text-muted-foreground">{m.email}</div>}
                     {others.length > 0 && <div className="text-xs text-muted-foreground">{m.label.replace(/^App member: /, 'In ')}</div>}
-                  </td>
-                  <td className="py-1.5">
+                  </Td>
+                  <Td density="cozy">
                     <RoleSelect ariaLabel={`App role for ${m.email}`} value={appsOf(m.scope)[app.key]}
                       options={roleOptions(roles)}
                       onChange={(r) => change(() => setAppMemberApp(workspace, m.user_id, app.key, r))} />
-                  </td>
-                  <td className="py-1.5 text-right">
+                  </Td>
+                  <Td density="cozy" align="right">
                     <button type="button" className="text-xs text-muted-foreground hover:text-destructive"
                       onClick={() => removeFromApp(m)}>Remove from {app.name}</button>
-                  </td>
-                </tr>
+                  </Td>
+                </Tr>
               )
             })}
             {invites.map((i) => (
-              <tr key={`invite-${i.id}`} className="border-b border-border last:border-0">
-                <td className="py-1.5">
+              <Tr rule="bottom-last" key={`invite-${i.id}`}>
+                <Td density="cozy">
                   {i.email}
                   <div className="text-xs text-muted-foreground">Invited · {inviteExpiryLabel(i)}</div>
-                </td>
-                <td className="py-1.5 capitalize">{appsOf(i.scope)[app.key]}</td>
-                <td className="py-1.5 text-right">
+                </Td>
+                <Td density="cozy" className="capitalize">{appsOf(i.scope)[app.key]}</Td>
+                <Td density="cozy" align="right">
                   <button type="button" className="text-xs text-muted-foreground hover:text-destructive"
                     onClick={() => window.confirm(`Revoke the invite to ${i.email}?`)
                       && change(() => revokeInvite(workspace, i.id))}>Revoke</button>
-                </td>
-              </tr>
+                </Td>
+              </Tr>
             ))}
             {members !== null && members.length === 0 && invites.length === 0 && (
-              <tr><td className="py-1.5 text-muted-foreground" colSpan={3}>No app members yet.</td></tr>
+              <Tr><Td density="cozy" tone="muted" colSpan={3}>No app members yet.</Td></Tr>
             )}
           </tbody>
         </table>
