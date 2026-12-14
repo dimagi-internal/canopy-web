@@ -3,6 +3,7 @@ URL configuration for canopy-web project.
 """
 from django.contrib import admin
 from django.urls import include, path, re_path
+from django.views.generic import RedirectView
 
 from apps.agents.views import RETIRED_INTERFACE_PATH, retired_interface_route
 from apps.api.api import api as api_v2
@@ -36,6 +37,9 @@ admin_access.install()
 
 urlpatterns = [
     path("admin/", admin.site.urls),
+    # allauth's own address page would let someone make a second address their primary, or
+    # drop the one they sign in with. Addresses are managed in Settings (contacts/address_proof.py).
+    path("accounts/email/", RedirectView.as_view(url="/settings/account#contact-details")),
     path("accounts/", include("allauth.urls")),
     path("health/", health_check, name="health-check"),
     path("api/csrf/", csrf_view, name="csrf"),
