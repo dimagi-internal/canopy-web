@@ -68,7 +68,7 @@ def _vault(request: HttpRequest, vault_id: uuid.UUID, *, manage: bool = False) -
                      and request.user.pk not in vault_members.member_ids(v)):
         raise ProblemError(404, "Not found", detail="no such vault", type_=TYPE_NOT_FOUND)
     if manage:
-        if not vault_members.is_admin(vault_members.role_of(v, request.user)):
+        if not vault_members.manages(v, request.user):
             raise HttpError(403, "this action requires someone who manages this vault")
         if stepup.is_browser(request):
             stepup.require_recent_step_up(request)
@@ -321,7 +321,7 @@ def get_workspace_vault_zk(request: HttpRequest, vault_id: uuid.UUID, values: bo
     """As `GET /api/agents/{slug}/vault/zk`: kv, wraps, pending targets, and with
     `?values=true` the `zk1:` ciphertexts. `agent_id` is the vault's binding id."""
     v = _vault(request, vault_id)
-    if not vault_members.is_admin(vault_members.role_of(v, request.user)):
+    if not vault_members.manages(v, request.user):
         raise HttpError(403, "this action requires someone who manages this vault")
     return ZkStateOut(**workspace_vaults.state(v, include_values=values), pins=vault_keeper.pins_of(v))
 

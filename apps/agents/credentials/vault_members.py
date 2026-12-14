@@ -259,6 +259,12 @@ def role_of(vault: Vault | None, user) -> str | None:
     return m.role if m is not None else None
 
 
+def manages(vault: Vault | None, user) -> bool:
+    """An owner or admin of `vault`: who may read its values' ciphertext and seal new
+    ones (`api_vaults._vault(manage=True)`, `api_vaults.get_workspace_vault_zk`)."""
+    return is_admin(role_of(vault, user))
+
+
 def granters(ms: dict[int, Membership], held) -> list[str]:
     """The emails of the people in `held` (holding a copy of the key) who can grant it:
     the vault's owners and admins — a member's copy opens the vault but lets nobody in."""
