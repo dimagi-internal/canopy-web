@@ -110,7 +110,7 @@ export function AgentTurnModeRules({
               <span className="text-muted-foreground" title={r.source || undefined}> on {channel(r.source)}</span>
             </span>
             <TurnModeSwitch
-              value={r.turn_mode}
+              value={r.turn_mode === 'auto' ? 'auto' : 'manual'}
               onSelect={(m) => void save(r.source, r.actor, m)}
               compact
               label={`Mode for ${r.actor || 'anyone'} on ${channel(r.source)}`}
