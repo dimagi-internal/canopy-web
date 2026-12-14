@@ -6,6 +6,8 @@ import { apiV2, WORKSPACE_HEADER } from './client.v2'
 import type { components } from './generated'
 import { ApiError, unwrap } from './problem'
 
+const pinTo = (workspace?: string) => (workspace ? { headers: { [WORKSPACE_HEADER]: workspace } } : {})
+
 type Schemas = components['schemas']
 export type VaultKeysetOut = Schemas['VaultKeysetOut']
 export type ZkStateOut = Schemas['ZkStateOut']
@@ -46,9 +48,11 @@ export async function addRsaKey(body: { public_jwk: Record<string, unknown>; bin
   return need<VaultKeysetOut>(await apiV2.POST('/api/vault/keyset/rsa', { body }), 'Could not save your RSA key')
 }
 
-export async function getZkState(slug: string, values = false): Promise<ZkStateOut> {
+/** `workspace`: pin the read to the agent's own workspace, for a page of another
+ *  organisation (a fleet's page under /w/dimagi writing into a marshellis agent's vault). */
+export async function getZkState(slug: string, values = false, workspace?: string): Promise<ZkStateOut> {
   return need<ZkStateOut>(
-    await apiV2.GET('/api/agents/{slug}/vault/zk', { params: { path: { slug }, query: { values } } }),
+    await apiV2.GET('/api/agents/{slug}/vault/zk', { params: { path: { slug }, query: { values } }, ...pinTo(workspace) }),
     'Could not load the zero-knowledge state',
   )
 }
@@ -270,9 +274,10 @@ export type VaultKeeperPinsIn = Schemas['VaultKeeperPinsIn']
 export type VaultKeeperPinsOut = Schemas['VaultKeeperPinsOut']
 
 /** Store the keepers' record of an agent's vault (owner/admin, after a grant). */
-export async function putAgentZkPins(slug: string, body: VaultKeeperPinsIn): Promise<VaultKeeperPinsOut> {
+export async function putAgentZkPins(slug: string, body: VaultKeeperPinsIn,
+                                     workspace?: string): Promise<VaultKeeperPinsOut> {
   return need<VaultKeeperPinsOut>(await apiV2.PUT('/api/agents/{slug}/vault/zk/pins', {
-    params: { path: { slug } }, body }), 'Could not record the granted keys')
+    params: { path: { slug } }, body, ...pinTo(workspace) }), 'Could not record the granted keys')
 }
 
 /** Store the keepers' record of a workspace vault (owner/admin, after a grant). */

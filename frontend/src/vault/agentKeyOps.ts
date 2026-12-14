@@ -87,14 +87,17 @@ export async function carryRecord(oldState: ZkStateOut, oldVk: Uint8Array | null
 }
 
 /** Change an agent's record from my own copy of its key (`change`, as `writeRecord`). False
- *  when I hold no copy, am not an admin it names, or the write failed. */
+ *  when I hold no copy, am not an admin it names, or the write failed. `workspace`: the
+ *  agent's own workspace, so a page of another organisation reaches it. */
 export async function changeAgentRecord(slug: string, me: Unlocked,
-                                        change: Parameters<typeof writeRecord>[3]): Promise<boolean> {
+                                        change: Parameters<typeof writeRecord>[3],
+                                        workspace?: string): Promise<boolean> {
   try {
-    const state = await getZkState(slug)
+    const state = await getZkState(slug, false, workspace)
     if (!state.kv) return false
     const vk = await openVk(state, me)
-    return await writeRecord(state, vk, me, change, (b) => putAgentZkPins(slug, b), () => getZkState(slug))
+    return await writeRecord(state, vk, me, change, (b) => putAgentZkPins(slug, b, workspace),
+                             () => getZkState(slug, false, workspace))
   } catch {
     return false
   }
