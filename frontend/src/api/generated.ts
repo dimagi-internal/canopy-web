@@ -17544,6 +17544,12 @@ export interface paths {
          *     login dispatching from inside a turn says who owns the session it makes —
          *     `ownership: managed` or `handoff` with `handoff_reason` — or is refused 422
          *     `ownership_required`; past a spawn cap it is 422 `spawn_cap`.
+         *
+         *     `approved` carries the yes of the person in the dispatching turn into this one, with
+         *     a short scope: only from inside a running turn that verified person started, and only
+         *     when their own yes approves this agent's outbound (owner, admin, or an editor whose
+         *     line is not manual-only); anything else is a 403 saying why. The turn records it,
+         *     its brief and caller envelope state it, and it runs `auto` when they may grant that.
          */
         readonly post: operations["enqueue_turn"];
         readonly delete?: never;
@@ -52957,6 +52963,8 @@ export interface components {
             readonly cli?: ("claude-code" | "codex") | null;
             /** Reads For */
             readonly reads_for?: string | null;
+            /** Approved */
+            readonly approved?: string | null;
         };
         /** EmdashSessionOut */
         readonly EmdashSessionOut: {
@@ -57453,6 +57461,43 @@ export interface components {
             readonly sealed_key?: components["schemas"]["SealedKeyOut"] | null;
         };
         /**
+         * CarriedApprovalOut
+         * @description A turn an agent dispatched from this session carrying the yes of the person in it
+         *     (`harness.dispatch_approval`): to which agent, whose yes, for what, when.
+         */
+        readonly CarriedApprovalOut: {
+            /**
+             * Turn Id
+             * Format: uuid
+             */
+            readonly turn_id: string;
+            /**
+             * Agent Slug
+             * @default
+             */
+            readonly agent_slug: string;
+            /**
+             * Approved By
+             * @default
+             */
+            readonly approved_by: string;
+            /**
+             * Dispatched By
+             * @default
+             */
+            readonly dispatched_by: string;
+            /**
+             * Scope
+             * @default
+             */
+            readonly scope: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            readonly at: string;
+        };
+        /**
          * ChildSessionOut
          * @description A child session of this one that you can read.
          */
@@ -57687,6 +57732,11 @@ export interface components {
              * @default []
              */
             readonly children: readonly components["schemas"]["ChildSessionOut"][];
+            /**
+             * Carried Approvals
+             * @default []
+             */
+            readonly carried_approvals: readonly components["schemas"]["CarriedApprovalOut"][];
         };
         /** CredentialLineOut */
         readonly CredentialLineOut: {

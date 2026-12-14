@@ -28,6 +28,7 @@ from . import clis as cli_vocab
 from . import mail_coalesce, runner_refresh, runner_sync, sensitivity, turn_snapshot
 from .channels import email as email_channel
 from .claim import DEFAULT_LEASE_SECONDS
+from .dispatch_approval import KEY as DISPATCH_APPROVAL_KEY
 from .ledger import append_events
 from .models import Runner, RunnerDrill, Turn, TurnEvent
 from .routing import EXECUTING, MIDTURN_FAILED
@@ -153,6 +154,7 @@ def enqueue_turn(
     reads_for: int | None = None,
     ownership=None,
     continues: Turn | None = None,
+    dispatch_approval: dict | None = None,
 ) -> tuple[Turn, bool]:
     """Queued turns stack freely — the executing-turn index never blocks intake
     (new turns are born `queued`, which the index does not cover).
@@ -178,6 +180,9 @@ def enqueue_turn(
 
     `reads_for`: the one grantor a dispatch is for, already checked by the caller
     (`turn_gates.check_reads_for`). Never taken from `origin_ref`.
+
+    `dispatch_approval`: the person's yes this dispatch carries, already checked by the
+    caller (`dispatch_approval.check`). Never taken from `origin_ref`.
 
     `ownership` (`canopy_sessions.ownership.Declared`, decided by the route) is what the
     session a runner makes for it is born with (`ownership.adopt_from_turn`).
@@ -281,7 +286,10 @@ def enqueue_turn(
 
     # Server-written keys: a caller's copy is dropped, and these are written below from what canopy itself decided.
     origin_ref = {k: v for k, v in (origin_ref or {}).items()
-                  if k not in (turn_asker.UNATTENDED_DISPATCH, turn_asker.READS_FOR, QUEUED_FOR, CONTINUES)}
+                  if k not in (turn_asker.UNATTENDED_DISPATCH, turn_asker.READS_FOR, QUEUED_FOR, CONTINUES,
+                               DISPATCH_APPROVAL_KEY)}
+    if dispatch_approval is not None:
+        origin_ref[DISPATCH_APPROVAL_KEY] = dict(dispatch_approval)
     if continues is not None:
         origin_ref[CONTINUES] = str(continues.pk)
     if on_behalf is not None:

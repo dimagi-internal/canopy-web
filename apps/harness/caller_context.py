@@ -445,6 +445,12 @@ def build(turn, *, reader_user=None) -> dict:
         # See `_ship_grant` for the conditions; an envelope without the field (an
         # older canopy-web) means no grant.
         "ship_grant": _ship_grant(turn, agent, rel),
+        # THE YES THE DISPATCH CARRIED: {approved_by, parent_turn, dispatched_by, scope, at,
+        # statement, covers} when a person, verified and in their own running turn, approved
+        # this work and their yes approves this agent's outbound (`dispatch_approval.check`).
+        # Their own yes for outbound actions within `scope`, and nothing outside it. null
+        # otherwise. Additive: no VERSION bump.
+        "dispatch_approval": _dispatch_approval(turn),
         # WHY THIS TURN EXISTS, not just who sent it: which message, found how, and
         # what already ran on the thread. Without it a confined session can't tell a
         # new message from a re-fire, or say whether a Gmail filter would have stopped
@@ -813,6 +819,12 @@ def _authority(turn, agent) -> dict | None:
         "delegated_accounts": "yours" if placement == authority.DIRECT else "the agent's",
         "to_act_as_the_person": asked,
     }
+
+
+def _dispatch_approval(turn) -> dict | None:
+    from . import dispatch_approval  # noqa: PLC0415 — dispatch_approval imports this module lazily
+
+    return dispatch_approval.envelope(turn)
 
 
 def _turn_mode(turn) -> dict | None:

@@ -26,6 +26,7 @@ from apps.workspaces import services as wsvc
 from . import (
     claim_reach,
     clis,
+    dispatch_approval,
     latency,
     ledger,
     sensitivity,
@@ -113,7 +114,13 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
     a shape the target cannot take (a CLI, a pin, an origin) is a 422. An agent's
     login dispatching from inside a turn says who owns the session it makes —
     `ownership: managed` or `handoff` with `handoff_reason` — or is refused 422
-    `ownership_required`; past a spawn cap it is 422 `spawn_cap`."""
+    `ownership_required`; past a spawn cap it is 422 `spawn_cap`.
+
+    `approved` carries the yes of the person in the dispatching turn into this one, with
+    a short scope: only from inside a running turn that verified person started, and only
+    when their own yes approves this agent's outbound (owner, admin, or an editor whose
+    line is not manual-only); anything else is a 403 saying why. The turn records it,
+    its brief and caller envelope state it, and it runs `auto` when they may grant that."""
     turn_gates.check_shape(payload)
     origin_ref = turn_gates.capped_origin_ref(request, payload)
     agent, workspace = turn_gates.resolve_target(request, payload)
@@ -121,6 +128,14 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
     pinned = turn_gates.resolve_pin(request, payload, agent, workspace)
     initiator = turn_gates.check_asker(request, payload, agent)
     reads_for = turn_gates.check_reads_for(request, payload, agent)
+    # The person's yes, carried into the dispatch (dispatch_approval): checked against
+    # the server's own record of who is in the turn, never the agent's word.
+    approval = dispatch_approval.check(request, payload, agent)
+    requested_mode = payload.turn_mode or ""
+    requested_by = turn_asker.subject(request.user) if payload.turn_mode else None
+    if approval is not None and approval["auto"] and not requested_mode:
+        # Their yes is an admin's: the work runs auto, requested by them (the claim re-checks).
+        requested_mode, requested_by = "auto", turn_asker.subject(request.user)
     # An agent dispatching for the person in its turn (turn_asker): enqueue_turn stamps
     # them on the turn, and they are who asked for its mode (the claim re-checks them).
     if (refused := clis.refusal(agent, payload.cli or "")) is not None:
@@ -139,7 +154,7 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
         workspace=workspace,
         origin=payload.origin,
         idempotency_key=payload.idempotency_key,
-        prompt=payload.prompt,
+        prompt=dispatch_approval.carry_into(payload.prompt, approval),
         origin_ref=origin_ref,
         routing=payload.routing,
         enqueued_by=request.user,  # the human launching a manual / composer turn
@@ -149,13 +164,14 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
         # itself. Passing the caller for email would record the runner's owner as
         # the person who wrote in.
         initiator=initiator,
-        requested_turn_mode=payload.turn_mode or "",
-        requested_turn_mode_by=turn_asker.subject(request.user) if payload.turn_mode else None,
+        requested_turn_mode=requested_mode,
+        requested_turn_mode_by=requested_by,
         # What the caller was running inside (overrides X-Canopy-Parent-*).
         parent=payload.parent,
         requested_cli=payload.cli or "",
         reads_for=reads_for,
         ownership=declared,
+        dispatch_approval=approval,
     )
     from . import turn_access
 

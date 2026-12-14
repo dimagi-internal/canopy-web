@@ -862,6 +862,17 @@ class ChildSessionOut(Schema):
     created_at: dt.datetime
 
 
+class CarriedApprovalOut(Schema):
+    """A turn an agent dispatched from this session carrying the yes of the person in it
+    (`harness.dispatch_approval`): to which agent, whose yes, for what, when."""
+    turn_id: uuid.UUID
+    agent_slug: str = ""
+    approved_by: str = ""
+    dispatched_by: str = ""
+    scope: str = ""
+    at: dt.datetime
+
+
 class OwnershipIn(Schema):
     """Take over (`handoff` to yourself, from a `managed` child), hand off (`handoff` to
     `handoff_to`, an email or user id, with a one-line `reason`), or hand back
@@ -979,6 +990,8 @@ class SessionInfoOut(Schema):
     ownership_log: list[OwnershipEventOut] = []
     #: Its child sessions you can read, newest first.
     children: list[ChildSessionOut] = []
+    #: The approvals agents carried out of this session into work they dispatched, newest first.
+    carried_approvals: list[CarriedApprovalOut] = []
 
 
 class StandingOut(Schema):
