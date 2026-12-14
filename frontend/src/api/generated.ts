@@ -28970,76 +28970,8 @@ export interface components {
              */
             readonly error: string;
         };
-        /** InitiatorOnBehalfOut */
-        readonly InitiatorOnBehalfOut: {
-            readonly user: components["schemas"]["InitiatorPersonOut"];
-            /** Relationship */
-            readonly relationship: string;
-            /**
-             * Via Agent
-             * @default
-             */
-            readonly via_agent: string;
-            /**
-             * Turn
-             * @default
-             */
-            readonly turn: string;
-        };
-        /**
-         * InitiatorOut
-         * @description Who asked for this turn, and how that was established.
-         */
-        readonly InitiatorOut: {
-            /** Kind */
-            readonly kind: string;
-            /** Via */
-            readonly via: string;
-            /** Assurance */
-            readonly assurance: string;
-            readonly user?: components["schemas"]["InitiatorPersonOut"] | null;
-            readonly contact?: components["schemas"]["InitiatorPersonOut"] | null;
-            /** Agent */
-            readonly agent?: string | null;
-            /** Agent Login */
-            readonly agent_login?: string | null;
-            /** Agent Workspace */
-            readonly agent_workspace?: string | null;
-            /**
-             * Self
-             * @default false
-             */
-            readonly self: boolean;
-            readonly on_behalf_of?: components["schemas"]["InitiatorOnBehalfOut"] | null;
-            /** Trigger */
-            readonly trigger?: {
-                readonly [key: string]: unknown;
-            } | null;
-            /** Credential */
-            readonly credential?: {
-                readonly [key: string]: unknown;
-            } | null;
-            /**
-             * Client
-             * @default
-             */
-            readonly client: string;
-            /** Parent */
-            readonly parent?: {
-                readonly [key: string]: unknown;
-            } | null;
-        };
-        /** InitiatorPersonOut */
-        readonly InitiatorPersonOut: {
-            /** Id */
-            readonly id: number;
-            /** Email */
-            readonly email: string;
-            /** Name */
-            readonly name: string;
-        };
-        /** TurnOut */
-        readonly TurnOut: {
+        /** ContactTurnOut */
+        readonly ContactTurnOut: {
             /**
              * Id
              * Format: uuid
@@ -29203,6 +29135,76 @@ export interface components {
             readonly finished_at: string | null;
             /** Lease Expires At */
             readonly lease_expires_at: string | null;
+            /** Reply */
+            readonly reply?: string | null;
+        };
+        /** InitiatorOnBehalfOut */
+        readonly InitiatorOnBehalfOut: {
+            readonly user: components["schemas"]["InitiatorPersonOut"];
+            /** Relationship */
+            readonly relationship: string;
+            /**
+             * Via Agent
+             * @default
+             */
+            readonly via_agent: string;
+            /**
+             * Turn
+             * @default
+             */
+            readonly turn: string;
+        };
+        /**
+         * InitiatorOut
+         * @description Who asked for this turn, and how that was established.
+         */
+        readonly InitiatorOut: {
+            /** Kind */
+            readonly kind: string;
+            /** Via */
+            readonly via: string;
+            /** Assurance */
+            readonly assurance: string;
+            readonly user?: components["schemas"]["InitiatorPersonOut"] | null;
+            readonly contact?: components["schemas"]["InitiatorPersonOut"] | null;
+            /** Agent */
+            readonly agent?: string | null;
+            /** Agent Login */
+            readonly agent_login?: string | null;
+            /** Agent Workspace */
+            readonly agent_workspace?: string | null;
+            /**
+             * Self
+             * @default false
+             */
+            readonly self: boolean;
+            readonly on_behalf_of?: components["schemas"]["InitiatorOnBehalfOut"] | null;
+            /** Trigger */
+            readonly trigger?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /** Credential */
+            readonly credential?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /**
+             * Client
+             * @default
+             */
+            readonly client: string;
+            /** Parent */
+            readonly parent?: {
+                readonly [key: string]: unknown;
+            } | null;
+        };
+        /** InitiatorPersonOut */
+        readonly InitiatorPersonOut: {
+            /** Id */
+            readonly id: number;
+            /** Email */
+            readonly email: string;
+            /** Name */
+            readonly name: string;
         };
         /** AppCallIn */
         readonly AppCallIn: {
@@ -53057,6 +53059,172 @@ export interface components {
              */
             readonly can_cancel: boolean;
         };
+        /** TurnOut */
+        readonly TurnOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /** Agent Slug */
+            readonly agent_slug: string | null;
+            /** Project */
+            readonly project: string;
+            /** Target */
+            readonly target: string;
+            /** Workspace Slug */
+            readonly workspace_slug: string | null;
+            /** Origin */
+            readonly origin: string;
+            /** Status */
+            readonly status: string;
+            /** Routing */
+            readonly routing: string;
+            /** Prompt */
+            readonly prompt: string;
+            /** Origin Ref */
+            readonly origin_ref: {
+                readonly [key: string]: unknown;
+            };
+            /** Claimed By Name */
+            readonly claimed_by_name: string | null;
+            /** Claimed By Location */
+            readonly claimed_by_location?: string | null;
+            /**
+             * Claimed By Owner Name
+             * @default
+             */
+            readonly claimed_by_owner_name: string;
+            /** Enqueued By Email */
+            readonly enqueued_by_email: string | null;
+            readonly initiator: components["schemas"]["InitiatorOut"];
+            /**
+             * Turn Mode
+             * @default
+             */
+            readonly turn_mode: string;
+            /**
+             * Turn Mode Basis
+             * @default
+             */
+            readonly turn_mode_basis: string;
+            /**
+             * Requested Turn Mode
+             * @default
+             */
+            readonly requested_turn_mode: string;
+            /** Requested Turn Mode By Email */
+            readonly requested_turn_mode_by_email?: string | null;
+            /** Pinned Runner Id */
+            readonly pinned_runner_id?: string | null;
+            /** Pinned Runner Name */
+            readonly pinned_runner_name?: string | null;
+            /** Rides Turn Id */
+            readonly rides_turn_id?: string | null;
+            /**
+             * Cli
+             * @default
+             */
+            readonly cli: string;
+            /**
+             * Requested Cli
+             * @default
+             */
+            readonly requested_cli: string;
+            /**
+             * Provenance
+             * @default {}
+             */
+            readonly provenance: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Loaded Plugins
+             * @default {}
+             */
+            readonly loaded_plugins: {
+                readonly [key: string]: unknown;
+            };
+            /** Parent Turn Id */
+            readonly parent_turn_id?: string | null;
+            /** Parent Session Id */
+            readonly parent_session_id?: string | null;
+            /**
+             * Parent Task
+             * @default
+             */
+            readonly parent_task: string;
+            /**
+             * Parent Claude Session
+             * @default
+             */
+            readonly parent_claude_session: string;
+            /**
+             * Ownership
+             * @default
+             */
+            readonly ownership: string;
+            /** Handoff To */
+            readonly handoff_to?: string | null;
+            /**
+             * Handoff Reason
+             * @default
+             */
+            readonly handoff_reason: string;
+            /** Raised From Task Ext Id */
+            readonly raised_from_task_ext_id?: string | null;
+            /** Session Id */
+            readonly session_id: string;
+            /** Canopy Session Id */
+            readonly canopy_session_id?: string | null;
+            /** Canopy Session Url */
+            readonly canopy_session_url?: string | null;
+            /** Result Note */
+            readonly result_note: string;
+            /**
+             * Job
+             * @default
+             */
+            readonly job: string;
+            /**
+             * Job Repo
+             * @default
+             */
+            readonly job_repo: string;
+            /**
+             * Closeout Verdict
+             * @default
+             */
+            readonly closeout_verdict: string;
+            /**
+             * Closeout Line
+             * @default
+             */
+            readonly closeout_line: string;
+            /**
+             * Content Hidden
+             * @default false
+             */
+            readonly content_hidden: boolean;
+            /**
+             * Content Hidden Reason
+             * @default
+             */
+            readonly content_hidden_reason: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /** Claimed At */
+            readonly claimed_at: string | null;
+            /** Started At */
+            readonly started_at: string | null;
+            /** Finished At */
+            readonly finished_at: string | null;
+            /** Lease Expires At */
+            readonly lease_expires_at: string | null;
+        };
         /** TurnIn */
         readonly TurnIn: {
             /** Ownership */
@@ -67020,7 +67188,7 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": components["schemas"]["TurnOut"];
+                    readonly "application/json": components["schemas"]["ContactTurnOut"];
                 };
             };
         };

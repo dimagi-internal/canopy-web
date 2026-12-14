@@ -52,7 +52,9 @@ from apps.embedding.rate_limit import (
 )
 from apps.harness import acting_person, latency, sensitivity
 from apps.harness import initiator as who
+from apps.harness.models import Turn, TurnEvent
 from apps.harness.schemas import TurnOut
+from apps.host_grants.reply_relay import final_reply
 from apps.tokens.models import ContactToken, EmbedAuditLog
 from apps.tokens.schemas import WsTicketOut
 
@@ -1003,10 +1005,22 @@ def my_unclaimable(request: HttpRequest) -> list[dict]:
         ws_slugs={request.contact.workspace_id}, turn_q=Q(chat_session__in=mine))
 
 
-@contact_router.get("/turns/{turn_id}", response=TurnOut, summary="One turn of my conversation")
+class ContactTurnOut(TurnOut):
+    # The turn's answer once it is `done`: the prose a host shows its person, without what
+    # the agent said before a later tool call (`reply_relay.final_reply`, the same text a
+    # `final` reply webhook carries). Null while the turn runs, when it did not end `done`,
+    # and in a sensitive conversation, whose words are never handed out as plaintext.
+    reply: str | None = None
+
+
+@contact_router.get("/turns/{turn_id}", response=ContactTurnOut, summary="One turn of my conversation")
 @gate("contact")
 def my_turn(request: HttpRequest, turn_id: str):
-    return _turn_or_404(request, turn_id)
+    turn = _turn_or_404(request, turn_id)
+    turn.reply = None
+    if turn.status == Turn.DONE and not sensitivity.is_sensitive(turn):
+        turn.reply = final_reply(TurnEvent.objects.filter(turn=turn).order_by("seq"))
+    return turn
 
 
 @contact_router.get("/turns/{turn_id}/transcript", summary="That turn's raw transcript")
