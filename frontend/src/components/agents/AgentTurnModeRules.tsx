@@ -10,6 +10,7 @@ import {
 import { ACTORLESS_SOURCES, ROUTABLE_SOURCES } from '@/components/agents/RunnerSourceRules'
 import { approvalModeLabel, ruleSourceLabel } from '@/lib/vocabulary'
 import { TurnModeToggle } from '@/components/agents/TurnModeToggle'
+import { TurnModeSwitch } from '@/components/agents/TurnModeSwitch'
 
 // ONE TABLE for "may this agent act without asking first?" — its turn mode, per
 // channel, per person, or both, above the agent's own switch ("Everything else").
@@ -108,17 +109,13 @@ export function AgentTurnModeRules({
               {r.actor ? <span className="font-mono">{r.actor}</span> : 'Anyone'}
               <span className="text-muted-foreground" title={r.source || undefined}> on {channel(r.source)}</span>
             </span>
-            <select
-              value={r.turn_mode}
-              onChange={(e) => void save(r.source, r.actor, e.target.value as TurnMode)}
-              aria-label={`Mode for ${r.actor || 'anyone'} on ${channel(r.source)}`}
-              className={`rounded border border-input bg-input px-1.5 py-0.5 text-[11px] ${
-                r.turn_mode === 'auto' ? 'font-medium text-primary' : 'text-foreground'
-              }`}
-            >
-              <option value="manual">{MODE_LABEL.manual}</option>
-              <option value="auto">{MODE_LABEL.auto}</option>
-            </select>
+            <TurnModeSwitch
+              value={r.turn_mode === 'auto' ? 'auto' : 'manual'}
+              onSelect={(m) => void save(r.source, r.actor, m)}
+              compact
+              label={`Mode for ${r.actor || 'anyone'} on ${channel(r.source)}`}
+              testIdPrefix={`turn-mode-rule-${r.source || 'any'}-${r.actor || 'anyone'}`}
+            />
             <button
               type="button"
               onClick={() => void remove(r)}
@@ -225,15 +222,7 @@ function AddTurnModeRule({
             </option>
           ))}
         </select>
-        <select
-          value={mode}
-          onChange={(e) => setMode(e.target.value as TurnMode)}
-          aria-label="Mode"
-          className="rounded border border-input bg-input px-1 py-0.5 text-[11px] text-foreground"
-        >
-          <option value="manual">{MODE_LABEL.manual}</option>
-          <option value="auto">{MODE_LABEL.auto}</option>
-        </select>
+        <TurnModeSwitch value={mode} onSelect={setMode} compact label="Mode" testIdPrefix="turn-mode-add" />
         <button
           type="submit"
           disabled={empty}

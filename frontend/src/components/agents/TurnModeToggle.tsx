@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { setAgentTurnMode, type TurnMode } from '@/api/agents'
 import { approvalModeLabel } from '@/lib/vocabulary'
+import { TurnModeSwitch } from '@/components/agents/TurnModeSwitch'
 
 const MODES: { mode: TurnMode; label: string; blurb: string }[] = [
   { mode: 'manual', label: approvalModeLabel('manual'), blurb: 'Outbound actions wait for your approval.' },
@@ -59,28 +60,7 @@ export function TurnModeToggle({
 
   return (
     <div>
-      <div className="inline-flex rounded-md border border-border bg-input p-0.5" role="radiogroup" aria-label="Turn mode">
-        {MODES.map((m) => (
-          <button
-            key={m.mode}
-            type="button"
-            role="radio"
-            aria-checked={mode === m.mode}
-            disabled={busy}
-            onClick={() => void flip(m.mode)}
-            data-testid={`turn-mode-${m.mode}`}
-            className={`rounded font-medium transition-colors disabled:opacity-60 ${
-              compact ? 'px-2 py-0.5 text-[11px]' : 'px-3 py-1 text-[12px]'
-            } ${
-              mode === m.mode
-                ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            {m.label}
-          </button>
-        ))}
-      </div>
+      <TurnModeSwitch value={mode} onSelect={(m) => void flip(m)} disabled={busy} compact={compact} />
       {active && !compact && <p className="mt-1 text-[11px] text-muted-foreground">{active.blurb}</p>}
       {error && <p className="mt-1 text-[11px] text-destructive">{error}</p>}
     </div>
