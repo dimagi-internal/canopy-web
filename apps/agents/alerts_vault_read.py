@@ -58,7 +58,7 @@ def subject_key(agent_pk: int, anomaly: str) -> str:
 def _parse(alert) -> tuple[int, str] | None:
     head, _, rest = alert.subject_key.partition(":")
     pk, _, anomaly = rest.partition(":")
-    if head != "vault_read" or anomaly not in ANOMALIES or not pk.isdigit():
+    if head != "vault_read" or anomaly not in ANOMALIES or not pk.isdecimal():
         return None
     return int(pk), anomaly
 
