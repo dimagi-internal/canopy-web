@@ -9,7 +9,7 @@ A reservation sets slots aside for one standing use for days (a demo's personas)
 - an acquire naming the reservation (`reservation`) may take its slots, first, and
   then any unreserved one;
 - `holders` (emails), when set, narrows who may act for it; the agent's own login
-  always may;
+  always may, through a host site too (which names it by that login's email);
 - past `expires_at` it reserves nothing. Setting it again renews it.
 
 A reservation holds no lease: its slots stay free until someone acting for it

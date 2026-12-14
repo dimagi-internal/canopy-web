@@ -254,6 +254,13 @@ class Agent(models.Model):
         pk = getattr(user, "pk", None)
         return self.user_id is not None and pk is not None and self.user_id == pk
 
+    def is_own_login_email(self, email: str) -> bool:
+        """`is_own_login` for a caller known only by an email its source vouches for (a
+        host site's signed `person`). The linked login's address, never `Agent.email`:
+        that is free text, so it would name as the agent whoever it was set to."""
+        email = (email or "").strip().lower()
+        return bool(email) and self.user_id is not None and (self.user.email or "").strip().lower() == email
+
     def is_admin(self, user, *, role=UNREAD, granted: bool | None = None) -> bool:
         """The agent's owner, a WORKSPACE owner, or an explicit admin who is
         still a member of the workspace.

@@ -222,7 +222,7 @@ on it, whoever uses it — a device session, an agent's script, or a person on a
   never hands one out unless the acquire names the reservation, which takes its own slots first
   (`reservations.candidate_slots`); naming a reserved slot without it is 409 naming the reservation; a lease
   queued for a slot reserved since it queued fails. `holders` (emails) narrows who may act for it; the
-  agent's own login always may. A reservation holds no lease. Set by an editor or the agent's own login.
+  agent's own login always may, also through a host site (`Agent.is_own_login_email`). A reservation holds no lease. Set by an editor or the agent's own login.
 - **A host site on the lease** (`POST /api/sites/capability-leases`, signed by the site's own key like
   `/api/sites/contacts`): `list`, `acquire` (a named slot, never queued: 409 naming the holder),
   `heartbeat`, `release` (only its own leases). Allowed only when the site may offer the agent
