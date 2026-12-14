@@ -24651,6 +24651,19 @@ export interface components {
              */
             readonly my_machines?: readonly components["schemas"]["MyMachineOut"][];
             /**
+             * Statement V
+             * @description The stored statement's format: 0 never shared; 1 connections v1, sealed and signed with P-256 (classical); 3 connections v3, RSA-4096 (docs/vault/connections-v3/).
+             * @default 0
+             * @enum {integer}
+             */
+            readonly statement_v: 0 | 1 | 3;
+            /**
+             * V3 Ready
+             * @description Its owner sharing it again now would make it v3: they have an RSA key, canopy-web's RSA keys are set up if canopy-web uses it, and every machine it reaches can read v3. False for one already v3, never shared, or lent to the reader.
+             * @default false
+             */
+            readonly v3_ready: boolean;
+            /**
              * Owner Key Replaced
              * @description It is sealed to a vault key whoever connected it has since replaced: new tokens stay readable by the old key until it is disconnected and connected again. False on a row lent to an agent.
              * @default false
@@ -24732,7 +24745,7 @@ export interface components {
             readonly agents?: readonly string[];
             /**
              * My Computers
-             * @description ECDH key thumbprints of the owner's own computers it may be used on.
+             * @description Key thumbprints of the owner's own computers it may be used on: each one's ECDH key under a v1 statement; under a v3 one its RSA key, or its ECDH key while it has no RSA key.
              */
             readonly my_computers?: readonly string[];
             /**
@@ -24757,7 +24770,7 @@ export interface components {
         readonly MyMachineOut: {
             /**
              * Jkt
-             * @description The machine's ECDH key thumbprint, as `statement.my_computers` lists it.
+             * @description The machine's key thumbprint, as `statement.my_computers` lists it.
              */
             readonly jkt: string;
             /**
@@ -25229,6 +25242,28 @@ export interface components {
              */
             readonly writes: readonly components["schemas"]["SurfaceLineOut"][];
         };
+        /** OwnerRsaOut */
+        readonly OwnerRsaOut: {
+            /**
+             * Kid
+             * @description The owner's RSA-4096 person key's thumbprint: a v3 statement's `by_kid`.
+             */
+            readonly kid: string;
+            /**
+             * Public Jwk
+             * @description The RSA public JWK: it verifies a v3 statement and the owner's v3 writer signatures, and the owner's v3 entry is sealed to it.
+             */
+            readonly public_jwk: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Binding
+             * @description The owner's P-256 key's signature binding it (zk-v3 §4: `{sig_alg: es256, by_kid, sig}` over `canopy-vault/v3/rsa-key|{user_id}|{owner_key}|rsa-oaep-4096|{kid}`): trust the RSA key only once this verifies under the key whose thumbprint is `owner_key`.
+             */
+            readonly binding: {
+                readonly [key: string]: unknown;
+            };
+        };
         /** ShareAgentOut */
         readonly ShareAgentOut: {
             /**
@@ -25277,6 +25312,30 @@ export interface components {
              * @description The owner's own: their member key, or a machine they own.
              */
             readonly mine: boolean;
+            /**
+             * Rsa Kid
+             * @description A machine's approved RSA-4096 key's thumbprint: its target in a v3 share. Empty when it has none (a v3 share seals to its ECDH key, `ecdh-es`), and for the owner (see `owner_rsa`).
+             * @default
+             */
+            readonly rsa_kid: string;
+            /**
+             * Rsa Public Jwk
+             * @description That RSA public JWK.
+             */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+            /**
+             * Kem Algs
+             * @description The algorithms the crypto policy allows to this recipient, preferred first.
+             */
+            readonly kem_algs?: readonly string[];
+            /**
+             * Reads Connections V3
+             * @description A machine whose canopy CLI reads connections v3 (`connections_v3_min_cli` or later); true for the owner. A v3 share is sealed only to machines that do.
+             * @default false
+             */
+            readonly reads_connections_v3: boolean;
         };
         /** ShareOwnerOut */
         readonly ShareOwnerOut: {
@@ -25457,6 +25516,21 @@ export interface components {
              * @default false
              */
             readonly owner_turns_only: boolean;
+            /** @description The owner's RSA-4096 key, when their keyset has one bound to `owner.public_jwk`: what signs a v3 share. Null: only v1 can be written. */
+            readonly owner_rsa?: components["schemas"]["OwnerRsaOut"] | null;
+            /**
+             * Statement V
+             * @description The stored statement's format (0 before the first share). Once 3, a share must be v3 (409 `statement_downgrade`).
+             * @default 0
+             * @enum {integer}
+             */
+            readonly statement_v: 0 | 1 | 3;
+            /**
+             * Connections V3 Min Cli
+             * @description The first canopy CLI that reads connections v3, to name in what a machine needs.
+             * @default
+             */
+            readonly connections_v3_min_cli: string;
         };
         /**
          * ZkEndorsementOut
@@ -25512,14 +25586,14 @@ export interface components {
         readonly ShareIn: {
             /**
              * Statement
-             * @description The grant statement (contract §0.3), signed.
+             * @description The grant statement (contract §0.3), signed. `v: 1` or `v: 3` (docs/vault/connections-v3/).
              */
             readonly statement: {
                 readonly [key: string]: unknown;
             };
             /**
              * Sig
-             * @description The owner's ECDSA P-256 signature over it (P1363, base64url).
+             * @description The owner's signature over it, base64url: ECDSA P-256 (P1363) for v1, RSASSA-PSS-SHA256 by their RSA key for v3.
              */
             readonly sig: string;
             /**
@@ -25534,7 +25608,7 @@ export interface components {
             readonly sealed: string;
             /**
              * Sealed Sig
-             * @description Its writer MACs, by the owner's member key.
+             * @description Its writer MACs, by the owner's member key (v1); its v3 writer signature, by their RSA key (v3).
              */
             readonly sealed_sig: {
                 readonly [key: string]: unknown;
@@ -25674,6 +25748,22 @@ export interface components {
              * @default
              */
             readonly agent_slug: string;
+            /** @description Present only for a connection shared as v3 (`statement.v` 3: `zks3` envelopes, v3 writer signatures; docs/vault/connections-v3/). Absent, never null, for v1, so a v1 answer is what it always was. */
+            readonly v3?: components["schemas"]["ConnectionV3MaterialOut"] | null;
+        };
+        /** ConnectionV3MaterialOut */
+        readonly ConnectionV3MaterialOut: {
+            /** @description The owner's RSA person key: it signs the statement and the owner's writes. Trust it only through `binding` under the P-256 key `owner_key` names. Null only for an owner whose account is gone. */
+            readonly owner_rsa: components["schemas"]["OwnerRsaOut"] | null;
+            /**
+             * Recipients
+             * @description `recipients` with the alg each entry must use. A write-back seals to exactly these (each to its key by its alg), narrowed by what the signed statement allows.
+             */
+            readonly recipients: readonly components["schemas"]["MaterialRecipientV3Out"][];
+            /** @description canopy-web's RSA recipient and signing keys, when the statement names them and they could be read: `kid` must be the statement's `canopy_web`, `signer_kid` its `canopy_web_signer`. */
+            readonly server?: components["schemas"]["ShareServerRsaOut"] | null;
+            /** @description How this machine is named and signs. */
+            readonly you?: components["schemas"]["MaterialYouV3Out"] | null;
         };
         /** MaterialAppOut */
         readonly MaterialAppOut: {
@@ -25730,6 +25820,65 @@ export interface components {
              * @default
              */
             readonly runner_name: string;
+        };
+        /** MaterialRecipientV3Out */
+        readonly MaterialRecipientV3Out: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "device" | "member";
+            /**
+             * Target
+             * @description What a v3 entry to it is named: a machine's RSA kid (its ECDH thumbprint while it has no RSA key), canopy-web's RSA recipient kid, the owner's user id.
+             */
+            readonly target: string;
+            /**
+             * Public Jwk
+             * @description The key to seal its entry to.
+             */
+            readonly public_jwk: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Alg
+             * @description The alg its entry must be made with.
+             * @enum {string}
+             */
+            readonly alg: "rsa-oaep-4096" | "ecdh-es";
+            /**
+             * Runner Name
+             * @description The machine's runner name (`canopy-web` for canopy-web); empty for the owner.
+             * @default
+             */
+            readonly runner_name: string;
+        };
+        /** MaterialYouV3Out */
+        readonly MaterialYouV3Out: {
+            /**
+             * Target
+             * @description This machine's name in a v3 connection: its `by.target` when it writes, and its entry's target.
+             */
+            readonly target: string;
+            /**
+             * Public Jwk
+             * @description The key `target` names: the one this machine signs with (`by.public_jwk`) and opens its entry with.
+             */
+            readonly public_jwk: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Alg
+             * @description What its entry is sealed with.
+             * @enum {string}
+             */
+            readonly alg: "rsa-oaep-4096" | "ecdh-es";
+            /**
+             * Sig Alg
+             * @description What it signs a write with.
+             * @enum {string}
+             */
+            readonly sig_alg: "rsa-pss-4096" | "es256";
         };
         /** LeaseOut */
         readonly LeaseOut: {
@@ -25788,7 +25937,7 @@ export interface components {
             readonly access_sealed: string;
             /**
              * Access Sig
-             * @description Its writer MACs, by this machine's ECDH key. They bind the SHA-256 (hex) of the stored `access_sealed` it replaces (empty string when none), not `expect`.
+             * @description Its writer MACs, by this machine's ECDH key (v1), or its v3 writer signature by the key `v3.you` names (v3). Either binds the SHA-256 (hex) of the stored `access_sealed` it replaces (empty string when none), not `expect`.
              */
             readonly access_sig: {
                 readonly [key: string]: unknown;
@@ -50023,9 +50172,11 @@ export interface components {
              * @default
              */
             readonly agent_slug: string;
+            /** @description Present only for a connection shared as v3 (`statement.v` 3: `zks3` envelopes, v3 writer signatures; docs/vault/connections-v3/). Absent, never null, for v1, so a v1 answer is what it always was. */
+            readonly v3?: components["schemas"]["ConnectionV3MaterialOut"] | null;
             /**
              * Waiting
-             * @description ECDH thumbprints of the machines the statement allows that hold no copy yet: re-seal for them.
+             * @description The machines the statement allows that hold no copy yet, by their target (ECDH thumbprint; in a v3 connection, `v3.recipients`' target): re-seal for them.
              */
             readonly waiting?: readonly string[];
             /**
@@ -50056,7 +50207,7 @@ export interface components {
             readonly sealed: string;
             /**
              * Sealed Sig
-             * @description Its writer MACs, by this box's ECDH key.
+             * @description Its writer MACs, by this box's ECDH key; for a v3 connection its v3 writer signature.
              */
             readonly sealed_sig: {
                 readonly [key: string]: unknown;

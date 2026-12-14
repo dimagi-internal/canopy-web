@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import Field
+from pydantic import Field, model_serializer
 
 from apps.agents.schemas import ZkEndorsementOut
 from apps.common.schemas import StrictModel
@@ -43,7 +43,8 @@ class ConnectionStatementOut(StrictModel):
                               description="Slugs of the agents the statement lends it to, sorted.")
     my_computers: list[str] = Field(
         default_factory=list,
-        description="ECDH key thumbprints of the owner's own computers it may be used on.")
+        description="Key thumbprints of the owner's own computers it may be used on: each one's ECDH key under a "
+                    "v1 statement; under a v3 one its RSA key, or its ECDH key while it has no RSA key.")
     endorsers: list[str] = Field(
         default_factory=list,
         description="Key thumbprints of the people, besides the owner, whose endorsement of a machine the "
@@ -65,7 +66,7 @@ class UnreachableOut(StrictModel):
 
 
 class MyMachineOut(StrictModel):
-    jkt: str = Field(description="The machine's ECDH key thumbprint, as `statement.my_computers` lists it.")
+    jkt: str = Field(description="The machine's key thumbprint, as `statement.my_computers` lists it.")
     name: str = Field(description="Its runner name.")
     fingerprint: str = Field(description="The thumbprint as the owner compares it: eight groups of four.")
 
@@ -105,6 +106,15 @@ class ConnectionOut(StrictModel):
         default_factory=list,
         description="The owner's own computers the statement lets it be used on (`Use on my computers`), "
                     "named. Empty for an agent's connection.")
+    statement_v: Literal[0, 1, 3] = Field(
+        default=0,
+        description="The stored statement's format: 0 never shared; 1 connections v1, sealed and signed with "
+                    "P-256 (classical); 3 connections v3, RSA-4096 (docs/vault/connections-v3/).")
+    v3_ready: bool = Field(
+        default=False,
+        description="Its owner sharing it again now would make it v3: they have an RSA key, canopy-web's RSA keys "
+                    "are set up if canopy-web uses it, and every machine it reaches can read v3. False for one "
+                    "already v3, never shared, or lent to the reader.")
     owner_key_replaced: bool = Field(
         default=False,
         description="It is sealed to a vault key whoever connected it has since replaced: new tokens stay readable "
@@ -318,6 +328,27 @@ class ShareCandidateOut(StrictModel):
                                                   "and their own computers.")
     runner_name: str = Field(default="", description="The machine's runner name; empty for the owner.")
     mine: bool = Field(description="The owner's own: their member key, or a machine they own.")
+    rsa_kid: str = Field(default="", description="A machine's approved RSA-4096 key's thumbprint: its target in a "
+                                                 "v3 share. Empty when it has none (a v3 share seals to its ECDH "
+                                                 "key, `ecdh-es`), and for the owner (see `owner_rsa`).")
+    rsa_public_jwk: dict[str, Any] | None = Field(default=None, description="That RSA public JWK.")
+    kem_algs: list[str] = Field(default_factory=list,
+                                description="The algorithms the crypto policy allows to this recipient, preferred "
+                                            "first.")
+    reads_connections_v3: bool = Field(
+        default=False, description="A machine whose canopy CLI reads connections v3 (`connections_v3_min_cli` or "
+                                   "later); true for the owner. A v3 share is sealed only to machines that do.")
+
+
+class OwnerRsaOut(StrictModel):
+    kid: str = Field(description="The owner's RSA-4096 person key's thumbprint: a v3 statement's `by_kid`.")
+    public_jwk: dict[str, Any] = Field(description="The RSA public JWK: it verifies a v3 statement and the owner's "
+                                                   "v3 writer signatures, and the owner's v3 entry is sealed to it.")
+    binding: dict[str, Any] = Field(description="The owner's P-256 key's signature binding it (zk-v3 §4: "
+                                                "`{sig_alg: es256, by_kid, sig}` over "
+                                                "`canopy-vault/v3/rsa-key|{user_id}|{owner_key}|rsa-oaep-4096|{kid}`): "
+                                                "trust the RSA key only once this verifies under the key whose "
+                                                "thumbprint is `owner_key`.")
 
 
 class ShareOwnerOut(StrictModel):
@@ -404,15 +435,26 @@ class ShareStateOut(StrictModel):
     expires_at: datetime | None = Field(
         default=None, description="When this lend ends and it is disconnected; null when it has no time limit.")
     owner_turns_only: bool = Field(default=False, description="Agents use it only on turns its owner started.")
+    owner_rsa: OwnerRsaOut | None = Field(
+        default=None, description="The owner's RSA-4096 key, when their keyset has one bound to `owner.public_jwk`: "
+                                  "what signs a v3 share. Null: only v1 can be written.")
+    statement_v: Literal[0, 1, 3] = Field(
+        default=0, description="The stored statement's format (0 before the first share). Once 3, a share must be "
+                               "v3 (409 `statement_downgrade`).")
+    connections_v3_min_cli: str = Field(
+        default="", description="The first canopy CLI that reads connections v3, to name in what a machine needs.")
 
 
 class ShareIn(StrictModel):
-    statement: dict[str, Any] = Field(description="The grant statement (contract §0.3), signed.")
-    sig: str = Field(max_length=128, description="The owner's ECDSA P-256 signature over it (P1363, base64url).")
+    statement: dict[str, Any] = Field(description="The grant statement (contract §0.3), signed. `v: 1` or `v: 3` "
+                                                  "(docs/vault/connections-v3/).")
+    sig: str = Field(max_length=1024, description="The owner's signature over it, base64url: ECDSA P-256 (P1363) "
+                                                  "for v1, RSASSA-PSS-SHA256 by their RSA key for v3.")
     by_jkt: str = Field(max_length=64, description="The signer's member key thumbprint: the `owner_key`.")
     sealed: str = Field(description="The refresh envelope, re-sealed to the owner and the machines the "
                                     "statement allows.")
-    sealed_sig: dict[str, Any] | None = Field(description="Its writer MACs, by the owner's member key.")
+    sealed_sig: dict[str, Any] | None = Field(description="Its writer MACs, by the owner's member key (v1); its v3 "
+                                                          "writer signature, by their RSA key (v3).")
     access_sealed: str | None = Field(default=None, description="The access envelope re-sealed likewise, "
                                                                 "when there is one.")
     access_sig: dict[str, Any] | None = None
@@ -435,6 +477,39 @@ class MaterialRecipientOut(StrictModel):
     target: str = Field(description="A device's ECDH key thumbprint, or the owner's user id.")
     public_jwk: dict[str, Any]
     runner_name: str = Field(default="", description="The device's runner name; empty for the owner.")
+
+
+class MaterialRecipientV3Out(StrictModel):
+    kind: Literal["device", "member"]
+    target: str = Field(description="What a v3 entry to it is named: a machine's RSA kid (its ECDH thumbprint "
+                                    "while it has no RSA key), canopy-web's RSA recipient kid, the owner's user id.")
+    public_jwk: dict[str, Any] = Field(description="The key to seal its entry to.")
+    alg: Literal["rsa-oaep-4096", "ecdh-es"] = Field(description="The alg its entry must be made with.")
+    runner_name: str = Field(default="", description="The machine's runner name (`canopy-web` for canopy-web); "
+                                                     "empty for the owner.")
+
+
+class MaterialYouV3Out(StrictModel):
+    target: str = Field(description="This machine's name in a v3 connection: its `by.target` when it writes, and "
+                                    "its entry's target.")
+    public_jwk: dict[str, Any] = Field(description="The key `target` names: the one this machine signs with "
+                                                   "(`by.public_jwk`) and opens its entry with.")
+    alg: Literal["rsa-oaep-4096", "ecdh-es"] = Field(description="What its entry is sealed with.")
+    sig_alg: Literal["rsa-pss-4096", "es256"] = Field(description="What it signs a write with.")
+
+
+class ConnectionV3MaterialOut(StrictModel):
+    owner_rsa: OwnerRsaOut | None = Field(
+        description="The owner's RSA person key: it signs the statement and the owner's writes. Trust it only through "
+                    "`binding` under the P-256 key `owner_key` names. Null only for an owner whose account is gone.")
+    recipients: list[MaterialRecipientV3Out] = Field(
+        description="`recipients` with the alg each entry must use. A write-back seals to exactly these (each to "
+                    "its key by its alg), narrowed by what the signed statement allows.")
+    server: ShareServerRsaOut | None = Field(
+        default=None, description="canopy-web's RSA recipient and signing keys, when the statement names them and "
+                                  "they could be read: `kid` must be the statement's `canopy_web`, `signer_kid` its "
+                                  "`canopy_web_signer`.")
+    you: MaterialYouV3Out | None = Field(default=None, description="How this machine is named and signs.")
 
 
 class MaterialLeaseOut(StrictModel):
@@ -476,6 +551,18 @@ class ConnectionMaterialOut(StrictModel):
                                                   "lists it. A box refuses a statement that does not list it.")
     agent_slug: str = Field(default="", description="On a turn's read: that agent's slug. A box refuses material for "
                                                     "another agent than the one it is staging.")
+    v3: ConnectionV3MaterialOut | None = Field(
+        default=None, description="Present only for a connection shared as v3 (`statement.v` 3: `zks3` envelopes, "
+                                  "v3 writer signatures; docs/vault/connections-v3/). Absent, never null, for v1, so a "
+                                  "v1 answer is what it always was.")
+
+    @model_serializer(mode="wrap")
+    def _no_v3_for_v1(self, handler):
+        # A v1 connection's answer stays byte for byte what older CLIs read: no `v3` member at all.
+        out = handler(self)
+        if isinstance(out, dict) and out.get("v3") is None:
+            out.pop("v3", None)
+        return out
 
 
 class LeaseIn(StrictModel):
@@ -495,8 +582,9 @@ class WriteBackIn(StrictModel):
                                                          "rotated.")
     sealed_sig: dict[str, Any] | None = None
     access_sealed: str = Field(description="The new access envelope, to the same recipients.")
-    access_sig: dict[str, Any] | None = Field(description="Its writer MACs, by this machine's ECDH key. They bind "
-                                                          "the SHA-256 (hex) of the stored `access_sealed` it "
+    access_sig: dict[str, Any] | None = Field(description="Its writer MACs, by this machine's ECDH key (v1), or its v3 "
+                                                          "writer signature by the key `v3.you` names (v3). Either "
+                                                          "binds the SHA-256 (hex) of the stored `access_sealed` it "
                                                           "replaces (empty string when none), not `expect`.")
     access_expires_at: datetime
     expect: str = Field(max_length=64, description="`sealed_digest` as read: the refresh envelope's write replaces "
@@ -519,8 +607,10 @@ class ReconnectRequiredIn(StrictModel):
 
 
 class ConnectionKeeperWorkOut(ConnectionMaterialOut):
-    waiting: list[str] = Field(default_factory=list, description="ECDH thumbprints of the machines the statement "
-                                                                 "allows that hold no copy yet: re-seal for them.")
+    waiting: list[str] = Field(default_factory=list, description="The machines the statement allows that hold no "
+                                                                 "copy yet, by their target (ECDH thumbprint; in a "
+                                                                 "v3 connection, `v3.recipients`' target): re-seal "
+                                                                 "for them.")
     revoking: bool = Field(description="Being disconnected: revoke it and confirm.")
     revoke_at_provider: bool = Field(description="Revoke at the provider too; false while another connection of "
                                                  "the same account through the same app remains.")
@@ -532,7 +622,8 @@ class ConnectionKeeperOut(StrictModel):
 
 class ResealIn(StrictModel):
     sealed: str = Field(description="The same refresh plaintext, re-sealed to the owner and allowed machines.")
-    sealed_sig: dict[str, Any] | None = Field(description="Its writer MACs, by this box's ECDH key.")
+    sealed_sig: dict[str, Any] | None = Field(description="Its writer MACs, by this box's ECDH key; for a v3 "
+                                                          "connection its v3 writer signature.")
     access_sealed: str = Field(default="", description="The access envelope re-sealed likewise; empty only "
                                                        "when none is stored.")
     access_sig: dict[str, Any] | None = None

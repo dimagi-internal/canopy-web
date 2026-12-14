@@ -183,7 +183,9 @@ class Connection(models.Model):
     server_use = models.BooleanField(default=False, db_default=False)
     # The owner's signed grant statement (the machines it may reach); version 0 = none yet.
     statement = models.JSONField(null=True, blank=True)
-    statement_sig = models.CharField(max_length=128, blank=True, default="")
+    # The owner's signature over it: 86 base64url characters for a v1 statement (P-256), 683 for a v3
+    # one (RSA-PSS-4096, docs/vault/connections-v3/).
+    statement_sig = models.CharField(max_length=1024, blank=True, default="")
     statement_version = models.PositiveIntegerField(default=0)
 
     # The refresh lease: one holder (a device's ECDH thumbprint) at a time.

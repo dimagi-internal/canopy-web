@@ -200,6 +200,34 @@ def writer_verifies(value: str, sig: dict, *, binding: str, name: str, kind: str
         return False
 
 
+def signature_verifies(value: str, sig: dict, *, binding: str, name: str) -> bool:
+    """A shape-checked sig's signature over what it lists, whoever reads it: the check canopy-web
+    makes when it stores a write (every entry of `value` is listed, `check_writer_sig`), where a
+    reader makes `writer_verifies` for its own entry. Never raises."""
+    try:
+        msg = envelope_msg(binding, name, sig["by"], sig["sig_alg"], sig["expect"], sig["entries"])
+        return reg.verify(sig["sig_alg"], msg, sig["sig"], sig["by"]["public_jwk"])
+    except (KeyError, TypeError, ValueError, reg.ShapeError):
+        return False
+
+
+def check_entry_keys(value: str, keys: dict[tuple[str, str], tuple[dict, str]], what: str) -> None:
+    """Each entry of the `zks3` value `value` is made to the key canopy-web holds for its
+    recipient: `keys[(kind, target)] = (public JWK, alg)`, its alg exactly that one (so no entry to
+    a holder of an RSA key is `ecdh-es`) and an RSA entry naming that key's kid. Which recipients
+    may be there at all is the caller's (`foreign_reader`). 422 `zk_wrong_key_alg`."""
+    for e in sealed_entries(value):
+        jwk, alg = keys.get((e.get("kind"), e.get("target")), (None, ""))
+        if jwk is None:
+            continue
+        if e.get("alg") != alg:
+            raise WireError(422, "zk_wrong_key_alg", f"{what}: the entry for {e.get('kind')} {e.get('target')} "
+                                                     f"must be {alg}")
+        if alg == reg.RSA_OAEP_4096 and e.get("kid") != reg.kid(jwk):
+            raise WireError(422, "zk_wrong_key_alg", f"{what}: the entry for {e.get('kind')} {e.get('target')} "
+                                                     "is sealed to another RSA key")
+
+
 def writer_sig(value: str, *, binding: str, name: str, expect: str, by_kind: str, by_target: str,
                public_jwk: dict, sign: Callable[[bytes], bytes]) -> dict:
     """The sig stored beside the `zks3` envelope `value`. `sign(msg) -> signature bytes` by the key

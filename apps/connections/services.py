@@ -73,7 +73,7 @@ from typing import Any, Literal
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
-from django.db.models import F, QuerySet
+from django.db.models import F, Q, QuerySet
 from django.utils import timezone
 
 from apps.agents.credentials import zk_seal
@@ -206,8 +206,9 @@ def ring_keepers(conn: Connection) -> None:
     then runs at once instead of on its reconcile."""
     jkts = [t for kind, t in zk_seal.sealed_targets(conn.sealed) if kind == "device"]
     if jkts:
+        # A v3 entry names a machine by its RSA kid.
         runner_sync.bump_keepers(set(RunnerDeviceKey.objects.filter(
-            ecdh_jkt__in=jkts, status=RunnerDeviceKey.ACTIVE, runner__kind=Runner.CLOUD)
+            Q(ecdh_jkt__in=jkts) | Q(rsa_kid__in=jkts), status=RunnerDeviceKey.ACTIVE, runner__kind=Runner.CLOUD)
             .values_list("runner_id", flat=True)))
 
 

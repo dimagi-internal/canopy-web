@@ -307,6 +307,28 @@ describe('ConnectionsPanel', () => {
       expect(href('Open to check its machines')).toBe(SHARE)
     })
 
+    it('marks a connection still shared with classical keys, and only that one', async () => {
+      listMyConnections.mockResolvedValue({ providers: [PROVIDER], connections: [
+        conn({ statement_v: 1 }), conn({ id: 8, account_label: 'v3@dimagi.com', statement_v: 3, workspace: 'x' })] })
+      at('/settings')
+      await screen.findByText('v3@dimagi.com')
+      const badges = screen.getAllByTestId('classical-badge')
+      expect(badges.map((b) => b.textContent)).toEqual(['Classical (P-256)'])
+      expect(badges[0].closest('p')?.textContent).toContain('jj@dimagi.com')
+    })
+
+    it('offers Re-share to upgrade, to the share page, only when it would become RSA-4096', async () => {
+      listMyConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({ statement_v: 1, v3_ready: true })] })
+      at('/settings')
+      expect(await screen.findByRole('link', { name: 'Re-share to upgrade' })).toBeTruthy()
+      expect(href('Re-share to upgrade')).toBe(SHARE)
+      cleanup()
+      listMyConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({ statement_v: 1, v3_ready: false })] })
+      at('/settings')
+      await screen.findByRole('link', { name: 'Change who can use it' })
+      expect(screen.queryByRole('link', { name: 'Re-share to upgrade' })).toBeNull()
+    })
+
     it('says Reconnect required and lends nothing to change', async () => {
       listMyConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({ needs_reconnect: true })] })
       at('/settings')

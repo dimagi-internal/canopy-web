@@ -4,7 +4,7 @@ import { Button } from 'canopy-ui/ui'
 import { connectionStartPath, getShareState, type ShareStateOut } from '@/api/connections'
 import { ApiError } from '@/api/problem'
 import {
-  changedEndorser, leftOut as leftOutOf, ShareRefused, trustFor, vouchersToDecide,
+  changedEndorser, leftOut as leftOutOf, shareFormat, ShareRefused, signedComputers, trustFor, vouchersToDecide,
   type OpenedAccount, type ShareChoice, type Trust,
 } from '@/vault/connectionShare'
 import { canopyWebKeyChanged, openOwned, putOwnerShare, wasReconnected } from '@/vault/ownerShare'
@@ -50,11 +50,16 @@ const CANOPY_WEB_NOT_YET = "This isn't available yet."
 const CANOPY_WEB_CHANGED = "canopy-web's lock has changed. Turn this off, or check with your administrator before keeping it on."
 const CANOPY_WEB_UNREACHABLE = "Sharing now turns off project screens and apps, because canopy-web can't be reached right now."
 const UNSAFE = "This connection can't be opened safely. Reconnect it."
+const RSA_SHARE = 'This share is sealed with RSA-4096 keys (connections v3).'
+const CLASSICAL_SHARE = 'This share is sealed with classical P-256 keys'
+/** What a refusal asks of the owner, shown as they can act on it rather than as "reconnect". */
+const ASKS_THE_OWNER = new Set(['key-changed', 'too-many', 'server-key', 'server-unavailable', 'not-v3', 'policy'])
 
 interface Opened {
   account: OpenedAccount
-  /** The statement the owner last signed, verified by `openForOwner`: the only source of earlier choices. */
-  statement: { agents: string[]; my_computers: string[]; canopy_web?: string } | null
+  /** The statement the owner last signed, verified by `openForOwner`: the only source of earlier choices.
+   *  `v` 3 names computers by their v3 keys (`signedComputers`) and canopy-web by its RSA kid. */
+  statement: { v?: number; agents: string[]; my_computers: string[]; canopy_web?: string } | null
   trust: Trust
 }
 
@@ -119,7 +124,7 @@ export function ShareConnectionPage(): JSX.Element | null {
   // provider, and not lent with limits: the server says so in `provider_calls`); it can be
   // ticked only while this deployment accepts a share that names it.
   const server = state?.server
-  const canopyWebShown = !!server?.available && !!server.provider_calls
+  const canopyWebShown = (!!server?.available || !!server?.rsa) && !!server?.provider_calls
   const canopyWebEnabled = canopyWebShown && !!server?.statements_enabled
   const choice: ShareChoice = useMemo(() => ({
     agents: [...new Set([...(ownerAgent ? [ownerAgent] : []), ...agents])].sort(),
@@ -129,6 +134,7 @@ export function ShareConnectionPage(): JSX.Element | null {
   const leftOut = useMemo(() => (state && opened ? leftOutOf(state, choice, opened.trust) : []), [state, opened, choice])
   const changed = useMemo(() => (opened ? changedEndorser(opened.trust, choice) : undefined), [opened, choice])
   const vouchers = useMemo(() => (opened ? vouchersToDecide(opened.trust, choice) : []), [opened, choice])
+  const format = useMemo(() => (state && opened ? shareFormat(state, choice, opened.trust) : null), [state, opened, choice])
 
   if (notYours) {
     return (
@@ -167,7 +173,7 @@ export function ShareConnectionPage(): JSX.Element | null {
     setCanopyWebTicked(keep ? !!keep.canopyWeb : turnOnCanopyWeb || (s.state === 'unshared' ? !!s.server?.on : !!statement?.canopy_web))
     const asked = s.agents.filter((a) => a.slug === forAgent).map((a) => a.id)
     const wantAgents = keep ? keep.agents : statement?.agents ?? asked
-    const wantComputers = s.owner_agent ? [] : keep ? keep.myComputers : statement?.my_computers ?? []
+    const wantComputers = s.owner_agent ? [] : keep ? keep.myComputers : signedComputers(s, statement)
     const lost = [
       ...wantAgents.filter((a) => !listedAgents.has(a)).map((a) => `agent ${a} (you no longer administer it)`),
       ...wantComputers.filter((c) => !listedMachines.has(c)).map((c) => `computer ${fingerprint(c)} (no longer one of yours)`),
@@ -192,7 +198,8 @@ export function ShareConnectionPage(): JSX.Element | null {
       try {
         await openWith(s, key)
       } catch (e) {
-        if (e instanceof ShareRefused) setUnsafe(true)
+        // Without the RSA key this unlock should have opened, unlocking again is the fix, not a reconnect.
+        if (e instanceof ShareRefused && e.code !== 'no-rsa') setUnsafe(true)
         else throw e
       }
     } catch (e) {
@@ -221,12 +228,11 @@ export function ShareConnectionPage(): JSX.Element | null {
           if (again instanceof ShareRefused) setUnsafe(true)
           else setError(again instanceof Error ? again.message : 'Could not read this connection.')
         }
-      } else if (e instanceof ShareRefused && (e.code === 'no-scalar' || e.code === 'bad-owner-key')) {
+      } else if (e instanceof ShareRefused && (e.code === 'no-scalar' || e.code === 'bad-owner-key' || e.code === 'no-rsa')) {
         me.current = null
         setOpened(null)
         setError(RELOCK)
-      } else if (e instanceof ShareRefused && e.code !== 'key-changed' && e.code !== 'too-many'
-                 && e.code !== 'server-key' && e.code !== 'server-unavailable') setUnsafe(true)
+      } else if (e instanceof ShareRefused && !ASKS_THE_OWNER.has(e.code)) setUnsafe(true)
       else setError(e instanceof Error ? e.message : 'Could not share this connection.')
     } finally {
       setBusy(false)
@@ -263,8 +269,11 @@ export function ShareConnectionPage(): JSX.Element | null {
   // A reconnect clears the writer's signature; canopy-web may then write its own (a device) while
   // the row is still unshared, which must not hide the warning.
   const reconnected = !!opened && wasReconnected(state, opened.statement)
-  const keyChanged = !!opened && canopyWebKeyChanged(state, opened.statement, choice)
-  const unreachableOn = !!server && !server.available && !!server.on
+  // A v3 statement names canopy-web by its RSA recipient key, so that is the key to compare.
+  const keyChanged = !!opened && (opened.statement?.v === 3
+    ? !!opened.statement.canopy_web && !!choice.canopyWeb && !!server?.rsa?.kid && server.rsa.kid !== opened.statement.canopy_web
+    : canopyWebKeyChanged(state, opened.statement, choice))
+  const unreachableOn = !!server && !server.available && !server.rsa && !!server.on
 
   return (
     <div className="max-w-2xl space-y-4" data-testid="share-connection">
@@ -399,6 +408,13 @@ export function ShareConnectionPage(): JSX.Element | null {
             <p data-testid="canopy-web-unreachable" className="text-[13px] text-foreground">{CANOPY_WEB_UNREACHABLE}</p>
           )}
 
+          {format && (
+            <p data-testid="share-format" className="text-[13px] text-muted-foreground">
+              {format.v === 3
+                ? `${RSA_SHARE}${format.why ? ` ${format.why}` : ''}`
+                : `${CLASSICAL_SHARE}, not RSA-4096${format.why ? `, because ${format.why}` : ''}. Share again once that changes to move it to RSA-4096.`}
+            </p>
+          )}
           {leftOut.length > 0 && (
             <ul data-testid="left-out" className="space-y-1 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
               {leftOut.map((d) => (

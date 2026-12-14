@@ -433,11 +433,6 @@ def _refreshed(row: Connection, writer: tokens.Writer, sleep) -> Access | None:
     the lease stays held, and its expiry says what may be lost (`lease_expired_unwritten`); if the
     row was disconnected meanwhile it is revoked instead (`_revoke_rotated`)."""
     pk = row.pk
-    if _is_v3(row.sealed):
-        # Reading v3 comes first (crypto-agility.md § Rollout): canopy-web opens a v3 access token but
-        # does not yet seal and sign a v3 write-back, so a machine refreshes a v3 connection.
-        raise ServerUseOff("canopy-web can read this connection's token but can't refresh it yet.",
-                           why="not_sealed")
     try:
         lease = _Lease(tokens.take_lease(row, writer)["lease_id"])
     except WireError as e:
@@ -485,8 +480,13 @@ def _check_can_seal(row: Connection, me: str) -> None:
     """Before the refresh: a rotating provider's refresh can't be taken back, so what is about to be
     needed to store its answer is checked first. An outage then fails here, with nothing lost."""
     rs = _write_recipients(row)
-    if not 1 <= len(rs) <= zk_seal.MAX_RECIPIENTS or ("device", me) not in rcpt.targets(rs):
+    if not 1 <= len(rs) <= zk_seal.MAX_RECIPIENTS or ("device", me) not in {(r[0], r[1]) for r in rs}:
         raise _refused(row, "there is nobody the new token could be sealed to")
+    if _is_v3(row.sealed):
+        # Both RSA keys readable: the recipient key is sealed to, the signing key signs the write.
+        server_key_rsa.public_jwk(server_key_rsa.RECIPIENT)
+        server_key_rsa.public_jwk(server_key_rsa.SIGNER)
+        return
     server_key.derive(server_key.public_jwk())
 
 
@@ -531,11 +531,12 @@ def _refresh_refused(row: Connection, writer: tokens.Writer, lease_id, refresh_t
     return services.ConnectionError("provider_error", f"{title} refused the refresh.")
 
 
-def _write_recipients(row: Connection) -> list[tuple[str, str, dict]]:
+def _write_recipients(row: Connection) -> list[tuple]:
     """Who a write reaches: everyone `recipients` names. While `unshared` that is only who already
     holds it, since the statement a reconnect kept decides nothing and its machines must not
-    get the new token until the owner shares again."""
-    everyone = rcpt.recipients(row)
+    get the new token until the owner shares again. A v3 row's are `recipients_v3`, each
+    `(kind, target, public JWK, alg)`."""
+    everyone = rcpt.recipients_v3(row) if rcpt.is_v3(row) else rcpt.recipients(row)
     if row.state != Connection.UNSHARED:
         return everyone
     held = zk_seal.sealed_targets(row.sealed)
@@ -557,10 +558,24 @@ def _once_each(derive):
 
 
 def _seal(row: Connection, name: str, plain: dict, rs: list, expect: str, me: str, derive) -> tuple[str, dict]:
+    if _is_v3(row.sealed):
+        return _seal_v3(row, name, plain, rs, expect, me)
     value = zk_seal.seal_to(json.dumps(plain, separators=(",", ":")), agent_id=row.binding, name=name, kv=_KV,
                             recipients=rs)
     sig = wire.writer_sig(value, binding=row.binding, name=name, expect=expect, by_kind="device", by_target=me,
                           public_jwk=server_key.public_jwk(), keys={(k, t): j for k, t, j in rs}, derive=derive)
+    return value, sig
+
+
+def _seal_v3(row: Connection, name: str, plain: dict, rs: list, expect: str, me: str) -> tuple[str, dict]:
+    """Connections v3 §2 and §4: a `zks3` value with an entry per recipient by its own alg (RSA-OAEP to
+    every RSA key, `ecdh-es` to a machine with none yet), and canopy-web's writer signature: `by` its
+    recipient kid with its SIGNING key's public JWK, signed `rsa-pss-4096` by KMS `Sign`
+    (RSASSA_PSS_SHA_256 over the SHA-256 digest of the message)."""
+    value = zk_seal.seal_to_v3(json.dumps(plain, separators=(",", ":")), agent_id=row.binding, name=name, kv=_KV,
+                               recipients=rs)
+    sig = wire_v3.writer_sig(value, binding=row.binding, name=name, expect=expect, by_kind="device", by_target=me,
+                             public_jwk=server_key_rsa.public_jwk(server_key_rsa.SIGNER), sign=server_key_rsa.sign)
     return value, sig
 
 
@@ -574,7 +589,7 @@ def _write_once(row: Connection, plain: dict, token: providers.TokenResponse, ro
               "scope": scope if isinstance(scope, str) and scope else plain["scopes"],
               "owner_key": plain["owner_key"], "statement_floor": plain["statement_floor"]}
     rs = _write_recipients(row)
-    derive = _once_each(server_key.derive)
+    derive = None if _is_v3(row.sealed) else _once_each(server_key.derive)
     access_sealed, access_sig = _seal(row, wire.ACCESS_NAME, access, rs, vault_engine.value_digest(row.access_sealed),
                                       writer.jkt, derive)
     sealed = sealed_sig = None
@@ -701,7 +716,15 @@ def _stored(row: Connection, token: providers.TokenResponse, plain: dict, digest
 def may_revoke(conn: Connection) -> bool:
     """Could canopy-web revoke `conn` itself: its key is configured and `conn` is sealed to it? While
     the key can't be read, a row with the switch on counts, since a KMS outage must not lose the
-    revoke; the sweep tries again. Reads only the cached key: callers hold a row lock."""
+    revoke; the sweep tries again. Reads only the cached key: callers hold a row lock. A v3 row's
+    key is the RSA recipient key."""
+    if _is_v3(conn.sealed):
+        if not server_key_rsa.available():
+            return False
+        kid, _ = rcpt.server_kids(cached_only=True)
+        if not kid:
+            return conn.server_use
+        return ("device", kid) in zk_seal.sealed_targets(conn.sealed)
     if not server_key.available():
         return False
     jwk = server_key.cached_public_jwk()
@@ -770,9 +793,9 @@ def _revoke(conn: Connection) -> str | None:
     row = Connection.objects.select_related("app__workspace", "agent__workspace", "user").filter(pk=conn.pk).first()
     if row is None:
         return GONE
-    if row.state != Connection.REVOKING or not server_key.available():
+    if row.state != Connection.REVOKING or not _key_available(row):
         return None
-    me = server_key.thumbprint()
+    me = _me(row)
     if ("device", me) not in zk_seal.sealed_targets(row.sealed):
         return None
     ended = not services.other_live_connections(row).exists()

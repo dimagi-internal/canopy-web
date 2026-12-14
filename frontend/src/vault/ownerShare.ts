@@ -30,7 +30,8 @@ export async function putOwnerShare(state: ShareStateOut, key: Unlocked, choice:
   await putShare(state.id, share)
 }
 
-type Signed = { agents: string[]; my_computers: string[]; canopy_web?: string } | null | undefined
+/** `v` 3: a connections v3 statement, which names canopy-web by its RSA recipient kid. */
+type Signed = { v?: number; agents: string[]; my_computers: string[]; canopy_web?: string } | null | undefined
 
 /** The share the Connected screen may store without asking: what the owner last signed (a
  *  reconnect must not narrow it), or on a first connect the owner agent alone. canopy-web is
@@ -51,14 +52,17 @@ export function autoChoice(state: ShareStateOut, before: Signed): AutoChoice {
   }
   const server = state.server
   const want = !!server?.on || !!before?.canopy_web
-  const canName = !!server?.available && !!server.provider_calls && !!server.statements_enabled
+  // A v3 share names canopy-web by its RSA keys, and a connection at v3 is never shared as v1.
+  const key = before?.v === 3 ? !!server?.rsa : !!server?.available || !!server?.rsa
+  const canName = key && !!server?.provider_calls && !!server.statements_enabled
   if (want && !canName) return { kind: 'ask' }
   return { kind: 'ready', choice: { agents, myComputers: computers, canopyWeb: want } }
 }
 
 /** The earlier statement's key for canopy-web is not the one the row reports now. */
 export function canopyWebKeyChanged(state: ShareStateOut, before: Signed, choice: ShareChoice): boolean {
-  return !!before?.canopy_web && !!choice.canopyWeb && !!state.server?.thumbprint && state.server.thumbprint !== before.canopy_web
+  const now = before?.v === 3 ? state.server?.rsa?.kid : state.server?.thumbprint
+  return !!before?.canopy_web && !!choice.canopyWeb && !!now && now !== before.canopy_web
 }
 
 /** The row was reconnected since the owner last signed: a reconnect clears the writer's signature
