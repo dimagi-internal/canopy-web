@@ -46,6 +46,9 @@ class Code(StrEnum):
     CLI_NOT_OFFERED = "cli_not_offered"
     #: Stage 0: a sensitive conversation takes messages only from its own people, at its chat surfaces.
     NOT_IN_SENSITIVE = "not_in_sensitive"
+    #: Stage 0: the session is a caller's, confined to what they may do, and this person's turn would run as the
+    #: whole agent.
+    CALLER_CONVERSATION = "caller_conversation"
     #: The claim: the agent this turn was sent to was deleted while it waited.
     AGENT_GONE = "agent_gone"
 
@@ -265,6 +268,16 @@ def _not_in_sensitive(i: _In):
     return why, how, i.session_owner_role
 
 
+def _caller_conversation(i: _In):
+    name = getattr(i.agent, "name", "") or i.slug
+    caller = i.facts.get("caller") or "someone else"
+    why = (f"this is {caller}'s conversation with {name}, so {name} works here with {caller}'s access only, "
+           f"and {i.say.you} can read it but not work in it")
+    how = (f"Continue it as {'yourself' if not i.say.name else 'themselves'}: canopy starts {i.say.your} own session "
+           f"with {name}, with this conversation in it to refer to.")
+    return why, how, i.say.you
+
+
 def _agent_gone(i: _In):
     # Asked only of a turn whose conversation lost its agent while it waited: there is no agent left to name.
     return ("the agent this was sent to was deleted before it ran",
@@ -281,6 +294,7 @@ _WORDS: dict[Code, Callable[[_In], tuple[str, str, str]]] = {
     Code.CANNOT_WRITE: _cannot_write,
     Code.CLI_NOT_OFFERED: _cli_not_offered,
     Code.NOT_IN_SENSITIVE: _not_in_sensitive,
+    Code.CALLER_CONVERSATION: _caller_conversation,
     Code.AGENT_GONE: _agent_gone,
 }
 

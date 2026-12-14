@@ -22,6 +22,7 @@ from apps.harness.models import Runner, RunnerAdmin
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 
+from . import lineage
 from .models import CoachingOptIn, CoachingRole, RunnerBinding, Session, SessionReviewAsk
 
 #: Where an email-born session keeps its thread (`harness.session_sync.EMAIL_THREAD_KEY`).
@@ -247,7 +248,7 @@ def summary(session, viewer) -> dict:
         label = f"{agent}'s admins (the agent's own work)"
         if others:
             label += _added(len(others), False).replace(" they added", " added")
-    elif session.parent_session_id:
+    elif session.parent_session_id and lineage.inherits_people(session.relation):
         label = f"You and the people of the conversation it came from ({total})" if vid in readers(session) \
             else f"The people of the conversation it came from ({total})"
     else:

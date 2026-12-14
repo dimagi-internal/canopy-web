@@ -16,7 +16,19 @@ from apps.harness import initiator as who
 from apps.harness import sensitivity
 from apps.realtime.groups import chat_user_group, session_group
 
-from . import access, agui, attach, conversation_keys, drafts, presence, send_paths, serializers, services, stream_map
+from . import (
+    access,
+    agui,
+    attach,
+    caller_conversation,
+    conversation_keys,
+    drafts,
+    presence,
+    send_paths,
+    serializers,
+    services,
+    stream_map,
+)
 from . import control as chat_control
 from . import send as chat_send
 from . import session_state
@@ -413,6 +425,10 @@ class SessionConsumer(AsyncJsonWebsocketConsumer):
         except send_paths.NotInIt as exc:
             await self._error("forbidden", str(exc), detail={"client_id": client_id})
             return
+        except caller_conversation.CallerConversation as exc:
+            # The code is what the page acts on: it offers a session of the sender's own.
+            await self._error(exc.code, exc.problem_detail, detail={"client_id": client_id})
+            return
         draft = await database_sync_to_async(drafts.draft_for)(self.session, self.user)
         if user_message_id is not None:
             # A send commits the SENDER's own draft. Broadcast draft.committed +
@@ -469,6 +485,9 @@ class SessionConsumer(AsyncJsonWebsocketConsumer):
 
     # -- sync DB helpers --
     def _commit_and_send(self, text=None, client_id=""):
+        initiator = who.for_scope(self.scope, via=who.channel(self.scope, "chat"))
+        # Before the draft is committed, which empties it: a refused message stays in the box.
+        caller_conversation.refuse(self.session, initiator=initiator)
         committed = drafts.commit_draft(self.session, self.user)
         # The text the sender SAW is the one to send. The server draft is only a
         # copy it may or may not have received.
@@ -485,7 +504,7 @@ class SessionConsumer(AsyncJsonWebsocketConsumer):
             runner_requirements=self.scope.get("runner_requirements", ()),
             chat_surface=sensitivity.scope_is_chat_surface(self.scope),
             context=_socket_context(self.scope),
-            initiator=who.for_scope(self.scope, via=who.channel(self.scope, "chat")),
+            initiator=initiator,
         )
         return str(msg.pk)
 

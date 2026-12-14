@@ -29,7 +29,7 @@ from apps.workspaces import services as wsvc
 
 from apps.events import audit
 
-from . import access, housekeeping, lineage, ownership, send_paths
+from . import access, caller_conversation, housekeeping, lineage, ownership, send_paths
 from . import api as session_api
 from .models import Session
 from .schemas import (
@@ -329,6 +329,9 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, init
             runner_requirements=(), chat_surface=False, initiator=initiator)
     except send_paths.NotInIt as e:
         raise ReportRefusedError(403, str(e)) from None
+    except caller_conversation.CallerConversation:
+        raise ReportRefusedError(409, "the conversation this came from is confined to what its caller may ask, so "
+                                 "this report is not posted into it") from None
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=child.pk)
         meta = dict(locked.metadata or {})

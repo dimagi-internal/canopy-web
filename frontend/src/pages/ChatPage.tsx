@@ -21,6 +21,7 @@ import {
   attachSession,
   detachSession,
   sendMessage,
+  CALLER_CONVERSATION,
   appHostFor,
   declineJoinRequest,
   listJoinRequests,
@@ -61,6 +62,9 @@ import { useTranscriptPaging } from './chat/useTranscriptPaging'
 import { useTailCheck } from './chat/useTailCheck'
 import { COMPOSER_REFUSED, usePreviewRefusal } from './chat/usePreviewRefusal'
 import { RefusalNotice } from '@/components/chat/RefusalNotice'
+import { CallerConversationNote, callerConversationLabel } from '@/components/chat/CallerConversationNote'
+import { useContinueAsYourself } from './chat/useContinueAsYourself'
+import { ApiError } from '@/api/problem'
 import { SessionLoadFailed, SessionUnavailable } from '@/components/chat/SessionUnavailable'
 import { openInBrowser, passkeysWorkHere } from '@/auth/passkeyHere'
 import { useAuth } from '@/auth/AuthProvider'
@@ -142,6 +146,17 @@ function ChatPageInner({
   // Who is asking to join this private conversation, as the socket last said.
   const [liveJoinRequests, setLiveJoinRequests] = useState<JoinRequest[] | null>(null)
 
+  // A message refused because this is a caller's conversation (it became one after this page read the
+  // preview): the words go back in the box and the preview is asked again, which offers the way on.
+  const mine = useContinueAsYourself(id, sessionPath)
+  const [refusedSends, setRefusedSends] = useState(0)
+  const { returnWords } = mine
+  const onRefused = useCallback((code: string, text: string) => {
+    if (code !== CALLER_CONVERSATION) return
+    returnWords(text)
+    setRefusedSends((n) => n + 1)
+  }, [returnWords])
+
   // AG-UI on the wire, canopy frames in memory: `fromAgui` turns the protocol
   // back into the same `WsEvent`s the reducer has always consumed, and
   // `agui.test.ts` proves the reducer reaches identical state either way.
@@ -162,9 +177,14 @@ function ChatPageInner({
     // A socket send with no receipt is resent here, under the same client_id,
     // so it cannot become a second turn (see canopy-ui's sendChat).
     resendOverHttp: useCallback(
-      (text: string, clientId: string) => sendMessage(id, text, clientId),
-      [id],
+      (text: string, clientId: string) => sendMessage(id, text, clientId).catch((err: unknown) => {
+        if (err instanceof ApiError) onRefused(err.code, text)
+        throw err
+      }),
+      [id, onRefused],
     ),
+    onSendRefused: useCallback(
+      (refused: { code: string; text: string }) => onRefused(refused.code, refused.text), [onRefused]),
     // A rename made elsewhere (the /ide list, another tab, autotitle): the frame
     // carries the new title. A server that sends none gets the title re-read.
     onTitleUpdated: useCallback((title?: string) => {
@@ -307,13 +327,18 @@ function ChatPageInner({
   // Before you type: would the rule let you take a turn here? The preview says why
   // not and how to fix it, in the server's own words (apps/agents/refusals.py). It
   // only ever adds a refusal: if it cannot be read, the server still decides on send.
-  const refusal = usePreviewRefusal(id, `${meta?.my_role}|${meta?.content_deleted_at}|${meta?.cli}`)
+  const refusal = usePreviewRefusal(id, `${meta?.my_role}|${meta?.content_deleted_at}|${meta?.cli}|${refusedSends}`)
+  // Not yours to write in, but yours to carry on: the composer starts a session of your own instead.
+  const callers = refusal?.code === CALLER_CONVERSATION
+  const callerLabel = callers ? callerConversationLabel(refusal.caller, agentName || 'this agent') : null
 
   // The composer refuses rather than queueing — see sendBlockReason.
   // A viewer was given this chat to read (canopy_sessions.access); the server
   // refuses their send with a 403, so say so here instead of letting it bounce.
   // The notice above the input says why and how to fix it; the input only points at it.
-  const disabledReason = refusal
+  const disabledReason = callers
+    ? undefined
+    : refusal
     ? COMPOSER_REFUSED
     : meta?.content_deleted_at
     ? "This session's content was permanently deleted. Start a new session to carry on."
@@ -484,7 +509,7 @@ function ChatPageInner({
               canAddPeople={meta?.can_add_people ?? false}
               notifyEveryCompletion={meta ? meta.notify_every_completion : undefined}
               onToggleNotify={() => void actions.toggleNotify()}
-              shareDisabledReason={meta?.sensitive ? SENSITIVE_NO_SHARE : disabledReason}
+              shareDisabledReason={meta?.sensitive ? SENSITIVE_NO_SHARE : callerLabel ?? disabledReason}
               onShare={async (command) => {
                 // Sent over REST like any message; `noteLocalSend` is what shows
                 // the line and the working state until the transcript echoes it.
@@ -531,6 +556,12 @@ function ChatPageInner({
           )}
         </div>
       </div>
+      {callerLabel && (
+        <p className="m-0 border-b border-border bg-muted/40 px-4 py-1 text-[12px] text-foreground"
+          data-testid="caller-conversation-label">
+          {callerLabel}
+        </p>
+      )}
       <SessionAudienceLine audience={meta?.audience} href={meta?.slack?.app_url || undefined} className="px-4 pb-1" />
       {meta?.sensitive && <PrivateConversationNote />}
       {meta?.sensitive && (
@@ -576,7 +607,17 @@ function ChatPageInner({
           connected={socket.connected}
           statusSlot={meta?.slack ? <SlackThreadChip thread={meta.slack} /> : undefined}
           currentUserId={meId}
+          sendAs={callers ? {
+            label: mine.busy ? 'Starting…' : 'Work on this myself',
+            placeholder: `What should ${agentName || 'the agent'} do for you? (optional)`,
+            busy: mine.busy,
+          } : undefined}
+          putBack={mine.putBack}
           onSend={(body) => {
+            if (callers) {
+              void mine.start(body.trim())
+              return
+            }
             // The server consumes whatever the session is holding, so the chips
             // are spent the moment we send — leaving them would imply they will
             // ride along again on the next message.
@@ -588,9 +629,11 @@ function ChatPageInner({
           awaitingReply={socket.awaitingReply}
           pendingAnswer={answeredResuming}
           attachments={attachments}
-          onAttach={attach}
+          // A file is uploaded to THIS session, so it can't go along to a new one.
+          onAttach={callers ? undefined : attach}
           onRemoveAttachment={removeAttachment}
-          onUpdateDraft={socket.updateDraft}
+          // What you type for your own session is not shown to this one's people.
+          onUpdateDraft={callers ? () => undefined : socket.updateDraft}
           // "Others see" moved into the ⋯ menu (ChatSessionMenu, above) — not
           // passed here, so the composer control disappears.
           renderMarkdown={renderChatMarkdown}
@@ -617,7 +660,9 @@ function ChatPageInner({
           // cannot answer — the banner above holds the ways out.
           disabledReason={disabledReason}
           banner={
-            refusal ? (
+            callers && (!visibleMenu || mine.error) ? (
+              <CallerConversationNote caller={refusal.caller} agent={agentName || 'this agent'} error={mine.error} />
+            ) : refusal && !callers ? (
               <RefusalNotice title="You can't send a message here" refusal={refusal} testId="composer-refusal" />
             ) : visibleMenu ? (
               <MenuPrompt

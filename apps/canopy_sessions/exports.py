@@ -65,9 +65,9 @@ def _cut(s: str, n: int) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
-def _speaker(m: Message) -> str:
+def _speaker(m: Message, unnamed: str = "You") -> str:
     author = m.author or {}
-    return author.get("name") or author.get("email") or "You"
+    return author.get("name") or author.get("email") or unnamed
 
 
 def _day(when: dt.datetime) -> str:
@@ -83,16 +83,18 @@ BRANCH_SEED_CHARS = 30_000
 BRANCH_TOOL_CHARS = 120
 
 
-def build_branch_seed(session: Session, *, max_chars: int = BRANCH_SEED_CHARS) -> tuple[str, int]:
+def build_branch_seed(session: Session, *, max_chars: int = BRANCH_SEED_CHARS,
+                      unnamed: str = "You") -> tuple[str, int]:
     """(the conversation so far, condensed, for a BRANCH of `session` to start from;
     how many of its messages were left out).
 
     Unlike `build_markdown` (a person's export, tool output shortened), a branch
     seed is a prompt: tool results are dropped and tool calls cut to a line, and
     a long conversation keeps its first ask and as much of its end as fits.
+    `unnamed` heads a person's message that records no author.
     """
     who = session.agent.slug if session.agent_id else "Agent"
-    blocks = [b for b in (_seed_line(m, who) for m in session.messages.order_by("turn_index")) if b]
+    blocks = [b for b in (_seed_line(m, who, unnamed) for m in session.messages.order_by("turn_index")) if b]
     if not blocks:
         return "", 0
     if sum(len(b) + 1 for b in blocks) <= max_chars:
@@ -108,10 +110,10 @@ def build_branch_seed(session: Session, *, max_chars: int = BRANCH_SEED_CHARS) -
     return "\n".join([head, marker, *reversed(tail)]), omitted
 
 
-def _seed_line(m: Message, agent: str) -> str:
+def _seed_line(m: Message, agent: str, unnamed: str = "You") -> str:
     text = (m.plaintext or "").strip()
     if m.role == Message.USER and text:
-        return f"## {_speaker(m)}\n\n{text}\n"
+        return f"## {_speaker(m, unnamed)}\n\n{text}\n"
     if m.role == Message.ASSISTANT and text:
         return f"## {agent}\n\n{text}\n"
     if m.role == Message.TOOL_USE:

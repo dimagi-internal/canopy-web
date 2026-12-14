@@ -5,7 +5,7 @@ import type { Message, SessionState, TypingVisibility, WsEvent } from "./protoco
 import { prependHistory } from "./history";
 import { REDUCER_EVENTS, sessionReducer } from "./sessionReducer";
 import { useDraftSync } from "./useDraftSync";
-import { newClientId, useSendReceipts } from "./useSendReceipts";
+import { newClientId, useSendReceipts, type RefusedSend } from "./useSendReceipts";
 import { jittered } from "../jitter";
 
 export { newClientId };
@@ -57,6 +57,9 @@ export interface UseSessionSocketOptions {
    * what to do with it.
    */
   onTitleUpdated?: (title?: string) => void;
+  /** The server refused one of this person's sends and said why (`code`). The
+   *  row already shows as not sent; `text` is for offering another way on. */
+  onSendRefused?: (refused: RefusedSend) => void;
   /**
    * A frame the kit does not understand.
    *
@@ -216,6 +219,7 @@ export function useSessionSocket({
   sessionId,
   wsUrl,
   onTitleUpdated,
+  onSendRefused,
   onUnknownEvent,
   protocol = "canopy",
   sendOverHttp,
@@ -246,6 +250,8 @@ export function useSessionSocket({
   const closedByUserRef = useRef(false);
   const generationRef = useRef(0);
   const onTitleUpdatedRef = useRef(onTitleUpdated);
+  const onSendRefusedRef = useRef(onSendRefused);
+  onSendRefusedRef.current = onSendRefused;
   const onUnknownEventRef = useRef(onUnknownEvent);
   // A ref, like the callbacks above: `connect` is a stable callback with empty
   // deps, so reading the prop directly would pin whatever it was on first
@@ -305,6 +311,7 @@ export function useSessionSocket({
     resendOverHttp: resendRef,
     sendOverHttp,
     drafts,
+    onRefusedRef: onSendRefusedRef,
   });
   const { handleFrame: draftFrame } = drafts;
   const { handleFrame: receiptFrame, rescueAll } = receipts;

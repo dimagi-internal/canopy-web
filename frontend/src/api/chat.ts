@@ -371,6 +371,23 @@ export function forkSession(id: string, turnIndex: number): Promise<ChatSession>
   });
 }
 
+/** The refusal of a message into a conversation confined to its caller, from someone who has the whole agent. */
+export const CALLER_CONVERSATION = "caller_conversation";
+
+/**
+ * Carry a caller's conversation on as yourself: your own new session with the same agent, started with `text` and
+ * the conversation quoted for reference. The source is left as it is.
+ *
+ * Throws `ApiError`: 403 when you may not use the whole agent, 409 when this is not such a conversation.
+ */
+export function continueSession(id: string, text: string): Promise<ChatSession> {
+  return request<ChatSession>(`/api/canopy-sessions/${encodeURIComponent(id)}/continue`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+}
+
 export type CloseResult = { ok: boolean; closing: boolean; reason: string };
 
 /**

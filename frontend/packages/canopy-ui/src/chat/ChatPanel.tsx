@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowDown, Search } from "lucide-react";
 
 import type {
@@ -16,7 +16,7 @@ import { useTurnView } from "./turnView";
 import { QueuedRows } from "./QueuedRows";
 import { RunningAgents } from "./RunningAgents";
 import { PeerComposers } from "./PeerComposers";
-import { SendBox, type PendingAttachment } from "./SendBox";
+import { SendBox, type PendingAttachment, type SendAs } from "./SendBox";
 import type { SlashCommand } from "./slashCommands";
 import { type DraftStorage } from "./drafts";
 import { composerPlaceholder, pendingLabel as computePendingLabel, turnNotice } from "./turnStatus";
@@ -105,6 +105,11 @@ export interface ChatPanelProps {
   messageActions?: MessageActionsHost;
   /** Open or close every tool row at once (see `MessageList.toolRows`). */
   toolRows?: ToolRowsView;
+  /** The composer's button does something other than send (see `SendAs`). */
+  sendAs?: SendAs;
+  /** Put `text` back in the composer, once per `seq`: words a send of the
+   *  host's took and could not deliver. */
+  putBack?: { text: string; seq: number } | null;
 }
 
 /**
@@ -147,6 +152,8 @@ export function ChatPanel({
   runnerModel,
   messageActions,
   toolRows,
+  sendAs,
+  putBack: hostPutBack,
 }: ChatPanelProps) {
   // ONE answer to "is the last turn live" (`turnView`) — the same the host's
   // header reads. The activity line, Stop, the composer's placeholder and the
@@ -280,6 +287,11 @@ export function ChatPanel({
   // never rewritten. Not offered while the agent is working on it.
   const [prefill, setPrefill] = useState<{ text: string; seq: number } | null>(null);
   const putBack = (text: string) => setPrefill((p) => ({ text, seq: (p?.seq ?? 0) + 1 }));
+  const hostPutBackSeq = hostPutBack?.seq;
+  useEffect(() => {
+    if (hostPutBack) putBack(hostPutBack.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hostPutBackSeq]);
   const edit = useMemo(
     () =>
       editTarget({
@@ -441,6 +453,7 @@ export function ChatPanel({
         typingVisibility={typingVisibility}
         onTypingVisibilityChange={onTypingVisibilityChange}
         prefill={prefill}
+        sendAs={sendAs}
       />
     </div>
     </MessageActionsContext.Provider>

@@ -46,7 +46,8 @@ code does not make obvious:
 
 * **Stage 0 is for a preview only.** A real turn is past its entry point, and asking here would refuse turns no entry
   point refuses. A block is a refused Turn Context with its own code and changes nobody's access
-  (`session_context._send_blocks`, each the same check the send route makes).
+  (`session_context._send_blocks`, each the same check the send route makes). The caller's-conversation block is about
+  the rule's own answer, so it asks `opens_whole_agent`, the rule without stage 0.
 * **A named profile they cannot open, or one that is gone, is `refused`: no fall-through to read mode**
   (`_entry_for`). Naming none, a site's profile they cannot open is skipped, not fatal: someone with `read` on a host
   site gets read mode there.
@@ -118,6 +119,21 @@ The resolver has no separate "limited session" path, but the enforcement stays. 
 * **Separate conversations.** Turns under different profiles never share a runner session, or a read-only person could
   see the whole agent's history: `session_key_suffix` carries `<thread>#<name>` and is empty for `whole_agent` so live
   conversations don't split.
+* **A caller's conversation takes no whole-agent turn from canopy's own chat.** The suffix keeps apart turns that start
+  from the same thread, but a message typed into a conversation already bound to a caller's confined session would run
+  in that session. So whoever would get the whole agent there is refused (`caller_conversation`, 409, before anything
+  is written; `apps/canopy_sessions/caller_conversation.py::refuse`, asked by `send_paths.send_from` for the rows
+  marked `own_chat`), and the composer offers the way on instead: `POST /api/canopy-sessions/{session_id}/continue`
+  (`continue_as_yourself.start`). That is a new session, theirs alone, whose first message quotes the conversation as
+  material others wrote (`lineage.quoted_prompt`). It never swaps the binding under the caller's conversation: that
+  would drop its stored words and show its people work done with the whole agent's access. The source is not settled
+  or closed: its caller has not been answered. Whether a session is a caller's is
+  `caller_conversation.is_confined`, read from the binding and the turns recorded on it, never from who is asking.
+* **The runner's plan never puts a caller's turn into a full session** (`session_sync.resolve_session`): it gets a
+  fresh one, without the full session's summary. The other way round is left to `profile_guard`: a whole-agent turn that
+  reaches a confined session on a path that does not refuse (a Slack thread shared from it, a role raised while the turn
+  was queued) is held to the caller's profile, and giving it a fresh session under the same key would drop the
+  conversation's stored words.
 * **Credentials.** Only `whole_agent` gets delegated credentials and the agent's full login; a confined turn's
   environment never holds the agent's own values (`runner/ec2/cloud_runner.py::_confined_env`).
 * **The runner's enforcement is not a second decision.** The `cx-` session name, `profile_guard`, `_confine` and

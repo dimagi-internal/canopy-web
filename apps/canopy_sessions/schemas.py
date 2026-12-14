@@ -254,6 +254,12 @@ class TransferAllOut(Schema):
     results: list[TransferAllResult]
 
 
+class ContinueIn(Schema):
+    """Body for POST /{session_id}/continue."""
+    # What you want done. Blank carries on from where the conversation stands.
+    text: str = ""
+
+
 class ForkIn(Schema):
     """Body for POST /{session_id}/fork."""
     # The message to fork at (`MessageOut.turn_index`). The fork keeps everything
@@ -1090,6 +1096,9 @@ class SessionContextOut(Schema):
     page: str = ""
     sensitive: bool = False
     sensitive_requirement: str = ""
+    #: Whose conversation it is when its runner session is confined to what one caller may do: their name, ""
+    #: when its turns name nobody. Null for every other conversation.
+    caller: str | None = None
     is_review: bool = False
     review_of: str | None = None      # the session a review chat reviews
     audience: dict = {}

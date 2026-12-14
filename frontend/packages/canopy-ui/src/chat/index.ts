@@ -122,7 +122,7 @@ export { MenuPrompt, type MenuPromptProps } from "./MenuPrompt";
 export { MessageList, type ToolRowsView } from "./MessageList";
 export { MessageItem, type RenderMarkdown } from "./MessageItem";
 export { ToolCallPair } from "./ToolCallPair";
-export { REFERENCE_MIME, SendBox, type PendingAttachment } from "./SendBox";
+export { REFERENCE_MIME, SendBox, type PendingAttachment, type SendAs } from "./SendBox";
 export {
   matchSlashCommands,
   pendingArgsCommand,

@@ -269,6 +269,25 @@ def _busy_reason(binding, turn_id) -> str:
     return ""
 
 
+def _full_session_for_a_confined_turn(binding, agent, thread_key: str, runner: Runner) -> bool:
+    """Whether a caller's turn is asking for a session that runs with the agent's whole
+    access. The asking turn is one this runner holds whose profile is the key's own suffix
+    (a chat turn resolves without naming itself); the session is full by its task name.
+
+    Only this direction: a whole-agent turn that reaches a confined session is held to the
+    caller's profile (`profile_guard`), which costs it answers and reveals nothing, while a
+    fresh session under the same key would re-point the binding and drop the conversation's
+    stored words (`transcript_ingest.ensure_transcript_identity`). canopy's chat refuses
+    that send before it is a turn (`canopy_sessions.caller_conversation`)."""
+    from apps.canopy_sessions.caller_conversation import FULL_TASK  # noqa: PLC0415 — it imports the harness
+
+    _, marked, profile = thread_key.rpartition("#")
+    if agent is None or not (marked and profile and binding.session_key.startswith(FULL_TASK)):
+        return False
+    return Turn.objects.filter(Q(agent=agent) | Q(chat_session__agent=agent), claimed_by=runner,
+                               status__in=EXECUTING, capability=profile).exists()
+
+
 def resolve_session(agent, thread_key: str, runner: Runner, *, project: str = "", workspace=None,
                     turn_id=None) -> dict:
     """Given (target, thread_key) and the CURRENTLY-active runner, decide how to execute.
@@ -311,6 +330,12 @@ def resolve_session(agent, thread_key: str, runner: Runner, *, project: str = ""
                 "summary": "", "link_id": None, "new_thread": True, "busy": "", "fork": fork,
                 "worktree_of": worktree, "fork_lineage": lineage}
     reuse = binding.reusable_by(runner)
+    summary = binding.summary
+    if reuse and _full_session_for_a_confined_turn(binding, agent, thread_key, runner):
+        logger.warning("resolve_session: %s is bound to the full session %s and a caller's turn asked for it; "
+                       "it gets a fresh one", thread_key, binding.session_key)
+        # The summary is of that session's work, which the caller's profile could not have read.
+        reuse, summary = False, ""
     busy = ""
     if reuse and turn_id is not None:
         # Only a chat turn THIS runner holds is exempt; any other id is guarded.
@@ -324,7 +349,7 @@ def resolve_session(agent, thread_key: str, runner: Runner, *, project: str = ""
         "session_key": binding.session_key,
         "emdash_task_id": binding.session_key,
         "agent_task_ext_id": binding.agent_task_ext_id,
-        "summary": binding.summary,
+        "summary": summary,
         "link_id": str(binding.session_id),
         "new_thread": False,
         "fork": fork,

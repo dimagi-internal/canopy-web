@@ -410,6 +410,8 @@ def project(frame: dict, *, thread_id: str, run_id: str = "") -> list[E.BaseEven
                 type=E.EventType.RUN_ERROR,
                 message=str(data.get("message") or "session error"),
                 code=str(data.get("code") or "session_error"),
+                # `detail` names the send it refused; RUN_ERROR has no slot for it.
+                metadata=_verbatim(frame) if data.get("detail") else None,
             )
         ]
 
