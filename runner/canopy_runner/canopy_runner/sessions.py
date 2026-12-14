@@ -232,11 +232,17 @@ def reported_projects(cfg: Config) -> list[str] | None:
     unreadable emdash DB blank the list and make every repo turn on this runner
     unclaimable — the same shape as the drift that once blanked the supervisor by
     reporting zero sessions, with more of the fleet behind it.
+
+    Only what the session runtime can open: emdash opens any project it holds, while the
+    runtimes that make their own worktrees need its checkout on disk (`desktop.project_repo`).
+    A project reported without one is claimed, fails, and is claimed here again until its
+    retries run out, while another runner could have served it.
     """
     from . import desktop
 
+    held = emdash.list_projects if desktop.current() == desktop.EMDASH else emdash.list_checkouts
     try:
-        return sorted(set(emdash.list_projects(cfg.emdash_db)) | set(desktop.local_projects(cfg)))
+        return sorted(set(held(cfg.emdash_db)) | set(desktop.local_projects(cfg)))
     except emdash.EmdashReadError:
         # WARNING, not debug: the silent-degradation class verify-emdash exists
         # for. Omitting the field is safe; omitting it *quietly* is how a routing

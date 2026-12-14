@@ -11,7 +11,9 @@ unclaimable — the `replace_reported_sessions` drift with a bigger blast radius
 """
 import sqlite3
 
-from canopy_runner import sessions
+import pytest
+
+from canopy_runner import desktop, sessions
 
 
 def _db(tmp_path, *names) -> str:
@@ -33,6 +35,32 @@ class _Cfg:
 def test_reports_what_emdash_holds(tmp_path):
     cfg = _Cfg(_db(tmp_path, "canopy-web", "canopy"))
     assert sessions.reported_projects(cfg) == ["canopy", "canopy-web"]
+
+
+@pytest.mark.parametrize("runtime", [desktop.CLAUDE_CLI, desktop.CLAUDE_DESKTOP])
+def test_a_runtime_with_its_own_worktrees_reports_only_projects_it_can_open(tmp_path, monkeypatch, runtime):
+    """Every reported project must be one `project_repo` finds: a turn claimed for any
+    other fails here, and is retried here, while another runner could have served it."""
+    db, repo = tmp_path / "emdash4.db", tmp_path / "ada"
+    repo.mkdir()
+    conn = sqlite3.connect(str(db))
+    conn.executescript(
+        "CREATE TABLE projects (id TEXT, name TEXT, base_ref TEXT, repository_workspace_id TEXT, deleted_at TEXT);"
+        "CREATE TABLE workspaces (id TEXT, path TEXT);")
+    conn.executemany("INSERT INTO workspaces VALUES (?,?)", [("w1", str(repo)), ("w2", str(tmp_path / "gone"))])
+    conn.executemany("INSERT INTO projects VALUES (?,?,NULL,?,NULL)",
+                     [("p1", "ada", "w1"), ("p2", "muse", None), ("p3", "moved", "w2")])
+    conn.commit()
+    conn.close()
+    cfg = _Cfg(str(db))
+    monkeypatch.setattr(desktop, "_current", runtime)
+    assert sessions.reported_projects(cfg) == ["ada"]
+    assert desktop.project_repo(cfg, "ada")[0] == repo
+    with pytest.raises(RuntimeError, match="no checkout"):
+        desktop.project_repo(cfg, "muse")
+    # emdash's own runtime opens what emdash holds.
+    monkeypatch.setattr(desktop, "_current", desktop.EMDASH)
+    assert sessions.reported_projects(cfg) == ["ada", "moved", "muse"]
 
 
 def test_reports_none_when_emdash_cannot_be_read(tmp_path, caplog):

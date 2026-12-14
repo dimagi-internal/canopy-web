@@ -420,6 +420,25 @@ def list_projects(db_path: str) -> list[str]:
     return [r["name"] for r in rows if r["name"]]
 
 
+def list_checkouts(db_path: str) -> list[str]:
+    """READ-ONLY: the projects of `list_projects` whose registered checkout is a folder on
+    this box. A runtime that makes its own worktrees needs that folder; emdash can hold a
+    project with no repository workspace, or one whose folder is gone or on another machine.
+    Same contract as `list_projects`: a real read failure raises."""
+    if not _present(db_path):
+        return []
+    try:
+        with _db(db_path) as conn:
+            rows = conn.execute(
+                "SELECT p.name AS name, w.path AS path FROM projects p JOIN workspaces w "
+                "ON w.id = p.repository_workspace_id WHERE 1=1"
+                f"{_not_deleted(conn, 'projects', 'p')} ORDER BY p.name"
+            ).fetchall()
+    except sqlite3.Error as exc:
+        raise EmdashReadError(f"emdash project read failed: {exc}") from exc
+    return [r["name"] for r in rows if r["name"] and r["path"] and Path(r["path"]).is_dir()]
+
+
 def project_path(db_path: str, name: str) -> str | None:
     """READ-ONLY: the checkout emdash registers for project `name`, or None when it holds
     no such project. Raises EmdashReadError on a real read failure, like `list_projects`:
