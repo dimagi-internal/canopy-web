@@ -18376,8 +18376,10 @@ export interface paths {
          * Hand a failure investigation to a person
          * @description It needs a person: reassign its alert to them with a one-line `ask`,
          *     keeping it open. They are notified once; further repeats only count. `to` is
-         *     their email (default: the debugger agent's owner) and must be someone who
-         *     may handle investigations in its workspace. 409 when it is already resolved.
+         *     their email (default: the debugger agent's owner): someone who may handle
+         *     investigations in its workspace, or the owner of the agent or runner the latest
+         *     failure was on, if they read the logs of that agent's or runner's workspace.
+         *     409 when it is already resolved.
          */
         readonly post: operations["hand_off_failure_investigation"];
         readonly delete?: never;

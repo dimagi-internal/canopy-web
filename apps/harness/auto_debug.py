@@ -936,8 +936,11 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
         "runner it hit runs the fix; until then a recurrence on a runner without "
         "the fix only counts.",
         f"- NEEDS A PERSON: POST {base}/api/harness/failure-investigations/<id>/hand-off "
-        "(MCP `hand_off_failure_investigation`) with a one-line `ask` (and `to`, an "
-        "email, if not the owner). That is the one notification; the alert stays "
+        "(MCP `hand_off_failure_investigation`) with a one-line `ask` and `to`, the "
+        "email of the person who can do it: the failing agent's owner or the failing "
+        "runner's owner may be named (default: your own owner). Write the ask to that "
+        "person, in plain words; it is all their email says. "
+        "That is the one notification; the alert stays "
         "open with them. When they say they made the fix, check it against live "
         "state and resolve it yourself, saying in `note` what you checked: do not "
         "leave them a Mark resolved click.",
@@ -1023,6 +1026,32 @@ def hand_off(inv: FailureInvestigation, *, ask: str, to=None, by=None) -> Failur
     inv.save()
     sync_alert(inv, by=by)
     return inv
+
+
+def handling_workspace(user, inv: FailureInvestigation) -> str | None:
+    """The workspace `user` may be handed `inv` in, or None when they may not be.
+
+    The investigation's own workspace when they handle investigations there.
+    Otherwise the workspace of the agent or runner the LATEST failure was on, when
+    they own that agent or runner and read that workspace's logs: the one action a
+    failure needs (sign a laptop in, attach a vault) is often only theirs to take,
+    and the investigation is recorded in the debugger's workspace, where they need
+    not be a member. It grants nothing: they could already read those turns."""
+    from apps.workspaces import services as wsvc
+
+    if can_handle(user, inv.workspace_id):
+        return inv.workspace_id
+    tree = {inv.workspace_id} | wsvc.descendant_slugs({inv.workspace_id})
+    for model, field, names in ((Agent, "slug", inv.agents), (Runner, "name", inv.runners)):
+        latest = (names or [None])[-1]  # most recent last (`_add_occurrence`)
+        if not latest:
+            continue
+        owned = (model.objects.filter(**{field: latest}, owner=user, workspace_id__in=tree)
+                 .order_by("pk").values_list("workspace_id", flat=True))
+        for slug in owned:
+            if can_handle(user, slug):
+                return slug
+    return None
 
 
 def can_handle(user, workspace_slug: str) -> bool:

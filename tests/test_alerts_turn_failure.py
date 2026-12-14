@@ -86,7 +86,40 @@ def test_escalated_is_the_persons_with_the_ask(fleet, ada):
     (r,) = src.reconcile(timezone.now())
     assert (r.handler_agent, r.handler_user) == (None, fleet["jj"].pk)
     assert r.title.startswith("Needs you — turns keep failing for ace on cloud-ec2-2")
-    assert r.body.startswith("Sign Claude back in on cloud-ec2-2.") and r.ask == r.body.split("\n")[0]
+    # The person reads the ask, not the runner's raw error.
+    assert r.body == r.ask == "Sign Claude back in on cloud-ec2-2."
+    assert "delivered" not in r.title
+
+
+def test_a_hand_off_email_says_the_ask_once(fleet, ada, monkeypatch, django_capture_on_commit_callbacks):
+    sent = []
+    monkeypatch.setattr(alerts, "_send", lambda subject, text, html, to: sent.append((to, text, html)) or "sent")
+    _inv(fleet, handler=fleet["jj"], ask="Sign Claude back in on cloud-ec2-2.")
+    with django_capture_on_commit_callbacks(execute=True):
+        alerts.tick(timezone.now())
+    ((to, text, html),) = sent
+    assert to == "jj@dimagi.com"
+    assert text.count("Sign Claude back in") == 1 and html.count("Sign Claude back in") == 1
+    assert "delivered" not in text
+
+
+@pytest.mark.parametrize("owns", ["agent", "runner"])
+def test_an_owner_outside_the_debuggers_workspace_gets_the_alert_in_their_own(fleet, ada, owns):
+    """The owner of the agent or laptop that failed need not be in the debugger's
+    workspace: their alert is in the one they can read and close it in."""
+    owner = _user("owner")
+    child = Workspace.objects.create(slug="commcare", display_name="CommCare", created_by=owner, parent=fleet["ws"])
+    WorkspaceMembership.objects.create(workspace=child, user=owner, role=WorkspaceMembership.OWNER)
+    Agent.objects.create(slug="muse", name="Muse", workspace=child,
+                         owner=owner if owns == "agent" else fleet["jj"])
+    Runner.objects.create(name="laptop", kind=Runner.EMDASH, host="y", workspace=child, status=Runner.ONLINE,
+                          capabilities={}, owner=owner if owns == "runner" else fleet["jj"])
+    _inv(fleet, agents=["ace", "muse"], runners=["laptop"], handler=owner, ask="Sign in to Claude.")
+    alerts.tick(timezone.now())
+    alert = Alert.objects.get(kind=src.KIND)
+    assert alert.workspace_id == "commcare" and alert.handler_user_id == owner.pk
+    assert [a.id for a in alerts.visible_actions(alert, owner)] == ["open", "mark_resolved"]
+    assert alerts.visible_actions(alert, fleet["member"]) == []
 
 
 @pytest.mark.parametrize("occurrences, escalated, lead", [

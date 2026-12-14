@@ -21,7 +21,7 @@ from apps.events.models import Event
 from apps.harness import auto_debug, claim, services
 from apps.harness import initiator as who
 from apps.harness.models import FailureInvestigation, Runner, RunnerDrill, Turn, TurnEvent
-from apps.workspaces.models import WorkspaceMembership
+from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.workspaces.testing import a_member, a_user, a_workspace
 
 pytestmark = pytest.mark.django_db
@@ -483,6 +483,35 @@ def test_a_hand_off_to_someone_who_cannot_handle_it_is_refused(ada, ws, runner):
     assert r.status_code == 400, r.content
     inv.refresh_from_db()
     assert inv.status == FailureInvestigation.OPEN
+
+
+def test_a_failure_can_be_handed_to_the_owner_of_what_failed(ada, ws, runner):
+    """Signing a laptop in is its owner's to do, and they need not be in the
+    debugger's workspace. Owning an agent the latest failure was NOT on, or owning
+    it without reading its workspace's logs, is not enough."""
+    owner, editor = a_user("owner@dimagi.com"), a_user("editor@dimagi.com")
+    child = Workspace.objects.create(slug="child", display_name="Child", created_by=owner, parent=ws)
+    WorkspaceMembership.objects.create(workspace=child, user=owner, role=WorkspaceMembership.OWNER)
+    WorkspaceMembership.objects.create(workspace=child, user=editor, role=WorkspaceMembership.EDITOR)
+    Agent.objects.create(slug="muse", name="Muse", workspace=child, owner=owner)
+    Agent.objects.create(slug="other", name="Other", workspace=child, owner=editor)
+    _fail(_agent(ws, "ace"), runner, "boom")
+    inv = FailureInvestigation.objects.get()
+
+    def hand(to):
+        return _client(ada.owner).post(f"/api/harness/failure-investigations/{inv.pk}/hand-off",
+                                       data={"ask": "Sign in to Claude.", "to": to},
+                                       content_type="application/json")
+
+    FailureInvestigation.objects.filter(pk=inv.pk).update(agents=["muse", "ace"])
+    assert hand("owner@dimagi.com").status_code == 400
+    FailureInvestigation.objects.filter(pk=inv.pk).update(agents=["ace", "other"])
+    assert hand("editor@dimagi.com").status_code == 400
+    FailureInvestigation.objects.filter(pk=inv.pk).update(agents=["ace", "muse"])
+    r = hand("owner@dimagi.com")
+    assert r.status_code == 200, r.content
+    assert r.json()["handler_email"] == "owner@dimagi.com"
+    assert _alert(inv).workspace_id == "child"
 
 
 def test_no_two_debug_turns_for_one_failure_inside_30_minutes(ada, ws, runner):

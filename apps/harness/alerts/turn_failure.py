@@ -21,8 +21,11 @@ holds it, and handing it off assigns a person rather than resolving it (resolvin
 would clear the alert and re-arm the next escalation).
 
 The alert's workspace is where the debugger records the investigation, which may
-not be the failing agent's own workspace. The alert lives there on purpose, not in
-the subject's workspace: `auto_debug.can_handle`, the only gate on its actions, is asked about that same
+not be the failing agent's own workspace, except while a person has it who handles
+it as the failing agent's or runner's owner: then it is that agent's or runner's
+workspace (`auto_debug.handling_workspace`), where they can see and close it.
+Otherwise the alert lives in the investigation's workspace on purpose, not in
+the subject's: `auto_debug.can_handle`, the only gate on its actions, is asked about that same
 workspace, so an agent-workspace member who is not a log reader there would
 see an alert with nothing to do on it. The agent and runners are still named
 in its scopes, so their pages show it to those who can act.
@@ -41,8 +44,12 @@ Offered only to people who may read and resolve investigations there
 note is turn content. There is no single-failure page, so "open" goes to the
 agent's Turns tab (or the workspace activity log) where the failed turns are.
 
-The title names the agents and runners and the first sentence of the sample note,
-never an investigation id or fingerprint. An abort on the agent's own credentials
+A person's alert says what they are asked to do, in the debugger's words, and
+leaves the runner's raw error out: it stays on the investigation. Its title says
+only which agent failed where, plus whose login when that is the cause.
+
+Any other title names the agents and runners and the first sentence of the sample
+note, never an investigation id or fingerprint. An abort on the agent's own credentials
 (`turn_abort.abort_note`, "… failed on the agent's credentials: <error>") is said
 as what it is — whose login, for which service, and the error — not as a raw
 `mcp__plugin_…` tool id (investigation 38: "turns keep failing on cloud-ec2-live:
@@ -124,6 +131,8 @@ def title_for(inv) -> str:
         FailureInvestigation.PENDING_DEPLOY: f"Fix pending deploy {where}",
         FailureInvestigation.ESCALATED: f"Needs you — {subject} {where}",
     }.get(inv.status, f"{subject[0].upper()}{subject[1:]} {where}")
+    if inv.status in PERSON_STATUSES and inv.ask and not _CREDENTIAL_ABORT.search(inv.sample_note or ""):
+        return lead
     return f"{lead}: {_what_failed(inv)}"
 
 
@@ -176,11 +185,14 @@ def _handler(inv) -> tuple[int | None, int | None]:
 def raise_for(inv) -> Raise:
     agent_id, user_id = _handler(inv)
     body = (inv.sample_note or "")[:1000]
-    if inv.status in PERSON_STATUSES and inv.ask:
-        body = f"{inv.ask}\n\n{body}"
+    workspace = inv.workspace_id
+    if inv.status in PERSON_STATUSES:
+        body = inv.ask or body
+        if inv.handler is not None:
+            workspace = auto_debug.handling_workspace(inv.handler, inv) or workspace
     return Raise(
         subject_key=subject_key(inv),
-        workspace=inv.workspace_id,
+        workspace=workspace,
         title=title_for(inv),
         url=investigation_path(inv),
         scopes=_scopes(inv),
