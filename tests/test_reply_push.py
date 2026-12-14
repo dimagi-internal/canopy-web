@@ -413,3 +413,34 @@ def test_the_needs_route_says_where_replies_go_and_on_whose_word(w, declares):
     declares(reply_url="https://elsewhere.example.org/replies/")
     got = c.get(f"/api/workspaces/w1/host-sites/{w['app'].pk}/needs").json()["reply_push"]
     assert got["source"] == "" and got["url"] == "" and got["declared_reason"]
+
+
+def test_the_contact_turn_carries_its_answer_for_a_host_that_polls(w):
+    """A host that polls (no webhook, or the webhook's safety net) reads the same answer
+    the `final` push carries, not every piece of prose the turn wrote."""
+    turn = _turn(w)
+    _say(turn, "I'll read the thread to see the two messages the brief left out.")
+    _tool(turn)
+    _say(turn, "Thank you, that is a clear plan.")
+    running = w["c"].get(f"/api/contact/turns/{turn.pk}").json()
+    assert running["reply"] is None, "no answer while the turn runs"
+    _end(turn)
+    got = w["c"].get(f"/api/contact/turns/{turn.pk}").json()
+    assert got["status"] == "done" and got["reply"] == "Thank you, that is a clear plan."
+
+
+def test_a_turn_that_did_not_end_done_carries_no_answer(w):
+    turn = _turn(w)
+    _say(turn, "Let me check.")
+    _end(turn, Turn.FAILED)
+    assert w["c"].get(f"/api/contact/turns/{turn.pk}").json()["reply"] is None
+
+
+def test_a_sensitive_conversations_turn_carries_no_answer(w, monkeypatch):
+    from apps.harness import sensitivity
+
+    turn = _turn(w)
+    _say(turn, "Your result is ready.")
+    _end(turn)
+    monkeypatch.setattr(sensitivity, "is_sensitive", lambda obj: True)
+    assert w["c"].get(f"/api/contact/turns/{turn.pk}").json()["reply"] is None
