@@ -842,7 +842,7 @@ def test_a_menu_item_is_checked_for_shape_and_left_out_of_what_people_accept():
 
 
 def _menu(world, user=None) -> dict:
-    r = client(user or world["person"]).get("/api/local-apps/menu/")
+    r = client(user or world["person"]).get("/api/account-menu/")
     assert r.status_code == 200, r.content
     return r.json()
 
@@ -856,11 +856,12 @@ def test_a_menu_item_shows_only_once_its_person_turns_it_on(world):
     )
     assert r.status_code == 200, r.content
     menu = _menu(world)
-    assert menu["items"] == [{"app": "meeting-assistant", "app_name": "Meeting assistant", "key": "voice-session",
-                              "label": "Voice session", "path": "/listen/voice", "pick": "agent",
+    assert menu["items"] == [{"id": "local:meeting-assistant:voice-session", "kind": "local",
+                              "label": "Voice session", "path": "/listen/voice", "source": "Meeting assistant",
+                              "workspace": "", "workspace_name": "", "pick": "agent",
                               "agents": [{"slug": "helper", "name": "Helper", "workspace": "dimagi"}],
-                              "chosen": False, "links": [MEETING], "kind": "local", "workspace": "",
-                              "workspace_name": ""}]
+                              "chosen": False, "links": [MEETING], "pages": [], "page_menu": None,
+                              "local_app": "meeting-assistant", "local_item": "voice-session", "app_key": ""}]
     # Someone else's apps add nothing to your menu.
     assert _menu(world, world["other"])["items"] == []
 
@@ -871,7 +872,7 @@ def test_a_menu_item_shows_once_however_many_computers_have_the_app(world):
     world["laptop"] = Runner.objects.create(name="desk", kind=Runner.EMDASH, owner=world["person"])
     install(world, sub, {"agent": "helper", "voice_session": True})
     assert LocalAppInstallation.objects.filter(user=world["person"]).count() == 2
-    assert [i["key"] for i in _menu(world)["items"]] == ["voice-session"]
+    assert [i["local_item"] for i in _menu(world)["items"]] == ["voice-session"]
 
 
 def test_a_withdrawn_app_adds_nothing_to_the_menu(world):
@@ -882,13 +883,13 @@ def test_a_withdrawn_app_adds_nothing_to_the_menu(world):
 
 
 def test_the_menu_is_only_for_the_person():
-    assert Client().get("/api/local-apps/menu/").status_code in (401, 403)
-    assert Client().get("/api/local-apps/menu/agents/").status_code in (401, 403)
+    assert Client().get("/api/account-menu/").status_code in (401, 403)
+    assert Client().get("/api/account-menu/agents/").status_code in (401, 403)
 
 
 def _choose(world, agents, user=None, item="voice-session"):
     return client(user or world["person"]).put(
-        f"/api/local-apps/menu/meeting-assistant/{item}/agents", {"agents": agents}, content_type=J
+        f"/api/account-menu/local/meeting-assistant/{item}/agents", {"agents": agents}, content_type=J
     )
 
 
@@ -896,7 +897,7 @@ def test_a_person_chooses_which_agents_a_menu_item_lists(world):
     install(world, released(world, with_menu()), {"agent": "helper", "voice_session": True})
     scribe = Agent.objects.create(slug="scribe", name="Scribe", workspace=world["ws"], owner=world["person"],
                                   user=User.objects.create_user("scribe-bot", "scribe@dimagi-ai.com", "pw"))
-    r = client(world["person"]).get("/api/local-apps/menu/agents/")
+    r = client(world["person"]).get("/api/account-menu/agents/")
     assert [a["slug"] for a in r.json()["agents"]] == ["helper", "scribe"]
     assert [a["slug"] for a in _menu(world)["items"][0]["agents"]] == ["helper", "scribe"]
 

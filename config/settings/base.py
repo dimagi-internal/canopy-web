@@ -101,6 +101,7 @@ INSTALLED_APPS = [
     "apps.dynamic_views",
     "apps.workspace_apps",
     "apps.local_apps",
+    "apps.account_menu",
     "apps.meetings",
     "apps.listen",
     "apps.mcp",

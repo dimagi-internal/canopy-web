@@ -20,7 +20,6 @@ from ninja import Router
 from apps.api.auth import session_auth
 from apps.api.route_gates import gate
 from apps.connections import declarations
-from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
 from . import access, browser
@@ -43,30 +42,9 @@ def _rows(user, installations, url: str) -> list[dict]:
 
 
 def _each_installation(request: HttpRequest, rows_for) -> list[dict]:
-    """`rows_for(user, installations)` over every enabled app with a `browser` key in the
-    caller's workspaces (each organisation once), then a guest's own apps, deduplicated."""
-    user = request.user
-    with_browser = (AppInstallation.objects.filter(enabled=True, manifest__has_key="browser")
-                    .select_related("workspace"))
-
-    def read():
-        return rows_for(user, with_browser.filter(workspace_id__in=wsvc.request_workspace_slugs(request)))
-
-    rows = wsvc.each_organisation(request, read)
-    # A guest's apps: only the workspaces they are a guest of, only the apps their scope names.
-    for slug, scope in wsvc.guest_scopes(user).items():
-        keys = list((scope.get("apps") or {}))
-        if keys:
-            rows.extend(rows_for(user, with_browser.filter(workspace_id=slug, key__in=keys)))
-    seen, out = set(), []
-    for r in rows:
-        inst = r["inst"]
-        ident = (inst.workspace_id, inst.key, r.get("page"))
-        if ident in seen:  # an organisation's run can overlap another's subtree
-            continue
-        seen.add(ident)
-        out.append(r)
-    return out
+    """`rows_for(user, installations)` over every app with a `browser` key the caller may open
+    (`access.openable_across`: each organisation once, then a guest's own apps)."""
+    return rows_for(request.user, access.openable_across(request, AppInstallation.objects.filter(manifest__has_key="browser")))
 
 
 def _ws_name(inst) -> str:
