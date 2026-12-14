@@ -32,6 +32,8 @@ from asgiref.sync import sync_to_async
 from fastmcp.server.dependencies import get_access_token, get_http_headers
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
+from apps.tokens import kinds
+
 logger = logging.getLogger(__name__)
 
 #: Claude Code: a tool listed with this `_meta` key true is never deferred behind tool search.
@@ -50,7 +52,7 @@ ORIENTATION = (
 #: The credentials a situation is worked out for: an agent's or a person's own login (a PAT,
 #: an OAuth token, a per-turn login) and a turn's caller token. Never an act-as-you or a
 #: host-grant token: those are a person's, borrowed for a narrow purpose.
-_RESOLVED_METHODS = frozenset({"pat", "caller_token"})
+_RESOLVED_METHODS = frozenset({kinds.PAT, kinds.CALLER_TOKEN})
 
 
 def _claims() -> dict:
@@ -76,10 +78,10 @@ def request_turn(claims: dict):
     from apps.harness.models import Turn  # noqa: PLC0415 — apps load after the MCP server imports this
 
     related = ("agent", "chat_session", "chat_session__agent", "initiator_user")
-    if claims.get("auth_method") == "caller_token":
+    if claims.get("auth_method") == kinds.CALLER_TOKEN:
         tid = _uuid(claims.get("turn_id"))
         return Turn.objects.select_related(*related).filter(pk=tid).first() if tid else None
-    if claims.get("auth_method") != "pat" or claims.get("user_id") is None:
+    if claims.get("auth_method") != kinds.PAT or claims.get("user_id") is None:
         return None
     user = get_user_model().objects.filter(pk=claims["user_id"], is_active=True).first()
     if user is None:
@@ -146,12 +148,12 @@ async def _callable(tools, claims: dict) -> list:
         return []
     try:
         lean = await sync_to_async(turn_scope.lean_listing, thread_sensitive=True)(
-            claims if claims.get("auth_method") == "caller_token" else None)
+            claims if claims.get("auth_method") == kinds.CALLER_TOKEN else None)
     except Exception:  # noqa: BLE001 — as the listing: never refused for this
         lean = False
     if lean:
         tools = [t for t in tools if turn_scope.lean_page_tool(t.name)]
-    if claims.get("auth_method") != "caller_token":
+    if claims.get("auth_method") != kinds.CALLER_TOKEN:
         return tools
     kept = []
     for t in tools:
