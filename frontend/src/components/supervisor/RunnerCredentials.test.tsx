@@ -35,6 +35,7 @@ const ops = vi.hoisted(() => ({
   makeWorkspaceVaultKey: vi.fn(),
   grantWorkspaceVaultPending: vi.fn(),
   sealWorkspaceVaultValue: vi.fn(),
+  revealWorkspaceVaultValue: vi.fn(),
   stepUpAndUnlock: vi.fn(),
   unlockVaultKey: vi.fn(),
 }))
@@ -308,11 +309,20 @@ describe('a shared credential list', () => {
       ],
       runners: [{ id: 'r1', name: 'cloud-ec2-2-marsh', workspace: 'marsh' }, { id: 'r2', name: 'dimagi-0abc', workspace: 'dimagi' }],
       vaults: [
-        { vault_id: 'vd', name: 'jj credentials', workspace: 'dimagi', root: 'dimagi', kv: 1, missing: [] },
-        { ...marshVault, workspace: 'marsh', root: 'marsh', missing: ['claude-token:tt'] },
+        { vault_id: 'vd', name: 'jj credentials', workspace: 'dimagi', root: 'dimagi', kv: 1, missing: [],
+          can_read: false, can_write: false },
+        { ...marshVault, workspace: 'marsh', root: 'marsh', missing: ['claude-token:tt'],
+          can_read: false, can_write: false },
       ],
     },
   })
+  /** The same set, with what you could do by hand in each tree's vault. */
+  const withAccess = (dimagi: Partial<{ can_read: boolean; can_write: boolean; missing: string[] }>,
+    marsh: Partial<{ can_read: boolean; can_write: boolean; kv: number }>): CredentialStatus => {
+    const s = onSet()
+    const [d, m] = s.credential_set!.vaults
+    return { ...s, credential_set: { ...s.credential_set!, vaults: [{ ...d, ...dimagi }, { ...m, ...marsh }] } }
+  }
 
   it('names the set, its list, who reads it, and what this tree has no value for yet', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(onSet())
@@ -346,6 +356,43 @@ describe('a shared credential list', () => {
     expect(busy.textContent).toContain('has credentials of its own')
     fireEvent.change(pick, { target: { value: 'r3' } })
     await waitFor(() => expect(api.setRunnerCredentialSet).toHaveBeenCalledWith('r3', 's1'))
+  })
+
+  describe('copying a value this tree lacks from another tree', () => {
+    const ME = { userId: '1' }
+    beforeEach(() => {
+      vaultApi.getKeyset.mockResolvedValue({ exists: true })
+      ops.stepUpAndUnlock.mockResolvedValue(ME)
+      ops.revealWorkspaceVaultValue.mockResolvedValue('opened-in-browser')
+      ops.sealWorkspaceVaultValue.mockResolvedValue({ kv: 1, names: ['claude-token:tt'] })
+    })
+
+    it('opens it from the tree that has it and seals it into this one, in the browser', async () => {
+      api.getRunnerCredentialStatus.mockResolvedValue(withAccess({ can_read: true }, { can_write: true }))
+      render(<RunnerCredentials runnerId="r1" />)
+      const button = await screen.findByTestId('cred-set-copy-claude-token:tt')
+      expect(button.textContent).toBe('Copy the token from dimagi')
+      expect(screen.getByTestId('cred-set-missing').textContent).toContain('copy it from another tree')
+      fireEvent.click(button)
+      await waitFor(() => expect(ops.sealWorkspaceVaultValue)
+        .toHaveBeenCalledWith('vm', 'claude-token:tt', 'opened-in-browser', ME))
+      expect(ops.revealWorkspaceVaultValue).toHaveBeenCalledWith('vd', 'claude-token:tt', ME)
+      // Then the list is read again, so the entry shows its value.
+      await waitFor(() => expect(api.getRunnerCredentialStatus).toHaveBeenCalledTimes(2))
+    })
+
+    it.each([
+      ['you cannot open the other tree\'s values', withAccess({ can_read: false }, { can_write: true })],
+      ['you cannot seal into this tree', withAccess({ can_read: true }, { can_write: false })],
+      ['this tree has no key yet', withAccess({ can_read: true }, { can_write: true, kv: 0 })],
+      ['no other tree has the value either', withAccess({ can_read: true, missing: ['claude-token:tt'] }, { can_write: true })],
+    ])('offers no copy when %s', async (_why, s) => {
+      api.getRunnerCredentialStatus.mockResolvedValue(s)
+      render(<RunnerCredentials runnerId="r1" />)
+      await screen.findByTestId('cred-set')
+      expect(screen.queryByTestId('cred-set-copy-claude-token:tt')).toBeNull()
+      expect(ops.revealWorkspaceVaultValue).not.toHaveBeenCalled()
+    })
   })
 
   it('stops reading it after asking', async () => {

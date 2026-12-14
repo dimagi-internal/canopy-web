@@ -66,7 +66,7 @@ def order_runner_credentials(request: HttpRequest, runner_id: uuid.UUID, payload
         harness_runners.order_runner_credentials(runner, payload.keys, by=request.user)
     except harness_runners.LoginOrderRefused as exc:
         raise HttpError(422, str(exc)) from exc
-    return harness_runners.runner_credential_status(runner)
+    return harness_runners.runner_credential_status(runner, request.user)
 
 
 @router.post("/runners/{runner_id}/credentials/recheck", response=RunnerCredentialRecheckOut,
@@ -93,7 +93,7 @@ def update_runner_credential(request: HttpRequest, runner_id: uuid.UUID, key: st
     runner = _list_admin_or_404(request, runner_id)
     if not harness_runners.update_runner_credential(runner, key, name=payload.name, by=request.user):
         raise HttpError(404, "no such token or API key on this runner")
-    return harness_runners.runner_credential_status(runner)
+    return harness_runners.runner_credential_status(runner, request.user)
 
 
 @router.delete("/runners/{runner_id}/credentials/{key}", response=RunnerCredentialStatusOut,
@@ -110,7 +110,7 @@ def remove_runner_credential(request: HttpRequest, runner_id: uuid.UUID, key: st
         raise HttpError(422, str(exc)) from exc
     if not removed:
         raise HttpError(404, "no such credential on this runner")
-    return harness_runners.runner_credential_status(runner)
+    return harness_runners.runner_credential_status(runner, request.user)
 
 
 @router.post("/runners/{runner_id}/credential/swap", response=RunnerCredentialStatusOut,
@@ -121,7 +121,7 @@ def swap_runner_logins(request: HttpRequest, runner_id: uuid.UUID):
     token ran a turn its first could not."""
     runner = _list_admin_or_404(request, runner_id)
     harness_runners.swap_runner_logins(runner, updated_by=request.user)
-    return harness_runners.runner_credential_status(runner)
+    return harness_runners.runner_credential_status(runner, request.user)
 
 
 @router.post("/runners/{runner_id}/logins", response=RunnerCredentialStatusOut,
@@ -136,7 +136,7 @@ def add_runner_login(request: HttpRequest, runner_id: uuid.UUID):
         harness_runners.add_runner_login(runner, by=request.user)
     except harness_runners.CredentialRefused as exc:
         raise HttpError(409, str(exc)) from exc
-    return harness_runners.runner_credential_status(runner)
+    return harness_runners.runner_credential_status(runner, request.user)
 
 
 # The fixed paths are declared before `/logins/{key}`, which would match them.
@@ -150,7 +150,7 @@ def order_runner_logins(request: HttpRequest, runner_id: uuid.UUID, payload: Run
         harness_runners.order_runner_logins(runner, payload.keys)
     except harness_runners.LoginOrderRefused as exc:
         raise HttpError(422, str(exc)) from exc
-    return harness_runners.runner_credential_status(runner)
+    return harness_runners.runner_credential_status(runner, request.user)
 
 
 @router.post("/runners/{runner_id}/logins/report", response=RunnerCredentialStatusOut,
@@ -161,7 +161,7 @@ def report_runner_logins(request: HttpRequest, runner_id: uuid.UUID, payload: Ru
     runner = runner_or_404(request, runner_id)
     harness_runners.report_runner_logins(
         runner, [r.dict() for r in payload.logins], adopt_default=payload.adopt_default)
-    return harness_runners.runner_credential_status(runner)
+    return harness_runners.runner_credential_status(runner, request.user)
 
 
 @router.put("/runners/{runner_id}/slash-commands", response={204: None},
@@ -189,7 +189,7 @@ def remove_runner_login(request: HttpRequest, runner_id: uuid.UUID, key: str):
         raise HttpError(422, str(exc)) from exc
     if not removed:
         raise HttpError(404, "no such login on this runner")
-    return harness_runners.runner_credential_status(runner)
+    return harness_runners.runner_credential_status(runner, request.user)
 
 
 @router.get("/runners/{runner_id}/credential/status", response=RunnerCredentialStatusOut,
@@ -203,7 +203,7 @@ def get_runner_credential_status(request: HttpRequest, runner_id: uuid.UUID):
     A read must not write: a no-op POST would bump `updated_at`/`updated_by` and
     destroy the one signal that says when a credential was last actually rotated."""
     runner = runner_admin_or_404(request, runner_id)
-    return harness_runners.runner_credential_status(runner)
+    return harness_runners.runner_credential_status(runner, request.user)
 
 
 @router.get("/runners/{runner_id}/credential", response=RunnerCredentialOut,

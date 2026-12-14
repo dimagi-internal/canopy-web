@@ -57,7 +57,7 @@ def list_runner_credential_sets(request: HttpRequest):
     """Every credential set you own: the runners reading it, and the vault each
     workspace tree's runners read its values from, with the entries that vault has no
     value for yet."""
-    return [credential_sets.summary(s) for s in credential_sets.owned_by(request.user)]
+    return [credential_sets.summary(s, request.user) for s in credential_sets.owned_by(request.user)]
 
 
 @router.post("/", response={201: RunnerCredentialSetOut},
@@ -81,7 +81,7 @@ def create_runner_credential_set(request: HttpRequest, payload: RunnerCredential
         raise zk_problem(exc) from exc
     events_audit.note_change(scope=f"runner:{runner.name}:credential-set", before={"credential_set": None},
                              after={"credential_set": cset.name}, workspace=runner.workspace)
-    return Status(201, credential_sets.summary(cset))
+    return Status(201, credential_sets.summary(cset, request.user))
 
 
 @router.put("/runners/{runner_id}", response=RunnerCredentialStatusOut,
@@ -116,4 +116,4 @@ def set_runner_credential_set(request: HttpRequest, runner_id: uuid.UUID, payloa
     after = runner.credential_set.name if runner.credential_set_id else None
     events_audit.note_change(scope=f"runner:{runner.name}:credential-set", before={"credential_set": before},
                              after={"credential_set": after}, workspace=runner.workspace)
-    return harness_runners.runner_credential_status(runner)
+    return harness_runners.runner_credential_status(runner, request.user)

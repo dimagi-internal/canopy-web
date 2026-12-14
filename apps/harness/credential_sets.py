@@ -164,12 +164,39 @@ def leave(runner: Runner, *, by) -> None:
     harness_runners.touch_list(runner, by)
 
 
-def summary(cset: RunnerCredentialSet) -> dict:
-    """What a Credentials tab says about the set a runner reads: who else reads it, and
-    each tree's vault with the names it holds a value for."""
+def your_access(vaults: list, user) -> dict:
+    """`{vault pk: (can_read, can_write)}`: whether `user` could, by hand in their
+    browser, open a value of each vault and seal one into it. It asks the routes' own
+    checks: reading a value's ciphertext (`GET /api/vaults/{id}/zk?values=true`) and
+    sealing one (`PUT /api/vaults/{id}/zk/values`, plus a passkey step-up there) each
+    need someone who manages the vault (`vault_members.manages`). And a browser opens
+    or seals a value only with its person's own copy of the vault's current key, so a
+    vault with no key yet, or no copy for them, is neither. Display only: the routes
+    still check every call."""
+    from apps.agents.credentials import vault_members  # noqa: PLC0415 — agents imports harness
+    from apps.agents.models import VaultKeyWrap  # noqa: PLC0415 — with it
+
+    if user is None or not getattr(user, "is_authenticated", False):
+        return {}
+    copies = set(VaultKeyWrap.objects.filter(vault__in=vaults, kind=VaultKeyWrap.MEMBER, user=user)
+                 .values_list("vault_id", "kv"))
+    out = {}
+    for v in vaults:
+        keyed = bool(v.kv) and (v.pk, v.kv) in copies
+        manages = keyed and vault_members.manages(v, user)
+        out[v.pk] = (manages, manages)  # read and write share the vault-admin gate today
+    return out
+
+
+def summary(cset: RunnerCredentialSet, user=None) -> dict:
+    """What a Credentials tab says about the set a runner reads: who else reads it,
+    each tree's vault with the names it holds a value for, and whether `user` could
+    open that vault's values and seal into it (`your_access`) — what lets them copy a
+    value one tree has into a tree that lacks it, in their own browser."""
     from apps.agents.models import VaultSecret  # noqa: PLC0415 — agents imports harness
 
     vaults = vaults_of(cset)
+    access = your_access(vaults, user)
     held: dict = {}
     for vault_id, name in VaultSecret.objects.filter(vault__in=vaults).values_list("vault_id", "name"):
         held.setdefault(vault_id, set()).add(name)
@@ -184,7 +211,9 @@ def summary(cset: RunnerCredentialSet) -> dict:
         "candidates": candidates(cset),
         "vaults": [{"vault_id": str(v.pk), "name": v.name, "workspace": v.workspace_id,
                     "root": _root(v.workspace_id), "kv": v.kv,
-                    "missing": [n for n in names if n not in held.get(v.pk, set())]} for v in vaults],
+                    "missing": [n for n in names if n not in held.get(v.pk, set())],
+                    "can_read": access.get(v.pk, (False, False))[0],
+                    "can_write": access.get(v.pk, (False, False))[1]} for v in vaults],
     }
 
 

@@ -49412,6 +49412,16 @@ export interface components {
              * @default []
              */
             readonly missing: readonly string[];
+            /**
+             * Can Read
+             * @default false
+             */
+            readonly can_read: boolean;
+            /**
+             * Can Write
+             * @default false
+             */
+            readonly can_write: boolean;
         };
         /**
          * RunnerCredentialSetIn

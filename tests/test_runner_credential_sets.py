@@ -13,7 +13,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.credentials import workspace_vaults
-from apps.agents.models import Vault, VaultAttachment, VaultSecret
+from apps.agents.models import Vault, VaultAttachment, VaultKeyWrap, VaultSecret
 from apps.harness import credential_sets, fleets
 from apps.harness import runners as harness_runners
 from apps.harness.models import Runner, RunnerCredentialSet, RunnerLogin
@@ -271,3 +271,104 @@ def test_a_set_names_its_entries_and_the_runners_you_could_add(fleet):
     assert _choose(fleet, free, cset).status_code == 200
     again = {c["name"] for c in fleet["client"].get(SETS).json()[0]["candidates"]}
     assert "free-box" not in again
+
+
+# ── copying a value from one tree's vault into another's ──────────────────────
+# The browser opens the value with the person's own copy of the source vault's key and
+# seals it for the target's; canopy-web sees ciphertext only. The set says, per vault,
+# whether the asker could do each half by hand, and the vault routes still check both.
+
+def _two_trees(fleet):
+    """A set whose dimagi-tree vault holds the token's value and whose marsh-tree vault
+    does not, both keyed (kv 1)."""
+    dimagi_vault = _with_token(fleet["runner"])
+    cset = _share(fleet, fleet["runner"])
+    marsh = _runner(fleet, name="cloud-ec2-2-marsh", ws=_family(fleet),
+                    capabilities={"serves": {"kind": "tree", "root": "marsh"}})
+    assert _choose(fleet, marsh, cset).status_code == 200
+    [marsh_vault] = workspace_vaults.runner_vaults(marsh)
+    Vault.objects.filter(pk=marsh_vault.pk).update(kv=1)
+    marsh_vault.refresh_from_db()
+    return cset, marsh, dimagi_vault, marsh_vault
+
+
+def _copy_for(user, *vaults):
+    for v in vaults:
+        VaultKeyWrap.objects.create(vault=v, kv=v.kv, kind=VaultKeyWrap.MEMBER, user=user, wrap={"ct": "x"})
+
+
+def _access(body) -> dict:
+    return {v["root"]: (v["can_read"], v["can_write"]) for v in body["credential_set"]["vaults"]}
+
+
+def test_a_set_says_where_you_could_open_and_seal_its_values(fleet):
+    cset, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
+    # You manage both vaults, but hold a copy of neither key: a browser could do neither half.
+    assert _access(_status(fleet, marsh)) == {"connect": (False, False), "marsh": (False, False)}
+
+    _copy_for(fleet["user"], dimagi_vault)
+    assert _access(_status(fleet, marsh)) == {"connect": (True, True), "marsh": (False, False)}
+
+    _copy_for(fleet["user"], marsh_vault)
+    body = _status(fleet, marsh)
+    assert _access(body) == {"connect": (True, True), "marsh": (True, True)}
+    by_root = {v["root"]: v for v in body["credential_set"]["vaults"]}
+    assert by_root["marsh"]["missing"] == ["claude-token:aaaa0001"] and by_root["connect"]["missing"] == []
+    # The list of your sets says the same.
+    assert {v["root"]: v["can_read"] for v in fleet["client"].get(SETS).json()[0]["vaults"]} == \
+        {"connect": True, "marsh": True}
+
+    # A copy of an older key opens nothing now: after a rotation it no longer counts.
+    Vault.objects.filter(pk=marsh_vault.pk).update(kv=2)
+    assert _access(_status(fleet, marsh))["marsh"] == (False, False)
+
+
+def test_holding_a_copy_is_not_enough_without_managing_the_vault(fleet):
+    cset, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
+    sam = get_user_model().objects.create_user(username="sam", email="sam@dimagi.com")
+    for ws in (fleet["ws"], marsh.workspace):
+        WorkspaceMembership.objects.create(workspace=ws, user=sam, role=WorkspaceMembership.EDITOR)
+    harness_runners.grant_runner_admin(marsh, sam)
+    _copy_for(sam, dimagi_vault, marsh_vault)
+    client = Client()
+    client.force_login(sam)
+    grant_step_up(client)
+    body = client.get(f"/api/harness/runners/{marsh.pk}/credential/status").json()
+    assert _access(body) == {"connect": (False, False), "marsh": (False, False)}
+
+
+def test_the_vault_routes_still_check_both_halves_of_a_copy(fleet):
+    cset, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
+    sam = get_user_model().objects.create_user(username="sam", email="sam@dimagi.com")
+    for ws in (fleet["ws"], marsh.workspace):
+        WorkspaceMembership.objects.create(workspace=ws, user=sam, role=WorkspaceMembership.EDITOR)
+    client = Client()
+    client.force_login(sam)
+    grant_step_up(client)
+    seal = {"kv": 1, "values": [{"name": "claude-token:aaaa0001", "value_zk": ZK}]}
+
+    # Someone who does not manage the source vault gets none of its ciphertext…
+    assert client.get(f"/api/vaults/{dimagi_vault.pk}/zk", {"values": "true"}).status_code in (403, 404)
+    # …and seals nothing into the target vault.
+    res = client.put(f"/api/vaults/{marsh_vault.pk}/zk/values", data=seal, content_type="application/json")
+    assert res.status_code in (403, 404)
+    assert not VaultSecret.objects.filter(vault=marsh_vault).exists()
+
+    # The person who manages both reads one and seals into the other.
+    got = fleet["client"].get(f"/api/vaults/{dimagi_vault.pk}/zk", {"values": "true"})
+    assert got.status_code == 200 and "claude-token:aaaa0001" in got.json()["values"]
+    res = fleet["client"].put(f"/api/vaults/{marsh_vault.pk}/zk/values", data=seal,
+                              content_type="application/json")
+    assert res.status_code == 200, res.content
+    assert [e["has_value"] for e in _status(fleet, marsh)["credentials"]] == [True]
+
+
+def test_sealing_from_a_browser_still_needs_a_passkey_step_up(fleet):
+    cset, marsh, dimagi_vault, marsh_vault = _two_trees(fleet)
+    client = Client()
+    client.force_login(fleet["user"])  # no step-up
+    res = client.put(f"/api/vaults/{marsh_vault.pk}/zk/values",
+                     data={"kv": 1, "values": [{"name": "claude-token:aaaa0001", "value_zk": ZK}]},
+                     content_type="application/json")
+    assert res.status_code == 403 and "step_up" in res.content.decode()
+    assert not VaultSecret.objects.filter(vault=marsh_vault).exists()

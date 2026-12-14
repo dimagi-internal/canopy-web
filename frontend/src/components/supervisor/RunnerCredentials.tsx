@@ -252,6 +252,7 @@ export function RunnerCredentials({ runnerId, workspace = null, signedIn = null,
           status={status}
           busy={busy}
           write={write}
+          unlock={unlock}
         />
       )}
 

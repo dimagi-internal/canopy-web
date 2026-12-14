@@ -8,6 +8,22 @@ import {
   type RunnerCredentialSet,
 } from '@/api/harness'
 import { smallButton } from '@/components/supervisor/CredentialKeyForms'
+import { revealWorkspaceVaultValue, sealWorkspaceVaultValue, type Unlocked } from '@/vault/operations'
+
+type SetVault = RunnerCredentialSet['vaults'][number]
+
+/** For each value `here` lacks, another tree's vault of the set to copy it from: one
+ *  that holds it, when you could open that vault's values (`can_read`) and seal into
+ *  `here` (`can_write`) — both halves you could do by hand. Empty for anyone else. */
+export function copySources(cset: RunnerCredentialSet, here: SetVault | undefined): { name: string; from: SetVault }[] {
+  if (!here?.can_write || here.kv === 0) return []
+  const out: { name: string; from: SetVault }[] = []
+  for (const name of here.missing) {
+    const from = cset.vaults.find((v) => v.vault_id !== here.vault_id && v.can_read && v.kv > 0 && !v.missing.includes(name))
+    if (from) out.push({ name, from })
+  }
+  return out
+}
 
 /** What a set's list holds, in order: each entry's name, or its kind when it has none. */
 function entriesLine(cset: RunnerCredentialSet): string {
@@ -22,11 +38,13 @@ function entriesLine(cset: RunnerCredentialSet): string {
  *  it. A runner on a set reads the set's list — in any workspace tree — and its VALUES
  *  from its own tree's vault: a vault never serves two trees, so each tree's vault holds
  *  its own copy of each value. A runner reading its own list can become a set, or read one. */
-export function CredentialSetRow({ runnerId, status, busy, write }: {
+export function CredentialSetRow({ runnerId, status, busy, write, unlock }: {
   runnerId: string
   status: CredentialStatus
   busy: boolean
   write: (fn: () => Promise<CredentialStatus>, fallback: string) => Promise<boolean>
+  /** Your vault key, to open a value in one tree's vault and seal it into another's. */
+  unlock: () => Promise<Unlocked>
 }): JSX.Element {
   const [sets, setSets] = useState<RunnerCredentialSet[] | null>(null)
   const cset = status.credential_set ?? null
@@ -41,6 +59,18 @@ export function CredentialSetRow({ runnerId, status, busy, write }: {
       if (!window.confirm(`Take this runner off ${cset.name}? It goes back to a list of its own, empty until you add to it.`)) return
       return write(() => setRunnerCredentialSet(runnerId, null), 'Failed to leave the set')
     }
+    const copies = copySources(cset, here)
+    const label = (name: string) => {
+      const e = (status.credentials ?? []).find((c) => c.vault_secret === name)
+      return e?.name || (e?.kind === 'api_key' ? 'the API key' : e ? 'the token' : name)
+    }
+    // Opened with your copy of the source vault's key and sealed for this tree's, here in
+    // the browser: canopy-web stores and hands out ciphertext only, never the value.
+    const copy = (name: string, from: SetVault) => here && write(async () => {
+      const me = await unlock()
+      await sealWorkspaceVaultValue(here.vault_id, name, await revealWorkspaceVaultValue(from.vault_id, name, me), me)
+      return getRunnerCredentialStatus(runnerId)
+    }, `Failed to copy the value from ${from.root}`)
     const add = (id: string) => write(async () => {
       await setRunnerCredentialSet(id, cset.id)
       return getRunnerCredentialStatus(runnerId)
@@ -80,9 +110,20 @@ export function CredentialSetRow({ runnerId, status, busy, write }: {
         {here && here.missing.length > 0 && (
           <span className="text-[11px] text-warning" data-testid="cred-set-missing">
             {here.missing.length === 1 ? '1 entry has' : `${here.missing.length} entries have`} no value in
-            this tree yet: get a token or add the key below.
+            this tree yet: {copies.length ? 'copy it from another tree, or ' : ''}get a token or add the key below.
           </span>
         )}
+        {copies.map(({ name, from }) => (
+          <div key={name} className="flex flex-wrap items-center gap-2" data-testid={`cred-set-copy-row-${name}`}>
+            <button type="button" onClick={() => void copy(name, from)} disabled={busy}
+              data-testid={`cred-set-copy-${name}`} className={smallButton}>
+              Copy {label(name)} from {from.root}
+            </button>
+            <span className="text-[11px] text-foreground-subtle">
+              opened and sealed again in this browser; canopy-web never sees the value
+            </span>
+          </div>
+        ))}
         {elsewhere.map((v) => (
           <span key={v.vault_id} className="text-[11px] text-foreground-subtle" data-testid={`cred-set-tree-${v.root}`}>
             {v.root}: {v.kv === 0 ? 'no key yet' : v.missing.length ? `${v.missing.length} missing` : 'every value set'}

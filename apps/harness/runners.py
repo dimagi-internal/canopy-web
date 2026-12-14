@@ -324,9 +324,10 @@ def _held(entry, held: set[str]) -> bool:
     return entry is not None and entry.vault_secret_name in held
 
 
-def runner_credential_status(runner) -> dict:
+def runner_credential_status(runner, user=None) -> dict:
     """Masked view — which credentials are held, never their values. Names are
-    not secrets, so they ride along."""
+    not secrets, so they ride along. `user` is who asks: their set's vaults say
+    whether they could copy a value between trees (`credential_sets.your_access`)."""
     from apps.agents.credentials import workspace_vaults  # noqa: PLC0415 — cycle: it imports this module
 
     from . import credential_sets  # noqa: PLC0415 — cycle: it imports this module
@@ -345,7 +346,8 @@ def runner_credential_status(runner) -> dict:
                          "vault_secret": e.vault_secret_name,
                          "reported_at": e.reported_at} for e in entries],
         "vaults": [{"vault_id": str(v.pk), "name": v.name, "kv": v.kv} for v in vaults],
-        "credential_set": credential_sets.summary(runner.credential_set) if runner.credential_set_id else None,
+        "credential_set": (credential_sets.summary(runner.credential_set, user)
+                           if runner.credential_set_id else None),
         "logins": [{"key": e.key, "account": e.account, "signed_in": e.signed_in, "cli": e.cli,
                     "reported_at": e.reported_at} for e in entries if e.kind == RunnerLogin.LOGIN],
         "has_claude_token": _held(slots["claude_token"], held),
