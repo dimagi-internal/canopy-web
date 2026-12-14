@@ -206,6 +206,31 @@ def test_a_site_honours_reservations(site, pool):
     assert r.status_code == 200 and r.json()["lease"]["reservation"] == "demo"
 
 
+def test_the_agent_acting_through_a_site_always_may(site, pool, tenancy):
+    """The site names the agent by its login's email; `holders` need not list it."""
+    _reserve(pool, slots=["worker-4"], holders=["jo@dimagi.com"])
+    r = _site_call(site, "acquire", slot="worker-4", holder="ACE", reservation="demo", person="ACE@dimagi-ai.com")
+    assert r.status_code == 200, r.content
+    assert r.json()["lease"]["reservation"] == "demo"
+
+
+def test_only_the_linked_login_is_the_agent_to_a_site(site, pool, tenancy):
+    """Not whatever `Agent.email` says (free text), and nobody when no login is linked."""
+    _reserve(pool, slots=["worker-4"], holders=["jo@dimagi.com"])
+    agent = tenancy["agent"]
+    agent.email = "al@dimagi.com"
+    agent.save(update_fields=["email"])
+
+    def take(person):
+        return _site_call(site, "acquire", slot="worker-4", holder="x", reservation="demo", person=person).status_code
+
+    assert take("al@dimagi.com") == 403
+    agent.user = None
+    agent.save(update_fields=["user"])
+    assert take("ace@dimagi-ai.com") == 403
+    assert take("") == 403
+
+
 def test_a_site_reaches_only_what_it_was_allowed(site, pool, tenancy):
     other = generate_private_key("EdDSA")
     assert _site_call(other, "list").status_code == 401  # not the site's key

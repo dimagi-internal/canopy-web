@@ -373,7 +373,7 @@ def acquire(agent, name: str, *, params: dict | None, turn_id=None, by=None, hol
     if is_pool(cap):
         acting = reservations.resolve(
             cap, reservation, email=person if site else (getattr(by, "email", "") or ""),
-            agent_login=(not site) and agent.is_own_login(by))
+            agent_login=agent.is_own_login_email(person) if site else agent.is_own_login(by))
         reservations.check_requested_slot(cap, resolved.get("slot"), acting)
         if refuse_if_held and resolved.get("slot"):
             held = CapabilityLease.objects.filter(capability=cap, slot=resolved["slot"],
