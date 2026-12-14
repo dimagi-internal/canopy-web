@@ -151,9 +151,8 @@ def hand_off_failure_investigation(request: HttpRequest, investigation_id: int,
     """It needs a person: reassign its alert to them with a one-line `ask`,
     keeping it open. They are notified once; further repeats only count. `to` is
     their email (default: the debugger agent's owner): someone who may handle
-    investigations in its workspace, or the owner of the agent or runner the latest
-    failure was on, if they read the logs of that agent's or runner's workspace.
-    409 when it is already resolved."""
+    investigations in its workspace, or the owner of the runner the latest failure
+    was on. 409 when it is already resolved."""
     inv = _investigation_or_404(request, investigation_id)
     person = None
     if payload.to:
@@ -161,7 +160,7 @@ def hand_off_failure_investigation(request: HttpRequest, investigation_id: int,
                   .filter(email__iexact=payload.to.strip(), is_active=True).first())
         if person is None or auto_debug.handling_workspace(person, inv) is None:
             raise HttpError(400, f"{payload.to} cannot be handed this: they neither handle investigations in "
-                                 f"{inv.workspace_id} nor own the agent or runner that failed")
+                                 f"{inv.workspace_id} nor own the runner that failed")
     try:
         return auto_debug.hand_off(inv, ask=payload.ask, to=person, by=request.user)
     except ValueError as exc:

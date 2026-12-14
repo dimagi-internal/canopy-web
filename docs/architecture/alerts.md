@@ -53,9 +53,9 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   or API key), and no dismiss (`apps/harness/alerts/runner_credential.py`).
 - **`turn_failure` lives in the investigation's workspace (the debugger's), not
   the failing agent's**: `auto_debug.can_handle`, the gate on every action, is asked
-  about that workspace. The exception is an alert handed to the failing agent's or
+  about that workspace. The exception is an alert handed to the failing
   runner's owner, who may not be in the debugger's workspace: it moves to the
-  agent's or runner's (`auto_debug.handling_workspace`), where they read the logs. The agent and runners are in its scopes. One alert per
+  runner's (`auto_debug.handling_workspace`), and they may close it. The agent and runners are in its scopes. One alert per
   investigation from failure to fix; who holds it follows the investigation
   (`apps/harness/alerts/turn_failure.py` docstring, `apps/harness/auto_debug.py`,
   [`api-turns-and-routing.md`](api-turns-and-routing.md)).

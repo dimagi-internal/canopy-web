@@ -103,23 +103,21 @@ def test_a_hand_off_email_says_the_ask_once(fleet, ada, monkeypatch, django_capt
     assert "delivered" not in text
 
 
-@pytest.mark.parametrize("owns", ["agent", "runner"])
-def test_an_owner_outside_the_debuggers_workspace_gets_the_alert_in_their_own(fleet, ada, owns):
-    """The owner of the agent or laptop that failed need not be in the debugger's
-    workspace: their alert is in the one they can read and close it in."""
-    owner = _user("owner")
-    child = Workspace.objects.create(slug="commcare", display_name="CommCare", created_by=owner, parent=fleet["ws"])
-    WorkspaceMembership.objects.create(workspace=child, user=owner, role=WorkspaceMembership.OWNER)
-    Agent.objects.create(slug="muse", name="Muse", workspace=child,
-                         owner=owner if owns == "agent" else fleet["jj"])
+def test_the_runners_owner_gets_the_alert_in_the_runners_workspace(fleet, ada):
+    """They need be neither in the debugger's workspace nor an admin of their own."""
+    owner, other = _user("owner"), _user("other")
+    child = Workspace.objects.create(slug="commcare", display_name="CommCare", created_by=fleet["jj"],
+                                     parent=fleet["ws"])
+    for u in (owner, other):
+        WorkspaceMembership.objects.create(workspace=child, user=u, role=WorkspaceMembership.EDITOR)
     Runner.objects.create(name="laptop", kind=Runner.EMDASH, host="y", workspace=child, status=Runner.ONLINE,
-                          capabilities={}, owner=owner if owns == "runner" else fleet["jj"])
-    _inv(fleet, agents=["ace", "muse"], runners=["laptop"], handler=owner, ask="Sign in to Claude.")
+                          capabilities={}, owner=owner)
+    _inv(fleet, runners=["laptop"], handler=owner, ask="Sign in to Claude.")
     alerts.tick(timezone.now())
     alert = Alert.objects.get(kind=src.KIND)
     assert alert.workspace_id == "commcare" and alert.handler_user_id == owner.pk
     assert [a.id for a in alerts.visible_actions(alert, owner)] == ["open", "mark_resolved"]
-    assert alerts.visible_actions(alert, fleet["member"]) == []
+    assert alerts.visible_actions(alert, other) == []
 
 
 @pytest.mark.parametrize("occurrences, escalated, lead", [

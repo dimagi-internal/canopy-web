@@ -485,33 +485,31 @@ def test_a_hand_off_to_someone_who_cannot_handle_it_is_refused(ada, ws, runner):
     assert inv.status == FailureInvestigation.OPEN
 
 
-def test_a_failure_can_be_handed_to_the_owner_of_what_failed(ada, ws, runner):
-    """Signing a laptop in is its owner's to do, and they need not be in the
-    debugger's workspace. Owning an agent the latest failure was NOT on, or owning
-    it without reading its workspace's logs, is not enough."""
-    owner, editor = a_user("owner@dimagi.com"), a_user("editor@dimagi.com")
-    child = Workspace.objects.create(slug="child", display_name="Child", created_by=owner, parent=ws)
-    WorkspaceMembership.objects.create(workspace=child, user=owner, role=WorkspaceMembership.OWNER)
-    WorkspaceMembership.objects.create(workspace=child, user=editor, role=WorkspaceMembership.EDITOR)
-    Agent.objects.create(slug="muse", name="Muse", workspace=child, owner=owner)
-    Agent.objects.create(slug="other", name="Other", workspace=child, owner=editor)
+def test_a_failure_can_be_handed_to_the_owner_of_the_runner_it_was_on(ada, ws, runner):
+    """Outside the debugger's workspace and not an admin anywhere. A runner the
+    latest failure was NOT on does not count, and reading the investigation itself
+    stays closed to them."""
+    owner = a_user("owner@dimagi.com")
+    child = Workspace.objects.create(slug="child", display_name="Child", created_by=ada.owner, parent=ws)
+    WorkspaceMembership.objects.create(workspace=child, user=owner, role=WorkspaceMembership.EDITOR)
+    Runner.objects.create(name="laptop", kind=Runner.EMDASH, host="y", workspace=child, status=Runner.ONLINE,
+                          capabilities={}, owner=owner)
     _fail(_agent(ws, "ace"), runner, "boom")
     inv = FailureInvestigation.objects.get()
 
-    def hand(to):
+    def hand():
         return _client(ada.owner).post(f"/api/harness/failure-investigations/{inv.pk}/hand-off",
-                                       data={"ask": "Sign in to Claude.", "to": to},
+                                       data={"ask": "Sign in to Claude.", "to": "owner@dimagi.com"},
                                        content_type="application/json")
 
-    FailureInvestigation.objects.filter(pk=inv.pk).update(agents=["muse", "ace"])
-    assert hand("owner@dimagi.com").status_code == 400
-    FailureInvestigation.objects.filter(pk=inv.pk).update(agents=["ace", "other"])
-    assert hand("editor@dimagi.com").status_code == 400
-    FailureInvestigation.objects.filter(pk=inv.pk).update(agents=["ace", "muse"])
-    r = hand("owner@dimagi.com")
+    FailureInvestigation.objects.filter(pk=inv.pk).update(runners=["laptop", runner.name])
+    assert hand().status_code == 400
+    FailureInvestigation.objects.filter(pk=inv.pk).update(runners=[runner.name, "laptop"])
+    r = hand()
     assert r.status_code == 200, r.content
     assert r.json()["handler_email"] == "owner@dimagi.com"
     assert _alert(inv).workspace_id == "child"
+    assert _client(owner).get(f"/api/harness/failure-investigations/{inv.pk}").status_code == 404
 
 
 def test_no_two_debug_turns_for_one_failure_inside_30_minutes(ada, ws, runner):
