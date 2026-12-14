@@ -89,7 +89,7 @@ export function BetaRequestPage(): JSX.Element {
   const id = Number(requestId)
   const { workspaces } = useWorkspace()
   const targets = useMemo(
-    () => workspaces.filter((w) => roleAllows(w.role, 'members.manage')),
+    () => workspaces.filter((w) => w.kind !== 'team' && roleAllows(w.role, 'members.manage')),
     [workspaces],
   )
 

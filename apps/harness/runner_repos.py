@@ -28,7 +28,8 @@ def annotate_for_caller(user, runners, administered) -> None:
     for r in runners:
         setattr(r, r.OPT_IN_CACHE, opt_ins.get(r.owner_id) or ProjectOptIn(user_id=r.owner_id))
         assigned[r.pk] = {repo: r.project_workspaces(repo) for repo in r.project_names()}
-    below = wsvc.descendant_map({s for repos in assigned.values() for slugs in repos.values() for s in slugs})
+    below = wsvc.descendant_map({s for repos in assigned.values() for slugs in repos.values() for s in slugs},
+                                teams=True)  # cut to `mine`
     orders = load_workspace_orders(mine)
     listed = {ws: {row.pk for row in rows} for ws, rows in orders.items()}
     tenants = runner_tenant_slugs_of(runners)

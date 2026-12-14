@@ -79,6 +79,7 @@ describe('InviteAcceptPage', () => {
     acceptInvite.mockResolvedValue({
       slug: 'connect',
       display_name: 'Connect',
+      kind: 'workspace',
       access_request_domains: [],
       auto_approve_role: '',
       role: 'editor',
@@ -105,7 +106,7 @@ describe('InviteAcceptPage', () => {
       apps: [{ key: 'home', label: 'Home (household)' }],
     }))
     acceptInvite.mockResolvedValue({
-      slug: 'marshellis', display_name: 'Marshellis', access_request_domains: [], auto_approve_role: '',
+      slug: 'marshellis', display_name: 'Marshellis', kind: 'workspace', access_request_domains: [], auto_approve_role: '',
       role: 'app_member', created_at: new Date().toISOString(), parent: null, root: 'marshellis',
       inherited: false, pinned_read_covers_descendants: true,
     })

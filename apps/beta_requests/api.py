@@ -103,6 +103,8 @@ def invite_beta_request(request: HttpRequest, request_id: int,
         raise HttpError(403, "inviting needs the admin role or above in that workspace")
     if not perms.may_manage_member(role, None, payload.role):
         raise HttpError(403, "you can only grant roles below your own")
+    if ws.is_team:
+        raise HttpError(422, "a team takes only people already in the organisation: choose a workspace")
     try:
         req, email_status = services.invite(req, workspace=ws, role=payload.role, by=request.user)
     except services.NotPending:

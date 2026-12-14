@@ -73,7 +73,7 @@ def _role(request: HttpRequest, task: AgentTask) -> str | None:
     if task.created_by_id is not None and task.created_by_id == getattr(user, "pk", None):
         asking = agent_ask.asking_agent(user)
         if perms.can(user, agent.workspace_id, perms.READ) or (
-                asking is not None and agent_ask.same_tree(asking, agent)):
+                asking is not None and not agent.workspace.is_team and agent_ask.same_tree(asking, agent)):
             return CREATOR
     return None
 

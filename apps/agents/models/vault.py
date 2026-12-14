@@ -614,6 +614,9 @@ class AgentGoogleMint(models.Model):
     #: `credentials/accounts.py`), not the agent's own login. Null for the agent's own.
     delegated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, null=True,
                                      blank=True, related_name="+")
+    #: The agent whose Google account `delegated_by` is lending, when the account named is an agent's
+    #: own and they own that agent. Null when the account is the person's.
+    delegated_by_agent = models.ForeignKey(Agent, on_delete=models.CASCADE, null=True, blank=True, related_name="+")
     #: The account the consent must come from — for a delegated sign-in, the one the
     #: person named up front; "" = the agent's own rule (`google_oauth.expected_account`).
     expected_account = models.CharField(max_length=254, blank=True, default="")

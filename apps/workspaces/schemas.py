@@ -47,6 +47,9 @@ class WorkspaceCreateIn(StrictModel):
 class WorkspaceOut(StrictModel):
     slug: str
     display_name: str
+    # "workspace", or "team": a closed space inside the workspace named by `parent`, which
+    # only its own members see (`GET /workspaces/{parent}/teams`).
+    kind: Literal["workspace", "team"] = "workspace"
     # Login-email domains whose people may REQUEST an invitation (server-set).
     access_request_domains: list[str]
     # "" = off: a person approves every request. Else the role a request is
@@ -69,6 +72,31 @@ class WorkspaceOut(StrictModel):
     # so one read pinned to a tree's root covers the organisation. Clients that
     # predate it fan a refused read out over each workspace instead.
     pinned_read_covers_descendants: bool = True
+
+
+class TeamCreateIn(StrictModel):
+    name: str = Field(min_length=1, max_length=200, pattern=r"\S")
+
+
+class TeamOut(StrictModel):
+    # Names the team wherever a route takes a workspace slug.
+    slug: str
+    name: str
+    # The workspace it is in.
+    workspace: str
+    # Your role in the team.
+    role: str
+    people: int
+    agents: int
+    created_at: dt.datetime
+
+
+class TeamCandidateOut(StrictModel):
+    user_id: int
+    email: str
+    display_name: str = ""
+    # The agent this login is, or "" for a person.
+    agent_slug: str = ""
 
 
 class WorkspaceParentIn(StrictModel):

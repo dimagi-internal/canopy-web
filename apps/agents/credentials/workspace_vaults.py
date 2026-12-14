@@ -199,11 +199,13 @@ def layers_for(agent: Agent) -> list[Vault]:
     then vaults attached to the agent itself, oldest first. The agent's own
     vault is the top layer, outside this list.
 
+    A team's agents read only the team's own vaults: nothing is attached down into it.
+
     A project's vault counts only while the agent is a member NOW, and only when both the
     agent and the project lie in the vault's tree (`vault_members.project_agents`)."""
     if not agent.workspace_id:
         return []
-    chain = [agent.workspace_id] + list(agent.workspace.ancestor_slugs())  # nearest first
+    chain = [agent.workspace_id] + list(agent.workspace.role_ancestor_slugs())  # nearest first
     depth = {slug: i for i, slug in enumerate(chain)}
     by_tree = (VaultAttachment.objects.filter(workspace_id__in=chain, vault__kind=Vault.WORKSPACE)
                .select_related("vault"))
@@ -238,7 +240,7 @@ def shared_vaults_for(agent: Agent, user) -> list[dict]:
     vaults = layers_for(agent)
     if not vaults:
         return []
-    chain = {agent.workspace_id, *agent.workspace.ancestor_slugs()}
+    chain = {agent.workspace_id, *agent.workspace.role_ancestor_slugs()}
     why: dict = {}
     for a in (VaultAttachment.objects.filter(vault__in=vaults).select_related("project")
               .order_by("created_at", "pk")):

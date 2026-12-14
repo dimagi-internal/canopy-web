@@ -15,7 +15,6 @@ reads and acts in their app at exactly their role, and a member reads what the w
 """
 from __future__ import annotations
 
-import itertools
 import re
 
 import pytest
@@ -36,6 +35,7 @@ from tests.fixtures.personal_project_world import (
     _get_routes,
     _make_world,
     _query_variants,
+    get_urls,
     path_values,
 )
 
@@ -182,28 +182,6 @@ def _values(w: dict) -> dict:
             "user_id": [str(w["editor"].pk), str(w["guest"].pk)]}
 
 
-def _urls(path: str, op: dict, values: dict, queries: dict):
-    names = re.findall(r"\{([^}]+)\}", path)
-    missing = [n for n in names if n not in values]
-    assert not missing, f"{path}: no fixture mapping for {missing} (see tests/test_personal_project_never_leaks.py)"
-    params = op.get("parameters", [])
-    base = {"email": "editor@dimagi.com", "agent": "guard-lead", "workspace": "guardws", "start": "2026-01-05",
-            "agents": "guard-lead", "before": "2030-01-01T00:00:00Z", "platform": "darwin"}
-    required_names = [q["name"] for q in params if q["in"] == "query" and q.get("required")]
-    collections = ["chore", "secret"] if "collection" in required_names else [None]
-    for combo in itertools.product(*(values[n] for n in names)):
-        url = path
-        for name, value in zip(names, combo):
-            url = url.replace("{%s}" % name, value)
-        for coll in collections:
-            required = {n: (coll if n == "collection" else base.get(n, "guard")) for n in required_names}
-            yield url, required, list(combo)
-            for q in params:
-                if q["in"] == "query" and q["name"] in queries and q["name"] not in required:
-                    for value in queries[q["name"]]:
-                        yield url, {**required, q["name"]: value}, [*combo, value]
-
-
 #: What a guest must never read, beyond the guard world's sentinels: the other app's records,
 #: the workspace's people and agents.
 FORBIDDEN = [SECRET, "lead@dimagi.com", "wsadmin@dimagi.com", "gowner@dimagi.com", "Guard Lead", "Guard Outsider"]
@@ -214,7 +192,7 @@ def test_every_get_as_a_guest_shows_nothing_of_the_workspace_but_their_app(world
     values, queries = _values(world), _query_variants(world)
     leaks, broken, statuses, total, house_reads = [], [], {}, 0, 0
     for path, op in _get_routes():
-        for url, query, echoed in _urls(path, op, values, queries):
+        for url, query, echoed in get_urls(path, op, values, queries):
             resp = client.get(url, query)
             total += 1
             statuses[resp.status_code] = statuses.get(resp.status_code, 0) + 1

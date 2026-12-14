@@ -94,10 +94,11 @@ class Resolution:
 
 
 def lines_for(agent) -> list[AgentGrant]:
-    """The agent's own lines plus the default lines of its workspace and the ones above."""
+    """The agent's own lines plus the default lines of its workspace and the ones above (a team's
+    agents take only the team's own: nothing is inherited into a team)."""
     scope = Q(agent=agent)
     if agent.inherit_workspace_defaults and agent.workspace_id:
-        chain = [agent.workspace_id, *agent.workspace.ancestor_slugs()]
+        chain = [agent.workspace_id, *agent.workspace.role_ancestor_slugs()]
         scope |= Q(agent__isnull=True, workspace_id__in=chain)
     return list(AgentGrant.objects.filter(scope).select_related("user", "granted_by", "role_def"))
 
@@ -115,7 +116,8 @@ def lines_for_many(agents) -> dict[int, list[AgentGrant]]:
     if not inheriting:
         return out
     homes = {a.workspace_id for a in inheriting}
-    chains = ancestor_chains(dict(Workspace.objects.filter(slug__in=homes).values_list("slug", "parent_id")))
+    chains = ancestor_chains(dict(Workspace.objects.filter(slug__in=homes).exclude(kind=Workspace.TEAM)
+                                  .values_list("slug", "parent_id")))
     defaults: dict[str, list[AgentGrant]] = {}
     scope = homes | {slug for chain in chains.values() for slug in chain}
     defaults_qs = AgentGrant.objects.filter(agent__isnull=True, workspace_id__in=scope)
@@ -160,8 +162,8 @@ def resolve(agent, asker: Identity, lines: list[AgentGrant] | None = None) -> Re
     `lines` is `lines_for(agent)` when the caller already read it (a roster resolving
     many people)."""
     found = [ln for ln in (lines_for(agent) if lines is None else lines) if matches(ln, asker)]
-    if not found:
-        return Resolution(None)
+    if not found or (agent.workspace_id and agent.workspace.is_team and asker.role_in(agent.workspace_id) is None):
+        return Resolution(None)  # nobody outside a team reaches its agents, whatever a line says
     # Role lines first, strongest first; then the host-site lines by name.
     # The strongest role is the one that allows the most (permissions after closure), ties by key; it
     # is for display and the envelope. `permissions` carries the decision.
@@ -311,7 +313,8 @@ def describe(line: AgentGrant) -> str:
         floor = f", {line.at_least} or above" if line.at_least else ""
         below = " or any workspace below it" if line.include_below else ""
         why = " (the agent accepts members from across its workspace tree)" if line.managed else ""
-        return f"Everyone in {line.subject_workspace_id}{below}{floor}{d}{why}"
+        where = "this team" if line.subject_workspace and line.subject_workspace.is_team else line.subject_workspace_id
+        return f"Everyone in {where}{below}{floor}{d}{why}"
     if line.kind == AgentGrant.DOMAIN:
         return f"Anyone{d}{proof}"
     if line.kind == AgentGrant.APP_ROLE:

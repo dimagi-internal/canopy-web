@@ -220,8 +220,11 @@ def admin_opt_in(user, *, classes, managed: set[str], by: str, by_user=None) -> 
     else:
         reach = set(row.workspaces or []) or mine
         if reach - managed:
-            raise OptInRefusedError("their consent covers workspaces you do not manage: "
-                                    + ", ".join(sorted(reach - managed)))
+            # A team is counted in and not named: whoever asks may not know of it.
+            named = sorted(reach - managed - set(Workspace.objects.filter(
+                slug__in=reach, kind=Workspace.TEAM).values_list("slug", flat=True)))
+            raise OptInRefusedError("their consent covers workspaces you do not manage"
+                                    + (": " + ", ".join(named) if named else ""))
         added = sorted(classes - set(row.classes))
         if not added:
             return row, []

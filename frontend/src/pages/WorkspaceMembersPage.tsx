@@ -20,6 +20,7 @@ import {
 import { AddPersonForm, PeopleTable, type PersonRow } from '@/components/people/PeopleTable'
 import { InviteAppMemberForm, type InvitableApp } from '@/components/people/InviteAppMemberForm'
 import { getInstalledApp, listInstalledApps } from '@/api/workspaceApps'
+import { AddToTeam } from '@/components/people/AddToTeam'
 import { roleOptions } from '@/components/people/roles'
 import { WorkspaceAgentDefaults } from '@/components/agents/WorkspaceAgentDefaults'
 import { MemberLearningModeSection } from '@/components/people/MemberLearningMode'
@@ -73,7 +74,10 @@ export function WorkspaceMembersPage(): JSX.Element | null {
   // What I may do here, asked by capability (lib/workspaceRoles mirrors
   // apps/workspaces/permissions.py): an admin manages members and invites
   // strictly below admin; an owner manages everyone.
-  const myRole = workspaces.find((w) => w.slug === slug)?.role
+  const here = workspaces.find((w) => w.slug === slug)
+  const myRole = here?.role
+  // A team takes people and agents already in the organisation, named one by one: no invites.
+  const isTeam = here?.kind === 'team'
   const canManage = roleAllows(myRole, 'members.manage')
   const grantable = grantableRoles(myRole) as InviteRole[]
   const auth = useAuth()
@@ -124,7 +128,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
   // role an app member can hold. Asked only of someone who manages members.
   const [invitableApps, setInvitableApps] = useState<InvitableApp[]>([])
   useEffect(() => {
-    if (!slug || !canManage) return
+    if (!slug || !canManage || isTeam) return
     let cancelled = false
     listInstalledApps(slug)
       .then((summaries) => Promise.all(summaries.map((a) => getInstalledApp(slug, a.key).catch(() => null))))
@@ -135,7 +139,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
       })
       .catch(() => { if (!cancelled) setInvitableApps([]) })
     return () => { cancelled = true }
-  }, [slug, canManage])
+  }, [slug, canManage, isTeam])
 
   // Search by name, address or role; sort by name (the default) or by role, highest first.
   const [query, setQuery] = useState('')
@@ -249,7 +253,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
         <PageHeader
           title="Members"
           count={people?.length}
-          actions={
+          actions={isTeam ? undefined :
             <Link
               to={scopedPath(slug, '/settings/member-tree')}
               className="text-[13px] text-primary hover:underline"
@@ -323,7 +327,11 @@ export function WorkspaceMembersPage(): JSX.Element | null {
         )}
       </div>
 
-      {canManage && (
+      {canManage && isTeam && members !== null && (
+        <AddToTeam team={slug} roles={grantable as readonly MemberRole[]} onAdded={(m) => setMembers((prev) => [...(prev ?? []), m])} />
+      )}
+
+      {canManage && !isTeam && (
         <div className="mb-8 rounded-lg border border-border bg-card p-5">
           <h2 className="mb-3 text-sm font-semibold text-foreground">Invite someone</h2>
           <AddPersonForm
@@ -374,7 +382,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
 
       <WorkspaceAgentDefaults workspace={slug} />
 
-      <div className="mb-8">
+      {!isTeam && <div className="mb-8">
         <PageHeader title="Pending invites" count={outstandingInvites.length} />
         {reissued && (
           <div className="mb-3 rounded-lg border border-primary/30 bg-primary/5 p-4">
@@ -474,7 +482,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
             </TableBody>
           </Table>
         )}
-      </div>
+      </div>}
 
       {slug && <WorkspaceCoachesSection slug={slug} canManage={roleAllows(myRole, 'own')} />}
 

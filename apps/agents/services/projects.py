@@ -106,7 +106,7 @@ def get_project(agent: Agent, ref: str):
         project = base.filter(agent_projects_q(agent), pk=int(ref)).distinct().first()
     if project is None:
         ws, _, handle = ref.rpartition("/")
-        lineage = [agent.workspace_id, *agent.workspace.ancestor_slugs()]
+        lineage = [agent.workspace_id, *agent.workspace.role_ancestor_slugs()]
         if ws:
             if ws in lineage or may_hold_workspace_project(agent, ws):
                 project = get_workspace_project(ws, handle)
@@ -132,7 +132,7 @@ def may_hold_workspace_project(steward: Agent, workspace_slug: str) -> bool:
     if workspace_slug == steward.workspace_id:
         return True
     ws = Workspace.objects.filter(slug=workspace_slug).first()
-    return ws is not None and steward.workspace_id in ws.ancestor_slugs()
+    return ws is not None and steward.workspace_id in ws.role_ancestor_slugs()
 
 
 # ---- sharing a project across its workspace tree ----
@@ -179,7 +179,7 @@ def may_join_workspace_project(agent: Agent, project: AgentProject) -> bool:
     shares = project_share_slugs(project)
     if not shares:
         return False
-    home = {agent.workspace_id, *agent.workspace.ancestor_slugs()}
+    home = {agent.workspace_id, *agent.workspace.role_ancestor_slugs()}
     if not (home & shares):
         return False
     # the hard invariant, asked again here rather than trusted from write time
@@ -203,8 +203,10 @@ def share_project(project: AgentProject, workspace_slug: str, *, by=None) -> Pro
     refuse_on_personal(project, "shares")
     slug = (workspace_slug or "").strip()
     ws = Workspace.objects.filter(slug=slug).first()
-    if ws is None:
+    if ws is None or ws.is_team:  # a team is not named to anyone, and nothing is shared into one
         raise ProjectScopeError(f"no workspace '{slug}'", 404)
+    if project.workspace.is_team:
+        raise ProjectScopeError("a team's project stays in the team: add the people to the team instead")
     roots = wsvc.tree_roots({ws.slug, project.workspace_id})
     if roots[ws.slug] != roots[project.workspace_id]:
         raise ProjectScopeError(f"'{slug}' is not in the same organisation as '{project.workspace_id}': "
@@ -372,7 +374,7 @@ def _settle_shares(project: AgentProject) -> None:
     if shares:
         roots = wsvc.tree_roots({sh.workspace_id for sh in shares} | {project.workspace_id})
         stale = [sh.pk for sh in shares
-                 if sh.workspace_id in above or roots[sh.workspace_id] != roots[project.workspace_id]]
+                 if sh.workspace_id in above or project.workspace.is_team or roots[sh.workspace_id] != roots[project.workspace_id]]
         ProjectShare.objects.filter(pk__in=stale).delete()
     drop = [a for a in project.member_agents.select_related("workspace")
             if a.pk != project.agent_id and not may_join_workspace_project(a, project)]

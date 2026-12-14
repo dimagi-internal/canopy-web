@@ -42,8 +42,8 @@ export function WorkspaceAgentDefaults({ workspace }: { workspace: string }) {
     <div className="mb-8 rounded-lg border border-border bg-card p-5" data-testid="agent-defaults">
       <h2 className="mb-1 text-sm font-semibold text-foreground">Default access for agents</h2>
       <p className="mb-3 text-[12px] text-muted-foreground">
-        These people get these roles on every agent in this workspace and below, unless an agent opts out. An
-        agent can add its own on top.
+        These people get these roles on every agent here and in any workspace below, unless an agent opts out.
+        An agent can add its own on top.
       </p>
 
       {data === null ? (

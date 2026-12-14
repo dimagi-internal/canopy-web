@@ -36,6 +36,12 @@ def _resolve(slug: str, parents: dict, own: dict) -> Effective:
     return Effective(False, "", own.get(slug))
 
 
+def _parents() -> dict[str, str | None]:
+    """Where each workspace inherits from. A team inherits from nobody: it is off until its own owner turns it on."""
+    return {slug: None if kind == Workspace.TEAM else parent
+            for slug, parent, kind in Workspace.objects.values_list("slug", "parent_id", "kind")}
+
+
 def _own() -> dict[str, bool]:
     return dict(WorkspaceLearningReads.objects.values_list("workspace_id", "on"))
 
@@ -43,7 +49,7 @@ def _own() -> dict[str, bool]:
 def effective(slug: str) -> Effective:
     """`slug`'s answer, where it comes from and its own setting."""
     own = _own()
-    parents = dict(Workspace.objects.values_list("slug", "parent_id")) if own else {}
+    parents = _parents() if own else {}
     return _resolve(slug, parents, own)
 
 
@@ -61,7 +67,7 @@ def on_slugs() -> set[str]:
     own = _own()
     if not any(own.values()):
         return set()
-    parents = dict(Workspace.objects.values_list("slug", "parent_id"))
+    parents = _parents()
     return {s for s in parents if _resolve(s, parents, own).on}
 
 

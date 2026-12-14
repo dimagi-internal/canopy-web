@@ -9,6 +9,7 @@ from django.http import HttpRequest
 from ninja.errors import HttpError
 
 from apps.api.route_gates import gate
+from apps.workspaces import teams
 
 from . import (
     services,
@@ -60,7 +61,7 @@ def retire_runner(request: HttpRequest, runner_id: uuid.UUID):
     with transaction.atomic():
         runner.status = Runner.RETIRED
         runner.save(update_fields=["status"])
-        rows = list(RunnerAssignment.objects.filter(runner=runner).select_related("agent")
+        rows = list(RunnerAssignment.objects.filter(runner=runner).select_related("agent__workspace")
                     .order_by("agent__slug", "source", "actor"))
         RunnerAssignment.objects.filter(runner=runner).delete()
         # And out of every workspace's default order. Left in, it reads as a
@@ -73,7 +74,9 @@ def retire_runner(request: HttpRequest, runner_id: uuid.UUID):
     for turn in Turn.objects.filter(status=Turn.QUEUED, pinned_runner=runner):
         services.finish_turn(turn, status=Turn.CANCELLED, allow_queued=True,
                              result_note=f"cancelled: {runner.name}, the runner it was pinned to, was retired")
-    dropped = [{"agent": r.agent.slug, "source": r.source, "actor": r.actor} for r in rows]
+    hidden = teams.hidden_from(request.user)
+    dropped = [{"agent": r.agent.slug, "source": r.source, "actor": r.actor} for r in rows
+               if r.agent.workspace_id not in hidden]
     if orders:
         from apps.events import services as events
 
@@ -84,7 +87,12 @@ def retire_runner(request: HttpRequest, runner_id: uuid.UUID):
                             f"{ws.slug}'s default runner order"),
                 "payload": {"runner": str(runner.pk), "workspace_order": ws.slug},
             }], workspace=ws)
-    if dropped and runner.workspace_id:
+    homes: dict = {}  # a team's routes are told in the team, every other where the box lives
+    for r in rows:
+        ws = r.agent.workspace if r.agent.workspace.is_team else runner.workspace
+        if ws is not None:
+            homes.setdefault(ws, []).append({"agent": r.agent.slug, "source": r.source, "actor": r.actor})
+    for ws, lost in homes.items():
         from apps.events import services as events
 
         events.record([
@@ -94,8 +102,8 @@ def retire_runner(request: HttpRequest, runner_id: uuid.UUID):
                          + (f" for {d['actor']}" if d["actor"] else "")
                          + " no longer routes there"),
              "payload": {"runner": str(runner.pk), **d}}
-            for d in dropped
-        ], workspace=runner.workspace)
+            for d in lost
+        ], workspace=ws)
     return {"runner": runner.name, "dropped_routes": dropped}
 
 

@@ -38,6 +38,7 @@ from django.db import models, transaction
 
 from apps.api import change_capture
 from apps.api.route_gates import gate_of
+from apps.workspaces import teams
 
 #: Body keys whose VALUES are withheld. Matched against each key, at any depth.
 _SECRET_KEY = re.compile(
@@ -207,6 +208,14 @@ def _record(request, op: str, kwargs: dict, notes: list) -> None:
     )
     workspace = next((n["workspace"] for n in changed if n["workspace"] is not None), None) \
         or _workspace_for(request, path_args)
+    path, shown, changes = request.path, redact(body), [
+        {"scope": n["scope"], "before": n["before"], "after": n["after"],
+         **({"also_deleted": n["also_deleted"]} if n.get("also_deleted") else {})} for n in changed]
+    if workspace is not None:
+        # A row kept outside a team says nothing of it: its own rows go, its slug is replaced.
+        home = workspace.slug
+        changes = [c for c in changes if not teams.named_in(c) - {home}]
+        summary, path, target, path_args, shown = teams.conceal([summary, path, target, path_args, shown], home=home)
     row = SettingChange.objects.create(
         workspace=workspace,
         actor=user,
@@ -219,14 +228,12 @@ def _record(request, op: str, kwargs: dict, notes: list) -> None:
         request_id=ctx.get("request_id", "")[:128],
         operation=op,
         method=request.method,
-        path=request.path[:500],
+        path=path[:500],
         target=target[:300],
         summary=summary[:500],
-        request={"path": path_args, "body": redact(body)},
+        request={"path": path_args, "body": shown},
         acting=dict(getattr(request, "audit_acting", None) or {}),
-        changes=[{"scope": n["scope"], "before": n["before"], "after": n["after"],
-                  **({"also_deleted": n["also_deleted"]} if n.get("also_deleted") else {})}
-                 for n in changed],
+        changes=changes,
     )
     if workspace is not None:
         from . import activity

@@ -33,6 +33,7 @@ import { RunnerFleetPage } from './pages/topology/fleets/RunnerFleetPage'
 import { RunnerFleetMachinePage } from './pages/topology/fleets/RunnerFleetMachinePage'
 import { WorkspaceMembersPage } from './pages/WorkspaceMembersPage'
 import { WorkspaceMemberTreePage } from './pages/WorkspaceMemberTreePage'
+import { WorkspaceTeamsPage } from './pages/WorkspaceTeamsPage'
 import { WorkspaceAccessRequestsPage } from './pages/WorkspaceAccessRequestsPage'
 import { AccessRequestPage } from './pages/AccessRequestPage'
 import { RunnerInvitationApprovePage } from './pages/RunnerInvitationApprovePage'
@@ -329,6 +330,7 @@ export const routeTable: RouteObject[] = [
           { index: true, element: <Navigate to="members" replace /> },
           { path: 'members', element: <WorkspaceMembersPage /> },
           // Everyone across this workspace and the ones below it, with the gaps.
+          { path: 'teams', element: <WorkspaceTeamsPage /> },
           { path: 'member-tree', element: <WorkspaceMemberTreePage /> },
           // People asking to be invited. `:requestId` is the page the admins'
           // notification email links to (apps/workspaces/links.py::access_request_link).

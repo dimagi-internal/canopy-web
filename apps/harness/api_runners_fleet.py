@@ -82,7 +82,7 @@ def _visible_runners(request: HttpRequest):
 def _runner_rows(request: HttpRequest, qs) -> list:
     rows = list(qs)
     routing.prime_dedicated_agents(rows)
-    open_by_runner = _open_sessions_by_runner([r.pk for r in rows])
+    open_by_runner = _open_sessions_by_runner([r.pk for r in rows], request.user)
     administered = harness_runners.administered_runner_ids(request.user, rows)
     for r in rows:
         reasons = open_by_runner.get(r.pk, {})

@@ -41,6 +41,8 @@ def known_sender(user, agent) -> bool:
         return False
     if not user.is_active or not (user.email or "").strip():
         return False
+    if agent.workspace.is_team:
+        return False  # a team's agents answer the team: no sender from outside it is known
     if not same_tree(asking, agent) or wsvc.is_member(user, agent.workspace_id, include_guests=True):
         return False
     return not Contact.objects.filter(workspace_id=agent.workspace_id, email__iexact=user.email.strip(),

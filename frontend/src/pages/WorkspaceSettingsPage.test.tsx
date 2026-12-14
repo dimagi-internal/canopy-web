@@ -3,10 +3,10 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const role = vi.hoisted(() => ({ current: 'owner' }))
+const role = vi.hoisted(() => ({ current: 'owner', kind: 'workspace' }))
 vi.mock('@/workspace/WorkspaceProvider', () => ({
   useWorkspace: () => ({
-    workspaces: [{ slug: 'connect', display_name: 'Connect', role: role.current }],
+    workspaces: [{ slug: 'connect', display_name: 'Connect', role: role.current, kind: role.kind }],
     active: 'connect',
     loading: false,
     refresh: async () => {},
@@ -38,6 +38,16 @@ function renderSettings(at: string) {
 }
 
 describe('WorkspaceSettingsPage', () => {
+  it('leaves out what a team does not have, and says who can see it', () => {
+    role.kind = 'team'
+    renderSettings('/w/connect/settings/members')
+    role.kind = 'workspace'
+    const tabs = screen.getAllByRole('link').map((a) => a.textContent)
+    expect(tabs).toContain('Members')
+    for (const gone of ['Teams', 'Access requests', 'Agent roles']) expect(tabs).not.toContain(gone)
+    expect(screen.getByText(/Only the people and agents on the Members list can see it/)).toBeTruthy()
+  })
+
   it('offers every section as a tab, under the workspace it belongs to', () => {
     renderSettings('/w/connect/settings/slack')
     for (const section of SETTINGS_SECTIONS) {
@@ -67,7 +77,7 @@ describe('WorkspaceSettingsPage', () => {
       // Only what an editor can use: who is here, and the task statuses they change.
       // An admin's configuration (Slack, email, secrets, rules, roles) is not offered.
       const tabs = screen.getAllByRole('link').filter((a) => a.getAttribute('href')?.startsWith('/w/connect/settings/'))
-      expect(tabs.map((a) => a.textContent)).toEqual(['Members', 'Tasks'])
+      expect(tabs.map((a) => a.textContent)).toEqual(['Members', 'Teams', 'Tasks'])
       // An old link to an admin's tab still opens, and says it is view only.
       expect(screen.getByTestId('settings-view-only').textContent).toBe('View only: you’re an Editor')
       cleanup()

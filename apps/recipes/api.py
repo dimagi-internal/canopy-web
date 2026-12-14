@@ -213,9 +213,8 @@ def _run_agent(request, recipe: Recipe, named: str | None):
         raise HttpError(422, f"recipe '{recipe.slug}' is scoped to agent {recipe.agent.slug}; it runs there")
     agent = agent_for_work(request, slug, allow_own_login=True,
                            forbidden="starting a recipe run on this agent requires the editor role or above")
-    roots = wsvc.tree_roots({agent.workspace_id, recipe.workspace_id})
-    if roots[agent.workspace_id] != roots[recipe.workspace_id]:
-        raise HttpError(422, f"agent {agent.slug} is in another organisation than recipe '{recipe.slug}'")
+    if not wsvc.same_space(agent.workspace_id, recipe.workspace_id):
+        raise HttpError(422, f"agent {agent.slug} is in another organisation or team than recipe '{recipe.slug}'")
     return agent
 
 

@@ -54,6 +54,8 @@ def turn_on(agent, actor) -> list[AgentGrant]:
     """Write the two lines. Refuses (`grants.LineError`) when a person already wrote a line for the
     same people on this agent: two lines for one subject cannot both live on its list, and silently
     taking theirs over would change a line someone chose."""
+    if agent.workspace.is_team:
+        raise grants.LineError("a team's agents answer only the team; add the people to the team instead")
     root = tree_root(agent)
     keys = [_key(root, at_least) for at_least, _ in LINES]
     with transaction.atomic():
@@ -76,6 +78,15 @@ def turn_on(agent, actor) -> list[AgentGrant]:
                           "note": "accepts members from across its workspace tree (an agent setting)"})
             out.append(line)
         return out
+
+
+def open_to_team(team, by) -> None:
+    """A new team's people use its agents: the same two lines, as the team's own defaults (`workspaces.teams.on_made`)."""
+    for at_least, role in LINES:
+        AgentGrant.objects.create(
+            workspace=team, kind=AgentGrant.WORKSPACE, subject_workspace=team, at_least=at_least, role=role,
+            role_def=rolecatalog.role_for(team.slug, role), verified=False, granted_by=by,
+            note="the team's people use the team's agents")
 
 
 def turn_off(agent) -> int:

@@ -166,7 +166,7 @@ def list_meetings(
             return {"meetings": [], "has_more": False}
     scope = wsvc.request_workspace_slugs(request)
     if workspace:
-        scope = scope & {workspace, *wsvc.descendant_slugs({workspace})}
+        scope = scope & {workspace, *wsvc.descendant_slugs({workspace}, teams=True)}
     rows, words = services.search(request.user, scope=scope, q=q, project=target, limit=limit + 1, offset=offset)
     rows, more = rows[:limit], len(rows) > limit
     kinds_saved = services.saved_kinds(rows)

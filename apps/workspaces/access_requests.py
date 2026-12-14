@@ -82,7 +82,7 @@ def requestable_workspaces(user) -> list[tuple[Workspace, str, WorkspaceAccessRe
         return []
     already = user_workspace_slugs(user)
     out: list[tuple[Workspace, str, WorkspaceAccessRequest | None]] = []
-    for ws in Workspace.objects.exclude(access_request_domains=[]).order_by("display_name"):
+    for ws in Workspace.objects.exclude(access_request_domains=[]).exclude(kind=Workspace.TEAM).order_by("display_name"):
         if ws.slug in already or not _domain_matches(ws, user):
             continue
         pending = WorkspaceAccessRequest.objects.filter(
@@ -104,7 +104,7 @@ def request_access(user, slug: str, note: str = "") -> tuple[WorkspaceAccessRequ
     they can change the role or remove the person. Best-effort.
     """
     ws = Workspace.objects.filter(slug=slug).first()
-    if ws is None or not _domain_matches(ws, user):
+    if ws is None or ws.is_team or not _domain_matches(ws, user):
         raise AccessRequestError("not_found")
     if is_member(user, ws.slug):
         raise AccessRequestError("already_member")

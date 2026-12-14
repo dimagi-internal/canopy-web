@@ -39,6 +39,10 @@ class AgentsConfig(AppConfig):
         # A new root workspace starts with the built-in roles (read only, read and write, editor).
         post_save.connect(_seed_roles, sender=Workspace, dispatch_uid="agents.seed_roles")
 
+        from apps.workspaces import teams  # noqa: PLC0415 — ready(): kept beside the hook it registers
+
+        teams.on_made(_open_team_agents)
+
         ticks.register("agents.zk_notify", _zk_notify, 60)
         ticks.register("agents.pat_rotation", _pat_rotation, pat_rotation.interval_s, dedupe=False)
         ticks.register("agents.skill_catalog", _skill_catalog, 5 * 60)
@@ -57,6 +61,12 @@ def _make_vault(sender, instance, created, raw=False, **kwargs) -> None:
         from .credentials import vault_members  # noqa: PLC0415 — a signal handler: imported once the app is ready
 
         vault_members.vault_for_agent(instance)
+
+
+def _open_team_agents(team, by) -> None:
+    from . import member_access  # noqa: PLC0415 — a hook: imported once the app is ready
+
+    member_access.open_to_team(team, by)
 
 
 def _seed_roles(sender, instance, created, raw=False, **kwargs) -> None:

@@ -87,6 +87,9 @@ DELEGATED_SERVICE_SCOPES: dict[str, tuple[str, ...]] = {
     "drive": ("https://www.googleapis.com/auth/drive",),
     "docs": ("https://www.googleapis.com/auth/documents",),
     "sheets": ("https://www.googleapis.com/auth/spreadsheets",),
+    "slides": ("https://www.googleapis.com/auth/presentations",),
+    "forms": ("https://www.googleapis.com/auth/forms.body",
+              "https://www.googleapis.com/auth/forms.responses.readonly"),
 }
 DEFAULT_DELEGATED_SERVICES: tuple[str, ...] = ("gmail",)
 

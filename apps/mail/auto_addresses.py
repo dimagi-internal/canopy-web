@@ -30,7 +30,7 @@ log = logging.getLogger(__name__)
 def covered(domain: MailDomain) -> set[str]:
     """Slugs of every workspace that may use `domain` (the rule `domains.may_use` applies)."""
     shared = set(domain.shares.values_list("workspace_id", flat=True))
-    return {domain.workspace_id} | shared | wsvc.descendant_slugs(shared)
+    return {domain.workspace_id} | shared | wsvc.descendant_slugs(shared, teams=True)
 
 
 def sync(domain: MailDomain) -> dict:

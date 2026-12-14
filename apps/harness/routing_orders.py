@@ -134,7 +134,7 @@ def agents_following_runner(runner: Runner, among=None) -> set:
                  .values_list("workspace_id", flat=True))
     if not listed:
         return set()
-    scope = listed | wsvc.descendant_slugs(listed)
+    scope = listed | wsvc.descendant_slugs(listed, teams=True)
     agents = Agent.objects.filter(workspace_id__in=scope)
     if among is not None:
         agents = agents.filter(id__in=among)
@@ -155,7 +155,7 @@ def agents_following_runners(runners) -> dict:
         listed.setdefault(rid, set()).add(ws)
     if not listed:
         return out
-    below = wsvc.descendant_map(set().union(*listed.values()))
+    below = wsvc.descendant_map(set().union(*listed.values()), teams=True)
     scope = {rid: ws | set().union(*(below.get(w, set()) for w in ws)) for rid, ws in listed.items()}
     by_ws: dict = {}
     for aid, ws in Agent.objects.filter(workspace_id__in=set().union(*scope.values())).values_list(
@@ -783,7 +783,7 @@ def runner_tenant_slugs_of(runners) -> dict:
     if not owned:
         return out
     enrolled = {r.pk: enrolled_slugs(r) for r in owned}
-    below = wsvc.descendant_map(set().union(*enrolled.values()))
+    below = wsvc.descendant_map(set().union(*enrolled.values()), teams=True)
     roles = wsvc.member_roles_of({r.owner for r in owned})
     for r in owned:
         covered = set(enrolled[r.pk]).union(*(below[s] for s in enrolled[r.pk]))
@@ -803,7 +803,7 @@ def covered_slugs(runner: Runner) -> set[str]:
     enrolled = enrolled_slugs(runner)
     if not enrolled:
         return set()
-    return enrolled | wsvc.descendant_slugs(enrolled)
+    return enrolled | wsvc.descendant_slugs(enrolled, teams=True)
 
 
 def enrolled_slugs(runner: Runner) -> set[str]:

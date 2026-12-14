@@ -12,13 +12,15 @@ import { followMint, mintOutcome, type MintOutcome } from '@/pages/agents/google
 // those services are offered) and may pass `?return=<canopy path>` to be sent back to
 // once the account is connected.
 
-export const DELEGATED_SERVICES = ['gmail', 'calendar', 'drive', 'docs', 'sheets'] as const
+export const DELEGATED_SERVICES = ['gmail', 'calendar', 'drive', 'docs', 'sheets', 'slides', 'forms'] as const
 const LABEL: Record<string, string> = {
   gmail: 'Gmail',
   calendar: 'Calendar',
   drive: 'Drive',
   docs: 'Docs',
   sheets: 'Sheets',
+  slides: 'Slides',
+  forms: 'Forms',
 }
 
 /** What each service lets the agent do, said plainly under its box. */
@@ -77,6 +79,8 @@ export function delegationOutcome(
       return { tone: 'ok', text: `Google answered — ${ctx.slug}’s runner is finishing the sign-in…` }
     case 'not-admin':
       return { tone: 'error', text: `You are no longer an admin of ${ctx.slug}, so nothing was stored.` }
+    case 'not-the-lenders-owner':
+      return { tone: 'error', text: 'That Google account belongs to an agent you do not own, so nothing was stored.' }
     case 'taken':
       return { tone: 'error', text: `${ctx.slug} already holds that account from someone else. Nothing was stored.` }
     case 'outdated-runner':
@@ -173,7 +177,7 @@ export function ConnectGooglePage() {
   return (
     <div className="max-w-xl space-y-4 p-4" data-testid="connect-google">
       <div>
-        <h1 className="text-base font-semibold text-foreground">Connect your Google account to {name}</h1>
+        <h1 className="text-base font-semibold text-foreground">Connect a Google account to {name}</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           {name} uses it only for work you ask it to do. Nobody can read your sign-in, you included, and you can
           disconnect any time in <Link to="/settings" className="text-primary hover:underline">your settings</Link>.
@@ -209,7 +213,7 @@ export function ConnectGooglePage() {
       )}
       <form onSubmit={connect} className="space-y-3 rounded-xl border border-border bg-card p-4">
         <label className="block text-sm text-foreground">
-          Your Google account
+          Google account
           <input
             type="email"
             required
@@ -218,6 +222,10 @@ export function ConnectGooglePage() {
             placeholder="you@gmail.com"
             className="mt-1 block w-full rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground"
           />
+          <span className="mt-1 block text-xs text-muted-foreground">
+            Yours, or that of another agent you own. Sign in as that account when Google asks; {name} can then see
+            everything it can in the apps you tick.
+          </span>
         </label>
         <fieldset className="text-sm text-foreground">
           <legend className="mb-1">What {name} may use</legend>

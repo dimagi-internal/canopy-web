@@ -444,6 +444,7 @@ from apps.timeline.api import router as timeline_router  # noqa: E402
 from apps.tokens.api import router as tokens_router  # noqa: E402
 from apps.walkthroughs.api import router as walkthroughs_router  # noqa: E402
 from apps.workspaces.api import router as workspaces_router  # noqa: E402
+from apps.workspaces.api_teams import router as teams_router  # noqa: E402
 from apps.admission.api import router as admission_rules_router  # noqa: E402
 from apps.retention.api import router as retention_router  # noqa: E402
 from apps.harness.api_workspace_routing import router as workspace_routing_router  # noqa: E402
@@ -563,6 +564,7 @@ api.add_router("", workspace_tasks_router)
 api.add_router("", kb_router)
 api.add_router("", project_files_router)  # a project's files (its git repository)
 api.add_router("/workspaces", workspaces_router)
+api.add_router("/workspaces", teams_router)  # /{slug}/teams: the closed spaces inside a workspace
 api.add_router("/workspaces", retention_router)  # /{slug}/retention… (workspace settings, served by the retention app)
 api.add_router("/workspaces", admission_rules_router)  # /{slug}/admission-… (served by the admission app)
 api.add_router("/workspaces", workspace_routing_router)  # /{slug}/runner-topology, /runner-order (harness)

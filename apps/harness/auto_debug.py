@@ -203,6 +203,11 @@ def _note_for(turn: Turn) -> str:
     return turn.result_note or "(no result note)"
 
 
+def stopped_by_a_person(turn: Turn) -> bool:
+    """Did `turn` end because a person stopped it, or it waited on one? Not a fault."""
+    return bool(_HUMAN_NOTES.search(_note_for(turn)))
+
+
 def debugger_agent():
     """The agent debug turns go to, or None (then nothing happens)."""
     slug = getattr(settings, "CANOPY_AUTO_DEBUG_AGENT", "") or ""
@@ -276,7 +281,7 @@ def _on_turn_failed(turn: Turn) -> None:
     if RunnerDrill.objects.filter(turn=turn).exists():
         return
     note = _note_for(turn)
-    if _HUMAN_NOTES.search(note):
+    if stopped_by_a_person(turn):
         return
     if is_usage_limit(note) and ("resets" in note.lower() or "credential" in note.lower()):
         # Narrowed past the bare shape match: "hit the recursion limit" is a real

@@ -14,6 +14,7 @@ import secrets
 
 from django.conf import settings
 from django.conf import settings as django_settings
+from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
 from django.utils import timezone
@@ -60,8 +61,18 @@ def generate_invite_token() -> str:
 
 
 class Workspace(models.Model):
+    #: A TEAM is a closed space inside a workspace: named people and agents, and what they work
+    #: on (agents, mail, sessions, tasks, files). Nothing is inherited into it: the owners,
+    #: admins and superusers of the workspaces above are outside it unless it names them, and
+    #: to anyone outside it is the same 404 as a team that does not exist. It is a row here, not
+    #: a model of its own, so every tenancy gate already decides who reads it
+    #: (docs/architecture/teams.md). People are shown a team, never a workspace.
+    WORKSPACE, TEAM = "workspace", "team"
+    KIND_CHOICES = [(WORKSPACE, "Workspace"), (TEAM, "Team")]
+
     slug = models.CharField(primary_key=True, max_length=64, validators=[validate_slug])
     display_name = models.CharField(max_length=200)
+    kind = models.CharField(max_length=12, choices=KIND_CHOICES, default=WORKSPACE)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
@@ -151,15 +162,36 @@ class Workspace(models.Model):
             validate_constraints=False,
         )
         self._check_no_cycle()
+        self._check_team_shape()
         super().save(*args, **kwargs)
+
+    @property
+    def is_team(self) -> bool:
+        return self.kind == self.TEAM
+
+    def role_ancestor_slugs(self) -> list[str]:
+        """The workspaces whose owners, admins and superusers are that here too: every
+        ancestor, and none for a team, which is closed to the workspaces above it."""
+        return [] if self.is_team else self.ancestor_slugs()
+
+    def _check_team_shape(self) -> None:
+        """A team sits inside a workspace and holds no workspace: below a closed space there
+        would be a role that skips it. And no workspace turns into the other kind: one would
+        shut out people who are in it, the other open a team to everyone above."""
+        if self.is_team and not self.parent_id:
+            raise ValidationError({"parent": "a team belongs to a workspace"})
+        if self.parent_id and Workspace.objects.filter(slug=self.parent_id, kind=self.TEAM).exists():
+            raise ValidationError({"parent": "a team cannot hold a workspace or another team"})
+        if not self._state.adding:
+            stored = Workspace.objects.filter(slug=self.slug).values_list("kind", flat=True).first()
+            if stored is not None and stored != self.kind:
+                raise ValidationError({"kind": "a workspace and a team cannot be turned into each other"})
 
     def ancestor_slugs(self) -> list[str]:
         """Slugs from the direct parent up to the root, nearest first."""
         return ancestor_chains({self.slug: self.parent_id})[self.slug]
 
     def _check_no_cycle(self) -> None:
-        from django.core.exceptions import ValidationError
-
         if not self.parent_id:
             return
         if self.parent_id == self.slug:
