@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { getInstalledApp, pinAppToMenu, unpinAppFromMenu, type InstalledApp } from '@/api/workspaceApps'
-import { refreshMenuApps, setMenuApps, useMenuApps } from '@/components/AppLayout/menuAppsStore'
+import { getInstalledApp, type InstalledApp } from '@/api/workspaceApps'
+import { addWorkspaceAppToMenu, inMenu, removeWorkspaceAppFromMenu } from '@/api/localApps'
+import { refreshAppMenu, setAppMenu, useAppMenu } from '@/components/AppLayout/appMenuStore'
 import { useAuth } from '@/auth/AuthProvider'
 import type { DeclaredConnection } from '@/dynamicViews/connectionCalls'
 import { useScopedPath } from '@/lib/scopedLinks'
@@ -84,15 +85,16 @@ export default function WorkspaceAppPage() {
     setFolded(!folded)
   }, [workspace, appKey, folded])
 
-  // "Add to my menu": the star on the header puts this app in the viewer's own account menu.
-  const menuApps = useMenuApps()
-  useEffect(() => { if (menuApps === null) void refreshMenuApps() }, [menuApps])
-  const pinned = !!menuApps?.some((a) => a.workspace === workspace && a.app_key === appKey)
+  // "Add to my menu": the star on the header puts this app in the viewer's account menu, the same menu
+  // every app adds to (Voice assistant and the rest).
+  const menu = useAppMenu()
+  useEffect(() => { if (menu === null) void refreshAppMenu() }, [menu])
+  const pinned = inMenu(menu, workspace, appKey)
   const [pinBusy, setPinBusy] = useState(false)
   const togglePin = useCallback(() => {
     setPinBusy(true)
-    ;(pinned ? unpinAppFromMenu : pinAppToMenu)(workspace, appKey)
-      .then(setMenuApps, () => undefined)
+    ;(pinned ? removeWorkspaceAppFromMenu : addWorkspaceAppToMenu)(workspace, appKey)
+      .then(setAppMenu, () => undefined)
       .finally(() => setPinBusy(false))
   }, [pinned, workspace, appKey])
 
@@ -176,7 +178,7 @@ export default function WorkspaceAppPage() {
           : null}
         connections={page?.audience === 'member' && !draft ? (app.connections as unknown as DeclaredConnection[] | undefined) : undefined}
         collapse={collapsible ? { folded, onToggle: toggleFolded } : null}
-        pin={!draft && app.enabled && menuApps !== null ? { pinned, onToggle: togglePin, busy: pinBusy } : null}
+        pin={!draft && app.enabled && menu !== null ? { pinned, onToggle: togglePin, busy: pinBusy } : null}
         style={headerStyle}
         className={collapsible ? 'sticky z-20 transition-[top] duration-200' : undefined}
       />

@@ -330,7 +330,7 @@ class AppAiCall(models.Model):
 class AppMenuPin(models.Model):
     """A person put this app in their own account menu ("Add to my menu" on the app's header), so it is
     one tap from any page. Theirs alone: it changes nothing anyone else sees and grants nothing. The menu
-    lists a pin only while they can still open the app (`api.menu_apps`), so losing access hides it."""
+    lists a pin only while they can still open the app (`menu.pinned`), so losing access hides it."""
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
     installation = models.ForeignKey(AppInstallation, on_delete=models.CASCADE, related_name="menu_pins")

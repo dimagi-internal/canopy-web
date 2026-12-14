@@ -859,7 +859,8 @@ def test_a_menu_item_shows_only_once_its_person_turns_it_on(world):
     assert menu["items"] == [{"app": "meeting-assistant", "app_name": "Meeting assistant", "key": "voice-session",
                               "label": "Voice session", "path": "/listen/voice", "pick": "agent",
                               "agents": [{"slug": "helper", "name": "Helper", "workspace": "dimagi"}],
-                              "chosen": False, "links": [MEETING]}]
+                              "chosen": False, "links": [MEETING], "kind": "local", "workspace": "",
+                              "workspace_name": ""}]
     # Someone else's apps add nothing to your menu.
     assert _menu(world, world["other"])["items"] == []
 

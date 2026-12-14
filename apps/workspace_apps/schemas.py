@@ -453,10 +453,3 @@ class AiCompleteIn(Schema):
     web_search: bool = False
     feature: str = ""
 
-
-class MenuAppOut(Schema):
-    """An app you put in your account menu, and can still open."""
-    workspace: str
-    workspace_name: str
-    app_key: str
-    app_name: str

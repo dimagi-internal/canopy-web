@@ -20,6 +20,7 @@ import { CanopyProjectsPanel } from '@/components/settings/CanopyProjectsPanel'
 import { RunnerAppPanel } from '@/components/settings/RunnerAppPanel'
 import { LearningPanel } from '@/components/settings/LearningPanel'
 import { SessionReviewersPanel } from '@/components/settings/SessionReviewersPanel'
+import { MenuAppsPanel } from '@/components/settings/MenuAppsPanel'
 import { AgentLoginRequestsPanel } from '@/components/settings/AgentLoginRequestsPanel'
 import { runnerHref } from '@/lib/scopedLinks'
 import { ProfileSection } from '@/pages/SettingsLayout'
@@ -102,6 +103,7 @@ export function SettingsPage() {
             <ApprovalCardsPanel />
             <SessionWorkspacePanel />
             <SessionReviewersPanel />
+            <MenuAppsPanel />
           </>
         )}
         {current === 'security' && <SecurityCard machines={<DeviceKeysPanel />} />}
