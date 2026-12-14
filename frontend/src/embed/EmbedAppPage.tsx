@@ -8,6 +8,12 @@
  * forwarded to the site (`hostLink.emitAppEvent`, to the origin the server listed and the host spoke
  * from). The page's params come from the host (`init`, then `params`). Design:
  * docs/architecture/embedding-app-pages.md.
+ *
+ * The frame is drawn with the params the HOST gave (or a `canopy.open` to another page). A params write from
+ * the page itself (`canopy.page.setParams`) is the page's own state: it is answered and remembered, never fed
+ * back into the frame's address, because a new address reloads the frame and canopy stops answering a frame
+ * that loads twice ("navigated its frame away"). Each host-given page and params draw a fresh frame (`key`),
+ * as `WorkspaceAppPage` does.
  */
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { MemoryRouter } from 'react-router-dom'
@@ -38,6 +44,8 @@ export function EmbedAppPage({ link, site, workspace, appKey, page: firstPage }:
   const box = useRef<HTMLDivElement | null>(null)
   const pageNow = useRef(page)
   pageNow.current = page
+  /** The params the page last wrote for itself (`canopy.page.setParams`): kept, never redrawn. */
+  const pageWritten = useRef<Record<string, string> | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -110,6 +118,7 @@ export function EmbedAppPage({ link, site, workspace, appKey, page: firstPage }:
     <MemoryRouter>
       <div ref={box} className={fill || current.layout === 'full' ? 'h-screen' : undefined}>
         <AppFrame
+          key={`${page}?${new URLSearchParams(params).toString()}`}
           workspace={{ slug: workspace, name: workspace }}
           app={{ key: app.key, name: app.name }}
           page={current}
@@ -120,7 +129,7 @@ export function EmbedAppPage({ link, site, workspace, appKey, page: firstPage }:
           settings={app.settings}
           viewer={viewer}
           onGo={(next, nextParams) => { setPage(next); setParams(nextParams) }}
-          onParams={(next) => setParams(next)}
+          onParams={(next) => { pageWritten.current = next }}
           fill={fill || current.layout === 'full'}
           pages={app.pages}
           embed={embed}
