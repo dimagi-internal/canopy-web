@@ -69,6 +69,8 @@ def test_list_shows_providers_and_only_my_connections(client, user, other):
     assert body["providers"] == [{"name": "salesforce", "title": "Salesforce", "workspace": "jj-home",
                                   "workspace_name": "jj", "configured": True},
                                  {"name": "google", "title": "Google", "workspace": "",
+                                  "workspace_name": "", "configured": False},
+                                 {"name": "descript", "title": "Descript", "workspace": "",
                                   "workspace_name": "", "configured": False}]
     assert [c["id"] for c in body["connections"]] == [str(mine.pk)]
     c = body["connections"][0]

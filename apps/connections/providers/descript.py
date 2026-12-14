@@ -1,0 +1,64 @@
+"""Descript (its MCP server): OAuth 2.0 authorization-code flow with PKCE, against an
+OAuth client registered at Descript's authorization server.
+
+What differs from the generic provider: the sign-in is for one resource, Descript's MCP
+server, named to the authorize endpoint (`resource`, RFC 8707) as every MCP client does;
+the refresh token may rotate; the API host is fixed (no per-account `instance_url`); and
+identity is the OpenID Connect userinfo. A connection reaches the one Descript Drive the
+person was signed in to when they clicked Allow.
+
+Descript has no page for creating an OAuth client: one is made with its registration
+endpoint (RFC 7591; `docs/architecture/vault-connections.md` § Setting up Descript).
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+import requests
+
+from .base import Identity, Provider, ProviderError, TokenResponse
+
+AUTHORIZE_URL = "https://web.descript.com/authorize"
+TOKEN_URL = "https://auth.descript.com/v1/oauth2/token"
+REVOKE_URL = "https://auth.descript.com/v1/oauth2/revoke"
+USERINFO_URL = "https://auth.descript.com/v1/oauth2/userinfo"
+#: What an access token is for, and where a holder sends it.
+MCP_URL = "https://api.descript.com/v2/mcp"
+
+
+class DescriptProvider(Provider):
+    name = "descript"
+    title = "Descript"
+    # The scopes the MCP server asks for, plus `email`, which only names the account in the UI.
+    scopes = ("openid", "profile", "email", "offline_access", "mcp:call_tool", "mcp:full_access")
+    # `openid` says whose account this is; `mcp:call_tool` is what the connection is for.
+    # A grant with no refresh token is refused on its own, whatever its scopes say.
+    required_scopes = ("openid", "mcp:call_tool")
+    rotates_refresh_token = True
+
+    def authorize_url_base(self) -> str:
+        return AUTHORIZE_URL
+
+    def token_url(self) -> str:
+        return TOKEN_URL
+
+    def revoke_url(self) -> str:
+        return REVOKE_URL
+
+    def authorize_params(self, *, owner_kind, owner) -> Mapping[str, str]:
+        return {"resource": MCP_URL}
+
+    def identity(self, token: TokenResponse) -> Identity:
+        resp = self._call(
+            requests.get, USERINFO_URL, "identity lookup",
+            headers={"Authorization": f"Bearer {token.access_token}", "Accept": "application/json"},
+        )
+        if resp.status_code != 200:
+            raise self._error(resp, "identity lookup")
+        body = self._json(resp, "identity lookup")
+        sub = str(body.get("sub") or "")
+        if not sub:
+            raise ProviderError("Descript identity response had no sub")
+        email = str(body.get("email") or "").strip().lower()
+        return Identity(account_id=sub, label=email or str(body.get("name") or "") or sub,
+                        email=email if body.get("email_verified") is True else "")

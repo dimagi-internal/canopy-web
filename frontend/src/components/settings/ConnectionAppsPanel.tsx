@@ -91,6 +91,10 @@ const PROVIDER_COPY: Record<string, { registerAt: string; help?: string }> = {
     registerAt: 'your Google OAuth client (Web application)',
     help: 'Use an OAuth client whose consent screen is published (In production). An app left in Testing loses its connections after 7 days.',
   },
+  descript: {
+    registerAt: 'a Descript OAuth client',
+    help: 'Descript has no page for creating one: a single command registers it and prints the client ID and secret. It is in docs/architecture/vault-connections.md, under Setting up Descript.',
+  },
 }
 
 function plural(n: number, one: string): string {

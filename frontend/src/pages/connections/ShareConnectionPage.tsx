@@ -30,7 +30,7 @@ const NOT_SHARED = 'Not shared yet: no agent or computer can use it.'
 const LOCKED = 'To choose who can use this account, unlock it with your passkey. On the next screen you pick: '
   + 'project screens and apps (Used by canopy-web), your agents, and your computers. Nothing changes until you press Share.'
 const TURN_ON_STEPS = 'To turn on Used by canopy-web: unlock with your passkey, keep Project screens and apps ticked, then press Share.'
-const PROVIDER_TITLES: Record<string, string> = { salesforce: 'Salesforce', google: 'Google', github: 'GitHub' }
+const PROVIDER_TITLES: Record<string, string> = { salesforce: 'Salesforce', google: 'Google', github: 'GitHub', descript: 'Descript' }
 
 /** "your Salesforce account (jo@x.org)": which connection this is, in words. */
 export function accountWords(provider: string, label?: string | null): string {

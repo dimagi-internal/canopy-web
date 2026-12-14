@@ -376,6 +376,7 @@ def test_my_list_has_a_row_per_workspace_that_set_the_provider_up(admin, ws):
         {"name": "salesforce", "title": "Salesforce", "workspace": "w", "workspace_name": "Dimagi",
          "configured": True},
         {"name": "google", "title": "Google", "workspace": "", "workspace_name": "", "configured": False},
+        {"name": "descript", "title": "Descript", "workspace": "", "workspace_name": "", "configured": False},
     ]
     (row,) = body["connections"]
     assert row["workspace"] == "b" and row["workspace_name"] == "Bravo"
@@ -388,6 +389,8 @@ def test_an_agents_list_names_its_workspace(admin, ws):
     assert body["providers"] == [{"name": "salesforce", "title": "Salesforce", "workspace": "w",
                                   "workspace_name": "Dimagi", "configured": True},
                                  {"name": "google", "title": "Google", "workspace": "w",
+                                  "workspace_name": "Dimagi", "configured": False},
+                                 {"name": "descript", "title": "Descript", "workspace": "w",
                                   "workspace_name": "Dimagi", "configured": False}]
     assert body["connections"][0]["workspace"] == "w"
 
@@ -500,4 +503,5 @@ def test_an_over_long_client_id_or_secret_is_a_422_not_a_500(admin, ws):
 def test_the_list_says_which_options_are_locked(admin, ws):
     """M2: the panel reads the locked settings from the API, not from a field name."""
     rows = _browser(admin).get(APPS.format("w")).json()["apps"]
-    assert {r["provider"]: r["locked_options"] for r in rows} == {"salesforce": ["login_url"], "google": []}
+    assert {r["provider"]: r["locked_options"] for r in rows} == {"salesforce": ["login_url"], "google": [],
+                                                                     "descript": []}

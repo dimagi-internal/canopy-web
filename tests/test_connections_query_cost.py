@@ -19,9 +19,10 @@ from tests.fixtures.connections import ShareWorld
 
 pytestmark = pytest.mark.django_db
 
-# What was measured (69, 59, 58, 18), plus a little room. The last is what each extra agent
+# What was measured (74, 59, 58, 18), plus a little room. A list makes two queries per registered
+# provider, so the first grows by two when one is added. The last is what each extra agent
 # may add: its vault's members, read once, and a few rows.
-LIST_CAP, KEEPER_CAP, REASONS_CAP, PER_AGENT_CAP = 72, 62, 62, 20
+LIST_CAP, KEEPER_CAP, REASONS_CAP, PER_AGENT_CAP = 76, 62, 62, 20
 
 
 def _add_agents(world, n: int) -> list[Agent]:
