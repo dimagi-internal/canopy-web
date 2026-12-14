@@ -200,18 +200,11 @@ above the screen.
   and `AppLayout` only reads it, so no other page is affected. Not with `"layout": "full"` (there is no
   chrome to collapse); a draft's test copy keeps the fixed chrome.
 
-### The account menu
+### In the account menu
 
-The menu behind a person's picture is ONE list that every kind of app adds to (`local_apps.api.list_local_app_menu`,
-drawn by `AppMenuItems` in `frontend/src/components/AppLayout/AppLayout.tsx`). A local app adds the items its manifest
-declares (`apps/local_apps/manifest.py::_menu`: Voice assistant, with its agents and links), once its person turns them
-on. A workspace app declares nothing: the person adds it, from any workspace they are in, with the star on its header or
-Settings → Your menu (`AppMenuPin`; `PUT`/`DELETE /api/local-apps/menu/workspace-apps/{workspace}/{key}`, choices from
-`GET /api/local-apps/menu/workspace-apps/`). Its entry opens the app, and when they can open more than one of its pages,
-those pages are its sub-menu (`apps/workspace_apps/menu.py::entry`). Anyone who can open the app may add it, an app member
-included; it changes no one else's menu and grants nothing. An entry shows only while its person can still open the app
-(`menu.pinned`): a switched-off app or lost access hides it, and it comes back with the access. A new kind of menu entry
-goes into this same feed, never a second section.
+A person can add any app they can open to the menu behind their picture (the star on the header, or Settings → Your
+menu): it opens the app, with its pages beneath it as the header groups them. That menu is shared with local apps and
+is its own subsystem: [account-menu.md](account-menu.md).
 
 ## Personal collections (a per-person store)
 

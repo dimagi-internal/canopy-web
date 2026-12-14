@@ -424,6 +424,7 @@ from apps.session_sharing.api import router as sessions_router  # noqa: E402
 from apps.session_sharing.api import share_router as session_share_router  # noqa: E402
 from apps.shareouts.api import router as shareouts_router  # noqa: E402
 from apps.dynamic_views.api import router as dynamic_views_router  # noqa: E402
+from apps.account_menu.api import router as account_menu_router  # noqa: E402
 from apps.local_apps.api import router as local_apps_router  # noqa: E402
 from apps.local_apps.api import runner_router as local_apps_runner_router  # noqa: E402
 from apps.meetings.api import router as meetings_router  # noqa: E402
@@ -489,6 +490,7 @@ api.add_router("", public_apps_router)
 api.add_router("", embed_app_router)  # /api/embed/app-token: an app page framed on a host site
 api.add_router("/browser", browser_apps_router)  # the browser extension's panel: apps for a tab
 api.add_router("/local-apps", local_apps_router)
+api.add_router("/account-menu", account_menu_router)
 api.add_router("/meetings", meetings_router)
 api.add_router("/listen", listen_router)
 api.add_router("/runner", listen_runner_router)  # /api/runner/listen-sessions/pending, a runner key's read

@@ -15,8 +15,10 @@ import uuid
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
+from apps.agents import access as agent_access
 from apps.agents import turn_context
 from apps.agents.models import Agent
 from apps.approvals import services as approvals
@@ -574,3 +576,23 @@ _OPS = {
     "turns.status": _turn_status,
     "meetings.save": _save_meeting,
 }
+
+
+def usable_agents(user, only: set[tuple[str, str]] | None = None) -> list[dict[str, str]]:
+    """The agents this person may use, across their workspaces (an app's agent setting, an account-menu item).
+    `only` narrows it to those (workspace, slug) pairs, so a short chosen list is checked without the rest."""
+    qs = Agent.objects.filter(workspace__in=perms.slugs_with(user, perms.READ), user__isnull=False)
+    if only is not None:
+        if not only:
+            return []
+        wanted = Q()
+        for workspace, slug in only:
+            wanted |= Q(workspace_id=workspace, slug=slug)
+        qs = qs.filter(wanted)
+    rows = list(qs.order_by("name", "slug"))
+    standings = agent_access.Standings([user], rows)
+    return [
+        {"slug": a.slug, "name": a.display_name, "workspace": a.workspace_id}
+        for a in rows
+        if not turn_context.for_asker(a, user, verified=False, standing=standings.of(user, a)).refused
+    ]

@@ -33,7 +33,7 @@ FRAMEWORK = {"agents", "agent_runs", "workspaces", "api", "common", "timeline", 
              "agent_tasks", "approvals", "brain", "agent_definitions", "recipes"}
 PRODUCT = {"projects",
            "walkthroughs", "reviews", "shareouts", "runs", "storyboards", "beta_requests", "mail", "dynamic_views",
-           "workspace_apps", "local_apps", "meetings", "listen"}
+           "workspace_apps", "local_apps", "account_menu", "meetings", "listen"}
 
 # The ONE composition root allowed to import every app — it wires each app's
 # router into the single NinjaAPI (analogous to a Django URLconf). A framework

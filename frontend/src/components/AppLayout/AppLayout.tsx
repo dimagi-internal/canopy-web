@@ -16,9 +16,10 @@ import { useAuth } from '@/auth/AuthProvider'
 import { useTheme } from '@/theme/ThemeProvider'
 import { WorkspaceProvider, useGuestWorkspace, useWorkspace, useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { guestAppKeys } from '@/api/guests'
-import { getLocalAppMenuAgents, menuItemHref, setLocalAppMenuAgents, type LocalAppMenuAgent, type LocalAppMenuItem } from '@/api/localApps'
+import { getMenuAgents, menuEntryHref, setMenuAgents, type AccountMenuEntry, type MenuAgent } from '@/api/accountMenu'
+import { buildMenu, MORE, type MenuDecl } from '@/workspaceApps/appNav'
 import { errorText } from '@/api/problem'
-import { refreshAppMenu, setAppMenu, useAppMenu } from './appMenuStore'
+import { refreshAccountMenu, setAccountMenu, useAccountMenu } from './accountMenuStore'
 import { scopedPath } from '@/lib/scopedLinks'
 import { wsUrl } from '@/lib/wsUrl'
 import { usePresenceReconnectNonce } from '@/presence/usePresenceReconnectNonce'
@@ -36,73 +37,94 @@ const MENU_MAX_AGENTS = 12
 const agentRef = (a: { workspace: string; slug: string }) => `${a.workspace}/${a.slug}`
 
 /**
- * What the person's apps add to this menu: one list, whatever the app. A local app adds the items
- * they turned on in its settings; a workspace app, from any of their workspaces, is there because
- * they added it ("Add to my menu" on its header, or Settings → Your menu). An item with a sub-menu
- * opens to show it (a second tap, not a hover, so it works on a phone): an agent item lists its
- * agents, each going to the item's page for that agent, beside any links it lists (Meeting, under
- * Voice assistant); a workspace app lists its pages. "Choose agents…" picks which agents an agent
- * item shows. The items come from a store loaded with the page, so they're there at once.
+ * The account menu's entries (`docs/architecture/account-menu.md`): one list, whatever the app, in the
+ * person's order. A local app adds the items they turned on in its settings; a workspace app, from any of
+ * their workspaces, is there because they added it (the star on its header, or Settings → Your menu). An
+ * entry with a sub-menu opens to show it (a second tap, not a hover, so it works on a phone): an agent item
+ * lists its agents beside any links (Meeting, under Voice assistant), and "Choose agents…" picks which; a
+ * workspace app lists its pages grouped as its own header groups them (`buildMenu`). The entries come from a
+ * store loaded with the page, so they're there at once.
  */
-export function AppMenuItems({ onNavigate }: { onNavigate: () => void }) {
-  const menu = useAppMenu()
-  const [openKey, setOpenKey] = useState<string | null>(null)
+export function AccountMenuItems({ onNavigate }: { onNavigate: () => void }) {
+  const menu = useAccountMenu()
+  const [openId, setOpenId] = useState<string | null>(null)
   const [choosing, setChoosing] = useState<string | null>(null)
 
   // Shown from the store at once; refreshed in the background each time the menu opens.
-  useEffect(() => { void refreshAppMenu() }, [])
+  useEffect(() => { void refreshAccountMenu() }, [])
 
   if (!menu?.items.length) return null
-  const manyWorkspaces = new Set(menu.items.filter((i) => i.workspace).map((i) => i.workspace)).size > 1
+  const manyWorkspaces = new Set(menu.items.filter((e) => e.workspace).map((e) => e.workspace)).size > 1
   const row = 'block w-full px-3 py-2 text-left text-sm text-foreground-secondary hover:bg-muted'
   const sub = 'block w-full py-1.5 pl-6 pr-3 text-left text-sm text-foreground-secondary hover:bg-muted'
+  const heading = 'pb-0.5 pl-6 pr-3 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground'
   return (
     <div className="border-t border-border" data-testid="app-menu-items">
-      {menu.items.map((item) => {
-        const id = `${item.app}:${item.key}`
-        const where = manyWorkspaces && item.workspace_name
-          ? <span className="ml-1.5 text-xs text-muted-foreground">{item.workspace_name}</span>
+      {menu.items.map((entry) => {
+        const where = manyWorkspaces && entry.workspace_name
+          ? <span className="ml-1.5 text-xs text-muted-foreground">{entry.workspace_name}</span>
           : null
-        const agents = item.pick === 'agent'
-        if (!agents && !(item.links ?? []).length) {
+        const agents = entry.pick === 'agent'
+        if (!agents && !entry.links.length && !entry.pages.length) {
           return (
-            <Link key={id} to={menuItemHref(item)} onClick={onNavigate} className={row}>
-              {item.label}{where}
+            <Link key={entry.id} to={menuEntryHref(entry)} onClick={onNavigate} className={row}>
+              {entry.label}{where}
             </Link>
           )
         }
-        const expanded = openKey === id
+        const expanded = openId === entry.id
+        const grouped = entry.pages.length ? buildMenu(entry.pages, entry.page_menu as MenuDecl | null) : null
+        const page = (p: { slug: string; title: string; path: string }) => (
+          <Link key={p.slug} to={p.path} onClick={onNavigate} className={sub}>{p.title}</Link>
+        )
         return (
-          <div key={id}>
+          <div key={entry.id}>
             <button
               type="button"
               aria-expanded={expanded}
-              onClick={() => { setOpenKey(expanded ? null : id); setChoosing(null) }}
+              onClick={() => { setOpenId(expanded ? null : entry.id); setChoosing(null) }}
               className={clsx(row, 'flex items-center justify-between')}
             >
-              <span>{item.label}{where}</span>
+              <span>{entry.label}{where}</span>
               <ChevronDown className={clsx('h-3.5 w-3.5 transition-transform', expanded && 'rotate-180')} aria-hidden />
             </button>
-            {expanded && choosing === id && (
-              <ChooseAgents item={item} onDone={() => setChoosing(null)} />
+            {expanded && choosing === entry.id && (
+              <ChooseAgents entry={entry} onDone={() => setChoosing(null)} />
             )}
-            {expanded && choosing !== id && (
+            {expanded && choosing !== entry.id && (
               <div className="pb-1">
-                {(item.links ?? []).map((link) => (
+                {entry.links.map((link) => (
                   <Link key={link.path} to={link.path} onClick={onNavigate} className={sub}>
                     {link.label}
                   </Link>
                 ))}
-                {agents && item.agents.length === 0 && (
+                {grouped && (
+                  <>
+                    {grouped.primary.map(page)}
+                    {grouped.groups.map((g) => (
+                      <div key={g.label} role="group" aria-label={g.label}>
+                        <div className={heading}>{g.label}</div>
+                        {g.pages.map(page)}
+                      </div>
+                    ))}
+                    {grouped.more.length > 0 && (
+                      <div role="group" aria-label={MORE}>
+                        {(grouped.primary.length > 0 || grouped.groups.length > 0) && <div className={heading}>{MORE}</div>}
+                        {grouped.more.map(page)}
+                      </div>
+                    )}
+                  </>
+                )}
+                {agents && entry.agents.length === 0 && (
                   <div className="py-1.5 pl-6 pr-3 text-xs text-muted-foreground">No agents you can use yet</div>
                 )}
-                {agents && item.agents.map((agent) => (
-                  <Link key={agentRef(agent)} to={menuItemHref(item, agent)} onClick={onNavigate} className={sub}>
+                {agents && entry.agents.map((agent) => (
+                  <Link key={agentRef(agent)} to={menuEntryHref(entry, agent)} onClick={onNavigate} className={sub}>
                     {agent.name}
                   </Link>
                 ))}
                 {agents && (
-                  <button type="button" onClick={() => setChoosing(id)} className={clsx(sub, 'text-xs text-muted-foreground')}>
+                  <button type="button" onClick={() => setChoosing(entry.id)} className={clsx(sub, 'text-xs text-muted-foreground')}>
                     Choose agents…
                   </button>
                 )}
@@ -116,15 +138,15 @@ export function AppMenuItems({ onNavigate }: { onNavigate: () => void }) {
 }
 
 /** Tick the agents a menu item lists. The ones it lists now come first, in their order. */
-function ChooseAgents({ item, onDone }: { item: LocalAppMenuItem; onDone: () => void }) {
-  const [all, setAll] = useState<LocalAppMenuAgent[] | null>(null)
-  const [picked, setPicked] = useState<string[]>(() => (item.chosen ? item.agents.map(agentRef) : []))
+function ChooseAgents({ entry, onDone }: { entry: AccountMenuEntry; onDone: () => void }) {
+  const [all, setAll] = useState<MenuAgent[] | null>(null)
+  const [picked, setPicked] = useState<string[]>(() => (entry.chosen ? entry.agents.map(agentRef) : []))
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     let live = true
-    getLocalAppMenuAgents()
+    getMenuAgents()
       .then((agents) => { if (live) setAll(agents) })
       .catch((e: unknown) => { if (live) setError(errorText(e, 'Failed to load your agents')) })
     return () => { live = false }
@@ -142,7 +164,7 @@ function ChooseAgents({ item, onDone }: { item: LocalAppMenuItem; onDone: () => 
     setError(null)
     try {
       const agents = refs.map((r) => { const [workspace, slug] = r.split('/'); return { workspace, slug } })
-      setAppMenu(await setLocalAppMenuAgents(item.app, item.key, agents))
+      setAccountMenu(await setMenuAgents(entry, agents))
       onDone()
     } catch (e) {
       setError(errorText(e, 'Failed to save your agents'))
@@ -183,7 +205,7 @@ function ChooseAgents({ item, onDone }: { item: LocalAppMenuItem; onDone: () => 
         <button type="button" disabled={busy} onClick={onDone} className="px-1 py-1 text-xs text-muted-foreground hover:text-foreground">
           Cancel
         </button>
-        {item.chosen && (
+        {entry.chosen && (
           <button type="button" disabled={busy} onClick={() => void save([])}
             className="ml-auto px-1 py-1 text-xs text-muted-foreground hover:text-foreground">
             Show all
@@ -214,7 +236,7 @@ function UserMenu() {
 
   // Load what apps add to the menu before it's opened, so it doesn't wait on the server.
   const signedIn = auth.status === 'authenticated'
-  useEffect(() => { if (signedIn) void refreshAppMenu() }, [signedIn])
+  useEffect(() => { if (signedIn) void refreshAccountMenu() }, [signedIn])
 
   if (auth.status !== 'authenticated') return null
 
@@ -280,10 +302,10 @@ function UserMenu() {
             </Link>
           ))}
 
-          <AppMenuItems onNavigate={() => setOpen(false)} />
+          <AccountMenuItems onNavigate={() => setOpen(false)} />
           <Link to="/settings/account#menu-apps" onClick={() => setOpen(false)} data-testid="menu-add-apps"
                 className="block border-t border-border px-3 py-2 text-xs text-muted-foreground hover:bg-muted">
-            Add apps to this menu…
+            Arrange this menu, add apps…
           </Link>
 
           <form method="post" action="/accounts/logout/" className="border-t border-border">

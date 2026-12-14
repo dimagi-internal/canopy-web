@@ -106,7 +106,7 @@ def _installation(request: HttpRequest, workspace: str, key: str, *, enabled: bo
     inst = (AppInstallation.objects.select_related("template", "live__template_version")
             .filter(workspace_id=workspace, key=key).first())
     if not perms.can(request.user, workspace, perms.READ):
-        if guest_ok and inst is not None and inst.enabled and access.is_guest_of(request.user, inst):
+        if guest_ok and inst is not None and access.may_open(request.user, inst):
             return inst
         raise HttpError(404, f"workspace '{workspace}' not found")
     if inst is None or (enabled and not inst.enabled and not access.may_manage(request.user, workspace)):
@@ -216,7 +216,7 @@ def _out(request: HttpRequest, inst: AppInstallation, space: str = LIVE) -> Inst
     m = services.manifest_for(inst, space)
     roles = _roles(request, inst, space, m)
     maintain = access.may_maintain(request.user, inst)
-    pages = [p for p in m["pages"] if (p["audience"] == "member" and p["role"] in roles) or p["audience"] == "public"]
+    pages = access.visible_pages(m, roles)
     draft = None
     if space != LIVE:
         v = services.draft_for_space(inst, space)

@@ -60,6 +60,52 @@ def roles_for(user, installation: AppInstallation, manifest: dict | None = None)
     return held
 
 
+def may_open(user, installation: AppInstallation) -> bool:
+    """THE rule for "may this person open this app": it is switched on, and its workspace is one they read or a
+    guest scope of theirs names it. Every place that opens or lists an app for a person asks this (or `openable`,
+    its list form); a manager reaching a switched-off app to switch it back on is the app page's own exception."""
+    return installation.enabled and (perms.can(user, installation.workspace_id, perms.READ)
+                                     or is_guest_of(user, installation))
+
+
+def openable(user, installations=None, *, within: set[str] | None = None, guests: bool = True) -> list[AppInstallation]:
+    """`may_open` over many: of `installations` (a queryset, default every app), the ones `user` may open, each
+    once, by workspace then name. `within` narrows the workspaces they READ to those; `guests` adds the apps their
+    guest scopes name. A user-level view reads its members' apps once per organisation (`wsvc.each_organisation`,
+    `within` = the request's, `guests=False`) and a guest's apps once beside it (`within=set()`): a guest scope is no
+    organisation of theirs, so `each_organisation` never reaches it (`openable_across`)."""
+    qs = (installations if installations is not None else AppInstallation.objects.all()) \
+        .filter(enabled=True).select_related("workspace")
+    rows = list(qs.filter(workspace_id__in=perms.slugs_with(user, perms.READ, within=within)))
+    have = {r.pk for r in rows}
+    for slug, scope in (wsvc.guest_scopes(user).items() if guests else ()):
+        keys = list(scope.get("apps") or {})
+        if keys:
+            rows += [i for i in qs.filter(workspace_id=slug, key__in=keys)
+                     if i.pk not in have and is_guest_of(user, i)]
+    return sorted(rows, key=lambda i: ((i.workspace.display_name or i.workspace_id).lower(), i.name.lower(), i.pk))
+
+
+def openable_across(request, installations=None) -> list[AppInstallation]:
+    """`openable` for a user-level view (`/api/…/me`-like, no workspace in the path): the caller's apps in every
+    organisation they are in, one organisation at a time, then the apps their guest scopes name; each once."""
+    user = request.user
+    rows = wsvc.each_organisation(request, lambda: openable(
+        user, installations, within=set(wsvc.request_workspace_slugs(request)), guests=False))
+    rows += openable(user, installations, within=set())
+    seen: set[int] = set()
+    out = [i for i in rows if not (i.pk in seen or seen.add(i.pk))]
+    return sorted(out, key=lambda i: ((i.workspace.display_name or i.workspace_id).lower(), i.name.lower(), i.pk))
+
+
+def visible_pages(manifest: dict, roles: set[str], *, public: bool = True) -> list[dict]:
+    """The pages a holder of `roles` sees, in the manifest's order: its member pages they hold the role for, and
+    (unless `public` is False) its public pages. The app page and the account menu both draw from this."""
+    return [p for p in manifest.get("pages", [])
+            if (p.get("audience") == "member" and p.get("role") in roles)
+            or (public and p.get("audience") == "public")]
+
+
 def may_manage(user, workspace) -> bool:
     """Install, switch on/off, make public, remove, approve a risky change."""
     return perms.can(user, workspace, perms.INTEGRATIONS)
