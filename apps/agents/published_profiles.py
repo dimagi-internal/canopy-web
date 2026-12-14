@@ -120,6 +120,10 @@ DOC_COMMENT_TOOLS = ("Read", "Write", "ToolSearch", "mcp__*canopy-web__who_is_as
 #: Profile names canopy builds itself: refused in a published document, reserved in its settings.
 CANOPY_PROFILES = (SESSION_REVIEW, DOC_COMMENT)
 
+#: What a confined turn that holds an agent task has beside its profile: reading that task and answering it
+#: (`with_agent_task`). `agent_tasks.api` holds both to the turn's OWN task.
+AGENT_TASK_TOOLS = ("ToolSearch", "mcp__*canopy-web__get_agent_task", "mcp__*canopy-web__submit_agent_task_result")
+
 #: `Turn.capability` for a turn in the agent's FULL profile. Empty so that every
 #: turn predating this reads as "full", which is what it was.
 FULL_STAMP = ""
@@ -715,6 +719,14 @@ def profile(agent, name: str) -> dict | None:
         out["tools"] = list(dict.fromkeys([*(out.get("tools") or []), *GATEWAY_TOOLS,
                                            *PAGE_TOOLS]))
     return out
+
+
+def with_agent_task(definition: dict) -> dict:
+    """A confined profile for a turn that holds an agent task: the same, with the two tools that read and answer
+    that task, and no `entry`. A read-mode entry starts on an email thread, and this turn has none: its own
+    prompt says what to do (both runners start on the prompt when there is no entry)."""
+    return {**definition, "entry": None,
+            "tools": list(dict.fromkeys([*(definition.get("tools") or []), *AGENT_TASK_TOOLS]))}
 
 
 def doc_comment_profile(agent, doc) -> dict:

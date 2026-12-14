@@ -12,7 +12,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.canopy_sessions.models import Message, Session, SessionParticipant
+from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionParticipant
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import editors_run
@@ -73,3 +73,27 @@ def _orphan(w, *, reply="All done, PR merged.", turn_status=Turn.DONE):
     Session.objects.filter(pk=child.pk).update(created_at=old)
     Message.objects.filter(session=child).update(created_at=old)
     return child
+
+
+U, A, CALL, RESULT = Message.USER, Message.ASSISTANT, Message.TOOL_USE, Message.TOOL_RESULT
+DIED = ((U, "/hal:turn alarm"), (CALL, ""), (RESULT, "Exit code 137"))
+
+
+def _session(w, rows=DIED, *, idle_min=20, origin=Turn.ORIGIN_EMAIL, turn=None, **binding):
+    """A session the laptop made for an alarm: its turn done at creation, its box reporting it."""
+    now = timezone.now()
+    then = now - timedelta(minutes=idle_min)
+    s = Session.objects.create(workspace=w["ws"], agent=w["hal"], title="hal: alarm", origin="runner")
+    t = Turn.objects.create(**{**dict(
+        agent=w["hal"], canopy_session=s, origin=origin, prompt="/hal:turn alarm", status=Turn.DONE, turn_mode="auto",
+        initiator_kind="system", claimed_by=w["box"], finished_at=then - timedelta(minutes=2),
+        idempotency_key=uuid.uuid4().hex), **(turn or {})})
+    for i, (role, text) in enumerate(rows):
+        Message.objects.create(session=s, role=role, plaintext=text, turn_index=i)
+    Message.objects.filter(session=s).update(created_at=then)
+    Session.objects.filter(pk=s.pk).update(created_at=then - timedelta(minutes=3))
+    Turn.objects.filter(pk=t.pk).update(created_at=then - timedelta(minutes=3))
+    RunnerBinding.objects.create(**{**dict(
+        session=s, runner=w["box"], session_key=f"c-{s.pk}", agent_status="idle", reported_at=now, live_seen_at=now,
+        last_interacted_at=then), **binding})
+    return s, t

@@ -46,6 +46,6 @@ Reads are members; creating a run, gate, verdict, fork, and run-document writes 
 Write: the agent's own login inside a running, unconfined turn of it. Read: the owner and admins, or that same turn only when it answers to nobody or to one of them (a read returns everyone's records). Anyone else 404. 409 on a stale `expected_version`, 413 over 1 MiB. Rules: [runners.md § An agent's state document](runners.md#an-agents-state-document). Coaching facts: ids and closed words only, same login and turn, and a fact about a person needs that person's live review grant ([analytics.md](analytics.md)).
 
 ## Agent tasks (`apps/agent_tasks/api.py`) and threads (`apps/threads`)
-Agent tasks: contract and completion rule in [agent-tasks.md](agent-tasks.md). Anyone not allowed gets 404, never 403; only the agent's own login submits a result, and that is the only way a task completes.
+Agent tasks: contract and completion rule in [agent-tasks.md](agent-tasks.md). Anyone not allowed gets 404, never 403; only the agent itself (its own login, or the turn holding the task) submits a result, and that is the only way a task completes.
 
 Threads: a message is a turn tagged `origin_ref = {kind: thread_message, …}`; the limits (closed or expired thread, non-participant, wrong speaker, out-of-order `n`, budget) are enforced where the turn is created (`threads/guard.py`), not by the moderator. A thread cannot be opened from inside a thread message. Opening and closing are `agent.work` (`threads/api.py`).

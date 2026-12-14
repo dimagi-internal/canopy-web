@@ -17,11 +17,13 @@ from django.db import transaction
 from django.db.models import JSONNull
 from django.utils import timezone
 
+from apps.agents import agent_ask
 from apps.agents.models import AgentSkill
 from apps.harness import initiator as who
 from apps.harness import services as harness
 from apps.harness import turn_agent_tokens
 from apps.harness.models import Turn
+from apps.workspaces import services as wsvc
 
 from .models import AgentTask
 
@@ -276,21 +278,38 @@ def _session_lives_on(turn) -> bool:
     return turn_agent_tokens.live_session(turn, runner) is not None
 
 
+def _held_to_its_asker(task: AgentTask, ended) -> bool:
+    """Whether a follow-up must be asked as the task was: its turn ran confined, or another agent asked from outside
+    the workspace (whatever its line gave then, it is asked again now)."""
+    return bool(ended.capability) or (agent_ask.asking_agent(ended.initiator_user) is not None
+                                      and not wsvc.is_member(ended.initiator_user, task.agent.workspace_id))
+
+
 def _nudge(task: AgentTask, ended) -> None:
     """A fresh turn for the same agent and task. Not a send into the ended turn's
     session: that path is a person's chat route (its ACL, sealing, authorship), and a
     nudge has no person behind it — so it is canopy's own turn, accountable to the
-    task's creator, carrying the task's instructions again."""
+    task's creator, carrying the task's instructions again. Canopy's own turn runs as
+    the whole agent, so when the ask did not (`_held_to_its_asker`) the follow-up is
+    asked by the same asker and gets exactly what the first turn got."""
     n = task.nudges + 1
+    ref = {"agent_task": str(task.pk), "agent_task_nudge": n}
+    asker = who.system(via="agent-task", accountable=task.created_by)
+    if _held_to_its_asker(task, ended):
+        asker = who.Initiator(ended.initiator_kind, ended.initiator_via, ended.initiator_assurance,
+                              user=ended.initiator_user, contact=ended.initiator_contact,
+                              agent_slug=ended.initiator_agent)
+        # Whom the asking agent was working for, as the server recorded it on the first turn, and any lowered role.
+        ref |= {k: ended.origin_ref[k] for k in ("on_behalf_of", "acts_as") if k in (ended.origin_ref or {})}
     try:
         turn, _created = harness.enqueue_turn(
             agent=task.agent, origin=Turn.ORIGIN_API,
             idempotency_key=f"{KEY_PREFIX}{task.pk}:nudge:{n}",
             prompt=nudge_prompt(task),
-            origin_ref={"agent_task": str(task.pk), "agent_task_nudge": n},
+            origin_ref=ref,
             routing=task.routing,
             enqueued_by=task.created_by,
-            initiator=who.system(via="agent-task", accountable=task.created_by),
+            initiator=asker,
             parent={"turn": ended},
         )
     except Exception:  # noqa: BLE001 — a nudge that cannot be sent fails the task, loudly

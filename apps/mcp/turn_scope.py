@@ -61,6 +61,10 @@ READ_ONLY_REFUSAL = (
     "agent — or ask them to do it.")
 
 
+#: The one write a read-only token may make beside those: the result of the agent task its turn holds.
+SUBMIT_TASK_RESULT = "submit_agent_task_result"
+
+
 def read_only(tool) -> bool:
     """A tool that only reads: its MCP annotation says so (`api_tools._annotations`
     sets it for every GET route; a hand-written tool declares it)."""
@@ -89,6 +93,9 @@ def _allowed(name: str, claims: dict, tool=None) -> bool:
         # The page's site, as the asker under their own act-as-you permission for the
         # page (`caller_tokens.SITE_GATEWAY_TOOLS`): they granted it from the page.
         if name in SITE_GATEWAY_TOOLS:
+            return True
+        # The answer to the agent task this turn holds is the agent's own, not an act as the asker.
+        if name == SUBMIT_TASK_RESULT and claims.get("agent_task"):
             return True
         return tool is not None and read_only(tool)
     return any(fnmatch.fnmatchcase(name, g) for g in claims.get("tool_globs") or [])

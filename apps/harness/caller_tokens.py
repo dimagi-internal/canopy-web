@@ -120,6 +120,9 @@ class Grant:
     #: agent no act-as-you permission (`mcp.turn_scope`). A repo chat's token is not:
     #: a repo chat is the person's own tool, not an agent acting for them.
     read_only: bool = False
+    #: The turn holds an agent task, so a read-only token may also submit that task's result: it is the agent's own
+    #: answer, not an act as the asker (`agent_tasks.api` holds it to that one task).
+    agent_task: bool = False
 
     def allows_tool(self, name: str) -> bool:
         return any(fnmatch.fnmatchcase(name, g) for g in self.tool_globs)
@@ -180,8 +183,13 @@ def resolve(raw: str) -> Grant | None:
         # Full profile: nothing to list, but still the asker's identity — never
         # the runner's — and only to read: an agent acting for someone else.
         return Grant(turn=current, user=user, all_tools=True, turn_ids=turn_ids, token_id=tok.pk,
-                     read_only=True)
+                     read_only=True, agent_task=bool((current.origin_ref or {}).get("agent_task")))
     globs = canopy_tool_globs(profile(agent, current.capability))
+    if (current.origin_ref or {}).get("agent_task"):
+        # The profile THIS turn runs in, which also reads and answers the task it holds (`with_agent_task`).
+        from apps.agents import turn_context  # noqa: PLC0415 — cycle: turn_context -> harness -> this
+
+        globs = canopy_tool_globs(turn_context.of_turn(current, agent).profile.as_envelope())
     if sensitivity.is_sensitive(current):
         return _sensitive_grant(current, agent, globs, user=user, turn_ids=turn_ids,
                                 token_id=tok.pk)

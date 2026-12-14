@@ -89,6 +89,8 @@ class SessionContext:
     #: The one Doc a turn started by a Google Docs comment that tags the agent may answer in
     #: (`doc_comment.of_turn`), None for every other turn. The rule narrows such a turn to it.
     doc_comment: object | None = None
+    #: The turn holds an agent task for this agent (`agent_ask.task_of`).
+    agent_task: bool = False
     # What the read-when-asked facts below are read from. Not facts themselves.
     _session: object = field(default=None, compare=False, repr=False)
     _turn: object = field(default=None, compare=False, repr=False)
@@ -173,7 +175,7 @@ def _of_turn(session, turn, agent) -> SessionContext:
     session = session if session is not None else sensitivity.conversation_of(turn)
     agent = agent if agent is not None else turn.acting_agent
     is_review = profiles_mod.is_review_turn(turn)
-    from . import doc_comment  # noqa: PLC0415 — it reads the contacts and harness models
+    from . import agent_ask, doc_comment  # noqa: PLC0415 — they read the contacts and harness models
 
     return SessionContext(
         session_id=getattr(session, "pk", None), agent=_slug(agent),
@@ -184,6 +186,7 @@ def _of_turn(session, turn, agent) -> SessionContext:
         sensitive=sensitivity.is_sensitive(turn), is_review=is_review,
         review_of=_reviewed_session(session) if is_review else None,
         doc_comment=doc_comment.of_turn(turn),
+        agent_task=agent_ask.task_of(turn, agent) is not None,
         _session=session, _turn=turn, _agent=agent)
 
 

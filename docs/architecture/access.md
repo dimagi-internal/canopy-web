@@ -87,7 +87,8 @@ one turn really gets is `TurnContext.credentials`). Code asks `stance`; it never
   - **An agent's caller token only reads.** A whole-agent turn asked by someone who is not the agent's owner, an
     agent admin or canopy (an editor line, a writer in someone else's chat) reaches canopy as its asker so that it
     sees what they may see, but its tools are the READ tools plus driving the asker's own open page. A write is
-    refused on MCP and on REST saying the asker has granted no act-as-you permission. A confined turn's token keeps
+    refused on MCP and on REST saying the asker has granted no act-as-you permission; the result of the agent
+    task its turn holds is the agent's own answer and is allowed on MCP. A confined turn's token keeps
     its profile's own tool list; a **repo chat** (no agent) is that person's own tool and keeps every tool, as them.
     → `apps/harness/caller_tokens.py::Grant` (`read_only`), `PAGE_DRIVE_TOOLS`, `apps/mcp/turn_scope.py::READ_ONLY_REFUSAL`,
     `apps/tokens/middleware.py::_authenticate_caller_token`, minted in `apps/harness/claim_payload.py`.
