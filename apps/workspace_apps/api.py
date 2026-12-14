@@ -45,9 +45,8 @@ from apps.workspaces.models import Workspace
 from . import access, bundles, guide, services
 from . import ai as app_ai
 from . import tasks as app_tasks
-from .models import LIVE, AppInstallation, AppMenuPin, AppRoleGrant, AppVersion
+from .models import LIVE, AppInstallation, AppRoleGrant, AppVersion
 from .schemas import (
-    MenuAppOut,
     AppAgentOut,
     ActionIn,
     AiCompleteIn,
@@ -374,54 +373,6 @@ def get_workspace_app(request: HttpRequest, workspace: str, key: str, draft: int
         return _out(request, inst, _space(request, inst, draft))
     except services.Refused as exc:
         raise _refusal(exc) from exc
-
-
-def menu_apps(user) -> list[AppMenuPin]:
-    """`user`'s pins they can still open: an enabled app in a workspace they read, or one a guest scope of theirs
-    names. A pin they can no longer open stays stored (it comes back with their access) and is not listed."""
-    pins = list(AppMenuPin.objects.filter(user=user, installation__enabled=True)
-                .select_related("installation__workspace"))
-    readable = perms.slugs_with(user, perms.READ, within={p.installation.workspace_id for p in pins})
-    return [p for p in pins
-            if p.installation.workspace_id in readable or access.is_guest_of(user, p.installation)]
-
-
-def _menu_out(pin: AppMenuPin) -> MenuAppOut:
-    inst = pin.installation
-    return MenuAppOut(workspace=inst.workspace_id, workspace_name=inst.workspace.display_name or inst.workspace_id,
-                      app_key=inst.key, app_name=inst.name)
-
-
-@router.get("/workspace-app-menu/", response=list[MenuAppOut], summary="The apps you put in your account menu")
-@gate("member", "app-guest")
-def list_menu_apps(request: HttpRequest) -> list[MenuAppOut]:
-    """Yours alone, across your workspaces, in the order you added them; only the ones you can still open."""
-    return [_menu_out(p) for p in menu_apps(request.user)]
-
-
-@router.put("/workspace-apps/{workspace}/{key}/menu-pin", response=list[MenuAppOut],
-            summary="Put this app in your account menu")
-@gate("member", "app-guest", setting=True,
-      viewer_write="the person's own account menu: anyone who can open the app may keep it one tap away")
-def pin_app_to_menu(request: HttpRequest, workspace: str, key: str) -> list[MenuAppOut]:
-    """For anyone who can open the app (a member, or a guest whose scope names it). Changes only your own menu;
-    doing it again is a no-op. Answers with your whole menu."""
-    inst = _installation(request, workspace, key, guest_ok=True)
-    if not inst.enabled:
-        raise HttpError(404, f"no app '{key}' in '{workspace}'")
-    AppMenuPin.objects.get_or_create(user=request.user, installation=inst)
-    return [_menu_out(p) for p in menu_apps(request.user)]
-
-
-@router.delete("/workspace-apps/{workspace}/{key}/menu-pin", response=list[MenuAppOut],
-               summary="Take this app out of your account menu")
-@gate("member", "app-guest", setting=True,
-      viewer_write="the person's own account menu: anyone who can open the app may keep it one tap away")
-def unpin_app_from_menu(request: HttpRequest, workspace: str, key: str) -> list[MenuAppOut]:
-    """Yours alone; taking out an app that is not there is a no-op. Answers with your whole menu."""
-    inst = _installation(request, workspace, key, enabled=False, guest_ok=True)
-    AppMenuPin.objects.filter(user=request.user, installation=inst).delete()
-    return [_menu_out(p) for p in menu_apps(request.user)]
 
 
 @router.patch("/workspace-apps/{workspace}/{key}", response=InstallationOut,

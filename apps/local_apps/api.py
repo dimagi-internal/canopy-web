@@ -30,11 +30,14 @@ from apps.tokens import kinds
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.links import scoped_url
+from apps.workspace_apps import menu as app_menu
+from apps.workspace_apps.models import AppInstallation
 from apps.workspaces.models import Workspace
 
 from . import services, trust
 from .models import LocalAppInstallation, LocalAppMenuChoice, LocalAppRun, LocalAppSubmission
 from .schemas import (
+    MenuWorkspaceAppOut,
     LocalAppAcceptIn,
     LocalAppBeatIn,
     LocalAppBeatOut,
@@ -288,7 +291,53 @@ def _menu_out(user) -> LocalAppMenuOut:
                 "links": item.get("links") or [],
             }
         )
+    for inst in app_menu.pinned(user):
+        e = app_menu.entry(user, inst)
+        out.append({"app": f"{inst.workspace_id}/{inst.key}", "app_name": inst.name, "key": "app",
+                    "label": e["label"], "path": e["path"], "pick": "", "agents": [], "chosen": False,
+                    "links": e["links"], "kind": "workspace", "workspace": e["workspace"],
+                    "workspace_name": e["workspace_name"]})
     return LocalAppMenuOut(items=out)
+
+
+@router.get("/menu/workspace-apps/", response=list[MenuWorkspaceAppOut],
+            summary="Workspace apps you can add to your account menu")
+@gate("self")
+def list_menu_workspace_apps(request: HttpRequest) -> list[MenuWorkspaceAppOut]:
+    """Every workspace app you can open, in every workspace you are in, and whether it is in your menu."""
+    inside = {i.pk for i in app_menu.pinned(request.user)}
+    return [MenuWorkspaceAppOut(workspace=i.workspace_id, workspace_name=i.workspace.display_name or i.workspace_id,
+                                key=i.key, name=i.name, in_menu=i.pk in inside)
+            for i in app_menu.openable(request.user)]
+
+
+def _openable_app(request: HttpRequest, workspace: str, key: str) -> AppInstallation:
+    inst = AppInstallation.objects.filter(workspace_id=workspace, key=key).select_related("workspace").first()
+    if inst is None or not app_menu.may_open(request.user, inst):
+        raise HttpError(404, f"no app '{key}' you can open in '{workspace}'")
+    return inst
+
+
+@router.put("/menu/workspace-apps/{workspace}/{key}", response=LocalAppMenuOut,
+            summary="Add a workspace app to your account menu")
+@gate("self", setting=True)
+def add_workspace_app_to_menu(request: HttpRequest, workspace: str, key: str) -> LocalAppMenuOut:
+    """Any app you can open, from any workspace you are in (an app member's own app included). Changes only your
+    menu; adding it again is a no-op. Answers with your whole menu."""
+    _the_person_themself(request)
+    app_menu.pin(request.user, _openable_app(request, workspace, key))
+    return _menu_out(request.user)
+
+
+@router.delete("/menu/workspace-apps/{workspace}/{key}", response=LocalAppMenuOut,
+               summary="Take a workspace app out of your account menu")
+@gate("self", setting=True)
+def remove_workspace_app_from_menu(request: HttpRequest, workspace: str, key: str) -> LocalAppMenuOut:
+    """Only for an app you can open (anything else is the same 404 as adding it); taking out an app that is not in
+    your menu is a no-op. An app you lost access to is already gone from your menu. Answers with your whole menu."""
+    _the_person_themself(request)
+    app_menu.unpin(request.user, _openable_app(request, workspace, key))
+    return _menu_out(request.user)
 
 
 @router.get("/menu/agents/", response=LocalAppMenuAgentsOut, summary="Agents you may list in your account menu")

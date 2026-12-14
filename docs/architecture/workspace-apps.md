@@ -200,15 +200,18 @@ above the screen.
   and `AppLayout` only reads it, so no other page is affected. Not with `"layout": "full"` (there is no
   chrome to collapse); a draft's test copy keeps the fixed chrome.
 
-### Add to my menu
+### The account menu
 
-The star on the header puts the app in the viewer's own account menu, one tap from any page (`AppMenuPin`,
-`PUT`/`DELETE /api/workspace-apps/{workspace}/{key}/menu-pin`, listed by `GET /api/workspace-app-menu/`; the menu's
-`PinnedApps` in `frontend/src/components/AppLayout/AppLayout.tsx`). Anyone who can open the app may pin it, an app member
-included; it changes no one else's menu and grants nothing. The menu lists a pin only while its person can still open the
-app (`api.menu_apps`): a switched-off app or lost access hides it, and it comes back with the access. This is the
-workspace-app counterpart of a local app's `menu` items (`apps/local_apps/manifest.py::_menu`), which an app declares;
-a workspace app declares nothing, the person chooses.
+The menu behind a person's picture is ONE list that every kind of app adds to (`local_apps.api.list_local_app_menu`,
+drawn by `AppMenuItems` in `frontend/src/components/AppLayout/AppLayout.tsx`). A local app adds the items its manifest
+declares (`apps/local_apps/manifest.py::_menu`: Voice assistant, with its agents and links), once its person turns them
+on. A workspace app declares nothing: the person adds it, from any workspace they are in, with the star on its header or
+Settings → Your menu (`AppMenuPin`; `PUT`/`DELETE /api/local-apps/menu/workspace-apps/{workspace}/{key}`, choices from
+`GET /api/local-apps/menu/workspace-apps/`). Its entry opens the app, and when they can open more than one of its pages,
+those pages are its sub-menu (`apps/workspace_apps/menu.py::entry`). Anyone who can open the app may add it, an app member
+included; it changes no one else's menu and grants nothing. An entry shows only while its person can still open the app
+(`menu.pinned`): a switched-off app or lost access hides it, and it comes back with the access. A new kind of menu entry
+goes into this same feed, never a second section.
 
 ## Personal collections (a per-person store)
 

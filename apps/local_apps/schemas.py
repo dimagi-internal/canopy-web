@@ -113,12 +113,28 @@ class LocalAppMenuEntryOut(Schema):
     agents: list[LocalAppMenuAgentOut] = []
     #: True once you've chosen which agents it lists.
     chosen: bool = False
-    #: Other pages listed beside the agents (such as Meeting), each opening its own path.
+    #: Its sub-menu: other pages listed beside the agents (such as Meeting), or a workspace app's own pages,
+    #: each opening its own path.
     links: list[LocalAppMenuLinkOut] = []
+    #: "local": a local app on your computer added it (its settings turn it on). "workspace": you added a
+    #: workspace app (`app` is "<workspace>/<key>"), from any workspace you are in.
+    kind: str = "local"
+    #: A workspace app's workspace, named in the menu when your items span more than one.
+    workspace: str = ""
+    workspace_name: str = ""
 
 
 class LocalAppMenuOut(Schema):
     items: list[LocalAppMenuEntryOut]
+
+
+class MenuWorkspaceAppOut(Schema):
+    """A workspace app you can open, and whether it is in your account menu."""
+    workspace: str
+    workspace_name: str
+    key: str
+    name: str
+    in_menu: bool
 
 
 class LocalAppMenuAgentsOut(Schema):

@@ -19,7 +19,6 @@ import { guestAppKeys } from '@/api/guests'
 import { getLocalAppMenuAgents, menuItemHref, setLocalAppMenuAgents, type LocalAppMenuAgent, type LocalAppMenuItem } from '@/api/localApps'
 import { errorText } from '@/api/problem'
 import { refreshAppMenu, setAppMenu, useAppMenu } from './appMenuStore'
-import { refreshMenuApps, useMenuApps } from './menuAppsStore'
 import { scopedPath } from '@/lib/scopedLinks'
 import { wsUrl } from '@/lib/wsUrl'
 import { usePresenceReconnectNonce } from '@/presence/usePresenceReconnectNonce'
@@ -37,37 +36,14 @@ const MENU_MAX_AGENTS = 12
 const agentRef = (a: { workspace: string; slug: string }) => `${a.workspace}/${a.slug}`
 
 /**
- * What the person's installed apps add to this menu, each one they turned on in the app's
- * settings. An item that asks for an agent opens to list them (a second tap, not a hover,
- * so it works on a phone); each agent goes to the item's page for that agent, and any
- * links the item lists beside them (Meeting, under Voice assistant) go to their own. "Choose
- * agents…" under the list picks which ones it shows. The items come from a store loaded
- * with the page, so they're there the moment the menu opens.
+ * What the person's apps add to this menu: one list, whatever the app. A local app adds the items
+ * they turned on in its settings; a workspace app, from any of their workspaces, is there because
+ * they added it ("Add to my menu" on its header, or Settings → Your menu). An item with a sub-menu
+ * opens to show it (a second tap, not a hover, so it works on a phone): an agent item lists its
+ * agents, each going to the item's page for that agent, beside any links it lists (Meeting, under
+ * Voice assistant); a workspace app lists its pages. "Choose agents…" picks which agents an agent
+ * item shows. The items come from a store loaded with the page, so they're there at once.
  */
-/**
- * The workspace apps the person put in their menu ("Add to my menu" on an app's header), each one tap from
- * any page. Only the ones they can still open; the workspace is named when they span more than one.
- */
-export function PinnedApps({ onNavigate }: { onNavigate: () => void }) {
-  const apps = useMenuApps()
-  // Shown from the store at once; refreshed in the background each time the menu opens.
-  useEffect(() => { void refreshMenuApps() }, [])
-  if (!apps?.length) return null
-  const many = new Set(apps.map((a) => a.workspace)).size > 1
-  return (
-    <div className="border-t border-border" data-testid="pinned-apps">
-      <div className="px-3 pt-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Apps</div>
-      {apps.map((a) => (
-        <Link key={`${a.workspace}/${a.app_key}`} to={scopedPath(a.workspace, `/apps/${a.app_key}`)} onClick={onNavigate}
-              className="block px-3 py-2 text-sm text-foreground-secondary hover:bg-muted">
-          {a.app_name}
-          {many && <span className="ml-1.5 text-xs text-muted-foreground">{a.workspace_name}</span>}
-        </Link>
-      ))}
-    </div>
-  )
-}
-
 export function AppMenuItems({ onNavigate }: { onNavigate: () => void }) {
   const menu = useAppMenu()
   const [openKey, setOpenKey] = useState<string | null>(null)
@@ -77,16 +53,21 @@ export function AppMenuItems({ onNavigate }: { onNavigate: () => void }) {
   useEffect(() => { void refreshAppMenu() }, [])
 
   if (!menu?.items.length) return null
+  const manyWorkspaces = new Set(menu.items.filter((i) => i.workspace).map((i) => i.workspace)).size > 1
   const row = 'block w-full px-3 py-2 text-left text-sm text-foreground-secondary hover:bg-muted'
   const sub = 'block w-full py-1.5 pl-6 pr-3 text-left text-sm text-foreground-secondary hover:bg-muted'
   return (
     <div className="border-t border-border" data-testid="app-menu-items">
       {menu.items.map((item) => {
         const id = `${item.app}:${item.key}`
-        if (item.pick !== 'agent') {
+        const where = manyWorkspaces && item.workspace_name
+          ? <span className="ml-1.5 text-xs text-muted-foreground">{item.workspace_name}</span>
+          : null
+        const agents = item.pick === 'agent'
+        if (!agents && !(item.links ?? []).length) {
           return (
             <Link key={id} to={menuItemHref(item)} onClick={onNavigate} className={row}>
-              {item.label}
+              {item.label}{where}
             </Link>
           )
         }
@@ -99,7 +80,7 @@ export function AppMenuItems({ onNavigate }: { onNavigate: () => void }) {
               onClick={() => { setOpenKey(expanded ? null : id); setChoosing(null) }}
               className={clsx(row, 'flex items-center justify-between')}
             >
-              {item.label}
+              <span>{item.label}{where}</span>
               <ChevronDown className={clsx('h-3.5 w-3.5 transition-transform', expanded && 'rotate-180')} aria-hidden />
             </button>
             {expanded && choosing === id && (
@@ -112,17 +93,19 @@ export function AppMenuItems({ onNavigate }: { onNavigate: () => void }) {
                     {link.label}
                   </Link>
                 ))}
-                {item.agents.length === 0 && (
+                {agents && item.agents.length === 0 && (
                   <div className="py-1.5 pl-6 pr-3 text-xs text-muted-foreground">No agents you can use yet</div>
                 )}
-                {item.agents.map((agent) => (
+                {agents && item.agents.map((agent) => (
                   <Link key={agentRef(agent)} to={menuItemHref(item, agent)} onClick={onNavigate} className={sub}>
                     {agent.name}
                   </Link>
                 ))}
-                <button type="button" onClick={() => setChoosing(id)} className={clsx(sub, 'text-xs text-muted-foreground')}>
-                  Choose agents…
-                </button>
+                {agents && (
+                  <button type="button" onClick={() => setChoosing(id)} className={clsx(sub, 'text-xs text-muted-foreground')}>
+                    Choose agents…
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -231,7 +214,7 @@ function UserMenu() {
 
   // Load what apps add to the menu before it's opened, so it doesn't wait on the server.
   const signedIn = auth.status === 'authenticated'
-  useEffect(() => { if (signedIn) { void refreshAppMenu(); void refreshMenuApps() } }, [signedIn])
+  useEffect(() => { if (signedIn) void refreshAppMenu() }, [signedIn])
 
   if (auth.status !== 'authenticated') return null
 
@@ -297,9 +280,11 @@ function UserMenu() {
             </Link>
           ))}
 
-          <PinnedApps onNavigate={() => setOpen(false)} />
-
           <AppMenuItems onNavigate={() => setOpen(false)} />
+          <Link to="/settings/account#menu-apps" onClick={() => setOpen(false)} data-testid="menu-add-apps"
+                className="block border-t border-border px-3 py-2 text-xs text-muted-foreground hover:bg-muted">
+            Add apps to this menu…
+          </Link>
 
           <form method="post" action="/accounts/logout/" className="border-t border-border">
             <input type="hidden" name="csrfmiddlewaretoken" value={decodeURIComponent(csrfToken)} />

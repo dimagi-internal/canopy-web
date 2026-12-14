@@ -92,28 +92,6 @@ export async function uninstallApp(workspace: string, key: string): Promise<void
   if (res.error) unwrap(res, "Failed to remove the app");
 }
 
-// --- your account menu ------------------------------------------------------------------------
-
-/** An app you put in your account menu ("Add to my menu"), and can still open. */
-export type MenuApp = components["schemas"]["MenuAppOut"];
-
-export async function listMenuApps(): Promise<MenuApp[]> {
-  const res = await apiV2.GET("/api/workspace-app-menu/", {});
-  return Array.from(unwrap(res, "Failed to load your menu's apps"));
-}
-
-/** Put the app in your own account menu; answers with your whole menu. */
-export async function pinAppToMenu(workspace: string, key: string): Promise<MenuApp[]> {
-  const res = await apiV2.PUT("/api/workspace-apps/{workspace}/{key}/menu-pin", { params: { path: P(workspace, key) } });
-  return Array.from(unwrap(res, "Failed to add the app to your menu"));
-}
-
-/** Take the app out of your own account menu; answers with your whole menu. */
-export async function unpinAppFromMenu(workspace: string, key: string): Promise<MenuApp[]> {
-  const res = await apiV2.DELETE("/api/workspace-apps/{workspace}/{key}/menu-pin", { params: { path: P(workspace, key) } });
-  return Array.from(unwrap(res, "Failed to take the app out of your menu"));
-}
-
 // --- the life cycle --------------------------------------------------------------------------
 
 export async function getDraft(workspace: string, key: string): Promise<AppDraft | null> {

@@ -105,6 +105,32 @@ export async function setLocalAppMenuAgents(
   return unwrap(res, "Failed to save your agents") as LocalAppMenu;
 }
 
+/** A workspace app you can open, from any of your workspaces, and whether it is in your menu. */
+export type MenuWorkspaceApp = components["schemas"]["MenuWorkspaceAppOut"];
+
+/** Every workspace app you can add to your account menu, across your workspaces. */
+export async function listMenuWorkspaceApps(): Promise<MenuWorkspaceApp[]> {
+  const res = await apiV2.GET("/api/local-apps/menu/workspace-apps/");
+  return Array.from(unwrap(res, "Failed to load the apps you can add")) as MenuWorkspaceApp[];
+}
+
+/** Add a workspace app to your account menu; answers with the whole menu. */
+export async function addWorkspaceAppToMenu(workspace: string, key: string): Promise<LocalAppMenu> {
+  const res = await apiV2.PUT("/api/local-apps/menu/workspace-apps/{workspace}/{key}", { params: { path: { workspace, key } } });
+  return unwrap(res, "Failed to add the app to your menu") as LocalAppMenu;
+}
+
+/** Take a workspace app out of your account menu; answers with the whole menu. */
+export async function removeWorkspaceAppFromMenu(workspace: string, key: string): Promise<LocalAppMenu> {
+  const res = await apiV2.DELETE("/api/local-apps/menu/workspace-apps/{workspace}/{key}", { params: { path: { workspace, key } } });
+  return unwrap(res, "Failed to take the app out of your menu") as LocalAppMenu;
+}
+
+/** Is this workspace app in the menu? */
+export function inMenu(menu: LocalAppMenu | null, workspace: string, key: string): boolean {
+  return !!menu?.items.some((i) => i.kind === 'workspace' && i.app === `${workspace}/${key}`)
+}
+
 /** Where a menu item goes: its page, with the agent it was opened for when it asks for one. */
 export function menuItemHref(item: LocalAppMenuItem, agent?: LocalAppMenuAgent): string {
   if (!agent) return item.path;

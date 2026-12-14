@@ -25,6 +25,7 @@ const ACE = { slug: 'ace', name: 'ACE', workspace: 'dimagi' }
 const VOICE = {
   app: 'meeting-assistant', app_name: 'Meeting assistant', key: 'voice-session', label: 'Voice session',
   path: '/listen/voice', pick: 'agent', agents: [HAL, ACE], chosen: false, links: [],
+  kind: 'local', workspace: '', workspace_name: '',
 }
 
 afterEach(() => {
@@ -104,5 +105,32 @@ describe('AppMenuItems', () => {
     getLocalAppMenu.mockResolvedValue({ items: [{ ...VOICE, key: 'notes', label: 'My notes', path: '/listen', pick: '', agents: [] }] })
     draw()
     expect((await screen.findByRole('link', { name: 'My notes' })).getAttribute('href')).toBe('/listen')
+  })
+  it("lists a workspace app's pages under it, in the same menu as a local app's items", async () => {
+    const home = {
+      ...VOICE, app: 'marshellis/home', app_name: 'Home', key: 'app', label: 'Home', path: '/w/marshellis/apps/home',
+      pick: '', agents: [], kind: 'workspace', workspace: 'marshellis', workspace_name: 'Marshellis',
+      links: [{ label: 'Checklist', path: '/w/marshellis/apps/home/week' }, { label: 'Guide', path: '/w/marshellis/apps/home/guide' }],
+    }
+    getLocalAppMenu.mockResolvedValue({ items: [VOICE, home] })
+    draw()
+    const item = await screen.findByRole('button', { name: 'Home' })
+    expect(screen.getByRole('button', { name: 'Voice session' })).toBeTruthy()       // one menu, both kinds
+    expect(screen.queryByRole('button', { name: 'Choose agents…' })).toBeNull()
+    fireEvent.click(item)
+    expect(screen.getByRole('link', { name: 'Guide' }).getAttribute('href')).toBe('/w/marshellis/apps/home/guide')
+    expect(screen.queryByText('No agents you can use yet')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Choose agents…' })).toBeNull()
+  })
+
+  it('names the workspace when workspace apps in the menu span more than one', async () => {
+    const app = (workspace: string, name: string) => ({
+      ...VOICE, app: `${workspace}/x`, key: 'app', label: 'Tasks', path: `/w/${workspace}/apps/x`, pick: '', agents: [],
+      links: [], kind: 'workspace', workspace, workspace_name: name,
+    })
+    getLocalAppMenu.mockResolvedValue({ items: [app('marshellis', 'Marshellis'), app('dimagi', 'Dimagi')] })
+    draw()
+    const links = await screen.findAllByRole('link', { name: /Tasks/ })
+    expect(links.map((l) => l.textContent)).toEqual(['TasksMarshellis', 'TasksDimagi'])
   })
 })
