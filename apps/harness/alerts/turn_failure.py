@@ -41,8 +41,12 @@ Offered only to people who may read and resolve investigations there
 note is turn content. There is no single-failure page, so "open" goes to the
 agent's Turns tab (or the workspace activity log) where the failed turns are.
 
-The title names the agents and runners and the first sentence of the sample note,
-never an investigation id or fingerprint. An abort on the agent's own credentials
+A person's alert says what they are asked to do, in the debugger's words, and
+leaves the runner's raw error out: it stays on the investigation. Its title says
+only which agent failed where, plus whose login when that is the cause.
+
+Any other title names the agents and runners and the first sentence of the sample
+note, never an investigation id or fingerprint. An abort on the agent's own credentials
 (`turn_abort.abort_note`, "… failed on the agent's credentials: <error>") is said
 as what it is — whose login, for which service, and the error — not as a raw
 `mcp__plugin_…` tool id (investigation 38: "turns keep failing on cloud-ec2-live:
@@ -124,6 +128,8 @@ def title_for(inv) -> str:
         FailureInvestigation.PENDING_DEPLOY: f"Fix pending deploy {where}",
         FailureInvestigation.ESCALATED: f"Needs you — {subject} {where}",
     }.get(inv.status, f"{subject[0].upper()}{subject[1:]} {where}")
+    if inv.status in PERSON_STATUSES and inv.ask and not _CREDENTIAL_ABORT.search(inv.sample_note or ""):
+        return lead
     return f"{lead}: {_what_failed(inv)}"
 
 
@@ -176,8 +182,8 @@ def _handler(inv) -> tuple[int | None, int | None]:
 def raise_for(inv) -> Raise:
     agent_id, user_id = _handler(inv)
     body = (inv.sample_note or "")[:1000]
-    if inv.status in PERSON_STATUSES and inv.ask:
-        body = f"{inv.ask}\n\n{body}"
+    if inv.status in PERSON_STATUSES:
+        body = inv.ask or body
     return Raise(
         subject_key=subject_key(inv),
         workspace=inv.workspace_id,

@@ -444,7 +444,11 @@ def notify_users(alert: Alert, users, *, by=None, ask: str = "") -> int:
     """Email + Web Push `alert` to each of `users`; log ONE `notified` row naming
     the people it reached. Returns how many it reached (an email handed to the
     mail backend, or at least one push accepted). Never raises on a send.
-    `ask` — the one line a hand-off says the person is needed for — leads."""
+    `ask` — the one line a hand-off says the person is needed for — leads, unless
+    the body already opens with it (it is said once)."""
+    if ask and alert.body.startswith(ask):
+        ask = ""
+
     link = _absolute(alert.url) if alert.url else base_url()
     subject = f"Canopy: {alert.title}"
     paras = [f"{_who(by)} asked you to look at this."] if by is not None else []
