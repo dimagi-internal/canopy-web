@@ -11,8 +11,7 @@ from apps.canopy_sessions import housekeeping, ownership
 from apps.canopy_sessions.models import Message
 from apps.harness.models import Turn
 
-from .fixtures.session_ownership import w  # noqa: F401 — the fixture
-from .test_stopped_midwork import DIED, A, U, _session
+from .fixtures.session_ownership import DIED, A, U, _session, w  # noqa: F401 — the fixture
 
 pytestmark = pytest.mark.django_db
 _WORLD = w
