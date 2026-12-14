@@ -418,6 +418,7 @@ def state(vault: Vault, *, include_values: bool = False) -> dict:
     out = {"agent": vault.name, "agent_id": binding_id(vault), "enabled": vault.kv > 0, "kv": vault.kv,
            "wraps": wraps, "pending": engine.pending_targets(store, has_key=bool(vault.kv)),
            "rotation_recommended": engine.rotation_recommended(wraps),
+           "rotation": engine.rotation_campaigns.rotation_out(store),
            "values": None, "sealed": []}
     if include_values:
         out["values"] = dict(VaultSecret.objects.filter(vault=vault).values_list("name", "value_zk"))
@@ -459,6 +460,7 @@ def _store(vault: Vault, facts: _Facts | None = None) -> "engine.Store":
         lock=lambda: _store(_locked(vault)), save_kv=save_kv,
         device_scope=f"on a runner serving an agent {vault.name} is attached to, working for a member",
         role_of=lambda uid: vault_members.role_in(vault, uid),
+        vault_row=lambda: vault,
         member_scope=vault.name,
     )
 
@@ -485,6 +487,7 @@ def set_runner_values(vault: Vault, *, kv: int, values: dict[str, str], user) ->
             raise ZkError(409, "zk_no_vault_key", f"{vault.name} has no vault key yet")
         if kv != store.kv:
             raise ZkError(409, "zk_kv_mismatch", f"the vault key is at kv {store.kv}, not {kv}")
+        engine.rotation_campaigns.refuse_writes(store, "a new value")
         vals = {name: check_value_zk(value, name) for name, value in values.items()}
         engine.write_values(store, vals, kv, user)
     return sorted(vals)
@@ -544,13 +547,15 @@ def add_own_device_wraps(vault: Vault, *, kv: int, wraps: list, user) -> int:
     return add_wraps(vault, kv=kv, wraps=wraps, user=user, only_new=True)
 
 
-def rotate(vault: Vault, *, new_kv: int, wraps: list, values: list, user, keeper: bool = False) -> None:
+def rotate(vault: Vault, *, new_kv: int, wraps: list, values: list, user, keeper: bool = False,
+           executed_by: str = "") -> None:
     """A fresh key for the vault, as an agent's vault rotates: every copy and every value
     replaced at once, and every current holder who still qualifies re-wrapped — so a
     member or machine removed since keeps a copy that opens nothing written after.
-    `keeper`: as `vault_engine.rotate`."""
+    `keeper`, `executed_by`: as `vault_engine.rotate`."""
     with transaction.atomic():
-        engine.rotate(_store(vault), new_kv=new_kv, wraps=wraps, values=values, user=user, keeper=keeper)
+        engine.rotate(_store(vault), new_kv=new_kv, wraps=wraps, values=values, user=user, keeper=keeper,
+                      executed_by=executed_by)
         settle_keeper_rotation(Vault.objects.get(pk=vault.pk))
 
 

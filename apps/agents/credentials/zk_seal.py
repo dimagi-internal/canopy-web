@@ -45,6 +45,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from apps.common import crypto_policy, crypto_registry
 from apps.passkeys.models import UserVaultKeyset
 
+from ..models import Vault
 from . import vault_members, zk
 from .zk import MAX_VALUE_ZK_LEN, NONCE_LEN, TAG_LEN, ZkError, _keys, _shape, b64u_bytes
 
@@ -320,9 +321,25 @@ def keep_only(value: str, allowed: set[tuple[str, str]]) -> tuple[str, set[tuple
 
 def seal_for_agent(agent, name: str, plaintext: str) -> str:
     """Seal one server-minted value to everyone who may read `agent`, at its kv: zks3 when
-    any of them has an RSA key it may be sealed to and every machine reads zk-v3, else zks1."""
+    any of them has an RSA key it may be sealed to and every machine reads zk-v3, else zks1.
+    Once a rotation campaign gave the vault a floor (`Vault.kem_floor`), a reader no alg of
+    it reaches (a holder the campaign dropped) is left out, as a copy of the key would be."""
+    devices, keysets = zk.eligible_device_keys(agent), zk.eligible_members(agent)
+    floor = Vault.objects.filter(agent=agent).values_list("kem_floor", flat=True).first() or {}
+    if floor:
+        devices = [k for k in devices if _reaches(floor, crypto_policy.device_principal(k), k.rsa_ready)]
+        keysets = [ks for ks in keysets if _reaches(floor, crypto_policy.PERSON, bool(ks.rsa_kid))]
     return seal_for_readers(plaintext, agent_id=str(agent.pk), name=name, kv=agent.zk_kv,
-                            devices=zk.eligible_device_keys(agent), keysets=zk.eligible_members(agent))
+                            devices=devices, keysets=keysets)
+
+
+def _reaches(floor: dict, principal: str, has_rsa: bool) -> bool:
+    """Does an alg of the floor reach a recipient with (or without) an RSA key? No floor for
+    its kind: yes."""
+    algs = floor.get(principal)
+    if not algs:
+        return True
+    return (crypto_registry.RSA_OAEP_4096 in algs and has_rsa) or (crypto_registry.ECDH_ES in algs and not has_rsa)
 
 
 def sealed_entries(value: str) -> list[tuple[str, str, str]]:

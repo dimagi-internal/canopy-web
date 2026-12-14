@@ -3,7 +3,8 @@
 Status: phase 1 ("design, registry, readers") and phase 2 ("keys") are built, except the KMS
 RSA keys (infrastructure); phase 3 ("writers") is built for the browser's vault-key wraps,
 rotations and secret seals and canopy-web's own seals; migration and enforcement follow
-(§ Rollout, § Writers). Tracking issue: "Crypto agility: algorithm registry, RSA-4096, rotation".
+(§ Rollout, § Writers); migration runs as rotation campaigns (§ Rotation campaigns). Tracking
+issue: "Crypto agility: algorithm registry, RSA-4096, rotation".
 Inventory: [`docs/security/crypto-inventory.md`](../security/crypto-inventory.md). The hybrid
 post-quantum design ([`pq-hybrid-vault-wraps.md`](pq-hybrid-vault-wraps.md)) is deferred by the
 decision below; its formats stay specified and readable, and are disabled by policy.
@@ -403,6 +404,105 @@ the old P-256 wrap of that key valid.
 | Conversation keys | `key_rotation.py` (`POST …/conversation-key/rotate`, `…/reseal`, `…/reseal-attachment/{id}`); browser `conversationRotation.ts` (People → "Rotate this conversation's key", resumed on open) | a browser makes a new RSA conversation key, wraps it to each person still in it, re-seals the history as `cc3` / `cf3` / `cfb3` page by page; the old version and its copies are deleted at the end (§ Conversations: chat-v3) | someone must open each P-256 conversation to rotate it: no batch run; rows in backups age out |
 | Long-lived secrets (OAuth refresh tokens, Gmail tokens, IAM keys, PATs) | reissue (provider sign-in, `aws_sealed.py`, `pat_rotation.rotate`) | resealing hides nothing already copied; the secret is replaced | none |
 
+Moving many vaults and conversations is one **rotation campaign** (below), which drives these
+paths rather than adding new crypto.
+
+## Rotation campaigns
+
+A rotation campaign is one decision, by a superuser, to give a set of vaults (and optionally
+sensitive conversations) a fresh key: to move them onto a new policy (P-256 to RSA-4096), or
+for any other reason (a key that may have leaked, a person who left) under the policy in
+force. canopy-web cannot do the rotation itself: a vault is zero-knowledge, so only a holder
+of its current key can make the next one, and the new key can be wrapped only to holders
+with a key of an allowed algorithm. So canopy-web decides, records and refuses; holders'
+clients rotate. One engine (`apps/agents/credentials/rotation_campaigns.py`) serves both
+modes, every kind of vault and conversations.
+
+**A campaign** (`RotationCampaign`): a reason; a scope (every agent, workspace and runner
+vault, a list of vaults, and optionally every sensitive conversation or a list); a target
+policy, the algs the new copies may be wrapped with per principal (default `TARGET_POLICY`'s
+KEM lists; `current` for a rotation that is not an algorithm move); a mode; an optional
+deadline. A vault or conversation is in at most one active campaign (a second one over it is
+refused, 409 `rotation_campaign_overlap`). Started by `POST /api/crypto/rotation-campaigns`
+(so the MCP tool `start_rotation_campaign`) or `manage.py rotation_campaign start`.
+
+**An item** (`RotationItem`), one per vault or conversation, records where it stands:
+
+| State | Meaning |
+|---|---|
+| `waiting` | a current holder has no usable key of an allowed alg; `lacking` names each and why: `no_rsa_key` (a person who has not unlocked since RSA keys arrived, a machine whose CLI predates 0.2.989), `rsa_key_not_approved` (a machine's RSA key waits for its approval), `kms_without_rsa` (a KMS runner whose stack has no `RSA_4096` key yet), `downgrade` (the policy allows only an alg the holder's key cannot take without a downgrade) |
+| `ready` | due: every holder can follow (`when_ready`), or the rotation is required |
+| `rotating` | a client said it is rotating it (a keeper handed it in its work, a browser's report, a conversation whose new key exists and whose history is being re-sealed) |
+| `done` | rotated since the campaign began, every copy of the new key allowed by the target |
+| `failed` | the last client to try said why it could not; it is offered again |
+
+Holders are those with a copy of the current key who still qualify (`vault_engine.wrap_rows`'
+`current`); one who no longer does is left out by any rotation anyway.
+
+**`when_ready`** (gradual). An item is due once nobody lacks anything. Then whoever can
+rotates it: an online keeper on its next pass (`vault_keeper.work` hands the vault as
+`rotate`, the same work a withdrawn fleet charter makes, with the campaign named), or the next
+holder to open the vault in a browser (`ZkStateOut.rotation.due`: the vault page rotates it
+then, with only the unlock it already asks for), or a person's CLI (`canopy vault zk rotate
+--campaign`). At the deadline every item not done turns immediate (`escalated`, recorded on the
+item and the campaign's `escalated_at`).
+
+**`immediate`** (blocking). Every item is `required` at once. canopy-web then accepts no new
+value and no new copy at the vault's current key (`rotation_campaigns.refuse_writes`, 409
+`vault_rotation_required`; also the keepers' record), so nothing new is ever encrypted under a
+key that is going away. Clients that can rotate are told to first: the browser on open, the
+keeper on its next pass. Holders with no allowed key are **dropped** from the new key, never
+given a disallowed copy: the rotation may leave out exactly them (`vault_engine.rotate`
+accepts the rest as `zk_rewrap_required`). Each is recorded on the item with why and the way
+back (`RESTORE`: get an RSA key, then an owner or admin gives them access again), and the
+vault's owners and admins, and each dropped person, are emailed.
+
+**Never a downgrade.** While an item is due, every copy a rotation writes must be an alg the
+target allows for its holder (`VaultPlan.check`, 422 `crypto_alg_not_allowed`), and the
+vault's rows offer clients only those algs (`kem_algs`; a holder no allowed alg reaches is
+`blocked`, so clients skip it instead of falling back). After the rotation the vault keeps the
+target as its floor (`Vault.kem_floor`): every later copy, grant or sealed entry is checked
+against it (`rotation_campaigns.check_floor`), so a dropped holder comes back only on an
+allowed key.
+
+**After each vault's rotation** (`settle`, once per item, retried by the campaign's clock):
+
+- The old key's copies are gone: a rotation replaces every wrap in one transaction.
+- **Reseal.** What stays sealed rather than under the vault key (a delegated credential) and
+  names an alg below the floor is listed (`reseal`), and a keeper re-seals it as `zks3`: the
+  delegated work offers each machine with an RSA key that holds the value only on P-256
+  (`accounts.keeper_work`).
+- **Reissue.** A copy of the old key harvested before the rotation, with the old ciphertext,
+  still opens every old value, so each secret the vault held is listed (`reissue`): the
+  agent's own PAT is rotated at once (`pat_rotation.rotate`, trigger `campaign`); every other
+  secret becomes a board task in the vault's workspace for the person who can replace it — a
+  delegated credential's person, an AWS sealed key's approver, the owner of an OAuth or Google
+  sign-in, else the vault's owners — naming what to do (`classify`).
+
+**Conversations** in a campaign go through `key_rotation`, unchanged in its mechanics: the
+reader's `sealed_key.campaign_rotation` tells their browser to rotate on open
+(`conversationRotation.rotateKey`); `when_ready` waits until everyone in it holds an RSA key;
+`immediate` refuses new words (`conversation_keys.RotationRequired`) until a new key exists,
+and the rotation's `must_receive` leaves out (drops) those with no RSA key. The item is done
+when the re-seal has finished and the newest key and every copy of it are allowed.
+
+**Idempotent and resumable.** Every item is re-read from what is stored (`assess_vault`,
+`assess_conversation`), by the campaign's clock (`agents.rotation_campaigns` on the
+off-request clock) and by `POST …/check`. Two clients rotating the same vault both post
+`kv + 1` under the vault's row lock: one wins, the other gets 409 `zk_kv_mismatch`. A
+conversation's rotation already resumes page by page with compare-and-swap.
+
+**Visibility.** `GET /api/crypto/rotation-campaigns[/{id}]` (MCP `list_rotation_campaigns`,
+`get_rotation_campaign`), `manage.py rotation_campaign status`, and the coverage report's
+`campaigns` section.
+
+**The downgrade guard's condition.** `CRYPTO_REFUSE_DOWNGRADE` refuses a new P-256 copy to
+anyone with an RSA key; a keeper whose CLI cannot write RSA would have its grants refused
+(nothing breaks, nothing is granted). It is safe to turn on once every active runner (one that
+reported in within two weeks) runs canopy 0.2.989 or later:
+`manage.py rotation_campaign downgrade-readiness --fail`, `GET /api/crypto/downgrade-readiness`,
+and the coverage report's `downgrade_guard`.
+
 ## Mixed recipient sets
 
 A vault holds keys of different algorithms for as long as the migration runs: a recipient that
@@ -441,8 +541,8 @@ Readers before writers, keys before wraps, migrate before enforce. Each phase sh
 | 1. Readers (this) | registry (server + browser), zk-v3 / chat-v3 specs and vectors; server shape checks and openers and browser readers take `rsa-oaep-4096`, `zks3`, `cc3`, `cf3`, `cfb3`, endorsement v3; `CRYPTO_POLICY` with the migration default; coverage report. Nothing writes RSA. | vectors pass in Python, TypeScript and the canopy CLI; every online runner reports a CLI that reads v3 (bump the CLI minimum as `CONNECTIONS_ZK_MIN_CLI` does) |
 | 2. Keys | people get an RSA key beside their P-256 one at unlock (binding, v3 seals); every machine registers an RSA key (one approval); endorsement v3 stored; KMS runners' and the connections key's RSA keys (infrastructure) | `crypto_coverage`'s `rsa` section: people and machines with an RSA key |
 | 3. Writers | every writer (browser, CLI, canopy-web's `zk_seal.seal_for_agent`, `conversation_keys`) uses the policy per recipient; new seals are `zks3`, new messages `cc3` (§ Writers says which are done) | `crypto_coverage`'s `rsa.runners`: every online runner reads zk-v3; then `CRYPTO_REFUSE_DOWNGRADE` once the CLI writes RSA |
-| 4. Migrate / rotate | rotate every agent, workspace and keeper vault; reseal `zks1` as `zks3`; rotate conversation keys (new code); owners re-share connections | coverage under `TARGET_POLICY`: no wrap at a current kv, no sealed entry, on a disallowed alg |
-| 5. Reissue | OAuth refresh tokens, Gmail tokens, sealed IAM keys, agent PATs | each item issued after its vault's migration |
+| 4. Migrate / rotate | a rotation campaign over every vault and conversation (§ Rotation campaigns): rotate every agent, workspace and keeper vault; reseal `zks1` as `zks3`; rotate conversation keys; owners re-share connections | coverage under `TARGET_POLICY`: no wrap at a current kv, no sealed entry, on a disallowed alg |
+| 5. Reissue | OAuth refresh tokens, Gmail tokens, sealed IAM keys, agent PATs: each rotated vault's reissue list (PATs automatically, the rest as tasks) | each item issued after its vault's migration |
 | 6. Enforce | `CRYPTO_POLICY = TARGET_POLICY`: no stored P-256 wrap or entry for anyone; then refuse a machine registration without an RSA key | `crypto_coverage --fail-on-disallowed` passes (it counts people's stashes too) |
 
 Switching algorithm again later (post-quantum, or away from RSA) is the same table with a new
@@ -573,6 +673,7 @@ RSA keys are set); raising it to the CLI's version is what lets shares with mach
 | Endorsements | `zk_endorse.verify_v3` | `registry.verifyEndorsement` (v1 / v2 / v3; `trust.ts`, `connectionShare.ts`) |
 | Conversations | `conversation_keys` (`ensure_key`, `envelope` → cc3 / cc1, `wrap_for`, `check_person_wrap`, `reader_key`); `private_attachments` | `sealedChat.ts` (`newConversationKey`, `wrapConversationKey`, `keyForEnvelope`), `sealedFiles.ts` (cf3 / cfb3 writer) → `registry` (cc1 / cc2 / cc3, cf1-3, cfb1-3) |
 | Conversation-key rotation | `key_rotation.py`; `SessionKey.version`, `SessionKeyWrap.version` | `conversationRotation.ts`; `ChatPeople.tsx::RotateKey`; resumed by `ChatPage.tsx` |
+| Rotation campaigns | `apps/agents/credentials/rotation_campaigns.py`; `RotationCampaign`, `RotationItem`, `Vault.kem_floor`; `api_rotation_campaigns.py`; `manage.py rotation_campaign` | `campaignRotation.ts`, `useCampaignRotation.ts` (`AgentZkSection.tsx`, `VaultPage.tsx`: rotate on open), `agentVault.ts::targetOf` (`blocked`), `ChatPage.tsx` (a conversation) |
 | A person's RSA key | `zk.checked_rsa`, `zk.add_rsa_key`, `zk._settle_rsa`; `POST /api/vault/keyset/rsa` | `keysetV3.ts` (binding, v3 seals, stash); `userKey.ts::settleRsaKey` (made at unlock), `userKeySetup.ts` (made with a new keyset) |
 | A machine's RSA key | `api_device_keys.checked_rsa`, `set_rsa`; `RunnerDeviceKey.rsa_*` | `DeviceKeysTable.tsx` ("adding an RSA key") |
 | Endorsements v3 | `zk_endorse.add` (`v: 3`), `_row`; `AgentVaultEndorsement.key_alg` / `sig_alg` | `endorsements.ts::endorseRsa` (made with each machine endorsement); `trust.ts::assess` (`sealTo[].rsa`) |

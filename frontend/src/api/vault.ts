@@ -87,6 +87,13 @@ export async function rotateZk(slug: string, body: { new_kv: number; wraps: ZkWr
     'Could not rotate the vault key')
 }
 
+/** Tell a rotation campaign this browser is rotating one of its items now, or could not
+ *  (`ZkStateOut.rotation.entry`). Best effort: the rotation itself is what counts. */
+export async function reportRotationEntry(entryId: string, outcome: 'started' | 'failed', detail = ''): Promise<void> {
+  await apiV2.POST('/api/crypto/rotation-entries/{entry_id}/report',
+    { params: { path: { entry_id: entryId } }, body: { outcome, detail: detail.slice(0, 400) } })
+}
+
 // ---- give an agent a secret ----
 
 export type ZkRecipientsOut = Schemas['ZkRecipientsOut']

@@ -39,7 +39,7 @@ from apps.harness import device_keys
 from apps.harness.models import Runner, RunnerDeviceKey
 from apps.passkeys.models import UserVaultKeyset
 
-from ..models import Agent, AgentCredential, AgentVaultWrap, VaultEntryAccount
+from ..models import Agent, AgentCredential, AgentVaultWrap, Vault, VaultEntryAccount
 from ..services import runner_may_hold_agent
 from . import authority, vault_engine, zk, zk_endorse, zk_seal
 from .zk import ZkError
@@ -380,6 +380,8 @@ def keeper_work(runner) -> list[dict]:
     held_pks = {e.pk for e in held}
     agents = list(Agent.objects.filter(pk__in={e.agent_id for e in held}))
     facts = device_keys.serving_facts(agents)
+    # Each agent vault's floor (`Vault.kem_floor`), in one read.
+    floors = dict(Vault.objects.filter(agent__in=agents).exclude(kem_floor={}).values_list("agent_id", "kem_floor"))
     out = []
     for agent in agents:
         for entry in delegated_entries(agent).filter(pk__in=held_pks):
@@ -389,6 +391,10 @@ def keeper_work(runner) -> list[dict]:
                 continue
             holder = next((k for k in mine if holds(entry.value_zk, k)), None)
             waiting = [k.ecdh_jkt for k in devices if not holds(entry.value_zk, k)]
+            # After a rotation campaign rotated the agent's vault, a machine with an RSA key
+            # that holds this entry only under an alg the vault's floor leaves out waits too:
+            # the keeper's re-seal moves it to zks3 with an RSA entry for it.
+            waiting += _below_floor(entry, agent, devices, floors)
             if holder is None or not waiting or not serves(entry, agent):
                 continue
             # A machine whose entry names only its RSA kid is offered beside the waiting ones,
@@ -409,6 +415,25 @@ def keeper_work(runner) -> list[dict]:
     records = _vault_records(runner, {w["agent_id"]: w.pop("_holder") for w in out}, agents)
     for w in out:
         w["record"] = records.get((w["agent_id"], w["device_jkt"]))
+    return out
+
+
+def _below_floor(entry, agent, devices, floors: dict) -> list[str]:
+    """ECDH thumbprints of the machines with an approved RSA key that hold `entry` only under
+    an alg the agent vault's floor (`Vault.kem_floor`, set by a rotation campaign; `floors`:
+    by agent id) leaves out."""
+    floor = floors.get(agent.pk) or {}
+    if not floor:
+        return []
+    entries = zk_seal.sealed_entries(entry.value_zk)
+    out = []
+    for k in devices:
+        if not (k.rsa_ready and holds(entry.value_zk, k)):
+            continue
+        allowed = floor.get(crypto_policy.device_principal(k)) or []
+        names = zk.device_targets(k)
+        if not any((kind, target) in names and alg in allowed for kind, target, alg in entries):
+            out.append(k.ecdh_jkt)
     return out
 
 

@@ -50,7 +50,7 @@ import { privateTitle } from '@/components/chat/privateConversation'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
 import { useSealedConversation } from '@/vault/useSealedConversation'
 import type { ConversationKey, SealedKey } from '@/vault/sealedChat'
-import { ROTATED_EVENT, continueRotation, rotationPending } from '@/vault/conversationRotation'
+import { ROTATED_EVENT, continueRotation, rotateKey, rotationPending } from '@/vault/conversationRotation'
 import { useMenuAnswer } from './chat/useMenuAnswer'
 import { useMessageFork } from './chat/useMessageFork'
 import { useRunnerPlacement } from './chat/useRunnerPlacement'
@@ -223,6 +223,17 @@ function ChatPageInner({
     resumedFor.current = id
     void continueRotation(id, rotationKey).catch(() => undefined)
   }, [id, rotating, rotationKey])
+  // A rotation campaign wants this conversation's key changed: the first of its people to open
+  // it here changes it (and re-seals its history), as People → "Rotate this conversation's key"
+  // would; when the campaign requires it, nothing new is taken until then.
+  const campaignFor = useRef<string | null>(null)
+  const sealedKeyMeta = (meta?.sealed_key ?? null) as SealedKey | null
+  const campaign = meta?.sealed_key?.campaign_rotation ?? null
+  useEffect(() => {
+    if (!campaign || campaign.pending || !sealedKeyMeta || !rotationKey || campaignFor.current === id) return
+    campaignFor.current = id
+    void rotateKey(id, sealedKeyMeta, vault.unlock, personTrust.confirm).catch(() => undefined)
+  }, [id, campaign, sealedKeyMeta, vault.unlock, personTrust.confirm, rotationKey])
   // This browser rotated the key (People): read the new `sealed_key`, so new rows open here.
   useEffect(() => {
     const onRotated = (e: Event) => {

@@ -375,6 +375,7 @@ def _store(agent, facts=None) -> engine.Store:
         eligible_devices=lambda: eligible_device_keys(agent, facts),
         eligible_members=lambda: eligible_members(agent, facts),
         role_of=lambda uid: vault_members.role_in(vault_members.vault_for_agent(agent), uid),
+        vault_row=lambda: vault_members.vault_for_agent(agent),
         lock=lambda: _store(_locked(agent)), save_kv=save_kv,
         # A browser may seal a value to its recipients before the vault key exists.
         accepts_sealed=True,
@@ -437,11 +438,14 @@ def add_own_device_wraps(agent, *, kv: int, wraps: list, user) -> int:
     return add_wraps(agent, kv=kv, wraps=wraps, user=user, only_new=True)
 
 
-def rotate(agent, *, new_kv: int, wraps: list, values: list, user, keeper: bool = False) -> None:
+def rotate(agent, *, new_kv: int, wraps: list, values: list, user, keeper: bool = False,
+           executed_by: str = "") -> None:
     """A fresh vault key: replace every wrap and every value atomically. `keeper`: a
-    keeper's rotation (`vault_engine.rotate`)."""
+    keeper's rotation (`vault_engine.rotate`); `executed_by`: who ran it, for a rotation
+    campaign's record."""
     with transaction.atomic():
-        engine.rotate(_store(agent), new_kv=new_kv, wraps=wraps, values=values, user=user, keeper=keeper)
+        engine.rotate(_store(agent), new_kv=new_kv, wraps=wraps, values=values, user=user, keeper=keeper,
+                      executed_by=executed_by)
         vault = vault_members.vault_for_agent(agent)
         if vault is not None:
             settle_keeper_rotation(vault)
@@ -519,11 +523,14 @@ def state(agent, *, include_values: bool = False) -> dict:
     """Everything a member's client needs to grant, rotate or recover. Wraps
     are public data; values are ciphertext and only included on request."""
 
-    wraps = engine.wrap_rows(_store(agent))
+    store = _store(agent)
+    wraps = engine.wrap_rows(store)
     out = {
         "agent": agent.slug, "agent_id": str(agent.pk), "enabled": True,  # every agent is; kept for older clients
         "kv": agent.zk_kv, "wraps": wraps, "pending": pending_targets(agent),
         "rotation_recommended": engine.rotation_recommended(wraps),
+        # A rotation campaign's instruction to whoever holds the key (`rotation_campaigns`).
+        "rotation": engine.rotation_campaigns.rotation_out(store),
         "values": None,
         # Server-minted values sealed to recipients (`zks1`), waiting for a
         # vault-key holder to re-encrypt them as `zk1` — names only.

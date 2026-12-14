@@ -24,6 +24,7 @@ from .aws import AgentAwsRoleRequest, AwsSealedKey
 from .credential_change import AgentCredentialChange
 from .definition import AgentDefinitionRevision, AgentGitObject, AgentGitRef
 from .project_files import ProjectFilesRevision, ProjectGitObject, ProjectGitRef
+from .rotation import RotationCampaign, RotationItem
 from .kb import (
     KbPassage,
     KbSource,
@@ -119,6 +120,8 @@ __all__ = [
     "ProjectShare",
     "ProjectUpdate",
     "RepoIdentity",
+    "RotationCampaign",
+    "RotationItem",
     "SavedView",
     "SenderTrust",
     "SkillHistoryCommit",

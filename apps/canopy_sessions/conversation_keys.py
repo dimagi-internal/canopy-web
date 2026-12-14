@@ -273,7 +273,26 @@ def require_key(session: Session, *, user=None, contact=None) -> SessionKey:
     key = ensure_key(session)
     if key is None:
         raise CannotHold()
+    _refuse_while_rotation_required(session)
     return key
+
+
+class RotationRequired(CannotHold):
+    """A rotation campaign requires this conversation's key to be rotated before anything
+    new is sealed to it (`rotation_campaigns.conversation_rotation_required`): the first of
+    its people to open it in a browser rotates it, and then words are taken again."""
+
+    def __init__(self, reason: str):
+        ValueError.__init__(self, f"This conversation's key must be changed first (rotation campaign: {reason}). "
+                                  "Open it in canopy-web and it is changed for you; then send again.")
+
+
+def _refuse_while_rotation_required(session: Session) -> None:
+    from apps.agents.credentials import rotation_campaigns  # noqa: PLC0415 — agents imports this app
+
+    item = rotation_campaigns.conversation_rotation_required(session)
+    if item is not None:
+        raise RotationRequired(item.campaign.reason)
 
 
 def check_offer(user, offered) -> dict:

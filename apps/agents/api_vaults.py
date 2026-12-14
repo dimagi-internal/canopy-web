@@ -365,7 +365,9 @@ def rotate_workspace_vault_zk(request: HttpRequest, vault_id: uuid.UUID, payload
     v = _vault(request, vault_id, manage=True)
     try:
         workspace_vaults.rotate(v, new_kv=payload.new_kv, wraps=payload.wraps, values=payload.values,
-                                user=request.user)
+                                user=request.user,
+                                executed_by=f"{'browser' if stepup.is_browser(request) else 'client'}:"
+                                            f"{request.user.email}")
     except ZkError as exc:
         raise _problem(exc) from exc
     v.refresh_from_db()

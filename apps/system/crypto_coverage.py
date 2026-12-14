@@ -38,12 +38,15 @@ name none, the one their format fixes):
             (`zks1` = v1, `zks3` = v3) with their entries by alg, statements by version, and
             writer authentication by kind (v1's static-static ECDH MAC, v3's signature alg).
             Their entries are also in `sealed_elsewhere.connections`, which the totals count.
+  campaigns  active rotation campaigns and their progress (`rotation_campaigns.coverage`)
+  downgrade_guard  whether every active runner's canopy CLI writes RSA, the condition for
+            turning `CRYPTO_REFUSE_DOWNGRADE` on (`rotation_campaigns.downgrade_readiness`)
 """
 from __future__ import annotations
 
 from collections import Counter, defaultdict
 
-from apps.agents.credentials import zk_seal
+from apps.agents.credentials import rotation_campaigns, zk_seal
 from apps.agents.models import (
     Agent,
     AgentAwsRoleRequest,
@@ -238,6 +241,9 @@ def report() -> dict:
 
     out = {
         "policy": crypto_policy.policy(),
+        # Rotation campaigns under way, and whether the downgrade guard may be turned on.
+        "campaigns": rotation_campaigns.coverage(),
+        "downgrade_guard": rotation_campaigns.downgrade_readiness(),
         "rsa": rsa_holders(),
         "keys": {k: t.out() for k, t in keys.items()},
         "vaults": {v: {k: t.out() for k, t in parts.items()} for v, parts in sorted(vaults.items())},

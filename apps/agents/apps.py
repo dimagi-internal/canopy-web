@@ -45,6 +45,11 @@ class AgentsConfig(AppConfig):
         # Each auto recurring task's instance for the period that has begun (idempotent per period,
         # so a tick that runs twice, or late, makes each one once).
         ticks.register("agents.recurrence", _recurrence, 10 * 60)
+        # Rotation campaigns: items re-read (who is ready now), deadlines turned immediate,
+        # post-rotation steps retried (credentials/rotation_campaigns.py).
+        from .credentials import rotation_campaigns  # noqa: PLC0415 — ready(): kept beside the job it registers
+
+        ticks.register("agents.rotation_campaigns", _rotation_campaigns, rotation_campaigns.interval_s)
 
 
 def _make_vault(sender, instance, created, raw=False, **kwargs) -> None:
@@ -73,6 +78,12 @@ def _prune_shares(sender, instance, created, raw=False, **kwargs) -> None:
         from . import services  # noqa: PLC0415 — a signal handler: imported once the app is ready
 
         services.prune_cross_tree_shares(instance)
+
+
+def _rotation_campaigns() -> None:
+    from .credentials import rotation_campaigns  # noqa: PLC0415 — a tick: imported once the app is ready
+
+    rotation_campaigns.tick()
 
 
 def _zk_notify() -> None:

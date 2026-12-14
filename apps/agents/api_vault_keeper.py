@@ -31,6 +31,7 @@ from .schemas import (
     VaultKeeperRefusalsIn,
     VaultKeeperRefusalsOut,
     VaultKeeperRotateIn,
+    VaultKeeperRotationReportIn,
     ZkWrapsIn,
 )
 
@@ -226,3 +227,20 @@ def post_delegated_checks(request: HttpRequest, runner_id: uuid.UUID,
     if entry is None:
         raise zk_problem(zk.ZkError(404, "not_found", "no such delegated credential"))
     return RunnerDelegatedCheckOut(label=accounts.label(entry, agent))
+
+
+@router.post("/runners/{runner_id}/vault-keeper/rotation-entries/{entry_id}/report", response={204: None},
+             summary="A keeper says it could not do a rotation campaign's rotation it was handed")
+@gate("runner", kind="runner-protocol")  # the box's runner token, or its owner
+def post_vault_keeper_rotation_report(request: HttpRequest, runner_id: uuid.UUID, entry_id: uuid.UUID,
+                                      payload: VaultKeeperRotationReportIn):
+    """`{ok, detail}`. `ok: false` marks the campaign's entry `failed` with `detail` (it is
+    offered again on the next pass, to this box or another holder). Only for an entry this
+    box was handed in its keeper work (403 `zk_not_a_holder`)."""
+
+    runner = runner_or_404(request, runner_id)
+    try:
+        vault_keeper.report_rotation(runner, entry_id, ok=payload.ok, detail=payload.detail)
+    except zk.ZkError as exc:
+        raise zk_problem(exc) from exc
+    return 204, None

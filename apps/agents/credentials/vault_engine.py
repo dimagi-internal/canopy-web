@@ -27,6 +27,8 @@ from django.db import transaction
 
 from apps.common import crypto_policy, crypto_registry
 
+from . import rotation_campaigns
+
 # A module reference, not names: `zk` imports this module while it is still loading.
 from . import zk as _zk
 
@@ -59,6 +61,9 @@ class Store:
     #: A person's role in the vault (`owner`, `admin`, `member`), so the browser can record
     #: it in the vault's signed record when it grants them.
     role_of: Callable[[int], str] | None = None
+    #: The vault's `Vault` row, read when a rule needs it: its floor (`Vault.kem_floor`) and
+    #: whether a rotation campaign is due on it (`rotation_campaigns`).
+    vault_row: Callable[[], Any] | None = None
 
     def wraps(self):
         return self.wrap_model.objects.filter(**self.owner_kw)
@@ -186,6 +191,9 @@ def parse_wraps(store: Store, kv: int, wraps: list, *, allow_recovery: bool) -> 
         k = wrap_key(row)
         if k in seen:
             raise _zk._shape(f"{what}: a second wrap for the same target")
+        if kind != "recovery":
+            principal = crypto_policy.device_principal(row.device_key) if kind == "device" else crypto_policy.PERSON
+            rotation_campaigns.check_floor(store, row.wrap["alg"], principal, what)
         seen.add(k)
         out.append(row)
     return out
@@ -343,6 +351,7 @@ def set_values(store: Store, *, kv: int, values: list, user) -> list[str]:
         if store.kv == 0 and not store.accepts_sealed:
             raise _zk.ZkError(409, "zk_no_vault_key", f"{store.label} has no vault key yet")
         _require_kv(store, kv)
+        rotation_campaigns.refuse_writes(store, "a new value")
         vals = parse_values(store, values, allow_sealed=True)
         if store.kv == 0 and any(not v.startswith(("zks1:", "zks2:", "zks3:")) for v in vals.values()):
             raise _zk.ZkError(409, "zk_no_vault_key",
@@ -360,7 +369,7 @@ def _require_readable_seals(store: Store, vals: dict[str, str]) -> None:
     someone who may read this vault now. Without this a non-admin who answers a secret request
     could store a value only keys of their choosing can open, and the secret would show as set
     while nobody the vault trusts could use it."""
-    from .zk_seal import is_sealed, sealed_kv, sealed_targets  # cycle: zk_seal -> zk  # noqa: PLC0415
+    from .zk_seal import is_sealed, sealed_entries, sealed_kv, sealed_targets  # cycle: zk_seal -> zk  # noqa: PLC0415
 
     sealed = {n: v for n, v in vals.items() if is_sealed(v)}
     if not sealed:
@@ -368,8 +377,14 @@ def _require_readable_seals(store: Store, vals: dict[str, str]) -> None:
     devices, members = store.eligible_devices(), store.eligible_members()
     allowed = (set().union(*(_zk.device_targets(k) for k in devices))
                | {("member", str(ks.user_id)) for ks in members})
+    by_name = {t: k for k in devices for _, t in _zk.device_targets(k)}
     for name, value in sealed.items():
         refuse_downgraded_seal(name, value, devices, members)
+        for kind, target, alg in sealed_entries(value):
+            k = by_name.get(target) if kind == "device" else None
+            if kind == "member" or k is not None:
+                rotation_campaigns.check_floor(store, alg, crypto_policy.device_principal(k) if k is not None
+                                               else crypto_policy.PERSON, f"{name}: {kind} {target}")
         if sealed_kv(value) != store.kv:
             raise _zk.ZkError(422, "zk_kv_mismatch",
                               f"{name}: sealed at key version {sealed_kv(value)}, but {store.label} is at "
@@ -415,6 +430,7 @@ def add_wraps(store: Store, *, kv: int, wraps: list, user, only_new: bool = Fals
         _require_kv(store, kv)
         if kv == 0:
             raise _zk.ZkError(409, "zk_no_vault_key", f"{store.label} has no vault key yet to grant")
+        rotation_campaigns.refuse_writes(store, "a new copy of the key")
         rows = parse_wraps(store, kv, wraps, allow_recovery=False)
         for w in rows:
             held = store.wraps().filter(kv=kv, kind=w.kind, device_key=w.device_key, user=w.user)
@@ -427,7 +443,8 @@ def add_wraps(store: Store, *, kv: int, wraps: list, user, only_new: bool = Fals
     return len(rows)
 
 
-def rotate(store: Store, *, new_kv: int, wraps: list, values: list, user, keeper: bool = False) -> None:
+def rotate(store: Store, *, new_kv: int, wraps: list, values: list, user, keeper: bool = False,
+           executed_by: str = "") -> None:
     """A fresh vault key: replace every wrap and every value atomically. Every target
     that holds a wrap now and still qualifies must get one at new_kv — so a person or
     machine removed since is left out, and the copy they kept opens nothing new.
@@ -436,7 +453,12 @@ def rotate(store: Store, *, new_kv: int, wraps: list, values: list, user, keeper
     vouch for itself; whoever it leaves out shows as pending and is let in again the
     usual way, so it is not refused for leaving someone out. It cannot make a recovery
     code, so it needs only a copy for the person it works for; the vault's own recovery
-    code (if it had one) opens nothing new until a person rotates once from a browser."""
+    code (if it had one) opens nothing new until a person rotates once from a browser.
+
+    While a rotation campaign is due on the vault (`rotation_campaigns.vault_plan`), every
+    new copy must be one its target policy allows, and a required rotation may leave out
+    exactly the holders with no allowed key, who are recorded as dropped. Two clients
+    racing both name `kv + 1` under the row lock: one wins, the other gets 409."""
     with transaction.atomic():
         store = store.lock()
         if store.kv == 0:
@@ -444,7 +466,10 @@ def rotate(store: Store, *, new_kv: int, wraps: list, values: list, user, keeper
         if new_kv != store.kv + 1:
             raise _zk.ZkError(409, "zk_kv_mismatch",
                           f"the vault key is at kv {store.kv}; rotate to kv {store.kv + 1}")
+        plan = rotation_campaigns.vault_plan(store)
         rows = parse_wraps(store, new_kv, wraps, allow_recovery=True)
+        if plan is not None:
+            plan.check(rows)
         if keeper:
             # A keeper cannot make a new recovery code (a person must see it); it must leave
             # a person's copy, so the vault still opens with a passkey.
@@ -457,7 +482,9 @@ def rotate(store: Store, *, new_kv: int, wraps: list, values: list, user, keeper
         eligible = ({("device", k.pk) for k in store.eligible_devices()}
                     | {("member", k.user_id) for k in store.eligible_members()})
         current = {wrap_key(w) for w in store.wraps().filter(kv=store.kv) if w.kind != "recovery"}
-        missing = sorted(str(k[1]) for k in (current & eligible) - given)
+        left_out = {(k[0], str(k[1])) for k in (current & eligible) - given}
+        droppable = set(plan.droppable) if plan is not None else set()
+        missing = sorted(t for _, t in left_out - droppable)
         if missing and not keeper:
             raise _zk.ZkError(422, "zk_rewrap_required",
                           "re-wrap for every remaining target; missing: " + ", ".join(missing))
@@ -467,14 +494,19 @@ def rotate(store: Store, *, new_kv: int, wraps: list, values: list, user, keeper
         save_wraps(rows, user, store)
         write_values(store, vals, new_kv, user)
         store.save_kv(new_kv)
+        if plan is not None:
+            rotation_campaigns.finish_vault(plan, store, new_kv=new_kv, missing=left_out,
+                                            executed_by=executed_by or getattr(user, "email", "") or "")
 
 
 # ---- the read a member's client grants and rotates from ----------------------------------
 
-def device_target(k) -> dict:
+def device_target(k, kem: dict | None = None) -> dict:
+    """`kem`: the vault's lists (`rotation_campaigns.kem_lists`); default the policy in force."""
     from apps.harness import canopy_release  # noqa: PLC0415 — harness imports agents
 
     fleet = k.runner.fleet if k.runner.fleet_id else None
+    algs = (kem or crypto_policy.policy()["kem"])[crypto_policy.device_principal(k)]
     return {"kind": "device", "target": str(k.pk), "runner": str(k.runner_id),
             "runner_name": k.runner.name, "label": k.label, "device_kind": k.kind,
             "ecdh_jkt": k.ecdh_jkt, "public_jwk": k.ecdh_public_jwk, "ecdh_public_jwk": k.ecdh_public_jwk,
@@ -482,7 +514,7 @@ def device_target(k) -> dict:
             "fleet_id": str(fleet.pk) if fleet else "", "fleet_name": fleet.name if fleet else "",
             "fleet_workspace": fleet.workspace_id if fleet else "", **rsa_of_device(k),
             # What a writer may make for it, preferred first, and whether its CLI reads zk-v3.
-            "kem_algs": crypto_policy.policy()["kem"][crypto_policy.device_principal(k)],
+            "kem_algs": algs, "blocked": blocked_reason(algs, k.rsa_ready),
             "reads_v3": canopy_release.reads_vault_v3(k.runner.health)}
 
 
@@ -503,9 +535,20 @@ def rsa_of_member(ks) -> dict:
     return {"rsa_public_jwk": ks.rsa_public_jwk, "rsa_kid": ks.rsa_kid, "rsa_binding": ks.rsa_binding}
 
 
-def member_target(ks, role_of=None) -> dict:
+def blocked_reason(algs: list[str], has_rsa: bool) -> str:
+    """Why no copy can be written to a holder now ("" when one can): the algs a writer may use
+    for it leave out every key it has (a vault's floor or a due campaign: RSA only)."""
+    if rotation_campaigns.usable_alg(list(algs), has_rsa):
+        return ""
+    return (f"no key of an allowed algorithm ({', '.join(algs) or 'none'}): "
+            + ("it needs an RSA-4096 key" if not has_rsa else "its RSA key is not allowed"))
+
+
+def member_target(ks, role_of=None, kem: dict | None = None) -> dict:
+    algs = (kem or crypto_policy.policy()["kem"])[crypto_policy.PERSON]
     out = {"kind": "member", "target": str(ks.user_id), "email": ks.user.email,
-           "public_jwk": ks.public_jwk, **rsa_of_member(ks), "kem_algs": person_kem_algs()}
+           "public_jwk": ks.public_jwk, **rsa_of_member(ks), "kem_algs": list(algs),
+           "blocked": blocked_reason(algs, bool(ks.rsa_kid))}
     if role_of is not None:
         out["role"] = role_of(ks.user_id) or ""
     return out
@@ -515,8 +558,9 @@ def pending_targets(store: Store, *, has_key: bool) -> list[dict]:
     """Eligible principals with no wrap at the current kv: who should be granted to
     next. Before the key exists, every eligible principal (what enable wraps to)."""
     have = {wrap_key(w) for w in store.wraps().filter(kv=store.kv)} if has_key else set()
-    out = [device_target(k) for k in store.eligible_devices() if ("device", k.pk) not in have]
-    out += [member_target(ks, store.role_of) for ks in store.eligible_members()
+    kem = rotation_campaigns.kem_lists(store)
+    out = [device_target(k, kem) for k in store.eligible_devices() if ("device", k.pk) not in have]
+    out += [member_target(ks, store.role_of, kem) for ks in store.eligible_members()
             if ("member", ks.user_id) not in have]
     return out
 
@@ -527,6 +571,7 @@ def wrap_rows(store: Store) -> list[dict]:
 
     devices = {k.pk for k in store.eligible_devices()}
     members = {ks.user_id: ks for ks in store.eligible_members()}
+    kem = rotation_campaigns.kem_lists(store)
     out = []
     for w in (store.wraps().select_related("device_key__runner", "user", "created_by")
               .order_by("kv", "kind", "id")):
@@ -538,13 +583,15 @@ def wrap_rows(store: Store) -> list[dict]:
             row.update(target=str(k.pk), label=f"{k.runner.name} · {k.label or k.kind}",
                        ecdh_jkt=k.ecdh_jkt, current=k.pk in devices, public_jwk=k.ecdh_public_jwk or None,
                        ecdh_public_jwk=k.ecdh_public_jwk or None, **rsa_of_device(k),
-                       kem_algs=crypto_policy.policy()["kem"][crypto_policy.device_principal(k)],
+                       kem_algs=kem[crypto_policy.device_principal(k)],
+                       blocked=blocked_reason(kem[crypto_policy.device_principal(k)], k.rsa_ready),
                        reads_v3=canopy_release.reads_vault_v3(k.runner.health))
         elif w.kind == "member":
             ks = members.get(w.user_id)
             row.update(target=str(w.user_id), label=w.user.email, current=ks is not None,
                        public_jwk=ks.public_jwk if ks is not None else None, **rsa_of_member(ks),
-                       kem_algs=person_kem_algs())
+                       kem_algs=kem[crypto_policy.PERSON],
+                       blocked=blocked_reason(kem[crypto_policy.PERSON], bool(ks is not None and ks.rsa_kid)))
         out.append(row)
     return out
 
