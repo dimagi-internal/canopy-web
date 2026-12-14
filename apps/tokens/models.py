@@ -398,7 +398,7 @@ class AppCredential(models.Model):
     #: Who set `reply_webhook_url` (null when no one has, or the account is gone).
     reply_webhook_set_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
-    #: `final`: one POST when a turn ends, with all its prose. `stream`: a POST per
+    #: `final`: one POST when a turn ends, with the turn's answer (`reply_relay.final_reply`). `stream`: a POST per
     #: piece of prose as it lands, then an `ended` one.
     REPLY_FINAL, REPLY_STREAM = "final", "stream"
     REPLY_MODE_CHOICES = [(REPLY_FINAL, "One reply when the turn ends"),
