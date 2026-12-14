@@ -7,8 +7,8 @@ arrives to prove it, and a stray session's real reply (`hooks.note_signed_in`) o
 the marker TTL (`readiness.MARKER_TTL_SECONDS`, which every stale expired-login
 session restarts) can leave the box red long after its owner signed in again.
 
-So while — and only while — the box is marked signed out, `readiness.compute` asks
-the Claude Code CLI one short question, at most once per `PROBE_INTERVAL_SECONDS`.
+So while the box is marked signed out, `readiness.compute` asks the Claude Code CLI
+one short question, at most once per `PROBE_INTERVAL_SECONDS`.
 An answer clears the mark at once; "not logged in" leaves it, without touching the
 marker's mtime (the TTL keeps counting from the last REAL failure). A healthy box
 never probes and spends nothing. Same prompt and classification as the cloud
@@ -85,7 +85,9 @@ def classify(returncode: int, stdout: str, stderr: str) -> tuple[str, str]:
         return "dead", line[:200]
     if returncode == 0 and not is_error:
         return "ok", "answered a prompt"
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    # The CLI's own sentence when it gave one: the raw JSON line, cut to length,
+    # can lose it, and `after_refusal` reads a usage cap out of this detail.
+    lines = [ln.strip() for ln in (result or text).splitlines() if ln.strip()]
     return "unknown", (f"exit {returncode}: " + (lines[-1] if lines else "no output"))[:200]
 
 
@@ -132,6 +134,49 @@ def maybe_probe(cfg, *, now: float | None = None) -> dict | None:
         # must not restart the TTL.
         logger.info("Claude login probe: %s (%s) — still not claiming", status, detail)
     return result
+
+
+def is_acp_refusal(text: str) -> bool:
+    """Is this the ACP adapter's own `auth_required` error? Matched at the start of
+    the executor's exception text, never inside a reply: "authentication required"
+    is ordinary prose an agent writes about any API."""
+    return (text or "").lstrip().lower().startswith("authentication required")
+
+
+def after_refusal(cfg, client) -> str:
+    """The ACP adapter refused a headless turn with a bare `auth_required`: find out
+    which fault it is, take the box out of routing, and return what was found, in
+    fixed words, for the turn's note. Never raises.
+
+    The adapter gives the same answer for a login that is signed out and one that is
+    out of usage, so the refusal alone must not tell anybody to sign in. No Stop hook
+    reports it either: the session can end with no reply record. Whatever the probe
+    says, this box just failed to run a turn, so it stops claiming and the next turn
+    goes to the agent's next runner."""
+    from canopy_transcript.usage_limit import is_usage_limit
+
+    from . import desktop, hooks, readiness
+
+    try:
+        cli = desktop.claude_cli()
+        status, detail = run_probe(cli) if cli else ("unknown", "no Claude Code CLI")
+        _save(cfg, {"status": status, "detail": detail, "at": time.time()})
+        logger.warning("Claude refused a headless turn's login; probe: %s (%s)", status, detail)
+        if status == "dead":
+            hooks.report_signed_out(cfg, client, detail)
+            return "login check: Claude is not signed in on this machine"
+        # Held first, so a pause that cannot reach canopy-web still stops the claims.
+        readiness.mark_failed(cfg, "Claude refused this machine's login for a headless turn")
+        if status == "unknown" and is_usage_limit(detail):
+            hooks.pause_for_usage_limit(cfg, client, detail)
+            # Quotes the cap, reset included: auto-debug skips a note that names one.
+            return f"login check: this machine is out of Claude usage ({detail})"
+        if status == "ok":
+            return "login check: the same login answered a direct prompt"
+        return "login check: could not tell whether Claude is signed in"
+    except Exception:  # noqa: BLE001 — a failed check must not cost the turn its report
+        logger.warning("could not check the login after a refusal", exc_info=True)
+        return "login check: failed to run"
 
 
 def health_check(cfg) -> dict | None:
