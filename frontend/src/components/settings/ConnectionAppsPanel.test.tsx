@@ -55,6 +55,17 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('ConnectionAppsPanel', () => {
+  it('asks for nothing for a provider canopy registers itself, and can still remove it', async () => {
+    m.listConnectionApps.mockResolvedValue([{ ...GOOGLE, provider: 'descript', title: 'Descript', registers_itself: true, configured: true, connection_count: 1 }])
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    show()
+    const d = await screen.findByTestId('connection-app-descript')
+    expect(d.textContent).toContain('Nothing to set up')
+    expect(within(d).queryByRole('textbox')).toBeNull()
+    fireEvent.click(within(d).getByRole('button', { name: 'Remove Descript' }))
+    await waitFor(() => expect(m.removeConnectionApp).toHaveBeenCalledWith('w', 'descript'))
+  })
+
   it('renders each provider from the API: status, callback URL and where to register it, fields', async () => {
     show()
     const sf = await screen.findByTestId('connection-app-salesforce')

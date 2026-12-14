@@ -269,6 +269,37 @@ def app_serving(workspace, provider: str) -> ConnectionApp:
     raise NotConfigured(f"{providers.get_class(provider).title} is not set up for this workspace")
 
 
+def app_or_register(workspace, provider: str, redirect_uri: str, *, by) -> ConnectionApp:
+    """`app_for`, registering the workspace's client first when the provider lets canopy do that
+    itself (`Provider.register_url`) and the workspace has none. NotConfigured for any other
+    provider, and while a removed app still waits for its connections to be revoked;
+    `ProviderError` when the registration fails. Records `app_configured` (never the secret)."""
+    cls = providers.get_class(provider)
+    try:
+        return app_for(workspace, provider)
+    except NotConfigured:
+        slug = _slug(workspace)
+        if not cls.register_url or ConnectionApp.objects.filter(workspace_id=slug, provider=provider).exists():
+            raise
+    client_id, secret = cls().register(redirect_uri)
+    app = ConnectionApp(workspace_id=slug, provider=provider, client_id=client_id, options=cls.clean_options({}),
+                        configured_by=by)
+    app.client_secret = secret
+    try:
+        with transaction.atomic():
+            app.save()
+    except IntegrityError:  # two first connects at once: the first one's client is the workspace's
+        return app_for(workspace, provider)
+    record(_app_subject(app), "app_configured", by=by, workspace=app.workspace_id, client_id=client_id,
+           summary=f"canopy registered {cls.title} for {app.workspace_id}, as {_who(by) or 'someone'} connected")
+    return app
+
+
+def log_registration_failed(provider: str, *, by, error: providers.ProviderError) -> None:
+    record(Subject(connection=None, provider=provider, owner="", account_label="", workspace=None),
+           "provider_error", by=by, warn=True, during="register", error=error.code or type(error).__name__)
+
+
 def readable_workspaces(user) -> set[str]:
     """The workspaces `user` can read: THE rule for whose apps a person may use
     and whose connections still hand them a token (`workspaces` decides membership)."""
@@ -289,6 +320,15 @@ def apps_for_person(user, provider: str) -> list[ConnectionApp]:
             .filter(provider=provider, workspace_id__in=readable_workspaces(user), removed_at__isnull=True)
             .order_by("workspace_id"))
     return [a for a in rows if providers.for_app(a).is_configured()]
+
+
+def self_registering_for_person(user, provider: str) -> list[Workspace]:
+    """Where Settings offers `user` a provider canopy registers itself (`Provider.register_url`): the
+    workspaces they can read that use connections at all (some app is set up there), by slug."""
+    if not providers.get_class(provider).register_url:
+        return []
+    return list(Workspace.objects.filter(slug__in=readable_workspaces(user), connection_apps__removed_at__isnull=True,
+                                         connection_apps__isnull=False).distinct().order_by("slug"))
 
 
 def _app_subject(app: ConnectionApp) -> Subject:

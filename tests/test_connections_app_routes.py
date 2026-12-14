@@ -92,7 +92,8 @@ def test_list_shows_every_provider_set_up_or_not(admin, ws):
     body = _browser(admin).get(APPS.format("w")).json()
     row = _row(body)
     assert row == {
-        "provider": "salesforce", "title": "Salesforce", "configured": False, "client_id": "",
+        "provider": "salesforce", "title": "Salesforce", "configured": False, "registers_itself": False,
+        "client_id": "",
         "has_secret": False, "options": {}, "scopes": [], "scope_choices": [], "locked_options": ["login_url"],
         "option_fields": [
             {"name": "login_url", "label": row["option_fields"][0]["label"], "kind": "url", "required": True,
@@ -376,7 +377,8 @@ def test_my_list_has_a_row_per_workspace_that_set_the_provider_up(admin, ws):
         {"name": "salesforce", "title": "Salesforce", "workspace": "w", "workspace_name": "Dimagi",
          "configured": True},
         {"name": "google", "title": "Google", "workspace": "", "workspace_name": "", "configured": False},
-        {"name": "descript", "title": "Descript", "workspace": "", "workspace_name": "", "configured": False},
+        {"name": "descript", "title": "Descript", "workspace": "b", "workspace_name": "Bravo", "configured": True},
+        {"name": "descript", "title": "Descript", "workspace": "w", "workspace_name": "Dimagi", "configured": True},
     ]
     (row,) = body["connections"]
     assert row["workspace"] == "b" and row["workspace_name"] == "Bravo"
@@ -391,7 +393,7 @@ def test_an_agents_list_names_its_workspace(admin, ws):
                                  {"name": "google", "title": "Google", "workspace": "w",
                                   "workspace_name": "Dimagi", "configured": False},
                                  {"name": "descript", "title": "Descript", "workspace": "w",
-                                  "workspace_name": "Dimagi", "configured": False}]
+                                  "workspace_name": "Dimagi", "configured": True}]
     assert body["connections"][0]["workspace"] == "w"
 
 

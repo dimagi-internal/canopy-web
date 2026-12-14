@@ -10,19 +10,22 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.test import Client
 from django.urls import reverse
+from django.utils import timezone
 
-from apps.connections.models import Connection
+from apps.connections import services
+from apps.connections.models import Connection, ConnectionApp
 from apps.connections.providers.base import ProviderError, TokenResponse
 from apps.connections.providers.descript import (
     AUTHORIZE_URL,
     MCP_URL,
+    REGISTER_URL,
     REVOKE_URL,
     TOKEN_URL,
     USERINFO_URL,
     DescriptProvider,
 )
 from apps.workspaces.models import Workspace, WorkspaceMembership
-from tests.fixtures.connections import sf_app, vault_key
+from tests.fixtures.connections import vault_key
 
 pytestmark = pytest.mark.django_db
 
@@ -33,6 +36,7 @@ class FakeDescript:
     def __init__(self):
         self.calls: list[tuple[str, dict]] = []
         self.granted = GRANTED
+        self.registered, self.refuse = 0, False
         self.who = {"sub": "user-live-1", "name": "Jo Doe", "email": "Jo@x.test", "email_verified": True}
 
     def _resp(self, body):
@@ -40,9 +44,18 @@ class FakeDescript:
         r.json.return_value = body
         return r
 
-    def post(self, url, data=None, headers=None, timeout=None, allow_redirects=True):
-        self.calls.append((url, dict(data or {})))
+    def post(self, url, data=None, headers=None, timeout=None, allow_redirects=True, json=None):
+        self.calls.append((url, dict(data or json or {})))
         assert allow_redirects is False
+        if url == REGISTER_URL:
+            self.registered += 1
+            if self.refuse:
+                r = self._resp({"error": "invalid_request"})
+                r.status_code = 400
+                return r
+            r = self._resp({"client_id": f"connected-app-{self.registered}", "client_secret": "d-secret"})
+            r.status_code = 201
+            return r
         if url == TOKEN_URL:
             return self._resp({"access_token": "d-access", "refresh_token": "d-refresh", "expires_in": 3600,
                                "scope": self.granted})
@@ -67,7 +80,6 @@ def user():
     vault_key(u)
     w = Workspace.objects.create(slug="w", display_name="W", created_by=u)
     WorkspaceMembership.objects.create(workspace=w, user=u, role=WorkspaceMembership.EDITOR)
-    sf_app(w, provider="descript", client_id="connected-app-1", secret="d-secret")
     return u
 
 
@@ -86,7 +98,7 @@ def test_a_person_connects_the_account_they_allowed(descript, user):
     endpoint, query = _connect(user)
     assert endpoint == AUTHORIZE_URL
     assert (query["resource"], query["scope"], query["code_challenge_method"]) == (MCP_URL, GRANTED, "S256")
-    url, form = descript.calls[0]
+    url, form = descript.calls[1]
     assert url == TOKEN_URL and form["code_verifier"] and form["client_secret"] == "d-secret"
     conn = Connection.objects.get(provider="descript", user=user)
     assert (conn.account_id, conn.account_label, conn.instance_url) == ("user-live-1", "jo@x.test", "")
@@ -98,6 +110,42 @@ def test_a_grant_that_cannot_call_the_mcp_server_is_refused_and_revoked(descript
     assert not Connection.objects.filter(provider="descript").exists()
     url, form = descript.calls[-1]
     assert (url, form["token"]) == (REVOKE_URL, "d-refresh")
+
+
+def test_the_first_connect_registers_the_workspace_and_the_next_uses_it(descript, user):
+    _, query = _connect(user)
+    url, sent = descript.calls[0]
+    assert url == REGISTER_URL and sent["scope"] == GRANTED
+    assert sent["redirect_uris"] == [query["redirect_uri"]]
+    app = ConnectionApp.objects.get(workspace_id="w", provider="descript")
+    assert (app.client_id, app.client_secret, app.configured_by) == ("connected-app-1", "d-secret", user)
+    _connect(user)
+    assert descript.registered == 1
+
+
+def test_a_refused_registration_says_so_and_saves_nothing(descript, user):
+    descript.refuse = True
+    client = Client()
+    client.force_login(user)
+    resp = client.get(reverse("connections_start", args=["descript", "w"]), {"return_to": "/settings"})
+    assert "reason=provider_error" in resp["Location"] and not ConnectionApp.objects.exists()
+
+
+def test_someone_outside_the_workspace_registers_nothing(descript, user):
+    other = get_user_model().objects.create_user(username="x", email="x@x.test")
+    vault_key(other)
+    client = Client()
+    client.force_login(other)
+    assert client.get(reverse("connections_start", args=["descript", "w"])).status_code == 404
+    assert descript.registered == 0
+
+
+def test_a_removed_app_still_being_revoked_is_not_replaced(descript, user):
+    _connect(user)
+    ConnectionApp.objects.update(removed_at=timezone.now())
+    with pytest.raises(services.NotConfigured):
+        services.app_or_register("w", "descript", "https://x.test/cb", by=user)
+    assert descript.registered == 1
 
 
 def _token():

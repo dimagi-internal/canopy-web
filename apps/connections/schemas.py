@@ -26,7 +26,8 @@ class ProviderOut(StrictModel):
                     "provider no workspace of theirs has set up.")
     workspace_name: str = Field(default="", description="That workspace's display name.")
     configured: bool = Field(
-        description="Whether the workspace has an app (client id and secret) for the provider. False "
+        description="Whether the workspace has an app (client id and secret) for the provider, or canopy "
+                    "registers one itself at the first connect. False "
                     "is a real state, not an error: the UI says 'not set up' instead of offering a button "
                     "that cannot work."
     )
@@ -256,6 +257,9 @@ class ConnectionAppOut(StrictModel):
     provider: str = Field(description="The provider's key, e.g. `salesforce`.")
     title: str = Field(description="The provider's display name.")
     configured: bool = Field(description="A client id and secret are saved, so people and agents can connect.")
+    registers_itself: bool = Field(
+        default=False, description="canopy registers this provider's OAuth client itself the first time someone "
+                                   "connects, so there is nothing to set up.")
     client_id: str = Field(description="The OAuth client id (public); empty when nothing is saved.")
     has_secret: bool = Field(description="A client secret is saved and readable. The secret itself is never "
                                          "returned. False when the saved one can no longer be decrypted: "

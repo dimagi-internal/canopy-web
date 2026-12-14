@@ -25062,7 +25062,7 @@ export interface components {
             readonly workspace_name: string;
             /**
              * Configured
-             * @description Whether the workspace has an app (client id and secret) for the provider. False is a real state, not an error: the UI says 'not set up' instead of offering a button that cannot work.
+             * @description Whether the workspace has an app (client id and secret) for the provider, or canopy registers one itself at the first connect. False is a real state, not an error: the UI says 'not set up' instead of offering a button that cannot work.
              */
             readonly configured: boolean;
         };
@@ -47509,6 +47509,12 @@ export interface components {
              * @description A client id and secret are saved, so people and agents can connect.
              */
             readonly configured: boolean;
+            /**
+             * Registers Itself
+             * @description canopy registers this provider's OAuth client itself the first time someone connects, so there is nothing to set up.
+             * @default false
+             */
+            readonly registers_itself: boolean;
             /**
              * Client Id
              * @description The OAuth client id (public); empty when nothing is saved.
