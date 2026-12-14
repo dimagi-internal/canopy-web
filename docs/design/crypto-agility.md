@@ -633,10 +633,10 @@ the canopy CLI reading v3. Until the browser writes v3 every share is v1.
 | Endorsements | `zk_endorse.verify_v3` | `registry.verifyEndorsement` (v1 / v2 / v3; `trust.ts`, `connectionShare.ts`) |
 | Conversations | `conversation_keys` (`ensure_key`, `envelope` → cc3 / cc1, `wrap_for`, `check_person_wrap`, `reader_key`); `private_attachments` | `sealedChat.ts` (`newConversationKey`, `wrapConversationKey`, `keyForEnvelope`), `sealedFiles.ts` (cf3 / cfb3 writer) → `registry` (cc1 / cc2 / cc3, cf1-3, cfb1-3) |
 | Conversation-key rotation | `key_rotation.py`; `SessionKey.version`, `SessionKeyWrap.version` | `conversationRotation.ts`; `ChatPeople.tsx::RotateKey`; resumed by `ChatPage.tsx` |
+| Rotation campaigns | `apps/agents/credentials/rotation_campaigns.py`; `RotationCampaign`, `RotationItem`, `Vault.kem_floor`; `api_rotation_campaigns.py`; `manage.py rotation_campaign` | `campaignRotation.ts`, `useCampaignRotation.ts` (`AgentZkSection.tsx`, `VaultPage.tsx`: rotate on open), `agentVault.ts::targetOf` (`blocked`), `ChatPage.tsx` (a conversation) |
 | A person's RSA key | `zk.checked_rsa`, `zk.add_rsa_key`, `zk._settle_rsa`; `POST /api/vault/keyset/rsa` | `keysetV3.ts` (binding, v3 seals, stash); `userKey.ts::settleRsaKey` (made at unlock), `userKeySetup.ts` (made with a new keyset) |
 | A machine's RSA key | `api_device_keys.checked_rsa`, `set_rsa`; `RunnerDeviceKey.rsa_*` | `DeviceKeysTable.tsx` ("adding an RSA key") |
 | Endorsements v3 | `zk_endorse.add` (`v: 3`), `_row`; `AgentVaultEndorsement.key_alg` / `sig_alg` | `endorsements.ts::endorseRsa` (made with each machine endorsement); `trust.ts::assess` (`sealTo[].rsa`) |
 | Coverage | `apps/system/crypto_coverage.py`, `manage.py crypto_coverage` | — |
-| Rotation campaigns | `apps/agents/credentials/rotation_campaigns.py`; `RotationCampaign`, `RotationItem`, `Vault.kem_floor`; `api_rotation_campaigns.py`; `manage.py rotation_campaign` | `agentKeyOps.ts::rotateWith` (`campaignRotation.ts`), `AgentZkSection.tsx` / `VaultTabs.tsx` (rotate on open), `ChatPage.tsx` (a conversation) |
 | Connections v3 | `wire_v3.py`, `server_key_rsa.py`, `server_tokens._check_writer_v3`, `recipients.writer_provable_v3` | — (writer deferred) |
 | Specs | `docs/vault/zk-v3/`, `docs/vault/chat-v3/`, `docs/vault/connections-v3/` | vectors run in `registry.test.ts` |
