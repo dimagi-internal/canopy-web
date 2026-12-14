@@ -150,10 +150,9 @@ class LineageFilter:
             rows = rows.filter(ownership=owning.HANDOFF)
         if self.reap_state:
             rows = rows.filter(reap_state="" if self.reap_state == "none" else self.reap_state)
-        if self.orphaned is True:
-            rows = rows.filter(owning.orphaned_q())
-        elif self.orphaned is False:
-            rows = rows.exclude(owning.orphaned_q())
+        if self.orphaned is not None:
+            lost = owning.orphans(Session.objects.all()).values("pk")
+            rows = rows.filter(pk__in=lost) if self.orphaned else rows.exclude(pk__in=lost)
         if self.handoff_stale is not None:
             stale = owning.stale_handoffs(Session.objects.all()).values("pk")
             rows = rows.filter(pk__in=stale) if self.handoff_stale else rows.exclude(pk__in=stale)

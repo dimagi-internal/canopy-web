@@ -304,7 +304,8 @@ def list_tasks(request: HttpRequest, slug: str, project: str = "", status: str =
 def create_tasks(request: HttpRequest, slug: str, payload: list[AgentTaskIn]) -> Status:
     """A reference that names nothing this agent can use — a person, a project, a
     `raised_by` turn of this agent — is a 422. Each `on_approve` turn an agent's login
-    files says who owns the session it makes (`ownership: managed`, or `handoff` with a
+    files says who owns the session it makes (`ownership: managed`: an agent drives it to
+    done and it reports back; or `handoff` to a person, with a
     `handoff_reason` and optional `handoff_to`), else 422 `ownership_required`."""
     agent = agent_for_read(request, slug)
     # A task can carry `on_approve` — work that runs the moment a viewer approves

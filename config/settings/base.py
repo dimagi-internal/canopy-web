@@ -823,8 +823,11 @@ CANOPY_SENSITIVE_KEEP_DAYS = env.int("CANOPY_SENSITIVE_KEEP_DAYS", default=30)
 CANOPY_SENSITIVE_TURN_DEADLINE_SECONDS = env.int("CANOPY_SENSITIVE_TURN_DEADLINE_SECONDS", default=3600)
 
 # --- Child-session ownership (apps/canopy_sessions/ownership.py) ---
-# A managed child whose parent turn has ended and that has been idle this long (seconds) is
-# the orphan reaper's: archived when clearly inert, else marked needs_judgment.
+# A managed child (an agent drives it to done and it reports back to its parent) is an
+# orphan only once it has gone quiet this long (seconds) — no turn in flight, no activity —
+# without reporting back; the reaper then marks it needs_judgment. A child with a turn in
+# flight is working however long that takes, so this window measures silence only. 24h lets
+# a parent on a daily cadence pick a quiet child up on its next turn before a person is asked.
 SESSION_ORPHAN_TTL = env.int("SESSION_ORPHAN_TTL", default=24 * 3600)
 # Spawn caps on an agent's own creates (refusal `spawn_cap`): open managed children per parent
 # turn, and how deep a chain of child sessions may go.

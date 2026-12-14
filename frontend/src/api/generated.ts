@@ -7519,7 +7519,8 @@ export interface paths {
          * Create tasks (a list; an idempotency_key replays instead of duplicating)
          * @description A reference that names nothing this agent can use — a person, a project, a
          *     `raised_by` turn of this agent — is a 422. Each `on_approve` turn an agent's login
-         *     files says who owns the session it makes (`ownership: managed`, or `handoff` with a
+         *     files says who owns the session it makes (`ownership: managed`: an agent drives it to
+         *     done and it reports back; or `handoff` to a person, with a
          *     `handoff_reason` and optional `handoff_to`), else 422 `ownership_required`.
          */
         readonly post: operations["create_tasks"];
@@ -17591,8 +17592,10 @@ export interface paths {
          *     conversation's people. A turn names an `agent_slug` or a `project`, not both;
          *     a shape the target cannot take (a CLI, a pin, an origin) is a 422. An agent's
          *     login dispatching from inside a turn says who owns the session it makes —
-         *     `ownership: managed` or `handoff` with `handoff_reason` — or is refused 422
-         *     `ownership_required`; past a spawn cap it is 422 `spawn_cap`.
+         *     `ownership: managed` (an agent drives it to done and it reports back to its
+         *     parent; it may outlive this turn) or `handoff` (a named person takes it over)
+         *     with `handoff_reason` — or is refused 422 `ownership_required`; past a spawn cap
+         *     it is 422 `spawn_cap`.
          *
          *     `approved` carries the yes of the person in the dispatching turn into this one, with
          *     a short scope: only from inside a running turn that verified person started, and only
@@ -19285,11 +19288,17 @@ export interface paths {
          *     whose work this is, and its agent posts it there (in its Slack thread, its web
          *     chat), so that conversation knows the outcome from then on.
          *
-         *     Use it when the person you are working with says to report back. Name your
-         *     session with your `turn_id`; the report goes in that turn's person's name, and
-         *     they must be able to write in the parent conversation. A person names the
-         *     session with `session_id` and reports themselves. `final: false` sends an
-         *     interim update; the work carries on.
+         *     Use it when the person you are working with says to report back, and ALWAYS when
+         *     you finish a `managed` child session (one an agent dispatched with
+         *     `ownership: managed`): it owns the work to done and reports back to its parent;
+         *     a managed child that goes quiet without reporting back is flagged for a
+         *     decision. Name your session with your `turn_id`; the report goes in that turn's
+         *     person's name, and they must be able to write in the parent conversation. In a
+         *     managed child, your agent's own login reports for it (the turn's agent, or the
+         *     agent that dispatched it, by `turn_id` or `session_id`), accountable to the
+         *     person behind the turn that dispatched it. A person names the session with
+         *     `session_id` and reports themselves. `final: false` sends an interim update;
+         *     the work carries on.
          *
          *     409 for a session that was not started from another conversation, or whose
          *     parent is closed; 403 for someone who may not write in the parent.
@@ -19340,7 +19349,8 @@ export interface paths {
          * @description For the fleet's improvement loop: per owning agent, its child sessions dispatched
          *     `managed` and `handoff`, closed by its own login, reaped, take-overs and refusals
          *     (`ownership_required`, `spawn_cap`) since `since` (default 7 days), and, as of now,
-         *     its orphans still open, those waiting on a judgment (`reap_state=needs_judgment`) and
+         *     its orphans (managed children gone quiet without reporting back), those waiting on a
+         *     judgment (`reap_state=needs_judgment`) and
          *     handoffs open longer than `SESSION_HANDOFF_STALE`. Counts only, over the workspaces
          *     in scope where you hold `logs.read`.
          */
@@ -19364,11 +19374,13 @@ export interface paths {
         readonly put?: never;
         /**
          * Run the orphan reaper now, or see what it would do
-         * @description The orphan reaper's own sweep, by hand: a managed child whose parent turn is over
-         *     and that has idled out `SESSION_ORPHAN_TTL` is archived (`reaped`) when clearly inert,
-         *     else marked `needs_judgment`. `dry_run: true` says, per session, what it would do and
-         *     changes nothing. `session_ids` narrows it; `ignore_ttl` takes an orphan however briefly
-         *     idle. Over the workspaces where you may run the housekeeping. A run that would act
+         * @description The managed-child reaper's own sweep, by hand. It judges progress, not the end of
+         *     the parent turn: a child with a turn in flight is left alone; one that reported back
+         *     and is clearly inert is archived (`reaped`); one quiet for `SESSION_ORPHAN_TTL` without
+         *     reporting back (or reported but not clearly done by then) is marked `needs_judgment`.
+         *     `dry_run: true` says, per session, what it would do and changes nothing. `session_ids`
+         *     narrows it; `ignore_ttl` drops the quiet window. Over the workspaces where you may run
+         *     the housekeeping. A run that would act
          *     while the reaper is paused is 409 `reaper_paused`.
          */
         readonly post: operations["run_session_reaper"];
@@ -19531,8 +19543,10 @@ export interface paths {
          *     Lineage and ownership: `parent_session` / `parent_turn` (its children), `ownership`
          *     (`managed`, `handoff`, or `none`), `handoff_to=me` (handed to you; or an email),
          *     `reap_state` (`reaped`, `needs_judgment`, `settled`, `none`; with it, `since` / `until`
-         *     window when that was decided), `orphaned=true` (managed, its parent turn over, still
-         *     open), and `handoff_stale=true` (a handoff open past `SESSION_HANDOFF_STALE`, untouched).
+         *     window when that was decided), `orphaned=true` (managed, open, its parent turn over, and
+         *     gone quiet without reporting back: no turn in flight, no activity for
+         *     `SESSION_ORPHAN_TTL`), and `handoff_stale=true` (a handoff open past
+         *     `SESSION_HANDOFF_STALE`, untouched).
          */
         readonly get: operations["canopy_sessions_list_sessions"];
         readonly put?: never;
@@ -19542,7 +19556,9 @@ export interface paths {
          *     `parent={turn, session}` (the caller-context hook prints both ids) so the new
          *     session records where it came from and includes that conversation's people.
          *     An agent's login creating such a child says who owns it — `ownership: managed`
-         *     (its turn drives and closes it) or `handoff` with a one-line `handoff_reason`
+         *     (AI-managed: an agent drives it to done and it reports back to its parent with
+         *     `report_back_to_parent`; it may outlive the turn that started it) or `handoff`
+         *     (a named person takes it over) with a one-line `handoff_reason`
          *     (and `handoff_to`, default the person its turn works for) — or is refused 422
          *     `ownership_required`; more open managed children than its turn may hold, or a
          *     chain too deep, is 422 `spawn_cap`.

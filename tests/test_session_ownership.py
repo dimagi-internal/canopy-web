@@ -7,12 +7,15 @@ lineage stats read the same columns.
 """
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from django.contrib.auth import get_user_model
 from django.test import override_settings
+from django.utils import timezone
 
 from apps.canopy_sessions import access, ownership
-from apps.canopy_sessions.models import Session, SessionOwnershipEvent, SessionParticipant
+from apps.canopy_sessions.models import Message, Session, SessionOwnershipEvent, SessionParticipant
 from apps.harness import session_sync
 from apps.harness.models import Turn
 from tests.token_helpers import pat_client
@@ -193,7 +196,10 @@ def test_list_filters(w):
     assert str(other.pk) in ids("ownership=none")
     assert ids("orphaned=true") == set()
     Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
-    assert ids("orphaned=true") == {str(child.pk)}
+    assert ids("orphaned=true") == set()  # its parent turn ended, but it is not quiet yet
+    with override_settings(SESSION_ORPHAN_TTL=0):
+        assert ids("orphaned=true") == {str(child.pk)}
+        assert str(child.pk) not in ids("orphaned=false")
     _set(w["jj"], child, ownership="handoff")
     assert ids("handoff_to=me") == {str(child.pk)}
     Session.objects.filter(pk=child.pk).update(reap_state="needs_judgment")
@@ -224,17 +230,51 @@ def test_a_person_s_own_fork_is_theirs_and_asks_nothing(w):
 
 # --- the reaper ----------------------------------------------------------------------
 
-def test_an_inert_orphan_is_reaped(w):
+def test_a_child_that_reported_back_and_is_inert_is_reaped(w):
     child = _orphan(w)
     assert ownership.counts(ownership.reap()) == {"reaped": 1, "needs_judgment": 0}
     child.refresh_from_db()
     assert (child.status, child.reap_state) == (Session.ARCHIVED, "reaped")
-    assert child.ownership_events.filter(kind="reaped").exists()
+    assert child.ownership_events.filter(kind="reaped", reason=ownership.WHY_REPORTED).exists()
+
+
+def test_an_inert_child_that_never_reported_back_needs_judgment_not_a_close(w):
+    child = _orphan(w, reported=False)
+    assert ownership.counts(ownership.reap()) == {"reaped": 0, "needs_judgment": 1}
+    child.refresh_from_db()
+    assert (child.status, child.reap_state) == (Session.ACTIVE, "needs_judgment")
+    assert child.ownership_events.filter(kind="needs_judgment", reason=ownership.WHY_SILENT).exists()
+
+
+@pytest.mark.parametrize("reported", [True, False])
+def test_a_child_still_working_is_left_alone_however_long_ago_its_parent_turn_ended(w, reported):
+    # The incident: a long build a Slack-thread turn dispatched `--managed` was called an
+    # orphan the moment that turn ended, while it was still working.
+    child = _orphan(w, turn_status=Turn.RUNNING, reported=reported)
+    assert ownership.counts(ownership.reap(ignore_ttl=True)) == {"reaped": 0, "needs_judgment": 0}
+    assert not ownership.orphans(Session.objects.all()).exists()
+    child.refresh_from_db()
+    assert (child.status, child.reap_state) == (Session.ACTIVE, "")
+
+
+def test_a_report_from_before_its_last_turn_does_not_count(w):
+    child = _orphan(w)
+    Session.objects.filter(pk=child.pk).update(reported_back_at=timezone.now() - timedelta(days=3))
+    assert ownership.counts(ownership.reap()) == {"reaped": 0, "needs_judgment": 1}
+    assert list(ownership.orphans(Session.objects.all())) == [child]
+
+
+def test_a_reported_child_not_clearly_done_waits_out_the_window(w):
+    child = _orphan(w, reply="Should I also update the docs?")
+    Message.objects.filter(session=child).update(created_at=timezone.now())
+    assert ownership.counts(ownership.reap()) == {"reaped": 0, "needs_judgment": 0}
+    with override_settings(SESSION_ORPHAN_TTL=0):
+        rows = ownership.reap()
+    assert [(r.action, r.why) for r in rows] == [("needs_judgment", ownership.WHY_UNSURE)]
 
 
 @pytest.mark.parametrize("kw", [{"reply": "Should I also update the docs?"},
-                                {"turn_status": Turn.FAILED},
-                                {"turn_status": Turn.RUNNING}])
+                                {"turn_status": Turn.FAILED}])
 def test_anything_not_clearly_inert_needs_judgment(w, kw):
     child = _orphan(w, **kw)
     ownership.counts(ownership.reap())

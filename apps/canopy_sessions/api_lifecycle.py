@@ -98,7 +98,9 @@ def create_session(request: HttpRequest, payload: SessionCreateIn):
     `parent={turn, session}` (the caller-context hook prints both ids) so the new
     session records where it came from and includes that conversation's people.
     An agent's login creating such a child says who owns it — `ownership: managed`
-    (its turn drives and closes it) or `handoff` with a one-line `handoff_reason`
+    (AI-managed: an agent drives it to done and it reports back to its parent with
+    `report_back_to_parent`; it may outlive the turn that started it) or `handoff`
+    (a named person takes it over) with a one-line `handoff_reason`
     (and `handoff_to`, default the person its turn works for) — or is refused 422
     `ownership_required`; more open managed children than its turn may hold, or a
     chain too deep, is 422 `spawn_cap`.

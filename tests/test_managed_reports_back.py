@@ -1,0 +1,133 @@
+"""A managed child reports back to its parent (apps/canopy_sessions/lineage_api.py,
+ownership.py).
+
+`managed` is AI-managed: an agent drives the child to done and it reports back. Its agent's
+own login may report for it, accountable to the person behind the dispatching turn; a
+close-out that did not report back is relayed for it, once per turn; the caller envelope
+tells the child it must; and a report tells the reaper the work is done.
+"""
+from __future__ import annotations
+
+import uuid
+
+import pytest
+
+from apps.canopy_sessions import lineage, lineage_api, ownership
+from apps.canopy_sessions.models import Session
+from apps.harness import caller_context
+from apps.harness.models import Turn
+from tests.token_helpers import pat_client
+
+from .fixtures.session_ownership import _managed_child, w  # noqa: F401 — the fixture
+
+pytestmark = pytest.mark.django_db
+_WORLD = w
+
+
+def _dispatched_turn(child, w, **fields):
+    """The live turn a runner runs in a dispatched child: it names the session it made. The
+    turn that dispatched it is over: a managed child outlives it."""
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
+    return Turn.objects.create(**{"canopy_session": child, "agent": w["hal"], "origin": Turn.ORIGIN_API,
+                                  "prompt": "build it", "status": Turn.RUNNING, "ownership": "managed",
+                                  "idempotency_key": uuid.uuid4().hex, "initiator_kind": "user",
+                                  "initiator_user": w["ada_login"], **fields})
+
+
+def _report(client, body):
+    return client.post("/api/canopy-sessions/lineage/report-back", body, content_type="application/json")
+
+
+def _reports_in_parent(w):
+    return Turn.objects.filter(chat_session=w["parent"], prompt__startswith="REPORT BACK")
+
+
+def test_the_child_s_own_agent_reports_back_as_itself(w):
+    child = _managed_child(w)
+    turn = _dispatched_turn(child, w)
+
+    r = _report(pat_client(w["hal"].user), {"turn_id": str(turn.pk), "summary": "Built: https://x/pr/1"})
+
+    assert r.status_code == 200, r.content
+    report = _reports_in_parent(w).get()
+    assert "Hal is managing a session" in report.prompt and "https://x/pr/1" in report.prompt
+    # Accountable to the person behind the dispatching turn, not the agent's login.
+    assert (report.initiator_kind, report.initiator_user) == ("system", w["jj"])
+    child.refresh_from_db()
+    assert child.reported_back_at is not None
+    assert child.metadata[lineage.REPORTS_KEY][-1]["agent"] == "hal"
+    assert ownership.has_reported(child)
+
+
+def test_the_dispatching_agent_reports_for_its_child_by_session(w):
+    child = _managed_child(w)
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
+    r = _report(pat_client(w["ada_login"]), {"session_id": str(child.pk), "summary": "Done.", "final": False})
+    assert r.status_code == 200, r.content
+    assert "interim update" in _reports_in_parent(w).get().prompt
+    child.refresh_from_db()
+    assert child.reported_back_at is None  # interim: the work carries on
+
+
+def test_another_agent_cannot_report_for_a_managed_child(w):
+    from django.contrib.auth import get_user_model
+
+    from apps.agents.models import Agent
+    from apps.workspaces.models import WorkspaceMembership
+
+    login = get_user_model().objects.create_user("eva", "eva@dimagi-ai.com")
+    WorkspaceMembership.objects.create(workspace=w["ws"], user=login, role=WorkspaceMembership.EDITOR)
+    Agent.objects.create(slug="eva", name="Eva", workspace=w["ws"], owner=w["jj"], user=login)
+    child = _managed_child(w)
+    turn = _dispatched_turn(child, w)
+    r = _report(pat_client(login), {"turn_id": str(turn.pk), "summary": "x"})
+    assert r.status_code in (403, 404)
+    assert not _reports_in_parent(w).exists()
+
+
+def _closeout(w, turn, **body):
+    payload = {"cli_session_id": f"cli-{uuid.uuid4().hex[:8]}", "title": "Built the KMC bot",
+               "summary": "PR https://x/pr/2 merged.", "turn_id": str(turn.pk), **body}
+    return pat_client(w["hal"].user).post("/api/agents/hal/turns/", payload, content_type="application/json")
+
+
+def test_a_close_out_without_a_report_is_relayed_to_the_parent_once(w):
+    child = _managed_child(w)
+    turn = _dispatched_turn(child, w)
+
+    assert _closeout(w, turn).status_code == 201
+    relayed = _reports_in_parent(w).get()
+    assert "closed out its turn without reporting back" in relayed.prompt
+    assert "Built the KMC bot" in relayed.prompt and "https://x/pr/2" in relayed.prompt
+    assert (relayed.initiator_via, relayed.initiator_user) == (lineage_api.RELAY_VIA, w["jj"])
+    child.refresh_from_db()
+    assert child.reported_back_at is not None
+
+    assert _closeout(w, turn).status_code == 201  # a re-posted close-out
+    assert _reports_in_parent(w).count() == 1
+
+
+def test_a_child_that_reported_back_itself_is_not_relayed(w):
+    child = _managed_child(w)
+    turn = _dispatched_turn(child, w)
+    assert _report(pat_client(w["hal"].user), {"turn_id": str(turn.pk), "summary": "Done."}).status_code == 200
+    assert _closeout(w, turn).status_code == 201
+    assert _reports_in_parent(w).count() == 1
+
+
+def test_a_handoff_child_s_close_out_is_not_relayed(w):
+    child = _managed_child(w)
+    Session.objects.filter(pk=child.pk).update(ownership="handoff", handoff_to=w["jj"], handoff_reason="jj's")
+    child.refresh_from_db()
+    turn = _dispatched_turn(child, w)
+    assert _closeout(w, turn).status_code == 201
+    assert not _reports_in_parent(w).exists()
+
+
+def test_the_envelope_tells_a_managed_child_to_report_back(w):
+    child = _managed_child(w)
+    block = caller_context.build(_dispatched_turn(child, w))["managed_child"]
+    assert block["session_id"] == str(child.pk) and block["parent_session_id"] == str(w["parent"].pk)
+    assert block["owner_agent"] == "ada" and block["reported_back"] is False
+    assert "report_back_to_parent" in block["report_back"]
+    assert caller_context.build(w["turn"])["managed_child"] is None

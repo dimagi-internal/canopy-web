@@ -705,8 +705,9 @@ class SessionOut(Schema):
     parent_claude_session: str = ""
     #: How it stands to `parent_session`: dispatch | branch | fork, "" for none (lineage.py).
     relation: str = ""
-    #: Who drives it and must end it (apps/canopy_sessions/ownership.py): `managed` by
-    #: `owner_agent_slug`'s turn, `handoff` to `handoff_to` (an email) for `handoff_reason`,
+    #: Who drives it to done (apps/canopy_sessions/ownership.py): `managed` by an agent
+    #: (`owner_agent_slug`'s; it reports back to its parent), `handoff` to `handoff_to` (an
+    #: email) for `handoff_reason`,
     #: or "" (no parent, or older than the rule).
     ownership: str = ""
     handoff_to: str | None = None

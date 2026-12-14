@@ -131,8 +131,9 @@ class Session(models.Model):
     #: "" for a session with no parent. One vocabulary for every way a child is
     #: born: apps/canopy_sessions/lineage.py.
     relation = models.CharField(max_length=16, blank=True, default="")
-    #: Who drives this child and must end it (apps/canopy_sessions/ownership.py):
-    #: `managed` (its parent agent's turn), `handoff` (`handoff_to`, a person), or ""
+    #: Who drives this child to done (apps/canopy_sessions/ownership.py): `managed`
+    #: (an agent — the parent turn's — and it reports back to its parent), `handoff`
+    #: (`handoff_to`, a person), or ""
     #: (no parent, or a row older than the rule). Changed only by `ownership.transition`.
     ownership = models.CharField(max_length=8, blank=True, default="", db_default="")
     handoff_to = models.ForeignKey(
@@ -149,6 +150,10 @@ class Session(models.Model):
     #: list's `since`/`until` read while it filters on `reap_state`).
     reap_state = models.CharField(max_length=16, blank=True, default="", db_default="")
     reaped_at = models.DateTimeField(null=True, blank=True)
+    #: When it last reported its outcome back to its parent as finished (`final`,
+    #: `lineage_api.report_back`). A managed child that reported back after its last turn
+    #: started is done, not orphaned (`ownership.orphans`, `ownership.reap`).
+    reported_back_at = models.DateTimeField(null=True, blank=True)
     #: What the session DID — repos, cwd, branches, PRs, edited directories and MCP
     #: tools — folded from its transcript rows as they are ingested. Shape, sources
     #: and limits: apps/canopy_sessions/activity.py. Served on SessionOut and

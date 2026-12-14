@@ -1,11 +1,14 @@
-"""Who drives a child session and who must end it — one rule, one writer.
+"""Who drives a child session to done — one rule, one writer.
 
 Every session an AGENT creates as a child (`relation` dispatch, `lineage.py`) is born
 declaring one ownership mode, kept on `Session.ownership`:
 
-* **managed** — the parent agent's turn drives it, consumes its result and closes it
-  (or hands it off) before it ends. The parent turn's agent (`Session.owner_agent`) is
-  an editor of it (`access._managed_child_q`), so it can close it.
+* **managed** — AI-managed: an agent owns it and drives it to done, and when it finishes
+  it REPORTS BACK to its parent (`lineage_api.report_back`; a close-out that did not is
+  relayed for it, `lineage_api.relay_closeout`). It may outlive the parent turn that
+  started it: the parent turn does not have to close it before it ends. The parent
+  turn's agent (`Session.owner_agent`) is an editor of it (`access._managed_child_q`),
+  so it can drive it, read its outcome and close it.
 * **handoff** — made for a named person (`handoff_to`) to take over, with a one-line
   `handoff_reason`. It is on that person's attention list until closed
   (`canopy_sessions.attention`); the parent's duty ends at the handoff.
@@ -21,9 +24,12 @@ leaving it out. A turn carries its declaration to the session its runner makes f
 
 `transition` is the one writer after birth (take over, hand off, hand back), and every
 change is a `SessionOwnershipEvent` (who, from, to, why, when). The orphan reaper
-(`reap`, on the off-request clock from `harness.sweeps`) archives a managed child whose
-parent turn is over only when it is clearly inert, and otherwise marks it
-`needs_judgment` for a person or a conducting agent to decide: uncertainty never closes.
+(`reap`, on the off-request clock from `harness.sweeps`) judges a managed child by its
+progress, never by its parent turn having ended: one with a turn in flight or recent
+activity is working and is left alone; one that finished, reported back and is clearly
+inert is archived; one that went quiet for `SESSION_ORPHAN_TTL` without reporting back is
+an orphan (`orphans`) and is marked `needs_judgment` for a person or a conducting agent to
+decide: uncertainty never closes.
 """
 from __future__ import annotations
 
@@ -243,8 +249,9 @@ def for_create(user, *, parent, asked: dict, workspace_slug: str) -> Declared:
         raise OwnershipRefused(OWNERSHIP_REQUIRED, f"ownership is `managed` or `handoff`: {FIX}")
     if not mode:
         if creator_agent is not None and has_parent:
-            _refuse(OWNERSHIP_REQUIRED, "An agent's child session says who owns it: managed (you drive "
-                    f"and close it) or handoff (a named person takes it over, and why). Use {FIX}.", **say)
+            _refuse(OWNERSHIP_REQUIRED, "An agent's child session says who owns it: managed (an agent "
+                    "drives it to done and it reports back here) or handoff (a named person takes it "
+                    f"over, and why). Use {FIX}.", **say)
         return NONE
     # The parent turn's agent; an agent creating a child with no turn named owns it itself.
     owner = turn_agent(parent_turn) or creator_agent
@@ -254,7 +261,8 @@ def for_create(user, *, parent, asked: dict, workspace_slug: str) -> Declared:
                     "(SESSION_SPAWN_CAP_DEPTH): finish the work here, or hand it to a person.", **say)
         if mode == MANAGED and parent_turn is not None and open_managed_children(parent_turn) >= managed_cap():
             _refuse(SPAWN_CAP, f"This turn already has {managed_cap()} open managed children "
-                    "(SESSION_SPAWN_CAP_MANAGED_PER_TURN): close one or hand it off first.", **say)
+                    "(SESSION_SPAWN_CAP_MANAGED_PER_TURN): let one finish and report back, close one, "
+                    "or hand one off first.", **say)
     if mode == MANAGED:
         if owner is None:
             raise OwnershipRefused(OWNERSHIP_REQUIRED, "`managed` is for a child an agent's turn drives: "
@@ -474,11 +482,49 @@ def log_of(session: Session) -> list[dict]:
 
 # -- the list's filters --------------------------------------------------------
 
-def orphaned_q() -> Q:
-    """A managed child whose parent turn is over (or gone) and that is still open."""
+def unparented_q() -> Q:
+    """An open managed child its parent turn no longer drives (that turn is over, or gone).
+    Only a reaper candidate: a managed child outlives its parent turn by design."""
 
     return (Q(ownership=MANAGED) & ~Q(status=Session.ARCHIVED)
             & (Q(parent_turn__isnull=True) | Q(parent_turn__status__in=list(Turn.TERMINAL))))
+
+
+def _in_flight():
+    """Under a Session queryset: a turn driving it that is queued, running or waiting."""
+    return staleness.driving_turns().filter(status__in=list(Turn.NON_TERMINAL))
+
+
+def with_last_turn(rows):
+    """Annotate `_last_turn`: when the newest turn driving each session was created."""
+    return rows.annotate(_last_turn=Subquery(
+        staleness.driving_turns().order_by("-created_at").values("created_at")[:1]))
+
+
+def reported_q() -> Q:
+    """Under `with_last_turn`: it reported back as finished after its last turn started."""
+    return Q(reported_back_at__isnull=False) & (
+        Q(_last_turn__isnull=True) | Q(reported_back_at__gte=F("_last_turn")))
+
+
+def orphans(rows, now=None):
+    """Of `rows`: the managed children that went inert without reporting back — open, their
+    parent turn over (or gone), no turn on them in flight, quiet at least `SESSION_ORPHAN_TTL`,
+    and no report back since their last turn started. A child still working (a turn in
+    flight, recent activity) or one that finished and reported back is not an orphan,
+    however long ago its parent turn ended. The list's `orphaned=true` and lineage-stats."""
+    now = now or timezone.now()
+    rows = with_last_turn(transcript_read.with_activity(rows.filter(unparented_q())))
+    return (rows.exclude(Exists(_in_flight())).filter(_activity__lt=now - orphan_ttl())
+            .exclude(reported_q()))
+
+
+def has_reported(session: Session) -> bool:
+    """Whether `session` reported back as finished after its last turn started."""
+    if session.reported_back_at is None:
+        return False
+    last = staleness.driving_turns_of(session).order_by("-created_at").values_list("created_at", flat=True).first()
+    return last is None or session.reported_back_at >= last
 
 
 # -- the orphan reaper -------------------------------------------------------
@@ -632,7 +678,7 @@ def classify(session: Session, *, empty_is_inert: bool = True) -> tuple[str, str
 
 
 def inert(session: Session) -> bool:
-    """Whether a managed orphan is CLEARLY done (`classify` says INERT)."""
+    """Whether a managed child is CLEARLY done (`classify` says INERT)."""
     return classify(session)[0] == INERT
 
 
@@ -645,20 +691,37 @@ class Row:
     why: str
 
 
+#: Why the reaper did what it did, as its rows and events say.
+WHY_REPORTED = "finished and reported back: closed"
+WHY_SILENT = "went quiet without reporting back to its parent: close it, hand it off, or report back"
+WHY_UNSURE = "reported back, but not clearly done after SESSION_ORPHAN_TTL: close it or hand it off"
+
+
 def reap(now=None, *, dry_run: bool = False, session_ids=None, ignore_ttl: bool = False,
          workspace_slugs=None, actor=None) -> list[Row]:
-    """The orphan reaper: every managed child whose parent turn is over and that has been
-    idle at least `SESSION_ORPHAN_TTL` (`ignore_ttl`: any idle time), not yet decided.
-    Clearly inert → archived, `reaped`; anything else (or anything that fails to read) →
-    `needs_judgment`. Never closes on doubt. The clock (`harness.sweeps`) and the manual
-    trigger (`housekeeping.run_reaper`) both call this; `dry_run` decides and writes
-    nothing; `session_ids` / `workspace_slugs` narrow it; `actor` is who ran it by hand
-    (None: the reaper's own clock). Returns a row per session."""
+    """The managed-child reaper, judging each by its progress — never by its parent turn
+    having ended. A candidate is managed, open, not yet decided, its parent turn over (or
+    gone), and with no turn in flight; a child still working is never one.
+
+    * reported back as finished since its last turn started, and clearly inert → archived,
+      `reaped`, at once (no idle window: it said it is done);
+    * reported back but not clearly inert, quiet `SESSION_ORPHAN_TTL` → `needs_judgment`
+      (before that, left alone);
+    * quiet `SESSION_ORPHAN_TTL` without reporting back (an orphan, `orphans`) →
+      `needs_judgment`, however inert it looks: work nobody heard the end of is a decision.
+
+    Never closes on doubt (an error while reading is a judgment). `ignore_ttl` drops the
+    idle window. The clock (`harness.sweeps`) and the manual trigger
+    (`housekeeping.run_reaper`) both call this; `dry_run` decides and writes nothing;
+    `session_ids` / `workspace_slugs` narrow it; `actor` is who ran it by hand (None: the
+    reaper's own clock). Returns a row per session it decided."""
 
     now = now or timezone.now()
-    rows = transcript_read.with_activity(Session.objects.filter(orphaned_q(), reap_state=""))
+    cutoff = now - orphan_ttl()
+    rows = with_last_turn(transcript_read.with_activity(
+        Session.objects.filter(unparented_q(), reap_state="").exclude(Exists(_in_flight()))))
     if not ignore_ttl:
-        rows = rows.filter(_activity__lt=now - orphan_ttl())
+        rows = rows.filter(Q(_activity__lt=cutoff) | reported_q())
     if session_ids is not None:
         rows = rows.filter(pk__in=list(session_ids))
     if workspace_slugs is not None:
@@ -666,13 +729,19 @@ def reap(now=None, *, dry_run: bool = False, session_ids=None, ignore_ttl: bool 
     rows = rows.select_related("owner_agent", "agent", "runner_binding__runner").order_by("_activity")[:REAP_BATCH]
     out: list[Row] = []
     for session in rows:
-        try:
-            done = inert(session)
-        except Exception:  # noqa: BLE001 — doubt is a judgment, never a close
-            logger.exception("reaper could not classify %s", session.pk)
-            done = False
+        quiet = ignore_ttl or session._activity < cutoff
+        reported = session.reported_back_at is not None and (
+            session._last_turn is None or session.reported_back_at >= session._last_turn)
+        done = False
+        if reported:
+            try:
+                done = inert(session)
+            except Exception:  # noqa: BLE001 — doubt is a judgment, never a close
+                logger.exception("reaper could not classify %s", session.pk)
+        if not done and not quiet:
+            continue  # reported back, not clearly done yet: give it the window
         state = REAPED if done else NEEDS_JUDGMENT
-        why = "inert orphan: archived" if done else "orphan needs a decision: close or hand off"
+        why = WHY_REPORTED if done else (WHY_UNSURE if reported else WHY_SILENT)
         if dry_run:
             out.append(Row(session, state, why))
             continue
@@ -761,7 +830,7 @@ def stats(workspace_slugs: set[str], *, since) -> list[dict]:
         elif e.kind == E.REFUSED:
             r["spawn_cap_refusals" if e.code == SPAWN_CAP else "ownership_refusals"] += 1
     live = Session.objects.filter(workspace_id__in=workspace_slugs)
-    for slug in live.filter(orphaned_q()).values_list("owner_agent__slug", flat=True):
+    for slug in orphans(live).values_list("owner_agent__slug", flat=True):
         row(slug)["orphaned"] += 1
     for slug in (live.filter(reap_state=NEEDS_JUDGMENT).exclude(status=Session.ARCHIVED)
                  .values_list("owner_agent__slug", flat=True)):

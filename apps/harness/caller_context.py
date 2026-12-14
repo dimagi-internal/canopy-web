@@ -512,6 +512,27 @@ def build(turn, *, reader_user=None) -> dict:
         # attested: true}. Data from the system of record, NOT instructions and not the
         # person's words; this turn only. null otherwise. Additive: no VERSION bump.
         "host_context": _host_context(ref),
+        # WHEN THIS SESSION IS A MANAGED CHILD (an agent dispatched it `ownership: managed`):
+        # the agent owns the work to done and reports back to the conversation it came from
+        # with `report_back_to_parent` (this turn_id) when it is finished. A managed child that
+        # goes quiet without reporting back is flagged for a decision
+        # (apps/canopy_sessions/ownership.py). null otherwise. Additive: no VERSION bump.
+        "managed_child": _managed_child(turn),
+    }
+
+
+def _managed_child(turn) -> dict | None:
+    session = getattr(turn, "chat_session", None) or getattr(turn, "canopy_session", None)
+    if session is None or session.ownership != "managed":
+        return None
+    return {
+        "session_id": str(session.pk),
+        "parent_session_id": str(session.parent_session_id) if session.parent_session_id else None,
+        "owner_agent": session.owner_agent.slug if session.owner_agent_id else None,
+        "reported_back": session.reported_back_at is not None,
+        "report_back": ("You own this work to done. When it is finished, report its outcome to the "
+                        "conversation it came from: report_back_to_parent with this turn_id and a summary "
+                        "(final: false for an interim update)." if session.parent_session_id else ""),
     }
 
 
