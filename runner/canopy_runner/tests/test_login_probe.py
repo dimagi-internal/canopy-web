@@ -117,3 +117,52 @@ def test_the_signed_out_alert_no_longer_claims_it_never_resets(cfg):
     summary = posted[0]["summary"]
     assert "does not reset on its own" not in summary
     assert "2 minutes" in summary
+
+
+# ── a headless turn the ACP adapter refused ─────────────────────────────────
+
+CAP = "You've hit your weekly limit · resets 3pm (UTC)"
+
+
+def _refusal_client():
+    posted, paused = [], []
+    return posted, paused, SimpleNamespace(
+        post_alert=posted.append, set_paused=lambda *a, **kw: paused.append((a, kw)))
+
+
+def test_a_refusal_with_a_dead_login_marks_the_box_signed_out_and_alerts(cfg, monkeypatch):
+    _answer(monkeypatch, "dead", "Not logged in · Please run /login")
+    posted, paused, client = _refusal_client()
+    assert "not signed in" in login_probe.after_refusal(cfg, client)
+    assert readiness.is_signed_out(cfg) and readiness.compute(cfg)[0] is False
+    assert [a["kind"] for a in posted] == ["claude_auth_required"] and paused == []
+
+
+def test_a_refusal_for_a_usage_cap_pauses_and_asks_nobody_to_sign_in(cfg, monkeypatch):
+    out = json.dumps({"type": "result", "pad": "x" * 300, "result": CAP, "is_error": True})
+    _answer(monkeypatch, *login_probe.classify(1, out, ""))
+    posted, paused, client = _refusal_client()
+    assert CAP in login_probe.after_refusal(cfg, client)
+    assert len(paused) == 1 and posted == []
+    assert not readiness.is_signed_out(cfg)
+
+
+@pytest.mark.parametrize("status, says", [("ok", "answered"), ("unknown", "could not tell")])
+def test_any_other_refusal_backs_off_without_an_alert(cfg, monkeypatch, status, says):
+    _answer(monkeypatch, status, "whatever")
+    posted, paused, client = _refusal_client()
+    assert says in login_probe.after_refusal(cfg, client)
+    assert readiness.compute(cfg)[0] is False and not readiness.is_signed_out(cfg)
+    assert posted == [] and paused == []
+
+
+def test_a_login_check_that_breaks_never_raises(cfg, monkeypatch):
+    def boom(cli):
+        raise RuntimeError("no")
+    monkeypatch.setattr(login_probe, "run_probe", boom)
+    assert "failed to run" in login_probe.after_refusal(cfg, SimpleNamespace())
+
+
+def test_only_the_adapters_own_error_is_a_refusal():
+    assert login_probe.is_acp_refusal("Authentication required (adapter still running)")
+    assert not login_probe.is_acp_refusal("HQ said 401 Authentication required")

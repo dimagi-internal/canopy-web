@@ -159,6 +159,30 @@ def test_a_failed_headless_turn_names_its_session(cfg, monkeypatch):
     assert "adapter gone" in finish[1][1]
 
 
+def test_a_refused_login_takes_the_box_out_before_the_turn_is_failed(cfg, tmp_path, monkeypatch):
+    from canopy_acp import TurnError
+    from canopy_runner import login_probe, readiness
+
+    def run_turn(prompt, *, cwd, emit, env=None, resume=None, on_session=None, **kw):
+        on_session("sid-new")
+        raise TurnError("Authentication required (adapter still running; failed after "
+                        "the prompt was sent)", "sid-new")
+
+    cfg.state_path, cfg.runner_id = str(tmp_path / "state" / "runner-state.json"), "r-1"
+    monkeypatch.setattr(headless, "run_turn", run_turn)
+    monkeypatch.setattr(login_probe, "run_probe",
+                        lambda cli: ("dead", "Not logged in · Please run /login"))
+    client = FakeClient()
+    _go(cfg, client, _turn())
+    assert readiness.is_signed_out(cfg)
+    names = client.names()
+    assert names.index("post_alert") < names.index("finish")
+    finish = client.of("finish")[0]
+    assert finish[2]["status"] == "failed" and finish[2]["emdash_task_id"] == "sid-new"
+    assert "failed after the prompt was sent" in finish[1][1]
+    assert "not signed in on this machine" in finish[1][1]
+
+
 def test_stop_cancels_a_headless_turn_and_the_report_says_working(cfg, tmp_path, monkeypatch):
     cancelled = []
     agent = SimpleNamespace(cancel=lambda: cancelled.append(True))

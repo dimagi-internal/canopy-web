@@ -1472,7 +1472,9 @@ class TurnRun:
 
     def _headless(self, prompt: str, wt: Path, *, resume: str | None, offset: int,
                   on_session=None) -> None:
-        from . import headless
+        from . import headless, login_probe
+
+        refused = False
 
         def emit(events: list[dict]) -> None:
             self.client.post_events(self.id, events)
@@ -1490,12 +1492,16 @@ class TurnRun:
         except Exception as exc:  # noqa: BLE001 — reported as the turn's failure
             sid = getattr(exc, "session_id", "") or resume or ""
             ok, text = False, f"headless turn failed: {exc}"
+            refused = login_probe.is_acp_refusal(str(exc))
         if sid:
             self._ship(sid, offset, events=False)
         if text == "cancelled":
             CANCELLED_TURNS.discard(self.id)
             self.client.finish(self.id, "cancelled by user", status="cancelled", emdash_task_id=sid)
             return
+        if refused:
+            # Before the finish: the failure is recorded with the runner's state.
+            text = f"{text}; {login_probe.after_refusal(self.cfg, self.client)}"
         self.finish(ok, text, sid)
 
     def _follow(self, sid: str, channel: Path, which: str, offset: int,
