@@ -16,6 +16,8 @@ const setMemberRole = vi.fn<(slug: string, userId: number, role: string) => Prom
 const listInvites = vi.fn<(slug: string) => Promise<InviteOut[]>>()
 const createInvite = vi.fn<(slug: string, email: string, role: string) => Promise<InviteOut>>()
 const revokeInvite = vi.fn<(slug: string, inviteId: number) => Promise<void>>()
+const listTeamCandidates = vi.fn<(slug: string) => Promise<unknown[]>>()
+const addTreeMember = vi.fn<(slug: string, userId: number, role: string) => Promise<MemberOut>>()
 const reissueInvite = vi.fn<(slug: string, inviteId: number) => Promise<InviteOut>>()
 
 vi.mock('@/api/workspaces', () => ({
@@ -26,13 +28,16 @@ vi.mock('@/api/workspaces', () => ({
   createInvite,
   revokeInvite,
   reissueInvite,
+  listTeamCandidates,
+  addTreeMember,
 }))
 
+let mockKind = 'workspace'
 let mockRole: string | undefined = 'owner'
 const mockRefresh = vi.fn<() => Promise<void>>()
 vi.mock('@/workspace/WorkspaceProvider', () => ({
   useWorkspace: () => ({
-    workspaces: mockRole ? [{ slug: 'acme', display_name: 'Acme', role: mockRole }] : [],
+    workspaces: mockRole ? [{ slug: 'acme', display_name: 'Acme', role: mockRole, kind: mockKind }] : [],
     active: 'acme',
     loading: false,
     refresh: mockRefresh,
@@ -510,5 +515,34 @@ describe('WorkspaceMembersPage', () => {
     renderPage()
 
     expect(await screen.findByText('HOME')).toBeTruthy()
+  })
+})
+
+describe('WorkspaceMembersPage of a team', () => {
+  afterEach(() => { mockKind = 'workspace' })
+
+  it('adds people and agents from the organisation and offers no invites', async () => {
+    mockKind = 'team'
+    mockRole = 'owner'
+    listMembers.mockResolvedValue([member()])
+    listInvites.mockResolvedValue([])
+    listTeamCandidates.mockResolvedValue([
+      { user_id: 7, email: 'ed@dimagi.com', display_name: 'Ed', agent_slug: '' },
+      { user_id: 8, email: 'pg@dimagi-ai.com', display_name: 'PG', agent_slug: 'pg' },
+    ])
+    addTreeMember.mockResolvedValue(member({ user_id: 8, email: 'pg@dimagi-ai.com', display_name: 'PG', role: 'editor' }))
+    render(
+      <MemoryRouter initialEntries={['/w/acme/settings/members']}>
+        <Routes><Route path="/w/:workspace/settings/members" element={<WorkspaceMembersPage />} /></Routes>
+      </MemoryRouter>,
+    )
+    const who = await screen.findByLabelText('Person or agent')
+    await waitFor(() => expect(within(who).getByText('PG (pg)')).toBeTruthy())
+    expect(screen.queryByText('Invite someone')).toBeNull()
+    expect(screen.queryByText('Pending invites')).toBeNull()
+    fireEvent.change(who, { target: { value: '8' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await waitFor(() => expect(addTreeMember).toHaveBeenCalledWith('acme', 8, 'editor'))
+    await waitFor(() => expect(within(who).queryByText('PG (pg)')).toBeNull())
   })
 })

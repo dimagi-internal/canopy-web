@@ -2,6 +2,7 @@ import type { JSX } from 'react'
 import { Link, Outlet, useLocation, useParams } from 'react-router-dom'
 import { ObjectPage } from '@/components/objectPage/ObjectPage'
 import { useWorkspace } from '@/workspace/WorkspaceProvider'
+import { scopedPath } from '@/lib/scopedLinks'
 import { roleAllows, type Capability } from '@/lib/workspaceRoles'
 
 /**
@@ -40,14 +41,18 @@ export interface SettingsSection {
    *  exactly like twelve editable ones. Mirrors the
    *  section's write routes; the server is still the gate. */
   edit: Capability
+  /** Not offered in a TEAM, where it has no meaning: a team takes nobody from outside the
+   *  organisation, holds no team, and its agents' roles come from the workspace above. */
+  notInTeam?: boolean
 }
 
 /** The tab row, in the order it renders. `members` is also the index target —
  *  it is the section every workspace has something to say about. */
 export const SETTINGS_SECTIONS: SettingsSection[] = [
   { segment: 'members', label: 'Members', edit: 'members.manage' },
+  { segment: 'teams', label: 'Teams', edit: 'members.manage', notInTeam: true },
   // The list itself is members.manage (apps/workspaces/api.py, access requests).
-  { segment: 'access-requests', label: 'Access requests', capability: 'members.manage', edit: 'members.manage' },
+  { segment: 'access-requests', label: 'Access requests', capability: 'members.manage', edit: 'members.manage', notInTeam: true },
   // Members and Tasks are the two an editor uses: who is here, and the task statuses
   // and labels (an editor changes those). The rest is an admin's configuration.
   { segment: 'slack', label: 'Slack', capability: 'integrations', edit: 'integrations' },
@@ -62,7 +67,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { segment: 'tasks', label: 'Tasks', edit: 'agent.work' },
   { segment: 'retention', label: 'Retention', capability: 'retention.manage', edit: 'retention.manage' },
   { segment: 'admission-rules', label: 'Admission rules', capability: 'admission.manage', edit: 'admission.manage' },
-  { segment: 'roles', label: 'Agent roles', capability: 'members.manage', edit: 'members.manage' },
+  { segment: 'roles', label: 'Agent roles', capability: 'members.manage', edit: 'members.manage', notInTeam: true },
   // The map and its tables read the workspace's logs (api_workspace_routing.py).
   { segment: 'topology', label: 'Topology', capability: 'logs.read', edit: 'runners.route' },
 ]
@@ -78,7 +83,9 @@ export function WorkspaceSettingsPage(): JSX.Element {
   const { workspaces } = useWorkspace()
   const here = workspaces.find((w) => w.slug === slug)
   const name = here?.display_name
-  const sections = SETTINGS_SECTIONS.filter((s) => !s.capability || roleAllows(here?.role, s.capability))
+  const isTeam = here?.kind === 'team'
+  const above = isTeam ? workspaces.find((w) => w.slug === here?.parent) : undefined
+  const sections = SETTINGS_SECTIONS.filter((s) => !(isTeam && s.notInTeam) && (!s.capability || roleAllows(here?.role, s.capability)))
   const { pathname } = useLocation()
   const open = SETTINGS_SECTIONS.find((s) => new RegExp(`/settings/${s.segment}(/|$)`).test(pathname))
   const viewOnly = !!here?.role && !!open && !roleAllows(here.role, open.edit)
@@ -88,16 +95,19 @@ export function WorkspaceSettingsPage(): JSX.Element {
       title="Settings"
       context={name}
       wide
-      tabsLabel="Workspace settings"
+      tabsLabel={isTeam ? 'Team settings' : 'Workspace settings'}
       status={viewOnly && here?.role ? (
         <span data-testid="settings-view-only"
-          title="You can see this section but not change it. A workspace admin or owner can."
+          title="You can see this section but not change it. An admin or owner can."
           className="rounded border border-border bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
           View only: you&rsquo;re {roleName(here.role)}
         </span>
       ) : null}
       tabs={sections.map((s) => ({ to: s.segment, label: s.label }))}
-      subtitle={<>
+      subtitle={isTeam ? <>
+        A team{above ? <> in <Link to={scopedPath(above.slug, '/settings/teams')} className="text-primary hover:underline">{above.display_name}</Link></> : null}.
+        Only the people and agents on the Members list can see it.
+      </> : <>
         How this workspace is configured — who is in it, and how work reaches it. Your own
         account settings (AI backend, tokens, theme) live in{' '}
         <Link to="/settings" className="text-primary hover:underline">your settings</Link>.

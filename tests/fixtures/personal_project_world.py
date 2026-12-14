@@ -4,7 +4,9 @@ as someone who must not read it (`tests/test_personal_project_never_leaks.py`,
 field the world holds, so a failure says which one leaked."""
 from __future__ import annotations
 
+import itertools
 import json
+import re
 import uuid
 
 from django.contrib.auth.models import User
@@ -300,3 +302,24 @@ def _client(user) -> Client:
     return c
 
 
+def get_urls(path: str, op: dict, values: dict, queries: dict):
+    """Every (url, query, echoed values) the guard walks for one GET: each object in `values`, each filter in `queries`."""
+    names = re.findall(r"\{([^}]+)\}", path)
+    missing = [n for n in names if n not in values]
+    assert not missing, f"{path}: no fixture mapping for {missing} (see tests/test_personal_project_never_leaks.py)"
+    params = op.get("parameters", [])
+    base = {"email": "editor@dimagi.com", "agent": "guard-lead", "workspace": "guardws", "start": "2026-01-05",
+            "agents": "guard-lead", "before": "2030-01-01T00:00:00Z", "platform": "darwin"}
+    required_names = [q["name"] for q in params if q["in"] == "query" and q.get("required")]
+    collections = ["chore", "secret"] if "collection" in required_names else [None]
+    for combo in itertools.product(*(values[n] for n in names)):
+        url = path
+        for name, value in zip(names, combo):
+            url = url.replace("{%s}" % name, value)
+        for coll in collections:
+            required = {n: (coll if n == "collection" else base.get(n, "guard")) for n in required_names}
+            yield url, required, list(combo)
+            for q in params:
+                if q["in"] == "query" and q["name"] in queries and q["name"] not in required:
+                    for value in queries[q["name"]]:
+                        yield url, {**required, q["name"]: value}, [*combo, value]

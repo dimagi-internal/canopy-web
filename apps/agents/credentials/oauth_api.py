@@ -85,7 +85,8 @@ def get_google_mint(request: HttpRequest, slug: str, mint_id: uuid.UUID) -> Goog
 # the token is exchanged and sealed on the runner to the machines that may hold it
 @gate("agent-admin", kind="action")
 def start_google_delegation(request: HttpRequest, slug: str, payload: GoogleDelegateIn) -> GoogleMintOut:
-    """Your own Google account (`account`, e.g. you@gmail.com), for the agent to use on its
+    """Your own Google account (`account`, e.g. you@gmail.com), or the Google account of an agent
+    you own (sign in as it; 403 `not_the_lenders_owner` if you are not its owner), for the agent to use on its
     runner as a credential you delegate to it: `google-delegated-<account>`, sealed only to
     the cloud runners that run the agent and runners of your own, readable by nobody in
     canopy — you included. `services` defaults to `["gmail"]`. You must be one of the

@@ -1,6 +1,8 @@
 """Making a team, who may be in it, and what leaving the organisation takes with it (docs/architecture/teams.md)."""
 from __future__ import annotations
 
+import re
+
 import pytest
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
@@ -45,14 +47,14 @@ def _add(org, team, user, role="editor", by="boss"):
 
 def test_a_team_starts_with_its_maker_alone_and_the_other_owner_outside(org):
     team = _make(org)
-    assert (team["slug"], team["workspace"], team["role"], team["people"], team["agents"]) == (
-        "strategy-virtual-board", "strategy", "owner", 1, 0)
+    assert re.fullmatch(r"strategy-virtual-board-[0-9a-f]{4}", team["slug"])
+    assert (team["workspace"], team["role"], team["people"], team["agents"]) == ("strategy", "owner", 1, 0)
     assert [t["name"] for t in _client(org["boss"]).get("/api/workspaces/strategy/teams").json()] == ["Virtual board"]
     other = _client(org["other"])
     assert other.get("/api/workspaces/strategy/teams").json() == []
-    assert other.get("/api/workspaces/strategy-virtual-board/").status_code == 404
-    # A second team of the same name is made beside it, and its maker is not told the first exists.
-    assert _make(org, user="other")["slug"] == "strategy-virtual-board-2"
+    assert other.get(f"/api/workspaces/{team['slug']}/").status_code == 404
+    # A second team of the same name is made beside it: its slug has the same shape, so it says nothing of the first.
+    assert re.fullmatch(r"strategy-virtual-board-[0-9a-f]{4}", _make(org, user="other")["slug"])
 
 
 def test_making_a_team_takes_managing_the_workspace(org):

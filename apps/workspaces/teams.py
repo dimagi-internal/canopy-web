@@ -9,6 +9,7 @@ docs/architecture/teams.md.
 from __future__ import annotations
 
 import re
+import secrets
 
 from django.db import transaction
 
@@ -36,14 +37,13 @@ def teams_in(user, parent: str) -> list[WorkspaceMembership]:
 
 
 def _slug(parent: str, name: str) -> str:
-    """An unused slug for a team called `name`, never asking its maker to pick another: "taken"
-    would tell them of a team they are not in."""
+    """An unused slug for a team called `name`. Every one ends in a few random characters: a slug that
+    was taken, or a "-2", would tell its maker of a team they are not in."""
     words = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "team"
-    base = f"{parent}-{words}"[:MAX_SLUG - 4].strip("-")
-    taken = set(Workspace.objects.filter(slug__startswith=base).values_list("slug", flat=True))
-    slug, n = base, 2
-    while slug in taken:
-        slug, n = f"{base}-{n}", n + 1
+    base = f"{parent}-{words}"[:MAX_SLUG - 5].strip("-")
+    slug = f"{base}-{secrets.token_hex(2)}"
+    while Workspace.objects.filter(slug=slug).exists():
+        slug = f"{base}-{secrets.token_hex(2)}"
     assert re.match(SLUG_PATTERN, slug), slug
     return slug
 
@@ -79,7 +79,7 @@ def leave_with_organisation(user, root: str, *, by=None) -> list[str]:
     """`user` left a workspace: when none of the organisation's workspaces is left to them, they leave
     its teams too, with everything a membership carries (`departure.sweep`). A team keeps an owner: if
     they were the last, the longest-standing member of the highest role left takes over. Returns the teams left."""
-    from . import departure
+    from . import departure  # noqa: PLC0415 — departure reads agents, which import workspaces at load
 
     rows = list(WorkspaceMembership.objects.filter(user=user, workspace__kind=Workspace.TEAM)  # authz-exempt: the leaver's rows
                 .select_related("workspace"))

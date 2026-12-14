@@ -14,6 +14,7 @@ import secrets
 
 from django.conf import settings
 from django.conf import settings as django_settings
+from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
 from django.utils import timezone
@@ -177,8 +178,6 @@ class Workspace(models.Model):
         """A team sits inside a workspace and holds no workspace: below a closed space there
         would be a role that skips it. And no workspace turns into the other kind: one would
         shut out people who are in it, the other open a team to everyone above."""
-        from django.core.exceptions import ValidationError
-
         if self.is_team and not self.parent_id:
             raise ValidationError({"parent": "a team belongs to a workspace"})
         if self.parent_id and Workspace.objects.filter(slug=self.parent_id, kind=self.TEAM).exists():
@@ -193,8 +192,6 @@ class Workspace(models.Model):
         return ancestor_chains({self.slug: self.parent_id})[self.slug]
 
     def _check_no_cycle(self) -> None:
-        from django.core.exceptions import ValidationError
-
         if not self.parent_id:
             return
         if self.parent_id == self.slug:

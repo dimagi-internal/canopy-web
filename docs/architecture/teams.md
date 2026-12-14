@@ -1,0 +1,49 @@
+# Teams: closed spaces inside a workspace
+
+A team is a few people and agents with a space of their own inside a workspace. Only the people and agents on its member list can see it. The workspace's owners, admins and superusers see nothing of it unless they are on that list, and a canopy operator sees nothing of it through the API or the app. (Whoever runs the deployment can still read its database and Django admin, as for everything in canopy.)
+
+Start reading at: `apps/workspaces/teams.py` (make, list, who may be added, leaving), `apps/workspaces/api_teams.py` (the routes), `Workspace.kind` and `Workspace._check_team_shape` in `apps/workspaces/models.py`.
+
+## What it is
+
+A team is a `Workspace` row with `kind = "team"` whose `parent` is the workspace it is in. So every reader of its agents, sessions, mail, tasks, files and settings asks the one membership authorizer (`apps/workspaces/services.py`), and the workspace's routes and roles work on it under the team's slug. People never make or manage "a workspace" for it: they see a team inside their workspace.
+
+- It always has a parent, holds no workspace and no other team, stays where it was made, and cannot be turned into a workspace (or the reverse).
+- Its slug ends in random characters, so making a team never tells its maker that another has the same name.
+
+## What does not cross its edge
+
+| | Rule | Where |
+|---|---|---|
+| Workspace roles | None flow down. A team's owner is an owner by their own row, and the last one cannot step down. | `services._inherited_role`, `Workspace.role_ancestor_slugs` |
+| Access lines | The workspace's defaults do not reach a team's agents, and no line on such an agent, of any kind, lets in someone who is not a member. | `apps/agents/grants.py` (`lines_for`, `resolve`) |
+| App member access | Cannot be turned on for a team's agent. | `apps/agents/member_access.py` |
+| Agent roles | A team defines none of its own; it uses the ones defined above. | `apps/agents/roleadmin.py` |
+| Vaults | Vaults attached to a workspace above do not attach to it. | `apps/agents/credentials/workspace_vaults.py` |
+| Projects and recipes | Not shared out, and nothing is shared in. | `apps/agents/services/projects.py`, `apps/recipes/` |
+| Learning | Settings, learners and coaches above do not cover it. | `apps/brain/registry.py`, `apps/brain/learning_reads.py` |
+| Email | Its agents know their own members as senders, nobody else. | `apps/agents/agent_ask.py` |
+| Failures | A failed turn in a team is not handed to the organisation's debugging agent. Its own people are told. | `apps/harness/auto_debug.py`, `apps/attention/alerts.py` |
+
+What does reach it, because it is how the machinery runs and shows nobody anything: a hold or stop on the workspace above, its retention, its runner order, its mail domain, and the connection apps set up there.
+
+**A walk down the workspace tree leaves teams out** unless the caller says `teams=True` (`services.descendant_map`). That is allowed only where the answer is then cut to the reader's own memberships, or nothing is shown. `tests/test_team_tree_walks.py` lists each one with its reason.
+
+## Who is in it
+
+- **Making one** takes `members.manage` on the workspace. Its maker is its owner and only member.
+- **Adding** is picking from people and agents already in the organisation (`GET …/team-candidates`, then `POST …/members/`). There are no invites and no access requests: someone new joins the organisation first.
+- **Its agents** are moved in (`POST /api/agents/{slug}/move`) or made there. A new team gets two default lines (`member_access.open_to_team`): every member may ask its agents, and editors and above may drive them. An agent that should act in the team with its own login is added as a member too, which is also what lets one of its agents ask another.
+- **Leaving the organisation** leaves its teams (`teams.leave_with_organisation`). If that was the last owner, the person with the highest role who has been there longest becomes owner. A team with no person left has no owner, and `manage.py team_owner <team> <email>` names one.
+
+## Which machines run its work
+
+A runner serves a team only if the runner's owner may work in the team (`services.runner_tenant_slugs`). The owner of a machine can read what runs on it, so put a team's agents only on machines whose owner is in the team. Someone who administers such a machine without being in the team sees none of the team's sessions through canopy.
+
+## What a member can still do
+
+A member can make a public link to something in the team, or post it to Slack, as anywhere else in canopy. Those are their own acts, under their own name. A team keeps others from looking in; it does not stop its members from telling.
+
+## Tests
+
+`tests/test_teams_never_leak.py` walks every GET as the workspace's owner, admin, superuser and editor and as a canopy operator, and finds nothing of the team. `tests/test_teams.py` covers making, adding and leaving.

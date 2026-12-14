@@ -241,6 +241,7 @@ def test_ensure_member_is_no_longer_called_from_any_create_path():
         # docs/architecture/access.md, "Getting into a workspace".
         "apps/workspaces/services.py",      # ensure_member itself (default-workspace bootstrap)
         "apps/workspaces/api.py",           # workspace creation (creator = owner)
+        "apps/workspaces/teams.py",         # making a team (creator = owner of the team they just made)
         "apps/workspaces/testing.py",       # fixtures
         # An agent's OWN login, created for its canopy-pat (`canopy agent vault`). Takes an
         # agent admin with members.manage — people who could invite it anyway — and makes a

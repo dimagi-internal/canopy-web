@@ -321,3 +321,66 @@ def test_a_session_lasts_its_minutes_then_is_served_no_longer_and_gone(home):
 def test_a_session_longer_than_an_hour_is_refused(home):
     _admin(home)
     assert _start(home, session_minutes=61).status_code == 422
+
+
+# --- an agent's account, lent by its owner ---------------------------------------------
+
+@pytest.fixture
+def eva(home):
+    """An agent gina owns, with the Google account the sign-in names."""
+    _admin(home)
+    return Agent.objects.create(slug="eva", name="Eva", workspace=home["ws"], owner=home["gina"], google_account=GINA)
+
+
+def _lend(home) -> AgentCredential:
+    mint_id, work = _to_code(home, services=["drive", "slides"])
+    r = _runner_post(home, mint_id, "result", {"value_zk": _seal_for(work), "account": GINA, "name": work["name"]})
+    assert r.status_code == 204, r.content
+    return AgentCredential.objects.get(agent=home["agent"], name=ENTRY)
+
+
+@pytest.mark.django_db
+def test_an_agents_account_is_lent_by_its_owner_and_says_so(home, eva):
+    entry = _lend(home)
+    assert (entry.delegated_by, entry.delegated_by_agent) == (home["gina"], eva)
+    assert accounts.label(entry, home["agent"]).startswith("Google · delegated by eva")
+    assert accounts.serves(entry, home["agent"])
+    row = home["client"].get("/api/me/delegated-credentials/").json()[0]
+    assert row["delegated_by_agent"] == "eva" and row["delegated_by_email"] == GINA
+    assert "https://www.googleapis.com/auth/presentations" in entry.scopes
+
+
+@pytest.mark.django_db
+def test_it_stops_when_the_lending_agent_changes_owner(home, eva):
+    entry = _lend(home)
+    eva.owner = home["jj"]
+    eva.save(update_fields=["owner"])
+    entry.refresh_from_db()
+    assert not accounts.serves(entry, home["agent"])
+
+
+@pytest.mark.django_db
+def test_only_the_lending_agents_owner_may_lend_its_account(home, eva):
+    eva.owner = home["jj"]
+    eva.save(update_fields=["owner"])
+    r = _start(home)
+    assert r.status_code == 403 and "only that agent's owner" in r.content.decode()
+    assert not AgentGoogleMint.objects.exists()
+
+
+@pytest.mark.django_db
+def test_an_owner_change_before_it_finishes_stores_nothing(home, eva):
+    mint_id, work = _to_code(home)
+    eva.owner = home["jj"]
+    eva.save(update_fields=["owner"])
+    _runner_post(home, mint_id, "result", {"value_zk": _seal_for(work), "account": GINA, "name": work["name"]})
+    assert AgentGoogleMint.objects.get(pk=mint_id).outcome == "not-the-lenders-owner"
+    assert not AgentCredential.objects.filter(name=ENTRY).exists()
+
+
+@pytest.mark.django_db
+def test_an_agent_is_not_lent_its_own_account(home):
+    _admin(home)
+    home["agent"].google_account = GINA
+    home["agent"].save(update_fields=["google_account"])
+    assert _start(home).status_code == 422

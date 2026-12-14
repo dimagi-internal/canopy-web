@@ -135,7 +135,6 @@ def _require_may_manage(m: WorkspaceMembership, target_role: str | None,
 def _target_role(slug: str, user_id: int) -> str | None:
     """The role of the member being acted on, through the one authorizer —
     a question about someone else, so it is asked of them."""
-    from django.contrib.auth import get_user_model
 
     target = get_user_model().objects.filter(pk=user_id).first()
     # A guest is managed like any member (removed, or promoted to a full role), so ask with them in.

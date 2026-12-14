@@ -25,6 +25,9 @@ token is then a credential they delegated to the agent (`credentials/accounts.py
 credential of theirs and to their own vault key — never under the vault key — and it
 reaches a turn only through a runner resolve's `delegated` field. The person must be one
 of the agent's admins: `accounts.serves` hands a delegated entry out only while they are.
+The account may also be that of an AGENT they own (`lending_agent`): the entry then says which
+agent lent it, and stops when that agent's owner changes. That is how an agent with no Google
+account of its own works in Google.
 """
 from __future__ import annotations
 
@@ -33,13 +36,14 @@ import re
 from types import SimpleNamespace
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.harness import runner_sync
 from apps.harness.models import Runner
 
 from .. import services
-from ..models import AgentCredential, AgentGoogleMint
+from ..models import Agent, AgentCredential, AgentGoogleMint
 from . import google_oauth, zk, zk_seal
 
 #: The credential slot the fleet already names in every agent's declaration: a minted
@@ -152,8 +156,27 @@ def start(agent, *, user, login_hint: str = "") -> AgentGoogleMint:
 MAX_SESSION_MINUTES = 60
 
 
+def lending_agent(agent, user, account: str) -> Agent | None:
+    """The agent whose own Google account `account` is, lent by `user`; None when no agent signs in to
+    Google with it, so it is a person's. Only that agent's owner lends it (`accounts.serves` stops it
+    when the owner changes), and an agent does not borrow its own account."""
+    same = [a for a in Agent.objects.filter(Q(google_account__iexact=account) | Q(google_account="", email__iexact=account))
+            if a.google_identity() == account]
+    if not same:
+        return None
+    if agent in same:
+        raise MintRefused(422, "own_account", (
+            f"{account} is {agent.slug}'s own Google account: connect it in {agent.slug}'s settings instead"))
+    mine = [a for a in same if a.owner_id == user.pk]
+    if not mine:
+        raise MintRefused(403, "not_the_lenders_owner", (
+            f"{account} is another agent's Google account, and only that agent's owner can lend it"))
+    return mine[0]
+
+
 def start_delegated(agent, *, user, account: str, services=None, session_minutes: int = 0) -> AgentGoogleMint:
-    """A new sign-in for `user`'s OWN Google `account`, to delegate to `agent`; supersedes
+    """A new sign-in for `user`'s OWN Google `account`, or that of an agent they own
+    (`lending_agent`), to delegate to `agent`; supersedes
     their unfinished one for it. Refused unless they are one of the agent's admins — a
     delegated entry is in force only while its person is (`accounts.serves`) — and unless
     a runner with a machine that may hold a credential of theirs is online."""
@@ -171,6 +194,7 @@ def start_delegated(agent, *, user, account: str, services=None, session_minutes
             f"only {agent.slug}'s owner or one of its admins can delegate an account of their own to it: "
             f"a delegated credential is used only while its person is an admin. Ask {agent.slug}'s owner "
             "to make you an admin of it."))
+    lender = lending_agent(agent, user, account)
     name = delegated_entry_name(account)
     clash = agent.credentials.filter(name=name).first()
     if clash is not None and (clash.account != "delegated" or clash.delegated_by_id != user.pk):
@@ -190,7 +214,7 @@ def start_delegated(agent, *, user, account: str, services=None, session_minutes
                 status__in=AgentGoogleMint.FINISHED):
             _fail(old, "superseded", "superseded by a newer sign-in")
         mint = AgentGoogleMint.objects.create(agent=agent, runner=runners[0], requested_by=user,
-                                              delegated_by=user, expected_account=account,
+                                              delegated_by=user, delegated_by_agent=lender, expected_account=account,
                                               services=services, login_hint=account,
                                               session_minutes=int(session_minutes or 0))
         _owed(mint)
@@ -369,6 +393,10 @@ def _finish_delegated(runner, mint: AgentGoogleMint, *, value_zk: str, account: 
         return _fail(mint, "no-runner", f"{runner.name} may no longer hold {agent.slug}")
     if not agent.is_admin(person):
         return _fail(mint, "not-admin", f"{person.email} is no longer an admin of {agent.slug}")
+    lender = mint.delegated_by_agent
+    if lender is not None and (lender.owner_id != person.pk or lender.google_identity() != mint.expected_account):
+        return _fail(mint, "not-the-lenders-owner",
+                     f"{mint.expected_account} is no longer the Google account of an agent {person.email} owns")
     account = (account or "").strip()
     if not account:
         return _fail(mint, "no-email", "the runner did not say which Google account consented")
@@ -419,7 +447,7 @@ def _finish_delegated(runner, mint: AgentGoogleMint, *, value_zk: str, account: 
             agent=agent, name=entry_name,
             defaults={
                 "value_zk": value_zk, "kv": agent.zk_kv, "updated_by": person,
-                "account": "delegated", "delegated_by": person, "delegated_by_agent": None,
+                "account": "delegated", "delegated_by": person, "delegated_by_agent": lender,
                 "provider": "google", "identity": identity,
                 "purpose": purpose[:200],
                 "scopes": list(google_oauth.delegated_scopes(services_)),

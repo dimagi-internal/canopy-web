@@ -34,9 +34,9 @@ from tests.fixtures.personal_project_world import (
     _get_routes,
     _make_world,
     _query_variants,
+    get_urls,
     path_values,
 )
-from tests.test_app_members_never_leak import _urls
 
 pytestmark = [pytest.mark.guard, pytest.mark.django_db]
 
@@ -117,7 +117,7 @@ def _walk(w: dict, user) -> tuple[list[str], list[str], int]:
     client, leaks, broken, total = _client(user), [], [], 0
     values, queries = _values(w), _queries(w)
     for path, op in _get_routes():
-        for url, query, echoed in _urls(path, op, values, queries):
+        for url, query, echoed in get_urls(path, op, values, queries):
             resp = client.get(url, query)
             total += 1
             if resp.status_code >= 500 and resp.status_code != 503:

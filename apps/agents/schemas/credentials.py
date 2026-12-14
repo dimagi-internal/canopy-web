@@ -45,11 +45,11 @@ class GoogleMintOut(StrictModel):
 
 
 class GoogleDelegateIn(StrictModel):
-    """Connect YOUR OWN Google account to an agent, as a credential you delegate to it."""
+    """Connect YOUR OWN Google account, or that of an agent you own, to an agent: a credential you delegate to it."""
 
     #: The Google account you will sign in as (you@gmail.com); the consent must match it.
     account: str = Field(min_length=3, max_length=200)
-    #: gog's service names to grant: gmail (default), calendar, drive, docs, sheets.
+    #: gog's service names to grant: gmail (default), calendar, drive, docs, sheets, slides, forms.
     services: list[str] = Field(default_factory=lambda: ["gmail"], max_length=8)
     #: Lend it for this many minutes only (1-60): no refresh token is issued, and it is
     #: gone at the end. 0 = a standing delegation, until you withdraw it.

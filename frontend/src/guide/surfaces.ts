@@ -276,6 +276,11 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When you want everyone across this workspace and the ones below it in one table.',
   },
   {
+    path: '/w/:workspace/settings/teams',
+    title: 'Teams',
+    use: 'When a few people and agents need a space nobody else can see into.',
+  },
+  {
     path: '/w/:workspace/members/:userId',
     home: '/w/:workspace/settings/members',
     title: 'A member',

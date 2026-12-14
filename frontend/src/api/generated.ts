@@ -8847,7 +8847,8 @@ export interface paths {
         readonly put?: never;
         /**
          * Start connecting MY OWN Google account to this agent (finished on its runner)
-         * @description Your own Google account (`account`, e.g. you@gmail.com), for the agent to use on its
+         * @description Your own Google account (`account`, e.g. you@gmail.com), or the Google account of an agent
+         *     you own (sign in as it; 403 `not_the_lenders_owner` if you are not its owner), for the agent to use on its
          *     runner as a credential you delegate to it: `google-delegated-<account>`, sealed only to
          *     the cloud runners that run the agent and runners of your own, readable by nobody in
          *     canopy — you included. `services` defaults to `["gmail"]`. You must be one of the
@@ -12425,6 +12426,55 @@ export interface paths {
          *     fact log, which retention does not purge. Admin and above.
          */
         readonly get: operations["workspace_network"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspaces/{slug}/teams": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The teams in this workspace that you are in
+         * @description A team is a closed space inside a workspace: its people and agents are named one by one, and
+         *     nobody else sees into it, the workspace's owners and admins included. Only teams you are in are
+         *     listed; one you are not in is never counted or hinted at.
+         */
+        readonly get: operations["list_teams"];
+        readonly put?: never;
+        /**
+         * Make a team in this workspace (admin or owner)
+         * @description You are its owner and its only member. Add people and agents with
+         *     `POST /api/workspaces/{team}/members/`, and move an agent in with
+         *     `POST /api/agents/{slug}/move`. Its people may use its agents; nobody outside it can.
+         */
+        readonly post: operations["create_team"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspaces/{slug}/team-candidates": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Who you could add to this team
+         * @description People and agents in the organisation's workspaces you are in, and not in the team yet.
+         *     Nobody else can be added: someone new joins the organisation first.
+         */
+        readonly get: operations["list_team_candidates"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
@@ -40924,7 +40974,7 @@ export interface components {
         };
         /**
          * GoogleDelegateIn
-         * @description Connect YOUR OWN Google account to an agent, as a credential you delegate to it.
+         * @description Connect YOUR OWN Google account, or that of an agent you own, to an agent: a credential you delegate to it.
          */
         readonly GoogleDelegateIn: {
             /** Account */
@@ -45633,6 +45683,12 @@ export interface components {
             readonly slug: string;
             /** Display Name */
             readonly display_name: string;
+            /**
+             * Kind
+             * @default workspace
+             * @enum {string}
+             */
+            readonly kind: "workspace" | "team";
             /** Access Request Domains */
             readonly access_request_domains: readonly string[];
             /**
@@ -46300,6 +46356,48 @@ export interface components {
             readonly totals: components["schemas"]["NetworkTotalsOut"];
             /** Truncated */
             readonly truncated: boolean;
+        };
+        /** TeamOut */
+        readonly TeamOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Role */
+            readonly role: string;
+            /** People */
+            readonly people: number;
+            /** Agents */
+            readonly agents: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+        };
+        /** TeamCreateIn */
+        readonly TeamCreateIn: {
+            /** Name */
+            readonly name: string;
+        };
+        /** TeamCandidateOut */
+        readonly TeamCandidateOut: {
+            /** User Id */
+            readonly user_id: number;
+            /** Email */
+            readonly email: string;
+            /**
+             * Display Name
+             * @default
+             */
+            readonly display_name: string;
+            /**
+             * Agent Slug
+             * @default
+             */
+            readonly agent_slug: string;
         };
         /** RetentionChoice */
         readonly RetentionChoice: {
@@ -82221,6 +82319,76 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["WorkspaceNetworkOut"];
+                };
+            };
+        };
+    };
+    readonly list_teams: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["TeamOut"][];
+                };
+            };
+        };
+    };
+    readonly create_team: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["TeamCreateIn"];
+            };
+        };
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TeamOut"];
+                };
+            };
+        };
+    };
+    readonly list_team_candidates: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["TeamCandidateOut"][];
                 };
             };
         };

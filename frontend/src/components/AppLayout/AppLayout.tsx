@@ -393,7 +393,7 @@ function WorkspaceSwitcher() {
             "CommCare", not a branch marker pointing at an org they can't open. */}
         {workspaceTree(workspaces).map(({ w }) => (
           <option key={w.slug} value={w.slug}>
-            {w.display_name}
+            {w.kind === 'team' ? `${w.display_name} (team)` : w.display_name}
           </option>
         ))}
         <option value={NEW_WORKSPACE}>+ New workspace…</option>
@@ -434,7 +434,7 @@ function WorkspaceMoveNotice() {
     <div role="status" className="border-b border-border bg-primary/5 text-[13px]">
       <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-1.5 sm:px-6">
         <span className="min-w-0 flex-1 text-foreground-secondary">
-          Opened in <span className="font-medium text-foreground">{name(moved.to)}</span>: it lives in that workspace,
+          Opened in <span className="font-medium text-foreground">{name(moved.to)}</span>: it lives there,
           so the switcher moved from {name(moved.from)}.
         </span>
         <button type="button" onClick={() => navigate(-1)} className="shrink-0 font-medium text-primary hover:underline">

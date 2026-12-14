@@ -6,6 +6,8 @@ import { ensureOk } from './problem'
 import type { components } from './generated'
 
 export type WorkspaceOut = components['schemas']['WorkspaceOut']
+export type TeamOut = components['schemas']['TeamOut']
+export type TeamCandidateOut = components['schemas']['TeamCandidateOut']
 export type RequestableWorkspaceOut = components['schemas']['RequestableWorkspaceOut']
 export type AccessRequestOut = components['schemas']['AccessRequestOut']
 export type ApprovableRole = components['schemas']['AccessRequestApproveIn']['role']
@@ -81,6 +83,28 @@ export async function addTreeMember(slug: string, userId: number, role: MemberRo
   })
   ensureOk(res, 'Failed to add member')
   return res.data as unknown as MemberOut
+}
+
+// --- teams: a closed space inside a workspace (docs/architecture/teams.md) ---
+
+/** The teams in this workspace that the caller is in; it never hints at another. */
+export async function listTeams(slug: string): Promise<TeamOut[]> {
+  const res = await apiV2.GET('/api/workspaces/{slug}/teams', { params: { path: { slug } } })
+  ensureOk(res, 'Failed to load teams')
+  return Array.from(res.data as unknown as TeamOut[])
+}
+
+export async function createTeam(slug: string, name: string): Promise<TeamOut> {
+  const res = await apiV2.POST('/api/workspaces/{slug}/teams', { params: { path: { slug } }, body: { name } })
+  ensureOk(res, 'Could not make the team')
+  return res.data as unknown as TeamOut
+}
+
+/** People and agents of the organisation who could be added to team `slug`. */
+export async function listTeamCandidates(slug: string): Promise<TeamCandidateOut[]> {
+  const res = await apiV2.GET('/api/workspaces/{slug}/team-candidates', { params: { path: { slug } } })
+  ensureOk(res, 'Failed to load who you could add')
+  return Array.from(res.data as unknown as TeamCandidateOut[])
 }
 
 export async function listWorkspaces(): Promise<WorkspaceOut[]> {
