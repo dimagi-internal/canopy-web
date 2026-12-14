@@ -88,6 +88,14 @@ class TurnIn(OwnershipFields):
     # agent review them. The turn reads their sessions alone (`turn_asker.READS_FOR`). Only that
     # agent's own login, inside such a turn, may name one.
     reads_for: str | None = None
+    # The person in the dispatching turn APPROVED this work: a short scope, in their terms
+    # ("build and deploy the labs data-space fixes"). Accepted only from an agent's login inside
+    # a running turn that person started, verified, whose own yes approves this agent's outbound
+    # (owner, admin, or a `write` line not manual-only); else 403 (`harness.dispatch_approval`).
+    # The turn then records who approved, in which turn, the scope and when; its brief and caller
+    # envelope say so; it runs `auto` when they may grant it, unless `turn_mode` asks manual; and
+    # the parent session lists it.
+    approved: str | None = Field(default=None, max_length=300)
 
     _norm_origin = field_validator("origin")(staticmethod(normalize_origin))
 

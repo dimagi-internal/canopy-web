@@ -197,6 +197,16 @@ export function SessionInfoPanel({ sessionId }: { sessionId: string }) {
                 ))}
               </ul>
             )}
+            {(info.carried_approvals ?? []).length > 0 && (
+              <ul className="space-y-0.5" data-testid="session-info-carried-approvals">
+                {(info.carried_approvals ?? []).map((a) => (
+                  <li key={a.turn_id}>
+                    {when(a.at)} · {a.dispatched_by} carried {a.approved_by}'s approval to {a.agent_slug}
+                    {a.scope ? ` for: ${a.scope}` : ""}
+                  </li>
+                ))}
+              </ul>
+            )}
             {(info.ownership_log ?? []).length > 0 && (
               <ul className="space-y-0.5" data-testid="session-info-ownership-log">
                 {(info.ownership_log ?? []).map((e, i) => (

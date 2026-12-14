@@ -17,7 +17,7 @@ from apps.api.errors import ProblemError, refusals
 from apps.api.pagination import clamp_limit
 from apps.api.route_gates import gate
 from apps.embedding import delegation
-from apps.harness import sensitivity, turn_access, whose_machine
+from apps.harness import dispatch_approval, sensitivity, turn_access, whose_machine
 from apps.harness.models import Turn
 from apps.tokens import kinds
 from apps.workspaces import services as wsvc
@@ -432,6 +432,7 @@ def get_session_info(request: HttpRequest, session_id: uuid.UUID):
         "github_identity": _github_identity(session),
         "ownership_log": ownership.log_of(session),
         "children": _children(request, session),
+        "carried_approvals": _carried_approvals(session),
     }
 
 
@@ -444,6 +445,16 @@ def _children(request: HttpRequest, session) -> list[dict]:
              "handoff_to": c.handoff_to.email if c.handoff_to_id else None,
              "owner_agent_slug": c.owner_agent.slug if c.owner_agent_id else None,
              "reap_state": c.reap_state, "created_at": c.created_at} for c in rows]
+
+
+def _carried_approvals(session) -> list[dict]:
+    """The yes of this conversation's person that agents carried into work dispatched from it
+    (`harness.dispatch_approval`), so they see every claim made with it. A sensitive
+    conversation's scope stays out, like its children's titles."""
+    rows = dispatch_approval.carried_from(session)
+    if sensitivity.is_sensitive(session):
+        rows = [{**r, "scope": ""} for r in rows]
+    return rows
 
 
 def _github_identity(session) -> dict:

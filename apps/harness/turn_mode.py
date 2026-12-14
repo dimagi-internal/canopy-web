@@ -32,7 +32,10 @@ decision about this one piece of work. Same philosophy as the rules: `manual`
 is honoured from anyone who may enqueue; `auto` only from the agent's owner or
 an admin (`Agent.is_admin`, which counts workspace owners), and that is checked
 twice — at enqueue (403) and again here, at every claim, so an admin revoked
-while the turn sat queued gets manual, with the basis saying why.
+while the turn sat queued gets manual, with the basis saying why. A dispatch that
+carries a person's approval (`dispatch_approval`) asks `auto` as that person when
+they are an admin, so the same rung and the same re-check decide it; its basis
+names the approval.
 
 **An editor line may cap its turns to manual.** A person whose access-list lines
 give `write` runs the agent's full profile, but when every line that gives them
@@ -138,6 +141,12 @@ def requested(turn, agent) -> Resolved | None:
     cap = acting_cap(turn) if turn.initiator_user_id == user.pk else ""
     role_cap.apply(user, cap)
     label = f"dispatch by {user.email} ({relationship_for_user(user, agent)})"
+    from . import dispatch_approval  # noqa: PLC0415 — dispatch_approval imports models
+
+    carried = dispatch_approval.of_turn(turn)
+    if carried is not None and carried.get("user_id") == user.pk:
+        label = (f"{user.email}'s approval, carried from turn {carried.get('parent_turn', '')} "
+                 f"({relationship_for_user(user, agent)})")
     if mode == AUTO and not agent.is_admin(user):
         return Resolved(MANUAL, f"{label}: auto withheld, not an admin of {agent.slug}")
     return Resolved(mode, label)

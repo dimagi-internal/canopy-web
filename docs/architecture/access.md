@@ -258,7 +258,8 @@ yes in the conversation; a yes relayed from someone else is not one). Anyone els
 agent admin, and so does a `write` asker's whose every write line is `manual_only` (the owner choosing review for that
 person). The agent is told which in its caller context (the canopy plugin's caller-context hook); when the yes must
 come from the owner or an admin, the agent files an `agent.outbound` approval for that one act rather than asking the
-person to relay it ([approvals.md](approvals.md)). `auto`:
+person to relay it ([approvals.md](approvals.md)). When an agent dispatches work from the person's own running turn,
+their yes can travel with it, recorded by canopy-web ([dispatch-approval.md](dispatch-approval.md)). `auto`:
 the agent acts and reports. Decided at claim, top rung first, in `apps/harness/turn_mode.py` (its module docstring is
 the ladder), and carried on the Turn Context's `review`: a dispatch's requested mode (`auto` only from an agent
 admin), the `manual_only` cap of an editor line, then the turn-mode rules (`TurnModeRule`: a person on this channel, a
