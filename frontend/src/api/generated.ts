@@ -4014,6 +4014,51 @@ export interface paths {
         readonly patch: operations["update_workspace_app"];
         readonly trace?: never;
     };
+    readonly "/api/workspace-app-menu/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The apps you put in your account menu
+         * @description Yours alone, across your workspaces, in the order you added them; only the ones you can still open.
+         */
+        readonly get: operations["list_menu_apps"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspace-apps/{workspace}/{key}/menu-pin": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Put this app in your account menu
+         * @description For anyone who can open the app (a member, or a guest whose scope names it). Changes only your own menu;
+         *     doing it again is a no-op. Answers with your whole menu.
+         */
+        readonly put: operations["pin_app_to_menu"];
+        readonly post?: never;
+        /**
+         * Take this app out of your account menu
+         * @description Yours alone; taking out an app that is not there is a no-op. Answers with your whole menu.
+         */
+        readonly delete: operations["unpin_app_from_menu"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/workspace-apps/{workspace}/{key}/guide": {
         readonly parameters: {
             readonly query?: never;
@@ -31368,6 +31413,20 @@ export interface components {
             readonly enabled?: boolean | null;
             /** Public */
             readonly public?: boolean | null;
+        };
+        /**
+         * MenuAppOut
+         * @description An app you put in your account menu, and can still open.
+         */
+        readonly MenuAppOut: {
+            /** Workspace */
+            readonly workspace: string;
+            /** Workspace Name */
+            readonly workspace_name: string;
+            /** App Key */
+            readonly app_key: string;
+            /** App Name */
+            readonly app_name: string;
         };
         /** GuideOut */
         readonly GuideOut: {
@@ -68385,6 +68444,72 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["InstallationOut"];
+                };
+            };
+        };
+    };
+    readonly list_menu_apps: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["MenuAppOut"][];
+                };
+            };
+        };
+    };
+    readonly pin_app_to_menu: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["MenuAppOut"][];
+                };
+            };
+        };
+    };
+    readonly unpin_app_from_menu: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly workspace: string;
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["MenuAppOut"][];
                 };
             };
         };
