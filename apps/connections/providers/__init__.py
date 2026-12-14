@@ -38,13 +38,14 @@ from .base import (
     TokenResponse,
     UnknownProvider,
 )
+from .descript import DescriptProvider
 from .google import GoogleProvider
 from .salesforce import SalesforceProvider
 
 if TYPE_CHECKING:
     from ..models import ConnectionApp
 
-CLASSES: dict[str, type[Provider]] = {c.name: c for c in (SalesforceProvider, GoogleProvider)}
+CLASSES: dict[str, type[Provider]] = {c.name: c for c in (SalesforceProvider, GoogleProvider, DescriptProvider)}
 
 
 def get_class(name: str) -> type[Provider]:
