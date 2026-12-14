@@ -86,7 +86,21 @@ def test_escalated_is_the_persons_with_the_ask(fleet, ada):
     (r,) = src.reconcile(timezone.now())
     assert (r.handler_agent, r.handler_user) == (None, fleet["jj"].pk)
     assert r.title.startswith("Needs you — turns keep failing for ace on cloud-ec2-2")
-    assert r.body.startswith("Sign Claude back in on cloud-ec2-2.") and r.ask == r.body.split("\n")[0]
+    # The person reads the ask, not the runner's raw error.
+    assert r.body == r.ask == "Sign Claude back in on cloud-ec2-2."
+    assert "delivered" not in r.title
+
+
+def test_a_hand_off_email_says_the_ask_once(fleet, ada, monkeypatch, django_capture_on_commit_callbacks):
+    sent = []
+    monkeypatch.setattr(alerts, "_send", lambda subject, text, html, to: sent.append((to, text, html)) or "sent")
+    _inv(fleet, handler=fleet["jj"], ask="Sign Claude back in on cloud-ec2-2.")
+    with django_capture_on_commit_callbacks(execute=True):
+        alerts.tick(timezone.now())
+    ((to, text, html),) = sent
+    assert to == "jj@dimagi.com"
+    assert text.count("Sign Claude back in") == 1 and html.count("Sign Claude back in") == 1
+    assert "delivered" not in text
 
 
 @pytest.mark.parametrize("occurrences, escalated, lead", [
