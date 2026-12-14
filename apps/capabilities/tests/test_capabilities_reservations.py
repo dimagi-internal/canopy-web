@@ -207,7 +207,7 @@ def test_a_site_honours_reservations(site, pool):
 
 
 def test_the_agent_acting_through_a_site_always_may(site, pool, tenancy):
-    """The site names the agent by its login's email; `holders` need not list it (#3220)."""
+    """The site names the agent by its login's email; `holders` need not list it."""
     _reserve(pool, slots=["worker-4"], holders=["jo@dimagi.com"])
     r = _site_call(site, "acquire", slot="worker-4", holder="ACE", reservation="demo", person="ACE@dimagi-ai.com")
     assert r.status_code == 200, r.content
