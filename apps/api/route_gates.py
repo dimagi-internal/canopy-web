@@ -88,7 +88,8 @@ Vocabulary (closed — add to it deliberately, never in passing):
   THIS app, at the app role it names (docs/architecture/access.md § App members). Beside ``member`` on
   the few app routes a guest uses; a guest meets no other label.
 * ``agent-login`` — the agent's OWN canopy login (``Agent.user``), i.e. the
-  agent calling with its own PAT, whatever its workspace role.
+  agent calling with its own PAT, whatever its workspace role. On creating an agent
+  task it is ANOTHER agent's login, asking from outside (``agents/agent_ask.py``).
 * ``session-acl`` — ``apps/canopy_sessions/access.py`` (read/write/share per chat).
 * ``turn-content`` — ``apps/harness/turn_access.can_read_turn_content``.
 * ``runner`` — the runner protocol: the runner's owner, or the box
@@ -142,7 +143,8 @@ Vocabulary (closed — add to it deliberately, never in passing):
   only); never an agent's own login. Seals ciphertext; never reads.
 * ``caller-token`` — a confined turn's ``cct_`` caller token
   (``apps/harness/caller_tokens.py``): the turn is read from the token, never an
-  argument. Used only by ``HAND_TOOL_GATES``.
+  argument. Used by ``HAND_TOOL_GATES``, and by the two agent-task routes a turn that
+  holds a task answers it through (``apps/agent_tasks/api.py``).
 * ``host-grant`` — a person's own DPoP-bound host-grant token, the only credential
   an MCP Apps View's button call carries (``apps/mcp/delegation.py``). Used only by
   ``HAND_TOOL_GATES``.
