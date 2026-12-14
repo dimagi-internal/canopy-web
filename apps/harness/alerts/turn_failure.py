@@ -21,8 +21,10 @@ holds it, and handing it off assigns a person rather than resolving it (resolvin
 would clear the alert and re-arm the next escalation).
 
 The alert's workspace is where the debugger records the investigation, which may
-not be the failing agent's own workspace. The alert lives there on purpose, not in
-the subject's workspace: `auto_debug.can_handle`, the only gate on its actions, is asked about that same
+not be the failing agent's own workspace, except while the failing runner's owner
+has it: then it is that runner's workspace (`auto_debug.handling_workspace`).
+Otherwise the alert lives in the investigation's workspace on purpose, not in
+the subject's: `auto_debug.can_handle`, the gate on everyone else's actions, is asked about that same
 workspace, so an agent-workspace member who is not a log reader there would
 see an alert with nothing to do on it. The agent and runners are still named
 in its scopes, so their pages show it to those who can act.
@@ -38,7 +40,8 @@ alert cannot clobber a newer resolution.
 
 Offered only to people who may read and resolve investigations there
 (`auto_debug.can_handle`: log readers and the debugger's admins), because the
-note is turn content. There is no single-failure page, so "open" goes to the
+note is turn content, and to the person it was handed to, whose alert carries the
+ask and not the note. There is no single-failure page, so "open" goes to the
 agent's Turns tab (or the workspace activity log) where the failed turns are.
 
 A person's alert says what they are asked to do, in the debugger's words, and
@@ -182,11 +185,14 @@ def _handler(inv) -> tuple[int | None, int | None]:
 def raise_for(inv) -> Raise:
     agent_id, user_id = _handler(inv)
     body = (inv.sample_note or "")[:1000]
+    workspace = inv.workspace_id
     if inv.status in PERSON_STATUSES:
         body = inv.ask or body
+        if inv.handler is not None:
+            workspace = auto_debug.handling_workspace(inv.handler, inv) or workspace
     return Raise(
         subject_key=subject_key(inv),
-        workspace=inv.workspace_id,
+        workspace=workspace,
         title=title_for(inv),
         url=investigation_path(inv),
         scopes=_scopes(inv),
@@ -213,7 +219,9 @@ def _investigation_of(alert):
 
 def actions(alert, user) -> list[Action]:
     inv = _investigation_of(alert)
-    if inv is None or not auto_debug.can_handle(user, alert.workspace_id):
+    # The person it was handed to may always close it, whatever their role.
+    theirs = alert.handler_user_id is not None and alert.handler_user_id == user.pk
+    if inv is None or not (theirs or auto_debug.can_handle(user, alert.workspace_id)):
         return []
     return [Action("open", "See failed turns", False, href=investigation_path(inv)),
             Action("mark_resolved", "Mark resolved", True)]

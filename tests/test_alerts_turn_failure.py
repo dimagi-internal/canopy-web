@@ -103,6 +103,23 @@ def test_a_hand_off_email_says_the_ask_once(fleet, ada, monkeypatch, django_capt
     assert "delivered" not in text
 
 
+def test_the_runners_owner_gets_the_alert_in_the_runners_workspace(fleet, ada):
+    """They need be neither in the debugger's workspace nor an admin of their own."""
+    owner, other = _user("owner"), _user("other")
+    child = Workspace.objects.create(slug="commcare", display_name="CommCare", created_by=fleet["jj"],
+                                     parent=fleet["ws"])
+    for u in (owner, other):
+        WorkspaceMembership.objects.create(workspace=child, user=u, role=WorkspaceMembership.EDITOR)
+    Runner.objects.create(name="laptop", kind=Runner.EMDASH, host="y", workspace=child, status=Runner.ONLINE,
+                          capabilities={}, owner=owner)
+    _inv(fleet, runners=["laptop"], handler=owner, ask="Sign in to Claude.")
+    alerts.tick(timezone.now())
+    alert = Alert.objects.get(kind=src.KIND)
+    assert alert.workspace_id == "commcare" and alert.handler_user_id == owner.pk
+    assert [a.id for a in alerts.visible_actions(alert, owner)] == ["open", "mark_resolved"]
+    assert alerts.visible_actions(alert, other) == []
+
+
 @pytest.mark.parametrize("occurrences, escalated, lead", [
     (1, True, "Needs you — a turn failed for ace on cloud-ec2-2"),
     (2, True, "Needs you — turns keep failing for ace on cloud-ec2-2"),

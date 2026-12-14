@@ -92,6 +92,7 @@ from apps.agents.models import Agent
 
 from apps.attention import alerts
 from apps.attention.models import Alert
+from apps.workspaces import services as wsvc
 
 from . import runners as harness_runners
 from . import turn_access
@@ -936,8 +937,13 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
         "runner it hit runs the fix; until then a recurrence on a runner without "
         "the fix only counts.",
         f"- NEEDS A PERSON: POST {base}/api/harness/failure-investigations/<id>/hand-off "
-        "(MCP `hand_off_failure_investigation`) with a one-line `ask` (and `to`, an "
-        "email, if not the owner). That is the one notification; the alert stays "
+        "(MCP `hand_off_failure_investigation`) with a one-line `ask` and `to`, the "
+        "email of the person who can do it. A problem with the machine itself (a sign-in, "
+        "a restart, a missing checkout) goes to the failing runner's owner "
+        "(`owner_email` in `list_runners`), never to someone else to pass on. Default: "
+        "your own owner. Write the ask to that person, in plain words; it is all their "
+        "email says. "
+        "That is the one notification; the alert stays "
         "open with them. When they say they made the fix, check it against live "
         "state and resolve it yourself, saying in `note` what you checked: do not "
         "leave them a Mark resolved click.",
@@ -1023,6 +1029,25 @@ def hand_off(inv: FailureInvestigation, *, ask: str, to=None, by=None) -> Failur
     inv.save()
     sync_alert(inv, by=by)
     return inv
+
+
+def handling_workspace(user, inv: FailureInvestigation) -> str | None:
+    """The workspace `user` may be handed `inv` in, or None when they may not be.
+
+    The investigation's own workspace when they handle investigations there.
+    Otherwise the workspace of the runner the LATEST failure was on, when they own
+    that runner: what a machine needs (sign Claude in, restart it) is its owner's to
+    do, whatever their role and whether or not they are in the debugger's workspace.
+    It lets them see and close that one alert, which carries the ask and not the
+    turn's content; the investigation itself stays behind `can_handle`."""
+    if can_handle(user, inv.workspace_id):
+        return inv.workspace_id
+    latest = (inv.runners or [None])[-1]  # most recent last (`_add_occurrence`)
+    if not latest:
+        return None
+    tree = {inv.workspace_id} | wsvc.descendant_slugs({inv.workspace_id})
+    return (Runner.objects.filter(name=latest, owner=user, workspace_id__in=tree)
+            .order_by("pk").values_list("workspace_id", flat=True).first())
 
 
 def can_handle(user, workspace_slug: str) -> bool:
