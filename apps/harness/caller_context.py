@@ -25,6 +25,7 @@ DMARC is still forged.
 """
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 
@@ -39,6 +40,8 @@ from apps.contacts.models import Contact
 
 from . import initiator as who
 from .models import Turn
+
+logger = logging.getLogger(__name__)
 
 #: Bump when a field's MEANING changes; adding a field does not need it.
 #: 2: `relationship` "caller" is now "contact", `profile`
@@ -518,6 +521,12 @@ def build(turn, *, reader_user=None) -> dict:
         # goes quiet without reporting back is flagged for a decision
         # (apps/canopy_sessions/ownership.py). null otherwise. Additive: no VERSION bump.
         "managed_child": _managed_child(turn),
+        # THE CANOPY TOOLS THAT FIT THIS TURN'S SITUATION (`apps/harness/situations.py`):
+        # {situations, tools: [{name, use_when}]} — a Slack channel thread's
+        # `take_session_offline`, a child session's `report_back_to_parent`. The plugin's
+        # prompt hook prints them beside every prompt, because the client defers canopy's
+        # tools and an agent never reads a description it did not search for. Additive.
+        "situational_tools": _situational_tools(turn, cs),
     }
 
 
@@ -534,6 +543,16 @@ def _managed_child(turn) -> dict | None:
                         "conversation it came from: report_back_to_parent with this turn_id and a summary "
                         "(final: false for an interim update)." if session.parent_session_id else ""),
     }
+
+
+def _situational_tools(turn, cs) -> dict:
+    from . import situations  # noqa: PLC0415 — as its neighbours
+
+    try:
+        return situations.envelope_block(situations.facts_of_turn(turn, slack=_slack_location(cs)))
+    except Exception:  # noqa: BLE001 — a hint never costs a turn its envelope
+        logger.warning("situational tools for turn %s could not be worked out", turn.pk, exc_info=True)
+        return {"situations": [], "tools": []}
 
 
 def _host_context(ref: dict) -> dict | None:
