@@ -949,6 +949,9 @@ MAIL_MAILBOX_CAP_BYTES = env.int("MAIL_MAILBOX_CAP_BYTES", default=100 * 1024 * 
 # Bytes of attachments one inbound agent message may keep. Past it the attachments that do
 # not fit are recorded (name, type, size) but their content is not stored. 0 = no limit.
 MAIL_MAX_ATTACHMENT_BYTES = env.int("MAIL_MAX_ATTACHMENT_BYTES", default=10 * 1024 * 1024)
+# How many messages an agent may send on one hosted thread after a person last wrote before
+# other agents' mail stops waking it (apps/mail/agent_mail.py `_agent_chain`). 0 = no limit.
+MAIL_AGENT_REPLIES_PER_PERSON = env.int("MAIL_AGENT_REPLIES_PER_PERSON", default=3)
 # Platform domains (and their subdomains) no workspace may register: their SES identities
 # belong to Dimagi/AWS, and a tenant must never be able to alter or delete them.
 MAIL_RESERVED_DOMAINS = env.list(
