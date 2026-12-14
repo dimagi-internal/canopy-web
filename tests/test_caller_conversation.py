@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from apps.agents import roles, session_context, turn_context
 from apps.agents.models import AgentGrant
-from apps.canopy_sessions import caller_conversation, drafts, exports, lineage
+from apps.canopy_sessions import audience, caller_conversation, drafts, exports, lineage
 from apps.canopy_sessions.consumers import SessionConsumer
 from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionParticipant
 from apps.harness import session_sync
@@ -158,7 +158,7 @@ def test_the_owner_continues_it_in_a_session_of_their_own(w):
     assert list(child.participants.values_list("user__username", "role")) == [("owner", SessionParticipant.OWNER)]
     assert (child.parent_session_id, child.relation) == (w.session.pk, lineage.BRANCH)
     assert child.parent_claude_session == "claude-caller-1"
-    assert out.json()["audience"]["label"] == "Only you"
+    assert audience.summary(child, w.owner)["label"] == "Only you"
     turn = Turn.objects.get(chat_session=child)
     assert (turn.capability, turn.initiator_user) == ("", w.owner)
     # It starts its own runner session: nothing it carries names the caller's.
