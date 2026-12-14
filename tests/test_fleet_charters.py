@@ -165,6 +165,9 @@ def test_the_approver_is_told_every_vault_of_the_organisation_and_which_they_can
     rows = world["org"]["browser"].get(f"{FLEETS}{world['fleet'].pk}/charter/vaults").json()
     [hal] = [r for r in rows if r["slug"] == "hal"]
     assert hal["kind"] == "agent" and hal["held"] is True and hal["role"] in ("owner", "admin")
+    # The workspace each vault is in, so the browser reaches it there even from a page of
+    # another organisation the fleet serves.
+    assert hal["workspace"] == world["hal"].workspace_id
 
 
 def test_a_withdrawn_charter_is_named_to_keepers_and_its_fleets_vaults_rotate(world):

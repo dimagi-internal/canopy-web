@@ -331,6 +331,9 @@ class FleetCharterVaultOut(Schema):
     role: str = ""
     #: The caller holds a copy of its current key.
     held: bool = False
+    #: The workspace the vault is in: the browser reads and writes an agent's vault there,
+    #: which may be another organisation than the page it approves from.
+    workspace: str = ""
 
 
 class FleetCharterWithdrawIn(Schema):

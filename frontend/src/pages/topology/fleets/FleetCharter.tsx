@@ -23,21 +23,31 @@ const POLL_MS = 60_000
 /** Vaults written at once: each is a read, a signature and a write (about a second apiece). */
 const PARALLEL = 4
 
+/** What writing into the vaults left undone: `skipped`, those I may not write (I hold no copy
+ *  of the key, or am not an owner or admin of the vault); `failed`, those I may write but the
+ *  write did not go through. */
+export interface VaultsLeft { skipped: string[]; failed: string[] }
+
 /** Write a change into the signed record of every vault I may change: in parallel, reporting
- *  progress. Returns the names of those it could not write. */
+ *  progress. Each agent's vault is reached in its own workspace, so one organisation's page
+ *  writes into the vaults of another tree the fleet serves. */
 export async function writeIntoVaults(
   vaults: readonly FleetCharterVaultOut[], me: Unlocked,
   change: (v: FleetCharterVaultOut) => (body: RecordBody) => Promise<void> | void,
   progress: (done: number, total: number) => void,
-): Promise<string[]> {
-  const left: string[] = []
+): Promise<VaultsLeft> {
+  const left: VaultsLeft = { skipped: [], failed: [] }
   let next = 0
   let done = 0
   const one = async (v: FleetCharterVaultOut) => {
-    const ok = v.held && ['owner', 'admin'].includes(v.role ?? '') && (v.kind === 'agent'
-      ? await changeAgentRecord(v.slug ?? '', me, change(v))
-      : await changeWorkspaceRecord(v.vault_id ?? '', me, change(v)))
-    if (!ok) left.push(v.name)
+    if (!(v.held && ['owner', 'admin'].includes(v.role ?? ''))) {
+      left.skipped.push(v.name)
+    } else {
+      const ok = v.kind === 'agent'
+        ? await changeAgentRecord(v.slug ?? '', me, change(v), v.workspace || undefined)
+        : await changeWorkspaceRecord(v.vault_id ?? '', me, change(v))
+      if (!ok) left.failed.push(v.name)
+    }
     progress(++done, vaults.length)
   }
   await Promise.all(Array.from({ length: Math.min(PARALLEL, vaults.length) }, async () => {
@@ -60,6 +70,7 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
   const [note, setNote] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [remaining, setRemaining] = useState<string[]>([])
+  const [notWritten, setNotWritten] = useState<string[]>([])
   // Leaving while the approval is being written into the vaults stops it part way.
   useEffect(() => {
     if (busy === null) return
@@ -108,12 +119,26 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
   const writeEverywhere = async (o: FleetCharterOfferOut, me: Unlocked,
                                   change: (v: FleetCharterVaultOut) => (body: RecordBody) => Promise<void> | void,
                                   root: string) => {
-    const vaults = await getFleetCharterVaults(fleetId, o.tree ?? null).catch(() => [])
+    setRemaining([])
+    setNotWritten([])
+    let vaults: FleetCharterVaultOut[]
+    try {
+      vaults = await getFleetCharterVaults(fleetId, o.tree ?? null)
+    } catch (e) {
+      throw new Error(`Could not list the vaults of ${root}: ${e instanceof Error ? e.message : 'unknown error'}. ` +
+        'Nothing was written into them; try again.')
+    }
     const left = await writeIntoVaults(vaults, me, change, (done, total) =>
       setNote(`Writing the approval into vault ${done} of ${total} of ${root}. Keep this page open.`))
-    setRemaining(left)
-    setNote(`Approved for ${vaults.length - left.length} of ${vaults.length} vaults of ${root}.` +
-      (left.length ? ' An owner or admin who holds a copy of each vault below approves the fleet here too.' : ''))
+    setRemaining(left.skipped)
+    setNotWritten(left.failed)
+    const written = vaults.length - left.skipped.length - left.failed.length
+    setNote(`Approved for ${written} of ${vaults.length} vaults of ${root}.` +
+      (left.skipped.length ? ' An owner or admin who holds a copy of each vault listed below approves the fleet here too.' : ''))
+    if (left.failed.length) {
+      setFailed(`The approval could not be written into ${left.failed.length === 1 ? 'this vault' : 'these vaults'}: ` +
+        `${left.failed.join(', ')}. Press "Write my approval into every vault" to try again.`)
+    }
   }
 
   // My approval, written again into every vault I may change: one that was missed (the page
@@ -222,6 +247,11 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
         </ul>
       )}
       {failed && <p className="mt-1 text-[12px] text-destructive" data-testid="fleet-charter-error">{failed}</p>}
+      {notWritten.length > 0 && (
+        <ul className="mt-1 list-disc pl-5 text-[12px] text-destructive" data-testid="fleet-charter-failed">
+          {notWritten.map((n) => <li key={n}>{n}</li>)}
+        </ul>
+      )}
     </section>
   )
 }

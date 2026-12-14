@@ -284,10 +284,11 @@ def vaults_for(user, root: str) -> list[dict]:
         for a in sorted(agents, key=lambda a: a.slug):
             out.append({"kind": "agent", "slug": a.slug, "vault_id": "", "name": a.slug,
                         "role": vault_members.role_of(vault_members.vault_for_agent(a), user) or "",
-                        "held": (a.pk, a.zk_kv) in held_a})
+                        "held": (a.pk, a.zk_kv) in held_a, "workspace": a.workspace_id})
         for v in sorted(spaces, key=lambda v: v.name):
             out.append({"kind": "workspace", "slug": "", "vault_id": str(v.pk), "name": v.name,
-                        "role": vault_members.role_of(v, user) or "", "held": (v.pk, v.kv) in held_v})
+                        "role": vault_members.role_of(v, user) or "", "held": (v.pk, v.kv) in held_v,
+                        "workspace": v.workspace_id or ""})
     return out
 
 

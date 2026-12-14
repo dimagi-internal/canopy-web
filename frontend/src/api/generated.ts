@@ -48212,6 +48212,11 @@ export interface components {
              * @default false
              */
             readonly held: boolean;
+            /**
+             * Workspace
+             * @default
+             */
+            readonly workspace: string;
         };
         /** FleetCharterWithdrawIn */
         readonly FleetCharterWithdrawIn: {
