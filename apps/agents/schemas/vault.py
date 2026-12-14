@@ -394,6 +394,15 @@ class VaultKeeperRecipientOut(StrictModel):
     reads_v3: bool | None = None
 
 
+class VaultKeeperDelegatedRecordOut(StrictModel):
+    kv: int
+    device_key: str
+    wrap: dict[str, Any]
+    pins: VaultKeeperPinsOut = VaultKeeperPinsOut()
+    withdrawn: list[str] = Field(default_factory=list)
+    successions: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+
+
 class VaultKeeperDelegatedOut(StrictModel):
     """A credential a person delegated to an agent, sealed to this box, that a machine
     which runs the agent is still waiting for. The box opens it, checks each waiting
@@ -414,6 +423,12 @@ class VaultKeeperDelegatedOut(StrictModel):
     waiting: list[str]
     endorsements: list[ZkEndorsementOut]
     reseal_path: str
+    #: The agent vault's signed record, for a box that holds its current key: this box's own
+    #: copy of the key, the record's ciphertext, withdrawn charters and key successions. The
+    #: box opens and verifies it, so a fleet charter in it can let a waiting fleet machine in
+    #: even when no vault work for the agent came with this pass. None when the box holds no
+    #: copy of the key.
+    record: VaultKeeperDelegatedRecordOut | None = None
 
 
 class VaultKeeperOut(StrictModel):
