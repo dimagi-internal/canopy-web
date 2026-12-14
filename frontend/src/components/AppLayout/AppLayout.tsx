@@ -19,6 +19,7 @@ import { guestAppKeys } from '@/api/guests'
 import { getLocalAppMenuAgents, menuItemHref, setLocalAppMenuAgents, type LocalAppMenuAgent, type LocalAppMenuItem } from '@/api/localApps'
 import { errorText } from '@/api/problem'
 import { refreshAppMenu, setAppMenu, useAppMenu } from './appMenuStore'
+import { refreshMenuApps, useMenuApps } from './menuAppsStore'
 import { scopedPath } from '@/lib/scopedLinks'
 import { wsUrl } from '@/lib/wsUrl'
 import { usePresenceReconnectNonce } from '@/presence/usePresenceReconnectNonce'
@@ -43,6 +44,30 @@ const agentRef = (a: { workspace: string; slug: string }) => `${a.workspace}/${a
  * agents…" under the list picks which ones it shows. The items come from a store loaded
  * with the page, so they're there the moment the menu opens.
  */
+/**
+ * The workspace apps the person put in their menu ("Add to my menu" on an app's header), each one tap from
+ * any page. Only the ones they can still open; the workspace is named when they span more than one.
+ */
+export function PinnedApps({ onNavigate }: { onNavigate: () => void }) {
+  const apps = useMenuApps()
+  // Shown from the store at once; refreshed in the background each time the menu opens.
+  useEffect(() => { void refreshMenuApps() }, [])
+  if (!apps?.length) return null
+  const many = new Set(apps.map((a) => a.workspace)).size > 1
+  return (
+    <div className="border-t border-border" data-testid="pinned-apps">
+      <div className="px-3 pt-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Apps</div>
+      {apps.map((a) => (
+        <Link key={`${a.workspace}/${a.app_key}`} to={`/w/${a.workspace}/apps/${a.app_key}`} onClick={onNavigate}
+              className="block px-3 py-2 text-sm text-foreground-secondary hover:bg-muted">
+          {a.app_name}
+          {many && <span className="ml-1.5 text-xs text-muted-foreground">{a.workspace_name}</span>}
+        </Link>
+      ))}
+    </div>
+  )
+}
+
 export function AppMenuItems({ onNavigate }: { onNavigate: () => void }) {
   const menu = useAppMenu()
   const [openKey, setOpenKey] = useState<string | null>(null)
@@ -206,7 +231,7 @@ function UserMenu() {
 
   // Load what apps add to the menu before it's opened, so it doesn't wait on the server.
   const signedIn = auth.status === 'authenticated'
-  useEffect(() => { if (signedIn) void refreshAppMenu() }, [signedIn])
+  useEffect(() => { if (signedIn) { void refreshAppMenu(); void refreshMenuApps() } }, [signedIn])
 
   if (auth.status !== 'authenticated') return null
 
@@ -271,6 +296,8 @@ function UserMenu() {
               {label}
             </Link>
           ))}
+
+          <PinnedApps onNavigate={() => setOpen(false)} />
 
           <AppMenuItems onNavigate={() => setOpen(false)} />
 

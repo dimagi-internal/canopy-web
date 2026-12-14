@@ -106,3 +106,21 @@ describe('the app header', () => {
     expect(screen.getByRole('button', { name: "Show canopy's top bar" }).getAttribute('aria-pressed')).toBe('true')
   })
 })
+
+describe('AppHeader: Add to my menu', () => {
+  it('offers the star only when asked, says which way it goes, and toggles', () => {
+    const onToggle = vi.fn()
+    const at = (pin: { pinned: boolean; onToggle: () => void } | null) => render(
+      <MemoryRouter><AppHeader appName="Home" appsHref="/apps" pages={[]} hrefFor={(s) => s} pin={pin} /></MemoryRouter>,
+    )
+    at(null)
+    expect(screen.queryByTestId('app-menu-pin')).toBeNull()
+    cleanup()
+    at({ pinned: false, onToggle })
+    fireEvent.click(screen.getByRole('button', { name: 'Add to my menu' }))
+    expect(onToggle).toHaveBeenCalledTimes(1)
+    cleanup()
+    at({ pinned: true, onToggle })
+    expect(screen.getByRole('button', { name: 'Remove from my menu' }).getAttribute('aria-pressed')).toBe('true')
+  })
+})

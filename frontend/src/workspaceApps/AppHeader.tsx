@@ -16,7 +16,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { clsx } from 'clsx'
-import { ChevronDown, ChevronsDown, ChevronsUp, Ellipsis } from 'lucide-react'
+import { ChevronDown, ChevronsDown, ChevronsUp, Ellipsis, Star } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -48,6 +48,8 @@ interface Props {
   connections?: readonly DeclaredConnection[]
   /** Set on a page whose chrome may collapse: the toggle's state and its action. */
   collapse?: { folded: boolean; onToggle: () => void } | null
+  /** "Add to my menu": whether the app is in the viewer's own account menu, and the switch. */
+  pin?: { pinned: boolean; onToggle: () => void; busy?: boolean } | null
   /** Sticky position (a collapsible page's header stays as the thin bar). */
   style?: CSSProperties
   className?: string
@@ -186,7 +188,7 @@ export function PageMenu({ menu, active, hrefFor, className }: {
 }
 
 export function AppHeader({
-  appName, appsHref, pages, menu: decl, active, hrefFor, publicPages, customize, connections, collapse, style, className,
+  appName, appsHref, pages, menu: decl, active, hrefFor, publicPages, customize, connections, collapse, pin, style, className,
 }: Props) {
   const menu = useMemo(() => buildMenu(pages, decl), [pages, decl])
   const many = pages.length > 1
@@ -240,6 +242,20 @@ export function AppHeader({
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
+          )}
+          {pin && (
+            <button
+              type="button"
+              onClick={pin.onToggle}
+              disabled={pin.busy}
+              aria-pressed={pin.pinned}
+              aria-label={pin.pinned ? 'Remove from my menu' : 'Add to my menu'}
+              title={pin.pinned ? 'In your account menu: tap to remove' : 'Add to my menu: one tap from your account menu'}
+              data-testid="app-menu-pin"
+              className={ICON}
+            >
+              <Star className={clsx('h-4 w-4', pin.pinned && 'fill-current text-primary')} aria-hidden="true" />
+            </button>
           )}
           <span className="sm:hidden" data-testid="app-canopy-ai">
             <CanopyAIButton compact />
