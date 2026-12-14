@@ -266,7 +266,7 @@ export function SessionContextMenu({
       {!archived && handedToMe(session, me) && session.owner_agent_slug && (
         <Item
           onClick={() => onAction({ kind: 'hand-back' })}
-          title={`Give it back to ${session.owner_agent_slug} to drive and close`}
+          title={`Give it back to ${session.owner_agent_slug} to drive to done`}
           testId="ide-menu-hand-back"
         >
           Hand back

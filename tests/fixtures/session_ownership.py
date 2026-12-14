@@ -62,7 +62,9 @@ def _managed_child(w):
     return Session.objects.get(pk=r.json()["id"])
 
 
-def _orphan(w, *, reply="All done, PR merged.", turn_status=Turn.DONE):
+def _orphan(w, *, reply="All done, PR merged.", turn_status=Turn.DONE, reported=True):
+    """A managed child whose parent turn is over, quiet for two days after one turn of work.
+    `reported`: it reported back as finished after that turn (the case the reaper closes)."""
     child = _managed_child(w)
     Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
     Turn.objects.create(chat_session=child, origin=Turn.ORIGIN_API, prompt="x", status=turn_status,
@@ -72,6 +74,9 @@ def _orphan(w, *, reply="All done, PR merged.", turn_status=Turn.DONE):
     old = timezone.now() - timedelta(days=2)
     Session.objects.filter(pk=child.pk).update(created_at=old)
     Message.objects.filter(session=child).update(created_at=old)
+    if reported:
+        Session.objects.filter(pk=child.pk).update(reported_back_at=timezone.now())
+        child.refresh_from_db()
     return child
 
 

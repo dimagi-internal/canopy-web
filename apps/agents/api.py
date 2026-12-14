@@ -35,6 +35,7 @@ from apps.api.errors import (
 from apps.api.pagination import Page, clamp_limit, paginate
 from apps.api.route_gates import gate
 from apps.canopy_sessions.control import close_agent_sessions
+from apps.canopy_sessions.lineage_api import relay_closeout
 from apps.events import audit
 from apps.harness import agent_report, clis, turn_access
 from apps.harness import initiator as who
@@ -1105,5 +1106,7 @@ def create_turn(request: HttpRequest, slug: str, payload: AgentTurnIn) -> Status
     # caller posting its close-out is the best account of who that was.
     turn = agent_report.upsert_turn(agent, payload,
                                 initiator=who.for_request(request, via="closeout"))
+    # A managed child that closed out without reporting back: its parent hears the close-out.
+    relay_closeout(turn)
     agent_report.stamp_share_urls([turn])
     return Status(201, AgentTurnOut.model_validate(turn))

@@ -7,6 +7,7 @@ routes, so the one-segment `lineage-stats` is not read as a session id.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import time
 import uuid
 
@@ -21,6 +22,7 @@ from apps.api.auth import session_auth
 from apps.api.errors import refusals as declared_refusals
 from apps.api.route_gates import gate
 from apps.harness import initiator as who
+from apps.harness import sensitivity, turn_asker
 from apps.harness.models import Turn
 from apps.workspaces import links
 
@@ -49,8 +51,11 @@ from .schemas import (
 from .session_row import session_out
 
 router = Router(auth=session_auth, tags=["chat"])
+logger = logging.getLogger(__name__)
 
 REPORT_VIA = "report_back"
+#: A managed child's close-out relayed to its parent because it did not report back itself.
+RELAY_VIA = "report_back_relay"
 _REPORTS_KEPT = 20
 
 
@@ -64,19 +69,35 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
     whose work this is, and its agent posts it there (in its Slack thread, its web
     chat), so that conversation knows the outcome from then on.
 
-    Use it when the person you are working with says to report back. Name your
-    session with your `turn_id`; the report goes in that turn's person's name, and
-    they must be able to write in the parent conversation. A person names the
-    session with `session_id` and reports themselves. `final: false` sends an
-    interim update; the work carries on.
+    Use it when the person you are working with says to report back, and ALWAYS when
+    you finish a `managed` child session (one an agent dispatched with
+    `ownership: managed`): it owns the work to done and reports back to its parent;
+    a managed child that goes quiet without reporting back is flagged for a
+    decision. Name your session with your `turn_id`; the report goes in that turn's
+    person's name, and they must be able to write in the parent conversation. In a
+    managed child, your agent's own login reports for it (the turn's agent, or the
+    agent that dispatched it, by `turn_id` or `session_id`), accountable to the
+    person behind the turn that dispatched it. A person names the session with
+    `session_id` and reports themselves. `final: false` sends an interim update;
+    the work carries on.
 
     409 for a session that was not started from another conversation, or whose
     parent is closed; 403 for someone who may not write in the parent.
     Naming no session (`turn_id` or `session_id`) is a 422.
     """
     user = request.user
-    own = access.own_turn_session(user, payload.turn_id) if payload.turn_id else None
-    if own is not None:
+    managed = _managed_child_of(user, turn_id=payload.turn_id, session_id=payload.session_id)
+    own = (access.own_turn_session(user, payload.turn_id)
+           if payload.turn_id and managed is None else None)
+    agent = None
+    if managed is not None:
+        child, agent = managed
+        asker = report_person(child)
+        if asker is None:
+            raise HttpError(409, "no person stands behind the turn that dispatched this session, so there is "
+                            "nobody to report back to")
+        initiator = who.system(via=REPORT_VIA, accountable=asker)
+    elif own is not None:
         turn = Turn.objects.select_related("initiator_user").get(pk=payload.turn_id)
         asker = turn.initiator_user
         if asker is None:
@@ -89,7 +110,7 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
         asker, initiator = user, who.for_request(request, via=REPORT_VIA)
     try:
         report = report_back(child, asker=asker, summary=payload.summary, final=payload.final,
-                                     initiator=initiator)
+                             initiator=initiator, agent=agent)
     except ReportRefusedError as e:
         raise HttpError(e.status, str(e)) from None
     return {"status": "sent", "message": "Reported back: the conversation this came from has the outcome.",
@@ -124,7 +145,8 @@ def lineage_stats(request: HttpRequest, since: dt.datetime | None = None):
     """For the fleet's improvement loop: per owning agent, its child sessions dispatched
     `managed` and `handoff`, closed by its own login, reaped, take-overs and refusals
     (`ownership_required`, `spawn_cap`) since `since` (default 7 days), and, as of now,
-    its orphans still open, those waiting on a judgment (`reap_state=needs_judgment`) and
+    its orphans (managed children gone quiet without reporting back), those waiting on a
+    judgment (`reap_state=needs_judgment`) and
     handoffs open longer than `SESSION_HANDOFF_STALE`. Counts only, over the workspaces
     in scope where you hold `logs.read`."""
     since = session_api._aware(since) or (timezone.now() - dt.timedelta(days=7))
@@ -146,11 +168,13 @@ def _run_out(rows, *, dry_run: bool, viewer, keys=()) -> dict:
              summary="Run the orphan reaper now, or see what it would do")
 @gate("sessions.operate", "runner-admin", kind="action")  # housekeeping.operator_slugs
 def run_session_reaper(request: HttpRequest, payload: SweepRunIn):
-    """The orphan reaper's own sweep, by hand: a managed child whose parent turn is over
-    and that has idled out `SESSION_ORPHAN_TTL` is archived (`reaped`) when clearly inert,
-    else marked `needs_judgment`. `dry_run: true` says, per session, what it would do and
-    changes nothing. `session_ids` narrows it; `ignore_ttl` takes an orphan however briefly
-    idle. Over the workspaces where you may run the housekeeping. A run that would act
+    """The managed-child reaper's own sweep, by hand. It judges progress, not the end of
+    the parent turn: a child with a turn in flight is left alone; one that reported back
+    and is clearly inert is archived (`reaped`); one quiet for `SESSION_ORPHAN_TTL` without
+    reporting back (or reported but not clearly done by then) is marked `needs_judgment`.
+    `dry_run: true` says, per session, what it would do and changes nothing. `session_ids`
+    narrows it; `ignore_ttl` drops the quiet window. Over the workspaces where you may run
+    the housekeeping. A run that would act
     while the reaper is paused is 409 `reaper_paused`."""
     slugs = housekeeping.require_operator(request)
     rows = housekeeping.run_reaper(dry_run=payload.dry_run, workspace_slugs=slugs,
@@ -280,6 +304,54 @@ def _session_by(request: HttpRequest, *, turn_id: str, session_id: str):
     return session
 
 
+def _managed_child_of(user, *, turn_id: str, session_id: str):
+    """`(child, agent)` when the caller is an agent's own login working a `managed` child:
+    named by `turn_id`, a live turn on it that runs as that agent (or the agent that
+    dispatched it); or by `session_id`, as the agent that dispatched it
+    (`access.is_managing_agent`). None otherwise — the plain route takes over."""
+    agent = ownership.agent_of_login(user)
+    if agent is None:
+        return None
+    if turn_id:
+        try:
+            pk = uuid.UUID(str(turn_id))
+        except ValueError:
+            return None
+        turn = (Turn.objects.select_related("chat_session", "canopy_session", "agent", "chat_session__agent")
+                .filter(pk=pk, status__in=list(Turn.NON_TERMINAL - {Turn.QUEUED})).first())
+        child = (turn.chat_session or turn.canopy_session) if turn is not None else None
+        if child is None or child.ownership != ownership.MANAGED:
+            return None
+        runs_as = turn.acting_agent
+        if not ((runs_as is not None and runs_as.pk == agent.pk) or child.owner_agent_id == agent.pk):
+            return None
+    elif session_id:
+        try:
+            child = Session.objects.filter(pk=uuid.UUID(str(session_id))).first()
+        except ValueError:
+            return None
+        if child is None or not access.is_managing_agent(user, child):
+            return None
+    else:
+        return None
+    if not wsvc.is_member(user, child.workspace_id):
+        return None
+    return child, agent
+
+
+def report_person(child: Session):
+    """Whom a managed child's report is accountable to: the person the turn that dispatched
+    it works for, else that turn's own asker when a person. None when nobody stands behind it."""
+    parent_turn = child.parent_turn if child.parent_turn_id else None
+    if parent_turn is None:
+        return None
+    person = turn_asker.accountable_person(parent_turn)
+    if (person is None and parent_turn.initiator_user_id
+            and ownership.agent_of_login(parent_turn.initiator_user) is None):
+        person = parent_turn.initiator_user
+    return person if person is not None and person.is_active else None
+
+
 # ---- the report --------------------------------------------------------------
 
 class ReportRefusedError(Exception):
@@ -290,26 +362,38 @@ class ReportRefusedError(Exception):
         self.status = status
 
 
-def report_prompt(child: Session, asker, summary: str, *, final: bool) -> str:
+def report_prompt(child: Session, asker, summary: str, *, final: bool, agent=None, relayed: bool = False) -> str:
     name = (getattr(asker, "get_full_name", lambda: "")() or getattr(asker, "email", "") or "Someone").strip()
     url = links.scoped_url_or_none(child.workspace_id, f"/sessions/{child.pk}") or ""
     where = f" ({url})" if url else ""
     state = ("The work there is finished." if final
              else "This is an interim update; the work carries on separately.")
+    if relayed:
+        who_said = (f"A session {agent.name if agent is not None else 'an agent'} was managing for this "
+                    f"conversation{where} closed out its turn "
+                    "without reporting back, so canopy relays its close-out here.")
+    elif agent is not None:
+        who_said = (f"{agent.name} is managing a session dispatched from this conversation{where} "
+                    "and is reporting its outcome here.")
+    else:
+        who_said = (f"{name} took part of this conversation into a separate session{where} "
+                    "and is reporting its outcome here.")
     return (
-        f"REPORT BACK. {name} took part of this conversation into a separate session{where} "
-        f"and is reporting its outcome here. {state} Reply in this conversation with the report "
+        f"REPORT BACK. {who_said} {state} Reply in this conversation with the report "
         "below, as its outcome: you may tighten the wording, but keep every result, decision, link "
         "and open question, and do not pick the work up here unless someone asks you to.\n\n"
         f"<report from_session=\"{child.pk}\">\n{summary.strip()}\n</report>"
     )
 
 
-def report_back(child: Session, *, asker, summary: str, final: bool = True, initiator=None):
+def report_back(child: Session, *, asker, summary: str, final: bool = True, initiator=None, agent=None,
+                relayed: bool = False, client_id: str = ""):
     """Send `child`'s outcome to its parent as a turn there, asked by `asker` — the
     person whose work it is, who must be able to write in the parent. Returns the
     parent's new turn. `initiator` is the asker as this request knows them
-    (default: a user report, `REPORT_VIA`)."""
+    (default: a user report, `REPORT_VIA`); `agent` the agent reporting for a managed
+    child; `relayed` a close-out canopy relays for it. A final report stamps
+    `Session.reported_back_at`, which tells the reaper the work is done."""
     if not (summary or "").strip():
         raise ReportRefusedError(422, "a summary is required: it is what the parent conversation gets")
     parent = child.parent_session if child.parent_session_id else None
@@ -324,8 +408,9 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, init
     initiator = initiator or who.for_user(asker, via=REPORT_VIA, assurance=who.INTERNAL)
     try:
         _message, turn = send_paths.send_from(
-            "rest", session=parent, text=report_prompt(child, asker, summary, final=final),
-            user=asker, client_id=f"{REPORT_VIA}-{uuid.uuid4().hex}",
+            "rest", session=parent,
+            text=report_prompt(child, asker, summary, final=final, agent=agent, relayed=relayed),
+            user=asker, client_id=client_id or f"{REPORT_VIA}-{uuid.uuid4().hex}",
             runner_requirements=(), chat_surface=False, initiator=initiator)
     except send_paths.NotInIt as e:
         raise ReportRefusedError(403, str(e)) from None
@@ -335,11 +420,53 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, init
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=child.pk)
         meta = dict(locked.metadata or {})
-        meta[lineage.REPORTS_KEY] = (list(meta.get(lineage.REPORTS_KEY) or []) + [{
-            "at": time.time(), "by": asker.pk, "final": bool(final),
-            "turn": str(turn.pk) if turn is not None else "",
-        }])[-_REPORTS_KEPT:]
+        entry = {"at": time.time(), "by": asker.pk, "final": bool(final),
+                 "turn": str(turn.pk) if turn is not None else ""}
+        if agent is not None:
+            entry["agent"] = agent.slug
+        if relayed:
+            entry["relayed"] = True
+        meta[lineage.REPORTS_KEY] = (list(meta.get(lineage.REPORTS_KEY) or []) + [entry])[-_REPORTS_KEPT:]
         locked.metadata = meta
-        locked.save(update_fields=["metadata", "updated_at"])
-    child.metadata = meta
+        fields = ["metadata", "updated_at"]
+        if final:
+            locked.reported_back_at = timezone.now()
+            fields.append("reported_back_at")
+        locked.save(update_fields=fields)
+    child.metadata, child.reported_back_at = meta, locked.reported_back_at
     return turn
+
+
+def relay_closeout(turn) -> Turn | None:
+    """A managed child's turn closed out (`POST /api/agents/{slug}/turns/`) without its agent
+    reporting back since that turn started: relay the close-out (its title and summary, the
+    agent's own words about its turn; none for a sensitive one) to the parent, once per
+    turn, as a final report. Returns the parent's new turn, or None when there is nothing to
+    relay or nobody to relay it to. Never raises: the close-out has already been recorded."""
+    try:
+        with transaction.atomic():
+            return _relay_closeout(turn)
+    except Exception:  # noqa: BLE001 — relaying is never worth a failed close-out
+        logger.exception("could not relay the close-out of turn %s", getattr(turn, "pk", None))
+        return None
+
+
+def _relay_closeout(turn) -> Turn | None:
+    child = turn.chat_session or turn.canopy_session
+    if child is None or child.ownership != ownership.MANAGED or not child.parent_session_id:
+        return None
+    if child.reported_back_at is not None and child.reported_back_at >= turn.created_at:
+        return None  # it reported back itself during this turn
+    parent = child.parent_session
+    person = report_person(child)
+    if parent.status == Session.ARCHIVED or person is None or not access.can_write(person, parent):
+        return None
+    words = "" if sensitivity.is_sensitive(child) else "\n\n".join(
+        part.strip() for part in (turn.report_title or "", turn.report_summary or "") if part.strip())
+    summary = words or "(Its close-out carries no words to relay: read the outcome in the session.)"
+    try:
+        return report_back(child, asker=person, summary=summary, final=True, relayed=True,
+                           agent=turn.acting_agent, client_id=f"{RELAY_VIA}-{turn.pk}",
+                           initiator=who.system(via=RELAY_VIA, accountable=person))
+    except ReportRefusedError:
+        return None

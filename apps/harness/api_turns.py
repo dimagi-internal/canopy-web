@@ -113,8 +113,10 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
     conversation's people. A turn names an `agent_slug` or a `project`, not both;
     a shape the target cannot take (a CLI, a pin, an origin) is a 422. An agent's
     login dispatching from inside a turn says who owns the session it makes —
-    `ownership: managed` or `handoff` with `handoff_reason` — or is refused 422
-    `ownership_required`; past a spawn cap it is 422 `spawn_cap`.
+    `ownership: managed` (an agent drives it to done and it reports back to its
+    parent; it may outlive this turn) or `handoff` (a named person takes it over)
+    with `handoff_reason` — or is refused 422 `ownership_required`; past a spawn cap
+    it is 422 `spawn_cap`.
 
     `approved` carries the yes of the person in the dispatching turn into this one, with
     a short scope: only from inside a running turn that verified person started, and only

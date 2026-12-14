@@ -1,7 +1,8 @@
 """Session housekeeping: the sweeps that close or hand on what nobody is driving, each
 runnable by hand with a dry run, each with a kill switch.
 
-* **The orphan reaper** — `ownership.reap` (a managed child whose parent turn is over).
+* **The managed-child reaper** — `ownership.reap` (judges a managed child by its progress:
+  reported back and done → closed; quiet without reporting back → needs judgment).
 * **The turn-end settle** — `settle`: a TOP-LEVEL session whose last turn ran unattended
   (`staleness.unattended_q`) is archived when clearly done (`reap_state=settled`), handed
   to the person accountable for the work when its last reply asks something (a
@@ -195,10 +196,15 @@ def _why_not_orphan(s: Session, *, ignore_ttl: bool) -> str:
     if s.reap_state:
         return f"already decided by the reaper ({s.reap_state})"
     if s.parent_turn_id and s.parent_turn.status not in Turn.TERMINAL:
-        return f"its parent turn is still {s.parent_turn.status}: it is the parent's to close, not an orphan yet"
+        return f"its parent turn is still {s.parent_turn.status}: the parent is driving it"
+    if staleness.driving_turns_of(s).filter(status__in=list(Turn.NON_TERMINAL)).exists():
+        return "a turn on it is in flight: it is still working, not an orphan"
+    if ownership.has_reported(s):
+        return ("it reported back but is not clearly done yet; judged after SESSION_ORPHAN_TTL "
+                "(pass ignore_ttl to judge it now)")
     if not ignore_ttl:
-        return "idle less than SESSION_ORPHAN_TTL (pass ignore_ttl to judge it now)"
-    return "not eligible (see ownership.orphaned_q)"
+        return "active within SESSION_ORPHAN_TTL: still working (pass ignore_ttl to judge it now)"
+    return "not eligible (see ownership.reap)"
 
 
 def reaper_tick() -> list[ownership.Row]:

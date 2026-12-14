@@ -117,8 +117,10 @@ def list_sessions(
     Lineage and ownership: `parent_session` / `parent_turn` (its children), `ownership`
     (`managed`, `handoff`, or `none`), `handoff_to=me` (handed to you; or an email),
     `reap_state` (`reaped`, `needs_judgment`, `settled`, `none`; with it, `since` / `until`
-    window when that was decided), `orphaned=true` (managed, its parent turn over, still
-    open), and `handoff_stale=true` (a handoff open past `SESSION_HANDOFF_STALE`, untouched).
+    window when that was decided), `orphaned=true` (managed, open, its parent turn over, and
+    gone quiet without reporting back: no turn in flight, no activity for
+    `SESSION_ORPHAN_TTL`), and `handoff_stale=true` (a handoff open past
+    `SESSION_HANDOFF_STALE`, untouched).
     """
     # The ONE list: every session the caller can see in their workspaces — their
     # own web sessions UNION any session that has a RunnerBinding

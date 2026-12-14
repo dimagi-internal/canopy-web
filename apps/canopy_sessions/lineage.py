@@ -22,7 +22,9 @@ parent's people.
 Any child may REPORT BACK (`lineage_api.report_back`): its outcome goes to the parent as a
 turn there, from the person who asked, so the parent's agent says it wherever the
 parent lives (its Slack thread, the web chat, the IDE) and the parent's own
-conversation holds it from then on. Nothing here knows Slack.
+conversation holds it from then on. A `managed` child (ownership.py) MUST report back when
+it finishes: its agent's own login reports for it, and a close-out that did not is relayed
+(`lineage_api.relay_closeout`). Nothing here knows Slack.
 """
 from __future__ import annotations
 
