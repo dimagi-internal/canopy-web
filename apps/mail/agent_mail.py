@@ -10,9 +10,10 @@ from email.utils import formataddr, formatdate, make_msgid
 from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
+from apps.agents.models import Agent
 from apps.canopy_sessions.models import Session
 from apps.harness import invocations, session_sync
 from apps.harness import services as harness
@@ -20,7 +21,7 @@ from apps.harness.channels import email as email_channel
 from apps.harness.models import Turn
 
 from . import domains, ses, storage, threads
-from .models import MailAttachment, MailDomain, MailMessage, MailThread
+from .models import MailAttachment, MailDomain, MailMessage, MailRoute, MailThread
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,41 @@ def _quiet(route, parsed) -> str | None:
     if parsed.automated:
         return "stored:automated"
     return None
+
+
+def _is_agent_address(address: str) -> bool:
+    """Whether an address is an agent's: an agent route, or an agent's own or Google address.
+    Not a claim about who really sent a message (a From is forgeable): being taken for an agent
+    only ever makes mail quieter."""
+    address = (address or "").strip().lower()
+    local, _, host = address.rpartition("@")
+    return bool(local) and (
+        MailRoute.objects.filter(kind=MailRoute.AGENT, local_part=local, domain__name=host).exists()
+        or Agent.objects.filter(Q(email__iexact=address) | Q(google_account__iexact=address)).exists())
+
+
+def _agent_chain(parsed, thread) -> bool:
+    """Whether this mail is agents answering each other with nobody left in the conversation:
+    it is from an agent, and this mailbox has already sent MAIL_AGENT_REPLIES_PER_PERSON
+    messages on the thread since a person last wrote. Such mail is kept but wakes nobody, so
+    agents that reply-all to each other always stop. A person's next message starts the
+    count again."""
+    limit = settings.MAIL_AGENT_REPLIES_PER_PERSON
+    if not limit or not _is_agent_address(parsed.from_addr):
+        return False
+    sent, agents = 0, {}
+    for direction, sender in (thread.messages.order_by("-created_at", "-pk")
+                              .values_list("direction", "from_addr")):
+        if direction == MailMessage.OUT:
+            sent += 1
+            if sent >= limit:
+                return True
+            continue
+        if sender not in agents:
+            agents[sender] = _is_agent_address(sender)
+        if not agents[sender]:
+            return False
+    return False
 
 
 def _wake(route, parsed, msg, thread) -> None:
@@ -147,6 +183,9 @@ def deliver(route, parsed, raw_key: str, *, verdicts: dict | None = None, raw_si
         msg, thread = stored
         if quiet:
             return quiet
+        if _agent_chain(parsed, thread):
+            MailThread.objects.filter(pk=thread.pk).update(unread=False)
+            return "stored:agent-chain"
         _wake(route, parsed, msg, thread)
         return "agent"
 
@@ -156,6 +195,8 @@ def deliver(route, parsed, raw_key: str, *, verdicts: dict | None = None, raw_si
     agent = route.agent
     key = _turn_key(agent, existing.thread, existing)
     if Turn.keyed(key, Turn.scope_for(agent=agent)).exists():
+        return "duplicate"
+    if _agent_chain(parsed, existing.thread):
         return "duplicate"
     _wake(route, parsed, existing, existing.thread)
     return "agent"
