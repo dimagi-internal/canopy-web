@@ -31,7 +31,7 @@ machine id is secondary.
 - **One module decides access: `access.py`.** A recipe's `access_scope` names the list:
   the workspace's members, a project's readers (`project_read_q`, so a personal project's
   lead and its agents' logins only), or an agent's access list (`turn_context.for_asker`
-  not refused). It is always ANDed with membership of the recipe's workspace (guests
+  not refused). It is always ANDed with membership of the recipe's workspace (app members
   excluded). Whoever may view the project or agent views the recipe; whoever may edit it
   edits the recipe: a workspace recipe needs `content.write` there, a project one the
   project's own rule (`agents.gates.may_edit_project`), an agent one an editor of the agent

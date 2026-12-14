@@ -28,6 +28,7 @@ at the bottom.
 | What an agent knows from documents | **Knowledge** | knowledge base (KB), corpus | Copilot Studio's term; short and plain. |
 | Where a session runs | **Runs in:** *Canopy cloud* / *\<name\>'s computer* | runner, cloud-ec2-live, local, `· local` | GitHub splits cloud and local sessions; Cursor says Cloud Agents. The runner's name belongs in Details and in admin screens, where **Runner** stays the term. **Shown to operators only** (admins and up of the workspace, `useOperatorCheck`): the Sessions list, Activity's Runs in column and runner tooltip, and the "Run on" step of Ask \<agent\>. Shown to every member, "\<name\>'s computer" on every row read as "\<name\> does the work" or "my data runs on their laptop". |
 | A person or an agent shown anywhere | **One chip**: avatar, display name, a small "Agent" tag for agents | email in one place, handle in another, slug in a third | One identity, one look. Emails appear only where an address is the point (members, invites). |
+| Someone in only some of a workspace's apps, at an app role | **App member** ("App member: Home (household)") | guest, outside collaborator | "Guest" reads as look-only, but an app member usually reads and writes; "app member" names where their membership stops. The stored role is still `guest`; nothing on a screen says it. |
 | An org's space | **Workspace** | tenant, org | Already canopy's term. A row from a child workspace carries a **workspace chip**. |
 
 ## Words kept, but only where they are the point

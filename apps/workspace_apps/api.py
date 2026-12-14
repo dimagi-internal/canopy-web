@@ -40,6 +40,7 @@ from apps.api.route_gates import gate
 from apps.connections import declarations
 from apps.embedding.audit import client_ip
 from apps.workspaces import permissions as perms
+from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
 from . import access, bundles, guide, services
@@ -395,6 +396,9 @@ def update_workspace_app(request: HttpRequest, workspace: str, key: str, payload
 def uninstall_workspace_app(request: HttpRequest, workspace: str, key: str):
     inst = _installation(request, workspace, key, enabled=False)
     _require_manage(request, workspace)
+    # Its app members and outstanding app-member invites lose it first: a later app under the same
+    # key must not open to anyone who was in this one.
+    wsvc.forget_app(workspace=inst.workspace, app_key=inst.key, by=request.user)
     inst.delete()
     return Status(204, None)
 

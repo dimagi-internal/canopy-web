@@ -406,3 +406,39 @@ def test_taking_an_app_member_out_of_one_app_keeps_the_others_and_out_of_the_las
     assert not WorkspaceMembership.objects.filter(user=world["guest"]).exists()
     assert guest.get("/api/workspace-apps/guardws/secretapp").status_code == 404
     assert owner.delete(_apps_url(world, "secretapp")).status_code == 404
+
+
+def test_uninstalling_an_app_takes_it_from_its_app_members_and_invites_so_a_reinstall_opens_to_nobody(world):
+    owner = _client(world["owner"])
+    # One app member in two apps, one in only the app going away, and two outstanding invites.
+    assert owner.put(_apps_url(world, "secretapp"), {"app_role": "keeper"}, content_type=J).status_code == 200
+    only = User.objects.create_user("only", "only@jacksonhome.org", "pw")
+    WorkspaceMembership.objects.create(user=only, workspace=world["ws"], role=WorkspaceMembership.GUEST,
+                                       scope={"apps": {"household": "assistant"}})
+    for email, scope in (("inv1@jacksonhome.org", {"household": "assistant"}),
+                         ("inv2@jacksonhome.org", {"household": "assistant", "secretapp": "keeper"})):
+        assert owner.post("/api/workspaces/guardws/invites/", {"email": email, "role": "app_member",
+                          "scope": {"apps": scope}}, content_type=J).status_code == 201
+
+    assert owner.patch("/api/workspace-apps/guardws/household", {"enabled": False}, content_type=J).status_code == 200
+    assert owner.delete("/api/workspace-apps/guardws/household").status_code == 204
+
+    assert _scope(world) == {"apps": {"secretapp": "keeper"}}
+    assert not WorkspaceMembership.objects.filter(user=only).exists()
+    assert WorkspaceInvite.objects.get(email="inv1@jacksonhome.org").revoked_at is not None
+    inv2 = WorkspaceInvite.objects.get(email="inv2@jacksonhome.org")
+    assert inv2.revoked_at is None and inv2.scope == {"apps": {"secretapp": "keeper"}}
+
+    # The same key installed again opens to none of them.
+    r = owner.post("/api/workspace-apps/guardws/", {"template": "guardws/household"}, content_type=J)
+    assert r.status_code == 201, r.content
+    assert _client(world["guest"]).get("/api/workspace-apps/guardws/household").status_code == 404
+    assert _client(only).get("/api/workspace-apps/guardws/household").status_code == 404
+
+
+def test_a_full_member_is_not_invited_as_an_app_member(world):
+    r = _client(world["owner"]).post("/api/workspaces/guardws/invites/",
+                                     {"email": "EDITOR@dimagi.com", "role": "app_member",
+                                      "scope": {"apps": {"household": "assistant"}}}, content_type=J)
+    assert r.status_code == 409 and "already a member" in r.json()["detail"]
+    assert not WorkspaceInvite.objects.filter(email__iexact="editor@dimagi.com").exists()

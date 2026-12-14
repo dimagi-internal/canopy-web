@@ -180,7 +180,7 @@ or an agent's login, and never into a sensitive conversation.
   conversation the session lives in (channel members; a DM's or group DM's people) is an
   editor, synced on each inbound message and by a periodic sweep (cadence and cache in
   `apps/slack/audience.py`); one the channel brought in (`SlackAudienceMember`) leaves
-  when they leave the channel, never on an answer Slack did not give. Contacts and guests
+  when they leave the channel, never on an answer Slack did not give. Contacts and Slack guests
   see it in Slack only. The one agent login ever added is a channel's review agent
   (`SlackChannelIngestAllow.review_sessions`), as a VIEWER. Never into a sensitive
   conversation (`participants.may_join_implicitly`).

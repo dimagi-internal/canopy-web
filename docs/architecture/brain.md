@@ -49,7 +49,7 @@ from the session, the sensitive test being `access._not_sensitive_q`'s, held equ
 `tests/test_brain_sources.py`), the capability is
 registered, enabled and declares the purpose, the right people consented to the class, none excluded the
 source, no standing rule denies it, the source's workspace is within each person's consent and each is a
-member of it (a guest is not). Who is in the source is read from the stored rows AND live from the
+member of it (an app member is not). Who is in the source is read from the stored rows AND live from the
 session (`participants.people_of`), so someone who joined since the last refresh is asked too;
 `eligible_sources` reads the session's `SessionParticipant` rows and turn initiators live in SQL the
 same way (`tests/test_brain_participants_live.py`). `tests/test_brain_eligibility.py` is the truth table.
@@ -105,7 +105,7 @@ schedule's creator); `Actor.may_manage` asks that the login AND that person each
 the project's lead's and admins' (`api_manage.may_manage_target`), and an agent's working for one of them once it is a
 member agent of the project. A learning run's own turn (its conversation stamped `brain_run`, canopy's `brain-run`
 initiator, or a credential or `X-Canopy-Turn-Id` naming one) is refused every management route, person or agent, so a run
-never widens itself. An OAuth client, a delegated, act-as (`act_as.EXCLUDED_PATTERNS`) or caller token, a guest, a
+never widens itself. An OAuth client, a delegated, act-as (`act_as.EXCLUDED_PATTERNS`) or caller token, an app member, a
 contact and a non-member are refused. These routes are MCP tools, since agents reach canopy through MCP; a person's
 token over MCP is still refused. Every management write names who acted: a setting's `SettingChange.acting` (agent,
 turn, the person it answers to; `audit.note_acting`), shown on the page as "by <agent> for <person>", and an event for

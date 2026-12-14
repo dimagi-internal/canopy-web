@@ -68,6 +68,12 @@ const RULES: Rule[] = [
     test: (t) => /\b(manual|auto) mode\b|\bruns? (manual|auto)\b|\bno turn\b/i.test(t),
   },
   {
+    id: 'guest',
+    name: '"guest" for someone in only a workspace\'s apps (say "app member")',
+    where: 'any',
+    test: (t) => /\bguests?\b/i.test(t),
+  },
+  {
     id: 'trigger-enum',
     name: 'a raw trigger enum (use `triggerLabel`)',
     where: 'jsx',
@@ -92,6 +98,10 @@ interface Exemption {
 // Where the doc keeps a word, or a rule hits text that is not the retired word. Paths relative
 // to `frontend/`. Each names one rule, and one line unless the whole screen is the point.
 const EXEMPT: Exemption[] = [
+  { path: 'src/api/guests.ts', rule: 'guest', line: '/api/workspaces/guest-of', why: 'an API path, not text on a screen' },
+  { path: 'src/components/AppLayout/AppLayout.tsx', rule: 'guest', line: '@/api/guests', why: 'an import path' },
+  { path: 'src/workspace/WorkspaceProvider.tsx', rule: 'guest', line: '../api/guests', why: 'an import path' },
+  { path: 'src/lib/workspaceRoles.ts', rule: 'guest', line: "role === 'guest'", why: 'the stored role, accepted as an alias of app_member' },
   // Admin and operator screens, where the doc keeps Runner, Triggers and Turn mode.
   { path: 'src/pages/WorkspaceAdmissionRulesPage.tsx', rule: 'mode-prose', line: 'run in auto mode', why: 'admission rules: workspace admins; the rule action is named "run in auto mode"' },
   { path: 'src/pages/agents/CapabilityParts.tsx', rule: 'turn-prose', line: 'l.turn_id ?', why: 'capability leases: operators; a lease names the turn id that holds it' },
