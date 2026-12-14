@@ -9,7 +9,7 @@ description = "Canopy Web - Django ASGI backend with React frontend"
 # configuration — and two interpreters disagreed about generated.ts.
 requires-python = ">=3.13"
 dependencies = [
-    "django>=6.1,<7.0",
+    "django>=6.1.4,<7.0",
     "django-environ>=0.11,<1.0",
     "django-cors-headers>=4.3,<5.0",
     # NOT <1.0. allauth left 0.x versioning at 0.63 -> 64.x, so that cap read as
