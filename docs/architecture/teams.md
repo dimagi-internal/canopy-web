@@ -23,7 +23,7 @@ A team is a `Workspace` row with `kind = "team"` whose `parent` is the workspace
 | Projects and recipes | Not shared out, and nothing is shared in. | `apps/agents/services/projects.py`, `apps/recipes/` |
 | Learning | Settings, learners and coaches above do not cover it. | `apps/brain/registry.py`, `apps/brain/learning_reads.py` |
 | Email | Its agents know their own members as senders, nobody else. | `apps/agents/agent_ask.py` |
-| Failures | A failed turn in a team is not handed to the organisation's debugging agent. Its own people are told. | `apps/harness/auto_debug.py`, `apps/attention/alerts.py` |
+| Failures | A failed turn in a team is not handed to the organisation's debugging agent. The team's owners and admins are told which agent failed, by an alert nobody above the team sees. | `apps/harness/auto_debug.py`, `apps/harness/alerts/team_turn.py` |
 
 What does reach it, because it is how the machinery runs and shows nobody anything: a hold or stop on the workspace above, its retention, its runner order, its mail domain, and the connection apps set up there.
 

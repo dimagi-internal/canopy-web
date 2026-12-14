@@ -59,6 +59,9 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   investigation from failure to fix; who holds it follows the investigation
   (`apps/harness/alerts/turn_failure.py` docstring, `apps/harness/auto_debug.py`,
   [`api-turns-and-routing.md`](api-turns-and-routing.md)).
+- **`team_turn_failed` is a team's own** ([`teams.md`](teams.md)): no investigation is kept for a team, so
+  its owners and admins are told which agent failed and where to look, never the note
+  (`apps/harness/alerts/team_turn.py`).
 - **A turn that cannot do its work is aborted, not finished.**
   `apps/harness/turn_abort.py` ends it FAILED with the reason, which enters the
   `turn_failure` lifecycle, and stops the box still running it. The canopy plugin's

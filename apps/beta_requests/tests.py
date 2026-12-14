@@ -181,6 +181,19 @@ def test_an_admin_cannot_grant_admin(pending, ws):
 
 
 @override_settings(CANOPY_BETA_REQUESTS_TO=REVIEWER)
+def test_a_team_takes_nobody_from_outside(pending, ws):
+    from apps.workspaces import teams
+    from apps.workspaces.models import WorkspaceInvite
+
+    c = _signed_in(REVIEWER, ws=ws)
+    team = teams.create(ws, "Board", by=ws.memberships.get(user__email=REVIEWER).user).workspace
+    resp = c.post(f"/api/beta-requests/{pending.pk}/invite", {"workspace": team.slug, "role": "viewer"},
+                  content_type="application/json")
+    assert resp.status_code == 422
+    assert not WorkspaceInvite.objects.exists()
+
+
+@override_settings(CANOPY_BETA_REQUESTS_TO=REVIEWER)
 def test_decline_closes_it_and_emails_nobody(pending):
     c = _signed_in(REVIEWER)
     resp = c.post(f"/api/beta-requests/{pending.pk}/decline")

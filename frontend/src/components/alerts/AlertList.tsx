@@ -37,6 +37,7 @@ export const KIND_LABEL: Record<string, string> = {
   agent_token_expiring: 'Agent login',
   approval_request: 'Approval',
   canopy_projects_off: 'Opted-in repos',
+  team_turn_failed: 'Failed turn',
   trigger_stopped: 'Triggers',
   transfer_left_open: 'Transfers',
 }

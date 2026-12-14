@@ -248,6 +248,28 @@ def test_a_failed_turn_in_a_team_is_not_handed_to_the_organisations_debugger(wor
     assert Turn.objects.count() == before
 
 
+def test_a_failed_turn_is_told_to_the_teams_owner_and_nobody_above(world, mailoutbox):
+    from apps.attention import alerts
+
+    Alert.objects.all().delete()
+    alerts.tick()
+    alert = Alert.objects.get(kind="team_turn_failed")
+    assert alert.workspace_id == world["team"].slug
+    assert MARK not in alert.body  # never the failure's note
+    told = {a for m in mailoutbox for a in [*m.to, *m.cc, *m.bcc]}
+    assert told == {world["captain"].email, "wsadmin@dimagi.com"}  # the team's owner and its own admin
+    assert [a.id for a in alerts.visible_actions(alert, world["captain"])] == ["turns", "dismiss"]
+    assert not any(alerts.visible_actions(alert, u) for u in world["people"].values())
+
+
+def test_a_turn_a_person_stopped_alerts_nobody(world):
+    from apps.harness.alerts import team_turn
+
+    assert team_turn.reconcile(timezone.now())
+    Turn.objects.filter(status=Turn.FAILED).update(result_note="cancelled by human")
+    assert team_turn.reconcile(timezone.now()) == []
+
+
 def test_a_blocking_alert_in_a_team_is_told_only_to_the_team(world, mailoutbox):
     from apps.attention import alerts
 
