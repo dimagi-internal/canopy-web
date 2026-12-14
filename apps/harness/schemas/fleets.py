@@ -47,6 +47,12 @@ class RunnerFleetOut(Schema):
     credential_set_id: uuid.UUID
     credential_vault_id: uuid.UUID | None = None
     has_ecdh_key: bool = False
+    #: Its KMS RSA-4096 key beside the ECDH key, and that key's fingerprint (compare it with
+    #: `fleet.sh`'s, read from KMS); `rsa_waiting`: added since the fleet was approved, and
+    #: waiting for your approval (`POST …/rsa-key/approve`).
+    has_rsa_key: bool = False
+    rsa_fingerprint: str = ""
+    rsa_waiting: bool = False
     approved_at: dt.datetime | None = None
     owner_email: str = ""
     #: Its members' runners for the fleet's own tree.
@@ -63,6 +69,9 @@ class RunnerFleetIn(Schema):
     workspace: str
     role_arn: str
     ecdh_public_jwk: dict | None = None
+    #: The fleet's KMS RSA-4096 key (RSA_4096, e = 65537), when its `-ecdh` stack made one:
+    #: approved with the fleet.
+    rsa_public_jwk: dict | None = None
     region: str = Field("us-east-1", pattern=r"^[a-z]{2}(-[a-z]+)+-\d$")
     group_name: str = Field(..., pattern=r"^[A-Za-z0-9_+=,.@/-]+$", max_length=255)
     min_members: int = Field(1, ge=1, le=50)
@@ -198,6 +207,10 @@ class RunnerFleetTreeOut(Schema):
     group_name: str
     member_turns: int
     has_ecdh_key: bool = False
+    #: As on a fleet: the tree's own RSA-4096 key, and whether it waits for its owner.
+    has_rsa_key: bool = False
+    rsa_fingerprint: str = ""
+    rsa_waiting: bool = False
     #: Who approved it, and owns its runners.
     owner_email: str = ""
     approved_at: dt.datetime | None = None
@@ -221,6 +234,17 @@ class RunnerFleetTreeIn(Schema):
 
     workspace: str = Field(..., max_length=64)
     ecdh_public_jwk: dict
+    #: The tree's own KMS RSA-4096 key beside it, when the stack made one.
+    rsa_public_jwk: dict | None = None
+
+
+class RunnerFleetRsaKeyIn(Schema):
+    """`fleet.sh up` on an approved fleet whose `-ecdh` stack has since made an RSA-4096 key:
+    the fleet's own (`workspace` empty) or one tree's. It waits for one approval."""
+
+    rsa_public_jwk: dict
+    #: The tree it is the key of, by its workspace; empty for the fleet's own tree.
+    workspace: str = Field("", max_length=64)
 
 
 class RunnerFleetTreeApproveIn(Schema):

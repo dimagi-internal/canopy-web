@@ -8,6 +8,7 @@ import type { RunnerFleetMachineOut, RunnerFleetOut, RunnerFleetReplacementOut, 
 const api = {
   listRunnerFleets: vi.fn(), getRunnerFleet: vi.fn(), listFleetMachines: vi.fn(), listFleetReplacements: vi.fn(), listFleetAgents: vi.fn(),
   setFleetSize: vi.fn(), setFleetRotation: vi.fn(), replaceFleetMachine: vi.fn(), cancelFleetReplacement: vi.fn(), getRunnerLeave: vi.fn(),
+  approveFleetRsaKey: vi.fn(),
 }
 const closeSession = vi.fn()
 vi.mock('@/api/runnerFleets', () => api)
@@ -113,6 +114,32 @@ describe('the fleet page', () => {
     expect(history).toContain('Reached its age limit')
     expect(history).toContain('18 moved (2 stopped at the limit), 1 closed as finished, 1 could not move at first')
     expect(history).toContain('1 problem on the way')
+  })
+})
+
+describe("the fleet page's RSA keys", () => {
+  const FP = 'ABCD EFGH IJKL MNOP QRST UVWX YZ12 3456'
+
+  it('shows nothing for a fleet whose stack made no RSA key', async () => {
+    show()
+    await screen.findByTestId('fleet-page')
+    expect(screen.queryByTestId('fleet-rsa-keys')).toBeNull()
+  })
+
+  it("approves the fleet's waiting RSA key, and points a tree's to its own admin", async () => {
+    api.getRunnerFleet.mockResolvedValue(fleet({
+      has_rsa_key: true, rsa_fingerprint: FP, rsa_waiting: true,
+      trees: [{ id: 't1', workspace: 'marshellis', status: 'active', has_rsa_key: true, rsa_fingerprint: 'TREE', rsa_waiting: true,
+        approve_url: 'https://canopy.example/w/marshellis/runner-fleet-trees/t1', members: [] }] as unknown as RunnerFleetOut['trees'],
+    }))
+    api.approveFleetRsaKey.mockResolvedValue(fleet({ has_rsa_key: true, rsa_fingerprint: FP, rsa_waiting: false }))
+    show()
+    const keys = await screen.findByTestId('fleet-rsa-keys')
+    expect(keys.textContent).toContain(FP)
+    expect(within(keys).getByRole('link', { name: 'its page' }).getAttribute('href')).toContain('/runner-fleet-trees/t1')
+    fireEvent.click(within(keys).getByRole('button', { name: 'Approve' }))
+    await waitFor(() => expect(api.approveFleetRsaKey).toHaveBeenCalledWith('f1'))
+    await waitFor(() => expect(within(screen.getByTestId('fleet-rsa-keys')).queryByRole('button')).toBeNull())
   })
 })
 

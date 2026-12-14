@@ -303,8 +303,39 @@ print(" ".join(flat[i:i + 4] for i in range(0, len(flat), 4)))'
 }
 echo ">> fleet key fingerprint (from KMS): $(fingerprint_of_der "$ECDH_DER")"
 echo "   compare it with the fleet page's before approving the fleet for your organisation's vaults"
+
+# The RSA-4096 key the -ecdh stack makes beside each ECDH key (RsaKeys, default on;
+# docs/runbooks/runner-rsa-keys.md). Read from KMS with YOUR AWS login, as the ECDH key is.
+# None (a stack from before RSA keys, or RsaKeys=false) is fine: the fleet runs as before.
+rsa_jwk_of() {  # <key id> — its RSA-4096 public JWK, or nothing when KMS has no such key
+  local der
+  der=$("${AWS[@]}" kms get-public-key --key-id "$1" --query PublicKey --output text 2>/dev/null) || return 0
+  [[ -n "$der" && "$der" != "None" ]] || return 0
+  # kms_broker.py's own stdlib parse (refuses anything but RSA-4096, e = 65537).
+  DER="$der" python3 -c 'import base64, json, os, sys
+sys.path.insert(0, ".")
+import kms_broker
+print(json.dumps(kms_broker.rsa_spki_to_jwk(base64.b64decode(os.environ["DER"].strip()))))'
+}
+rsa_fingerprint_of() {  # <public JWK> — its fingerprint as the fleet page shows it (RFC 7638 kid)
+  JWK="$1" python3 -c 'import base64, hashlib, json, os
+jwk = json.loads(os.environ["JWK"])
+canon = json.dumps({"e": jwk["e"], "kty": "RSA", "n": jwk["n"]}, separators=(",", ":"), sort_keys=True)
+kid = base64.urlsafe_b64encode(hashlib.sha256(canon.encode()).digest()).rstrip(b"=").decode()
+flat = "".join(c for c in kid if c.isalnum()).upper()[:32]
+print(" ".join(flat[i:i + 4] for i in range(0, len(flat), 4)))'
+}
+RSA_ARN=$("${AWS[@]}" cloudformation describe-stacks --stack-name "${STACK}-ecdh" \
+  --query "Stacks[0].Outputs[?OutputKey=='RsaKeyArn'].OutputValue" --output text 2>/dev/null || true)
+RSA_JWK=""
+[[ -n "$RSA_ARN" && "$RSA_ARN" != "None" ]] && RSA_JWK=$(rsa_jwk_of "$RSA_ARN")
+if [[ -n "$RSA_JWK" ]]; then
+  echo ">> fleet RSA key fingerprint (from KMS): $(rsa_fingerprint_of "$RSA_JWK")"
+else
+  echo ">> no RSA key in ${STACK}-ecdh yet (a stack from before RSA keys, or RsaKeys=false): the fleet runs on its ECDH key"
+fi
 offer_trees() {  # every other tree: offered to canopy-web, its approve link printed
-  local ws der body tree_id
+  local ws der body tree_id rsa
   for ws in ${REMOVE_TREES//,/ }; do
     tree_id=$(WS="$ws" python3 -c 'import json,os,sys
 print(next((t["id"] for t in json.load(open(sys.argv[1])).get("trees", []) if t["workspace"] == os.environ["WS"]), ""))' "$TMPC/fleet.json" 2>/dev/null || true)
@@ -316,14 +347,23 @@ print(next((t["id"] for t in json.load(open(sys.argv[1])).get("trees", []) if t[
   for ws in $EXTRA_TREES; do
     der=$("${AWS[@]}" kms get-public-key --key-id "alias/canopy-runner-ecdh/${STACK}/${ws}" --query PublicKey --output text) \
       || die "no KMS key for tree $ws (alias/canopy-runner-ecdh/${STACK}/${ws})"
-    body=$(WS="$ws" JWK="$(jwk_of_der "$der")" python3 -c 'import json,os
-print(json.dumps({"workspace": os.environ["WS"], "ecdh_public_jwk": json.loads(os.environ["JWK"])}))')
+    rsa=$(rsa_jwk_of "alias/canopy-runner-rsa/${STACK}/${ws}")
+    body=$(WS="$ws" JWK="$(jwk_of_der "$der")" RSA="$rsa" python3 -c 'import json,os
+body = {"workspace": os.environ["WS"], "ecdh_public_jwk": json.loads(os.environ["JWK"])}
+if os.environ["RSA"]:
+    body["rsa_public_jwk"] = json.loads(os.environ["RSA"])
+print(json.dumps(body))')
     echo "   tree $ws key fingerprint (from KMS): $(fingerprint_of_der "$der")"
+    [[ -n "$rsa" ]] && echo "   tree $ws RSA key fingerprint (from KMS): $(rsa_fingerprint_of "$rsa")"
     canopy POST "/api/harness/runner-fleets/${FLEET_ID}/trees" "$body" > "$TMPC/tree.json"
     [[ "$(cat "$TMPC/code")" == "201" ]] \
       || die "canopy-web refused tree $ws (HTTP $(cat "$TMPC/code")): $(cat "$TMPC/tree.json")"
     if [[ "$(json "$TMPC/tree.json" 'd["status"]')" == "active" ]]; then
       echo "   tree $ws: approved by $(json "$TMPC/tree.json" 'd["owner_email"]')"
+      if [[ "$(json "$TMPC/tree.json" 'd.get("rsa_waiting")')" == "True" ]]; then
+        echo "   tree $ws: its RSA key waits for an admin of $ws's root (one passkey touch, after comparing the fingerprint):"
+        echo "     $(json "$TMPC/tree.json" 'd["approve_url"]')"
+      fi
     else
       echo "   tree $ws: waiting for an admin of $ws's root workspace to approve (one passkey touch):"
       echo "     $(json "$TMPC/tree.json" 'd["approve_url"]')"
@@ -332,8 +372,20 @@ print(json.dumps({"workspace": os.environ["WS"], "ecdh_public_jwk": json.loads(o
   done
 }
 
+add_rsa_key() {  # an approved fleet whose stack has made its RSA key since: it waits for your approval
+  [[ -n "$RSA_JWK" ]] || return 0
+  canopy POST "/api/harness/runner-fleets/${FLEET_ID}/rsa-key" "{\"rsa_public_jwk\": $RSA_JWK}" > "$TMPC/rsa.json"
+  [[ "$(cat "$TMPC/code")" == "200" ]] \
+    || die "canopy-web refused the fleet's RSA key (HTTP $(cat "$TMPC/code")): $(cat "$TMPC/rsa.json")"
+  if [[ "$(json "$TMPC/rsa.json" 'd.get("rsa_waiting")')" == "True" ]]; then
+    echo ">> the fleet's RSA key waits for your approval (one passkey touch, after comparing the fingerprint):"
+    echo "     ${BASE_URL}/w/${HOME_WS:-$WORKSPACE}/settings/topology/fleets/${FLEET_ID}"
+  fi
+}
+
 if [[ -n "$FLEET_ID" ]]; then
   canopy GET "/api/harness/runner-fleets/${FLEET_ID}" > "$TMPC/fleet.json"
+  add_rsa_key
   offer_trees
   canopy PUT "/api/harness/runner-fleets/${FLEET_ID}/size" "{\"min_members\": $MIN, \"max_members\": $MAX}" > /dev/null
   [[ "$(cat "$TMPC/code")" == "200" ]] || die "canopy-web refused the fleet's bounds (HTTP $(cat "$TMPC/code"))"
@@ -352,12 +404,13 @@ print(next((s["id"] for s in json.load(open(sys.argv[1])) if want in (s["id"], s
 fi
 
 BODY=$(NAME="$NAME" WS="$WORKSPACE" ROLE="$ROLE_ARN" DER="$ECDH_DER" REGION="$REGION" GROUP="$STACK" \
-       MIN="$MIN" MAX="$MAX" TURNS="$MEMBER_TURNS" SET_ID="$SET_ID" python3 - <<'PY'
+       MIN="$MIN" MAX="$MAX" TURNS="$MEMBER_TURNS" SET_ID="$SET_ID" RSA="$RSA_JWK" python3 - <<'PY'
 import base64, json, os
 der = base64.b64decode(os.environ["DER"].strip())
 # A P-256 SubjectPublicKeyInfo ends in the uncompressed point 04 || X || Y (as up.sh).
 assert len(der) >= 65 and der[-65] == 4, "the fleet's KMS key is not P-256"
 b64u = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()  # noqa: E731
+rsa = json.loads(os.environ["RSA"]) if os.environ.get("RSA") else None
 print(json.dumps({
     "name": os.environ["NAME"], "workspace": os.environ["WS"], "role_arn": os.environ["ROLE"],
     "ecdh_public_jwk": {"kty": "EC", "crv": "P-256", "x": b64u(der[-64:-32]), "y": b64u(der[-32:])},
@@ -365,6 +418,8 @@ print(json.dumps({
     "min_members": int(os.environ["MIN"]), "max_members": int(os.environ["MAX"]),
     "member_turns": int(os.environ["TURNS"]),
     "credential_set": os.environ["SET_ID"] or None,
+    # Its RSA-4096 key beside the ECDH key, approved with the fleet; omitted when none.
+    **({"rsa_public_jwk": rsa} if rsa else {}),
 }))
 PY
 )

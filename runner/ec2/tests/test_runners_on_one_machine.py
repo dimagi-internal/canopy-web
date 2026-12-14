@@ -147,6 +147,10 @@ def test_setup_makes_a_user_home_env_and_secret_per_runner(cloud_runner, host):
         ("marshellis", runners[1]["uid"], "alias/canopy-runner-ecdh/RunnerRole-ABC/marshellis"),
         ("agent-eva", runners[2]["uid"], "alias/canopy-runner-ecdh/RunnerRole-ABC/agent-eva"),
     ]
+    # Each runner's RSA-4096 key (the broker's rsa ops), named as its ECDH key is.
+    assert [u["rsa_kms_key"] for u in doc["runners"]] == [
+        "alias/canopy-runner-rsa/RunnerRole-ABC", "alias/canopy-runner-rsa/RunnerRole-ABC/marshellis",
+        "alias/canopy-runner-rsa/RunnerRole-ABC/agent-eva"]
     assert (host.etc / "runners.json").stat().st_mode & 0o777 == 0o644
 
 

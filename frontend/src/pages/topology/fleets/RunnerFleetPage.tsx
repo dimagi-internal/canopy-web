@@ -16,6 +16,7 @@ import { runnerHref, scopedPath } from '@/lib/scopedLinks'
 import { TopologyViews } from '../TopologyViews'
 import { FleetAgents } from './FleetAgents'
 import { FleetCharter } from './FleetCharter'
+import { FleetRsaKeys } from './FleetRsaKeys'
 import { FleetSettings } from './FleetSettings'
 import { ConfirmButton, FleetTrail, LinkButton, WaitingRow } from './fleetParts'
 import {
@@ -130,6 +131,7 @@ function Fleet({ fleet, machines, replacements, workspace, refresh, onSaved }: R
       <section><FleetSettings fleet={fleet} onSaved={onSaved} /></section>
 
       <Organisations fleet={fleet} />
+      <FleetRsaKeys fleet={fleet} onSaved={onSaved} />
       <History replacements={replacements.filter((r) => !isOpen(r))} />
     </div>
   )

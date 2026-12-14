@@ -18,7 +18,16 @@ This root-owned daemon does the derivation for a runner, and only with THAT runn
 
       {"op": "public_key"}                     -> {"jwk": {"kty","crv","x","y"}}
       {"op": "derive", "peer_jwk": {...}}      -> {"secret_b64": "<Z, 32 bytes>"}
+      {"op": "rsa_public_key"}                 -> {"jwk": {"kty": "RSA", "n", "e"}}
+      {"op": "decrypt", "ciphertext_b64": "…"} -> {"plaintext_b64": "<the 32-byte secret>"}
       anything else, or any failure            -> {"error": "<reason>"}
+
+  The two RSA ops use the runner's RSA-4096 key (`rsa_kms_key` in runners.json, an
+  `RSA_4096` `ENCRYPT_DECRYPT` key of the `<stack>-ecdh` stack; crypto agility,
+  docs/design/crypto-agility.md § A machine's keys): `decrypt` is one KMS `Decrypt` with
+  `RSAES_OAEP_SHA_256` of a 512-byte `wk`, answered only when it opens to a 32-byte secret
+  (what an `rsa-oaep-4096` wrap or sealed entry holds). A runner whose stack has made no
+  RSA key yet gets `{"error": "… no RSA key …"}` and no KMS call, so it enrolls without one.
 
 KMS is called with the JSON protocol, SigV4-signed by hand (stdlib only, like
 cloud_runner.py's STS signer; pinned to botocore by runner/ec2/tests/test_kms_broker.py).
@@ -84,6 +93,64 @@ def spki_to_jwk(der: bytes) -> dict:
     if len(der) < 65 or der[-65] != 4:
         raise ValueError("not an uncompressed P-256 public key")
     return {"kty": "EC", "crv": "P-256", "x": b64u(der[-64:-32]), "y": b64u(der[-32:])}
+
+
+#: The RSA key every RSA op takes: exactly 4096 bits, e = 65537 (canopy's `rsa-oaep-4096`).
+RSA_BITS, RSA_BYTES, RSA_E = 4096, 512, 65537
+#: rsaEncryption (1.2.840.113549.1.1.1), as DER.
+RSA_OID = bytes.fromhex("06092a864886f70d010101")
+#: What an `rsa-oaep-4096` wrap or sealed entry opens to: a 32-byte secret, nothing else.
+RSA_PLAINTEXT_BYTES = 32
+#: How long a runner's missing RSA key is taken as missing before KMS is asked again.
+RSA_MISSING_TTL = 300.0
+#: The answer for a runner whose machine's stack has made it no RSA key yet.
+NO_RSA_KEY = ("this runner has no RSA key on this machine yet (its <stack>-ecdh stack makes "
+              "it: RsaKeys=true)")
+
+
+def _der(data: bytes, at: int, tag: int) -> tuple[bytes, int]:
+    """The value of the DER element of `tag` at `at`, and where the next one starts."""
+    if at + 2 > len(data) or data[at] != tag:
+        raise ValueError("not the DER this key should be")
+    n, at = data[at + 1], at + 2
+    if n & 0x80:
+        size, n = n & 0x7F, 0
+        if not 1 <= size <= 4 or at + size > len(data):
+            raise ValueError("a DER length is malformed")
+        for b in data[at:at + size]:
+            n = n << 8 | b
+        at += size
+    if at + n > len(data):
+        raise ValueError("a DER element runs past the end")
+    return data[at:at + n], at + n
+
+
+def rsa_spki_to_jwk(der: bytes) -> dict:
+    """KMS GetPublicKey's DER for an RSA key (a SubjectPublicKeyInfo of rsaEncryption) as
+    the public JWK canopy registers: `{kty: RSA, n: 512 bytes, e: AQAB}`. Anything but an
+    RSA-4096 / e = 65537 key is refused."""
+    spki, end = _der(der, 0, 0x30)
+    if end != len(der):
+        raise ValueError("trailing bytes after the public key")
+    alg, at = _der(spki, 0, 0x30)
+    if not alg.startswith(RSA_OID):
+        raise ValueError("not an RSA public key")
+    bits, _ = _der(spki, at, 0x03)
+    if not bits or bits[0] != 0:
+        raise ValueError("the RSA public key's bit string is malformed")
+    seq, _ = _der(bits[1:], 0, 0x30)
+    n_raw, at = _der(seq, 0, 0x02)
+    e_raw, _ = _der(seq, at, 0x02)
+    n, e = int.from_bytes(n_raw, "big"), int.from_bytes(e_raw, "big")
+    if n.bit_length() != RSA_BITS or e != RSA_E:
+        raise ValueError("not an RSA-4096 (e = 65537) key")
+    return {"kty": "RSA", "n": b64u(n.to_bytes(RSA_BYTES, "big")), "e": b64u(e.to_bytes(3, "big"))}
+
+
+def b64_any(text: str) -> bytes:
+    """Standard or url-safe base64, padded or not (what the canopy CLI's broker client reads)."""
+    t = str(text or "").strip().replace("-", "+").replace("_", "/")
+    return base64.b64decode(t + "=" * (-len(t) % 4), validate=True)
 
 
 # ── the instance role, and KMS ──────────────────────────────────────────────
@@ -157,12 +224,15 @@ def sigv4_headers(creds: dict, *, region: str, service: str, host: str, body: st
 
 
 class Kms:
-    """The two KMS calls a runner needs, with the instance role."""
+    """The KMS calls a runner needs, with the instance role: its ECDH key's public half and
+    derive, and its RSA key's public half and decrypt."""
 
     def __init__(self, creds: Credentials, opener=urllib.request.urlopen):
         self.creds = creds
         self._opener = opener
         self._public: dict[str, dict] = {}
+        self._rsa_public: dict[str, dict] = {}
+        self._rsa_missing: dict[str, float] = {}
 
     def call(self, op: str, body: dict) -> dict:
         creds = self.creds.get()
@@ -206,21 +276,56 @@ class Kms:
             raise RuntimeError("KMS returned no 32-byte shared secret")
         return z
 
+    def rsa_public_key(self, key_id: str) -> dict:
+        """The public JWK of an RSA_4096 / ENCRYPT_DECRYPT key that offers RSAES_OAEP_SHA_256.
+        A key KMS does not know (the stack has made none yet) is `NO_RSA_KEY`, remembered
+        for `RSA_MISSING_TTL` so a runner asking on every keeper pass costs no KMS call."""
+        missing = self._rsa_missing.get(key_id)
+        if missing is not None and time.monotonic() - missing < RSA_MISSING_TTL:
+            raise RuntimeError(NO_RSA_KEY)
+        if key_id not in self._rsa_public:
+            try:
+                out = self.call("GetPublicKey", {"KeyId": key_id})
+            except RuntimeError as exc:
+                if "NotFoundException" in str(exc):
+                    self._rsa_missing[key_id] = time.monotonic()
+                    raise RuntimeError(NO_RSA_KEY) from None
+                raise
+            self._rsa_missing.pop(key_id, None)
+            if out.get("KeySpec") != "RSA_4096" or out.get("KeyUsage") != "ENCRYPT_DECRYPT":
+                raise RuntimeError(f"{key_id} is not an RSA-4096 encrypt/decrypt key")
+            if "RSAES_OAEP_SHA_256" not in (out.get("EncryptionAlgorithms") or ["RSAES_OAEP_SHA_256"]):
+                raise RuntimeError(f"{key_id} does not offer RSAES_OAEP_SHA_256")
+            self._rsa_public[key_id] = rsa_spki_to_jwk(base64.b64decode(out["PublicKey"]))
+        return self._rsa_public[key_id]
+
+    def decrypt(self, key_id: str, ciphertext: bytes) -> bytes:
+        """RSAES-OAEP-SHA-256 (MGF1-SHA-256, no label) in KMS: canopy's `rsa-oaep-4096`."""
+        out = self.call("Decrypt", {"KeyId": key_id, "EncryptionAlgorithm": "RSAES_OAEP_SHA_256",
+                                    "CiphertextBlob": base64.b64encode(ciphertext).decode()})
+        return base64.b64decode(out.get("Plaintext", ""))
+
 
 # ── who is asking, and what they may have ───────────────────────────────────
 
-def load_keys(path: str | None = None) -> dict[int, str]:
-    """{uid: KMS key id} from runners.json — only runners with both."""
+def load_keys(path: str | None = None, *, field: str = "kms_key") -> dict[int, str]:
+    """{uid: KMS key id} from runners.json — only runners with both. `field`: `kms_key`
+    (the runner's ECDH key) or `rsa_kms_key` (its RSA-4096 key)."""
     try:
         doc = json.loads(open(path or RUNNERS_FILE).read())
     except (OSError, ValueError):
         return {}
     out = {}
     for runner in doc.get("runners") or []:
-        uid, key = runner.get("uid"), runner.get("kms_key")
+        uid, key = runner.get("uid"), runner.get(field)
         if isinstance(uid, int) and uid > 0 and key:
             out[uid] = str(key)
     return out
+
+
+def load_rsa_keys(path: str | None = None) -> dict[int, str]:
+    """{uid: KMS key id of its RSA-4096 key} from runners.json (`rsa_kms_key`)."""
+    return load_keys(path, field="rsa_kms_key")
 
 
 def peer_uid(sock: socket.socket) -> int:
@@ -230,8 +335,23 @@ def peer_uid(sock: socket.socket) -> int:
     return uid
 
 
-def answer(line: bytes, uid: int, keys: dict[int, str], kms) -> dict:
-    """The reply to ONE request line from `uid`. Never raises."""
+def _rsa_ciphertext(req: dict) -> bytes:
+    """The request's `ciphertext_b64`: exactly one RSA-4096 block (512 bytes)."""
+    raw = req.get("ciphertext_b64")
+    if not isinstance(raw, str) or not raw or len(raw) > 4 * RSA_BYTES:
+        raise ValueError("ciphertext_b64 must be the base64 of one 512-byte RSA-4096 block")
+    try:
+        ct = b64_any(raw)
+    except ValueError:
+        raise ValueError("ciphertext_b64 is not base64") from None
+    if len(ct) != RSA_BYTES:
+        raise ValueError(f"ciphertext_b64 is {len(ct)} bytes, not one 512-byte RSA-4096 block")
+    return ct
+
+
+def answer(line: bytes, uid: int, keys: dict[int, str], kms, rsa_keys: dict[int, str] | None = None) -> dict:
+    """The reply to ONE request line from `uid`. Never raises. `rsa_keys`: {uid: its
+    RSA-4096 key}, for the RSA ops; a uid is a runner only by `keys` (its ECDH key)."""
     key = keys.get(uid)
     if key is None:
         return {"error": f"uid {uid} is not a runner on this machine"}
@@ -241,22 +361,39 @@ def answer(line: bytes, uid: int, keys: dict[int, str], kms) -> dict:
         return {"error": "the request is not one JSON line"}
     if not isinstance(req, dict):
         return {"error": "the request is not a JSON object"}
+    op = req.get("op")
     try:
-        if req.get("op") == "public_key":
+        if op == "public_key":
             return {"jwk": kms.public_key(key)}
-        if req.get("op") == "derive":
+        if op == "derive":
             return {"secret_b64": base64.b64encode(kms.derive(key, req.get("peer_jwk"))).decode()}
+        if op in ("rsa_public_key", "decrypt"):
+            rsa_key = (rsa_keys or {}).get(uid)
+            if rsa_key is None:
+                return {"error": NO_RSA_KEY}
+            if op == "rsa_public_key":
+                return {"jwk": kms.rsa_public_key(rsa_key)}
+            ct = _rsa_ciphertext(req)
+            # The public half first: a key id that is not this runner's RSA-4096 key is
+            # refused before anything is decrypted with it.
+            kms.rsa_public_key(rsa_key)
+            secret = kms.decrypt(rsa_key, ct)
+            if len(secret) != RSA_PLAINTEXT_BYTES:
+                return {"error": f"the block did not open to a {RSA_PLAINTEXT_BYTES}-byte secret"}
+            return {"plaintext_b64": base64.b64encode(secret).decode()}
     except Exception as exc:  # noqa: BLE001 — every failure is an answer, never a crash
         return {"error": str(exc)[:300]}
-    return {"error": f"unknown op {req.get('op')!r}"}
+    return {"error": f"unknown op {op!r}"}
 
 
 class Broker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
 
     def __init__(self, path: str, kms, keys_loader=load_keys, uid_of=peer_uid,
-                 max_connections: int = MAX_CONNECTIONS, deadline: float | None = None):
+                 max_connections: int = MAX_CONNECTIONS, deadline: float | None = None,
+                 rsa_keys_loader=load_rsa_keys):
         self.kms, self.keys_loader, self.uid_of = kms, keys_loader, uid_of
+        self.rsa_keys_loader = rsa_keys_loader
         self.deadline = CONNECTION_DEADLINE_SECONDS if deadline is None else deadline
         # Any local process may connect: a bound on threads, so a flood of idle
         # connections cannot exhaust root's broker for every runner.
@@ -334,7 +471,8 @@ class _Handler(socketserver.BaseRequestHandler):
         else:
             # runners.json is re-read per request: a runner added by --setup-runners is
             # served without restarting the broker.
-            reply = answer(line.strip(), uid, server.keys_loader(), server.kms)
+            reply = answer(line.strip(), uid, server.keys_loader(), server.kms,
+                           rsa_keys=server.rsa_keys_loader())
         if "error" in reply:
             _log(f"uid {uid}: {reply['error']}")
         try:
@@ -354,7 +492,7 @@ def serve(path: str = SOCKET_PATH) -> None:
     server = Broker(path, kms)
     # Any local process may CONNECT; only a runner's uid is ever answered with a key.
     os.chmod(path, 0o666)
-    _log(f"listening on {path} for {len(load_keys())} runner(s)")
+    _log(f"listening on {path} for {len(load_keys())} runner(s), {len(load_rsa_keys())} with an RSA key")
     server.serve_forever()
 
 

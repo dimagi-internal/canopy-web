@@ -24,3 +24,12 @@ export async function approveRunnerFleetTree(id: string): Promise<RunnerFleetTre
   })
   return unwrap(res, 'approveRunnerFleetTree') as RunnerFleetTreeOut
 }
+
+/** Approve the RSA-4096 key a tree's stack made after the tree was approved (an admin of the
+ *  tree's root, behind a passkey step-up, as for approving the tree). */
+export async function approveRunnerFleetTreeRsaKey(id: string): Promise<RunnerFleetTreeOut> {
+  const res = await apiV2.POST('/api/harness/runner-fleets/trees/{tree_id}/rsa-key/approve', {
+    params: { path: { tree_id: id } },
+  })
+  return unwrap(res, 'approveRunnerFleetTreeRsaKey') as RunnerFleetTreeOut
+}
