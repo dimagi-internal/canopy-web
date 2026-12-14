@@ -284,6 +284,13 @@ describe('buildShare chooses v1 or v3', () => {
     expect(share.sealed.startsWith('zks1:')).toBe(true)
   })
 
+  it('v1, with canopy-web’s reason, when an agent’s machine cannot sign a v3 write', async () => {
+    const why = 'its keys can’t sign a refreshed token'
+    const state = await unshared({ candidates: [member(), evaBox({ reads_connections_v3: false, v3_why: why })] })
+    const trust = await trustFor(state, me, { pins: {} })
+    expect(shareFormat(state, lend, trust)).toEqual({ v: 1, why: expect.stringContaining(why) })
+  })
+
   it('v1 when nobody trusted vouches for an agent’s machine’s RSA key', async () => {
     const [v1] = await vouchesForEva()
     const state = await unshared({ endorsements: [v1] })

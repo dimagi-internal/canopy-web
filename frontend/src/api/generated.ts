@@ -25565,10 +25565,16 @@ export interface components {
             readonly kem_algs?: readonly string[];
             /**
              * Reads Connections V3
-             * @description A machine whose canopy CLI reads connections v3 (`connections_v3_min_cli` or later); true for the owner. A v3 share is sealed only to machines that do.
+             * @description A machine whose canopy CLI reads and writes connections v3 (`connections_v3_min_cli` or later) and that can sign what it writes back (its RSA key is not in KMS); true for the owner. A v3 share is sealed only to machines that do.
              * @default false
              */
             readonly reads_connections_v3: boolean;
+            /**
+             * V3 Why
+             * @description Why a v3 share cannot be sealed to this machine, said to the owner; empty when `reads_connections_v3`.
+             * @default
+             */
+            readonly v3_why: string;
         };
         /** ShareOwnerOut */
         readonly ShareOwnerOut: {

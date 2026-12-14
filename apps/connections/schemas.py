@@ -336,8 +336,12 @@ class ShareCandidateOut(StrictModel):
                                 description="The algorithms the crypto policy allows to this recipient, preferred "
                                             "first.")
     reads_connections_v3: bool = Field(
-        default=False, description="A machine whose canopy CLI reads connections v3 (`connections_v3_min_cli` or "
-                                   "later); true for the owner. A v3 share is sealed only to machines that do.")
+        default=False, description="A machine whose canopy CLI reads and writes connections v3 "
+                                   "(`connections_v3_min_cli` or later) and that can sign what it writes back (its "
+                                   "RSA key is not in KMS); true for the owner. A v3 share is sealed only to "
+                                   "machines that do.")
+    v3_why: str = Field(default="", description="Why a v3 share cannot be sealed to this machine, said to the "
+                                                "owner; empty when `reads_connections_v3`.")
 
 
 class OwnerRsaOut(StrictModel):

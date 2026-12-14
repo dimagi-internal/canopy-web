@@ -92,10 +92,11 @@ def give_owner_rsa(user, ec_priv) -> dict:
     return binding
 
 
-def give_machine_rsa(key, *, cli=NEW_CLI):
+def give_machine_rsa(key, *, cli=NEW_CLI, store="software"):
     """Machine `key` gains the vectors' machine RSA key, approved, and runs a CLI that reads v3."""
     key.rsa_public_jwk, key.rsa_kid, key.rsa_approved_at = JWK["machine"], KID["machine"], timezone.now()
-    key.save(update_fields=["rsa_public_jwk", "rsa_kid", "rsa_approved_at"])
+    key.rsa_store = store
+    key.save(update_fields=["rsa_public_jwk", "rsa_kid", "rsa_approved_at", "rsa_store"])
     if cli is not None:
         key.runner.health = cli
         key.runner.save(update_fields=["health"])
