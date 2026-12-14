@@ -22,12 +22,14 @@ from __future__ import annotations
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.utils import timezone
 
 from apps.api.errors import ProblemError
 
 from .models import (
     MAX_DEPTH,
     Workspace,
+    WorkspaceInvite,
     WorkspaceMembership,
     ancestor_chains,
 )
@@ -1093,6 +1095,37 @@ def set_app_member_app(*, workspace: Workspace, user_id, app_key: str, app_role:
         m.scope = {**(m.scope or {}), "apps": apps}
         m.save(update_fields=["scope"])
         return m
+
+
+def forget_app(*, workspace: Workspace, app_key: str, by=None) -> dict:
+    """An app of `workspace` is going away: take it out of every app member's scope and every
+    outstanding app-member invite, so an app later installed under the same key opens to nobody
+    who was in the old one. An app member left with no app is removed (`remove_member`, its
+    sweep); an invite left with no app is revoked. Returns counts, for the caller's record."""
+    counts = {"narrowed": 0, "removed": 0, "invites_narrowed": 0, "invites_revoked": 0}
+    with transaction.atomic():
+        rows = (WorkspaceMembership.objects.select_for_update()  # authz-exempt: every app member of the workspace
+                .filter(workspace=workspace, role=_GUEST, scope__apps__has_key=app_key))
+        for m in rows:
+            if set((m.scope or {}).get("apps") or {}) == {app_key}:
+                remove_member(workspace=workspace, user_id=m.user_id, by=by)
+                counts["removed"] += 1
+            else:
+                set_app_member_app(workspace=workspace, user_id=m.user_id, app_key=app_key, app_role=None, by=by)
+                counts["narrowed"] += 1
+        for inv in WorkspaceInvite.objects.select_for_update().filter(
+                workspace=workspace, role=_GUEST, accepted_at__isnull=True, revoked_at__isnull=True,
+                scope__apps__has_key=app_key):
+            apps = {k: v for k, v in ((inv.scope or {}).get("apps") or {}).items() if k != app_key}
+            if apps:
+                inv.scope = {**inv.scope, "apps": apps}
+                inv.save(update_fields=["scope"])
+                counts["invites_narrowed"] += 1
+            else:
+                inv.revoked_at = timezone.now()  # the row is locked and outstanding: `invites.revoke_invite`'s rule
+                inv.save(update_fields=["revoked_at"])
+                counts["invites_revoked"] += 1
+    return counts
 
 
 def add_tree_member(*, workspace: Workspace, user_id, role: str, visible: set[str], by=None) -> WorkspaceMembership:

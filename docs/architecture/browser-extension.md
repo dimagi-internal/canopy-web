@@ -50,7 +50,7 @@ when it is also offered in the panel).
 
 When no app has a page for the tab in front (a new tab, `chrome://`, any other site) the panel
 shows the person's apps that it can show (`GET /api/browser/home`, read the same way as
-`/api/browser/apps`: every organisation once, a guest's own apps, the page's role). Each row opens
+`/api/browser/apps`: every organisation once, an app member's own apps, the page's role). Each row opens
 the app's first home page; an app with no home page says which sites its pages open beside and
 opens on canopy in a new tab. Links to canopy's apps and settings (new tab) are always there, so
 the panel is never a dead end. A bar above every app page gets to the list and back. A change of

@@ -32,7 +32,7 @@ One of two narrow exceptions to "an agent turn's caller token never writes" (the
 
 * **Only those two tools, only that app.** The app is read from the turn's own entry (`Turn.capability`), never an argument; a turn in read mode, a host site, the whole agent or a scoped token is refused (`tools/app.py::resolve`).
 * **Only a verified, active human asker**: the turn's initiator user, proven by this message (`caller_context.is_verified`), not an agent's login, not a contact; an unproven sender reaches nothing in the app even when a line names their address.
-* **Only what they could do themselves**: the app's DECLARED actions under their own app role (a guest's scoped role included; `apps/workspace_apps/agent_host.py`), on the live app; task actions never start a turn (`workspace_apps/tasks.py`). No act-as-you approval: it is exactly what they could tap on the app's page.
+* **Only what they could do themselves**: the app's DECLARED actions under their own app role (an app member's app role included; `apps/workspace_apps/agent_host.py`), on the live app; task actions never start a turn (`workspace_apps/tasks.py`). No act-as-you approval: it is exactly what they could tap on the app's page.
 * **Recorded "<agent> for <person>"** in the record's and the task's history (`services.act(acting_agent=)`, `tasks.act_task(on_behalf_by_agent=)`), and one MCP audit row per call naming the turn and the app.
 
 ## Acting on behalf of the person who asked

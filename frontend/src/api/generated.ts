@@ -12278,7 +12278,8 @@ export interface paths {
          *     `role: "app_member"` (alias `guest`) needs a `scope` (`{"apps": {"<app key>": "<app
          *     role>"}}`): accepting makes them an app member, who can open exactly those apps at those
          *     app roles and nothing else of the workspace; what they may do in an app is their app role.
-         *     Inviting one needs, beside managing members, the right to maintain each app.
+         *     Inviting one needs, beside managing members, the right to maintain each app. A full member
+         *     already reaches every app, so inviting one as an app member is a 409.
          */
         readonly post: operations["create_invite"];
         readonly delete?: never;

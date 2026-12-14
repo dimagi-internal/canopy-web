@@ -142,6 +142,8 @@ an input alias, `guests.stored_role`). It is STORED as `WorkspaceMembership.GUES
 gate label): renaming the stored value would open a rollout window in which old code reads the new value as a
 workspace role. Answers translate with `guests.public_role`. Invariants:
 
+Below, "guest" is the code's word for an app member.
+
 * **Fail-safe by default.** `services.membership`, `member_role` and `is_member` answer None / False for a guest
   unless the caller passes `include_guests=True`; `member_roles(_of)`, `user_workspace_slugs`, `effective_memberships`
   and every listing built on them leave guests out. So every gate, `perms.can`, access-list line ("everyone in the
@@ -172,7 +174,12 @@ workspace role. Answers translate with `guests.public_role`. Invariants:
   (`services.set_app_member_app`) puts an app member in one app at an app role, or takes them out of it, leaving
   their other apps; the PUT needs the same rights as inviting. Out of their last app they are removed from the
   workspace (`remove_member`, its sweep). Nothing else to revoke: every reader of what they reach in an app reads
-  the scope live. A full member is refused (422): their role already reaches every app.
+  the scope live. A full member is refused (422): their role already reaches every app, and inviting one as an app
+  member is a 409 for the same reason.
+* **An app going away.** Uninstalling an app first takes it out of every app member's scope and every outstanding
+  app-member invite (`services.forget_app`): an app member left with no app is removed, an invite left with none is
+  revoked. A scope therefore never names an app that is not installed, and reinstalling under the same key opens
+  to nobody.
 * `tests/test_app_members_never_leak.py` walks every GET as an app member and checks the non-route decisions.
 
 ## Getting into a workspace

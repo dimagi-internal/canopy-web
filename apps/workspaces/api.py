@@ -682,7 +682,8 @@ def create_invite(request: HttpRequest, slug: str, payload: InviteCreateIn) -> S
     `role: "app_member"` (alias `guest`) needs a `scope` (`{"apps": {"<app key>": "<app
     role>"}}`): accepting makes them an app member, who can open exactly those apps at those
     app roles and nothing else of the workspace; what they may do in an app is their app role.
-    Inviting one needs, beside managing members, the right to maintain each app."""
+    Inviting one needs, beside managing members, the right to maintain each app. A full member
+    already reaches every app, so inviting one as an app member is a 409."""
     m = _require(request.user, slug, perms.MEMBERS_MANAGE)
     role = guests.stored_role(payload.role)
     _require_may_manage(m, None, role)
@@ -692,6 +693,12 @@ def create_invite(request: HttpRequest, slug: str, payload: InviteCreateIn) -> S
             scope = guests.validate_scope(slug, payload.scope, by=request.user)
         except guests.ScopeError as exc:
             raise HttpError(exc.status, str(exc)) from exc
+        # Accepting would change nothing for a full member (a grant never narrows anyone), so the
+        # email would promise what it cannot give.
+        invitee = get_user_model().objects.filter(email__iexact=payload.email).first()
+        if invitee is not None and services.member_role(invitee, slug) is not None:
+            raise HttpError(409, "already a member of this workspace, so they reach every app: "
+                                 "give them a role in the app instead")
     elif payload.scope:
         raise HttpError(422, "only an app-member invite carries a scope")
     inv = invites.create_invite(
