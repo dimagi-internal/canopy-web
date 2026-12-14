@@ -27,7 +27,7 @@ from ninja.errors import HttpError
 
 from apps.harness import clis, sensitivity
 
-from . import services
+from . import caller_conversation, services
 from . import send
 
 #: The client nonce is capped where it is used, not in the schemas, so the
@@ -44,12 +44,16 @@ class SendPath:
     # has: its thread is answered by the status line, posted off the enqueue
     # signal, and its tests rely on the turn staying queued.
     inline: bool
+    # canopy's own chat: a whole-agent turn is refused in a caller's conversation
+    # (`caller_conversation.refuse`). A contact's page, a Slack thread and canopy's own
+    # message have nowhere to send a person on to.
+    own_chat: bool = False
 
 
 SEND_PATHS = {
-    "rest": SendPath(http=True, inline=True),
-    "socket": SendPath(http=False, inline=True),
-    "app_view": SendPath(http=True, inline=True),
+    "rest": SendPath(http=True, inline=True, own_chat=True),
+    "socket": SendPath(http=False, inline=True, own_chat=True),
+    "app_view": SendPath(http=True, inline=True, own_chat=True),
     "contact": SendPath(http=True, inline=True),
     "contact_app_view": SendPath(http=True, inline=True),
     "slack": SendPath(http=False, inline=False),
@@ -92,8 +96,11 @@ def send_from(
     REQUIRED for the same reason.
 
     NotInIt (403 on an HTTP path) for a sensitive conversation `reads_content`
-    refuses this sender."""
+    refuses this sender. `caller_conversation.CallerConversation` (409) on canopy's own chat
+    paths for a whole-agent turn in a caller's conversation, before anything is written."""
     spec = SEND_PATHS[path]
+    if spec.own_chat:
+        caller_conversation.refuse(session, initiator=initiator, requested=send_kwargs.get("capability"))
     try:
         # A send that would make the conversation private where it can hold no key is
         # refused before anything changes (`refuse_keyless`): no blanked history.

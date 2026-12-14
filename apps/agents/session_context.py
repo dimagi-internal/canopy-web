@@ -34,6 +34,7 @@ CONTENT_DELETED = Code.CONTENT_DELETED
 CANNOT_WRITE = Code.CANNOT_WRITE
 CLI_NOT_OFFERED = Code.CLI_NOT_OFFERED
 NOT_IN_SENSITIVE = Code.NOT_IN_SENSITIVE
+CALLER_CONVERSATION = Code.CALLER_CONVERSATION
 
 
 @dataclass(frozen=True)
@@ -128,6 +129,15 @@ class SessionContext:
         return tuple(self._session.participants.order_by("user_id").values_list("user_id", "role"))
 
     @cached_property
+    def caller(self) -> str | None:
+        """Whose confined conversation this is, by name ("" when its turns name nobody); None when it is not one."""
+        from apps.canopy_sessions import caller_conversation  # noqa: PLC0415 — it imports the agents app
+
+        if not self._saved_session or self._agent is None or not caller_conversation.is_confined(self._session):
+            return None
+        return caller_conversation.caller_name(self._session)
+
+    @cached_property
     def session_grants(self) -> tuple[SessionGrant, ...]:
         """§ 3.4, the seam. No kind exists now (there is no `session_writer`), so being in a session raises nobody's access. Adding a kind is one builder here, read from
         this session and `self._agent`, and one test; the resolver already applies what this returns."""
@@ -136,7 +146,7 @@ class SessionContext:
     @cached_property
     def send_blocks(self) -> tuple[SendBlock, ...]:
         """§ 3.3, stage 0, in the order the send route asks them."""
-        return _send_blocks(self._session) if self._saved_session else ()
+        return _send_blocks(self) if self._saved_session else ()
 
     @property
     def _saved_session(self) -> bool:
@@ -208,14 +218,23 @@ def _where_it_lives(session) -> str:
     return session.turns.order_by("created_at").values_list("origin", flat=True).first() or ""
 
 
-def _send_blocks(session) -> tuple[SendBlock, ...]:
+def _send_blocks(ctx: SessionContext) -> tuple[SendBlock, ...]:
     from apps.canopy_sessions import access as session_access  # noqa: PLC0415 — access imports the agents app
 
+    from . import turn_context  # noqa: PLC0415 — it imports this module
+
+    session = ctx._session
     agent = session.agent
     blocks = []
     if session_access.is_content_deleted(session):
         blocks.append(SendBlock(refusal_of(CONTENT_DELETED, agent=agent, session=session), ANYONE,
                                 lambda asker: True))
+    if ctx.caller is not None:
+        # Before "you can't write here": for these people that is not what is in the way, and an editor's row
+        # would not fix it.
+        blocks.append(SendBlock(
+            refusal_of(CALLER_CONVERSATION, agent=agent, session=session, caller=ctx.caller), SOME_PEOPLE,
+            lambda asker: asker.user is not None and turn_context.opens_whole_agent(ctx, asker, agent)))
     # Only a signed-in person: a contact's send goes through its own route, with its own ACL.
     blocks.append(SendBlock(refusal_of(CANNOT_WRITE, agent=agent, session=session), SOME_PEOPLE,
                             lambda asker: asker.user is not None

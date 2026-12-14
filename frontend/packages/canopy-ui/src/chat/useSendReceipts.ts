@@ -12,6 +12,13 @@ const SEND_RECEIPT_TIMEOUT_MS = 4_000;
 const NOT_SENT =
   "Not sent: the connection dropped before canopy got it. Your words are kept here, so copy them and send again.";
 
+/** A send the server refused outright: it is not resent. */
+export interface RefusedSend {
+  code: string;
+  text: string;
+  clientId: string;
+}
+
 type Send = (frame: { action: string; data: unknown }) => boolean;
 
 /**
@@ -57,6 +64,7 @@ export function useSendReceipts({
   resendOverHttp,
   sendOverHttp,
   drafts,
+  onRefusedRef,
 }: {
   send: Send;
   setState: Dispatch<SetStateAction<SessionState>>;
@@ -65,6 +73,8 @@ export function useSendReceipts({
   resendOverHttp: MutableRefObject<((text: string, clientId: string) => Promise<unknown>) | undefined>;
   sendOverHttp?: (text: string, clientId: string) => Promise<unknown>;
   drafts: DraftSync;
+  /** Told of a send the server refused, with its reason's code and the words. */
+  onRefusedRef: MutableRefObject<((refused: RefusedSend) => void) | undefined>;
 }) {
   // Sends awaiting the server's receipt: client_id -> {text, timer}.
   const unconfirmedRef = useRef(new Map<string, { text: string; timer: number | null }>());
@@ -98,7 +108,18 @@ export function useSendReceipts({
       if (entry?.timer != null) window.clearTimeout(entry.timer);
       unconfirmedRef.current.delete(frame.data.client_id);
     }
-  }, []);
+    // The server refused this send and says why: final, so it is not resent.
+    const refused = frame.event === "session.error"
+      ? (frame.data.detail as { client_id?: string } | undefined)?.client_id : undefined;
+    const entry = refused ? unconfirmedRef.current.get(refused) : undefined;
+    if (refused && entry && frame.event === "session.error") {
+      if (entry.timer != null) window.clearTimeout(entry.timer);
+      unconfirmedRef.current.delete(refused);
+      const why = frame.data.message;
+      setState((prev) => markSendFailed(prev, refused, why ? `Not sent: ${why}` : NOT_SENT));
+      onRefusedRef.current?.({ code: frame.data.code, text: entry.text, clientId: refused });
+    }
+  }, [onRefusedRef, setState]);
 
   /** The socket closed: a send still waiting for its receipt will not get one on it. */
   const rescueAll = useCallback(() => {

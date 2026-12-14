@@ -19754,7 +19754,14 @@ export interface paths {
         };
         readonly get?: never;
         readonly put?: never;
-        /** Send a message */
+        /**
+         * Send a message
+         * @description Send a message into a session; the reply streams to it.
+         *
+         *     409 `caller_conversation`: this session is confined to what one caller may ask of the
+         *     agent, and your message would run as the whole agent. Nothing is sent. Continue it as
+         *     yourself instead: `POST /api/canopy-sessions/{session_id}/continue`.
+         */
         readonly post: operations["canopy_sessions_send"];
         readonly delete?: never;
         readonly options?: never;
@@ -19773,6 +19780,33 @@ export interface paths {
         readonly put?: never;
         /** Re-pin a session's oldest queued turn to a runner */
         readonly post: operations["place"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/{session_id}/continue": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Continue a caller's conversation as yourself
+         * @description Start your own session with the same agent from a conversation that is confined to
+         *     what its caller may ask. Its first message is `text`, with the earlier conversation
+         *     quoted for reference. Only you are in the new session; it records the conversation it
+         *     came from, which is left as it is.
+         *
+         *     For a person who can read the conversation and may use the whole agent (403 otherwise).
+         *     403 for a conversation holding a host's sensitive data. 409 for a review chat, one whose
+         *     content was deleted, or one that is not confined to a caller (write in it, or fork it).
+         */
+        readonly post: operations["continue_session"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -56164,6 +56198,17 @@ export interface components {
             readonly placement: string;
         };
         /**
+         * ContinueIn
+         * @description Body for POST /{session_id}/continue.
+         */
+        readonly ContinueIn: {
+            /**
+             * Text
+             * @default
+             */
+            readonly text: string;
+        };
+        /**
          * ForkIn
          * @description Body for POST /{session_id}/fork.
          */
@@ -57891,6 +57936,8 @@ export interface components {
              * @default
              */
             readonly sensitive_requirement: string;
+            /** Caller */
+            readonly caller?: string | null;
             /**
              * Is Review
              * @default false
@@ -89210,6 +89257,15 @@ export interface operations {
                     readonly "application/json": components["schemas"]["SendOut"];
                 };
             };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readonly place: {
@@ -89234,6 +89290,50 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["TurnOutMinimal"];
+                };
+            };
+        };
+    };
+    readonly continue_session: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly session_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ContinueIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SessionOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

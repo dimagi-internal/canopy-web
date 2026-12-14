@@ -34,6 +34,15 @@ export interface PendingAttachment {
   error?: string;
 }
 
+/** Send does something other than send here (the host's `onSend` decides what):
+ *  its own words on the button and in the empty box, and it may be pressed with
+ *  nothing typed. It needs no live socket and no server draft. */
+export interface SendAs {
+  label: string;
+  placeholder: string;
+  busy?: boolean;
+}
+
 interface Props {
   draft: Draft | null;
   /** Live socket. Typing never depends on this; SENDING does — see canSend. */
@@ -99,6 +108,8 @@ interface Props {
   /** Replace what is in the box with `text` and focus it, once per `seq`
    *  ("Edit and resend"). */
   prefill?: { text: string; seq: number } | null;
+  /** Send means something else here: see `SendAs`. */
+  sendAs?: SendAs;
 }
 
 /** The drag type a host puts on something the composer should type in where it
@@ -135,6 +146,7 @@ export function SendBox({
   onTypingVisibilityChange,
   slashCommands,
   prefill,
+  sendAs,
 }: Props) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -218,17 +230,18 @@ export function SendBox({
   // the box and lose the message outright. Sending stays available while the
   // agent is replying — a send made mid-reply is QUEUED, not blocked, and
   // <QueuedRows> is what shows it landed.
-  const canSend =
-    connected &&
-    draft != null &&
-    body.trim().length > 0 &&
-    !blocked &&
-    !attachmentsUploading;
+  const canSend = sendAs
+    ? !blocked && !sendAs.busy
+    : connected &&
+      draft != null &&
+      body.trim().length > 0 &&
+      !blocked &&
+      !attachmentsUploading;
   // A send asked for while the chat is still connecting (no live socket, or no
   // server draft yet) is remembered and goes the moment it can. Dropping the
   // keypress left the words in the box with nothing saying they were not sent.
   const sendWhenReady =
-    !canSend && body.trim().length > 0 && !blocked && !attachmentsUploading &&
+    !sendAs && !canSend && body.trim().length > 0 && !blocked && !attachmentsUploading &&
     (!connected || draft == null);
   const [waitingToSend, setWaitingToSend] = useState(false);
 
@@ -377,7 +390,8 @@ export function SendBox({
     }
     if (e.key === "Enter" && !e.shiftKey && !isComposing) {
       e.preventDefault();
-      requestSend();
+      // With nothing typed only the button acts, and only where `sendAs` lets it.
+      if (body.trim()) requestSend();
     }
     // Esc stops the agent, as it does in Claude Code and emdash — the same as
     // pressing Stop. Only while there is something to stop, so Esc stays free
@@ -396,6 +410,8 @@ export function SendBox({
 
   const placeholder = blocked
     ? disabledReason
+    : sendAs
+      ? sendAs.placeholder
     : !draft
       ? "Type a message… (connecting…)"
       : isStreaming
@@ -612,7 +628,7 @@ export function SendBox({
             disabled={!canSend && !sendWhenReady}
             onClick={requestSend}
           >
-            send
+            {sendAs?.label ?? "send"}
           </Button>
         </div>
       </div>

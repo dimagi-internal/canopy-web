@@ -95,7 +95,8 @@ host metadata, reset), `transcript_read`, `transcript_ingest`, `placement`
   silently downgrade it.
 - **Every send path sends through `send_paths.py::send_from`** (REST, socket, app
   views, contact API, Slack): it stamps the site's runner requirements, caps the client
-  nonce, turns a refusal into a 422 on an HTTP route and runs the dev stub inline; what
+  nonce, turns a refusal into a 422 on an HTTP route, refuses a whole-agent turn in a caller's
+  conversation on canopy's own chat paths (409) and runs the dev stub inline; what
   differs per path is a row of `send_paths.SEND_PATHS`. Who may send, the initiator and
   route-only follow-ups stay at the route (`tests/test_one_chat_send_path.py`).
   `runner_requirements` has no default: every send path a site's token can reach passes

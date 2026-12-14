@@ -857,3 +857,29 @@ describe("SendBox — the host's own controls", () => {
     expect(buttons.slice(-2)).toEqual(["Canopy AI", "send"]);
   });
 });
+
+describe("SendBox: the button does something other than send", () => {
+  const sendAs = { label: "Work on this myself", placeholder: "What should Eva do?" };
+
+  it("says so, and works with nothing typed and no draft or socket", () => {
+    const { onSend, textarea } = setup({ sendAs, connected: false, draft: null });
+    expect(screen.getByTestId("send").textContent).toBe("Work on this myself");
+    expect(textarea().placeholder).toBe("What should Eva do?");
+    fireEvent.click(screen.getByTestId("send"));
+    expect(onSend).toHaveBeenCalledWith("");
+  });
+
+  it("Enter carries what is typed, and does nothing in an empty box", () => {
+    const { onSend, textarea } = setup({ sendAs });
+    fireEvent.keyDown(textarea(), { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.change(textarea(), { target: { value: "look in Salesforce" } });
+    fireEvent.keyDown(textarea(), { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("look in Salesforce");
+  });
+
+  it("is held while the host is busy", () => {
+    setup({ sendAs: { ...sendAs, busy: true } });
+    expect((screen.getByTestId("send") as HTMLButtonElement).disabled).toBe(true);
+  });
+});

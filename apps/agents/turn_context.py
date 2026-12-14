@@ -632,6 +632,13 @@ def _send_refusal(session_ctx, asker: Asker, turn, trace: list) -> Refusal | Non
     return block.refusal if block is not None else None
 
 
+def opens_whole_agent(session_ctx, asker: Asker, agent) -> bool:
+    """Whether a message from `asker` here would run as the whole agent, stage 0 aside: what a send block that is
+    ABOUT that answer asks (`session_context`, a caller's conversation), where asking for the Turn Context would ask
+    the block again."""
+    return agent is not None and _rules(agent, asker, session_ctx, None, None, []).access == FULL
+
+
 def _relationship_without_agent(asker: Asker, session_ctx, turn) -> str:
     if turn is not None:
         return cc.relationship(turn, None)

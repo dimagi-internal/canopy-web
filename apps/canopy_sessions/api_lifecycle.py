@@ -22,6 +22,7 @@ from apps.workspaces.models import Workspace
 from . import (
     access,
     content_deletion,
+    continue_as_yourself,
     control,
     conversation_keys,
     filing,
@@ -34,6 +35,7 @@ from . import (
 from . import send as cs_send
 from .models import Session
 from .schemas import (
+    ContinueIn,
     ForkIn,
     MenuAnswerIn,
     MessageOut,
@@ -380,9 +382,14 @@ def move_session(request: HttpRequest, session_id: uuid.UUID, payload: SessionMo
     return session_out(session, viewer=request.user)
 
 
-@router.post("/{session_id}/send", response=SendOut, summary="Send a message")
+@router.post("/{session_id}/send", response={200: SendOut, **refusals(409)}, summary="Send a message")
 @gate("session-acl", kind="conversation")  # write
 def send(request: HttpRequest, session_id: uuid.UUID, payload: SendIn):
+    """Send a message into a session; the reply streams to it.
+
+    409 `caller_conversation`: this session is confined to what one caller may ask of the
+    agent, and your message would run as the whole agent. Nothing is sent. Continue it as
+    yourself instead: `POST /api/canopy-sessions/{session_id}/continue`."""
     session = _session_or_404(request, session_id, write=True)
     if not payload.text.strip():
         raise HttpError(422, "message text is required")
@@ -422,6 +429,29 @@ def place(request: HttpRequest, session_id: uuid.UUID, payload: PlaceIn):
     except ValueError as exc:
         raise HttpError(422, str(exc))
     return turn
+
+
+@router.post("/{session_id}/continue", response={200: SessionOut, **refusals(403, 409)},
+             summary="Continue a caller's conversation as yourself")
+# Reading the source is enough: nothing is written in it. What the new session may do is the
+# rule's answer for this person, and it must be the whole agent (`continue_as_yourself.start`).
+@gate("session-acl", kind="conversation")
+def continue_session(request: HttpRequest, session_id: uuid.UUID, payload: ContinueIn):
+    """Start your own session with the same agent from a conversation that is confined to
+    what its caller may ask. Its first message is `text`, with the earlier conversation
+    quoted for reference. Only you are in the new session; it records the conversation it
+    came from, which is left as it is.
+
+    For a person who can read the conversation and may use the whole agent (403 otherwise).
+    403 for a conversation holding a host's sensitive data. 409 for a review chat, one whose
+    content was deleted, or one that is not confined to a caller (write in it, or fork it)."""
+    source = _session_or_404(request, session_id)
+    session = continue_as_yourself.start(
+        source, request.user, text=payload.text,
+        initiator=who.for_request(request, via=who.channel(request, "chat")),
+        chat_surface=sensitivity.request_is_chat_surface(request),
+        runner_requirements=getattr(request, "runner_requirements", ()))
+    return session_out(session, viewer=request.user)
 
 
 @router.post("/{session_id}/fork", response=SessionOut, summary="Fork a session from a message")

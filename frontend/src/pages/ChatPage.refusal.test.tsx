@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,20 +10,32 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  * not be read refuses nothing: the server still decides on send.
  */
 
-let panelProps: { banner?: ReactNode; disabledReason?: string } = {}
+interface PanelProps {
+  banner?: ReactNode
+  disabledReason?: string
+  sendAs?: { label: string }
+  putBack?: { text: string } | null
+  onAttach?: unknown
+  onSend?: (body: string) => void
+  onUpdateDraft?: (body: string) => void
+}
+let panelProps: PanelProps = {}
+let onSendRefused: ((r: { code: string; text: string; clientId: string }) => void) | undefined
+const sendChat = vi.fn()
+const updateDraft = vi.fn()
 vi.mock('canopy-ui/chat', async (orig) => {
   const real = await orig<typeof import('canopy-ui/chat')>()
   return {
     ...real,
-    ChatPanel: (props: { banner?: ReactNode; disabledReason?: string }) => {
+    ChatPanel: (props: PanelProps) => {
       panelProps = props
       return <div data-testid="chat-panel">{props.banner}<span data-testid="disabled">{props.disabledReason ?? ''}</span></div>
     },
-    useSessionSocket: () => ({
+    useSessionSocket: (opts: { onSendRefused?: typeof onSendRefused }) => ((onSendRefused = opts.onSendRefused), {
       state: { messages: [], activity: 'idle', menu: null, participants: [], presence_user_ids: [],
                current_user_id: 1, active_draft: null },
-      connected: true, synced: true, awaitingReply: false, sendChat: vi.fn(), stopChat: vi.fn(),
-      unqueueChat: vi.fn(), updateDraft: vi.fn(), takeOverDraft: vi.fn(), discardDraft: vi.fn(),
+      connected: true, synced: true, awaitingReply: false, sendChat, stopChat: vi.fn(),
+      unqueueChat: vi.fn(), updateDraft, takeOverDraft: vi.fn(), discardDraft: vi.fn(),
       prependMessages: vi.fn(), noteLocalSend: vi.fn(), typingVisibility: 'live', setTypingVisibility: vi.fn(),
     }),
   }
@@ -38,12 +50,14 @@ const REFUSAL = {
 }
 const getSession = vi.fn()
 const getSessionContext = vi.fn()
+const continueSession = vi.fn()
 vi.mock('@/api/chat', async (orig) => {
   const real = await orig<typeof import('@/api/chat')>()
   return {
     ...real,
     getSession: (...a: unknown[]) => getSession(...a),
     getSessionContext: (...a: unknown[]) => getSessionContext(...a),
+    continueSession: (...a: unknown[]) => continueSession(...a),
     listSlashCommands: async () => [],
     attachSession: async () => undefined,
     detachSession: async () => undefined,
@@ -111,5 +125,62 @@ describe('the composer before you type', () => {
     page()
     await waitFor(() => expect(getSessionContext).toHaveBeenCalled())
     expect(screen.queryByTestId('composer-refusal')).toBeNull()
+  })
+})
+
+describe("a conversation confined to its caller, opened by someone who has the whole agent", () => {
+  const CALLERS = {
+    session_context: { caller: 'Otto' }, withheld: '',
+    turn_context: { access: 'refused', refusal: { code: 'caller_conversation', why: "this is Otto's", how_to_fix: 'x' } },
+  }
+  const ALLOWED = { session_context: {}, withheld: '', turn_context: { access: 'full', refusal: null } }
+  const pageWithSessions = () => render(
+    <MemoryRouter initialEntries={['/ide/s1']}>
+      <Routes>
+        <Route path="/ide/:id" element={<ChatPage compact sessionPath={(s) => `/opened/${s.id}`} />} />
+        <Route path="/opened/:id" element={<p>opened</p>} />
+      </Routes>
+    </MemoryRouter>,
+  )
+
+  it('labels it read-only and offers one action, which carries what was typed into a new session', async () => {
+    getSessionContext.mockResolvedValue(CALLERS)
+    continueSession.mockResolvedValue({ id: 's2', workspace: 'w1' })
+    pageWithSessions()
+    const label = await screen.findByTestId('caller-conversation-label')
+    expect(label.textContent).toMatch(/^Otto's conversation with .+\. Read-only\.$/)
+    expect(panelProps.sendAs?.label).toBe('Work on this myself')
+    expect(panelProps.disabledReason).toBeUndefined()
+    expect(screen.queryByTestId('composer-refusal')).toBeNull()
+    // Nothing typed here reaches this conversation or its people.
+    panelProps.onUpdateDraft?.('look in')
+    expect(updateDraft).not.toHaveBeenCalled()
+    expect(panelProps.onAttach).toBeUndefined()
+    act(() => panelProps.onSend?.(' look in Salesforce '))
+    await screen.findByText('opened')
+    expect(continueSession).toHaveBeenCalledWith('s1', 'look in Salesforce')
+    expect(sendChat).not.toHaveBeenCalled()
+  })
+
+  it('a failure says why and puts the words back', async () => {
+    getSessionContext.mockResolvedValue(CALLERS)
+    continueSession.mockRejectedValue(new Error('offline'))
+    pageWithSessions()
+    await screen.findByTestId('caller-conversation-label')
+    act(() => panelProps.onSend?.('look'))
+    expect((await screen.findByRole('alert')).textContent).toContain('Your words are still in the box')
+    expect(panelProps.putBack?.text).toBe('look')
+  })
+
+  it('a page that was out of date learns it from the refused send, and keeps the words', async () => {
+    getSessionContext.mockResolvedValue(ALLOWED)
+    pageWithSessions()
+    await waitFor(() => expect(getSessionContext).toHaveBeenCalledTimes(1))
+    expect(panelProps.sendAs).toBeUndefined()
+    getSessionContext.mockResolvedValue(CALLERS)
+    act(() => onSendRefused?.({ code: 'caller_conversation', text: 'look', clientId: 'c1' }))
+    await screen.findByTestId('caller-conversation-label')
+    expect(panelProps.putBack?.text).toBe('look')
+    expect(panelProps.sendAs?.label).toBe('Work on this myself')
   })
 })

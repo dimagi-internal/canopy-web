@@ -77,6 +77,7 @@ def session_context(ctx, *, sees_page: bool = True) -> dict:
         "page": ctx.page if sees_page else "",
         "sensitive": ctx.sensitive,
         "sensitive_requirement": ctx.sensitive_requirement,
+        "caller": ctx.caller,
         "is_review": ctx.is_review,
         "review_of": None if ctx.review_of is None else str(ctx.review_of),
         "audience": _people(ctx.audience),

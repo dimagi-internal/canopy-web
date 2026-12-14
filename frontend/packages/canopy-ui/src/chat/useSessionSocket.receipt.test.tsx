@@ -258,3 +258,29 @@ describe('a send carries its own text and waits for a receipt', () => {
     ])
   })
 })
+
+describe('a send the server refuses with a reason', () => {
+  it('is marked not sent with that reason at once, told to the host, and never resent', async () => {
+    const resend = vi.fn().mockResolvedValue({})
+    const onSendRefused = vi.fn()
+    const hook = renderHook(() =>
+      useSessionSocket({ sessionId: 's1', wsUrl, resendOverHttp: resend, onSendRefused }))
+    act(() => {
+      FakeSocket.last!.onopen?.()
+      FakeSocket.last!.receive(SNAPSHOT)
+    })
+    act(() => hook.result.current.sendChat('look'))
+    const { client_id } = sentSend()
+    act(() => FakeSocket.last!.receive({
+      event: 'session.error', data: { code: 'caller_conversation', message: "this is Otto's", detail: { client_id } },
+    }))
+    await act(async () => {
+      vi.advanceTimersByTime(10_000)
+      await Promise.resolve()
+    })
+    expect(resend).not.toHaveBeenCalled()
+    const row = hook.result.current.state.messages.at(-1)!
+    expect([row.status, row.error_detail]).toEqual(['error', "Not sent: this is Otto's"])
+    expect(onSendRefused).toHaveBeenCalledWith({ code: 'caller_conversation', text: 'look', clientId: client_id })
+  })
+})
