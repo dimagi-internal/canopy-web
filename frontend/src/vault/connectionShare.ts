@@ -19,11 +19,34 @@
  *
  * Plaintext tokens stay inside this module: `openForOwner` answers only the account and
  * the verified statement. Read a stored statement from there, never from `state.statement`.
+ *
+ * Connections v3 (RSA-4096, `docs/vault/connections-v3/`; the v3 primitives are
+ * `connectionShareV3.ts`): a stored v3 statement is verified by the owner's RSA key, the one this
+ * unlock holds (`Unlocked.rsa`); a `zks3` envelope is read under its v3 writer signature. A share
+ * is written as v3 when everything it reaches can take it (`shareFormat`), else as v1 exactly as
+ * before; once the stored statement is v3 it is always v3, leaving out what cannot read it.
  */
 import type { ShareIn, ShareStateOut } from '@/api/connections'
 import type { ZkRecipientsOut } from '@/api/vault'
+import {
+  checkedSigV3,
+  checkedStatementV3,
+  isV3Value,
+  machineAllowedV3,
+  ownerWriter,
+  sealedEntriesV3,
+  signStatementV3,
+  v3EndorserJkt,
+  verifyStatementV3,
+  writerSigV3,
+  writerSigVerifies,
+  type SealedEntryV3,
+  type StatementV3,
+} from './connectionShareV3'
+import { verifyRsaBinding } from './keysetV3'
 import { assess, loadPins, type Assessment, type Endorser, type Pins } from './trust'
 import type { Unlocked } from './userKey'
+import { sealTo, type WriteTarget } from './writers'
 import {
   b64u,
   ecdhZ,
@@ -45,7 +68,7 @@ import {
   type Recipient,
   type SealedEntry,
 } from './zk'
-import { openSealedValue, verifyEndorsement } from './registry'
+import { ECDH_ES, RSA_OAEP_4096, kid, openSealedValue, verifyEndorsement, type RsaJwk } from './registry'
 
 type Jwk = { x?: string; y?: string }
 type Json = Record<string, unknown>
@@ -56,13 +79,13 @@ const dec = new TextDecoder()
 
 const STATEMENT_PREFIX = 'canopy-connections/v1/grant|'
 const KV = 0
-const MAX_LISTED = 64
+export const MAX_LISTED = 64
 
-const ACCOUNT_ID = /^[\x21\x23-\x5b\x5d-\x7e]{1,255}$/
-const DECIMAL_ID = /^[1-9][0-9]*$/
-const THUMBPRINT = /^[A-Za-z0-9_-]{43}$/
-const DIGEST = /^[0-9a-f]{64}$/
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+export const ACCOUNT_ID = /^[\x21\x23-\x5b\x5d-\x7e]{1,255}$/
+export const DECIMAL_ID = /^[1-9][0-9]*$/
+export const THUMBPRINT = /^[A-Za-z0-9_-]{43}$/
+export const DIGEST = /^[0-9a-f]{64}$/
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const DNS_LABELS = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const LOGIN_HOSTS = ['login.salesforce.com', 'test.salesforce.com']
 const MY_DOMAIN = '.my.salesforce.com'
@@ -98,6 +121,10 @@ export interface Statement {
   canopy_web?: string
 }
 
+export type { StatementV3 }
+/** A stored statement, by its format: v1 (P-256) or v3 (RSA-4096). */
+export type AnyStatement = Statement | StatementV3
+
 export interface OpenedAccount { account_id: string; instance_url: string; provider: string }
 /** `canopyWeb`: the owner lets canopy-web use this connection itself, with nobody present. */
 export interface ShareChoice { agents: string[]; myComputers: string[]; canopyWeb?: boolean }
@@ -115,13 +142,29 @@ export interface Trust {
   keys: Map<string, Jwk>
   /** Agent id → its `vault/trust.ts` verdict on that agent's machines. */
   assessments: Map<string, Assessment>
+  /** What a v3 share could seal to, checked once here so choosing stays synchronous. */
+  v3: TrustV3
+}
+
+/** The keys a v3 share needs, each checked by this browser (connections v3). */
+export interface TrustV3 {
+  /** The owner's RSA key in hand (`Unlocked.rsa`), when it is the one canopy-web names for them
+   *  (`owner_rsa`) and their P-256 key binds it; why not otherwise. */
+  owner: { kid: string; publicJwk: RsaJwk; binding: Record<string, unknown> } | { why: string; code: string }
+  /** canopy-web's RSA recipient and signing keys, each matching its kid; null when it has none usable. */
+  server: { kid: string; publicJwk: RsaJwk; signerKid: string } | null
+  /** Each of the owner's own computers by ECDH thumbprint: its approved RSA key (kid checked),
+   *  null when it has none, `bad` when the key does not match its kid. */
+  computers: Map<string, { kid: string; publicJwk: RsaJwk } | null | 'bad'>
+  /** Valid endorsements v3 of a machine's key, by a person this browser trusts (or the owner). */
+  vouches: { agentId: string; target: string; jkt: string }[]
 }
 
 // ---- the grant statement (contract §0.3) ------------------------------------------------
 
-const badStatement = (detail: string) => new ShareRefused('bad-statement', `The grant statement ${detail}.`)
+export const badStatement = (detail: string) => new ShareRefused('bad-statement', `The grant statement ${detail}.`)
 
-function sortedUnique(items: unknown, pattern: RegExp, what: string): string[] {
+export function sortedUnique(items: unknown, pattern: RegExp, what: string): string[] {
   if (!Array.isArray(items) || items.length > MAX_LISTED) throw badStatement(`lists more than ${MAX_LISTED} ${what}`)
   if (!items.every((i) => typeof i === 'string' && pattern.test(i))) throw badStatement(`has a malformed entry in ${what}`)
   const want = [...new Set(items as string[])].sort()
@@ -170,7 +213,7 @@ export async function verifyStatement(st: Statement, sig: string, signerPub: Jwk
 // ---- writer MACs (contract §0.4) --------------------------------------------------------
 
 /** `json.dumps(v, sort_keys=True, separators=(",", ":"))`: sorted keys, and non-ASCII escaped. */
-function pythonJson(value: unknown): string {
+export function pythonJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(pythonJson).join(',')}]`
   if (value && typeof value === 'object') {
     const o = value as Json
@@ -288,8 +331,10 @@ async function checkedSig(sig: unknown, entries: SealedEntry[]): Promise<{ by: B
  *  exact key for an agent it lists, by the owner or someone it names. The statement says
  *  who may vouch here, not this browser's pins: this is the check every machine makes.
  *  `stored` has passed `storedStatement`, so it is the owner's own word. */
-async function deviceAllowed(thumb: string, state: ShareStateOut, stored: Statement | null, ownerJkt: string): Promise<boolean> {
-  if (!stored) return false
+async function deviceAllowed(thumb: string, state: ShareStateOut, stored: AnyStatement | null, ownerJkt: string): Promise<boolean> {
+  // A v3 statement names machines by the keys v3 writers sign with (`authenticateV3`): a v1 MAC
+  // from a machine counts under it only while unshared, as any device writer's does.
+  if (!stored || stored.v !== 1) return false
   if (stored.canopy_web === thumb) return true
   if (stored.my_computers.includes(thumb)) return true
   const vouchers = new Set([ownerJkt, ...stored.endorsers])
@@ -311,7 +356,7 @@ async function deviceAllowed(thumb: string, state: ShareStateOut, stored: Statem
 const whileUnshared = (state: ShareStateOut): boolean => state.state === 'unshared'
 
 /** Refuse unless `sig` proves who wrote this recipient's entry, and they may have. */
-async function authenticate(state: ShareStateOut, stored: Statement | null, owner: OwnerKey, me: Unlocked, name: Name,
+async function authenticate(state: ShareStateOut, stored: AnyStatement | null, owner: OwnerKey, me: Unlocked, name: Name,
                             entries: SealedEntry[], entry: SealedEntry, sig: unknown): Promise<void> {
   const { by, expect, macs } = await checkedSig(sig, entries)
   const thumb = await jkt(by.public_jwk)
@@ -325,6 +370,35 @@ async function authenticate(state: ShareStateOut, stored: Statement | null, owne
   const allowed = by.kind === 'member'
     ? by.target === owner.userId && thumb === owner.jkt
     : whileUnshared(state) || await deviceAllowed(thumb, state, stored, owner.jkt)
+  if (!allowed) throw new ShareRefused('bad-writer', 'This connection’s envelope was written by someone it does not allow.')
+}
+
+const noRsa = () => new ShareRefused('no-rsa',
+  'This connection is sealed with your RSA-4096 key, which this unlock did not open. Unlock your vault key again.')
+
+/** `authenticate` for a `zks3` envelope (connections v3 §4): `sig` is a v3 writer signature that
+ *  lists the owner's own entry as stored and verifies, by a writer the statement allows: the owner
+ *  by the RSA key in hand; canopy-web by the two kids the owner's v3 statement names; a machine by
+ *  its own key, one of `my_computers` or vouched for by endorsement v3. A device writer needs a v3
+ *  statement the owner signed: there is no unsigned exception for a v3 envelope. */
+async function authenticateV3(state: ShareStateOut, stored: AnyStatement | null, owner: OwnerKey, me: Unlocked,
+                              name: Name, value: string, entry: SealedEntryV3, sig: unknown): Promise<void> {
+  const s = await checkedSigV3(sig)
+  if (!(await writerSigVerifies(state.binding, name, value, s, entry.kind, entry.target))) {
+    throw new ShareRefused('bad-mac', 'Whoever wrote this connection’s envelope cannot be proven.')
+  }
+  const writerKid = await kid(s.by.public_jwk)
+  let allowed: boolean
+  if (s.by.kind === 'member') {
+    if (!me.rsa) throw noRsa()
+    allowed = s.by.target === owner.userId && writerKid === me.rsa.kid
+  } else if (!stored || stored.v !== 3) {
+    allowed = false
+  } else if (stored.canopy_web && s.by.target === stored.canopy_web) {
+    allowed = writerKid === stored.canopy_web_signer
+  } else {
+    allowed = writerKid === s.by.target && await machineAllowedV3(s.by.target, state, stored, owner.jkt)
+  }
   if (!allowed) throw new ShareRefused('bad-writer', 'This connection’s envelope was written by someone it does not allow.')
 }
 
@@ -357,7 +431,7 @@ function parsed(text: string, name: Name): Json {
   throw badPlaintext(name)
 }
 
-function checkFloor(plain: Json, name: Name, stored: Statement | null): void {
+function checkFloor(plain: Json, name: Name, stored: AnyStatement | null): void {
   if (!Number.isSafeInteger(plain.statement_floor) || (plain.statement_floor as number) < 0) throw badPlaintext(name)
   if ((stored?.version ?? 0) < (plain.statement_floor as number)) {
     throw new ShareRefused('statement-below-floor',
@@ -365,31 +439,65 @@ function checkFloor(plain: Json, name: Name, stored: Statement | null): void {
   }
 }
 
-interface Opened { owner: OwnerKey; stored: Statement | null; refresh: Json; access: Json | null }
+interface Opened { owner: OwnerKey; stored: AnyStatement | null; refresh: Json; access: Json | null }
 
 /** The stored statement, once it is the owner's: about this connection and account, and
  *  signed by the key in hand. `readRefresh` then refuses any envelope whose sealed
  *  `owner_key` is not that key's thumbprint, and nothing leaves `readAll` before both pass.
- *  A real row always has both: a share writes them together and a reconnect leaves them. */
-async function storedStatement(state: ShareStateOut, owner: OwnerKey): Promise<Statement | null> {
+ *  A real row always has both: a share writes them together and a reconnect leaves them.
+ *  A v3 statement is the owner's RSA key's word: the one this unlock holds, which must be
+ *  the one canopy-web names for them and the one the statement says signed it. */
+async function storedStatement(state: ShareStateOut, owner: OwnerKey, me: Unlocked): Promise<AnyStatement | null> {
   if (!state.statement) return null
-  const st = checkedStatement(state.statement)
+  const v3 = (state.statement as Json).v === 3
+  const st: AnyStatement = v3 ? checkedStatementV3(state.statement) : checkedStatement(state.statement)
   if (st.connection !== state.id) throw badStatement('names another connection')
   if (st.account_id !== state.account_id) throw badStatement('names another account')
-  if (!state.statement_sig || !(await verifyStatement(st, state.statement_sig, owner.publicJwk))) {
+  let ok: boolean
+  if (st.v === 3) {
+    if (!me.rsa) throw noRsa()
+    if (st.by_kid !== me.rsa.kid || state.owner_rsa?.kid !== me.rsa.kid) {
+      throw new ShareRefused('bad-owner-rsa', 'canopy-web names another RSA key as yours for this connection.')
+    }
+    ok = !!state.statement_sig && await verifyStatementV3(st, state.statement_sig, me.rsa.publicJwk)
+  } else {
+    ok = !!state.statement_sig && await verifyStatement(st, state.statement_sig, owner.publicJwk)
+  }
+  if (!ok) {
     throw new ShareRefused('bad-statement-sig', 'You did not sign the grant statement canopy-web shows for this connection.')
   }
   return st
 }
 
-async function readRefresh(state: ShareStateOut, stored: Statement | null, owner: OwnerKey, me: Unlocked): Promise<Json> {
-  const entries = sealedEntries(state.sealed)
+/** Prove the writer of `value`'s entry for the owner, by its format: a `zks3` value by its v3
+ *  writer signature, anything else by v1's MACs. Returns false when the owner has no entry. */
+async function provenForOwner(state: ShareStateOut, stored: AnyStatement | null, owner: OwnerKey, me: Unlocked,
+                              name: Name, value: string, sig: unknown, unsignedOk: boolean): Promise<boolean> {
+  if (isV3Value(value)) {
+    const entry = sealedEntriesV3(value).find((e) => e.kind === 'member' && e.target === owner.userId)
+    if (!entry) return false
+    if (entry.alg === RSA_OAEP_4096 && !me.rsa) throw noRsa()
+    if (!sig) throw new ShareRefused('unsigned', `Nobody vouches for this connection’s ${name} envelope.`)
+    await authenticateV3(state, stored, owner, me, name, value, entry, sig)
+    return true
+  }
+  const entries = sealedEntries(value)
   const entry = entries.find((e) => e.kind === 'member' && e.target === owner.userId)
-  if (!entry) throw new ShareRefused('not-for-me', 'This connection is not sealed to your vault key.')
-  if (state.sealed_sig) {
-    await authenticate(state, stored, owner, me, 'refresh', entries, entry, state.sealed_sig)
-  } else if (state.state !== 'unshared') {
-    throw new ShareRefused('unsigned', 'Nobody vouches for this connection’s envelope, and it is already shared.')
+  if (!entry) return false
+  if (sig) {
+    await authenticate(state, stored, owner, me, name, entries, entry, sig)
+  } else if (!unsignedOk) {
+    throw new ShareRefused('unsigned', name === 'refresh'
+      ? 'Nobody vouches for this connection’s envelope, and it is already shared.'
+      : 'Nobody vouches for this connection’s access envelope.')
+  }
+  return true
+}
+
+async function readRefresh(state: ShareStateOut, stored: AnyStatement | null, owner: OwnerKey, me: Unlocked): Promise<Json> {
+  if (!(await provenForOwner(state, stored, owner, me, 'refresh', state.sealed, state.sealed_sig,
+                             state.state === 'unshared'))) {
+    throw new ShareRefused('not-for-me', 'This connection is not sealed to your vault key.')
   }
   let text: string
   try {
@@ -411,19 +519,16 @@ async function readRefresh(state: ShareStateOut, stored: Statement | null, owner
 
 /** The opened `access`, or null when there is none for the owner to re-seal. What the owner
  *  cannot open is left out of a share; what they can, but that does not belong, is refused. */
-async function readAccess(state: ShareStateOut, stored: Statement | null, owner: OwnerKey, me: Unlocked,
+async function readAccess(state: ShareStateOut, stored: AnyStatement | null, owner: OwnerKey, me: Unlocked,
                           refresh: Json): Promise<Json | null> {
   if (!state.access_sealed) return null
-  let entries: SealedEntry[]
   try {
-    entries = sealedEntries(state.access_sealed)
+    if (isV3Value(state.access_sealed)) sealedEntriesV3(state.access_sealed)
+    else sealedEntries(state.access_sealed)
   } catch {
     return null
   }
-  const entry = entries.find((e) => e.kind === 'member' && e.target === owner.userId)
-  if (!entry) return null
-  if (!state.access_sig) throw new ShareRefused('unsigned', 'Nobody vouches for this connection’s access envelope.')
-  await authenticate(state, stored, owner, me, 'access', entries, entry, state.access_sig)
+  if (!(await provenForOwner(state, stored, owner, me, 'access', state.access_sealed, state.access_sig, false))) return null
   let text: string
   try {
     text = await openSealedValue(state.access_sealed, state.binding, 'access', 'member', owner.userId, me)
@@ -461,20 +566,31 @@ async function readAll(state: ShareStateOut, me: Unlocked): Promise<Opened> {
   if (!UUID.test(state.id) || state.binding !== `connection:${state.id}`) {
     throw new ShareRefused('bad-binding', 'This connection’s binding is not its own.')
   }
-  const stored = await storedStatement(state, owner)
+  const stored = await storedStatement(state, owner, me)
   const refresh = await readRefresh(state, stored, owner, me)
   return { owner, stored, refresh, access: await readAccess(state, stored, owner, me, refresh) }
 }
 
 /** Open the connection enough to say which account it is and what its owner last signed
  *  (null before the first share). The token stays in here: `buildShare` opens it again
- *  with the same unlocked key. */
+ *  with the same unlocked key. A v3 statement names the owner's computers by their v3 keys:
+ *  `signedComputers` says which candidates those are. */
 export async function openForOwner(state: ShareStateOut, me: Unlocked):
-    Promise<{ account: OpenedAccount; statement: Statement | null }> {
+    Promise<{ account: OpenedAccount; statement: AnyStatement | null }> {
   const { refresh, stored } = await readAll(state, me)
   return { account: { account_id: refresh.account_id as string, instance_url: refresh.instance_url as string,
                       provider: refresh.provider as string },
            statement: stored }
+}
+
+/** The owner's computers a signed statement names, as the candidates call them (their ECDH
+ *  thumbprint, what `ShareChoice.myComputers` holds). A v3 statement names one by its RSA kid,
+ *  or by its ECDH thumbprint while it has no RSA key; one no candidate matches is kept as named. */
+export function signedComputers(state: ShareStateOut, statement: { v?: number; my_computers: string[] } | null): string[] {
+  if (!statement) return []
+  if (statement.v !== 3) return [...statement.my_computers]
+  const mine = state.candidates.filter((c) => c.kind === 'device' && !c.agent_id && c.mine)
+  return statement.my_computers.map((k) => mine.find((c) => (c.rsa_kid || c.target) === k)?.target ?? k)
 }
 
 // ---- who may read it (contract §0.5, R14) ------------------------------------------------
@@ -499,7 +615,12 @@ export async function trustFor(state: ShareStateOut, me: Unlocked, opts: { pins?
     keys.set(c.target, c.public_jwk as Jwk)
     if (!c.agent_id) continue
     const rows = byAgent.get(c.agent_id) ?? []
-    rows.push({ kind: 'device', target: c.target, label: c.runner_name, public_jwk: c.public_jwk, key_jkt: c.target } as never)
+    // A machine's RSA key goes to `assess` too: it is trusted (`sealTo[].rsa`) only through an
+    // endorsement v3 of that exact key by someone trusted (connections v3 §3).
+    rows.push({ kind: 'device', target: c.target, label: c.runner_name, public_jwk: c.public_jwk, key_jkt: c.target,
+                ...(c.rsa_kid && c.rsa_public_jwk ? { rsa_kid: c.rsa_kid, rsa_public_jwk: c.rsa_public_jwk } : {}),
+                ...(c.kem_algs?.length ? { kem_algs: c.kem_algs } : {}),
+                ...(c.reads_connections_v3 != null ? { reads_v3: c.reads_connections_v3 } : {}) } as never)
     byAgent.set(c.agent_id, rows)
   }
   const pins = opts.pins ?? loadPins()
@@ -510,7 +631,68 @@ export async function trustFor(state: ShareStateOut, me: Unlocked, opts: { pins?
     assessments.set(a.id, await assess(data as unknown as ZkRecipientsOut,
       { self: { userId: owner.userId, publicJwk: owner.publicJwk }, pins, accept: opts.accept }))
   }
-  return { owner, keys, assessments }
+  return { owner, keys, assessments, v3: await trustV3(state, me, owner, assessments) }
+}
+
+async function rsaMatches(target: string, jwk: unknown): Promise<RsaJwk | null> {
+  try {
+    const pub = jwk as RsaJwk
+    return (await kid(pub)) === target ? { kty: 'RSA', n: pub.n, e: pub.e } : null
+  } catch {
+    return null
+  }
+}
+
+/** The v3 half of `trustFor`: every key a v3 share would seal or sign by, checked here. */
+async function trustV3(state: ShareStateOut, me: Unlocked, owner: OwnerKey,
+                       assessments: Map<string, Assessment>): Promise<TrustV3> {
+  let ownerRsa: TrustV3['owner']
+  const named = state.owner_rsa
+  const member = state.candidates.find((c) => c.kind === 'member' && c.target === owner.userId)
+  if (!me.rsa) {
+    ownerRsa = { code: 'no-rsa', why: 'this unlock did not open your RSA-4096 key' }
+  } else if (!named || named.kid !== me.rsa.kid || !(await rsaMatches(me.rsa.kid, named.public_jwk))
+             || (named.public_jwk as unknown as RsaJwk).n !== me.rsa.publicJwk.n) {
+    ownerRsa = { code: 'bad-owner-rsa', why: 'canopy-web does not name your RSA-4096 key as yours' }
+  } else if (!(await verifyRsaBinding(owner.userId, owner.publicJwk, me.rsa.publicJwk, named.binding))) {
+    ownerRsa = { code: 'bad-owner-rsa', why: 'your vault key does not vouch for the RSA-4096 key canopy-web names' }
+  } else if (member?.kem_algs?.length && !member.kem_algs.includes(RSA_OAEP_4096)) {
+    ownerRsa = { code: 'policy', why: 'the policy allows no RSA-4096 for you' }
+  } else {
+    ownerRsa = { kid: me.rsa.kid, publicJwk: me.rsa.publicJwk, binding: named.binding as Record<string, unknown> }
+  }
+
+  const sv = state.server
+  let server: TrustV3['server'] = null
+  if (sv?.rsa && sv.provider_calls && sv.statements_enabled && THUMBPRINT.test(sv.rsa.kid) && THUMBPRINT.test(sv.rsa.signer_kid)) {
+    const recipient = await rsaMatches(sv.rsa.kid, sv.rsa.public_jwk)
+    const signer = await rsaMatches(sv.rsa.signer_kid, sv.rsa.signer_public_jwk)
+    if (recipient && signer) server = { kid: sv.rsa.kid, publicJwk: recipient, signerKid: sv.rsa.signer_kid }
+  }
+
+  const computers: TrustV3['computers'] = new Map()
+  for (const c of state.candidates) {
+    if (c.kind !== 'device' || c.agent_id || !c.mine) continue
+    if (!c.rsa_kid) computers.set(c.target, null)
+    else {
+      const pub = await rsaMatches(c.rsa_kid, c.rsa_public_jwk)
+      computers.set(c.target, pub ? { kid: c.rsa_kid, publicJwk: pub } : 'bad')
+    }
+  }
+
+  // Who vouched (endorsement v3) for a machine's RSA key, so the statement can name them as v1 names
+  // the endorsers of its P-256 key: only people this browser trusts for that agent, and the owner.
+  const vouches: TrustV3['vouches'] = []
+  for (const e of state.endorsements ?? []) {
+    if (e.v !== 3) continue
+    const agentId = String(e.agent_id)
+    const signer = await v3EndorserJkt(e, agentId)
+    if (!signer) continue
+    const trusted = signer === owner.jkt || !!assessments.get(agentId)?.endorsers.some((en) => en.by === e.by
+      && en.jkt === signer && (en.status === 'self' || en.status === 'pinned' || en.status === 'accepted'))
+    if (trusted) vouches.push({ agentId, target: e.target, jkt: signer })
+  }
+  return { owner: ownerRsa, server, computers, vouches }
 }
 
 interface Decision { sealTo: Map<string, Recipient>; computers: string[]; agentDevices: Set<string>; leftOut: Map<string, LeftOut> }
@@ -558,9 +740,101 @@ export function chooseRecipients(state: ShareStateOut, choice: ShareChoice, trus
   return [owner, ...decide(state, choice, trust).sealTo.values()]
 }
 
-/** The chosen machines `chooseRecipients` will not seal to, each named with why. */
+/** The chosen machines a share with `choice` will not seal to, each named with why: those
+ *  `chooseRecipients` leaves out, and under a v3 share the ones that cannot take v3. */
 export function leftOut(state: ShareStateOut, choice: ShareChoice, trust: Trust): LeftOut[] {
-  return [...decide(state, choice, trust).leftOut.values()]
+  const d = decide(state, choice, trust)
+  // A machine is left out for v3's sake only when the share must be v3: otherwise it is v1 and reaches it.
+  if (!mustBeV3(state, null)) return [...d.leftOut.values()]
+  const format = planV3(state, choice, trust, d, true)
+  return [...d.leftOut.values(), ...(format.v === 3 && 'plan' in format ? format.plan.leftOut : [])]
+}
+
+// ---- v1 or v3 (connections v3) ------------------------------------------------------------
+
+/** A machine a v3 share seals to: its ECDH thumbprint (as candidates name it), its v3 key (what
+ *  `my_computers` and its entry name it by) and how it is sealed to. */
+interface MachineV3 { ecdh: string; v3Key: string; own: boolean; target: WriteTarget }
+interface PlanV3 { machines: MachineV3[]; server: TrustV3['server']; leftOut: LeftOut[] }
+type Format = { v: 1; why: string } | { v: 3; plan: PlanV3 } | { v: 3; refused: ShareRefused; why: string }
+
+/** Once the stored statement is v3 a share is always v3 (canopy-web refuses a v1 one,
+ *  `statement_downgrade`). `stored`: the verified one, when the caller has it. */
+function mustBeV3(state: ShareStateOut, stored: AnyStatement | null): boolean {
+  return state.statement_v === 3 || stored?.v === 3 || (state.statement as Json | null | undefined)?.v === 3
+}
+
+const cliTooOld = (state: ShareStateOut) => 'its canopy CLI can’t read RSA-4096 connections yet'
+  + (state.connections_v3_min_cli ? ` (needs canopy ${state.connections_v3_min_cli} or later)` : '')
+
+/** Can a share with `choice` be v3, and how. Conservative, so a working connection never breaks:
+ *  v3 needs the owner's RSA key (`trust.v3.owner`), canopy-web's RSA keys when it is chosen, and
+ *  every machine sealed to reading connections v3, with a key v3 may seal to: an agent's machine
+ *  its RSA key vouched for by someone trusted (`assess`), one of the owner's computers its
+ *  approved RSA key, or its ECDH key (`ecdh-es`) while it has none. Short of that the share is v1,
+ *  unless it must be v3 (`mustV3`): then the machines that cannot take it are left out, and a
+ *  missing owner or canopy-web key refuses the share. */
+function planV3(state: ShareStateOut, choice: ShareChoice, trust: Trust, d: Decision, mustV3: boolean): Format {
+  const owner = trust.v3.owner
+  let blocked: { code: string; why: string } | null = 'why' in owner ? owner : null
+  if (!blocked && choice.canopyWeb && !trust.v3.server) {
+    blocked = { code: 'server-unavailable', why: 'canopy-web has no RSA-4096 key to use it with yet' }
+  }
+  const machines: MachineV3[] = []
+  const left: LeftOut[] = []
+  for (const [t, r] of d.sealTo) {
+    const rows = state.candidates.filter((c) => c.kind === 'device' && c.target === t)
+    const row = rows.find((c) => !c.agent_id && c.mine) ?? rows[0]
+    const own = d.computers.includes(t)
+    let machine: MachineV3 | null = null
+    let why = ''
+    if (!rows.length || !rows.every((c) => c.reads_connections_v3 === true)) {
+      why = cliTooOld(state)
+    } else if (own) {
+      const k = trust.v3.computers.get(t)
+      if (k === 'bad') why = 'its RSA key does not match its thumbprint'
+      else if (k) {
+        machine = { ecdh: t, v3Key: k.kid, own, target: { kind: 'device', target: t, publicJwk: r.publicJwk,
+          rsa: { publicJwk: k.publicJwk, kid: k.kid }, kemAlgs: [RSA_OAEP_4096], readsV3: true } }
+      } else if (row.kem_algs?.length && !row.kem_algs.includes(ECDH_ES)) {
+        why = 'it has no RSA key, and the policy allows it nothing else'
+      } else {
+        machine = { ecdh: t, v3Key: t, own, target: { kind: 'device', target: t, publicJwk: r.publicJwk,
+          kemAlgs: [ECDH_ES], readsV3: true } }
+      }
+    } else {
+      const rsa = choice.agents.map((a) => trust.assessments.get(a)?.sealTo.find((s) => s.target === t)?.rsa)
+        .find((x) => !!x)
+      if (!rsa) why = 'no RSA key vouched for by anyone you trust'
+      else {
+        machine = { ecdh: t, v3Key: rsa.kid, own, target: { kind: 'device', target: t, publicJwk: r.publicJwk,
+          rsa: { publicJwk: rsa.publicJwk, kid: rsa.kid }, kemAlgs: [RSA_OAEP_4096], readsV3: true } }
+      }
+    }
+    if (machine) machines.push(machine)
+    else left.push({ target: t, runner_name: row?.runner_name ?? '', agent_id: row?.agent_id ?? '', why })
+  }
+  if (blocked || left.length) {
+    if (!mustV3) {
+      return { v: 1, why: blocked ? blocked.why
+        : `${left[0].runner_name || 'a machine you chose'} can’t take RSA-4096 yet: ${left[0].why}` }
+    }
+    if (blocked) {
+      const refused = blocked.code === 'no-rsa' ? noRsa()
+        : blocked.code === 'server-unavailable'
+          ? new ShareRefused('server-unavailable', 'canopy-web cannot use this connection for you right now: nothing was sent.')
+          : new ShareRefused(blocked.code, `This connection is shared as RSA-4096, and ${blocked.why}: nothing was sent.`)
+      return { v: 3, refused, why: blocked.why }
+    }
+  }
+  return { v: 3, plan: { machines, server: choice.canopyWeb ? trust.v3.server : null, leftOut: left } }
+}
+
+/** What a share with `choice` will be: v3 (RSA-4096) or v1 (classical, P-256), and why v1. */
+export function shareFormat(state: ShareStateOut, choice: ShareChoice, trust: Trust): { v: 1 | 3; why?: string } {
+  const format = planV3(state, choice, trust, decide(state, choice, trust), mustBeV3(state, null))
+  if (format.v === 1) return { v: 1, why: format.why }
+  return 'refused' in format ? { v: 3, why: `It can’t be shared now: ${format.why}.` } : { v: 3 }
 }
 
 /** A person whose key changed under a chosen agent: what a substituted key looks like. */
@@ -632,7 +906,13 @@ export async function buildShare(state: ShareStateOut, me: Unlocked, choice: Sha
     throw new ShareRefused('key-changed', `${changed.email || 'Someone'}’s vault key changed since this browser last `
       + 'trusted it. Confirm with them before sharing: nothing was sent.')
   }
-  const { sealTo, computers, agentDevices, leftOut: dropped } = decide(state, choice, trust)
+  const decision = decide(state, choice, trust)
+  const format = planV3(state, choice, trust, decision, mustBeV3(state, stored))
+  if (format.v === 3) {
+    if ('refused' in format) throw format.refused
+    return buildShareV3(state, me, choice, trust, decision, format.plan, { owner, stored, refresh, access })
+  }
+  const { sealTo, computers, agentDevices, leftOut: dropped } = decision
   const server = await serverRecipient(state, choice)
   const recipients = [{ kind: 'member' as const, target: owner.userId, publicJwk: owner.publicJwk }, ...sealTo.values(),
                       ...(server && !sealTo.has(server.target) ? [server] : [])]
@@ -667,4 +947,82 @@ export async function buildShare(state: ShareStateOut, me: Unlocked, choice: Sha
   if (!access) return { share, leftOut: left }
   const again = await seal(access, 'access', await valueDigest(state.access_sealed))
   return { share: { ...share, access_sealed: again.value, access_sig: again.sig }, leftOut: left }
+}
+
+const entryName = (t: WriteTarget, rsa: boolean) =>
+  `${t.kind}:${t.kind === 'device' && rsa ? t.rsa!.kid : t.target}:${rsa ? RSA_OAEP_4096 : ECDH_ES}`
+
+/** `buildShare` as connections v3 (reference §2-§4): a v3 statement signed rsa-pss-4096 by the
+ *  owner's RSA key, `zks3` envelopes to the owner's RSA key, each machine by `plan` and canopy-web's
+ *  RSA recipient key, and the owner's v3 writer signature over every entry as written. */
+async function buildShareV3(state: ShareStateOut, me: Unlocked, choice: ShareChoice, trust: Trust, d: Decision,
+                            plan: PlanV3, opened: Opened): Promise<{ share: ShareIn; leftOut: LeftOut[] }> {
+  const { owner, stored, refresh, access } = opened
+  const ownerRsa = trust.v3.owner
+  if (!me.rsa) throw noRsa()
+  if ('why' in ownerRsa || ownerRsa.kid !== me.rsa.kid) {
+    throw new ShareRefused('bad-owner-rsa', 'This list of machines was read for another RSA key.')
+  }
+  const server = plan.server
+  const targets: WriteTarget[] = [
+    { kind: 'member', target: owner.userId, publicJwk: owner.publicJwk,
+      rsa: { publicJwk: me.rsa.publicJwk, kid: me.rsa.kid, binding: ownerRsa.binding }, kemAlgs: [RSA_OAEP_4096] },
+    ...plan.machines.map((m) => m.target),
+    // canopy-web's entry is named by and sealed to its RSA recipient key; it has no P-256 key here.
+    ...(server ? [{ kind: 'device' as const, target: server.kid, publicJwk: {},
+                    rsa: { publicJwk: server.publicJwk, kid: server.kid }, kemAlgs: [RSA_OAEP_4096], readsV3: true }] : []),
+  ]
+  const want = targets.map((t) => entryName(t, !!t.rsa)).sort()
+  if (new Set(want.map((w) => w.split(':').slice(0, 2).join(':'))).size !== want.length) {
+    throw new ShareRefused('bad-envelope', 'Two recipients of this share name the same key: nothing was sent.')
+  }
+  if (targets.length > MAX_LISTED) throw new ShareRefused('too-many', `A connection can reach at most ${MAX_LISTED} recipients.`)
+
+  // The people the statement trusts to vouch: v1's, over the agents' machines sealed to, and
+  // whoever this browser trusts that vouched (endorsement v3) for the RSA key one is sealed to by.
+  const sealed = new Set(plan.machines.map((m) => m.ecdh))
+  const agentSealed = new Set([...d.agentDevices].filter((t) => sealed.has(t)))
+  const agentKeys = new Set(plan.machines.filter((m) => agentSealed.has(m.ecdh)).map((m) => m.v3Key))
+  const endorsers = new Set(trustedEndorsers(choice, trust, agentSealed))
+  for (const v of trust.v3.vouches) {
+    if (choice.agents.includes(v.agentId) && agentKeys.has(v.target) && v.jkt !== owner.jkt) endorsers.add(v.jkt)
+  }
+
+  const version = (stored?.version ?? 0) + 1
+  const statement = checkedStatementV3({
+    account_id: refresh.account_id,
+    agents: [...new Set(choice.agents)].sort(),
+    by_kid: me.rsa.kid,
+    ...(server ? { canopy_web: server.kid, canopy_web_signer: server.signerKid } : {}),
+    connection: state.id,
+    endorsers: [...endorsers].sort(),
+    my_computers: [...new Set(plan.machines.filter((m) => m.own).map((m) => m.v3Key))].sort(),
+    sig_alg: 'rsa-pss-4096',
+    v: 3,
+    version,
+  })
+  const writer = await ownerWriter(owner.userId, me.rsa)
+  const seal = async (plain: Json, name: Name, expect: string) => {
+    const value = await sealTo(JSON.stringify({ ...plain, statement_floor: version }), state.binding, name, KV, targets)
+    // Never a mixed share: a v3 statement goes only with zks3 envelopes made exactly as planned.
+    const got = isV3Value(value) ? sealedEntriesV3(value).map((e) => `${e.kind}:${e.target}:${e.alg}`).sort() : []
+    if (got.join() !== want.join()) {
+      throw new ShareRefused('not-v3', 'This share could not be sealed with RSA-4096 for everyone it reaches: nothing was sent.')
+    }
+    return { value, sig: await writerSigV3(state.binding, name, expect, value, writer) }
+  }
+  const refreshSealed = await seal(refresh, 'refresh', state.sealed_digest)
+  const share: ShareIn = {
+    statement: statement as unknown as ShareIn['statement'],
+    sig: await signStatementV3(statement, me.rsa),
+    by_jkt: owner.jkt,
+    sealed: refreshSealed.value,
+    sealed_sig: refreshSealed.sig as unknown as ShareIn['sealed_sig'],
+    expect: state.sealed_digest,
+  }
+  const left = [...d.leftOut.values(), ...plan.leftOut]
+  if (!access) return { share, leftOut: left }
+  const again = await seal(access, 'access', await valueDigest(state.access_sealed))
+  return { share: { ...share, access_sealed: again.value, access_sig: again.sig as unknown as ShareIn['access_sig'] },
+           leftOut: left }
 }

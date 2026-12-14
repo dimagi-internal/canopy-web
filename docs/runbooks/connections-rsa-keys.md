@@ -14,12 +14,23 @@ names both keys by kid, so moving a connection onto them is the owner re-sharing
 - canopy-web reads a v3 connection: it opens a `zks3` access envelope through KMS `Decrypt`,
   checks the writer's signature and the v3 statement (`server_tokens`, `wire_v3`, `server_key_rsa`),
   and publishes its two RSA keys to the owner's browser (`ShareServerOut.rsa`).
-- **Not yet**: the browser writing a v3 share, `sharing.share` accepting one, canopy-web refreshing
-  a v3 connection itself (it leaves that to a machine), and the canopy CLI reading v3. Until the
-  browser writes v3, every share stays v1 and nothing below changes a connection.
+- canopy-web refreshes a v3 connection itself: it re-seals `zks3` to each recipient by its alg and
+  signs the write with the signing key (KMS `Sign`, `server_tokens._seal_v3`).
+- The owner's browser writes a v3 share, and `sharing.share` accepts it, when every recipient can be
+  reached by v3: the owner has an RSA key (made at their next unlock), canopy-web's RSA keys are set
+  if the owner lets canopy-web use the connection, and every machine it reaches runs a canopy CLI at
+  `canopy_release.CONNECTIONS_V3_MIN_CLI` or later. Otherwise the share stays v1. Once a connection
+  is v3 it is never shared as v1 again (409 `statement_downgrade`); a machine that can't read v3 is
+  left out until it updates. Settings → Connections marks a v1 connection "Classical (P-256)" and
+  offers "Re-share to upgrade" when a re-share would make it v3.
+- **Not yet**: the canopy CLI reading and writing v3. Until it ships, `CONNECTIONS_V3_MIN_CLI` is
+  above every CLI, so only shares that reach no machine become v3 (step 3 below waits for step 0).
 
 ## Steps
 
+0. **The CLI minimum.** When a canopy CLI that reads and writes connections v3 is released, set
+   `CONNECTIONS_V3_MIN_CLI` in `apps/harness/canopy_release.py` to its version and ship that. Until
+   then only connections no machine uses can move (steps 1-3 still apply to them).
 1. **Deploy the key stack.** `deploy/aws/canopy-web-connections-key.cfn.yaml` now holds `RsaKey`
    and `RsaSignKey` beside the P-256 `ConnectionsKey`, which is unchanged. Update the stack by hand
    (the pipeline does not deploy it); its outputs `RsaKeyAlias` (`alias/canopy-web-connections-rsa`)
@@ -31,8 +42,9 @@ names both keys by kid, so moving a connection onto them is the owner re-sharing
    default) is v1 only, exactly as before; one alone counts as unset. Check:
    `manage.py shell -c "from apps.connections import server_key_rsa as k; print(k.kid(k.RECIPIENT), k.kid(k.SIGNER))"`
    prints two kids, and a connection's share state carries `server.rsa`.
-3. **Owners re-share** (once the browser writes v3). Each owner opens Share on a connection and
-   shares again: the new statement is v3 and names both kids, and the envelopes are `zks3`. A
+3. **Owners re-share.** Each owner opens Share on a connection (or "Re-share to upgrade" in
+   Settings → Connections) and shares again: the new statement is v3 and names both kids, and the
+   envelopes are `zks3`. The share page says whether a share will be RSA-4096 and, if not, why. A
    connection nobody re-shares keeps working on the P-256 key. Watch the count go down:
    `manage.py crypto_coverage` → `connections.envelopes` (`v1` against `v3`) and
    `connections.writers`.

@@ -108,6 +108,22 @@ def reads_vault_v3(health: dict | None) -> bool:
     return bool(have) and have >= parse(VAULT_V3_MIN_CLI)
 
 
+#: The first canopy CLI that reads and writes connections v3 (docs/vault/connections-v3/: `zks3`
+#: envelopes, the RSA grant statement, writer signatures). An owner's browser writes a v3 share only
+#: when every machine it is sealed to runs this or later (`reads_connections_v3`); otherwise the
+#: share stays v1, and a connection already at v3 leaves such a machine out until it updates.
+#: Above every released CLI until the CLI's v3 reader ships: until then v3 is written only for
+#: shares that reach no machine.
+CONNECTIONS_V3_MIN_CLI = "0.2.999"
+
+
+def reads_connections_v3(health: dict | None) -> bool:
+    """Does the box report a canopy CLI that reads connections v3? A box that reports none is
+    not assumed to: a v3 connection it cannot open is one it cannot use or refresh."""
+    have = parse(reported(health))
+    return bool(have) and have >= parse(CONNECTIONS_V3_MIN_CLI)
+
+
 def behind(have: str, want: str) -> bool:
     """Strictly lower. Either side unknown is not behind."""
     h, w = parse(have), parse(want)

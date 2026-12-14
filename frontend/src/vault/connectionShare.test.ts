@@ -888,7 +888,7 @@ describe('buildShare', () => {
   it('does not reach a machine added since the Trust was read', async () => {
     const before = await unshared({ candidates: [device(evaBox, EVA, 'eva-cloud')] })
     const shown = await trustFor(before, me, { pins: PINS() })
-    const after = { ...before, candidates: [device(evaBox, EVA, 'eva-cloud'), device(computer, '', 'new-box', true)] } as ShareStateOut
+    const after = { ...before, candidates: [device(evaBox, EVA, 'eva-cloud'), device(computer, '', 'new-box', true)] } as unknown as ShareStateOut
     const { share, leftOut: dropped } = await buildShare(after, me, { agents: [EVA], myComputers: [computer.jkt] }, shown)
     expect(sealedTargets(share.sealed)).toEqual([`device:${evaBox.jkt}`, `member:${OWNER}`].sort())
     expect(dropped.map((d) => d.target)).toEqual([computer.jkt])

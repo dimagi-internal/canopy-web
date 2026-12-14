@@ -35,11 +35,11 @@ from django.db import transaction
 from apps.agents.credentials import vault_engine, zk_endorse, zk_seal
 from apps.agents.credentials.zk import ZkError
 from apps.agents.models import Agent
-from apps.common import crypto_registry
-from apps.harness import device_keys
+from apps.common import crypto_policy, crypto_registry
+from apps.harness import canopy_release, device_keys
 from apps.passkeys.models import UserVaultKeyset
 
-from . import providers, server_key, server_key_rsa, services, tokens, wire
+from . import providers, server_key, server_key_rsa, services, tokens, wire, wire_v3
 from . import recipients as rcpt
 from .models import Connection, ConnectionGrant
 from .wire import WireError
@@ -125,13 +125,20 @@ def share_state(conn: Connection, user) -> dict:
     _not_revoking(conn)
     ks = _owner_keyset(conn, user)
     agents = _choosable(conn, user)
+    person_algs = crypto_policy.policy()["kem"][crypto_policy.PERSON]
     candidates = [{"kind": "member", "target": str(user.pk), "public_jwk": ks.public_jwk, "agent_id": "",
-                   "runner_name": "", "mine": True}]
+                   "runner_name": "", "mine": True, "kem_algs": person_algs, "reads_connections_v3": True}]
     candidates += [{"kind": "device", "target": k.ecdh_jkt, "public_jwk": k.ecdh_public_jwk,
                     "agent_id": str(a.pk) if a else "", "runner_name": k.runner.name,
-                    "mine": k.runner.owner_id == user.pk}
+                    "mine": k.runner.owner_id == user.pk,
+                    "rsa_kid": k.rsa_kid if k.rsa_ready else "",
+                    "rsa_public_jwk": k.rsa_public_jwk if k.rsa_ready else None,
+                    "kem_algs": crypto_policy.policy()["kem"][crypto_policy.device_principal(k)],
+                    "reads_connections_v3": canopy_release.reads_connections_v3(k.runner.health)}
                    for k, a in rcpt.candidate_reasons(conn, agents, user)]
-    devices = {c["target"] for c in candidates if c["kind"] == "device"}
+    # A machine's endorsements name it by its ECDH thumbprint (v1) or its RSA kid (v3).
+    devices = {c["target"] for c in candidates if c["kind"] == "device"} | \
+        {c["rsa_kid"] for c in candidates if c.get("rsa_kid")}
     endorsements = tokens.with_writer_endorsements(conn, [
         {**e, "agent_id": str(a.pk)} for a in agents for e in zk_endorse.endorsements(a)
         if e["kind"] == "device" and e["target"] in devices])
@@ -148,7 +155,38 @@ def share_state(conn: Connection, user) -> dict:
         "agents": [_agent_out(a) for a in agents],
         "server": server_state(conn),
         "expires_at": conn.expires_at, "owner_turns_only": conn.owner_turns_only,
+        "owner_rsa": rcpt.owner_rsa(conn), "statement_v": statement_v(conn),
+        "connections_v3_min_cli": canopy_release.CONNECTIONS_V3_MIN_CLI,
     }
+
+
+def statement_v(conn: Connection) -> int:
+    """The stored statement's format: 0 never shared, 1 connections v1 (P-256), 3 connections v3."""
+    st = conn.statement
+    if not isinstance(st, dict) or not conn.statement_version:
+        return 0
+    return 3 if wire_v3.is_v3_statement(st) else 1
+
+
+def v3_ready(conn: Connection, *, pairs=None, facts=None) -> bool:
+    """Would its owner re-sharing `conn` now, with the same choices, make it v3: the owner has an RSA
+    key bound to the key `owner_key` names; if canopy-web uses it, canopy-web's RSA keys are set up;
+    and every machine the stored statement reaches runs a CLI that reads connections v3
+    (`canopy_release.CONNECTIONS_V3_MIN_CLI`) and, if an agent's, has an approved RSA key endorsed v3
+    by someone the statement trusts. The owner's browser decides for itself when they share (it
+    trusts only what it can check); this only says whether to offer it. False for a v3 one."""
+    if statement_v(conn) == 3 or conn.state != Connection.ACTIVE or rcpt.owner_rsa(conn) is None:
+        return False
+    if conn.server_use and (conn.statement or {}).get("canopy_web") and not server_key_rsa.available():
+        return False
+    st = conn.statement or {}
+    trusted = {conn.owner_key, *st.get("endorsers", [])} - {""}
+    for k, agent in (rcpt.device_reasons(conn, facts=facts) if pairs is None else pairs):
+        if not canopy_release.reads_connections_v3(k.runner.health):
+            return False
+        if agent is not None and not (k.rsa_ready and k.rsa_kid in rcpt._vouched_v3(agent, trusted, facts)):
+            return False
+    return True
 
 
 def _check_agents(conn: Connection, user, agent_pks: list[int]) -> None:
@@ -166,12 +204,14 @@ def _check_agents(conn: Connection, user, agent_pks: list[int]) -> None:
                             f"{found[pk].slug} is not in the workspace whose app made this connection.")
 
 
-def _check_machines(conn: Connection, user, jkts: list[str]) -> None:
+def _check_machines(conn: Connection, user, jkts: list[str], *, v3: bool = False) -> None:
+    """`my_computers` are the owner's own enrolled machines; under v3 each named by its v3 key
+    (its RSA kid once approved, else its ECDH thumbprint: `recipients.v3_key`)."""
     if not jkts:
         return
     if conn.agent_id is not None:
         raise WireError(422, "not_your_machine", "An agent's connection is used only by the machines that run it.")
-    mine = {k.ecdh_jkt for k in rcpt.my_machines(user, jkts)}
+    mine = {rcpt.v3_key(k)[0] if v3 else k.ecdh_jkt for k in rcpt.my_machines(user, jkts, v3=v3)}
     if set(jkts) - mine:
         raise WireError(422, "not_your_machine",
                         "Use on my computers lists only your own enrolled computers "
@@ -200,11 +240,80 @@ def _check_envelope(value, sig, *, name: str, allowed: set, user, ks, expect: st
         raise WireError(422, "bad_writer_sig", f"{name}: the writer MACs name another value to replace.")
 
 
+def _check_envelope_v3(value, sig, *, name: str, binding: str, recipients: list, user, owner_rsa: dict,
+                       expect: str, must_include=()) -> None:
+    """A v3 envelope the owner's browser wrote (connections v3 §2, §4): a `zks3` value to exactly the
+    recipients the statement allows, each entry made by the alg and to the key `recipients` names,
+    and a writer signature by the owner's RSA key over every entry, replacing `expect`. canopy-web
+    checks the signature itself here, as every reader will (`wire_v3`)."""
+    if not isinstance(value, str) or not value.startswith(zk_seal.SEALED_V3_PREFIX):
+        raise WireError(422, "zk_bad_shape", f"{name}: a v3 share's envelopes are zks3")
+    try:
+        zk_seal.check_sealed_value(value, name)
+    except ZkError as exc:
+        raise WireError(422, exc.code, str(exc)) from None
+    allowed = rcpt.targets([r[:3] for r in recipients])  # each is (kind, target, public JWK, alg)
+    given = zk_seal.sealed_targets(value)
+    stray = sorted(t for _, t in given - allowed)
+    if stray or not set(must_include) <= given:
+        raise WireError(422, "foreign_reader",
+                        f"{name} may be sealed only to you and the machines the statement allows"
+                        + (f": {', '.join(stray)}" if stray else "; it must include you"))
+    wire_v3.check_entry_keys(value, {(k, t): (j, a) for k, t, j, a in recipients}, name)
+    if not wire_v3.is_v3_sig(sig):
+        raise WireError(422, "bad_writer_sig", f"{name}: a v3 envelope carries a v3 writer signature.")
+    wire_v3.check_writer_sig(value, sig)
+    by = sig["by"]
+    if by["kind"] != "member" or by["target"] != str(user.pk) or crypto_registry.kid(by["public_jwk"]) != \
+            owner_rsa["kid"]:
+        raise WireError(422, "bad_writer_sig", f"{name}: the writer must be you, by your RSA key.")
+    if sig["expect"] != expect:
+        raise WireError(422, "bad_writer_sig", f"{name}: the writer signature names another value to replace.")
+    if not wire_v3.signature_verifies(value, sig, binding=binding, name=name):
+        raise WireError(422, "bad_writer_sig", f"{name}: the writer signature does not verify.")
+
+
+def _check_statement(conn: Connection, ks: UserVaultKeyset, statement: dict, sig: str) -> dict | None:
+    """Check `statement` and its signature by its own format: v1 by the owner's P-256 key, v3 by
+    their RSA key, the one their keyset binds (returned, as `rcpt.owner_rsa`; None for v1).
+
+    The version only moves forward, and so does the FORMAT: a connection at v3 is never shared as
+    v1 again (409 `statement_downgrade`). A v3 statement names RSA keys and its envelopes are RSA
+    wherever a recipient has one; a v1 share would put the token back under P-256 seals for every
+    recipient, which is exactly what the crypto policy moves away from, and would let anyone who
+    can make the owner's browser believe a v1 share is needed (say, by offering a machine that reads
+    only v1) undo the move. An owner whose v3 share cannot reach a machine yet leaves it out until
+    it can; v1 to v3 is always allowed."""
+    if wire_v3.is_v3_statement(statement):
+        wire_v3.check_statement(statement, connection_id=conn.pk, account_id=conn.account_id)
+        owner_rsa = rcpt.owner_rsa(conn)
+        if owner_rsa is None:
+            raise WireError(422, "no_rsa_key", "A v3 share is signed by your RSA key, and your vault key has none "
+                                               "yet. Unlock your vault key once, then share again.")
+        if not wire_v3.verify_statement(statement, sig, owner_rsa["public_jwk"]):
+            raise WireError(422, "bad_signature", "The statement's signature does not verify against your RSA key.")
+    else:
+        if statement_v(conn) == 3:
+            raise WireError(409, "statement_downgrade",
+                            "This connection is already shared as v3 (RSA-4096), so it is never shared as v1 again; "
+                            "reload the page and share again.")
+        wire.check_statement(statement, connection_id=conn.pk, account_id=conn.account_id)
+        if not wire.verify_statement(statement, sig, ks.public_jwk):
+            raise WireError(422, "bad_signature", "The statement's signature does not verify against your key.")
+        owner_rsa = None
+    if statement["version"] <= conn.statement_version:
+        raise WireError(409, "statement_stale",
+                        f"This connection is already shared at version {conn.statement_version}; "
+                        "reload and share again.")
+    return owner_rsa
+
+
 def share(conn: Connection, *, user, statement: dict, sig: str, by_jkt: str, sealed: str, sealed_sig,
           access_sealed: str | None = None, access_sig=None, expect: str) -> Connection:
     """Store the owner's signed statement and the envelope their browser sealed to
     it; the row becomes `active`. Every refusal is a `WireError` (contract §0.6
-    route 4)."""
+    route 4). A v3 statement (connections v3) comes with `zks3` envelopes and v3 writer
+    signatures, checked as `_check_envelope_v3` says; `by_jkt` is still `owner_key`."""
     # Under the lock below only the cache is read, so a statement that names canopy-web warms it first,
     # whatever the row's switch says now.
     rcpt.warm_server_key(conn, wanted=isinstance(statement, dict) and "canopy_web" in statement)
@@ -212,17 +321,12 @@ def share(conn: Connection, *, user, statement: dict, sig: str, by_jkt: str, sea
         conn = Connection.objects.select_for_update(of=("self",)).select_related("app", "agent").get(pk=conn.pk)
         _not_revoking(conn)
         ks = _owner_keyset(conn, user, by_jkt)
-        wire.check_statement(statement, connection_id=conn.pk, account_id=conn.account_id)
-        if not wire.verify_statement(statement, sig, ks.public_jwk):
-            raise WireError(422, "bad_signature", "The statement's signature does not verify against your key.")
-        if statement["version"] <= conn.statement_version:
-            raise WireError(409, "statement_stale",
-                            f"This connection is already shared at version {conn.statement_version}; "
-                            "reload and share again.")
-        named = _check_canopy_web(conn, statement)
+        owner_rsa = _check_statement(conn, ks, statement, sig)
+        v3 = owner_rsa is not None
+        named = _check_canopy_web_v3(conn, statement) if v3 else _check_canopy_web(conn, statement)
         agent_pks = [int(a) for a in statement["agents"]]
         _check_agents(conn, user, agent_pks)
-        _check_machines(conn, user, statement["my_computers"])
+        _check_machines(conn, user, statement["my_computers"], v3=v3)
         if conn.agent_id is not None and conn.agent_id not in agent_pks:
             raise WireError(422, "statement_missing_owner_agent",
                             f"The statement must list {conn.agent.slug}, whose connection this is.")
@@ -233,17 +337,30 @@ def share(conn: Connection, *, user, statement: dict, sig: str, by_jkt: str, sea
         # that was off and now names canopy-web may be sealed to it.
         switched = conn.server_use != named
         conn.server_use = named
-        allowed = rcpt.targets(rcpt.recipients(conn, statement, cached_only=True))
         owner = ("member", str(user.pk))
-        _check_envelope(sealed, sealed_sig, name=wire.REFRESH_NAME, allowed=allowed, user=user, ks=ks,
-                        expect=conn.sealed_digest, must_include=[owner])
-        if access_sealed:
-            _check_envelope(access_sealed, access_sig, name=wire.ACCESS_NAME, allowed=allowed, user=user, ks=ks,
-                            expect=vault_engine.value_digest(conn.access_sealed))
+        if v3:
+            rs = rcpt.recipients_v3(conn, statement, cached_only=True)
+            _check_envelope_v3(sealed, sealed_sig, name=wire.REFRESH_NAME, binding=conn.binding, recipients=rs,
+                               user=user, owner_rsa=owner_rsa, expect=conn.sealed_digest, must_include=[owner])
+            if access_sealed:
+                _check_envelope_v3(access_sealed, access_sig, name=wire.ACCESS_NAME, binding=conn.binding,
+                                   recipients=rs, user=user, owner_rsa=owner_rsa,
+                                   expect=vault_engine.value_digest(conn.access_sealed))
+        else:
+            allowed = rcpt.targets(rcpt.recipients(conn, statement, cached_only=True))
+            _check_envelope(sealed, sealed_sig, name=wire.REFRESH_NAME, allowed=allowed, user=user, ks=ks,
+                            expect=conn.sealed_digest, must_include=[owner])
+            if access_sealed:
+                _check_envelope(access_sealed, access_sig, name=wire.ACCESS_NAME, allowed=allowed, user=user,
+                                ks=ks, expect=vault_engine.value_digest(conn.access_sealed))
 
         conn.sealed, conn.sealed_sig, conn.sealed_digest = sealed, sealed_sig, vault_engine.value_digest(sealed)
         if access_sealed:
             conn.access_sealed, conn.access_sig = access_sealed, access_sig
+        elif v3 and conn.access_sealed and not conn.access_sealed.startswith(zk_seal.SEALED_V3_PREFIX):
+            # A v1 access token the browser could not re-seal stays out of a v3 connection: whoever
+            # refreshes next writes a v3 one.
+            conn.access_sealed, conn.access_sig, conn.access_expires_at = "", None, None
         conn.statement, conn.statement_sig, conn.statement_version = statement, sig, statement["version"]
         conn.state = Connection.ACTIVE
         conn.owner_endorsements = rcpt.snapshot_owner_endorsements(conn)
@@ -288,6 +405,31 @@ def _check_canopy_web(conn: Connection, statement: dict) -> bool:
     if statement["canopy_web"] != device_keys.thumbprint(jwk):
         raise WireError(422, "bad_canopy_web",
                         "That is not canopy-web's current key; reload the page and share again.")
+    return True
+
+
+def _check_canopy_web_v3(conn: Connection, statement: dict) -> bool:
+    """`_check_canopy_web` for a v3 statement: `canopy_web` and `canopy_web_signer` must be exactly
+    canopy-web's RSA recipient and signing keys (`server_key_rsa`), which must be set up. With them
+    unset (the default) a v3 statement can't name canopy-web, and the owner's browser writes v1 for a
+    connection canopy-web uses."""
+    if "canopy_web" not in statement:
+        return False
+    if conn.limited:
+        raise WireError(422, "bad_canopy_web",
+                        "This connection is lent with limits, so canopy-web can't be given it. Leave \"Project "
+                        "screens and apps\" off and share again.")
+    if not getattr(settings, "CONNECTIONS_SERVER_STATEMENTS", False) or not server_key_rsa.available():
+        raise WireError(422, "bad_canopy_web",
+                        "canopy-web can't be given this connection as v3 here yet, so leave \"Project screens and "
+                        "apps\" off and share again.")
+    server_kid, signer_kid = rcpt.server_kids(cached_only=True)
+    if not server_kid:
+        raise WireError(503, "try_again", "canopy-web could not check its own key just now; try sharing again "
+                                          "in a moment.")
+    if statement["canopy_web"] != server_kid or statement["canopy_web_signer"] != signer_kid:
+        raise WireError(422, "bad_canopy_web",
+                        "Those are not canopy-web's current keys; reload the page and share again.")
     return True
 
 

@@ -136,7 +136,8 @@ def _holders(conn: Connection, *, lent: bool = False) -> list[str]:
     # The runners whose device keys the refresh envelope is sealed to now. Which computers
     # its owner uses it on is not the business of a grantee's admins.
     hidden = set((conn.statement or {}).get("my_computers") or []) if lent else set()
-    return sorted({k.runner.name for k in rcpt.holders(conn) if k.ecdh_jkt not in hidden})
+    return sorted({k.runner.name for k in rcpt.holders(conn)
+                   if not rcpt.names_of(k) & hidden})
 
 
 def _fingerprint(jkt: str) -> str:
@@ -149,8 +150,9 @@ def _my_machines(conn: Connection) -> list[MyMachineOut]:
     jkts = (conn.statement or {}).get("my_computers") or []
     if conn.user_id is None or not jkts:
         return []
-    return [MyMachineOut(jkt=k.ecdh_jkt, name=k.runner.name, fingerprint=_fingerprint(k.ecdh_jkt))
-            for k in rcpt.my_machines(conn.user, jkts)]
+    v3 = sharing.statement_v(conn) == 3
+    return [MyMachineOut(jkt=t, name=k.runner.name, fingerprint=_fingerprint(t))
+            for k in rcpt.my_machines(conn.user, jkts, v3=v3) for t in [rcpt.v3_key(k)[0] if v3 else k.ecdh_jkt]]
 
 
 def _lent_by(conn: Connection) -> str:
@@ -185,6 +187,8 @@ def _out(conn: Connection, *, usable: bool, granted_from: str | None = None, fac
         provider_calls=_switch_shown(conn),
         unreachable=[UnreachableOut(**u) for u in rcpt.unreachable(conn, pairs=pairs, facts=facts)],
         my_machines=[] if lent else _my_machines(conn),
+        statement_v=sharing.statement_v(conn),
+        v3_ready=not lent and sharing.v3_ready(conn, pairs=pairs, facts=facts),
         expires_at=conn.expires_at,
         owner_turns_only=conn.owner_turns_only,
         connected_at=conn.created_at,

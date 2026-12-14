@@ -175,9 +175,10 @@ def check_writer_sig(value: str, sig: dict) -> dict:
 def keep_only_sig(sig: dict | None, allowed: set[tuple[str, str]]) -> dict | None:
     """`sig` with only the MACs of recipients in `allowed`: the twin of
     `zk_seal.keep_only`, since each MAC covers only its own entry. None stays None
-    (canopy-web's first seal carries no sig)."""
-    if sig is None:
-        return None
+    (canopy-web's first seal carries no sig). A v3 writer signature (`wire_v3`) is returned as it
+    is: it lists every entry written, and a reader needs only its own to be listed."""
+    if sig is None or sig.get("v") == 3:
+        return sig
     return {**sig, "macs": [m for m in sig["macs"] if (m["kind"], m["target"]) in allowed]}
 
 

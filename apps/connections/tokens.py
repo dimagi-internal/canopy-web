@@ -30,11 +30,12 @@ from datetime import datetime, timedelta
 from django.db import transaction
 from django.utils import timezone
 
-from apps.agents.credentials import delegations, vault_engine, zk_endorse, zk_seal
+from apps.agents.credentials import delegations, vault_engine, zk, zk_endorse, zk_seal
 from apps.agents.credentials.zk import ZkError
+from apps.common import crypto_registry
 from apps.harness.models import RunnerDeviceKey
 
-from . import providers, server_key, services, wire
+from . import providers, server_key, server_key_rsa, services, wire, wire_v3
 from . import recipients as rcpt
 from .models import Connection
 from .wire import WireError
@@ -140,7 +141,7 @@ def material(conn: Connection, device_key: RunnerDeviceKey, *, turn=None, runner
     if conn.needs_reconnect:
         raise WireError(409, "needs_reconnect",
                         f"This {_title(conn)} connection no longer works; its owner must connect it again.")
-    if ("device", device_key.ecdh_jkt) not in zk_seal.sealed_targets(conn.sealed):
+    if not zk.device_targets(device_key) & zk_seal.sealed_targets(conn.sealed):
         raise WireError(409, "waiting",
                         "This machine may use the connection but holds no copy yet: a machine that holds it "
                         "gives it one, or the owner does from Settings.")
@@ -162,27 +163,36 @@ def material_fields(conn: Connection, device_key: RunnerDeviceKey, pairs=None, f
     (`pairs`, default `recipients.device_reasons`; `facts`, what they were read with),
     plus what vouches for the last writer (`with_writer_endorsements`)."""
     pairs = rcpt.device_reasons(conn) if pairs is None else pairs
+    v3 = rcpt.is_v3(conn)
     devices, seen = [], set()
     for k, _ in pairs:
         if k.ecdh_jkt not in seen:
             seen.add(k.ecdh_jkt)
             devices.append(k)
-    owner = rcpt.owner_member(conn)
-    recipients = ([{"kind": "member", "target": owner[1], "public_jwk": owner[2], "runner_name": ""}] if owner
-                  else [])
-    recipients += [{"kind": "device", "target": k.ecdh_jkt, "public_jwk": k.ecdh_public_jwk,
-                    "runner_name": k.runner.name} for k in devices]
-    # A machine seals only to who is listed here, and a write-back must keep whoever may still
-    # open it (`check_write`): left out, canopy-web would make every refresh refused.
-    server = rcpt.server_recipient(conn)
-    if server is not None:
-        recipients.append({"kind": server[0], "target": server[1], "public_jwk": server[2],
-                           "runner_name": "canopy-web"})
+    v3_extra = None
+    if v3:
+        recipients, v3_extra = _v3_recipients(conn, devices, device_key)
+        # A v3 endorsement names a machine by its RSA kid.
+        seen |= {k.rsa_kid for k in devices if k.rsa_ready}
+    else:
+        owner = rcpt.owner_member(conn)
+        recipients = ([{"kind": "member", "target": owner[1], "public_jwk": owner[2], "runner_name": ""}] if owner
+                      else [])
+        recipients += [{"kind": "device", "target": k.ecdh_jkt, "public_jwk": k.ecdh_public_jwk,
+                        "runner_name": k.runner.name} for k in devices]
+        # A machine seals only to who is listed here, and a write-back must keep whoever may still
+        # open it (`check_write`): left out, canopy-web would make every refresh refused.
+        server = rcpt.server_recipient(conn)
+        if server is not None:
+            recipients.append({"kind": server[0], "target": server[1], "public_jwk": server[2],
+                               "runner_name": "canopy-web"})
     agents = {a.pk: a for _, a in pairs if a is not None}
     endorsements = with_writer_endorsements(conn, [
         {**e, "agent_id": str(a.pk)} for a in agents.values() for e in rcpt.endorsements_for(a, facts)
         if e["kind"] == "device" and e["target"] in seen])
+    extra = {"v3": v3_extra} if v3_extra is not None else {}
     return {
+        **extra,
         "id": conn.pk, "provider": conn.provider, "workspace": conn.app.workspace_id, "binding": conn.binding,
         "account_id": conn.account_id, "account_label": conn.account_label,
         "sealed": conn.sealed, "sealed_sig": conn.sealed_sig, "sealed_digest": conn.sealed_digest,
@@ -198,18 +208,56 @@ def material_fields(conn: Connection, device_key: RunnerDeviceKey, pairs=None, f
     }
 
 
+def _v3_recipients(conn: Connection, devices: list[RunnerDeviceKey], device_key: RunnerDeviceKey | None
+                   ) -> tuple[list[dict], dict]:
+    """A v3 connection's recipients as `material_fields` serves them, and the `v3` member
+    (`ConnectionV3MaterialOut`): each recipient with the alg a writer must use for it, the owner's RSA
+    key with its binding, canopy-web's two RSA keys when the statement names them, and how the
+    asking machine is named (`you`)."""
+    rows = []
+    owner = rcpt.owner_member_v3(conn)
+    if owner is not None:
+        rows.append({"kind": "member", "target": owner[1], "public_jwk": owner[2], "alg": owner[3],
+                     "runner_name": ""})
+    rows += [{"kind": "device", "target": t, "public_jwk": j, "alg": a, "runner_name": k.runner.name}
+             for k in devices for t, j, a in [rcpt.v3_key(k)]]
+    server = rcpt.server_recipient_v3(conn)
+    if server is not None:
+        rows.append({"kind": server[0], "target": server[1], "public_jwk": server[2], "alg": server[3],
+                     "runner_name": "canopy-web"})
+    signer = None
+    if server is not None:
+        signer = server_key_rsa.cached_public_jwk(server_key_rsa.SIGNER)
+    you = None
+    if device_key is not None:
+        target, jwk, alg = rcpt.v3_key(device_key)
+        you = {"target": target, "public_jwk": jwk, "alg": alg,
+               "sig_alg": crypto_registry.sig_for_key(jwk)}
+    v3 = {
+        "owner_rsa": rcpt.owner_rsa(conn),
+        "recipients": rows,
+        "server": ({"kid": server[1], "public_jwk": server[2], "signer_kid": crypto_registry.kid(signer),
+                    "signer_public_jwk": signer} if server is not None and signer is not None else None),
+        "you": you,
+    }
+    return [{k: v for k, v in r.items() if k != "alg"} for r in rows], v3
+
+
 def with_writer_endorsements(conn: Connection, endorsements: list[dict]) -> list[dict]:
     """`endorsements` (each with its `agent_id`) plus what vouches for the device that last
     wrote each envelope, for every agent the statement lists, each once. A reader must
     validate the writer to open it, or nobody could re-seal it after that device was
     pruned; its key travels in the sig's `by`. Machines and the owner's browser both read this."""
-    writers = {sig["by"]["target"] for sig in (conn.sealed_sig, conn.access_sig)
-               if sig and (sig.get("by") or {}).get("kind") == "device"}
+    sigs = [sig for sig in (conn.sealed_sig, conn.access_sig) if sig and (sig.get("by") or {}).get("kind") == "device"]
+    writers = {sig["by"]["target"] for sig in sigs if sig.get("v") != 3}
+    writers_v3 = {sig["by"]["target"] for sig in sigs if sig.get("v") == 3}
     agent_pks = rcpt.statement_agent_pks(conn.statement)
     have = {(e["agent_id"], e["by"], e["target"]) for e in endorsements}
     # None left (say the key was deleted): this still answers; the reader refuses.
     return rcpt.as_signed(conn, endorsements + [
         e for jkt in sorted(writers) for e in zk_endorse.endorsements_of_device(agent_pks, jkt)
+        if (e["agent_id"], e["by"], e["target"]) not in have] + [
+        e for kid in sorted(writers_v3) for e in rcpt.endorsements_of_device_v3(agent_pks, kid)
         if (e["agent_id"], e["by"], e["target"]) not in have])
 
 
@@ -245,9 +293,11 @@ def _same_lease(row: Connection, who: RunnerDeviceKey | Writer, lease_id) -> boo
 
 def _is_canopy_web(jkt: str) -> bool:
     try:
-        return server_key.available() and server_key.thumbprint() == jkt
+        if server_key.available() and server_key.thumbprint() == jkt:
+            return True
     except server_key.Unavailable:
-        return False
+        pass
+    return bool(jkt) and rcpt.server_kids(cached_only=False)[0] == jkt
 
 
 def _machine_name(jkt: str) -> str:
@@ -305,16 +355,37 @@ def _check_lease(row: Connection, key: RunnerDeviceKey | Writer, lease_id) -> No
 
 # ---- write-back ---------------------------------------------------------------------
 
+def _writer_names(writer: RunnerDeviceKey | Writer) -> set[str]:
+    """What a v3 writer sig's `by.target` may call `writer`: a machine's RSA kid or ECDH thumbprint
+    (`zk.device_targets`), canopy-web its RSA recipient kid."""
+    if isinstance(writer, Writer):
+        return {writer.jkt}
+    return {t for _, t in zk.device_targets(writer)}
+
+
 def check_write(value, sig, *, name: str, allowed: set, keep: set, writer: RunnerDeviceKey | Writer,
-                expect: str) -> None:
+                expect: str, row: Connection | None = None, v3_keys: dict | None = None) -> None:
     """One envelope a machine writes (a write-back, or a keeper's re-seal): well
     formed, sealed only to `allowed` (422 `foreign_reader`), still to everyone in
     `keep` (422 `zk_rewrap_required`), with writer MACs by `writer`'s ECDH key over
-    exactly the value `expect` names (422 `bad_writer_sig`)."""
+    exactly the value `expect` names (422 `bad_writer_sig`).
+
+    A v3 connection's (`v3_keys`, `recipients.recipients_v3` by `(kind, target)`, and its `row`):
+    a `zks3` value whose entries are made to exactly those keys by those algs (422
+    `zk_wrong_key_alg`), with a v3 writer signature (connections v3 §4) by `writer`'s own key
+    (`by.target` its RSA kid, or its ECDH thumbprint with `es256` while it has no RSA key; for
+    canopy-web its recipient kid, signed by its signing key), which verifies, by a writer a reader
+    will accept (`recipients.writer_provable_v3`). The format follows the connection: a v1 one
+    takes no `zks3` and a v3 one nothing else (422 `wrong_format`)."""
     try:
         zk_seal.check_sealed_value(value, name)
     except ZkError as exc:
         raise WireError(422, exc.code, str(exc)) from None
+    is_zks3 = isinstance(value, str) and value.startswith(zk_seal.SEALED_V3_PREFIX)
+    if (v3_keys is not None) != is_zks3:
+        raise WireError(422, "wrong_format", f"{name}: this connection is "
+                        + ("v3: write zks3 with a v3 writer signature." if v3_keys is not None else
+                           "v1: write zks1 with writer MACs."))
     given = zk_seal.sealed_targets(value)
     stray = sorted(t for _, t in given - allowed)
     if stray:
@@ -327,12 +398,59 @@ def check_write(value, sig, *, name: str, allowed: set, keep: set, writer: Runne
                         f"{name} must keep everyone who may still open it: {', '.join(missing)}")
     if sig is None:
         raise WireError(422, "bad_writer_sig", f"{name}: every envelope a machine writes carries its writer MACs.")
+    if v3_keys is not None:
+        _check_write_v3(value, sig, name=name, writer=writer, expect=expect, row=row, v3_keys=v3_keys)
+        return
+    if wire_v3.is_v3_sig(sig):
+        raise WireError(422, "wrong_format", f"{name}: this connection is v1: write zks1 with writer MACs.")
     wire.check_writer_sig(value, sig)
     by = sig["by"]
     if by["kind"] != "device" or by["target"] != _jkt(writer):
         raise WireError(422, "bad_writer_sig", f"{name}: the writer must be this machine, by its ECDH key.")
     if sig["expect"] != expect:
         raise WireError(422, "bad_writer_sig", f"{name}: the writer MACs name another value to replace.")
+
+
+def _check_write_v3(value: str, sig, *, name: str, writer: RunnerDeviceKey | Writer, expect: str,
+                    row: Connection, v3_keys: dict) -> None:
+    wire_v3.check_entry_keys(value, v3_keys, name)
+    if not wire_v3.is_v3_sig(sig):
+        raise WireError(422, "wrong_format", f"{name}: a v3 connection's envelope carries a v3 writer signature.")
+    wire_v3.check_writer_sig(value, sig)
+    by = sig["by"]
+    if by["kind"] != "device" or by["target"] not in _writer_names(writer):
+        raise WireError(422, "bad_writer_sig", f"{name}: the writer must be this machine, by its own key.")
+    if sig["expect"] != expect:
+        raise WireError(422, "bad_writer_sig", f"{name}: the writer signature names another value to replace.")
+    if isinstance(writer, Writer):
+        server_kid, signer_kid = rcpt.server_kids(cached_only=True)
+        if crypto_registry.kid(by["public_jwk"]) != signer_kid:
+            raise WireError(422, "bad_writer_sig", f"{name}: canopy-web signs with its signing key.")
+    elif crypto_registry.kid(by["public_jwk"]) != by["target"]:
+        raise WireError(422, "bad_writer_sig", f"{name}: a machine signs with the key its target names.")
+    else:
+        server_kid, signer_kid = "", ""
+    if not wire_v3.signature_verifies(value, sig, binding=row.binding, name=name):
+        raise WireError(422, "bad_writer_sig", f"{name}: the writer signature does not verify.")
+    if not rcpt.writer_provable_v3(row, by, server_kid=server_kid, server_signer_kid=signer_kid):
+        raise WireError(422, "bad_writer_sig", f"{name}: the statement does not let this writer write.")
+
+
+def write_rule(row: Connection) -> tuple[set, set, dict | None]:
+    """`(allowed, keep, v3_keys)` for a machine's write to the locked `row`: who it may be sealed to
+    (`recipients`, plus canopy-web's target while its key can't be read, so a machine's new token,
+    perhaps the only copy, is never refused for that), who must stay (whoever holds it and may), and
+    for a v3 connection each recipient's `(public JWK, alg)` (`check_write`). Cache only: the caller
+    holds the row lock."""
+    if rcpt.is_v3(row):
+        rs = rcpt.recipients_v3(row, cached_only=True)
+        v3_keys = {(k, t): (j, a) for k, t, j, a in rs}
+        allowed = rcpt.targets([r[:3] for r in rs])
+    else:
+        v3_keys = None
+        allowed = rcpt.targets(rcpt.recipients(row, cached_only=True))
+    keep = zk_seal.sealed_targets(row.sealed) & allowed
+    return allowed | rcpt.unconfirmed_server_target(row), keep, v3_keys
 
 
 def write_back(conn: Connection, *, device_key: RunnerDeviceKey | Writer, lease_id, access_sealed: str, access_sig,
@@ -357,16 +475,12 @@ def write_back(conn: Connection, *, device_key: RunnerDeviceKey | Writer, lease_
         _check_lease(row, device_key, lease_id)
         if (expect or "").strip().lower() != row.sealed_digest:
             raise WireError(409, "zk_value_changed", "The connection changed since you read it; read it again.")
-        allowed = rcpt.targets(rcpt.recipients(row, cached_only=True))
-        keep = zk_seal.sealed_targets(row.sealed) & allowed
-        # Never refused because canopy-web's key can't be read: this machine's new token may be
-        # the only copy.
-        allowed |= rcpt.unconfirmed_server_target(row)
+        allowed, keep, v3_keys = write_rule(row)
         check_write(access_sealed, access_sig, name=wire.ACCESS_NAME, allowed=allowed, keep=keep,
-                     writer=device_key, expect=vault_engine.value_digest(row.access_sealed))
+                    writer=device_key, expect=vault_engine.value_digest(row.access_sealed), row=row, v3_keys=v3_keys)
         if sealed is not None:
             check_write(sealed, sealed_sig, name=wire.REFRESH_NAME, allowed=allowed, keep=keep,
-                         writer=device_key, expect=row.sealed_digest)
+                        writer=device_key, expect=row.sealed_digest, row=row, v3_keys=v3_keys)
             row.sealed, row.sealed_sig, row.sealed_digest = sealed, sealed_sig, vault_engine.value_digest(sealed)
         row.access_sealed, row.access_sig, row.access_expires_at = access_sealed, access_sig, access_expires_at
         row.lease_written = True

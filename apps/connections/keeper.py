@@ -29,7 +29,7 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
-from apps.agents.credentials import vault_engine, zk_seal
+from apps.agents.credentials import vault_engine, zk, zk_seal
 from apps.harness.models import Runner, RunnerDeviceKey
 
 from . import recipients as rcpt
@@ -70,9 +70,10 @@ def work(runner: Runner) -> list[dict]:
     fleet serves them all."""
     if not _keeps(runner):
         return []
-    keys = {k.ecdh_jkt: k for k in RunnerDeviceKey.objects.filter(
+    # Each key by every name an entry may give it: its ECDH thumbprint, and its RSA kid (v3).
+    keys = {t: k for k in RunnerDeviceKey.objects.filter(
         runner=runner, status=RunnerDeviceKey.ACTIVE, ecdh_approved_at__isnull=False)
-        .exclude(ecdh_jkt="").select_related("runner")}
+        .exclude(ecdh_jkt="").select_related("runner") for _, t in zk.device_targets(k)}
     if not keys:
         return []
     out = []
@@ -108,7 +109,8 @@ def work(runner: Runner) -> list[dict]:
 
 
 def _names(jkts) -> list[str]:
-    names = dict(RunnerDeviceKey.objects.filter(ecdh_jkt__in=list(jkts)).values_list("ecdh_jkt", "runner__name"))
+    jkts = list(jkts)
+    names = {t: k.runner.name for k in rcpt.keys_named(jkts) for t in rcpt.names_of(k)}
     return sorted({names.get(t, t) for t in jkts})
 
 
@@ -123,7 +125,7 @@ def reseal(conn: Connection, runner: Runner, device_key: RunnerDeviceKey, *, sea
     checked as a write-back's is (`tokens.check_write`: 422 `foreign_reader`,
     `zk_rewrap_required`, `bad_writer_sig`). A stored access envelope must be
     re-sealed with it (422 `zk_rewrap_required`). Records `resealed`."""
-    mine = ("device", device_key.ecdh_jkt)
+    names = zk.device_targets(device_key)
     rcpt.warm_server_key(conn)
     with transaction.atomic():
         row = (Connection.objects.select_for_update(of=("self",)).select_related("app", "agent", "user")
@@ -131,22 +133,21 @@ def reseal(conn: Connection, runner: Runner, device_key: RunnerDeviceKey, *, sea
         if row.state == Connection.REVOKING:
             raise WireError(409, "revoking", "This connection is being disconnected.")
         old = zk_seal.sealed_targets(row.sealed)
-        if (not _keeps(runner) or row.state != Connection.ACTIVE or mine not in old
-                or mine not in zk_seal.sealed_targets(sealed)):
+        if (not _keeps(runner) or row.state != Connection.ACTIVE or not names & old
+                or not names & zk_seal.sealed_targets(sealed)):
             raise _not_a_holder("This machine holds no copy of the connection to re-seal.")
         if (expect or "").strip().lower() != row.sealed_digest:
             raise WireError(409, "zk_value_changed", "The connection changed since you read it; read it again.")
-        allowed = rcpt.targets(rcpt.recipients(row, cached_only=True))
-        keep = old & allowed
-        allowed |= rcpt.unconfirmed_server_target(row)  # an unreadable key refuses nobody's write
+        allowed, keep, v3_keys = tokens.write_rule(row)  # an unreadable server key refuses nobody's write
         tokens.check_write(sealed, sealed_sig, name=wire.REFRESH_NAME, allowed=allowed, keep=keep,
-                           writer=device_key, expect=row.sealed_digest)
+                           writer=device_key, expect=row.sealed_digest, row=row, v3_keys=v3_keys)
         if row.access_sealed:
             if not access_sealed:
                 raise WireError(422, "zk_rewrap_required",
                                 "access must be re-sealed with refresh, to the same machines.")
             tokens.check_write(access_sealed, access_sig, name=wire.ACCESS_NAME, allowed=allowed, keep=keep,
-                               writer=device_key, expect=vault_engine.value_digest(row.access_sealed))
+                               writer=device_key, expect=vault_engine.value_digest(row.access_sealed), row=row,
+                               v3_keys=v3_keys)
             row.access_sealed, row.access_sig = access_sealed, access_sig
         elif access_sealed:
             raise WireError(409, "zk_value_changed", "The connection changed since you read it; read it again.")
@@ -170,7 +171,7 @@ def confirm_revoked(conn: Connection, runner: Runner, device_key: RunnerDeviceKe
     403 `zk_not_a_holder` unless this cloud box holds it. Records `revoked`, or the
     operational `revoke_failed`."""
     def holder_only(row: Connection) -> None:
-        if not _keeps(runner) or ("device", device_key.ecdh_jkt) not in zk_seal.sealed_targets(row.sealed):
+        if not _keeps(runner) or not zk.device_targets(device_key) & zk_seal.sealed_targets(row.sealed):
             raise _not_a_holder("Only a cloud box that holds the connection revokes it.")
 
     services.finish_revoking(conn, machine=device_key.runner.name, revoked=revoked, error=error, check=holder_only)

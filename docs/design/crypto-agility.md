@@ -224,8 +224,10 @@ hard-codes the policy (`writers.ts::kemFor`).
   `refuse_downgraded_seal`, and a machine is named by either key (`zk.device_targets`). A keeper
   that re-seals a delegated credential still writes `zks1`: canopy-web offers it each machine
   sealed to by its RSA kid by its ECDH key, so that machine is kept (`accounts.keeper_work`).
-- **Not yet RSA**: connection envelopes, and the CLI's own writes (keepers, `canopy vault`, a
-  delegated Google sign-in).
+- **Connections** (§ Connections v3): the owner's browser writes a v3 share when every recipient can
+  be reached by it, and canopy-web writes v3 when it refreshes a v3 connection.
+- **Not yet RSA**: the CLI's own writes (keepers, `canopy vault`, a delegated Google sign-in, a
+  connection's write-back).
 
 ## Formats
 
@@ -504,13 +506,51 @@ with this registry in place of P-256:
   but its owner. A v1 connection keeps working on the P-256 key until then. The human steps are
   `docs/runbooks/connections-rsa-keys.md`.
 
-What is in place: the spec and vectors, the keys, canopy-web reading a v3 connection
-(`server_tokens` opens a `zks3` access envelope through KMS `Decrypt` and checks the v3 writer
-signature and statement through `wire_v3`), its RSA keys published to the owner's browser
-(`ShareServerOut.rsa`), and the coverage report's `connections` section. **Deferred**: the
-browser writing a v3 share and `sharing.share` accepting it (with a wider `statement_sig`
-column), canopy-web refreshing a v3 connection itself (it leaves a v3 refresh to a machine), and
-the canopy CLI reading v3. Until the browser writes v3 every share is v1.
+**Who is named how.** In a v3 connection a machine is named by its approved RSA key's kid, or by
+its ECDH thumbprint with an `ecdh-es` entry while it has none (`recipients.v3_key`); the owner's
+entry is sealed to their RSA person key; canopy-web's to its RSA recipient key, and only while the
+statement names both its kids. `recipients.recipients_v3` is THE rule with an alg per recipient, and
+every v3 write is checked against it entry by entry (`wire_v3.check_entry_keys`). An agent's machine
+is reached under a v3 statement only through an endorsement v3 of that key (`recipients._vouched_v3`);
+the owner's own computers through `my_computers`, which lists v3 names.
+
+**When the browser writes v3** (`connectionShare.ts`, `planV3`). Conservatively, so that no share
+breaks a connection that works:
+
+- the owner's RSA key is in hand and bound to the P-256 key the connection names (`ShareStateOut.owner_rsa`);
+- if canopy-web is chosen, its RSA keys are published (`ShareServerOut.rsa`). Unset (the default)
+  means a share that names canopy-web stays v1;
+- every machine it seals to runs a canopy CLI that reads connections v3
+  (`canopy_release.CONNECTIONS_V3_MIN_CLI`, per candidate `reads_connections_v3`), and an agent's
+  machine has an RSA key someone the owner trusts endorsed v3.
+
+Otherwise the share is v1, exactly as before. The connections list marks a v1 connection
+"Classical (P-256)" and offers "Re-share to upgrade" when the same choices would make v3
+(`ConnectionOut.statement_v`, `sharing.v3_ready`).
+
+**The format only moves forward.** `sharing.share` refuses a v1 statement on a connection already
+at v3 (409 `statement_downgrade`, `sharing._check_statement`): going back would put the token under
+P-256 seals again, and anyone who could make a browser believe v1 was needed (a machine offered
+that reads only v1) could undo the move. So once v3, the browser always writes v3, and a machine
+that cannot read it is left out, named with why, until it updates. v1 to v3 is a re-share like any
+other; the version moves forward as before. A v1 access envelope the browser cannot re-seal is
+dropped from a v3 connection; whoever refreshes next writes a v3 one.
+
+**Machines** read a v3 connection's material with a `v3` member (`ConnectionV3MaterialOut`: the
+owner's RSA key with its binding, each recipient with its alg, canopy-web's two keys, and the
+machine's own name), absent for a v1 connection so that answer is unchanged. A machine writes back
+`zks3` with a v3 writer signature by its own key, and `tokens.check_write` holds a v3 connection to
+exactly that (a v1 one to `zks1` and MACs): the format follows the connection.
+
+What is in place: the spec and vectors, the keys, the browser writing and reading a v3 share and
+`sharing.share` accepting it, canopy-web reading a v3 connection (`server_tokens` opens a `zks3`
+envelope through KMS `Decrypt` and checks the v3 writer signature and statement through `wire_v3`)
+and refreshing it itself (`server_tokens._seal_v3`: `zks3` to `recipients_v3`, signed by KMS
+`Sign`), machines' v3 material and write-back, its RSA keys published to the owner's browser
+(`ShareServerOut.rsa`), and the coverage report's `connections` section. **Deferred**: the canopy
+CLI reading and writing v3. Until its release, `CONNECTIONS_V3_MIN_CLI` is above every CLI, so v3 is
+written only for shares that reach no machine (the owner alone, or the owner and canopy-web once its
+RSA keys are set); raising it to the CLI's version is what lets shares with machines move.
 
 ## Out of scope
 
@@ -537,5 +577,5 @@ the canopy CLI reading v3. Until the browser writes v3 every share is v1.
 | A machine's RSA key | `api_device_keys.checked_rsa`, `set_rsa`; `RunnerDeviceKey.rsa_*` | `DeviceKeysTable.tsx` ("adding an RSA key") |
 | Endorsements v3 | `zk_endorse.add` (`v: 3`), `_row`; `AgentVaultEndorsement.key_alg` / `sig_alg` | `endorsements.ts::endorseRsa` (made with each machine endorsement); `trust.ts::assess` (`sealTo[].rsa`) |
 | Coverage | `apps/system/crypto_coverage.py`, `manage.py crypto_coverage` | — |
-| Connections v3 | `wire_v3.py`, `server_key_rsa.py`, `server_tokens._check_writer_v3`, `recipients.writer_provable_v3` | — (writer deferred) |
+| Connections v3 | `wire_v3.py`, `server_key_rsa.py`, `server_tokens._check_writer_v3` / `_seal_v3`, `recipients.recipients_v3` / `writer_provable_v3`, `sharing._check_statement` / `_check_envelope_v3` / `v3_ready`, `tokens.check_write`, `canopy_release.CONNECTIONS_V3_MIN_CLI` | `connectionShare.ts` (`planV3`, the v3 writer and reader), `connectionShareV3.ts`; `ConnectionsPanel.tsx` (badge, re-share) |
 | Specs | `docs/vault/zk-v3/`, `docs/vault/chat-v3/`, `docs/vault/connections-v3/` | vectors run in `registry.test.ts` |

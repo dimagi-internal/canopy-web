@@ -19,6 +19,7 @@ const trustFor = vi.fn()
 const buildShare = vi.fn()
 const leftOut = vi.fn()
 const changedEndorser = vi.fn()
+const shareFormat = vi.fn()
 vi.mock('@/vault/connectionShare', async (orig) => ({
   ...(await orig<typeof import('@/vault/connectionShare')>()),
   openForOwner: (...a: unknown[]) => openForOwner(...a),
@@ -26,6 +27,7 @@ vi.mock('@/vault/connectionShare', async (orig) => ({
   buildShare: (...a: unknown[]) => buildShare(...a),
   leftOut: (...a: unknown[]) => leftOut(...a),
   changedEndorser: (...a: unknown[]) => changedEndorser(...a),
+  shareFormat: (...a: unknown[]) => shareFormat(...a),
 }))
 
 const pinPerson = vi.fn()
@@ -83,6 +85,7 @@ beforeEach(() => {
   trustFor.mockResolvedValue(TRUST)
   leftOut.mockReturnValue([])
   changedEndorser.mockReturnValue(undefined)
+  shareFormat.mockReturnValue({ v: 3 })
   buildShare.mockResolvedValue({ share: { sig: 's' }, leftOut: [] })
   putShare.mockResolvedValue({})
 })
@@ -186,6 +189,37 @@ describe('ShareConnectionPage', () => {
     fireEvent.click(screen.getByLabelText('Eva'))
     expect(screen.getByTestId('left-out').textContent).toContain('eva-cloud')
     expect(screen.getByTestId('left-out').textContent).toContain('not vouched for by anyone you trust')
+  })
+
+  it('says a share will be RSA-4096', async () => {
+    await unlocked()
+    expect(screen.getByTestId('share-format').textContent).toBe('This share is sealed with RSA-4096 keys (connections v3).')
+    expect(shareFormat).toHaveBeenCalledWith(STATE, expect.objectContaining({ agents: [] }), TRUST)
+  })
+
+  it('says a share will be classical (P-256), and why', async () => {
+    shareFormat.mockReturnValue({ v: 1, why: 'eva-cloud can’t take RSA-4096 yet: its canopy CLI can’t read RSA-4096 connections yet' })
+    await unlocked()
+    expect(screen.getByTestId('share-format').textContent).toBe('This share is sealed with classical P-256 keys, not '
+      + 'RSA-4096, because eva-cloud can’t take RSA-4096 yet: its canopy CLI can’t read RSA-4096 connections yet. '
+      + 'Share again once that changes to move it to RSA-4096.')
+  })
+
+  it('ticks the computers a v3 statement names by their RSA kid', async () => {
+    const kid = 'K'.repeat(43)
+    getShareState.mockResolvedValue({ ...STATE, candidates: STATE.candidates.map((c) => (c.target === T1 ? { ...c, rsa_kid: kid } : c)) })
+    openForOwner.mockResolvedValue({ account: ACCOUNT, statement: { v: 3, agents: [], my_computers: [kid], endorsers: [], version: 2 } })
+    await unlocked()
+    expect((screen.getByLabelText(/jj-laptop/) as HTMLInputElement).checked).toBe(true)
+    expect(screen.queryByTestId('dropped')).toBeNull()
+  })
+
+  it('asks to unlock again, not to reconnect, when the unlock did not open the RSA key', async () => {
+    openForOwner.mockRejectedValue(new ShareRefused('no-rsa', 'Unlock your vault key again.'))
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: BUTTON }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Unlock your vault key again.')
+    expect(screen.queryByText(/Reconnect it/)).toBeNull()
   })
 
   it('resumes sharing from Settings: an unshared row opens with what was last signed', async () => {
@@ -545,6 +579,24 @@ describe('ShareConnectionPage: project screens and apps', () => {
       .toBe("canopy-web's lock has changed. Turn this off, or check with your administrator before keeping it on.")
     fireEvent.click(box() as HTMLInputElement)
     expect(screen.queryByTestId('canopy-web-key-changed')).toBeNull()
+  })
+
+  it('compares a v3 statement’s canopy-web with its RSA key, not its P-256 one', async () => {
+    const rsa = { kid: T2, public_jwk: {}, signer_kid: T1, signer_public_jwk: {} }
+    openForOwner.mockResolvedValue({ account: ACCOUNT, statement: { v: 3, agents: ['12'], my_computers: [], canopy_web: T2 } })
+    withServer({ rsa }, { state: 'active' })
+    await unlocked()
+    expect(screen.queryByTestId('canopy-web-key-changed')).toBeNull()
+    cleanup()
+    withServer({ rsa: { ...rsa, kid: T1 } }, { state: 'active' })
+    await unlocked()
+    expect(screen.getByTestId('canopy-web-key-changed')).toBeTruthy()
+  })
+
+  it('offers canopy-web by its RSA keys alone', async () => {
+    withServer({ available: false, rsa: { kid: T2, public_jwk: {}, signer_kid: T1, signer_public_jwk: {} } })
+    await unlocked()
+    expect(box()).not.toBeNull()
   })
 
   it('does not call the key changed when canopy-web has no key to compare (unreachable)', async () => {

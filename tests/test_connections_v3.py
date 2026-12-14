@@ -25,14 +25,22 @@ from django.utils import timezone
 from apps.agents.credentials import vault_engine, zk_seal
 from apps.agents.credentials.zk import ZkError
 from apps.common import crypto_registry as reg
-from apps.connections import server_key, server_key_rsa, server_tokens, sharing, wire_v3
 from apps.connections import recipients as rcpt
+from apps.connections import server_key, server_key_rsa, server_tokens, sharing, wire_v3
 from apps.connections.models import Connection
 from apps.connections.wire import WireError
 from apps.passkeys.models import UserVaultKeyset
 from apps.system import crypto_coverage
 from tests.fixtures.connection_calls import TokensWorld
-from tests.fixtures.connections import _refresh_plain, sealed_to_owner
+from tests.fixtures.connections import (
+    FAKE_REFRESH,
+    REVOKE_URL,
+    FakeSF,
+    _refresh_plain,
+    _resp,
+    _token_body,
+    sealed_to_owner,
+)
 
 DIR = Path(__file__).resolve().parent.parent / "docs" / "vault" / "connections-v3"
 V = json.loads((DIR / "connections_v3_vectors.json").read_text())
@@ -425,12 +433,138 @@ def test_a_machine_in_the_v3_statement_may_write_and_a_stranger_may_not(v3):
     assert not rcpt.writer_provable_v3(v3.conn, cw, server_kid=KID["canopy_web"], server_signer_kid=KID["machine"])
 
 
-def test_canopy_web_does_not_yet_refresh_a_v3_connection(v3):
+# ── canopy-web refreshing a v3 connection ──────────────────────────────────────────
+
+
+def _never_sleep(_seconds):
+    raise AssertionError("did not expect to wait")
+
+
+def _refresh(v3, *, rotated: bool = False) -> Connection:
+    """Expire the stored access token and let canopy-web refresh it at a fake Salesforce."""
     Connection.objects.filter(pk=v3.conn.pk).update(access_expires_at=timezone.now() + timedelta(seconds=10))
-    with pytest.raises(server_tokens.ServerUseOff) as e:
-        server_tokens.access_token(v3.conn)
-    assert e.value.why == "not_sealed"
-    assert Connection.objects.get(pk=v3.conn.pk).lease_id is None  # no lease taken
+    body = _token_body(access_token="00D!new", refresh_token="5Aep_rotated" if rotated else None)
+    with FakeSF(token=[_resp(body=body)]) as sf:
+        assert server_tokens.access_token(v3.conn, sleep=_never_sleep) == ("00D!new", v3.conn.instance_url)
+    assert len(sf.token_calls()) == 1 and sf.token_calls()[0][2]["refresh_token"] == FAKE_REFRESH
+    return Connection.objects.get(pk=v3.conn.pk)
+
+
+def _signed_by_canopy_web(row: Connection, value: str, sig: dict, name: str, expect: str) -> None:
+    assert sig["v"] == 3 and sig["sig_alg"] == reg.RSA_PSS_4096 and sig["expect"] == expect
+    assert sig["by"] == {"kind": "device", "target": KID["canopy_web"], "public_jwk": JWK["canopy_web_signer"]}
+    assert wire_v3.check_writer_sig(value, sig) == sig
+    for kind, target in zk_seal.sealed_targets(value):  # every reader can check its own entry
+        assert wire_v3.writer_verifies(value, sig, binding=row.binding, name=name, kind=kind, target=target)
+    assert rcpt.writer_provable_v3(row, sig["by"], server_kid=KID["canopy_web"],
+                                   server_signer_kid=KID["canopy_web_signer"])
+
+
+def _owner_opens(row: Connection, value: str, name: str) -> dict:
+    return json.loads(zk_seal.open_for(value, agent_id=row.binding, name=name, kv=0, kind="member",
+                                       target=str(row.owner_user_id), decrypt=lambda wk: OWNER.decrypt(wk, OAEP),
+                                       own_jwk=JWK["owner"]))
+
+
+def test_canopy_web_refreshes_a_v3_connection_sealing_zks3_and_signing_with_its_signing_key(v3):
+    sealed, digest = v3.conn.sealed, v3.conn.sealed_digest
+    old_access = v3.conn.access_sealed
+    row = _refresh(v3)
+    assert row.access_sealed.startswith(zk_seal.SEALED_V3_PREFIX)
+    assert {(e["kind"], e["target"], e["alg"]) for e in wire_v3.sealed_entries(row.access_sealed)} == {
+        ("device", KID["canopy_web"], reg.RSA_OAEP_4096), ("member", str(row.owner_user_id), reg.RSA_OAEP_4096)}
+    _signed_by_canopy_web(row, row.access_sealed, row.access_sig, "access", vault_engine.value_digest(old_access))
+    plain = _owner_opens(row, row.access_sealed, "access")
+    assert plain["access_token"] == "00D!new" and plain["statement_floor"] == 4 and plain["owner_key"] == row.owner_key
+    assert (row.sealed, row.sealed_digest) == (sealed, digest)  # nothing rotated: the refresh envelope stays
+    assert row.lease_id is None and row.lease_holder == ""
+    # What it wrote, canopy-web reads back (from the cache first, then from the row).
+    server_tokens._forget_all()
+    with FakeSF() as sf:
+        assert server_tokens.access_token(row)[0] == "00D!new"
+    assert sf.calls == []
+
+
+def test_a_rotated_refresh_token_reseals_the_v3_refresh_envelope(v3):
+    before = _owner_opens(v3.conn, v3.conn.sealed, "refresh")
+    old = v3.conn.sealed_digest
+    row = _refresh(v3, rotated=True)
+    assert row.sealed.startswith(zk_seal.SEALED_V3_PREFIX) and row.sealed_digest != old
+    assert row.sealed_digest == vault_engine.value_digest(row.sealed)
+    _signed_by_canopy_web(row, row.sealed, row.sealed_sig, "refresh", old)
+    after = _owner_opens(row, row.sealed, "refresh")
+    assert after == {**before, "refresh_token": "5Aep_rotated"}
+    assert zk_seal.sealed_targets(row.sealed) == {("device", KID["canopy_web"]), ("member", str(row.owner_user_id))}
+
+
+def test_canopy_web_seals_a_v3_refresh_to_each_machine_by_its_rsa_key(v3):
+    """eva-cloud has an approved RSA key, endorsed v3 by the owner: canopy-web's write reaches it too."""
+    from tests.fixtures.connections_v3 import endorse_v3, give_machine_rsa  # noqa: PLC0415 — this test only
+
+    box = v3.world.eva_box
+    give_machine_rsa(box)
+    endorse_v3(v3.world.eva, box, v3.world.person, v3.world.person_priv)
+    row = _refresh(v3, rotated=True)
+    entries = {(e["kind"], e["target"]): e["alg"] for e in wire_v3.sealed_entries(row.access_sealed)}
+    assert entries[("device", KID["machine"])] == reg.RSA_OAEP_4096
+    assert zk_seal.sealed_targets(row.sealed) == set(entries)
+    text = zk_seal.open_for(row.sealed, agent_id=row.binding, name="refresh", kv=0, kind="device",
+                            target=KID["machine"], decrypt=lambda wk: MACHINE.decrypt(wk, OAEP), own_jwk=JWK["machine"])
+    assert json.loads(text)["refresh_token"] == "5Aep_rotated"
+    _signed_by_canopy_web(row, row.sealed, row.sealed_sig, "refresh", v3.conn.sealed_digest)
+
+
+def test_canopy_webs_v3_refresh_goes_through_kms_decrypt_and_sign(v3, kms):
+    server_key_rsa.use_software_keys_for_tests(None, None)  # the KMS stub, not the software keys
+    row = _refresh(v3, rotated=True)
+    assert ("decrypt", "alias/r", "RSAES_OAEP_SHA_256") in kms.calls
+    signs = [c for c in kms.calls if c[0] == "sign"]
+    assert signs == [("sign", "alias/s", "DIGEST", "RSASSA_PSS_SHA_256")] * 2  # access, then refresh
+    _signed_by_canopy_web(row, row.access_sealed, row.access_sig, "access",
+                          vault_engine.value_digest(v3.conn.access_sealed))
+    _signed_by_canopy_web(row, row.sealed, row.sealed_sig, "refresh", v3.conn.sealed_digest)
+
+
+def test_a_v3_refresh_that_cannot_sign_never_reaches_the_provider(v3, kms):
+    server_key_rsa.use_software_keys_for_tests(None, None)
+    server_key_rsa.public_jwk(server_key_rsa.RECIPIENT)
+    kms.keys["alias/s"] = (CW_SIGNER, "ENCRYPT_DECRYPT")  # the signing key is not a SIGN_VERIFY key
+    Connection.objects.filter(pk=v3.conn.pk).update(access_expires_at=timezone.now() + timedelta(seconds=10))
+    with FakeSF() as sf, pytest.raises(server_key.Unavailable):
+        server_tokens.access_token(v3.conn, sleep=_never_sleep)
+    assert sf.token_calls() == []
+    assert Connection.objects.get(pk=v3.conn.pk).lease_id is None
+
+
+def test_canopy_web_may_revoke_a_v3_connection_sealed_to_its_rsa_key(v3):
+    Connection.objects.filter(pk=v3.conn.pk).update(state=Connection.REVOKING)
+    row = Connection.objects.get(pk=v3.conn.pk)
+    assert server_tokens.may_revoke(row)
+    with FakeSF() as sf:
+        assert server_tokens.try_revoke(row) == server_tokens.REVOKED
+    revokes = [c for c in sf.calls if c[1] == REVOKE_URL]
+    assert len(revokes) == 1 and revokes[0][2]["token"] == FAKE_REFRESH
+    assert not Connection.objects.filter(pk=v3.conn.pk).exists()
+
+
+def test_canopy_web_cannot_revoke_a_v3_connection_without_its_rsa_keys(v3):
+    Connection.objects.filter(pk=v3.conn.pk).update(state=Connection.REVOKING)
+    row = Connection.objects.get(pk=v3.conn.pk)
+    server_key_rsa.use_software_keys_for_tests(None, None)
+    assert not server_tokens.may_revoke(row)
+    with FakeSF() as sf:
+        assert server_tokens.try_revoke(row) is None
+    assert sf.calls == [] and Connection.objects.get(pk=v3.conn.pk).state == Connection.REVOKING
+
+
+def test_a_v3_row_not_sealed_to_canopy_web_is_not_canopy_webs_to_revoke(v3):
+    kept = zk_seal.keep_only(v3.conn.sealed, {("member", str(v3.conn.owner_user_id))})[0]
+    Connection.objects.filter(pk=v3.conn.pk).update(state=Connection.REVOKING, sealed=kept)
+    row = Connection.objects.get(pk=v3.conn.pk)
+    assert not server_tokens.may_revoke(row)
+    with FakeSF() as sf:
+        assert server_tokens.try_revoke(row) is None
+    assert sf.calls == []
 
 
 def test_the_coverage_report_counts_connections_by_version(v3):

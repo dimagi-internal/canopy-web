@@ -13,7 +13,7 @@ import {
   type TemporaryAccessOut,
   type TemporaryEndedOut,
 } from '@/api/connections'
-import { Button } from 'canopy-ui/ui'
+import { Badge, Button } from 'canopy-ui/ui'
 import { scopedPath } from '@/lib/scopedLinks'
 
 /**
@@ -309,6 +309,21 @@ export function listed(cs: readonly ConnectionOut[]): ConnectionOut[] {
 
 const shareLink = 'text-primary hover:underline'
 
+const CLASSICAL = 'Classical (P-256)'
+const CLASSICAL_WHY = 'Shared with classical P-256 keys. Sharing it again moves it to RSA-4096 once everything it '
+  + 'reaches can read that.'
+const UPGRADE_WHY = 'Everything it reaches can now read RSA-4096: share it again, with the same choices, to move it there.'
+
+/** A connection still shared with classical keys (connections v1): said beside its name. */
+export function ClassicalBadge({ c }: { c: ConnectionOut }) {
+  if (c.statement_v !== 1) return null
+  return (
+    <Badge variant="outline" className="ml-2 font-normal text-muted-foreground" title={CLASSICAL_WHY} data-testid="classical-badge">
+      {CLASSICAL}
+    </Badge>
+  )
+}
+
 /** Set on an agent's own connection: connecting it means this agent has it, so there is nothing
  *  to share with it and it is never listed as lent to itself. */
 type OwnerAgent = { slug: string; name?: string }
@@ -422,8 +437,10 @@ function Sharing({ c, returnTo, canChange = true, onChanged, owner }: {
         <p className="flex flex-wrap gap-x-3">
           <Link to={href} className={shareLink}>Change who can use it</Link>
           <Link to={href} className={shareLink}>Open to check its machines</Link>
+          {c.v3_ready && <Link to={href} className={shareLink}>Re-share to upgrade</Link>}
         </p>
       ) : only}
+      {canChange && c.v3_ready && <p>{UPGRADE_WHY}</p>}
     </div>
   )
 }
@@ -552,7 +569,7 @@ function ProviderSection({
         return (
           <div key={c.id} className="flex items-center justify-between gap-4 rounded border border-border bg-muted/40 p-2.5">
             <div className="text-[13px]">
-              <p className="font-medium text-foreground">{c.account_label}</p>
+              <p className="font-medium text-foreground">{c.account_label}<ClassicalBadge c={c} /></p>
               <p className="text-[12px] text-muted-foreground">
                 {[nameWorkspaces && c.usable ? `In ${workspaceLabel(c)}` : '', detailLine(c)].filter(Boolean).join(' · ')}
               </p>
