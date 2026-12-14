@@ -39,7 +39,7 @@ from apps.harness import device_keys
 from apps.harness.models import Runner, RunnerDeviceKey
 from apps.passkeys.models import UserVaultKeyset
 
-from ..models import Agent, AgentCredential, VaultEntryAccount
+from ..models import Agent, AgentCredential, AgentVaultWrap, VaultEntryAccount
 from ..services import runner_may_hold_agent
 from . import authority, vault_engine, zk, zk_endorse, zk_seal
 from .zk import ZkError
@@ -421,9 +421,8 @@ def _vault_records(runner, holders: dict, agents) -> dict:
     from there. Only for agents whose key this box already holds; nothing it could not
     already read. One read of the box's wraps, one of the successions, one per tree."""
     from apps.harness import fleet_charters  # noqa: PLC0415 — harness imports agents
-    from apps.harness.fleets import tree_root  # noqa: PLC0415
+    from apps.harness.fleets import tree_root  # noqa: PLC0415 — harness imports agents
 
-    from ..models import AgentVaultWrap  # noqa: PLC0415
     from . import vault_keeper, vault_members  # noqa: PLC0415 — vault_keeper is heavier
 
     by_pk = {str(a.pk): a for a in agents}
