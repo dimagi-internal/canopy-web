@@ -13473,6 +13473,147 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/crypto/rotation-campaigns": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * List rotation campaigns, newest first (superuser only)
+         * @description Every campaign with its progress; `?status=active|finished|cancelled` narrows it.
+         */
+        readonly get: operations["list_rotation_campaigns"];
+        readonly put?: never;
+        /**
+         * Start a rotation campaign over vaults and conversations (superuser only)
+         * @description Give every vault in `scope` (and, optionally, sensitive conversations) a fresh key.
+         *
+         *     `mode: when_ready` rotates each as soon as every current holder has a key of an algorithm
+         *     `target_policy` allows (a keeper on its next pass, or the next holder to open it in a
+         *     browser); `deadline` turns what is left `immediate`. `mode: immediate` requires every one
+         *     now: no new value or copy is accepted under the old key, holders with no allowed key are
+         *     left out of the new one (each recorded, with the way back), and its owners and admins are
+         *     told. After each rotation: the agent's PAT is rotated and every other secret gets a task to
+         *     be reissued. 409 `rotation_campaign_overlap` when something in scope is already in an
+         *     active campaign.
+         */
+        readonly post: operations["start_rotation_campaign"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/crypto/rotation-campaigns/{campaign_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * One rotation campaign: its progress and every vault and conversation in it (superuser only)
+         * @description Where each vault and conversation stands (`waiting` lists who lacks an allowed key and
+         *     why; `done` lists whom it dropped and what to reissue). `?state=` narrows the entries;
+         *     `?entries=false` leaves them out. As last checked: `POST …/check` re-reads them now.
+         */
+        readonly get: operations["get_rotation_campaign"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/crypto/rotation-campaigns/{campaign_id}/check": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Re-check every vault and conversation of a rotation campaign now (superuser only)
+         * @description What the campaign's clock does every couple of minutes, now: every item re-read, the
+         *     deadline applied, post-rotation steps retried, the campaign finished when nothing is left.
+         */
+        readonly post: operations["check_rotation_campaign"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/crypto/rotation-campaigns/{campaign_id}/cancel": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Stop a rotation campaign (superuser only)
+         * @description Nothing it required stays required (writes and sends are taken again); what it already
+         *     rotated stays rotated, and each rotated vault keeps its floor.
+         */
+        readonly post: operations["cancel_rotation_campaign"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/crypto/downgrade-readiness": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Whether CRYPTO_REFUSE_DOWNGRADE is safe to turn on (superuser only)
+         * @description Every active runner (reported in within two weeks) and whether its canopy CLI writes
+         *     RSA-4096 (0.2.989 or later): the guard refuses a new P-256 copy to anyone with an RSA key,
+         *     so a keeper that cannot write RSA would have its grants refused. `ready` when none is behind.
+         */
+        readonly get: operations["get_downgrade_readiness"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/crypto/rotation-entries/{entry_id}/report": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * A holder's client says it is rotating a campaign's vault or conversation, or could not
+         * @description `{outcome: started|failed, detail}` from the client a campaign asked to rotate one item
+         *     (`ZkStateOut.rotation.entry`): shown on the campaign as `rotating` / `failed`. Only someone
+         *     who holds a copy of its current key (403 otherwise); the rotation itself is the success.
+         */
+        readonly post: operations["report_rotation_entry"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/share/{token}": {
         readonly parameters: {
             readonly query?: never;
@@ -15036,6 +15177,28 @@ export interface paths {
          *     agent; nothing it reports changes who the entry is sealed to or whose it is.
          */
         readonly post: operations["post_delegated_checks"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runners/{runner_id}/vault-keeper/rotation-entries/{entry_id}/report": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * A keeper says it could not do a rotation campaign's rotation it was handed
+         * @description `{ok, detail}`. `ok: false` marks the campaign's entry `failed` with `detail` (it is
+         *     offered again on the next pass, to this box or another holder). Only for an entry this
+         *     box was handed in its keeper work (403 `zk_not_a_holder`).
+         */
+        readonly post: operations["post_vault_keeper_rotation_report"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -38689,6 +38852,58 @@ export interface components {
              */
             readonly version: number;
         };
+        /** ZkRotationLackOut */
+        readonly ZkRotationLackOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "device" | "member";
+            /** Target */
+            readonly target: string;
+            /**
+             * Label
+             * @default
+             */
+            readonly label: string;
+            /** Reason */
+            readonly reason: string;
+            /**
+             * Detail
+             * @default
+             */
+            readonly detail: string;
+        };
+        /**
+         * ZkRotationOut
+         * @description A rotation campaign's instruction to whoever holds the vault's key
+         *     (`credentials/rotation_campaigns.py`). `due`: rotate now — every copy at the new key is
+         *     one of each holder's `kem_algs`; `required` (immediate, or past the deadline): nothing
+         *     new is written at the old key until it is rotated, and holders in `lacking` are left out.
+         */
+        readonly ZkRotationOut: {
+            /** Campaign */
+            readonly campaign: string;
+            /** Entry */
+            readonly entry: string;
+            /** Reason */
+            readonly reason: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            readonly mode: "when_ready" | "immediate";
+            /** Required */
+            readonly required: boolean;
+            /** Due */
+            readonly due: boolean;
+            /** State */
+            readonly state: string;
+            /** Lacking */
+            readonly lacking?: readonly components["schemas"]["ZkRotationLackOut"][];
+            /** Deadline */
+            readonly deadline?: string | null;
+        };
         /** ZkStateOut */
         readonly ZkStateOut: {
             /** Agent */
@@ -38708,6 +38923,7 @@ export interface components {
              * @default false
              */
             readonly rotation_recommended: boolean;
+            readonly rotation?: components["schemas"]["ZkRotationOut"] | null;
             /** Values */
             readonly values?: {
                 readonly [key: string]: string;
@@ -38802,6 +39018,11 @@ export interface components {
             /** Reads V3 */
             readonly reads_v3?: boolean | null;
             /**
+             * Blocked
+             * @default
+             */
+            readonly blocked: string;
+            /**
              * Fleet Id
              * @default
              */
@@ -38865,6 +39086,11 @@ export interface components {
             readonly kem_algs?: readonly string[] | null;
             /** Reads V3 */
             readonly reads_v3?: boolean | null;
+            /**
+             * Blocked
+             * @default
+             */
+            readonly blocked: string;
             /** Wrap */
             readonly wrap: {
                 readonly [key: string]: unknown;
@@ -47676,6 +47902,263 @@ export interface components {
              */
             readonly body: string;
         };
+        /** RotationCampaignOut */
+        readonly RotationCampaignOut: {
+            /** Id */
+            readonly id: string;
+            /** Reason */
+            readonly reason: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            readonly mode: "when_ready" | "immediate";
+            /**
+             * Status
+             * @enum {string}
+             */
+            readonly status: "active" | "finished" | "cancelled";
+            /** Target Policy */
+            readonly target_policy: {
+                readonly [key: string]: unknown;
+            };
+            /** Scope */
+            readonly scope: {
+                readonly [key: string]: unknown;
+            };
+            /** Deadline */
+            readonly deadline?: string | null;
+            /** Escalated At */
+            readonly escalated_at?: string | null;
+            /**
+             * Created By
+             * @default
+             */
+            readonly created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /** Finished At */
+            readonly finished_at?: string | null;
+            readonly progress: components["schemas"]["RotationProgressOut"];
+            /** Entries */
+            readonly entries?: readonly components["schemas"]["RotationEntryOut"][] | null;
+        };
+        /** RotationEntryOut */
+        readonly RotationEntryOut: {
+            /** Id */
+            readonly id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "vault" | "conversation";
+            /**
+             * Vault
+             * @default
+             */
+            readonly vault: string;
+            /**
+             * Session
+             * @default
+             */
+            readonly session: string;
+            /**
+             * Label
+             * @default
+             */
+            readonly label: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            readonly state: "waiting" | "ready" | "rotating" | "done" | "failed";
+            /** Required */
+            readonly required: boolean;
+            /** Escalated */
+            readonly escalated: boolean;
+            /** Start Version */
+            readonly start_version: number;
+            /** Done Version */
+            readonly done_version: number;
+            /** Lacking */
+            readonly lacking?: readonly components["schemas"]["RotationLackOut"][];
+            /** Dropped */
+            readonly dropped?: readonly components["schemas"]["RotationLackOut"][];
+            /** Reissue */
+            readonly reissue?: readonly components["schemas"]["RotationReissueOut"][];
+            /** Reseal */
+            readonly reseal?: readonly string[];
+            /**
+             * Claimed By
+             * @default
+             */
+            readonly claimed_by: string;
+            /** Claimed At */
+            readonly claimed_at?: string | null;
+            /**
+             * Executed By
+             * @default
+             */
+            readonly executed_by: string;
+            /**
+             * Error
+             * @default
+             */
+            readonly error: string;
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
+            /** Checked At */
+            readonly checked_at?: string | null;
+            /** Done At */
+            readonly done_at?: string | null;
+        };
+        /** RotationLackOut */
+        readonly RotationLackOut: {
+            /** Kind */
+            readonly kind: string;
+            /** Target */
+            readonly target: string;
+            /**
+             * Label
+             * @default
+             */
+            readonly label: string;
+            /** Reason */
+            readonly reason: string;
+            /**
+             * Detail
+             * @default
+             */
+            readonly detail: string;
+            /**
+             * Restore
+             * @default
+             */
+            readonly restore: string;
+        };
+        /** RotationProgressOut */
+        readonly RotationProgressOut: {
+            /** Total */
+            readonly total: number;
+            /** Waiting */
+            readonly waiting: number;
+            /** Ready */
+            readonly ready: number;
+            /** Rotating */
+            readonly rotating: number;
+            /** Done */
+            readonly done: number;
+            /** Failed */
+            readonly failed: number;
+            /** Dropped */
+            readonly dropped: number;
+            /** Reissue Open */
+            readonly reissue_open: number;
+        };
+        /** RotationReissueOut */
+        readonly RotationReissueOut: {
+            /** Kind */
+            readonly kind: string;
+            /** Name */
+            readonly name: string;
+            /** Action */
+            readonly action: string;
+            /** Status */
+            readonly status: string;
+            /**
+             * Detail
+             * @default
+             */
+            readonly detail: string;
+            /**
+             * Task
+             * @default
+             */
+            readonly task: string;
+        };
+        /** RotationCampaignIn */
+        readonly RotationCampaignIn: {
+            /** Reason */
+            readonly reason: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            readonly mode: "when_ready" | "immediate";
+            readonly scope?: components["schemas"]["RotationScopeIn"];
+            /**
+             * Target Policy
+             * @default target
+             */
+            readonly target_policy: ("target" | "current") | {
+                readonly [key: string]: unknown;
+            };
+            /** Deadline */
+            readonly deadline?: string | null;
+        };
+        /** RotationScopeIn */
+        readonly RotationScopeIn: {
+            /**
+             * Vaults
+             * @default all
+             */
+            readonly vaults: ("all" | "none") | readonly string[];
+            /**
+             * Conversations
+             * @default none
+             */
+            readonly conversations: ("all" | "none") | readonly string[];
+        };
+        /**
+         * DowngradeReadinessOut
+         * @description Whether `CRYPTO_REFUSE_DOWNGRADE` is safe to turn on: every active runner reports a canopy
+         *     CLI that writes RSA (`min_cli`).
+         */
+        readonly DowngradeReadinessOut: {
+            /** Min Cli */
+            readonly min_cli: string;
+            /** On */
+            readonly on: boolean;
+            /** Runners */
+            readonly runners: number;
+            /** Behind */
+            readonly behind: readonly components["schemas"]["DowngradeReadinessRunnerOut"][];
+            /** Ready */
+            readonly ready: boolean;
+        };
+        /** DowngradeReadinessRunnerOut */
+        readonly DowngradeReadinessRunnerOut: {
+            /** Runner */
+            readonly runner: string;
+            /** Name */
+            readonly name: string;
+            /** Status */
+            readonly status: string;
+            /**
+             * Canopy Version
+             * @default
+             */
+            readonly canopy_version: string;
+        };
+        /** RotationReportIn */
+        readonly RotationReportIn: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            readonly outcome: "started" | "failed";
+            /**
+             * Detail
+             * @default
+             */
+            readonly detail: string;
+        };
         /**
          * SharedSectionOut
          * @description One arc section in the public view: a member session's turn-synthesis,
@@ -49734,6 +50217,31 @@ export interface components {
             };
             /** Path */
             readonly path: string;
+            /**
+             * Campaign
+             * @default
+             */
+            readonly campaign: string;
+            /**
+             * Entry
+             * @default
+             */
+            readonly entry: string;
+            /**
+             * Reason
+             * @default
+             */
+            readonly reason: string;
+            /**
+             * Required
+             * @default false
+             */
+            readonly required: boolean;
+            /**
+             * Report Path
+             * @default
+             */
+            readonly report_path: string;
         };
         /** VaultKeeperRefusalsOut */
         readonly VaultKeeperRefusalsOut: {
@@ -49827,6 +50335,19 @@ export interface components {
              */
             readonly repo: string;
             /** Ok */
+            readonly ok: boolean;
+            /**
+             * Detail
+             * @default
+             */
+            readonly detail: string;
+        };
+        /** VaultKeeperRotationReportIn */
+        readonly VaultKeeperRotationReportIn: {
+            /**
+             * Ok
+             * @default false
+             */
             readonly ok: boolean;
             /**
              * Detail
@@ -57400,6 +57921,26 @@ export interface components {
             readonly next_cursor?: string | null;
         };
         /**
+         * CampaignRotationOut
+         * @description `SealedKeyOut.campaign_rotation` (`agents/credentials/rotation_campaigns.py`).
+         */
+        readonly CampaignRotationOut: {
+            /** Campaign */
+            readonly campaign: string;
+            /** Reason */
+            readonly reason: string;
+            /**
+             * Required
+             * @default false
+             */
+            readonly required: boolean;
+            /**
+             * Pending
+             * @default false
+             */
+            readonly pending: boolean;
+        };
+        /**
          * PreviousKeyOut
          * @description An older version of the conversation's key, kept while a rotation is unfinished: its
          *     public half and YOUR copy of it (null when you hold none), to open the rows still sealed
@@ -57465,6 +58006,7 @@ export interface components {
              * @default []
              */
             readonly previous: readonly components["schemas"]["PreviousKeyOut"][];
+            readonly campaign_rotation?: components["schemas"]["CampaignRotationOut"] | null;
         };
         /**
          * SealedKeyWrapOut
@@ -82354,6 +82896,165 @@ export interface operations {
             };
         };
     };
+    readonly list_rotation_campaigns: {
+        readonly parameters: {
+            readonly query?: {
+                readonly status?: string;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["RotationCampaignOut"][];
+                };
+            };
+        };
+    };
+    readonly start_rotation_campaign: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RotationCampaignIn"];
+            };
+        };
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RotationCampaignOut"];
+                };
+            };
+        };
+    };
+    readonly get_rotation_campaign: {
+        readonly parameters: {
+            readonly query?: {
+                readonly state?: string;
+                readonly entries?: boolean;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly campaign_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RotationCampaignOut"];
+                };
+            };
+        };
+    };
+    readonly check_rotation_campaign: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly campaign_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RotationCampaignOut"];
+                };
+            };
+        };
+    };
+    readonly cancel_rotation_campaign: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly campaign_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RotationCampaignOut"];
+                };
+            };
+        };
+    };
+    readonly get_downgrade_readiness: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["DowngradeReadinessOut"];
+                };
+            };
+        };
+    };
+    readonly report_rotation_entry: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly entry_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RotationReportIn"];
+            };
+        };
+        readonly responses: {
+            /** @description No Content */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     readonly public_share_view: {
         readonly parameters: {
             readonly query?: {
@@ -84179,6 +84880,31 @@ export interface operations {
                 content: {
                     readonly "application/json": components["schemas"]["RunnerDelegatedCheckOut"];
                 };
+            };
+        };
+    };
+    readonly post_vault_keeper_rotation_report: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+                readonly entry_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["VaultKeeperRotationReportIn"];
+            };
+        };
+        readonly responses: {
+            /** @description No Content */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

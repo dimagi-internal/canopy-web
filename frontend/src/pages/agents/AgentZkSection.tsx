@@ -13,6 +13,7 @@ import { keyFlowError } from '@/vault/prf'
 import { useUnlockPrompt } from '@/vault/UnlockPrompt'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { scopedPath } from '@/lib/scopedLinks'
+import { useCampaignRotation } from '@/vault/useCampaignRotation'
 
 // Zero-knowledge for this agent (Canopy Vault Phase 2). With
 // it on, values are encrypted in a member's browser (or by the canopy CLI on a
@@ -76,6 +77,21 @@ export function AgentZkSection({
     }
   }, [slug, canEdit, update])
 
+  // A rotation campaign wants this vault's key changed: as its holder opens it here, this
+  // browser changes it (vault/campaignRotation.ts), asking only for the unlock it needs.
+  const nextKv = (state?.kv ?? 0) + 1
+  const rotateForCampaign = useCallback(async () => {
+    await rotateVaultKey(slug, (c) => new Promise<void>((resolve, reject) => {
+      pendingConfirm.current = { resolve, reject }
+      setCode({ code: c, kv: nextKv, person: false })
+    }), () => unlockVaultKey(own.prompt))
+    onChanged?.()
+  }, [slug, nextKv, own.prompt, onChanged])
+  const reread = useCallback(() => {
+    void getZkState(slug).then(update).catch(() => undefined)
+  }, [slug, update])
+  const campaign = useCampaignRotation(state, rotateForCampaign, reread)
+
   if (!canEdit) return null
   if (state === null) return failed ? <LoadFailed what="its key and recovery" /> : null
 
@@ -114,6 +130,8 @@ export function AgentZkSection({
       <h4 className="mb-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
         Who holds a key to this vault
       </h4>
+      {campaign.notice && <p className="mb-2 text-[12px] text-warning" data-testid="zk-campaign-rotating">{campaign.notice}</p>}
+      {campaign.error && <p className="mb-2 text-[12px] text-destructive" data-testid="zk-campaign-error">{campaign.error}</p>}
 
       {state.kv === 0 ? (
         // An agent with no key of its own yet (kv 0) has each secret sealed to you and

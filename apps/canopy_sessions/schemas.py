@@ -437,6 +437,15 @@ class SealedKeysetOut(Schema):
     seals: list[dict]
 
 
+class CampaignRotationOut(Schema):
+    """`SealedKeyOut.campaign_rotation` (`agents/credentials/rotation_campaigns.py`)."""
+    campaign: str
+    reason: str
+    required: bool = False
+    #: A rotation of this conversation is already under way (its re-seal continues).
+    pending: bool = False
+
+
 class SealedKeyOut(Schema):
     """What the reader's browser needs to read a sensitive conversation
     (`conversation_keys.reader_key`): unlock your vault key, unwrap `wrap`
@@ -462,6 +471,10 @@ class SealedKeyOut(Schema):
     #: to one opens with it — a `cc3` RSA row by its `kid`, a `cc1` / `cc2` / ecdh-es row with
     #: the P-256 key. Empty otherwise.
     previous: list[PreviousKeyOut] = []
+    #: A rotation campaign wants this conversation's key changed now: the reader's browser,
+    #: holding a copy, starts the rotation on open (`conversationRotation.rotateKey`).
+    #: `required`: nothing new is taken until it has. Null otherwise.
+    campaign_rotation: CampaignRotationOut | None = None
 
 
 class MessagePageOut(Schema):

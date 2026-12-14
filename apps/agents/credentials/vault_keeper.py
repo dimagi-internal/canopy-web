@@ -43,8 +43,8 @@ from apps.harness.fleets import tree_root
 from apps.harness.models import RunnerDeviceKey
 from apps.passkeys.models import UserVaultKeyset
 
-from ..models import Agent, AgentVaultEndorsement, AgentVaultWrap, Vault, VaultKeyWrap
-from . import keeper_doorbell, vault_members, workspace_vaults, zk, zk_endorse
+from ..models import Agent, AgentVaultEndorsement, AgentVaultWrap, RotationItem, Vault, VaultKeyWrap
+from . import keeper_doorbell, rotation_campaigns, vault_members, workspace_vaults, zk, zk_endorse
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +83,9 @@ def work(runner) -> list[dict]:
         agent = w.agent
         vault = vault_members.vault_for_agent(agent)
         pending = zk.pending_targets(agent, facts)
-        due = bool(vault is not None and vault.keeper_rotate)
+        campaign = rotation_campaigns.live_item(vault=vault) if vault is not None else None
+        campaign = campaign if rotation_campaigns.is_due(campaign) else None
+        due = bool(vault is not None and (vault.keeper_rotate or campaign is not None))
         if not pending and not due:
             continue
         base = f"/api/harness/runners/{runner.pk}/vault-keeper/{agent.slug}"
@@ -93,11 +95,14 @@ def work(runner) -> list[dict]:
                     "pins": pins_of(vault), "pins_path": f"{base}/pins",
                     "grant_path": f"{base}/wraps", "withdrawn": fleet_charters.withdrawn_sigs(tree_root(agent.workspace_id)),
                     "successions": successions_of(vault, succ),
-                    "rotate": _rotation(vault, zk.state(agent, include_values=True), f"{base}/rotate") if due else None})
+                    "rotate": (_rotation(vault, zk.state(agent, include_values=True), f"{base}/rotate", campaign,
+                                         runner) if due else None)})
     for w in _held_workspace(runner):
         v = w.vault
         pending = workspace_vaults.pending_targets(v)
-        if not pending and not v.keeper_rotate:
+        campaign = rotation_campaigns.live_item(vault=v)
+        campaign = campaign if rotation_campaigns.is_due(campaign) else None
+        if not pending and not v.keeper_rotate and campaign is None:
             continue
         # A workspace vault has no endorsements of its own: a machine is vouched for by
         # the endorsement its approver made for an agent this vault serves, verified
@@ -119,8 +124,9 @@ def work(runner) -> list[dict]:
                     "pins": pins_of(v), "pins_path": f"{base}/pins", "grant_path": f"{base}/wraps",
                     "withdrawn": fleet_charters.withdrawn_sigs(tree_root(v.workspace_id)),
                     "successions": successions_of(v, succ),
-                    "rotate": (_rotation(v, workspace_vaults.state(v, include_values=True), f"{base}/rotate")
-                               if v.keeper_rotate else None)})
+                    "rotate": (_rotation(v, workspace_vaults.state(v, include_values=True), f"{base}/rotate",
+                                         campaign, runner)
+                               if v.keeper_rotate or campaign is not None else None)})
     return out
 
 
@@ -141,13 +147,23 @@ def successions_of(vault: Vault | None, succ: dict[int, list] | None = None) -> 
     return {str(uid): succ[uid] for uid in vault_members.member_ids(vault) if uid in succ}
 
 
-def _rotation(vault: Vault, state: dict, path: str) -> dict:
+def _rotation(vault: Vault, state: dict, path: str, campaign=None, runner=None) -> dict:
     """What a keeper needs to give a marked vault a fresh key (`rotate`): the machines to
     leave out, every current copy's holder with the key it is to (the keeper decides whom
-    it can vouch for), and every value's ciphertext to re-encrypt."""
-    return {"leave_out": list(vault.keeper_rotate or []), "path": path,
-            "wraps": [w for w in state["wraps"] if w["kv"] == state["kv"] and w["kind"] != "recovery"],
-            "values": state.get("values") or {}}
+    it can vouch for), and every value's ciphertext to re-encrypt. For a rotation campaign
+    (`campaign`, a due `RotationItem`) each row's `kem_algs` is already the campaign's, so a
+    holder with no allowed key fails its wrap and is left out — never downgraded — and the
+    item is marked as being rotated by this box."""
+    out = {"leave_out": list(vault.keeper_rotate or []), "path": path,
+           "wraps": [w for w in state["wraps"] if w["kv"] == state["kv"] and w["kind"] != "recovery"],
+           "values": state.get("values") or {}}
+    if campaign is not None:
+        out.update(campaign=str(campaign.campaign_id), entry=str(campaign.pk), reason=campaign.campaign.reason,
+                   required=campaign.required, report_path=f"/api/harness/runners/{runner.pk}/vault-keeper/"
+                                                           f"rotation-entries/{campaign.pk}/report" if runner else "")
+        if runner is not None:
+            rotation_campaigns.claim(campaign.pk, f"keeper:{runner.name}")
+    return out
 
 
 def _held_workspace(runner) -> list[VaultKeyWrap]:
@@ -208,16 +224,19 @@ def rotate(runner, vault: Vault, *, new_kv: int, wraps: list, values: list, pins
             else {w.vault_id for w in _held_workspace(runner)})
     if (vault.agent_id if vault.kind == Vault.AGENT else vault.pk) not in held:
         raise zk.ZkError(403, "zk_not_a_holder", "this runner holds no copy of that vault's current key")
-    if not vault.keeper_rotate:
+    vault = Vault.objects.select_related("agent").get(pk=vault.pk)
+    if not vault.keeper_rotate and not rotation_campaigns.is_due(rotation_campaigns.live_item(vault=vault)):
         raise zk.ZkError(409, "zk_no_rotation_due", "this vault is not waiting for a keeper to rotate it")
     if pins:
         zk.check_value_zk(pins, PINS_NAME)
     with transaction.atomic():
+        by = f"keeper:{runner.name}"
         if vault.kind == Vault.AGENT:
-            zk.rotate(vault.agent, new_kv=new_kv, wraps=wraps, values=values, user=runner.owner, keeper=True)
+            zk.rotate(vault.agent, new_kv=new_kv, wraps=wraps, values=values, user=runner.owner, keeper=True,
+                      executed_by=by)
         else:
             workspace_vaults.rotate(vault, new_kv=new_kv, wraps=wraps, values=values, user=runner.owner,
-                                    keeper=True)
+                                    keeper=True, executed_by=by)
         v = Vault.objects.select_for_update(of=("self",)).get(pk=vault.pk)
         v.keeper_pins_zk, v.keeper_pins_kv = (pins, new_kv) if pins else ("", 0)
         v.keeper_pins_version += 1
@@ -261,6 +280,10 @@ def store_pins(vault: Vault, *, kv: int, expected_version: int, value: str) -> d
     zk.check_value_zk(value, PINS_NAME)
     with transaction.atomic():
         v = Vault.objects.select_for_update(of=("self",)).select_related("agent").get(pk=vault.pk)
+        item = rotation_campaigns.live_item(vault=v)
+        if item is not None and item.required:
+            raise zk.ZkError(409, "vault_rotation_required",
+                             f"the vault's key must be rotated first (rotation campaign: {item.campaign.reason})")
         if kv != _current_kv(v):
             raise zk.ZkError(409, "zk_kv_mismatch", f"the vault key is at kv {_current_kv(v)}, not {kv}")
         if expected_version != v.keeper_pins_version:
@@ -300,3 +323,17 @@ def _announce(vault: Vault | None, wraps: list, runner) -> None:
     except Exception:  # noqa: BLE001 — a failed notice must not fail the grant
         logger.exception("vault keeper: announcing a grant failed")
 
+
+
+# ---- a keeper reporting on a campaign's rotation -------------------------------------------
+
+def report_rotation(runner, item_id, *, ok: bool, detail: str) -> None:
+    """A keeper that was handed a campaign's rotation (`_rotation`) says it could not do it
+    (`ok` False: the item shows `failed` with why, and is offered again) — or that it is
+    leaving it (`ok` True with nothing done changes nothing: the rotation itself is the
+    report of success). Only for an item this box was handed (403 otherwise)."""
+    item = RotationItem.objects.filter(pk=item_id).select_related("vault").first()
+    if item is None or item.claimed_by != f"keeper:{runner.name}":
+        raise zk.ZkError(403, "zk_not_a_holder", "this runner was not handed that rotation")
+    if not ok:
+        rotation_campaigns.report_failure(item.pk, f"keeper:{runner.name}", detail or "no reason given")

@@ -87,6 +87,10 @@ class ZkWrapOut(StrictModel):
     #: whether its canopy CLI reads zk-v3.
     kem_algs: list[str] | None = None
     reads_v3: bool | None = None
+    #: Why no new copy can be made to this holder now ("" when one can): `kem_algs` leaves out
+    #: every key it has (a rotation campaign, or the vault's floor after one). A rotation
+    #: leaves it out; a client never falls back to another alg for it.
+    blocked: str = ""
     wrap: dict[str, Any]
     created_by_email: str = ""
     created_at: dt.datetime
@@ -118,6 +122,8 @@ class ZkTargetOut(StrictModel):
     #: whether its canopy CLI reads zk-v3.
     kem_algs: list[str] | None = None
     reads_v3: bool | None = None
+    #: As `ZkWrapOut.blocked`: why it cannot be granted now ("" when it can).
+    blocked: str = ""
     #: Devices of a runner fleet: the fleet, whose page lets every machine in at once.
     fleet_id: str = ""
     fleet_name: str = ""
@@ -341,6 +347,20 @@ class VaultKeeperRotateOut(StrictModel):
     values: dict[str, str]
     #: Where the keeper posts the new key (`VaultKeeperRotateIn`).
     path: str
+    #: Set when a rotation campaign asked for it (`credentials/rotation_campaigns.py`): its
+    #: id, its entry for this vault, why, and whether holders with no allowed key are left out
+    #: (`required`). Each row's `kem_algs` is already the campaign's. `report_path`: where the
+    #: keeper says it could not rotate (`VaultKeeperRotationReportIn`).
+    campaign: str = ""
+    entry: str = ""
+    reason: str = ""
+    required: bool = False
+    report_path: str = ""
+
+
+class VaultKeeperRotationReportIn(StrictModel):
+    ok: bool = False
+    detail: str = Field(default="", max_length=400)
 
 
 class VaultKeeperRotateIn(StrictModel):
@@ -475,6 +495,33 @@ class VaultKeeperGrantOut(StrictModel):
     granted: int
 
 
+class ZkRotationLackOut(StrictModel):
+    kind: Literal["device", "member"]
+    target: str
+    label: str = ""
+    #: `no_rsa_key`, `rsa_key_not_approved`, `kms_without_rsa`, `downgrade`.
+    reason: str
+    detail: str = ""
+
+
+class ZkRotationOut(StrictModel):
+    """A rotation campaign's instruction to whoever holds the vault's key
+    (`credentials/rotation_campaigns.py`). `due`: rotate now — every copy at the new key is
+    one of each holder's `kem_algs`; `required` (immediate, or past the deadline): nothing
+    new is written at the old key until it is rotated, and holders in `lacking` are left out."""
+
+    campaign: str
+    #: The campaign's entry for this vault: what a client reports on (`POST /api/crypto/rotation-entries/{id}/report`).
+    entry: str
+    reason: str
+    mode: Literal["when_ready", "immediate"]
+    required: bool
+    due: bool
+    state: str
+    lacking: list[ZkRotationLackOut] = Field(default_factory=list)
+    deadline: dt.datetime | None = None
+
+
 class ZkStateOut(StrictModel):
     agent: str
     #: The Agent primary key as a string — bound into every AAD and HKDF info.
@@ -484,6 +531,8 @@ class ZkStateOut(StrictModel):
     wraps: list[ZkWrapOut]
     pending: list[ZkTargetOut]
     rotation_recommended: bool = False
+    #: Set while a rotation campaign covers the vault and has not rotated it yet.
+    rotation: ZkRotationOut | None = None
     #: name → `zk1:` ciphertext (or `zks1:` sealed to recipients), only with
     #: `?values=true` (each read is logged).
     values: dict[str, str] | None = None

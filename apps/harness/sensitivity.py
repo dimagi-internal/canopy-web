@@ -646,4 +646,8 @@ def sealed_key_for(session, *, chat_surface: bool, user=None, contact=None,
     out = conversation_keys.reader_key(session, user)
     if out is not None and not keyset:
         out = {**out, "keyset": None}
+    if out is not None and out.get("wrap"):
+        from apps.agents.credentials import rotation_campaigns  # noqa: PLC0415 — agents imports harness
+
+        out = {**out, "campaign_rotation": rotation_campaigns.campaign_rotation_out(session)}
     return out

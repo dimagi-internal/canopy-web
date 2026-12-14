@@ -177,6 +177,11 @@ def put_agent_zk_pins(request: HttpRequest, slug: str, payload: VaultKeeperPinsI
         raise zk_problem(exc) from exc
 
 
+def _executor(request) -> str:
+    """Who ran a rotation, for a rotation campaign's record."""
+    return f"{'browser' if stepup.is_browser(request) else 'client'}:{request.user.email}"
+
+
 @router.post("/{slug}/vault/zk/rotate", response=ZkStateOut,
              summary="Rotate the vault key: replace every wrap and value atomically")
 @gate("agent-admin", "vault-admin", setting=True, step_up=True)  # browser: + step-up; token allowed
@@ -190,7 +195,7 @@ def rotate_agent_zk(request: HttpRequest, slug: str, payload: ZkRotateIn) -> ZkS
     agent = zk_admin(request, slug)
     try:
         zk.rotate(agent, new_kv=payload.new_kv, wraps=payload.wraps, values=payload.values,
-                  user=request.user)
+                  user=request.user, executed_by=_executor(request))
     except zk.ZkError as exc:
         raise zk_problem(exc) from exc
     agent.refresh_from_db()

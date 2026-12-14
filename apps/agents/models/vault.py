@@ -353,6 +353,16 @@ class Vault(models.Model):
     #: retired) still holds the current key, so a keeper gives the vault a fresh one
     #: (`credentials/vault_keeper.py` § rotation). Emptied by the rotation.
     keeper_rotate = models.JSONField(default=list, blank=True)
+    #: `{principal: [alg, …]}`: what a new copy of this vault's key, or a value sealed into it,
+    #: may be written with from now on, on top of `CRYPTO_POLICY`. Set by a rotation campaign
+    #: when it rotates the vault (`credentials/rotation_campaigns.py`), so a holder it dropped
+    #: for having no allowed key is never let back in on the old algorithm. Empty: no floor.
+    kem_floor = models.JSONField(default=dict, blank=True)
+    #: The rotation campaign's item for this vault while one is under way (null otherwise):
+    #: set when a campaign starts, cleared when the vault is rotated or the campaign ends, so a
+    #: read that asks "is a rotation due here?" costs nothing when none is.
+    rotation_item = models.ForeignKey("agents.RotationItem", on_delete=models.SET_NULL, null=True, blank=True,
+                                      related_name="+")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
                                    related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)

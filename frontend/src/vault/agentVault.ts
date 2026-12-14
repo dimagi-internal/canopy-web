@@ -58,6 +58,9 @@ export interface Target {
 
 export function targetOf(t: ZkTargetOut | ZkWrapOut): Target | null {
   if (t.kind === 'recovery' || !t.target || !t.public_jwk) return null
+  // No copy may be made to it now (a rotation campaign, or the vault's floor after one, allows
+  // no alg its keys take): it is left out, never given an older kind of copy.
+  if (t.blocked) return null
   const rsa = t.rsa_kid && t.rsa_public_jwk
     ? { rsa: { publicJwk: t.rsa_public_jwk as unknown as RsaJwk, kid: t.rsa_kid,
                ...(t.rsa_binding ? { binding: t.rsa_binding as Record<string, unknown> } : {}) } }

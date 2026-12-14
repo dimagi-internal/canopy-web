@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
-import { getWorkspaceVault, getWorkspaceVaultLog, getWorkspaceVaultZk, type WorkspaceVaultOut } from '@/api/vault'
+import { getWorkspaceVault, getWorkspaceVaultLog, getWorkspaceVaultZk, type WorkspaceVaultOut, type ZkStateOut } from '@/api/vault'
 import { ObjectPage } from '@/components/objectPage/ObjectPage'
 import { VaultLog } from '@/components/vault/VaultLog'
 import { VaultView } from '@/components/vault/VaultView'
 import { scopedPath } from '@/lib/scopedLinks'
-import type { Unlocked } from '@/vault/operations'
+import { rotateWorkspaceVaultKey, type Unlocked } from '@/vault/operations'
+import { useCampaignRotation } from '@/vault/useCampaignRotation'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
 import {
   machineCount, managesVault, servedOf, VaultKeyTab, VaultMachinesTab, VaultMakeKey, VaultPeopleTab, VaultSecretsTab, VaultServedTab,
@@ -53,16 +54,23 @@ export function VaultPage(): JSX.Element {
   // The machines waiting for a copy of the key, for whoever can give them one. What the vault
   // serves decides who waits, so ask again each time the vault is read or changed.
   const [machinesWaiting, setMachinesWaiting] = useState(0)
+  const [zk, setZk] = useState<ZkStateOut | null>(null)
   useEffect(() => {
     let live = true
     setMachinesWaiting(0)
     if (vault && managesVault(vault) && vault.kv > 0) {
       getWorkspaceVaultZk(vault.vault_id)
-        .then((z) => { if (live) setMachinesWaiting(z.pending.filter((p) => p.kind === 'device').length) })
+        .then((z) => { if (live) { setZk(z); setMachinesWaiting(z.pending.filter((p) => p.kind === 'device').length) } })
         .catch(() => undefined)
     }
     return () => { live = false }
   }, [vault])
+  // A rotation campaign wants this vault's key changed: its holder's browser changes it on open
+  // (vault/campaignRotation.ts), with only the unlock a rotation needs.
+  const { unlock } = unlocker
+  const rotateForCampaign = useCallback(
+    async () => { await rotateWorkspaceVaultKey(vaultId, await unlock()) }, [vaultId, unlock])
+  const campaign = useCampaignRotation(zk, rotateForCampaign, load)
 
   const back = (
     <Link to={scopedPath(workspace, '/settings/secrets')} className="text-primary hover:underline">All vaults →</Link>
@@ -86,6 +94,7 @@ export function VaultPage(): JSX.Element {
   const noKey = vault.kv === 0
   // A vault with no key says so once, as its first step above the sections.
   const attention = [
+    campaign.notice, campaign.error,
     !noKey && waiting > 0 && `${waiting} ${waiting === 1 ? 'person is' : 'people are'} waiting for the key`,
     machinesWaiting > 0 && `${machinesWaiting} ${machinesWaiting === 1 ? 'machine is' : 'machines are'} waiting for the key: give it to them under Access, Machines`,
   ].filter((a): a is string => Boolean(a))

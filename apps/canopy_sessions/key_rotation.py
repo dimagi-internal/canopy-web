@@ -78,10 +78,15 @@ class RotationRefused(ValueError):
 # ── who must hold the new key ──────────────────────────────────────────────────────
 
 
-def must_receive(session: Session) -> list[int]:
+def must_receive(session: Session, *, campaign: bool = True) -> list[int]:
     """The people a rotation must wrap the new key to: everyone holding a copy of the
     current version who is still in the conversation (`sensitivity.is_conversation_person`).
-    A person who left kept nothing of the new key, which is the point."""
+    A person who left kept nothing of the new key, which is the point.
+
+    While a rotation campaign REQUIRES this conversation's rotation, the people with no key
+    of an allowed algorithm are left out (`rotation_campaigns.conversation_plan`): they are
+    dropped, never given a disallowed copy. `campaign=False`: everyone, as the campaign
+    itself asks."""
     from apps.harness import sensitivity  # noqa: PLC0415 — harness's gate reads this app lazily
 
     key = conversation_keys.key_of(session, fresh=True)
@@ -89,7 +94,18 @@ def must_receive(session: Session) -> list[int]:
         return []
     holders = (SessionKeyWrap.objects.filter(session=session, version=key.version)
                .select_related("user").order_by("user_id"))
-    return [w.user_id for w in holders if sensitivity.is_conversation_person(session, user=w.user)]
+    out = [w.user_id for w in holders if sensitivity.is_conversation_person(session, user=w.user)]
+    if campaign:
+        _, droppable = _campaign_plan(session)
+        out = [uid for uid in out if uid not in droppable]
+    return out
+
+
+def _campaign_plan(session: Session):
+    """`(item, droppable user ids)` of a rotation campaign due on this conversation."""
+    from apps.agents.credentials import rotation_campaigns  # noqa: PLC0415 — agents imports this app
+
+    return rotation_campaigns.conversation_plan(session)
 
 
 def recipients(session: Session) -> list[dict]:
@@ -151,6 +167,14 @@ def rotate(session: Session, by, public_jwk, wraps: list[dict]) -> SessionKey:
         except conversation_keys.WrapRefused as exc:
             raise RotationRefused(f"wraps[{i}]: {exc}", 422) from None
         clean.append((user.pk, wrap, item["recipient_jkt"]))
+    item, droppable = _campaign_plan(session)
+    if item is not None:
+        # A campaign's rotation writes only what its target policy allows a person: no downgrade.
+        algs = item.campaign.target_policy.get("kem", {}).get("person") or []
+        bad = [i for i, (_, wrap, _) in enumerate(clean) if wrap.get("alg") not in algs]
+        if bad:
+            raise RotationRefused(f"wraps[{bad[0]}]: the rotation campaign '{item.campaign.reason}' makes "
+                                  f"{', '.join(algs)} copies only", 422)
     missing = [uid for uid in must_receive(session) if uid not in seen]
     if missing:
         emails = list(get_user_model().objects.filter(pk__in=missing).order_by("pk").values_list("email", flat=True))
@@ -172,7 +196,16 @@ def rotate(session: Session, by, public_jwk, wraps: list[dict]) -> SessionKey:
         raise RotationRefused("another rotation of this conversation's key started first; reload") from None
     session._conversation_key = key
     log.info("session %s: conversation key rotated to version %s", session.pk, key.version)
+    if item is not None:
+        dropped = [row for uid, row in sorted(droppable.items()) if uid not in seen]
+        _campaign_rotated(session, key.version, dropped, f"browser:{getattr(by, 'email', '')}")
     return key
+
+
+def _campaign_rotated(session: Session, version: int, dropped: list, by: str) -> None:
+    from apps.agents.credentials import rotation_campaigns  # noqa: PLC0415 — agents imports this app
+
+    rotation_campaigns.conversation_rotated(session, version=version, dropped=dropped, by=by)
 
 
 # ── 2. re-seal ─────────────────────────────────────────────────────────────────────
@@ -354,7 +387,14 @@ def finish_if_done(session: Session) -> bool:
         SessionKey.objects.filter(session_id=session.pk, version__in=older).delete()
     session._conversation_key = keys[-1]
     log.info("session %s: conversation key rotation finished at version %s", session.pk, keys[-1].version)
+    _campaign_finished(session)
     return True
+
+
+def _campaign_finished(session: Session) -> None:
+    from apps.agents.credentials import rotation_campaigns  # noqa: PLC0415 — agents imports this app
+
+    rotation_campaigns.conversation_finished(session)
 
 
 def coverage() -> dict:

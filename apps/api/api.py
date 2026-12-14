@@ -308,6 +308,7 @@ from apps.agent_definitions.api import router as agent_definitions_router  # noq
 from apps.agents.api import router as agents_router  # noqa: E402
 from apps.agents.api import turns_router as agent_turns_router  # noqa: E402
 from apps.agents.api_board import router as agent_board_router  # noqa: E402
+from apps.agents.api_rotation_campaigns import router as rotation_campaigns_router  # noqa: E402
 from apps.agents.api_credentials import router as agent_credentials_router  # noqa: E402
 from apps.agents.api_github import router as agent_github_router  # noqa: E402
 from apps.agents.api_pat_rotation import router as agent_pat_rotation_router  # noqa: E402
@@ -578,6 +579,7 @@ api.add_router("/sign-offs", sign_offs_router)
 api.add_router("/embed/sign-offs", embed_sign_offs_router)  # the same, decided in the site's frame
 api.add_router("/timeline", timeline_router)
 api.add_router("/system", system_router)
+api.add_router("/crypto", rotation_campaigns_router)  # rotation campaigns, the downgrade guard's condition
 api.add_router("/share", session_share_router)
 # Pairing invitations (a new cloud box pairs by its instance role, no PAT).
 # Before the harness router: its `/runners/{runner_id}` would shadow
