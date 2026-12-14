@@ -58,7 +58,7 @@ export function PinnedApps({ onNavigate }: { onNavigate: () => void }) {
     <div className="border-t border-border" data-testid="pinned-apps">
       <div className="px-3 pt-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Apps</div>
       {apps.map((a) => (
-        <Link key={`${a.workspace}/${a.app_key}`} to={`/w/${a.workspace}/apps/${a.app_key}`} onClick={onNavigate}
+        <Link key={`${a.workspace}/${a.app_key}`} to={scopedPath(a.workspace, `/apps/${a.app_key}`)} onClick={onNavigate}
               className="block px-3 py-2 text-sm text-foreground-secondary hover:bg-muted">
           {a.app_name}
           {many && <span className="ml-1.5 text-xs text-muted-foreground">{a.workspace_name}</span>}
