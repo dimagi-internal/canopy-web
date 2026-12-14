@@ -47,7 +47,7 @@ describe('AgentTurnModeRules', () => {
       target: { value: 'gshub-integration@dimagi.com' },
     })
     fireEvent.change(within(form).getByRole('combobox', { name: 'Channel' }), { target: { value: 'api' } })
-    fireEvent.change(within(form).getByRole('combobox', { name: 'Mode' }), { target: { value: 'auto' } })
+    fireEvent.click(within(form).getByTestId('turn-mode-add-auto'))
     fireEvent.click(screen.getByTestId('turn-mode-add-submit'))
     await waitFor(() => expect(setTurnModeRule).toHaveBeenCalled())
     expect(setTurnModeRule.mock.calls[0][1]).toEqual({
@@ -73,7 +73,7 @@ describe('AgentTurnModeRules', () => {
     await mount([rule({ source: 'api' })])
     setTurnModeRule.mockRejectedValueOnce(new Error('is for gshubdesk\'s owner or admins'))
     const row = screen.getByTestId('turn-mode-rule-api-anyone')
-    fireEvent.change(within(row).getByRole('combobox'), { target: { value: 'auto' } })
+    fireEvent.click(within(row).getByTestId('turn-mode-rule-api-anyone-auto'))
     expect(await screen.findByText(/owner or admins/)).toBeTruthy()
   })
 })

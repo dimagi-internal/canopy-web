@@ -35,11 +35,12 @@ export const ruleSourceLabel = triggerLabel
 
 /** How independently an agent may act, keyed by `turn_mode`. */
 const APPROVAL_MODE: Record<string, { label: string; help: string }> = {
-  manual: { label: 'Asks first', help: 'Waits for a person to approve before outbound actions' },
-  auto: { label: 'Acts on its own', help: 'Acts without waiting for approval' },
+  manual: { label: 'Asks first (manual)', help: 'Waits for a person to approve before outbound actions' },
+  auto: { label: 'Acts on its own (auto)', help: 'Acts without waiting for approval' },
 }
 
-/** "Asks first" / "Acts on its own"; "" for a mode that is not set yet. */
+/** "Asks first (manual)" / "Acts on its own (auto)"; "" for a mode that is not set yet. The
+ * code word stays in brackets so the screen matches the docs, the API and the CLI. */
 export function approvalModeLabel(mode: string | null | undefined): string {
   if (!mode) return ''
   return APPROVAL_MODE[mode]?.label ?? mode

@@ -38,8 +38,8 @@ describe('ruleSourceLabel', () => {
 
 describe('approvalModeLabel', () => {
   it('says manual as Asks first and auto as Acts on its own', () => {
-    expect(approvalModeLabel('manual')).toBe('Asks first')
-    expect(approvalModeLabel('auto')).toBe('Acts on its own')
+    expect(approvalModeLabel('manual')).toBe('Asks first (manual)')
+    expect(approvalModeLabel('auto')).toBe('Acts on its own (auto)')
   })
 
   it('is empty before a mode is set, and has help for each mode', () => {
