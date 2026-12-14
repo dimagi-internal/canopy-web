@@ -70,6 +70,13 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   to Give access), and closes when the key arrives. The vault refusal records the row
   (`AgentCredentialAlert`) and raises this alert at once; it sends no email of its own
   (`vault_alerts.UNIFIED`).
+- **`vault_read_anomaly` is one alert per (agent, anomaly kind)** (`apps/agents/alerts_vault_read.py`):
+  a box reading an agent's secrets outside a turn (`no-turn`, `no-turn-check`), a burst of reads,
+  or a read refused for a bad device proof. The vault path records each as an
+  `AgentCredentialAlert` row and raises the alert at once; a repeat updates its count and tells
+  no one. It is handed to the agent's owner (blocking fan-out to its admins when it has none).
+  Closing actions: Pause the box that did it, Put the agent on hold, or Dismiss (expected; sticks
+  until a box not seen before does it). A read after a close reopens it. No vault email.
 - **`unclaimable_turns`'s diagnosis is fleet-wide** and `actions()` runs per viewer
   per read, so it is memoised per process (`MEMO_TTL_S` in `unclaimable.py`);
   `perform` re-checks on a fresh read.
