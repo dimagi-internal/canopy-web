@@ -134,7 +134,7 @@ def share_state(conn: Connection, user) -> dict:
                     "rsa_kid": k.rsa_kid if k.rsa_ready else "",
                     "rsa_public_jwk": k.rsa_public_jwk if k.rsa_ready else None,
                     "kem_algs": crypto_policy.policy()["kem"][crypto_policy.device_principal(k)],
-                    "reads_connections_v3": canopy_release.reads_connections_v3(k.runner.health)}
+                    "reads_connections_v3": takes_v3(k), "v3_why": v3_why(k)}
                    for k, a in rcpt.candidate_reasons(conn, agents, user)]
     # A machine's endorsements name it by its ECDH thumbprint (v1) or its RSA kid (v3).
     devices = {c["target"] for c in candidates if c["kind"] == "device"} | \
@@ -168,11 +168,47 @@ def statement_v(conn: Connection) -> int:
     return 3 if wire_v3.is_v3_statement(st) else 1
 
 
+#: Where a machine's key must live for it to sign what it writes to a v3 connection (connections v3
+#: §4: a writer signs with its own key). An RSA key held in memory signs `rsa-pss-4096`; a machine
+#: with no approved RSA key signs `es256` with its P-256 key, which only a software key can. A KMS
+#: `ENCRYPT_DECRYPT` key, the KMS broker and a hardware P-256 key cannot sign, and an unsaid store
+#: is not assumed to.
+V3_SIGNING_RSA_STORES = frozenset({"software", "dpapi", "secure-enclave-sealed", "tpm-sealed"})
+V3_SIGNING_ECDH_STORES = frozenset({"software"})
+
+
+def signs_v3(key) -> bool:
+    """Can machine `key` sign a connections v3 write-back (a refresh, a keeper re-seal) by the key
+    canopy-web names it by in a v3 connection (`recipients.v3_key`)? A cloud box whose keys are in
+    KMS cannot: sealed into a v3 connection, it could read the token but never refresh it."""
+    if key.rsa_ready:
+        return key.rsa_store in V3_SIGNING_RSA_STORES
+    return key.ecdh_store in V3_SIGNING_ECDH_STORES
+
+
+def takes_v3(key) -> bool:
+    """May a v3 share be sealed to machine `key`: its CLI reads and writes connections v3
+    (`canopy_release.CONNECTIONS_V3_MIN_CLI`) and it can sign what it writes (`signs_v3`)."""
+    return canopy_release.reads_connections_v3(key.runner.health) and signs_v3(key)
+
+
+def v3_why(key) -> str:
+    """Why a v3 share cannot be sealed to machine `key`, for the owner; "" when it can."""
+    if not canopy_release.reads_connections_v3(key.runner.health):
+        return (f"its canopy CLI can't read RSA-4096 connections yet (needs canopy "
+                f"{canopy_release.CONNECTIONS_V3_MIN_CLI} or later)")
+    if not signs_v3(key):
+        return ("its keys can't sign a refreshed token (they are held in AWS KMS or hardware that only "
+                "decrypts), so it could not keep an RSA-4096 connection fresh")
+    return ""
+
+
 def v3_ready(conn: Connection, *, pairs=None, facts=None) -> bool:
     """Would its owner re-sharing `conn` now, with the same choices, make it v3: the owner has an RSA
     key bound to the key `owner_key` names; if canopy-web uses it, canopy-web's RSA keys are set up;
     and every machine the stored statement reaches runs a CLI that reads connections v3
-    (`canopy_release.CONNECTIONS_V3_MIN_CLI`) and, if an agent's, has an approved RSA key endorsed v3
+    (`canopy_release.CONNECTIONS_V3_MIN_CLI`), can sign a v3 write (`signs_v3`) and, if an agent's,
+    has an approved RSA key endorsed v3
     by someone the statement trusts. The owner's browser decides for itself when they share (it
     trusts only what it can check); this only says whether to offer it. False for a v3 one."""
     if statement_v(conn) == 3 or conn.state != Connection.ACTIVE or rcpt.owner_rsa(conn) is None:
@@ -182,7 +218,7 @@ def v3_ready(conn: Connection, *, pairs=None, facts=None) -> bool:
     st = conn.statement or {}
     trusted = {conn.owner_key, *st.get("endorsers", [])} - {""}
     for k, agent in (rcpt.device_reasons(conn, facts=facts) if pairs is None else pairs):
-        if not canopy_release.reads_connections_v3(k.runner.health):
+        if not takes_v3(k):
             return False
         if agent is not None and not (k.rsa_ready and k.rsa_kid in rcpt._vouched_v3(agent, trusted, facts)):
             return False

@@ -635,7 +635,8 @@ breaks a connection that works:
 - if canopy-web is chosen, its RSA keys are published (`ShareServerOut.rsa`). Unset (the default)
   means a share that names canopy-web stays v1;
 - every machine it seals to runs a canopy CLI that reads connections v3
-  (`canopy_release.CONNECTIONS_V3_MIN_CLI`, per candidate `reads_connections_v3`), and an agent's
+  (`canopy_release.CONNECTIONS_V3_MIN_CLI`) and can sign what it writes back (`sharing.signs_v3`),
+  per candidate `reads_connections_v3` with the reason in `v3_why`, and an agent's
   machine has an RSA key someone the owner trusts endorsed v3.
 
 Otherwise the share is v1, exactly as before. The connections list marks a v1 connection
@@ -661,10 +662,13 @@ What is in place: the spec and vectors, the keys, the browser writing and readin
 envelope through KMS `Decrypt` and checks the v3 writer signature and statement through `wire_v3`)
 and refreshing it itself (`server_tokens._seal_v3`: `zks3` to `recipients_v3`, signed by KMS
 `Sign`), machines' v3 material and write-back, its RSA keys published to the owner's browser
-(`ShareServerOut.rsa`), and the coverage report's `connections` section. **Deferred**: the canopy
-CLI reading and writing v3. Until its release, `CONNECTIONS_V3_MIN_CLI` is above every CLI, so v3 is
-written only for shares that reach no machine (the owner alone, or the owner and canopy-web once its
-RSA keys are set); raising it to the CLI's version is what lets shares with machines move.
+(`ShareServerOut.rsa`), the coverage report's `connections` section, and the canopy CLI reading and
+writing v3 (from `CONNECTIONS_V3_MIN_CLI`). A machine signs its v3 writes with its own key, so a v3
+share reaches only machines whose key can sign (`sharing.signs_v3`, said to the owner per candidate
+as `v3_why`): an RSA key held in memory (software, DPAPI, sealed by a Secure Enclave / TPM) or,
+with no RSA key, a software P-256 key. **Deferred**: a signing key for cloud runners, whose RSA
+and P-256 keys are KMS `ENCRYPT_DECRYPT` / `KEY_AGREEMENT` keys that cannot sign; until then a
+connection that reaches a cloud runner stays v1.
 
 ## Out of scope
 

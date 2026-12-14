@@ -99,12 +99,37 @@ def shared(world):
 
 
 @pytest.mark.parametrize("health, reads", [
-    (None, False), ({}, False), ({"canopy_version": "0.2.998"}, False), ({"canopy_version": "0.2.999"}, True),
+    (None, False), ({}, False), ({"canopy_version": "0.2.997"}, False), ({"canopy_version": "0.2.998"}, True),
     ({"canopy_version": "0.3.0"}, True), ({"canopy_version": "junk"}, False),
 ])
 def test_reads_connections_v3_from_a_boxs_reported_cli(health, reads):
-    assert canopy_release.CONNECTIONS_V3_MIN_CLI == "0.2.999"
+    assert canopy_release.CONNECTIONS_V3_MIN_CLI == "0.2.998"
     assert canopy_release.reads_connections_v3(health) is reads
+
+
+@pytest.mark.parametrize("rsa_ready, rsa_store, ecdh_store, signs", [
+    (True, "software", "", True), (True, "dpapi", "", True), (True, "secure-enclave-sealed", "secure-enclave", True),
+    (True, "tpm-sealed", "tpm", True), (True, "aws-kms", "aws-kms", False), (True, "kms-broker", "kms-broker", False),
+    (True, "", "software", False),
+    (False, "", "software", True), (False, "", "secure-enclave", False), (False, "", "aws-kms", False),
+    (False, "", "", False),
+])
+def test_signs_v3_only_where_the_writers_key_can_sign(world, rsa_ready, rsa_store, ecdh_store, signs):
+    key = world.eva_box
+    key.rsa_store, key.ecdh_store = rsa_store, ecdh_store
+    if not rsa_ready:
+        key.rsa_approved_at = None
+    assert sharing.signs_v3(key) is signs
+    assert sharing.takes_v3(key) is signs  # the fixture's box runs a CLI that reads v3
+    key.runner.health = {"canopy_version": "0.2.997"}
+    assert sharing.takes_v3(key) is False
+
+
+def test_share_state_does_not_offer_v3_to_a_box_whose_keys_are_in_kms(world):
+    RunnerDeviceKey.objects.filter(pk=world.eva_box.pk).update(rsa_store="aws-kms", ecdh_store="aws-kms")
+    state = sharing.share_state(world.conn, world.person)
+    [box] = [c for c in state["candidates"] if c["runner_name"] == "eva-cloud"]
+    assert box["rsa_kid"] == KID["machine"] and box["reads_connections_v3"] is False
 
 
 # ── who a v3 connection is sealed to ───────────────────────────────────────────────
@@ -455,17 +480,19 @@ def test_v3_ready_when_the_owner_and_every_machine_can_go_to_v3(world):
     assert sharing.v3_ready(conn)
 
 
-@pytest.mark.parametrize("why", ["old_cli", "no_v3_endorsement", "no_rsa_key", "owner_no_rsa"])
+@pytest.mark.parametrize("why", ["old_cli", "no_v3_endorsement", "no_rsa_key", "owner_no_rsa", "kms_rsa_key"])
 def test_v3_ready_is_false_while_something_cannot_read_v3(world, why):
     _only_eva_cloud(world)
     conn = world.shared(world.conn, agents=[world.eva])
     if why == "old_cli":
-        world.eva_box.runner.health = {"canopy_version": "0.2.998"}
+        world.eva_box.runner.health = {"canopy_version": "0.2.997"}
         world.eva_box.runner.save(update_fields=["health"])
     elif why == "no_v3_endorsement":
         AgentVaultEndorsement.objects.filter(agent=world.eva, key_alg=reg.RSA_OAEP_4096).delete()
     elif why == "no_rsa_key":
         RunnerDeviceKey.objects.filter(pk=world.eva_box.pk).update(rsa_approved_at=None)
+    elif why == "kms_rsa_key":  # a cloud box: it could read v3 but never sign a refresh
+        RunnerDeviceKey.objects.filter(pk=world.eva_box.pk).update(rsa_store="aws-kms")
     else:
         UserVaultKeyset.objects.filter(user=world.person).update(rsa_kid="")
     assert not sharing.v3_ready(conn)

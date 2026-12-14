@@ -789,7 +789,7 @@ function planV3(state: ShareStateOut, choice: ShareChoice, trust: Trust, d: Deci
     let machine: MachineV3 | null = null
     let why = ''
     if (!rows.length || !rows.every((c) => c.reads_connections_v3 === true)) {
-      why = cliTooOld(state)
+      why = rows.find((c) => c.reads_connections_v3 !== true && c.v3_why)?.v3_why ?? cliTooOld(state)
     } else if (own) {
       const k = trust.v3.computers.get(t)
       if (k === 'bad') why = 'its RSA key does not match its thumbprint'

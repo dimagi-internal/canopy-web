@@ -112,9 +112,7 @@ def reads_vault_v3(health: dict | None) -> bool:
 #: envelopes, the RSA grant statement, writer signatures). An owner's browser writes a v3 share only
 #: when every machine it is sealed to runs this or later (`reads_connections_v3`); otherwise the
 #: share stays v1, and a connection already at v3 leaves such a machine out until it updates.
-#: Above every released CLI until the CLI's v3 reader ships: until then v3 is written only for
-#: shares that reach no machine.
-CONNECTIONS_V3_MIN_CLI = "0.2.999"
+CONNECTIONS_V3_MIN_CLI = "0.2.998"
 
 
 def reads_connections_v3(health: dict | None) -> bool:

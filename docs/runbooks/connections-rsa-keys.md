@@ -19,18 +19,21 @@ names both keys by kid, so moving a connection onto them is the owner re-sharing
 - The owner's browser writes a v3 share, and `sharing.share` accepts it, when every recipient can be
   reached by v3: the owner has an RSA key (made at their next unlock), canopy-web's RSA keys are set
   if the owner lets canopy-web use the connection, and every machine it reaches runs a canopy CLI at
-  `canopy_release.CONNECTIONS_V3_MIN_CLI` or later. Otherwise the share stays v1. Once a connection
-  is v3 it is never shared as v1 again (409 `statement_downgrade`); a machine that can't read v3 is
-  left out until it updates. Settings → Connections marks a v1 connection "Classical (P-256)" and
+  `canopy_release.CONNECTIONS_V3_MIN_CLI` or later and can sign what it writes back
+  (`sharing.signs_v3`). Otherwise the share stays v1. Once a connection is v3 it is never shared as
+  v1 again (409 `statement_downgrade`); a machine that can't take v3 is left out, with the reason,
+  until it can. Settings → Connections marks a v1 connection "Classical (P-256)" and
   offers "Re-share to upgrade" when a re-share would make it v3.
-- **Not yet**: the canopy CLI reading and writing v3. Until it ships, `CONNECTIONS_V3_MIN_CLI` is
-  above every CLI, so only shares that reach no machine become v3 (step 3 below waits for step 0).
+- The canopy CLI reads and writes v3 from the version `CONNECTIONS_V3_MIN_CLI` names. A machine
+  writes back with its own key, so it must hold one that signs: an RSA key in memory (software,
+  DPAPI, or sealed by a Secure Enclave / TPM) or, with no RSA key, a software P-256 key. A cloud
+  runner's keys are in AWS KMS (`ENCRYPT_DECRYPT` and `KEY_AGREEMENT`), which cannot sign, so a
+  connection that reaches a cloud runner stays v1 until runners get a signing key.
 
 ## Steps
 
-0. **The CLI minimum.** When a canopy CLI that reads and writes connections v3 is released, set
-   `CONNECTIONS_V3_MIN_CLI` in `apps/harness/canopy_release.py` to its version and ship that. Until
-   then only connections no machine uses can move (steps 1-3 still apply to them).
+0. **The CLI minimum** is set (`CONNECTIONS_V3_MIN_CLI`). Machines move as their runners update;
+   nothing to do.
 1. **Deploy the key stack.** `deploy/aws/canopy-web-connections-key.cfn.yaml` now holds `RsaKey`
    and `RsaSignKey` beside the P-256 `ConnectionsKey`, which is unchanged. Update the stack by hand
    (the pipeline does not deploy it); its outputs `RsaKeyAlias` (`alias/canopy-web-connections-rsa`)
