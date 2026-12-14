@@ -277,26 +277,37 @@ def _alerts(kind=None):
     return list(qs.filter(kind=kind) if kind else qs)
 
 
+def _unified(kind):
+    """The `vault_read_anomaly` alert for eva's `kind` — what tells its owner now."""
+    from apps.agents import alerts_vault_read
+    from apps.attention.models import Alert
+
+    return Alert.objects.filter(kind=alerts_vault_read.KIND).filter(
+        subject_key__endswith=f":{kind}").first()
+
+
 def test_a_refused_device_proof_alerts_the_owner_once_an_hour(fleet, sts):
     assert _resolve(fleet).status_code == 401
     [alert] = _alerts("device-proof")
-    assert alert.occurrences == 1 and alert.notified["emailed"] == ["jj@dimagi.com"]
-    assert len(mail.outbox) == 1 and "Eva" in mail.outbox[0].subject
-    assert "/w/connect/agents/eva/settings/security#cred-device-keys" in mail.outbox[0].body
-    assert "Review eva\u2019s approved machines" in mail.outbox[0].body
+    assert alert.occurrences == 1 and alert.notified == {"unified": "vault_read_anomaly"}
+    assert mail.outbox == []  # no vault email: the unified alert tells the owner
+    told = _unified("device-proof")
+    assert told.handler_user_id == fleet["user"].pk and "Eva" in told.title
+    assert told.url == "/w/connect/agents/eva/settings/security#cred-device-keys"
     assert _resolve(fleet).status_code == 401
     alert.refresh_from_db()
-    assert alert.occurrences == 2 and len(mail.outbox) == 1  # debounced
-    # An hour on, a new alert (and a new email).
+    assert alert.occurrences == 2
+    # An hour on, a new row — on the same alert.
     AgentCredentialAlert.objects.update(created_at=timezone.now() - dt.timedelta(hours=1, minutes=1))
     _resolve(fleet)
-    assert len(_alerts("device-proof")) == 2 and len(mail.outbox) == 2
+    assert len(_alerts("device-proof")) == 2
+    from apps.attention.models import Alert
+    assert Alert.objects.filter(kind="vault_read_anomaly").count() == 1
 
 
-def test_one_runner_fault_emails_each_owner_once_not_once_per_agent(fleet):
-    """The same box fault reaches every agent the box runs. An owner already emailed
-    this hour about it (for one agent) is not emailed again for the next; the second
-    agent's alert is still recorded, and says whose alert told them."""
+def test_one_runner_fault_is_one_row_per_agent_and_runner(fleet):
+    """The same box fault reaches every agent the box runs: each agent's row is
+    recorded on its own list, and a second box inside the hour is its own row."""
     from apps.agents.credentials import vault_alerts
 
     eva = fleet["agent"]
@@ -305,23 +316,13 @@ def test_one_runner_fault_emails_each_owner_once_not_once_per_agent(fleet):
     other_box = Runner.objects.create(name="other-box", kind=Runner.CLOUD, owner=fleet["user"],
                                       workspace=fleet["ws"], status=Runner.ONLINE,
                                       last_heartbeat_at=timezone.now(), capabilities={})
-    vault_alerts.raise_alert(eva, "device-proof", detail="eva refused", runner=box)
-    assert len(mail.outbox) == 1
-    assert "one per runner" in mail.outbox[0].body
-    second = vault_alerts.raise_alert(ada, "device-proof", detail="ada refused", runner=box)
-    assert second is not None and len(mail.outbox) == 1  # recorded, not emailed
-    assert second.notified["emailed"] == [] and second.notified["already_told"] == {"jj@dimagi.com": "eva"}
-    [listed] = vault_alerts.alerts_for(ada)
-    assert listed["told_with"] == "eva" and listed["notified"] is False
-    # Another runner, another kind, or the hour gone by: emailed as before.
-    vault_alerts.raise_alert(ada, "burst", detail="ada burst", runner=box)
-    assert len(mail.outbox) == 2
-    AgentCredentialAlert.objects.filter(kind="device-proof").delete()
-    vault_alerts.raise_alert(ada, "device-proof", detail="ada refused", runner=other_box)
-    assert len(mail.outbox) == 3
-    AgentCredentialAlert.objects.update(created_at=timezone.now() - dt.timedelta(hours=1, minutes=1))
-    vault_alerts.raise_alert(eva, "device-proof", detail="eva refused", runner=other_box)
-    assert len(mail.outbox) == 4
+    assert vault_alerts.raise_alert(eva, "device-proof", detail="eva refused", runner=box) is not None
+    assert vault_alerts.raise_alert(ada, "device-proof", detail="ada refused", runner=box) is not None
+    assert vault_alerts.raise_alert(ada, "device-proof", detail="again", runner=box) is None  # debounced
+    assert vault_alerts.raise_alert(ada, "device-proof", detail="ada refused", runner=other_box) is not None
+    [listed, _] = vault_alerts.alerts_for(ada)
+    assert listed["notified"] is True
+    assert mail.outbox == []
 
 
 def _resolve_as_box(fleet, turn=""):
@@ -337,7 +338,7 @@ def test_a_refused_device_proof_names_the_box_the_request_names(fleet, sts):
     [alert] = _alerts("device-proof")
     assert alert.runner_id == fleet["runner"].pk
     assert f"login on {fleet['runner'].name} asked for eva\u2019s secrets" in alert.detail
-    assert f"login on {fleet['runner'].name} asked for eva\u2019s secrets" in mail.outbox[0].body
+    assert f"login on {fleet['runner'].name} asked for eva\u2019s secrets" in _unified("device-proof").body
     assert "resolve by" not in alert.detail
 
 
@@ -368,7 +369,7 @@ def test_a_refused_device_proof_says_who_asked_and_what_the_turn_is(fleet, sts):
     assert ctx["proof_missing"] == "no device key enrolled for user cu-dimagi"
     assert ctx["user_agent"].startswith("canopy-cli/") and ctx["claude_session"] == "claude-123"
     assert "/eva:turn" not in str(ctx)  # never the prompt
-    body = mail.outbox[0].body
+    body = _unified("device-proof").body
     assert f"When: during eva\u2019s scheduled turn, started by {fleet['user'].email}" in body
     assert f"(turn {turn.pk})" in body
     assert "Why the caller sent no proof: no device key enrolled for user cu-dimagi" in body
@@ -396,12 +397,12 @@ def test_a_refusal_on_a_runners_own_token_says_the_runner_asked_not_its_owner(fl
     assert alert.context["turn"]["agent"] == "eva"  # the conversation's agent
     assert alert.detail.startswith(f"The runner {box.name} asked for eva\u2019s secrets")
     assert "not something jj@dimagi.com did" in alert.detail
-    msg = mail.outbox[0]
-    assert "no machine proof" in msg.subject
-    assert "you did not do anything" in msg.body
-    assert "When: during eva\u2019s Canopy chat turn" in msg.body
-    assert f"/sessions/{chat.pk}" in msg.body
-    assert "#cred-alerts" in msg.body and "#cred-device-keys" in msg.body
+    told = _unified("device-proof")
+    assert "no machine proof" in told.title
+    assert "you did not do anything" in told.body
+    assert "When: during eva\u2019s Canopy chat turn" in told.body
+    assert f"/sessions/{chat.pk}" in told.body
+    assert told.url.endswith("#cred-device-keys")
 
 
 def test_an_alert_names_the_boxs_software_and_says_when_it_is_stale(fleet, settings):
@@ -417,7 +418,7 @@ def test_an_alert_names_the_boxs_software_and_says_when_it_is_stale(fleet, setti
     sw = alert.context["software"]
     assert sw["reported"]["runner code"] == "0.9.1 (b30ccc100000)"
     assert sw["expected"]["runner code"] == "12b481800000" and sw["stale"] == ["runner code"]
-    body = mail.outbox[0].body
+    body = _unified("device-proof").body
     assert "Software on the box: runner code 0.9.1 (b30ccc100000)" in body
     assert "Canopy expects: runner code 12b481800000" in body
     assert "NOT on the code Canopy expects" in body
@@ -428,7 +429,7 @@ def test_an_alert_names_the_boxs_software_and_says_when_it_is_stale(fleet, setti
     box.save(update_fields=["code_sha"])
     alert = vault_alerts.raise_alert(fleet["agent"], "burst", detail="burst", runner=box)
     assert alert.context["software"]["stale"] == []
-    assert "NOT on the code" not in mail.outbox[-1].body
+    assert "NOT on the code" not in _unified("burst").body
 
 
 def test_a_debounced_repeat_keeps_who_asked(fleet, sts):
@@ -436,7 +437,7 @@ def test_a_debounced_repeat_keeps_who_asked(fleet, sts):
     _resolve_described(fleet, first)
     _resolve_described(fleet, second, HTTP_X_CANOPY_PROOF_MISSING="device key status: pending")
     [alert] = _alerts("device-proof")
-    assert alert.occurrences == 2 and len(mail.outbox) == 1
+    assert alert.occurrences == 2 and mail.outbox == []
     assert alert.context["turn"] == {"id": first, "found": False}
     [repeat] = alert.repeats
     assert repeat["turn"] == {"id": second, "found": False}
@@ -447,7 +448,7 @@ def test_a_turn_id_that_names_no_turn_is_said_plainly(fleet, sts):
     _resolve_described(fleet, "not-a-uuid")
     [alert] = _alerts("device-proof")
     assert alert.context["turn"] == {"id": "not-a-uuid", "found": False}
-    assert "Turn not-a-uuid: no such turn on canopy-web" in mail.outbox[0].body
+    assert "Turn not-a-uuid: no such turn on canopy-web" in _unified("device-proof").body
 
 
 def test_the_alert_list_returns_the_context(fleet, sts):
@@ -461,8 +462,7 @@ def test_the_alert_list_returns_the_context(fleet, sts):
 
 def test_other_alerts_link_to_the_alert_list_on_the_security_tab(proven_box, fleet):
     assert _resolve_as_box(fleet).status_code == 200  # a no-turn alert
-    assert "/w/connect/agents/eva/settings/security#cred-alerts" in mail.outbox[0].body
-    assert "See eva\u2019s vault alerts and credential read history" in mail.outbox[0].body
+    assert _unified("no-turn").url == "/w/connect/agents/eva/settings/security#cred-alerts"
 
 
 def test_a_box_read_without_a_turn_id_alerts(proven_box, fleet):
@@ -470,7 +470,7 @@ def test_a_box_read_without_a_turn_id_alerts(proven_box, fleet):
     [alert] = _alerts("no-turn")
     assert alert.refs == ["CANOPY_WEB_PAT"] and alert.runner_id == fleet["runner"].pk
     assert _alerts() == [alert]
-    body = mail.outbox[0].body
+    body = _unified("no-turn").body
     assert "stolen or misused runner token" in body and "revoke its token" in body
 
 
@@ -501,7 +501,7 @@ def test_a_verification_check_still_alerts_but_says_it_is_one(proven_box, fleet)
     assert _alerts("no-turn") == []
     [alert] = _alerts("no-turn-check")
     assert "labelled as a verification check: vault laptop check (by hal@box)" in alert.detail
-    body = mail.outbox[0].body
+    body = _unified("no-turn-check").body
     assert "verification check" in body and "not proof" in body and "revoke its token" in body
 
 
@@ -512,7 +512,7 @@ def test_a_labelled_check_does_not_use_up_the_hours_real_alert(proven_box, fleet
                  HTTP_X_CANOPY_READ_PURPOSE="check: anything")
     assert _resolve_as_box(fleet).status_code == 200
     assert len(_alerts("no-turn-check")) == 1 and len(_alerts("no-turn")) == 1
-    assert len(mail.outbox) == 2
+    assert _unified("no-turn-check") is not None and _unified("no-turn") is not None
 
 
 def test_a_refresh_purpose_without_a_named_box_is_not_an_exemption(proven_box, fleet):

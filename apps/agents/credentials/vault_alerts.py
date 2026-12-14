@@ -2,9 +2,10 @@
 
 When an agent resolves its secrets from canopy-web, `/credentials/resolve` is
 the only way to their values, so it is where a misuse shows. Three things are
-worth a person's attention, and each is told to the agent's OWNER (or, with no
-owner, its explicit admins) the way canopy tells an admin about an access
-request: an email and a Web Push, each linking to the agent's Credentials.
+worth a person's attention. Each is recorded here and told through ONE unified
+alert per (agent, kind), `vault_read_anomaly` (`apps/agents/alerts_vault_read.py`):
+handed to the agent's OWNER, with Pause the box / Put the agent on hold to close it.
+This module sends no email.
 
 * `no-turn` — a read by a BOX (resolve's `via == "runner"`: the caller pairs a
   runner this agent routes to AND the request names that box — a device proof
@@ -38,15 +39,10 @@ request: an email and a Web Push, each linking to the agent's Credentials.
   an endorsed machine (`wrap_waiting_for_keeper`, an event), the machine's own person
   when they can Confirm access, and only otherwise the owner.
 
-Debounced to one alert per kind per agent per hour: a repeat inside the hour
-bumps the open alert's `occurrences` and tells no one again. One RUNNER fault
-reaches every agent that box runs, so the email is debounced per runner too: a
-person already emailed this hour about this kind on this runner (for any agent)
-is not emailed again; the row is still recorded on its own agent's list
-(`_already_told`: one fault on a box would otherwise mail the same person once per
-agent, and each forward would start its own session). Every alert is an
-`AgentCredentialAlert` row, shown beside the credential read history, and an
-`agent.credentials.alert` event.
+Rows are debounced to one per kind per agent per runner per hour: a repeat inside
+the hour bumps the row's `occurrences` (and `repeats`), and the unified alert's
+count follows at its next tick. Every row is an `AgentCredentialAlert`, shown beside
+the credential read history, and an `agent.credentials.alert` event.
 
 BEST-EFFORT throughout: nothing here may deny a runner its secrets or turn a
 401 into a 500, so every entry point swallows its own failures.
@@ -56,7 +52,6 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import uuid
-from html import escape
 
 from django.conf import settings
 from django.core.cache import cache
@@ -65,17 +60,19 @@ from django.db.models import F
 from django.utils import timezone
 
 from apps.events import services as events
-from apps.push.services import send_to_user
 from apps.workspaces import links as wslinks
 
-from ..models import Agent, AgentAdmin, AgentCredentialAlert
+from ..models import Agent, AgentCredentialAlert
 
 logger = logging.getLogger(__name__)
 
 DEBOUNCE = dt.timedelta(hours=1)
-#: Kinds told through a unified alert (`apps/attention`) instead of this module's own
-#: email: kind -> the unified alert's kind.
-UNIFIED = {"zk-wrap-missing": "vault_key_missing"}
+#: Every kind is told through a unified alert (`apps/attention`), never an email of this
+#: module's own: kind -> the unified alert's kind. `vault_read_anomaly` is one alert per
+#: (agent, kind) (`apps/agents/alerts_vault_read.py`); `vault_key_missing` one per machine.
+READ_ANOMALY = "vault_read_anomaly"
+UNIFIED = {"zk-wrap-missing": "vault_key_missing", "no-turn": READ_ANOMALY,
+           "no-turn-check": READ_ANOMALY, "burst": READ_ANOMALY, "device-proof": READ_ANOMALY}
 #: `X-Canopy-Read-Purpose` a box sends when it refreshes an agent's credentials
 #: outside a turn (canopy `agent prepare --runner`).
 REFRESH_PURPOSE = "runner-refresh"
@@ -247,23 +244,20 @@ MAX_REPEATS = 20
 
 
 def raise_alert(agent, kind: str, *, detail: str, refs=(), user=None, runner=None,
-                turn_id: str = "", request=None, route: str = "", recipients_override=None,
-                device_key=None):
-    """Record (and, unless one of this kind is open this hour, notify) an alert.
-    Returns the new row, or None when it only counted against an open one.
+                turn_id: str = "", request=None, route: str = "", device_key=None):
+    """Record an alert row and tell it through its unified alert (`UNIFIED`). Returns the
+    new row, or None when it only counted against an open one this hour.
 
     With `request`, who asked is kept (`request_context`) — on the row the first time,
     and appended to `repeats` for each repeat the debounce swallows.
 
-    `route` names who can act on it (kept in `context["route"]`, choosing the
-    explanation); `recipients_override` emails those people instead of the owner — the
-    person who can end a wait, when it is not the owner (`zk.wrap_route`).
+    `route` names who can act on it (kept in `context["route"]`).
 
-    A `zk-wrap-missing` is recorded here but told through the unified alert
-    `vault_key_missing` (`apps/agents/alerts_vault_key.py`): one alert per machine with a
-    Confirm access button, resolved when the key arrives. So it is debounced per runner
-    as well as per agent (a second machine refused inside the hour is its own row, which
-    that alert reads), `device_key` names the refused key, and no email goes from here."""
+    No email goes from here. A `zk-wrap-missing` is told by `vault_key_missing`
+    (`apps/agents/alerts_vault_key.py`, one alert per machine; `zk` raises it); a read
+    anomaly by `vault_read_anomaly` (`apps/agents/alerts_vault_read.py`, one per agent
+    and kind), raised here at once. Rows are debounced per agent, kind AND runner, so
+    each box a source names has its own row; `device_key` names a refused key."""
 
     now = timezone.now()
     context = request_context(request, turn_id) if request is not None else {}
@@ -277,29 +271,43 @@ def raise_alert(agent, kind: str, *, detail: str, refs=(), user=None, runner=Non
     with transaction.atomic():
         # Serialise per agent so two concurrent reads cannot both open an alert.
         Agent.objects.select_for_update().filter(pk=agent.pk).first()
-        open_ = AgentCredentialAlert.objects.filter(agent=agent, kind=kind, created_at__gte=now - DEBOUNCE)
-        if kind in UNIFIED:
-            open_ = open_.filter(runner=runner)
-        open_ = open_.order_by("-created_at").first()
+        open_ = (AgentCredentialAlert.objects
+                 .filter(agent=agent, kind=kind, runner=runner, created_at__gte=now - DEBOUNCE)
+                 .order_by("-created_at").first())
         if open_ is not None:
             repeats = list(open_.repeats or [])
             if len(repeats) < MAX_REPEATS:
                 repeats.append({"at": now.isoformat(), "detail": detail[:300], **context})
             AgentCredentialAlert.objects.filter(pk=open_.pk).update(
                 occurrences=F("occurrences") + 1, last_seen_at=now, repeats=repeats)
-            return None
+            return None  # the open alert's count follows at the next tick, never per read
         alert = AgentCredentialAlert.objects.create(
             agent=agent, kind=kind, detail=detail[:500], refs=list(refs)[:100],
             user=user if getattr(user, "is_authenticated", False) else None,
             runner=runner, turn_id=(turn_id or "")[:120], context=context,
+            notified={"unified": UNIFIED.get(kind, "")},
         )
-    if kind in UNIFIED:
-        alert.notified = {"unified": UNIFIED[kind]}
-    else:
-        alert.notified = _notify(agent, alert, to=recipients_override)
-    AgentCredentialAlert.objects.filter(pk=alert.pk).update(notified=alert.notified)
     _record_event(agent, alert)
+    _raise_unified(agent, kind)
     return alert
+
+
+def _raise_unified(agent, kind: str) -> None:
+    """Raise (or update) a read anomaly's unified alert now, not at the next tick: its
+    person is told as the read happens, as the email used to. Best-effort — the tick's
+    reconcile reports the same alert."""
+    if UNIFIED.get(kind) != READ_ANOMALY:
+        return
+    try:
+        from apps.attention.alerts import raise_now  # noqa: PLC0415 — loads before the app registry
+
+        from .. import alerts_vault_read  # noqa: PLC0415 — alerts_vault_read imports this module
+
+        raised = alerts_vault_read.raise_one(agent, kind)
+        if raised is not None:
+            raise_now(READ_ANOMALY, raised)
+    except Exception:  # noqa: BLE001 — an alert hiccup must not deny a runner its secrets
+        logger.exception("vault_read_anomaly alert failed for %s", agent.slug)
 
 
 def _who(user) -> str:
@@ -453,37 +461,18 @@ def context_lines(context: dict) -> list[str]:
     return lines
 
 
-def recipients(agent) -> list:
-    """The agent's owner; with none, its explicit admins (still members)."""
-    if agent.owner_id and agent.owner.is_active:
-        return [agent.owner]
-
-    return [g.user for g in AgentAdmin.objects.filter(agent=agent).select_related("user")
-            if g.user.is_active and agent.is_admin(g.user)]
+#: The Security tab's section each kind is read in: a refused device proof among the
+#: agent's machines (approve, revoke), the rest in the alert list beside the read history.
+_ANCHOR = {"device-proof": "cred-device-keys", "zk-wrap-missing": "cred-device-keys"}
 
 
-#: Where each kind's action is: the Security tab's section that holds it, not the top of
-#: the old one-page Settings. A refused device proof or a missing key wrap is fixed among
-#: the agent's machines (approve, grant, revoke); the rest are read in the alert list,
-#: beside the read history.
-_ACT_AT = {"device-proof": ("cred-device-keys", "Review {slug}\u2019s approved machines"),
-           "zk-wrap-missing": ("cred-device-keys", "Review {slug}\u2019s approved machines")}
-_DEFAULT_ACT = ("cred-alerts", "See {slug}\u2019s vault alerts and credential read history")
-
-
-def _link(agent, kind: str = "") -> str:
-
-    anchor, _ = _ACT_AT.get(kind, _DEFAULT_ACT)
-    return wslinks.scoped_url(agent.workspace, f"/agents/{agent.slug}/settings/security#{anchor}")
-
-
-def _link_label(agent, kind: str) -> str:
-    return _ACT_AT.get(kind, _DEFAULT_ACT)[1].format(slug=agent.slug)
+def anchor(kind: str) -> str:
+    return _ANCHOR.get(kind, "cred-alerts")
 
 
 #: What each kind watches for and what the owner should do, in plain words. The
 #: detail line says what was seen; without this an owner cannot tell a misused
-#: token from a config gap.
+#: token from a config gap. The unified alert's body (`alerts_vault_read`).
 _WHY = {
     "no-turn": ("Canopy watches for this because a runner box should only read an agent's "
                 "secrets while it is running one of the agent's turns; a box reading them "
@@ -518,155 +507,17 @@ _WHY = {
                             "proof, so Canopy refused it. Nothing was handed out, and you did "
                             "not do anything: every request a runner makes carries its "
                             "owner’s name. Look into it only if you do not recognise "
-                            "the turn above or the runner is not yours. Every alert like "
-                            "this, with each repeat and the turn it came from, is at the "
-                            "second link below."),
-    "zk-wrap-missing": ("You need to act: only an admin of the agent can reach this machine. "
-                        "Approving a machine lets it identify itself; it does not hand it the "
-                        "agent's secrets. Open the link, find the machine under the agent's "
-                        "approved machines, choose Give access, and confirm with your passkey. "
-                        "Until then, every turn that machine runs for this agent fails on its "
-                        "first secret read. (A machine whose own person can confirm it, or one a "
-                        "keeper is about to grant, is never emailed to you.)"),
-    # The person the machine works for holds a vault key, so they end the wait.
-    "zk-wrap-missing:person": ("You need to act, once for this machine: it is approved but has not "
-                               "been given the agent's vault key. On canopy-web open Settings \u2192 "
-                               "Your runners, find this machine and choose Confirm access (your "
-                               "passkey). A keeper then gives it the key within minutes, and the "
-                               "agent's turns on it work."),
+                            "the turn above or the runner is not yours."),
 }
 
 
-#: `zk-wrap-missing` on a runner fleet's machine.
-_WHY_FLEET = ("You need to act, once for the whole fleet: its machines are approved but have not been "
-              "given the agent's vault key. Open the link (the fleet's page, Agents) and choose Give "
-              "access, with your passkey. Every machine of the fleet gets the key from that one "
-              "approval, the ones that replace them later too.")
-
-
-def _fleet_link(alert) -> str:
-    """The fleet page's Agents section, when a `zk-wrap-missing` alert is about a fleet's machine."""
-    if alert.kind != "zk-wrap-missing" or alert.runner_id is None:
-        return ""
-    from apps.harness import fleets  # noqa: PLC0415 — harness imports the vault modules
-
-    try:
-        return fleets.agents_page_url(alert.runner)
-    except Exception:  # noqa: BLE001 — a link never stops an alert
-        return ""
-
-
-def _why(alert) -> str:
-    """The explanation for `alert`: its kind's, or its route's / the runner-token variant."""
-    route = (alert.context or {}).get("route")
-    if route and _WHY.get(f"{alert.kind}:{route}"):
-        return _WHY[f"{alert.kind}:{route}"]
+def why(alert) -> str:
+    """The explanation for `alert`: its kind's, or the runner-token variant."""
     if (alert.context or {}).get("via") == RUNNER_TOKEN:
         runner_why = _WHY.get(f"{alert.kind}:runner")
         if runner_why:
             return runner_why
     return _WHY.get(alert.kind, "")
-
-
-#: Subject wording for kinds whose model label reads as internals.
-_SUBJECT = {"zk-wrap-missing": "a newly approved machine needs access granted",
-            "device-proof": "a request for its secrets was refused (no machine proof)"}
-
-
-def _already_told(agent, alert) -> dict[str, str]:
-    """Email -> agent slug, for each person another agent's alert of this kind on this
-    runner already emailed within the hour. One box fault, one email per person."""
-    if alert.runner_id is None:
-        return {}
-    told: dict[str, str] = {}
-    earlier = (AgentCredentialAlert.objects
-               .filter(kind=alert.kind, runner_id=alert.runner_id,
-                       created_at__gte=timezone.now() - DEBOUNCE)
-               .exclude(pk=alert.pk).exclude(agent=agent)
-               .select_related("agent").order_by("created_at"))
-    for other in earlier:
-        for email in (other.notified or {}).get("emailed") or []:
-            told.setdefault(email, other.agent.slug)
-    return told
-
-
-def _notify(agent, alert, to=None) -> dict:
-    """Email + Web Push to each recipient, except anyone `_already_told` about this
-    runner's fault this hour. Never raises."""
-    from django.core.mail import EmailMultiAlternatives
-
-    result: dict = {"emailed": [], "failed": [], "not_configured": False, "pushed": 0,
-                    "already_told": {}}
-    try:
-        told = _already_told(agent, alert)
-        link = _link(agent, alert.kind)
-        act = _link_label(agent, alert.kind)
-        label = dict(alert.KIND_CHOICES).get(alert.kind, alert.kind)
-        label = _SUBJECT.get(alert.kind, label)
-        subject = f"Canopy vault alert · {agent.display_name}: {label}"
-        why = _why(alert)
-        fleet_link = _fleet_link(alert)
-        if fleet_link:
-            # A fleet's machines are let in together, on the fleet's page, never one by one.
-            link, why = fleet_link, _WHY_FLEET
-            act = f"Give the {alert.runner.fleet.name} fleet access to {agent.slug}"
-        who = context_lines(alert.context or {})
-        log = _link(agent)
-        log_label = _link_label(agent, "")
-        text = (f"{alert.detail}\n\n" + ("".join(f"{line}\n" for line in who) + "\n" if who else "")
-                + (f"{why}\n\n" if why else "")
-                + f"{act}: {link}\n"
-                + (f"{log_label}: {log}\n" if log != link else "") + "\n"
-                f"At most one alert of this kind per agent per hour, and one per runner: "
-                f"other agents refused on the same runner within the hour are listed on "
-                f"their own alert pages, not emailed again. You are getting this "
-                f"because you own {agent.slug} on Canopy.\n")
-        html = (f"<p>{escape(alert.detail)}</p>"
-                + ("<p>" + "<br>".join(escape(line) for line in who) + "</p>" if who else "")
-                + (f"<p>{escape(why)}</p>" if why else "")
-                + f'<p><a href="{escape(link)}">{escape(act)}</a>'
-                + (f'<br><a href="{escape(log)}">{escape(log_label)}</a>' if log != link else "")
-                + "</p>"
-                f"<p style=\"color:#78716c;font-size:13px\">At most one alert of "
-                f"this kind per agent per hour, and one per runner: other agents refused "
-                f"on the same runner within the hour are listed on their own alert pages, "
-                f"not emailed again. You are getting this because you own "
-                f"{escape(agent.slug)} on Canopy.</p>")
-        if to is not None:
-            # Told because they can act, not because they own the agent.
-            mine = f"You are getting this because you own {agent.slug} on Canopy."
-            why_you = ("You are getting this because the machine is yours and only you can confirm "
-                       f"it; {agent.slug}'s owner is not emailed.")
-            text = text.replace(mine, why_you)
-            html = html.replace(f"You are getting this because you own {escape(agent.slug)} on Canopy.",
-                                escape(why_you))
-        rel = link.split("://", 1)[-1]
-        rel = rel[rel.find("/"):] if "/" in rel else "/"
-        for person in (to if to is not None else recipients(agent)):
-            if person.email in told:
-                result["already_told"][person.email] = told[person.email]
-                continue
-            if person.email:
-                message = EmailMultiAlternatives(subject=subject, body=text, to=[person.email])
-                message.attach_alternative(html, "text/html")
-                try:
-                    if message.send():
-                        result["emailed"].append(person.email)
-                    else:
-                        result["not_configured"] = True
-                except Exception:  # noqa: BLE001
-                    logger.exception("vault alert email failed: user=%s", person.pk)
-                    result["failed"].append(person.email)
-            try:
-
-                result["pushed"] += send_to_user(person, f"Vault alert · {agent.slug}",
-                                                 alert.detail[:180], rel)
-            except Exception:  # noqa: BLE001
-                logger.exception("vault alert push failed: user=%s", person.pk)
-    except Exception:  # noqa: BLE001
-        logger.exception("vault alert notify failed for %s", agent.slug)
-        result["error"] = True
-    return result
 
 
 def _record_event(agent, alert) -> None:
@@ -699,7 +550,9 @@ def alerts_for(agent, *, limit: int = 50) -> list[dict]:
         "runner_name": a.runner.name if a.runner_id else "",
         "turn_id": a.turn_id, "occurrences": a.occurrences,
         "context": a.context or {}, "repeats": list(a.repeats or []),
-        "notified": bool((a.notified or {}).get("emailed") or (a.notified or {}).get("pushed")),
+        # Told: by its unified alert (every row now), or by the email older rows had.
+        "notified": bool((a.notified or {}).get("unified") or (a.notified or {}).get("emailed")
+                         or (a.notified or {}).get("pushed")),
         "told_with": next(iter(((a.notified or {}).get("already_told") or {}).values()), ""),
         "created_at": a.created_at, "last_seen_at": a.last_seen_at,
     } for a in qs]

@@ -28,7 +28,6 @@ import datetime as dt
 import re
 
 from cryptography.hazmat.primitives.asymmetric import ec
-from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -710,13 +709,9 @@ def device_wrap_missing(agent, request, device_key) -> str:
         if route == "keeper":
             vault_alerts.wrap_waiting_for_keeper(agent, request, device_key=device_key)
         else:
-            to = None
-            if route == "person":
-                to = list(get_user_model().objects.filter(
-                    pk=vault_members.person_of_device(device_key), is_active=True))
             vault_alerts.raise_alert(
                 agent, "zk-wrap-missing", user=request.user, runner=device_key.runner,
-                request=request, turn_id=turn_id, route=route, recipients_override=to,
+                request=request, turn_id=turn_id, route=route,
                 device_key=device_key.pk,
                 detail=(f"{_who(request)}'s machine {machine} "
                         f"({device_key.label or device_key.kind}) is approved, but it was never given "
