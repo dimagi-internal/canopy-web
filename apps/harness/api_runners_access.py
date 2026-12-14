@@ -63,7 +63,7 @@ def list_runner_sessions(request: HttpRequest, runner_id: uuid.UUID):
     the people who keep the box need to understand and tidy it. Longest-quiet first,
     at most 500. See `apps/harness/runner_sessions.py`."""
     runner = runner_admin_or_404(request, runner_id)
-    return runner_sessions.open_sessions(runner)
+    return runner_sessions.open_sessions(runner, request.user)
 
 
 @router.post("/runners/{runner_id}/sessions/{session_id}/close", response=RunnerOpenSessionCloseOut,
@@ -77,7 +77,7 @@ def close_runner_session(request: HttpRequest, runner_id: uuid.UUID, session_id:
     would end somebody's live conversation. `not_open` when it is not open here.
     A cloud session's close is an archive, which `/unarchive` undoes."""
     runner = runner_admin_or_404(request, runner_id)
-    session, reason = runner_sessions.open_session(runner, session_id)
+    session, reason = runner_sessions.open_session(runner, session_id, request.user)
     if session is None:
         return {"ok": False, "reason": "not_open"}
     if reason in runner_sessions.IN_USE:

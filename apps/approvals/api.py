@@ -49,6 +49,17 @@ def _personal_kinds() -> list[str]:
     return [k.slug for k in kinds.all_kinds() if k.personal]
 
 
+def _named_is_visible(request: HttpRequest, params) -> None:
+    """404 unless the workspace and agent a request names are ones the caller can see; the same
+    answer whether they exist or not."""
+    seen = visible_agent_workspaces(request)
+    workspace, agent = getattr(params, "workspace", None), getattr(params, "agent", None)
+    if workspace is not None and workspace not in seen:
+        raise HttpError(404, f"workspace {workspace!r} not found")
+    if agent is not None and not Agent.objects.filter(slug=agent, workspace_id__in=seen).exists():
+        raise HttpError(404, f"agent {agent!r} not found")
+
+
 def _raise(exc: services.ApprovalError):
     raise HttpError(exc.status, str(exc)) from exc
 
@@ -100,6 +111,8 @@ def file_approval(request: HttpRequest, payload: ApprovalFileIn):
         kind, params = kinds.parse(payload.kind, payload.params)
         if kind.personal:
             raise kinds.KindError(f"{kind.slug} is filed by its own route, never here")
+        # Before anything is described: what is wrong with a request tells of what it names.
+        _named_is_visible(request, params)
         workspace = kind.describe(params).workspace
     except kinds.KindError as exc:
         raise HttpError(422, str(exc)) from exc

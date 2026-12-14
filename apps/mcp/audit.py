@@ -16,6 +16,8 @@ import logging
 from asgiref.sync import sync_to_async
 from fastmcp.server.dependencies import get_access_token
 
+from apps.workspaces import teams
+
 logger = logging.getLogger(__name__)
 
 
@@ -68,9 +70,14 @@ def _write_audit_sync(
     from apps.events import activity
     from apps.mcp.models import MCPAuditLog
 
+    filed = _attributed_workspace(user_id, workspace)
+    if filed:
+        if tool == "create_team":
+            args_summary = ""  # its one argument is the name of a team the workspace's admins may not be in
+        args_summary, error = teams.conceal([args_summary, error or ""], home=filed)
     row = MCPAuditLog.objects.create(
         user_id=user_id,
-        workspace_slug=_attributed_workspace(user_id, workspace),
+        workspace_slug=filed,
         tool=tool,
         args_summary=args_summary[:500],
         ok=ok,

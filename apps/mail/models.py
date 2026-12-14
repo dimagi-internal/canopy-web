@@ -310,6 +310,9 @@ class MailInboundLog(models.Model):
     domain = models.ForeignKey(MailDomain, null=True, blank=True, on_delete=models.CASCADE,
                                related_name="inbound_log")
     """The domain the recipient is on; NULL for a recipient on none of ours."""
+    workspace = models.ForeignKey("workspaces.Workspace", null=True, blank=True, on_delete=models.CASCADE,
+                                  related_name="+")
+    """The workspace holding the address when the message came; NULL when nobody held it."""
     recipient = models.CharField(max_length=320)
     message_id = models.CharField(max_length=998, blank=True, default="")
     original_from = models.CharField(max_length=320, blank=True, default="")

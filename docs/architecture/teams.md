@@ -29,6 +29,8 @@ What does reach it, because it is how the machinery runs and shows nobody anythi
 
 **A walk down the workspace tree leaves teams out** unless the caller says `teams=True` (`services.descendant_map`). That is allowed only where the answer is then cut to the reader's own memberships, or nothing is shown. `tests/test_team_tree_walks.py` lists each one with its reason.
 
+**What is written down or counted because of a team says nothing of it outside.** The events, settings and call logs kept in any other workspace have a team's slug replaced by "elsewhere" and the team's own rows left out (`teams.conceal`, called where each log writes). Making a team, and losing a machine one of its agents ran on, are recorded in the team. Lists and counts that a machine's administrator or a workspace's owner reads (open sessions, queued and stopped turns, a role's usage, the mail ledger) leave out the teams they are not in (`teams.hidden_from`). A refusal a team causes says "something private to other people". That last one is deliberate: deleting the workspace has to be refused, and a false reason would be worse.
+
 ## Who is in it
 
 - **Making one** takes `members.manage` on the workspace. Its maker is its owner and only member.
@@ -46,4 +48,4 @@ A member can make a public link to something in the team, or post it to Slack, a
 
 ## Tests
 
-`tests/test_teams_never_leak.py` walks every GET as the workspace's owner, admin, superuser and editor and as a canopy operator, and finds nothing of the team. `tests/test_teams.py` covers making, adding and leaving.
+`tests/test_teams_never_leak.py` walks every GET as the workspace's owner, admin, superuser and editor and as a canopy operator, and finds nothing of the team. `tests/test_team_records.py` covers what is written down, counted and refused. `tests/test_teams.py` covers making, adding and leaving.

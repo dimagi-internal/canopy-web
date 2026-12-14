@@ -12,6 +12,7 @@ from apps.api.route_gates import gate
 from apps.canopy_sessions import control
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
+from apps.workspaces import teams
 from apps.workspaces.models import Workspace
 
 from . import (
@@ -127,7 +128,7 @@ def _workspace_hold_out(request: HttpRequest, ws: Workspace) -> dict:
     queued = 0
     if holder is not None:
         queued = Turn.objects.filter(status=Turn.QUEUED).filter(
-            routing.turn_workspace_q(_workspace_tree(ws))).count()
+            routing.turn_workspace_q(_workspace_tree(ws) - teams.hidden_from(request.user))).count()
     return {
         "workspace": ws.slug,
         "held": holder is not None,
@@ -195,8 +196,11 @@ def stop_workspace(request: HttpRequest, slug: str):
     owner or a superuser of the workspace."""
     ws = _workspace_or_404(request, slug)
     _require_control(request, ws)
-    stopped = control.stop_everything(by=control.person_name(request.user),
-                                      workspaces=_workspace_tree(ws))
+    tree, by = _workspace_tree(ws), control.person_name(request.user)
+    unseen = tree & teams.hidden_from(request.user)
+    if unseen:
+        control.stop_everything(by=by, workspaces=unseen)  # stopped like the rest, and not counted to the caller
+    stopped = control.stop_everything(by=by, workspaces=tree - unseen)
     return {"stopped_sessions": stopped["sessions"], "stopped_turns": stopped["turns"]}
 
 

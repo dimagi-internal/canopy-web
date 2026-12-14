@@ -111,9 +111,11 @@ def record(rcpt: str, outcome: str, *, message_id: str = "", sender: str = "", s
            verdicts: dict | None = None) -> None:
     """Write one inbound-ledger row. Never raises: a ledger problem must not change delivery."""
     try:
-        host = rcpt.rpartition("@")[2]
+        local, _, host = rcpt.rpartition("@")
+        domain = domains._domain_for(host)
+        held = MailRoute.objects.filter(domain=domain, local_part=local.lower()).first() if domain else None
         MailInboundLog.objects.create(
-            domain=domains._domain_for(host), recipient=rcpt[:320], message_id=message_id[:998],
+            domain=domain, workspace_id=held.workspace_id if held else None, recipient=rcpt[:320], message_id=message_id[:998],
             original_from=sender[:320], subject=subject[:998], outcome=outcome[:80],
             verdicts=dict(verdicts or {}))
         if random.random() < 0.01:  # amortised pruning, no scheduler needed

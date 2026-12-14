@@ -109,8 +109,8 @@ def test_an_unknown_kind_or_bad_params_cannot_be_filed_and_say_why(world):
     assert "sudo" in extra["detail"] or "extra" in extra["detail"].lower()
     missing = file(world, {**ADD, "params": {"workspace": "connect"}}, expect=422)
     assert "email" in missing["detail"]
-    nowhere = file(world, {**ADD, "params": {**ADD["params"], "workspace": "nope"}}, expect=422)
-    assert "no workspace" in nowhere["detail"]
+    nowhere = file(world, {**ADD, "params": {**ADD["params"], "workspace": "nope"}}, expect=404)
+    assert "not found" in nowhere["detail"]  # the answer for one that is there and not theirs
 
 
 # ---- the preview is the server's, from the params ----------------------------------------------

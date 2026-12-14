@@ -31,6 +31,7 @@ from apps.events import audit
 from apps.harness import turn_asker
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
+from apps.workspaces import teams
 from apps.workspaces.gates import workspace_for
 from apps.workspaces.models import Workspace
 
@@ -326,10 +327,12 @@ def delete_mail_route(request: HttpRequest, workspace: str, domain_id: int, rout
 def list_inbound_log(request: HttpRequest, workspace: str, domain_id: int, recipient: str = "",
                      limit: int = 100) -> dict:
     """The inbound ledger: one row per recipient of each message, newest first — forwarded,
-    delivered to an agent, or dropped and why (spam, no route, mail off). Metadata only."""
+    delivered to an agent, or dropped and why (spam, no route, mail off). Metadata only. Mail to the address of a team
+    you are not in is left out."""
     ws = workspace_for(request.user, workspace, perms.INTEGRATIONS)
     d = _domain(ws, domain_id)
-    qs = MailInboundLog.objects.filter(domain=d)
+    qs = (MailInboundLog.objects.filter(domain=d)
+          .filter(Q(workspace__isnull=True) | ~Q(workspace__in=teams.hidden_from(request.user))))
     if recipient.strip():
         qs = qs.filter(recipient__icontains=recipient.strip().lower())
     rows = list(qs[:max(1, min(limit, 500))])

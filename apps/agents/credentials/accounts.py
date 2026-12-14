@@ -291,7 +291,8 @@ def label(entry, agent) -> str:
             return f"{PROVIDER_NAMES.get(entry.provider) or entry.provider} · {agent.slug}'s own account"
         return f"{agent.slug}'s own"
     provider = PROVIDER_NAMES.get(entry.provider) or entry.provider or "Credential"
-    who = (entry.delegated_by_agent.slug if entry.delegated_by_agent_id else
+    # A lending agent is said by its account: a reader here may not be someone who can see that agent.
+    who = ((entry.identity or {}).get("email", "another agent") if entry.delegated_by_agent_id else
            (entry.delegated_by.get_full_name() or entry.delegated_by.email) if entry.delegated_by_id else "?")
     out = f"{provider} · delegated by {who}"
     if any(not c.get("ok", True) for c in entry.checks or []):

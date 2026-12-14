@@ -167,11 +167,10 @@ def lending_agent(agent, user, account: str) -> Agent | None:
     if agent in same:
         raise MintRefused(422, "own_account", (
             f"{account} is {agent.slug}'s own Google account: connect it in {agent.slug}'s settings instead"))
-    mine = [a for a in same if a.owner_id == user.pk]
-    if not mine:
+    if any(a.owner_id != user.pk for a in same):  # every one: naming the account on an agent of yours makes it no more yours
         raise MintRefused(403, "not_the_lenders_owner", (
             f"{account} is another agent's Google account, and only that agent's owner can lend it"))
-    return mine[0]
+    return same[0]
 
 
 def start_delegated(agent, *, user, account: str, services=None, session_minutes: int = 0) -> AgentGoogleMint:
@@ -394,9 +393,13 @@ def _finish_delegated(runner, mint: AgentGoogleMint, *, value_zk: str, account: 
     if not agent.is_admin(person):
         return _fail(mint, "not-admin", f"{person.email} is no longer an admin of {agent.slug}")
     lender = mint.delegated_by_agent
-    if lender is not None and (lender.owner_id != person.pk or lender.google_identity() != mint.expected_account):
-        return _fail(mint, "not-the-lenders-owner",
-                     f"{mint.expected_account} is no longer the Google account of an agent {person.email} owns")
+    try:
+        now = lending_agent(agent, person, mint.expected_account)
+    except MintRefused as exc:
+        return _fail(mint, "not-the-lenders-owner", str(exc))
+    if lender != now:
+        return _fail(mint, "not-the-lenders-owner", f"whose Google account {mint.expected_account} is changed "
+                     "during the sign-in; start again")
     account = (account or "").strip()
     if not account:
         return _fail(mint, "no-email", "the runner did not say which Google account consented")

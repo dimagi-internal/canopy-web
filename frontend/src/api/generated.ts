@@ -1207,7 +1207,8 @@ export interface paths {
         /**
          * Every message that reached the domain, and what happened to it (admin or owner)
          * @description The inbound ledger: one row per recipient of each message, newest first — forwarded,
-         *     delivered to an agent, or dropped and why (spam, no route, mail off). Metadata only.
+         *     delivered to an agent, or dropped and why (spam, no route, mail off). Metadata only. Mail to the address of a team
+         *     you are not in is left out.
          */
         readonly get: operations["list_inbound_log"];
         readonly put?: never;

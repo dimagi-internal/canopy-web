@@ -10,6 +10,7 @@ from ninja.errors import HttpError
 
 from apps.api.auth import session_auth
 from apps.api.route_gates import gate
+from apps.events import audit
 
 from . import login_gate, services, teams
 from . import permissions as perms
@@ -49,7 +50,11 @@ def create_team(request: HttpRequest, slug: str, payload: TeamCreateIn) -> Statu
         raise HttpError(422, "a team cannot hold another team")
     if not login_gate.can_create_workspace(request.user):
         raise HttpError(403, "not eligible to make a team")
-    return Status(201, _out(teams.create(parent, payload.name, by=request.user)))
+    made = teams.create(parent, payload.name, by=request.user)
+    # Filed in the team: the parent's settings log is read by its admins, who may not be told of it.
+    audit.note_change(scope=f"team:{made.workspace_id}", before=None, after={"name": made.workspace.display_name},
+                      workspace=made.workspace, summary=f"{request.user.email} made the team")
+    return Status(201, _out(made))
 
 
 @router.get("/{slug}/team-candidates", response=list[TeamCandidateOut], summary="Who you could add to this team")

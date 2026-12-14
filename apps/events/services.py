@@ -12,6 +12,7 @@ from django.db.models import F
 from django.utils import timezone
 
 from apps.events.models import Event
+from apps.workspaces import teams
 
 _FIELDS = ("source", "kind", "level", "key", "summary", "payload")
 
@@ -38,10 +39,11 @@ def record(items: list[dict], *, workspace, first_today: list[int] | None = None
     created = 0
     coalesced = 0
     today = timezone.now().astimezone(dt.UTC).date()
+    home = getattr(workspace, "slug", workspace) or ""
 
     with transaction.atomic():
         for index, raw in enumerate(items):
-            data = {k: raw.get(k) for k in _FIELDS if raw.get(k) is not None}
+            data = teams.conceal({k: raw.get(k) for k in _FIELDS if raw.get(k) is not None}, home=home)
             source = (data.get("source") or "").strip()
             if not source:
                 # A row nobody can attribute is noise in a pool someone has to

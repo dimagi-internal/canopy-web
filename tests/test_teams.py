@@ -57,6 +57,12 @@ def test_a_team_starts_with_its_maker_alone_and_the_other_owner_outside(org):
     assert re.fullmatch(r"strategy-virtual-board-[0-9a-f]{4}", _make(org, user="other")["slug"])
 
 
+def test_its_access_lines_say_this_team_and_not_a_slug(org):
+    slug = _make(org)["slug"]
+    lines = _client(org["boss"]).get(f"/api/workspaces/{slug}/agent-defaults").json()["lines"]
+    assert [ln["who"] for ln in lines] == ["Everyone in this team", "Everyone in this team, editor or above"]
+
+
 def test_making_a_team_takes_managing_the_workspace(org):
     R.objects.create(user=org["ed"], workspace=org["strategy"], role=R.EDITOR)
     assert _client(org["ed"]).post("/api/workspaces/strategy/teams", {"name": "x"}, content_type=J).status_code == 403

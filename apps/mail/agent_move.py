@@ -18,7 +18,7 @@ from __future__ import annotations
 from apps.agents.move import Plan
 
 from . import domains
-from .models import MailDraft, MailMessage, MailRoute, MailThread, MailUpload
+from .models import MailDraft, MailInboundLog, MailMessage, MailRoute, MailThread, MailUpload
 
 
 def participant(p: Plan, apply: bool) -> None:
@@ -50,6 +50,8 @@ def participant(p: Plan, apply: bool) -> None:
             if apply:
                 route.workspace = dest
                 route.save(update_fields=["workspace"])
+                # The ledger of what reached it goes with the address.
+                MailInboundLog.objects.filter(domain=route.domain, recipient__iexact=route.address).update(workspace=dest)
             continue
         p.breaks("mail_route",
                  f"{route.address} is on {route.domain.name}, which '{dest.slug}' cannot use "

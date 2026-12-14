@@ -9,7 +9,6 @@ step-up from a browser; a token is refused for a role that drives, and allowed o
 """
 from __future__ import annotations
 
-from django.db.models import Count, Q
 from django.http import HttpRequest
 from ninja import Router, Status
 from ninja.errors import HttpError
@@ -113,16 +112,8 @@ def _audit(ws: Workspace, key: str, before, after, summary: str, use: dict) -> N
 def list_agent_roles(request: HttpRequest, slug: str) -> AgentRolesOut:
     ws = _workspace_or_404(request, slug)
     visible = rolecatalog.visible(ws.slug)
-    counts = {r["pk"]: r for r in AgentRole.objects.filter(pk__in=[r.pk for r in visible]).annotate(
-        n_lines=Count("lines"), n_agents=Count("lines__agent", distinct=True),
-        n_defaults=Count("lines", filter=Q(lines__agent__isnull=True))).values(
-        "pk", "n_lines", "n_agents", "n_defaults")}
-    out = []
-    editable = _editable(request)
-    for row in visible:
-        c = counts[row.pk]
-        out.append(_out(row, request, {"lines": c["n_lines"], "agents": c["n_agents"], "defaults": c["n_defaults"]},
-                        editable=editable))
+    counts, editable = roleadmin.usage_of(visible), _editable(request)
+    out = [_out(row, request, counts[row.pk], editable=editable) for row in visible]
     return AgentRolesOut(
         roles=out,
         fixed=[FixedRoleOut(key=r, label=r.title(), can=api_access_list.role_can(r), why=_FIXED_WHY[r])

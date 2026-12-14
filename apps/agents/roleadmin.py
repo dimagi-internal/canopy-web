@@ -22,7 +22,7 @@ import re
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
@@ -66,11 +66,24 @@ def lines_of(row: AgentRole):
     return AgentGrant.objects.filter(role_def=row).select_related("agent", "user", "workspace")
 
 
+#: The lines counted to anyone: a team's are not, or a count would tell of it.
+OUTSIDE_TEAMS = ~(Q(agent__workspace__kind=Workspace.TEAM) | Q(workspace__kind=Workspace.TEAM))
+
+
 def usage(row: AgentRole) -> dict:
-    """{lines, agents, defaults}: how many lines hold the role, on how many agents and workspace defaults."""
-    qs = AgentGrant.objects.filter(role_def=row)
-    return {"lines": qs.count(), "agents": qs.exclude(agent__isnull=True).values("agent").distinct().count(),
-            "defaults": qs.filter(agent__isnull=True).count()}
+    """{lines, agents, defaults}: how many lines outside teams hold the role, on how many agents and
+    workspace defaults."""
+    return usage_of([row])[row.pk]
+
+
+def usage_of(rows) -> dict:
+    """{role pk: `usage`} in one query."""
+    out = {row.pk: {"lines": 0, "agents": 0, "defaults": 0} for row in rows}
+    for r in (AgentGrant.objects.filter(OUTSIDE_TEAMS, role_def__in=list(out)).order_by().values("role_def")
+              .annotate(lines=Count("pk"), agents=Count("agent", distinct=True),
+                        defaults=Count("pk", filter=Q(agent__isnull=True)))):
+        out[r.pop("role_def")] = r
+    return out
 
 
 def blast(use: dict) -> str:
@@ -85,9 +98,13 @@ def _in_a_team(line) -> bool:
 
 
 def _named(lines) -> str:
-    names = [describe_line(ln) if not _in_a_team(ln) else "a line in a team" for ln in lines[:MAX_NAMED]]
-    more = len(lines) - len(names)
-    return "; ".join(names) + (f"; and {more} more" if more > 0 else "")
+    said = [ln for ln in lines if not _in_a_team(ln)]
+    names = [describe_line(ln) for ln in said[:MAX_NAMED]]
+    if len(said) > MAX_NAMED:
+        names.append(f"and {len(said) - MAX_NAMED} more")
+    if len(said) < len(lines):
+        names.append("and something private to other people" if names else "something private to other people")
+    return "; ".join(names)
 
 
 # --- the checks ---------------------------------------------------------------------------
@@ -188,7 +205,7 @@ def delete(row: AgentRole, *, reassign_to: AgentRole | None = None) -> int:
         raise RoleError("a built-in role cannot be deleted (rename or reshape it instead)", status=409)
     lines = list(lines_of(row))
     if lines and reassign_to is None:
-        raise RoleError(f"{len(lines)} line(s) still hold {row.key!r}: {_named(lines)}. Remove them, or "
+        raise RoleError(f"still holding {row.key!r}: {_named(lines)}. Remove them, or "
                         "delete with reassign_to=<another role>", status=409)
     if lines:
         if reassign_to.pk == row.pk:
@@ -196,9 +213,9 @@ def delete(row: AgentRole, *, reassign_to: AgentRole | None = None) -> int:
         for ln in lines:
             home = home_of(ln)
             if rolecatalog.find(home, reassign_to.key) != reassign_to:
-                raise RoleError(f"{reassign_to.key!r} is not available to {describe_line(ln)}", status=409)
+                raise RoleError(f"{reassign_to.key!r} is not available to {_named([ln])}", status=409)
             if ln.kind in grants.ADDRESS_ONLY and drives(reassign_to):
-                raise RoleError(f"{describe_line(ln)} names people only by their address and cannot take "
+                raise RoleError(f"{_named([ln])} names people only by their address and cannot take "
                                 f"{reassign_to.key!r}, which drives or changes the agent", status=409)
         for ln in lines:
             ln.role, ln.role_def = reassign_to.key, reassign_to
@@ -228,7 +245,7 @@ def carry_lines_after_move(ws) -> None:
         line.role_def = there
         line.save(update_fields=["role_def"])
     if stranded:
-        raise ValidationError(f"{len(stranded)} access-list line(s) hold the role(s) "
+        raise ValidationError("access-list lines here hold the role(s) "
                               f"{', '.join(sorted({ln.role for ln in stranded}))}, which mean something else or do "
                               f"not exist where {ws.pk} would be ({_named(stranded)}); give them a role that "
                               "exists there first")

@@ -313,7 +313,8 @@ def describe(line: AgentGrant) -> str:
         floor = f", {line.at_least} or above" if line.at_least else ""
         below = " or any workspace below it" if line.include_below else ""
         why = " (the agent accepts members from across its workspace tree)" if line.managed else ""
-        return f"Everyone in {line.subject_workspace_id}{below}{floor}{d}{why}"
+        where = "this team" if line.subject_workspace and line.subject_workspace.is_team else line.subject_workspace_id
+        return f"Everyone in {where}{below}{floor}{d}{why}"
     if line.kind == AgentGrant.DOMAIN:
         return f"Anyone{d}{proof}"
     if line.kind == AgentGrant.APP_ROLE:

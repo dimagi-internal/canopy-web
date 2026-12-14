@@ -26,6 +26,7 @@ from apps.agents.models import Agent
 from apps.canopy_sessions import transcript_read
 from apps.canopy_sessions.models import Session
 from apps.canopy_sessions.staleness import active, driving_turns, open_reason
+from apps.workspaces import teams
 
 from . import runner_requirements as rr
 from .models import Turn
@@ -36,8 +37,9 @@ IN_USE = ("turn_running", "dialog_up", "transferring")
 LIMIT = 500
 
 
-def open_sessions(runner) -> list[dict]:
-    """The open sessions on `runner`, longest-quiet first (what to tidy comes first)."""
+def open_sessions(runner, user) -> list[dict]:
+    """The open sessions on `runner`, longest-quiet first (what to tidy comes first), without those of
+    a team `user` is not in: keeping the box tells nobody a team exists."""
     first_turn = driving_turns().order_by("created_at").values("pk")[:1]
     turn_count = (
         driving_turns().order_by().annotate(_g=Value(1)).values("_g")
@@ -45,7 +47,8 @@ def open_sessions(runner) -> list[dict]:
     )
     sessions = list(
         transcript_read.with_activity(
-            active(Session.objects.filter(runner_binding__runner=runner))
+            active(Session.objects.filter(runner_binding__runner=runner)
+                   .exclude(workspace_id__in=teams.hidden_from(user)))
         )
         .annotate(
             _open_reason=open_reason(),
@@ -110,10 +113,11 @@ def _started_by(session, turn, logins) -> dict | None:
     return None
 
 
-def open_session(runner, session_id):
-    """(session, open reason) for one session open on `runner`, or (None, "")."""
+def open_session(runner, session_id, user):
+    """(session, open reason) for one session `open_sessions` shows `user` on `runner`, or (None, "")."""
     session = (
-        active(Session.objects.filter(runner_binding__runner=runner, pk=session_id))
+        active(Session.objects.filter(runner_binding__runner=runner, pk=session_id)
+               .exclude(workspace_id__in=teams.hidden_from(user)))
         .annotate(_open_reason=open_reason())
         .select_related("runner_binding__runner")
         .first()

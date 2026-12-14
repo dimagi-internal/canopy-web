@@ -489,8 +489,9 @@ def delete_workspace(request: HttpRequest, slug: str):
     if ws is None:
         raise HttpError(404, f"workspace '{slug}' not found")
     if ws.children.filter(kind=Workspace.TEAM).exists():
-        # Said without a name or a number: the caller may be in none of them.
-        raise HttpError(409, f"workspace '{slug}' still has a team in it; a team's own owner deletes it")
+        # The caller may be in none of them, so it does not say "a team".
+        raise HttpError(409, f"workspace '{slug}' still holds something private to other people; "
+                             "whoever runs this canopy can say whose")
     child_slugs = sorted(ws.children.values_list("slug", flat=True))
     if child_slugs:
         raise HttpError(

@@ -8,6 +8,7 @@ docs/architecture/teams.md.
 """
 from __future__ import annotations
 
+import json
 import re
 import secrets
 
@@ -17,6 +18,10 @@ from . import services
 from .models import SLUG_PATTERN, Workspace, WorkspaceMembership
 
 MAX_SLUG = 64
+#: What stands in for a team's slug in a record somebody outside it reads (`conceal`).
+ELSEWHERE = "elsewhere"
+#: Every team's slug ends like this (`_slug`), so text with no such word needs no query.
+_MAYBE_TEAM = re.compile(r"[a-z0-9][a-z0-9-]*-[0-9a-f]{4}(?![a-z0-9-])")
 _made: list = []
 
 
@@ -34,6 +39,37 @@ def teams_in(user, parent: str) -> list[WorkspaceMembership]:
     return list(WorkspaceMembership.objects.filter(  # authz-exempt: the caller's own rows, listed
         user=user, workspace__parent_id=parent, workspace__kind=Workspace.TEAM)
         .exclude(role=WorkspaceMembership.GUEST).select_related("workspace").order_by("workspace__display_name"))
+
+
+def hidden_from(user) -> set[str]:
+    """The slug of every team `user` is not in: what a list or a count must leave out for them,
+    whatever else they may do where it is shown (administer the machine, hold the workspace)."""
+    mine = services.user_workspace_slugs(user)
+    return {t for t in Workspace.objects.filter(kind=Workspace.TEAM).values_list("slug", flat=True) if t not in mine}
+
+
+def named_in(*values) -> set[str]:
+    """The teams whose slug appears in the text of `values`."""
+    words = set(_MAYBE_TEAM.findall(json.dumps(values, default=str)))
+    return set(Workspace.objects.filter(slug__in=words, kind=Workspace.TEAM)
+               .values_list("slug", flat=True)) if words else set()
+
+
+def conceal(value, *, home: str, named: set[str] | None = None):
+    """`value` as a record kept in workspace `home` may hold it: every team's slug but its own replaced.
+    A workspace's event, settings and call logs are read by people who are in none of its teams."""
+    named = (named_in(value) if named is None else named) - {home}
+    if not named:
+        return value
+    if isinstance(value, str):
+        for slug in sorted(named, key=len, reverse=True):
+            value = value.replace(slug, ELSEWHERE)
+        return value
+    if isinstance(value, dict):
+        return {conceal(k, home=home, named=named): conceal(v, home=home, named=named) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [conceal(v, home=home, named=named) for v in value]
+    return value
 
 
 def _slug(parent: str, name: str) -> str:

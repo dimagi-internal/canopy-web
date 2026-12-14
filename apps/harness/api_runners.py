@@ -15,6 +15,7 @@ from apps.canopy_sessions import transcript_read
 from apps.canopy_sessions.models import Session
 from apps.canopy_sessions.staleness import active, open_reason
 from apps.workspaces import services as wsvc
+from apps.workspaces import teams
 
 from .api import (  # noqa: E402
     declared_capabilities,
@@ -114,8 +115,9 @@ def _list_admin_or_404(request: HttpRequest, runner_id: uuid.UUID) -> Runner:
     return runner
 
 
-def _open_sessions_by_runner(runner_ids) -> dict:
-    """{runner id: {reason: (count, oldest activity)}} for the sessions open on it:
+def _open_sessions_by_runner(runner_ids, user) -> dict:
+    """{runner id: {reason: (count, oldest activity)}} for the sessions open on it that
+    `runner_sessions.open_sessions` lists for `user`:
     active and still reported, the session list's own `state=active` rule
     (`unseen_q`), so the two counts cannot drift; each labelled by
     `staleness.open_reason`, which reads the same checks."""
@@ -123,7 +125,8 @@ def _open_sessions_by_runner(runner_ids) -> dict:
         return {}
     rows = (
         transcript_read.with_activity(
-            active(Session.objects.filter(runner_binding__runner_id__in=runner_ids))
+            active(Session.objects.filter(runner_binding__runner_id__in=runner_ids)
+                   .exclude(workspace_id__in=teams.hidden_from(user)))
         )
         .annotate(_open_reason=open_reason())
         .values("runner_binding__runner_id", "_open_reason")

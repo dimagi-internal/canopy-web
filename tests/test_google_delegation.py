@@ -343,7 +343,7 @@ def _lend(home) -> AgentCredential:
 def test_an_agents_account_is_lent_by_its_owner_and_says_so(home, eva):
     entry = _lend(home)
     assert (entry.delegated_by, entry.delegated_by_agent) == (home["gina"], eva)
-    assert accounts.label(entry, home["agent"]).startswith("Google · delegated by eva")
+    assert accounts.label(entry, home["agent"]).startswith(f"Google · delegated by {GINA}")
     assert accounts.serves(entry, home["agent"])
     row = home["client"].get("/api/me/delegated-credentials/").json()[0]
     assert row["delegated_by_agent"] == "eva" and row["delegated_by_email"] == GINA
@@ -384,3 +384,21 @@ def test_an_agent_is_not_lent_its_own_account(home):
     home["agent"].google_account = GINA
     home["agent"].save(update_fields=["google_account"])
     assert _start(home).status_code == 422
+
+
+@pytest.mark.django_db
+def test_naming_the_account_on_an_agent_of_your_own_does_not_let_you_lend_it(home, eva):
+    Agent.objects.filter(pk=eva.pk).update(owner=home["jj"])
+    Agent.objects.create(slug="decoy", name="Decoy", workspace=home["ws"], owner=home["gina"], google_account=GINA)
+    r = _start(home)
+    assert r.status_code == 403 and "eva" not in r.content.decode()
+
+
+@pytest.mark.django_db
+def test_an_account_that_becomes_an_agents_during_the_sign_in_stores_nothing(home):
+    _admin(home)
+    mint_id, work = _to_code(home)
+    Agent.objects.create(slug="eva", name="Eva", workspace=home["ws"], owner=home["jj"], google_account=GINA)
+    _runner_post(home, mint_id, "result", {"value_zk": _seal_for(work), "account": GINA, "name": work["name"]})
+    assert AgentGoogleMint.objects.get(pk=mint_id).outcome == "not-the-lenders-owner"
+    assert not AgentCredential.objects.filter(name=ENTRY).exists()
