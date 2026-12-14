@@ -113,7 +113,7 @@ def _tool(turn, name="messaging_thread_get"):
 
 
 def test_final_mode_never_posts_what_the_agent_said_before_a_tool_call(w):
-    """connect-labs#3642: a coach narrated, read the thread, then answered; the worker got both."""
+    """A coach narrates, reads the thread, then answers: the person gets only the answer."""
     turn = _turn(w)
     _say(turn, "I'll read the thread to see the two messages the brief left out.")
     _tool(turn)
