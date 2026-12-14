@@ -2,7 +2,8 @@
 site's `reply_webhook_url`, signed with canopy's client key.
 
 What these pin: only a live site that asked for it, only its own contacts'
-conversations; `final` is one post with all the turn's prose, `stream` a post per
+conversations; `final` is one post with the turn's answer (never its narration before
+a tool call), `stream` a post per
 piece and an `ended` one; once per (turn, seq); retried with backoff, then given up;
 no words kept once delivered; the host verifies with the SDK's `verify_reply`.
 """
@@ -20,6 +21,7 @@ from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
+from apps.harness.ledger import append_events
 from apps.harness.models import Turn, TurnEvent
 from apps.harness.turn_close import close_turn
 from apps.host_grants import client_identity, reply_relay
@@ -103,6 +105,38 @@ def test_final_mode_posts_the_turns_prose_once_when_it_ends(w):
     assert reply.text == "Your next visit is due Friday.\n\nBring the card." and reply.ended
     row.refresh_from_db()
     assert row.delivered_at is not None and row.text == "", "no words kept once delivered"
+
+
+def _tool(turn, name="messaging_thread_get"):
+    append_events(turn, [{"kind": "tool_start", "payload": {"id": str(uuid.uuid4()), "name": name}},
+                         {"kind": "tool_end", "payload": {"ok": True}}])
+
+
+def test_final_mode_never_posts_what_the_agent_said_before_a_tool_call(w):
+    """connect-labs#3642: a coach narrated, read the thread, then answered; the worker got both."""
+    turn = _turn(w)
+    _say(turn, "I'll read the thread to see the two messages the brief left out.")
+    _tool(turn)
+    _say(turn, "Thank you, that is a clear plan.", "Your program team can see this conversation.")
+    row = reply_relay.on_finished(_end(turn))
+    assert row.text == "Thank you, that is a clear plan.\n\nYour program team can see this conversation."
+
+
+def test_final_mode_drops_narration_between_tool_calls_too(w):
+    turn = _turn(w)
+    _say(turn, "Let me look up the visits.")
+    _tool(turn, "worker_visits")
+    _say(turn, "Now the flags.")
+    _tool(turn, "worker_flags")
+    _say(turn, "Of your last 22 weighings, 13 had a photo.")
+    assert reply_relay.on_finished(_end(turn)).text == "Of your last 22 weighings, 13 had a photo."
+
+
+def test_final_mode_a_turn_that_ends_on_a_tool_call_answers_with_the_prose_before_it(w):
+    turn = _turn(w)
+    _say(turn, "Thank you, goodbye.")
+    _tool(turn, "close_thread")
+    assert reply_relay.on_finished(_end(turn)).text == "Thank you, goodbye."
 
 
 def test_stream_mode_posts_each_piece_then_an_end(w):

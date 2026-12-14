@@ -17,8 +17,9 @@ with `verify_reply`).
   `session`, and only a relay needs one, since a widget's visitor reads the reply in the panel.
   A sensitive conversation's words are never pushed (the same rule as Slack's mirror): its
   contact could not read them back anywhere either.
-* **What.** `final` (the default): one post when the turn ends, with all of that turn's
-  assistant prose and `ended: true`. `stream`: a post per assistant row as it lands, then
+* **What.** `final` (the default): one post when the turn ends, with the turn's answer
+  (`final_reply`: its last run of prose, never what it said before a later tool call) and
+  `ended: true`. `stream`: a post per assistant row as it lands, then
   an `ended` post with no text. A turn that did not finish well carries `error` (its
   status) on its `ended` post, so the host can tell the person something went wrong.
 * **Exactly once per (turn, seq).** A `HostReplyDelivery` row is inserted before the
@@ -129,6 +130,31 @@ def _prose(row) -> str:
     return str((row.payload or {}).get("text") or "").strip() if row.kind == "assistant" else ""
 
 
+#: The ledger kinds that mark a tool call (the runners write `tool_start`/`tool_end`; the
+#: transcript's own block names are accepted too, as `stream_map` does).
+_TOOL_KINDS = frozenset({"tool_start", "tool_end", "tool_use", "tool_result"})
+
+
+def final_reply(rows) -> str:
+    """The turn's answer: its last run of assistant prose not followed by a tool call.
+
+    An agent narrates as it works ("I'll read the thread first"), calls a tool, then
+    answers. Only the answer is the reply; what it said before a tool call was the agent
+    talking to itself and never reaches the person. `rows` are the turn's ledger rows in
+    `seq` order. Prose split across several rows with no tool call between them is one
+    answer, joined. A turn that ends on a tool call with no prose after it answers with
+    the prose before that call (an agent that says goodbye, then closes the thread)."""
+    runs: list[list[str]] = [[]]
+    for row in rows:
+        if row.kind in _TOOL_KINDS:
+            if runs[-1]:
+                runs.append([])
+        elif text := _prose(row):
+            runs[-1].append(text)
+    answer = next((run for run in reversed(runs) if run), [])
+    return "\n\n".join(answer)
+
+
 def on_rows(turn, rows) -> int:
     """`stream` mode: one post per assistant row. Returns how many were queued."""
     if not getattr(turn, "chat_session_id", None):
@@ -146,7 +172,7 @@ def on_rows(turn, rows) -> int:
 
 
 def on_finished(turn) -> HostReplyDelivery | None:
-    """The turn ended: its `ended` post (in `final` mode, with all its prose)."""
+    """The turn ended: its `ended` post (in `final` mode, with the turn's answer, `final_reply`)."""
     turn = Turn.objects.select_related("chat_session__contact").filter(pk=turn.pk).first()
     if turn is None or turn.status not in Turn.TERMINAL:
         return None
@@ -158,8 +184,7 @@ def on_finished(turn) -> HostReplyDelivery | None:
     last = rows.aggregate(m=Max("seq"))["m"] or 0
     taken = HostReplyDelivery.objects.filter(turn=turn).aggregate(m=Max("seq"))["m"]
     seq = max(last, (taken + 1) if taken is not None else 0)
-    text = "" if push.mode == AppCredential.REPLY_STREAM else \
-        "\n\n".join(t for t in (_prose(r) for r in rows.filter(kind="assistant").order_by("seq")) if t)
+    text = "" if push.mode == AppCredential.REPLY_STREAM else final_reply(rows.order_by("seq"))
     error = turn.status if turn.status in _ERRORS else ""
     return _record(app, turn, seq=seq, text=text, ended=True, error=error)
 
