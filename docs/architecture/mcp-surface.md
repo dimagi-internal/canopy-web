@@ -43,6 +43,16 @@ gate, the settings audit and the acting cap (`share_session_to_slack`,
 Each hand-written tool declares its gate in `apps/api/route_gates.py::HAND_TOOL_GATES`
 (`tests/test_every_route_declares_its_gate.py`).
 
+## Situational tools (`apps/harness/situations.py`, `apps/mcp/situational.py`)
+
+canopy-web publishes over a thousand tools, so Claude Code defers them behind tool search and an agent sees bare names, not descriptions. A tool made for a moment (a person in a Slack channel thread asking to take the work offline, a child session told to report back) is then missed exactly when it is needed. One registry (`situations.TOOLS`) names those tools, the situations each fits (`SITUATIONS`, read from canopy's own record of the turn, never from the agent), a one-line "use when" and search words. Every connection gets the matching tools, narrowed to what its credential may call, in three places:
+
+* `initialize`'s `instructions` (situational block first, then a short orientation), which the client puts in the system prompt whether or not the tools are deferred;
+* `tools/list`: the matching tools carry `_meta["anthropic/alwaysLoad"]: true` and every registry tool its `anthropic/searchHint` (Claude Code reads both; the instructions are the guarantee, alwaysLoad is best effort);
+* the caller envelope's `situational_tools`, because a laptop session's MCP connection outlives the turn it was opened for; the canopy plugin's prompt hook prints it beside every prompt.
+
+The turn is resolved from the connection's credential only: a caller token's turn, the turn a per-turn agent login serves, a chat key's session, or an `X-Canopy-Parent-Turn` this login is provably running. Add a tool here only when it is the right move in a moment and easy to miss; a tool for a task the agent sets out to do is found by searching. `apps/mcp/tests/test_situations.py` fails on a registry name that is not an MCP tool.
+
 ## Scoping middleware (what a credential may list and call)
 
 * `turn_scope.py::TurnScopeMiddleware`: a caller token (`cct_…`) sees only its

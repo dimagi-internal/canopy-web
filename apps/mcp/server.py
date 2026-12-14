@@ -61,6 +61,13 @@ from .delegation import DelegatedScopeMiddleware  # noqa: E402
 
 mcp.add_middleware(DelegatedScopeMiddleware())
 
+# Every connection is told, in `initialize`'s instructions, the canopy tools that fit the
+# situation its turn is in (a Slack channel thread, a child session…), and those tools are
+# listed as never-deferred. See `apps/mcp/situational.py`.
+from .situational import SituationalToolsMiddleware  # noqa: E402
+
+mcp.add_middleware(SituationalToolsMiddleware())
+
 # Registering tools is a side effect of importing the tools package.
 from . import tools  # noqa: E402,F401
 from .page_tools import PageActionProvider  # noqa: E402
