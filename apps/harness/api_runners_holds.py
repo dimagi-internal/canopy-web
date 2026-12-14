@@ -119,7 +119,7 @@ def _require_control(request: HttpRequest, ws: Workspace) -> None:
 
 
 def _workspace_tree(ws: Workspace) -> set[str]:
-    return {ws.slug} | wsvc.descendant_map({ws.slug})[ws.slug]
+    return {ws.slug} | wsvc.descendant_map({ws.slug}, teams=True)[ws.slug]
 
 
 def _workspace_hold_out(request: HttpRequest, ws: Workspace) -> dict:

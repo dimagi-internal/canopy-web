@@ -30,7 +30,7 @@ def workspaces_left(user, slug: str) -> list[str]:
     """`slug` and its descendants that `user` no longer belongs to."""
     from . import services
 
-    candidates = [slug, *sorted(services.descendant_slugs({slug}))]
+    candidates = [slug, *sorted(services.descendant_slugs({slug}, teams=True))]
     still_in = services.member_roles(user)
     return [s for s in candidates if s not in still_in]
 

@@ -161,12 +161,11 @@ def project_or_404(request: HttpRequest, agent: Agent, ref: str):
 def agent_in_project_tree(project, slug: str) -> Agent:
     """A member agent named for `project`, found by the PROJECT's tree rather
     than the caller's reach (the caller is already its editor): any agent of the
-    project's organisation. Another organisation's agent is the same 404 as one
+    project's organisation. Another organisation's agent, or a team's, is the same 404 as one
     that does not exist; whether it may join is `services.set_member_agents`'s 422."""
     agent = Agent.objects.filter(slug=slug).select_related("workspace").first()
     if agent is not None:
-        roots = wsvc.tree_roots({agent.workspace_id, project.workspace_id})
-        if roots[agent.workspace_id] == roots[project.workspace_id]:
+        if wsvc.same_space(agent.workspace_id, project.workspace_id):
             return agent
     raise HttpError(404, f"agent '{slug}' not found")
 

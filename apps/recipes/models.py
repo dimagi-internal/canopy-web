@@ -111,10 +111,9 @@ class Recipe(models.Model):
         if self.agent_id is not None:
             homes["agent"] = self.agent.workspace_id
         if homes and self.workspace_id:
-            roots = wsvc.tree_roots({self.workspace_id, *homes.values()})
             for name, home in homes.items():
-                if roots.get(home) != roots.get(self.workspace_id):
-                    errors.setdefault(name, f"the {name} is in another organisation than the recipe")
+                if not wsvc.same_space(home, self.workspace_id):
+                    errors.setdefault(name, f"the {name} is in another organisation or team than the recipe")
         if errors:
             raise ValidationError(errors)
 

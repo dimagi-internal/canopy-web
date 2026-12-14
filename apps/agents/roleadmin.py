@@ -25,6 +25,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from apps.workspaces import services as wsvc
+from apps.workspaces.models import Workspace
 
 from . import grants, rolecatalog, roles
 from .models import AgentGrant, AgentRole
@@ -77,8 +78,14 @@ def blast(use: dict) -> str:
             f"{use['defaults']} workspace default(s))")
 
 
+def _in_a_team(line) -> bool:
+    """A team's lines are named to nobody here: whoever moves the workspace above it may not be in it."""
+    ws = line.agent.workspace if line.agent_id else line.workspace
+    return ws is not None and ws.is_team
+
+
 def _named(lines) -> str:
-    names = [describe_line(ln) for ln in lines[:MAX_NAMED]]
+    names = [describe_line(ln) if not _in_a_team(ln) else "a line in a team" for ln in lines[:MAX_NAMED]]
     more = len(lines) - len(names)
     return "; ".join(names) + (f"; and {more} more" if more > 0 else "")
 
@@ -92,6 +99,9 @@ def _check_key(workspace_slug: str, key: str) -> str:
                         "(40 at most)")
     if key in roles.RESERVED_KEYS:
         raise RoleError(f"{key!r} is reserved: it names something fixed in canopy, never a role you can give")
+    if Workspace.objects.filter(slug=workspace_slug, kind=Workspace.TEAM).exists():
+        # One made here would clash, by name, with a role later made above by someone who cannot be told why.
+        raise RoleError("a team uses the roles of the workspace it is in; define the role there")
     chain = rolecatalog.chain_of(workspace_slug)
     held = AgentRole.objects.filter(key=key, workspace_id__in=chain).first()
     if held is not None:
@@ -204,7 +214,7 @@ def carry_lines_after_move(ws) -> None:
     chain does not show: one another tree's owners still edit, or one hidden by a root it was nested
     under. Each such line is re-pointed to the role of that key it can see when that role allows exactly
     the same; otherwise the move is refused, naming the lines. Runs inside the save, so a refusal undoes it."""
-    slugs = {ws.pk, *wsvc.descendant_slugs({ws.pk})}
+    slugs = {ws.pk, *wsvc.descendant_slugs({ws.pk}, teams=True)}
     lines = (AgentGrant.objects.filter(Q(workspace_id__in=slugs) | Q(agent__workspace_id__in=slugs))
              .exclude(role_def__isnull=True).select_related("agent", "role_def", "user"))
     stranded = []

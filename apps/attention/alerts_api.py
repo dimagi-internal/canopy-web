@@ -141,7 +141,7 @@ def list_alerts(request: HttpRequest, scope: str | None = None,
     subtree: set[str] | None = None
     if scope is not None and scope.startswith("workspace:"):
         root = scope.removeprefix("workspace:")
-        subtree = {root} | wsvc.descendant_map({root}).get(root, set())
+        subtree = {root} | wsvc.descendant_map({root}, teams=True).get(root, set())
 
     def read() -> list[AlertOut]:
         slugs = wsvc.request_workspace_slugs(request)

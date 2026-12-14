@@ -126,7 +126,7 @@ def revoke_runner_admin(request: HttpRequest, runner_id: uuid.UUID, user_id: int
 
 
 def _enrollment_row(request: HttpRequest, runner: Runner, e, serving: set[str]) -> dict:
-    below = wsvc.descendant_slugs({e.workspace_id}) & serving
+    below = wsvc.descendant_slugs({e.workspace_id}, teams=True) & serving
     return {"workspace": e.workspace_id, "display_name": e.workspace.display_name,
             "serving": e.workspace_id in serving,
             "covers": sorted(s for s in below if _sees_enrollment(request, runner, s)),

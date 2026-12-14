@@ -52,9 +52,9 @@ def operators_of(cap: BrainCapability) -> list[Agent]:
 
 
 def chain(ws: str) -> list[str]:
-    """`ws` and the workspaces above it, nearest first."""
+    """`ws` and the workspaces above it, nearest first; a team stands alone (nothing above reads in it)."""
     home = Workspace.objects.filter(slug=ws).first()
-    return [ws, *(home.ancestor_slugs() if home is not None else [])]
+    return [ws, *(home.role_ancestor_slugs() if home is not None else [])]
 
 
 def placed(cap: BrainCapability, ws: str) -> list[Agent]:
@@ -89,10 +89,17 @@ def _viewer_roots(user) -> set[str]:
     return set(wsvc.tree_roots(wsvc.user_workspace_slugs(user)).values())
 
 
+def _in_sight(user, ops: list[Agent]) -> list[Agent]:
+    """`ops` without the agents of a team `user` is not in: those are named to no one outside it, canopy's admins included."""
+    teams = {a.workspace_id for a in ops if a.workspace.is_team}
+    closed = teams - wsvc.user_workspace_slugs(user) if teams and getattr(user, "is_authenticated", False) else teams
+    return [a for a in ops if a.workspace_id not in closed]
+
+
 def operators_shown(user, cap: BrainCapability) -> list[str]:
     """The slugs of `cap`'s operators `user` may see: a canopy admin every one, anyone else only those living in their
     own organisations (an organisation never learns which agent runs another's learning)."""
-    ops = operators_of(cap)
+    ops = _in_sight(user, operators_of(cap))
     if getattr(user, "is_superuser", False):
         return [a.slug for a in ops]
     if not getattr(user, "is_authenticated", False) or not ops:

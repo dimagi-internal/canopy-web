@@ -115,15 +115,21 @@ def _direct_slugs(user, role: str | None = None) -> set[str]:
     return set(qs.values_list("workspace_id", flat=True))
 
 
-def descendant_slugs(slugs: set[str]) -> set[str]:
-    """Every workspace strictly BELOW any of `slugs` in the tree."""
-    below = descendant_map(slugs)
+def descendant_slugs(slugs: set[str], *, teams: bool = False) -> set[str]:
+    """Every workspace strictly BELOW any of `slugs` in the tree; see `descendant_map` for `teams`."""
+    below = descendant_map(slugs, teams=teams)
     return set().union(*below.values()) - set(slugs) if below else set()
 
 
-def descendant_map(slugs) -> dict[str, set[str]]:
+def descendant_map(slugs, *, teams: bool = False) -> dict[str, set[str]]:
     """{slug: every workspace strictly below it}, for each of `slugs` — one walk
     down the tree for all of them, not one per slug.
+
+    TEAMS are left out unless the caller says `teams=True`, so anything that reads or names
+    "this workspace and below" stays out of them without knowing they exist. Say it only where
+    the answer is then cut to the caller's own memberships, or for machinery that serves a
+    team's agents and shows nobody anything (routing, mail domains, holds).
+    `tests/test_team_tree_walks.py` lists every caller that says it, and why.
 
     Breadth-first, one query per level, bounded by `MAX_DEPTH` and a seen-set
     so a corrupted cycle terminates."""
@@ -135,7 +141,10 @@ def descendant_map(slugs) -> dict[str, set[str]]:
         if not frontier:
             break
         nxt: set[str] = set()
-        for slug, parent in Workspace.objects.filter(parent_id__in=frontier).values_list("slug", "parent_id"):
+        below_q = Workspace.objects.filter(parent_id__in=frontier)
+        if not teams:
+            below_q = below_q.exclude(kind=Workspace.TEAM)
+        for slug, parent in below_q.values_list("slug", "parent_id"):
             children.setdefault(parent, set()).add(slug)
             if slug not in seen:
                 nxt.add(slug)
@@ -157,22 +166,37 @@ def descendant_map(slugs) -> dict[str, set[str]]:
 def with_ancestors(slugs) -> set[str]:
     """`slugs` and every workspace ABOVE any of them: the workspaces whose
     grant (a share) reaches one of `slugs`, since a grant to a workspace covers
-    the ones below it. One query per tree level for all of them."""
+    the ones below it. One query per tree level for all of them.
+
+    A TEAM has nothing above it here: a grant to the workspace it sits in does not reach
+    inside it, the same closed edge `descendant_map` keeps going down."""
     slugs = set(slugs)
-    parents = dict(Workspace.objects.filter(slug__in=slugs).values_list("slug", "parent_id"))
+    parents = dict(Workspace.objects.filter(slug__in=slugs).exclude(kind=Workspace.TEAM)
+                   .values_list("slug", "parent_id"))
     out = set(slugs)
     for chain in ancestor_chains(parents).values():
         out.update(chain)
     return out
 
 
-def subtree(root: Workspace, visible=lambda _slug: True) -> list[tuple[Workspace, int]]:
+def same_space(a: str, b: str) -> bool:
+    """May something in workspace `a` be tied to something in `b` (an agent to a project, a recipe
+    to an agent)? Inside one organisation, yes; across a TEAM's edge, never, in either direction:
+    the tie itself would show one side to the other's people."""
+    if a == b:
+        return True
+    roots = tree_roots({a, b})
+    return roots[a] == roots[b] and not Workspace.objects.filter(slug__in=(a, b), kind=Workspace.TEAM).exists()
+
+
+def subtree(root: Workspace, visible=None) -> list[tuple[Workspace, int]]:
     """`root` and the descendants `visible` admits, depth-first in tree order,
     each with its depth below `root` (0 = root). A workspace whose parent is
     hidden hangs under its nearest visible ancestor, so a reader who holds a
-    grandchild but not the child still sees it in place."""
-    below = descendant_slugs({root.slug})
-    slugs = {root.slug} | {s for s in below if visible(s)}
+    grandchild but not the child still sees it in place. Without `visible`, every
+    workspace below and no team: only a rule about the reader may admit one."""
+    below = descendant_slugs({root.slug}, teams=visible is not None)
+    slugs = {root.slug} | {s for s in below if visible is None or visible(s)}
     rows = list(Workspace.objects.filter(slug__in=below))
     # Every ancestor that matters is in `rows` or is `root`: one read for the tree.
     chains = ancestor_chains({ws.slug: ws.parent_id for ws in rows})
@@ -232,7 +256,9 @@ def _inherited_roles_of(direct: dict[int, dict[str, str]]) -> dict[int, dict[str
         parents = set().union(*frontier.values()) if frontier else set()
         if not parents:
             break
-        children = list(Workspace.objects.filter(parent_id__in=parents).values_list("slug", "parent_id"))
+        # A team inherits nothing: it is not a step down from anywhere (`Workspace.TEAM`).
+        children = list(Workspace.objects.filter(parent_id__in=parents).exclude(kind=Workspace.TEAM)
+                        .values_list("slug", "parent_id"))
         nxt: dict[int, dict[str, str]] = {}
         for uid, carry in frontier.items():
             step: dict[str, str] = {}
@@ -248,6 +274,12 @@ def _inherited_roles_of(direct: dict[int, dict[str, str]]) -> dict[int, dict[str
                 nxt[uid] = step
         frontier = nxt
     return out
+
+
+def agent_slugs_of(user_ids) -> dict[int, str]:
+    """user id -> the slug of the agent that account is the login of, in one query."""
+    return dict(get_user_model().objects.filter(pk__in=list(user_ids), agent_identity__isnull=False)
+                .values_list("pk", "agent_identity__slug"))
 
 
 def inherited_owner_slugs(user) -> set[str]:
@@ -274,10 +306,10 @@ def _inherited_role(user, workspace_id: str) -> str | None:
     """The best role `user` holds on any ANCESTOR of `workspace_id` that flows
     down (`INHERITS_DOWN`), or None."""
     ws = Workspace.objects.filter(slug=workspace_id).first()
-    if ws is None or not ws.parent_id:
+    if ws is None or not ws.parent_id or ws.is_team:
         return None
     roles = WorkspaceMembership.objects.filter(
-        user=user, workspace_id__in=ws.ancestor_slugs(),
+        user=user, workspace_id__in=ws.role_ancestor_slugs(),
         role__in=WorkspaceMembership.INHERITS_DOWN,
     ).values_list("role", flat=True)
     best = None
@@ -536,7 +568,7 @@ def pinned_read_scope(user, pinned: str) -> set[str]:
 
     Reads only. A write pinned to W lands in exactly W (`creation_workspace`), and
     a bulk write is scoped by `write_scope` — exactly the pin."""
-    below = descendant_slugs({pinned})
+    below = descendant_slugs({pinned}, teams=True)  # cut to the caller's own memberships below
     if not below or user is None or not getattr(user, "is_authenticated", False):
         return {pinned}
     return {pinned} | (below & user_workspace_slugs(user))
@@ -764,7 +796,7 @@ def effective_memberships(ws, *, include_guests: bool = False) -> list[Workspace
     rows = {m.user_id: m for m in direct}
     for m in rows.values():
         m.inherited = False
-    ancestors = ws.ancestor_slugs()
+    ancestors = ws.role_ancestor_slugs()
     if ancestors:
         upstream = (
             WorkspaceMembership.objects.filter(
@@ -945,7 +977,7 @@ def is_last_owner(m: WorkspaceMembership) -> bool:
     ).count()
     if direct > 1:
         return False
-    ancestors = m.workspace.ancestor_slugs()
+    ancestors = m.workspace.role_ancestor_slugs()
     return not (
         ancestors
         and WorkspaceMembership.objects.filter(
@@ -1060,6 +1092,9 @@ def remove_member(*, workspace: Workspace, user_id, by=None) -> None:
         from . import departure
 
         departure.sweep(m.user, workspace.slug, by=by)
+        from . import teams  # noqa: PLC0415 — teams reads this module
+
+        teams.leave_with_organisation(m.user, tree_roots({workspace.slug})[workspace.slug], by=by)
 
     _guarded_owner_mutation(workspace=workspace, user_id=user_id, mutate=_mutate)
 
@@ -1206,7 +1241,7 @@ def held_slugs() -> set[str]:
     held = set(Workspace.objects.filter(held=True).values_list("slug", flat=True))
     if not held:
         return set()
-    return held.union(*descendant_map(held).values())
+    return held.union(*descendant_map(held, teams=True).values())
 
 
 def held_by(slug: str) -> Workspace | None:

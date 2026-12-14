@@ -546,7 +546,7 @@ def notify_new_blocking(now) -> None:
     tree_slugs: dict[str, set[str]] = {}
     for slug, root in roots.items():
         tree_slugs.setdefault(root, {root})
-    below = wsvc.descendant_map(set(tree_slugs))
+    below = wsvc.descendant_map(set(tree_slugs), teams=True)  # who is told is `visible_actions`, per person
     for root, slugs in tree_slugs.items():
         slugs |= below.get(root, set())
     members: dict[str, set[int]] = {root: set() for root in tree_slugs}

@@ -84,6 +84,8 @@ def create_invite(
     (`guests.validate_scope`, which checks the inviter may give it); any other role has none.
     A changed scope re-arms the live row like a changed role does.
     """
+    if workspace.is_team:
+        raise InviteError("team")  # its people are already in the organisation (`services.add_tree_member`)
     email = (email or "").strip().lower()
     scope = (scope or {}) if role == WorkspaceMembership.GUEST else {}
     if role == WorkspaceMembership.GUEST and not scope:

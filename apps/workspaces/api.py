@@ -101,10 +101,14 @@ _SET_MEMBER_ROLE_ERROR_MESSAGES = {
 }
 
 
+_TEAM_INVITE = "a team takes people and agents already in the organisation: add them as members, not by invite"
+
+
 def _out(ws: Workspace, role: str, *, inherited: bool = False) -> WorkspaceOut:
     return WorkspaceOut(
         slug=ws.slug,
         display_name=ws.display_name,
+        kind=ws.kind,
         access_request_domains=ws.access_request_domains,
         auto_approve_role=ws.auto_approve_role,
         role=role,
@@ -148,12 +152,6 @@ def _member_out(m: WorkspaceMembership, agent_slug: str = "") -> MemberOut:
                      agent_slug=agent_slug)
 
 
-def _agent_slugs(user_ids: list[int]) -> dict[int, str]:
-    """user id -> the slug of the agent that account is the login of, in one query."""
-    return dict(get_user_model().objects.filter(pk__in=user_ids, agent_identity__isnull=False)
-                .values_list("pk", "agent_identity__slug"))
-
-
 def _invite_out(inv: WorkspaceInvite, email_status: str | None = None, *,
                 with_token: bool = True) -> InviteOut:
     return InviteOut(
@@ -179,7 +177,8 @@ def create_workspace(request: HttpRequest, payload: WorkspaceCreateIn) -> Status
     if payload.parent:
         # Owner of the parent only: every owner of the parent becomes an owner
         # of the child, so nesting is the parent's administrators' call.
-        _require(request.user, payload.parent, perms.OWN)
+        if _require(request.user, payload.parent, perms.OWN).workspace.is_team:
+            raise HttpError(422, "a team cannot hold a workspace")
     ws = Workspace.objects.create(
         slug=payload.slug,
         display_name=payload.display_name,
@@ -267,6 +266,8 @@ def set_workspace_parent(request: HttpRequest, slug: str, payload: WorkspacePare
     administers it) and of the new parent (its owners gain this workspace).
     A cycle is refused by `Workspace.save` and surfaces as 422."""
     m = _require(request.user, slug, perms.OWN)
+    if m.workspace.is_team:
+        raise HttpError(422, "a team stays in the workspace it was made in")
     if payload.parent:
         _require(request.user, payload.parent, perms.OWN)
     ws = m.workspace
@@ -488,6 +489,9 @@ def delete_workspace(request: HttpRequest, slug: str):
     ws = Workspace.objects.filter(slug=slug).first()
     if ws is None:
         raise HttpError(404, f"workspace '{slug}' not found")
+    if ws.children.filter(kind=Workspace.TEAM).exists():
+        # Said without a name or a number: the caller may be in none of them.
+        raise HttpError(409, f"workspace '{slug}' still has a team in it; a team's own owner deletes it")
     child_slugs = sorted(ws.children.values_list("slug", flat=True))
     if child_slugs:
         raise HttpError(
@@ -534,7 +538,7 @@ def list_members(request: HttpRequest, slug: str) -> list[MemberOut]:
     — the relationship is explicit — though an app member cannot read this list."""
     m = _membership_or_404(request.user, slug)
     rows = list(services.effective_memberships(m.workspace, include_guests=True))
-    agents = _agent_slugs([row.user_id for row in rows])
+    agents = services.agent_slugs_of([row.user_id for row in rows])
     return [_member_out(row, agents.get(row.user_id, "")) for row in rows]
 
 
@@ -701,10 +705,13 @@ def create_invite(request: HttpRequest, slug: str, payload: InviteCreateIn) -> S
                                  "give them a role in the app instead")
     elif payload.scope:
         raise HttpError(422, "only an app-member invite carries a scope")
-    inv = invites.create_invite(
-        workspace=m.workspace, email=payload.email, role=role, invited_by=request.user,
-        scope=scope,
-    )
+    try:
+        inv = invites.create_invite(
+            workspace=m.workspace, email=payload.email, role=role, invited_by=request.user,
+            scope=scope,
+        )
+    except invites.InviteError as exc:
+        raise HttpError(422, _TEAM_INVITE if exc.code == "team" else "invalid invite") from exc
     return Status(201, _invite_out(inv, notifications.email_invite(invite=inv)))
 
 

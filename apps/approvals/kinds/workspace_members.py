@@ -91,6 +91,8 @@ class WorkspaceMemberAdd(Kind):
                 if exc.code != "not_found":
                     raise ExecError(f"could not add {email}: {exc.code}") from exc
                 # Has an account, but not in this organisation: invite them.
+        if ws.is_team:
+            raise ExecError(f"{email} is not in this organisation yet; a team takes only people who are")
         invite = invites.create_invite(workspace=ws, email=email, role=p.role, invited_by=user)
         return {"invited": email, "role": p.role, "email_status": notifications.email_invite(invite=invite)}
 

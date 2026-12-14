@@ -1,0 +1,114 @@
+"""Teams: closed spaces inside a workspace, for named people and agents.
+
+A team is a `Workspace` row of kind `team` (`Workspace.TEAM`), so what reads its mail, sessions,
+tasks, files and agents is the one membership authorizer (`services`). What makes it a team is that
+nothing crosses its edge by itself: no role flows down into it, no access-list line, share, vault or
+learning setting of the workspace above reaches it, and no tree walk names it to someone outside.
+docs/architecture/teams.md.
+"""
+from __future__ import annotations
+
+import re
+
+from django.db import transaction
+
+from . import services
+from .models import SLUG_PATTERN, Workspace, WorkspaceMembership
+
+MAX_SLUG = 64
+_made: list = []
+
+
+def on_made(fn):
+    """Register `fn(team, by)`, run inside the transaction that makes a team: how an app above this
+    one sets up its part (the agents app gives the team's people its agents)."""
+    if fn not in _made:
+        _made.append(fn)
+    return fn
+
+
+def teams_in(user, parent: str) -> list[WorkspaceMembership]:
+    """The caller's memberships of the teams directly inside `parent`, by name. Only their own:
+    a team they are not in is not counted, named or hinted at."""
+    return list(WorkspaceMembership.objects.filter(  # authz-exempt: the caller's own rows, listed
+        user=user, workspace__parent_id=parent, workspace__kind=Workspace.TEAM)
+        .exclude(role=WorkspaceMembership.GUEST).select_related("workspace").order_by("workspace__display_name"))
+
+
+def _slug(parent: str, name: str) -> str:
+    """An unused slug for a team called `name`, never asking its maker to pick another: "taken"
+    would tell them of a team they are not in."""
+    words = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "team"
+    base = f"{parent}-{words}"[:MAX_SLUG - 4].strip("-")
+    taken = set(Workspace.objects.filter(slug__startswith=base).values_list("slug", flat=True))
+    slug, n = base, 2
+    while slug in taken:
+        slug, n = f"{base}-{n}", n + 1
+    assert re.match(SLUG_PATTERN, slug), slug
+    return slug
+
+
+def create(parent: Workspace, name: str, *, by) -> WorkspaceMembership:
+    """Make a team inside `parent`, owned by `by`."""
+    with transaction.atomic():
+        team = Workspace.objects.create(slug=_slug(parent.slug, name), display_name=name, parent=parent,
+                                        kind=Workspace.TEAM, created_by=by)
+        m, _ = services.ensure_member(team, by, WorkspaceMembership.OWNER)
+        for fn in _made:
+            fn(team, by)
+    return m
+
+
+def candidates(user, team: Workspace) -> list:
+    """Who `user` may add to `team`: everyone (people, and agents by their own login) in a workspace
+    of the same organisation `user` is in, and not here yet. The same people `add_tree_member` takes."""
+    root = services.tree_roots({team.slug})[team.slug]
+    mine = services.user_workspace_slugs(user)
+    here = services.member_user_ids(team)
+    out = {}
+    for slug, top in services.tree_roots(mine).items():
+        if top != root or slug == team.slug:
+            continue
+        for m in services.effective_memberships(slug):
+            if m.user_id not in here and m.user.is_active and m.user.email:
+                out[m.user_id] = m.user
+    return sorted(out.values(), key=lambda u: u.email.lower())
+
+
+def leave_with_organisation(user, root: str, *, by=None) -> list[str]:
+    """`user` left a workspace: when none of the organisation's workspaces is left to them, they leave
+    its teams too, with everything a membership carries (`departure.sweep`). A team keeps an owner: if
+    they were the last, the longest-standing member of the highest role left takes over. Returns the teams left."""
+    from . import departure
+
+    rows = list(WorkspaceMembership.objects.filter(user=user, workspace__kind=Workspace.TEAM)  # authz-exempt: the leaver's rows
+                .select_related("workspace"))
+    roots = services.tree_roots({m.workspace_id for m in rows})
+    rows = [m for m in rows if roots[m.workspace_id] == root]
+    if not rows:
+        return []
+    teams = set(Workspace.objects.filter(kind=Workspace.TEAM).values_list("slug", flat=True))
+    still = services.user_workspace_slugs(user) - teams
+    if root in set(services.tree_roots(still).values()):
+        return []
+    left = []
+    for m in rows:
+        team = m.workspace
+        others = WorkspaceMembership.objects.filter(workspace=team).exclude(pk=m.pk)  # authz-exempt: who remains
+        if m.role == WorkspaceMembership.OWNER and not others.filter(role=WorkspaceMembership.OWNER).exists():
+            _promote(others)
+        m.delete()
+        departure.sweep(user, team.slug, by=by)
+        left.append(team.slug)
+    return left
+
+
+def _promote(others) -> None:
+    """Give the team to one of `others`: a person, never an agent's login; the highest role, then the
+    longest here. With no person left it keeps no owner (`manage.py team_owner` names one)."""
+    people = others.filter(user__is_active=True, user__agent_identity__isnull=True).exclude(
+        role=WorkspaceMembership.GUEST)
+    rank = WorkspaceMembership.ROLE_RANK
+    heir = min(people, key=lambda m: (-rank[m.role], m.joined_at), default=None)
+    if heir is not None:
+        WorkspaceMembership.objects.filter(pk=heir.pk).update(role=WorkspaceMembership.OWNER)
