@@ -73,11 +73,11 @@ from django.db import IntegrityError, transaction
 from django.db.models import F, Max, Q
 from django.utils import timezone
 
-from apps.common import ticks
+from apps.common import crypto_registry, ticks
 from apps.events import activity
 from apps.workspaces import permissions as perms
 
-from . import aws_iam_proof, credential_sets, device_keys, fleet_charters, fleet_replacements
+from . import aws_iam_proof, credential_sets, device_keys, fleet_charters, fleet_replacements, fleet_rsa
 from .claim_reach import _assignment_rows_for_turns, _coverage
 from .models import (
     SERVES,
@@ -262,11 +262,13 @@ class FleetRefused(ValueError):
 
 def create(*, user, name: str, workspace: str, role_arn: str, ecdh_public_jwk: dict | None, region: str,
            group_name: str, min_members: int, max_members: int, member_turns: int,
-           credential_set: RunnerCredentialSet | None = None) -> RunnerInvitation:
+           credential_set: RunnerCredentialSet | None = None,
+           rsa_public_jwk: dict | None = None) -> RunnerInvitation:
     """A PENDING fleet, its credential set, and the invitation its creator approves
     (the existing approve page). Nothing joins until that approval. `credential_set`:
     one of the creator's existing sets for its members to read (others' runners may
-    already read it, in this tree or another); else a new one, `<name> credentials`."""
+    already read it, in this tree or another); else a new one, `<name> credentials`.
+    `rsa_public_jwk`: the fleet's KMS RSA-4096 key, approved with the fleet (`fleet_rsa`)."""
     if not NAME.fullmatch(name):
         raise FleetRefused("a fleet's name is a lowercase slug of at most 40 characters")
     if not 1 <= min_members <= max_members:
@@ -279,6 +281,7 @@ def create(*, user, name: str, workspace: str, role_arn: str, ecdh_public_jwk: d
             role_jkt=jkt, fleet__isnull=True, consumed_at__isnull=True).exists():
         raise FleetRefused(f"{role} already belongs to a runner; a fleet needs a role of its own")
     ecdh = device_keys.normalize_public_jwk(ecdh_public_jwk) if ecdh_public_jwk else {}
+    rsa_jwk = fleet_rsa.checked(rsa_public_jwk) if rsa_public_jwk else None
     if credential_set is not None and credential_set.owner_id != user.pk:
         raise FleetRefused("a fleet reads only a credential set its creator owns")
     with transaction.atomic():
@@ -301,6 +304,7 @@ def create(*, user, name: str, workspace: str, role_arn: str, ecdh_public_jwk: d
             fleet = RunnerFleet(name=name, owner=user, credential_set=cset)
         fleet.workspace_id, fleet.role_arn, fleet.role_jkt = workspace, role, jkt
         fleet.ecdh_public_jwk, fleet.region, fleet.group_name = ecdh, region, group_name
+        fleet_rsa.offered(fleet, rsa_jwk)
         fleet.min_members, fleet.max_members, fleet.member_turns = min_members, max_members, member_turns
         fleet.save()
         return RunnerInvitation.objects.create(
@@ -317,7 +321,9 @@ def approve(invitation: RunnerInvitation, user) -> None:
         fleet = RunnerFleet.objects.select_for_update().get(pk=invitation.fleet_id)
         if fleet.status == RunnerFleet.PENDING:
             fleet.status, fleet.approved_at, fleet.approved_by = RunnerFleet.ACTIVE, now, user
-            fleet.save(update_fields=["status", "approved_at", "approved_by", "updated_at"])
+            # Its RSA key, when it came with the fleet, is approved by this one approval.
+            more = fleet_rsa.approve_with(fleet, user, now)
+            fleet.save(update_fields=["status", "approved_at", "approved_by", "updated_at", *more])
         RunnerInvitation.objects.filter(pk=invitation.pk, consumed_at__isnull=True).update(consumed_at=now)
 
 
@@ -382,7 +388,15 @@ def _keys_ever_used(fleet: RunnerFleet, *, besides: RunnerFleetTree | None) -> s
     return keys - {""}
 
 
-def request_tree(fleet: RunnerFleet, *, user, workspace: str, ecdh_public_jwk: dict | None) -> RunnerFleetTree:
+def _rsa_keys_ever_used(fleet: RunnerFleet, *, besides: RunnerFleetTree | None) -> set[str]:
+    """As `_keys_ever_used`, for RSA keys: the fleet's own and every other tree's (retired
+    ones too). A tree's RSA key is never another tree's, or its copies would open there."""
+    holders = [fleet, *(fleet.trees.all() if besides is None else fleet.trees.exclude(pk=besides.pk))]
+    return {fleet_rsa.kid_of(h) for h in holders} - {""}
+
+
+def request_tree(fleet: RunnerFleet, *, user, workspace: str, ecdh_public_jwk: dict | None,
+                 rsa_public_jwk: dict | None = None) -> RunnerFleetTree:
     """The fleet's owner offers its machines to one more workspace tree: a PENDING
     `RunnerFleetTree`, which an admin of that tree's root approves (`approve_tree`).
     The caller must have `agent.work` at the tree's ROOT (`operator_may_serve`): its
@@ -393,7 +407,9 @@ def request_tree(fleet: RunnerFleet, *, user, workspace: str, ecdh_public_jwk: d
     `ecdh_public_jwk` is the tree's OWN KMS key (a slot of the fleet's `-ecdh` stack),
     required, and never a key this fleet ever used for another tree or itself
     (`_keys_ever_used`): a member's broker derives with it for this tree's runner only,
-    so the copies of this tree's vault keys open for no other runner on the machine."""
+    so the copies of this tree's vault keys open for no other runner on the machine.
+    `rsa_public_jwk`: the tree's KMS RSA-4096 key beside it, approved with the tree; one
+    sent for an approved tree that has none (or another) waits for its owner (`fleet_rsa`)."""
     from apps.workspaces import services as wsvc  # noqa: PLC0415 — as `join`
 
     if fleet.owner_id != user.pk:
@@ -410,6 +426,7 @@ def request_tree(fleet: RunnerFleet, *, user, workspace: str, ecdh_public_jwk: d
         raise FleetRefused("another tree needs its own ECDH key (its slot in the fleet's -ecdh stack)")
     ecdh = device_keys.normalize_public_jwk(ecdh_public_jwk)
     jkt = device_keys.thumbprint(ecdh)
+    rsa_jwk = fleet_rsa.checked(rsa_public_jwk) if rsa_public_jwk else None
     with transaction.atomic():
         RunnerFleet.objects.select_for_update().filter(pk=fleet.pk).first()
         others = list(fleet.trees.exclude(workspace_id=workspace).exclude(status=RunnerFleetTree.RETIRED))
@@ -428,18 +445,27 @@ def request_tree(fleet: RunnerFleet, *, user, workspace: str, ecdh_public_jwk: d
         # One key per tree, ever, or a tree's copies would open on another tree's runner.
         if jkt in _keys_ever_used(fleet, besides=tree):
             raise FleetRefused("that ECDH key is, or was, the fleet's or another tree's; each tree needs its own")
+        rsa_others = _rsa_keys_ever_used(fleet, besides=tree)
+        if rsa_jwk is not None and crypto_registry.kid(rsa_jwk) in rsa_others:
+            raise FleetRefused("that RSA key is, or was, the fleet's or another tree's; each tree needs its own")
         if tree is None:
-            return RunnerFleetTree.objects.create(fleet=fleet, workspace_id=workspace, requested_by=user,
-                                                  ecdh_public_jwk=ecdh)
+            tree = RunnerFleetTree(fleet=fleet, workspace_id=workspace, requested_by=user, ecdh_public_jwk=ecdh)
+            fleet_rsa.offered(tree, rsa_jwk)
+            tree.save()
+            return tree
         if tree.status == RunnerFleetTree.ACTIVE:
             if jkt != _key_jkt(tree.ecdh_public_jwk):
                 raise FleetRefused(f"tree {workspace} was approved with another ECDH key; retire it and ask again")
+            if rsa_jwk is not None:
+                # An approved tree's stack made its RSA key since: it waits for the tree's owner.
+                _add_rsa(tree, rsa_jwk, others=rsa_others, user=user)
             return tree
         if tree.status == RunnerFleetTree.RETIRED and tree.members.exclude(status=Runner.RETIRED).exists():
             raise FleetRefused(f"tree {workspace} is still retiring its runners; ask again in a minute")
         # Pending, or retired: asked again from the start. Nothing of an earlier
         # approval carries over — a new one may be another person's.
         tree.status, tree.requested_by, tree.ecdh_public_jwk = RunnerFleetTree.PENDING, user, ecdh
+        fleet_rsa.offered(tree, rsa_jwk)
         tree.owner, tree.approved_at, tree.credential_set = None, None, None
         tree.vault_wraps, tree.routing = {}, {}
         tree.save()
@@ -477,7 +503,8 @@ def approve_tree(tree: RunnerFleetTree, user, *, credential_set: RunnerCredentia
                                                workspace_id=locked.workspace_id, owner=user)
         locked.status, locked.owner, locked.approved_at = RunnerFleetTree.ACTIVE, user, timezone.now()
         locked.credential_set = cset
-        locked.save(update_fields=["status", "owner", "approved_at", "credential_set", "updated_at"])
+        more = fleet_rsa.approve_with(locked, user, locked.approved_at)
+        locked.save(update_fields=["status", "owner", "approved_at", "credential_set", "updated_at", *more])
     tree.refresh_from_db()
 
 
@@ -595,6 +622,8 @@ def join(*, fleet: RunnerFleet, caller_arn: str, name: str, host: str, capabilit
         if existing.status != RunnerDeviceKey.ACTIVE or existing.runner.status == Runner.RETIRED:
             raise refuse(f"{instance} was {existing.runner.name}, which is retired")
         _reattach_power(existing.runner, power)
+        if existing.ecdh_jkt and existing.ecdh_jkt == _key_jkt(fleet.ecdh_public_jwk):
+            fleet_rsa.apply(fleet, existing, fleet_rsa.STORE_KMS)
         runner_key = _runner_key(fleet, existing.runner, own_jwk, name, ecdh_public_jwk) if own_jwk else None
         return Joined("reattached", existing.runner, runner_key)
 
@@ -623,6 +652,9 @@ def join(*, fleet: RunnerFleet, caller_arn: str, name: str, host: str, capabilit
                 # name waits for a person, as a new ECDH key always does.
                 ecdh_approved_at=fleet.approved_at if fleet.ecdh_public_jwk else None,
                 ecdh_approved_by=fleet.approved_by if fleet.ecdh_public_jwk else None,
+                # Its RSA key beside it: the fleet's, approved when the fleet's is.
+                **(fleet_rsa.key_fields(fleet, fleet_rsa.STORE_KMS)
+                   if ecdh and ecdh_jkt == _key_jkt(fleet.ecdh_public_jwk) else {}),
             )
             if own_jwk is not None:
                 runner_key = _runner_key(fleet, runner, own_jwk, name, ecdh_public_jwk)
@@ -856,7 +888,9 @@ def _runner_key(holder, runner: Runner, jwk: dict, name: str, ecdh_public_jwk: d
                   approved_at=holder.approved_at, ecdh_public_jwk=ecdh,
                   ecdh_jkt=device_keys.thumbprint(ecdh) if ecdh else "", ecdh_store="kms-broker" if ecdh else "",
                   ecdh_approved_at=holder.approved_at if ecdh else None,
-                  ecdh_approved_by=holder.approved_by if ecdh else None)
+                  ecdh_approved_by=holder.approved_by if ecdh else None,
+                  # The tree's RSA key beside its ECDH key, which this runner's broker decrypts with.
+                  **(fleet_rsa.key_fields(holder, fleet_rsa.STORE_BROKER) if ecdh else {}))
     key = (RunnerDeviceKey.objects.filter(runner=runner, kind=RunnerDeviceKey.SOFTWARE,
                                           status=RunnerDeviceKey.ACTIVE).first())
     if key is None:
@@ -866,6 +900,8 @@ def _runner_key(holder, runner: Runner, jwk: dict, name: str, ecdh_public_jwk: d
             setattr(key, f, v)
         key.save()
         RunnerAccessToken.objects.filter(device_key=key).delete()
+    elif ecdh and key.ecdh_jkt == fields["ecdh_jkt"]:
+        fleet_rsa.apply(holder, key, fleet_rsa.STORE_BROKER)
     return key
 
 
@@ -889,6 +925,63 @@ def _of_holder(runner: Runner, holder) -> bool:
     fleet = _fleet_of(holder)
     tree_id = None if holder is fleet else holder.pk
     return runner.fleet_id == fleet.pk and runner.fleet_tree_id == tree_id
+
+
+def _opens(copy: dict, holder_rsa_kid: str) -> bool:
+    """Can a member of the holder open this copy? An ECDH copy, always (it is wrapped to the
+    holder's ECDH key, which every member key handed one carries); an RSA copy only when it
+    names the holder's approved RSA key, which every member key carries once approved
+    (`fleet_rsa.apply`) — never handed to a member that could not open it."""
+    wrap = copy.get("wrap") or {}
+    if wrap.get("alg") != crypto_registry.RSA_OAEP_4096:
+        return True
+    return bool(holder_rsa_kid) and wrap.get("kid") == holder_rsa_kid
+
+
+def _add_rsa(holder, jwk, *, others: set[str], user) -> bool:
+    """Record a new RSA key for `holder` (waiting for its one approval) and give it to every
+    live member key, waiting too."""
+    try:
+        changed = fleet_rsa.add(holder, jwk, others=others, user=user)
+    except fleet_rsa.RsaRefused as exc:
+        raise FleetRefused(str(exc)) from exc
+    if changed:
+        fleet_rsa.propagate(holder, _members_of(holder))
+    return changed
+
+
+def add_rsa_key(holder, jwk, *, user) -> bool:
+    """`fleet.sh up` on an approved fleet whose `-ecdh` stack has since made its RSA key (the
+    fleet's own, or a tree's): it waits for one approval (`approve_rsa_key`)."""
+    return _add_rsa(holder, jwk, others=_rsa_keys_ever_used(_fleet_of(holder), besides=_tree_or_none(holder))
+                    - {fleet_rsa.kid_of(holder)}, user=user)
+
+
+def _tree_or_none(holder) -> RunnerFleetTree | None:
+    return None if isinstance(holder, RunnerFleet) else holder
+
+
+def may_approve_rsa(holder, user) -> bool:
+    """Who approves a holder's RSA key: whoever approves its machines — the fleet's owner for
+    the fleet's own tree, an admin of the tree's root for another tree."""
+    if isinstance(holder, RunnerFleet):
+        return user.pk == holder.owner_id
+    return may_approve_tree(holder, user)
+
+
+def approve_rsa_key(holder, user) -> bool:
+    """A person approved the holder's waiting RSA key: every live member key carries it,
+    approved, and the holder's copies of vault keys wrapped to it are handed on."""
+    if not may_approve_rsa(holder, user):
+        raise FleetRefused("approving this RSA key needs whoever approves the machines it serves")
+    if holder.status != "active":
+        raise FleetRefused("only an approved, active fleet or tree has an RSA key to approve")
+    try:
+        changed = fleet_rsa.approve(holder, user)
+    except fleet_rsa.RsaRefused as exc:
+        raise FleetRefused(str(exc)) from exc
+    fleet_rsa.propagate(holder, _members_of(holder))
+    return changed
 
 
 def _give_wraps(holder, key: RunnerDeviceKey) -> int:
@@ -919,8 +1012,11 @@ def _give(holder, keys) -> int:
         return 0
     given = 0
     agent_copies: dict = {}
+    holder_rsa = fleet_rsa.kid_of(holder) if fleet_rsa.approved(holder) else ""
     for vault in Vault.objects.filter(pk__in=list(copies)).select_related("agent"):
         copy = copies[str(vault.pk)]
+        if not _opens(copy, holder_rsa):
+            continue
         if vault.kind == Vault.AGENT:
             agent = vault.agent
             if agent is not None and agent.zk_kv and agent.zk_kv == copy.get("kv"):

@@ -13848,6 +13848,28 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runner-fleets/trees/{tree_id}/rsa-key/approve": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Approve the RSA key a fleet's workspace tree added (browser session + passkey step-up)
+         * @description The tree's machines may receive its vault keys wrapped to the RSA-4096 key its stack
+         *     made beside its ECDH key (compare `rsa_fingerprint` with `fleet.sh`'s first). Every
+         *     machine of the tree carries it from now on; approving twice is a no-op.
+         */
+        readonly post: operations["approve_runner_fleet_tree_rsa_key"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runner-fleets/{fleet_id}": {
         readonly parameters: {
             readonly query?: never;
@@ -13886,6 +13908,51 @@ export interface paths {
          *     Asking again before approval replaces the key; an approved tree is returned as is.
          */
         readonly post: operations["request_runner_fleet_tree"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runner-fleets/{fleet_id}/rsa-key": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Record the RSA key a fleet's stack made (waits for approval)
+         * @description The fleet's (or, with `workspace`, one tree's) KMS RSA-4096 key, beside its ECDH key,
+         *     as `fleet.sh up` read it from KMS. The same key again changes nothing. A new one waits
+         *     for one approval — yours for the fleet's own tree, an admin of the tree's root for
+         *     another — and until then the machines go on with their ECDH key.
+         */
+        readonly post: operations["add_runner_fleet_rsa_key"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runner-fleets/{fleet_id}/rsa-key/approve": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Approve the RSA key your fleet added (browser session + passkey step-up)
+         * @description The fleet's machines may receive vault keys wrapped to the RSA-4096 key its stack
+         *     made beside its ECDH key (compare `rsa_fingerprint` with `fleet.sh`'s first). Every
+         *     member carries it from now on; approving twice is a no-op.
+         */
+        readonly post: operations["approve_runner_fleet_rsa_key"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -48503,6 +48570,21 @@ export interface components {
              * @default false
              */
             readonly has_ecdh_key: boolean;
+            /**
+             * Has Rsa Key
+             * @default false
+             */
+            readonly has_rsa_key: boolean;
+            /**
+             * Rsa Fingerprint
+             * @default
+             */
+            readonly rsa_fingerprint: string;
+            /**
+             * Rsa Waiting
+             * @default false
+             */
+            readonly rsa_waiting: boolean;
             /** Approved At */
             readonly approved_at?: string | null;
             /**
@@ -48562,6 +48644,21 @@ export interface components {
              * @default false
              */
             readonly has_ecdh_key: boolean;
+            /**
+             * Has Rsa Key
+             * @default false
+             */
+            readonly has_rsa_key: boolean;
+            /**
+             * Rsa Fingerprint
+             * @default
+             */
+            readonly rsa_fingerprint: string;
+            /**
+             * Rsa Waiting
+             * @default false
+             */
+            readonly rsa_waiting: boolean;
             /**
              * Owner Email
              * @default
@@ -48727,6 +48824,10 @@ export interface components {
             readonly ecdh_public_jwk?: {
                 readonly [key: string]: unknown;
             } | null;
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
             /**
              * Region
              * @default us-east-1
@@ -48810,6 +48911,26 @@ export interface components {
             readonly ecdh_public_jwk: {
                 readonly [key: string]: unknown;
             };
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk?: {
+                readonly [key: string]: unknown;
+            } | null;
+        };
+        /**
+         * RunnerFleetRsaKeyIn
+         * @description `fleet.sh up` on an approved fleet whose `-ecdh` stack has since made an RSA-4096 key:
+         *     the fleet's own (`workspace` empty) or one tree's. It waits for one approval.
+         */
+        readonly RunnerFleetRsaKeyIn: {
+            /** Rsa Public Jwk */
+            readonly rsa_public_jwk: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Workspace
+             * @default
+             */
+            readonly workspace: string;
         };
         /** RunnerFleetSizeIn */
         readonly RunnerFleetSizeIn: {
@@ -83476,6 +83597,28 @@ export interface operations {
             };
         };
     };
+    readonly approve_runner_fleet_tree_rsa_key: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly tree_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerFleetTreeOut"];
+                };
+            };
+        };
+    };
     readonly get_runner_fleet: {
         readonly parameters: {
             readonly query?: never;
@@ -83520,6 +83663,54 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["RunnerFleetTreeOut"];
+                };
+            };
+        };
+    };
+    readonly add_runner_fleet_rsa_key: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RunnerFleetRsaKeyIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerFleetOut"];
+                };
+            };
+        };
+    };
+    readonly approve_runner_fleet_rsa_key: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly fleet_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerFleetOut"];
                 };
             };
         };

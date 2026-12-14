@@ -4,6 +4,7 @@ import { Button } from 'canopy-ui/ui'
 import { ApiError } from '@/api/problem'
 import {
   approveRunnerFleetTree,
+  approveRunnerFleetTreeRsaKey,
   getRunnerFleetTree,
   type RunnerFleetTreeOut,
 } from '@/api/runnerFleetTrees'
@@ -61,12 +62,12 @@ export function RunnerFleetTreeApprovePage(): JSX.Element | null {
   }
   if (!tree) return <div className="h-32 max-w-2xl animate-pulse rounded-lg bg-muted" />
 
-  async function approve() {
+  async function approve(rsaKey = false) {
     if (!treeId) return
     setBusy(true)
     setActionError(null)
     try {
-      setTree(await approveRunnerFleetTree(treeId))
+      setTree(await (rsaKey ? approveRunnerFleetTreeRsaKey(treeId) : approveRunnerFleetTree(treeId)))
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Something went wrong')
     } finally {
@@ -91,6 +92,12 @@ export function RunnerFleetTreeApprovePage(): JSX.Element | null {
           <dd className="m-0 break-all font-mono">{tree.role_arn}</dd>
           <dt className="font-medium text-foreground">Workspace</dt>
           <dd className="m-0">{tree.workspace}</dd>
+          {tree.has_rsa_key && (
+            <>
+              <dt className="font-medium text-foreground">RSA key</dt>
+              <dd className="m-0 font-mono" data-testid="fleet-tree-rsa">{tree.rsa_fingerprint}</dd>
+            </>
+          )}
           <dt className="font-medium text-foreground">Status</dt>
           <dd className="m-0" data-testid="fleet-tree-status">
             {STATUS_TEXT[tree.status] ?? tree.status}
@@ -128,6 +135,18 @@ export function RunnerFleetTreeApprovePage(): JSX.Element | null {
         <Button type="button" size="sm" disabled={busy} onClick={() => void approve()}>
           {busy ? 'Approving…' : 'Approve'}
         </Button>
+      )}
+      {tree.status === 'active' && tree.rsa_waiting && (
+        <div className="space-y-2" data-testid="fleet-tree-rsa-waiting">
+          <p className="text-[13px] text-foreground">
+            The fleet&apos;s stack made an RSA-4096 key for {tree.workspace}, beside its ECDH key. Compare its
+            fingerprint with the one <code>fleet.sh up</code> printed from KMS, then approve it: its machines
+            keep working with their ECDH key until you do.
+          </p>
+          <Button type="button" size="sm" disabled={busy} onClick={() => void approve(true)}>
+            {busy ? 'Approving…' : 'Approve its RSA key'}
+          </Button>
+        </div>
       )}
     </div>
   )

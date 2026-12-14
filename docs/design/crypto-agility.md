@@ -162,9 +162,23 @@ machine keeps the RSA private key ("software", "dpapi", "secure-enclave-sealed",
 "tpm-sealed", "aws-kms", "kms-broker"): self-reported, display only, like `ecdh_store`.
 
 A machine's RSA key is its `target` in a `zks3` entry and in an endorsement v3 (its kid),
-and an RSA wrap to it is bound to that kid. Fleets and cloud runners whose ECDH key is in
-KMS take the same fields; making their KMS `RSA_4096` keys is infrastructure (CloudFormation,
-the broker's `decrypt` op), deferred.
+and an RSA wrap to it is bound to that kid.
+
+Cloud runners and fleets, whose ECDH key is in KMS, keep their RSA key in KMS too: the
+`<stack>-ecdh` stack (`runner/ec2/ecdh-kms.cfn.yaml`) makes an `RSA_4096` `ENCRYPT_DECRYPT` key
+beside each ECDH key (`RsaKeys`, on by default), with the ECDH key's policy pattern: only the
+runner's instance role may `kms:Decrypt` (`RSAES_OAEP_SHA_256`) with it, and it is retained. A
+single box's canopy CLI adopts it by `alias/canopy-runner-rsa/<role name>` (`kms-rsa.json`) and
+registers it (`rsa_store` `aws-kms`; `cloud_runner.enroll_aws_device_key` re-sends it); a runner
+behind the root-only broker reaches its own by the broker's `rsa_public_key` / `decrypt` ops
+(`kms_broker.py`, the key `runners.json`'s `rsa_kms_key` names for its uid; `kms-broker`). A
+fleet records its own and each tree's RSA key (`RunnerFleet.rsa_public_jwk`,
+`RunnerFleetTree.rsa_public_jwk`; `apps/harness/fleet_rsa.py`) and gives it to every member's
+device key: approved with the fleet or tree when it came with it, else after one approval by
+whoever approves those machines. A fleet charter still signs the ECDH key only
+(`fleet_charters.msg`), so a keeper wraps RSA to a chartered member only when a trusted person
+endorsed its RSA key; a charter naming the RSA key waits for the canopy CLI to verify one.
+Operator steps: `docs/runbooks/runner-rsa-keys.md`.
 
 ## Who a writer seals RSA to
 
@@ -399,8 +413,8 @@ the old P-256 wrap of that key valid.
 | Keeper-held vaults | `vault_keeper.rotate` (a keeper box rotates) | the keeper's CLI writes the preferred alg | CLI support (canopy repo) |
 | `zks1` values | settled into `zk1` at enable / rotate, or resealed by a holder | new seals are `zks3` | none |
 | A person's vault key (gaining RSA) | an RSA key beside the P-256 one (§ A person's keys): `POST /api/vault/keyset/rsa`, v3 seals | wraps to the person are made to the RSA key once a writer trusts it | the stash, until every seal is v3 |
-| A machine's key | register the RSA key beside the ECDH key, one approval (§ A machine's keys) | every machine, hardware-bound ones included | KMS `RSA_4096` keys for cloud runners and fleets (infrastructure) |
-| KMS keys (cloud runners, connections key) | **none in place**: KMS cannot rotate asymmetric keys | a new `RSA_4096` key; for the connections key every owner **re-shares** (the statement names the key) | new key per runner in CloudFormation; owners' re-share |
+| A machine's key | register the RSA key beside the ECDH key, one approval (§ A machine's keys) | every machine, hardware-bound ones included; cloud runners and fleets with a KMS `RSA_4096` key from their `-ecdh` stack | a person updates each `-ecdh` stack (`docs/runbooks/runner-rsa-keys.md`) |
+| KMS keys (cloud runners, connections key) | KMS cannot rotate an asymmetric key: a new key is a new `RSA_4096` key, `Retain`ed beside the old | cloud runners and fleets: the `-ecdh` stack makes one per runner and per tree (`ecdh-kms.cfn.yaml`); for the connections key every owner **re-shares** (the statement names the key) | the stacks' update; owners' re-share; a fleet charter naming the RSA key (canopy CLI) |
 | Conversation keys | `key_rotation.py` (`POST …/conversation-key/rotate`, `…/reseal`, `…/reseal-attachment/{id}`); browser `conversationRotation.ts` (People → "Rotate this conversation's key", resumed on open) | a browser makes a new RSA conversation key, wraps it to each person still in it, re-seals the history as `cc3` / `cf3` / `cfb3` page by page; the old version and its copies are deleted at the end (§ Conversations: chat-v3) | someone must open each P-256 conversation to rotate it: no batch run; rows in backups age out |
 | Long-lived secrets (OAuth refresh tokens, Gmail tokens, IAM keys, PATs) | reissue (provider sign-in, `aws_sealed.py`, `pat_rotation.rotate`) | resealing hides nothing already copied; the secret is replaced | none |
 
@@ -676,6 +690,7 @@ RSA keys are set); raising it to the CLI's version is what lets shares with mach
 | Rotation campaigns | `apps/agents/credentials/rotation_campaigns.py`; `RotationCampaign`, `RotationItem`, `Vault.kem_floor`; `api_rotation_campaigns.py`; `manage.py rotation_campaign` | `campaignRotation.ts`, `useCampaignRotation.ts` (`AgentZkSection.tsx`, `VaultPage.tsx`: rotate on open), `agentVault.ts::targetOf` (`blocked`), `ChatPage.tsx` (a conversation) |
 | A person's RSA key | `zk.checked_rsa`, `zk.add_rsa_key`, `zk._settle_rsa`; `POST /api/vault/keyset/rsa` | `keysetV3.ts` (binding, v3 seals, stash); `userKey.ts::settleRsaKey` (made at unlock), `userKeySetup.ts` (made with a new keyset) |
 | A machine's RSA key | `api_device_keys.checked_rsa`, `set_rsa`; `RunnerDeviceKey.rsa_*` | `DeviceKeysTable.tsx` ("adding an RSA key") |
+| Cloud runners' and fleets' KMS RSA keys | `runner/ec2/ecdh-kms.cfn.yaml` (`RsaKey`, `Unit<i>RsaKey`), `kms_broker.py` (`rsa_public_key`, `decrypt`), `cloud_runner.runner_rsa_kms_key`, `_kms_rsa_public_key`; `fleet_rsa.py`, `RunnerFleet.rsa_*`, `RunnerFleetTree.rsa_*` | `FleetRsaKeys.tsx`, `RunnerFleetTreeApprovePage.tsx` |
 | Endorsements v3 | `zk_endorse.add` (`v: 3`), `_row`; `AgentVaultEndorsement.key_alg` / `sig_alg` | `endorsements.ts::endorseRsa` (made with each machine endorsement); `trust.ts::assess` (`sealTo[].rsa`) |
 | Coverage | `apps/system/crypto_coverage.py`, `manage.py crypto_coverage` | — |
 | Connections v3 | `wire_v3.py`, `server_key_rsa.py`, `server_tokens._check_writer_v3` / `_seal_v3`, `recipients.recipients_v3` / `writer_provable_v3`, `sharing._check_statement` / `_check_envelope_v3` / `v3_ready`, `tokens.check_write`, `canopy_release.CONNECTIONS_V3_MIN_CLI` | `connectionShare.ts` (`planV3`, the v3 writer and reader), `connectionShareV3.ts`; `ConnectionsPanel.tsx` (badge, re-share) |

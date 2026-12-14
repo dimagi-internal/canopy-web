@@ -7,8 +7,9 @@ import type { RunnerFleetTreeOut } from '@/api/runnerFleetTrees'
 
 const getRunnerFleetTree = vi.fn<(id: string) => Promise<RunnerFleetTreeOut>>()
 const approveRunnerFleetTree = vi.fn<(id: string) => Promise<RunnerFleetTreeOut>>()
+const approveRunnerFleetTreeRsaKey = vi.fn<(id: string) => Promise<RunnerFleetTreeOut>>()
 
-vi.mock('@/api/runnerFleetTrees', () => ({ getRunnerFleetTree, approveRunnerFleetTree }))
+vi.mock('@/api/runnerFleetTrees', () => ({ getRunnerFleetTree, approveRunnerFleetTree, approveRunnerFleetTreeRsaKey }))
 
 const { RunnerFleetTreeApprovePage } = await import('./RunnerFleetTreeApprovePage')
 
@@ -27,6 +28,9 @@ function tree(over: Partial<RunnerFleetTreeOut> = {}): RunnerFleetTreeOut {
     group_name: 'canopy-fleet-shared',
     member_turns: 10,
     has_ecdh_key: true,
+    has_rsa_key: false,
+    rsa_fingerprint: '',
+    rsa_waiting: false,
     owner_email: '',
     approved_at: null,
     held_since: null,
@@ -64,6 +68,26 @@ describe('RunnerFleetTreeApprovePage', () => {
     expect(screen.getByTestId('fleet-tree-operator').textContent).toBe('jj@dimagi.com')
     expect(screen.getByTestId('fleet-tree-consent').textContent).toContain('whoever runs them can reach')
     expect(getRunnerFleetTree).toHaveBeenCalledWith(ID)
+  })
+
+  it('shows no RSA key when the tree has none', async () => {
+    getRunnerFleetTree.mockResolvedValue(tree({ status: 'active' }))
+    renderPage()
+    expect(await screen.findByText('shared')).toBeTruthy()
+    expect(screen.queryByTestId('fleet-tree-rsa')).toBeNull()
+    expect(screen.queryByTestId('fleet-tree-rsa-waiting')).toBeNull()
+  })
+
+  it('approves an RSA key added to an approved tree, showing its fingerprint first', async () => {
+    const fp = 'ABCD EFGH IJKL MNOP QRST UVWX YZ12 3456'
+    getRunnerFleetTree.mockResolvedValue(tree({ status: 'active', has_rsa_key: true, rsa_fingerprint: fp, rsa_waiting: true }))
+    approveRunnerFleetTreeRsaKey.mockResolvedValue(tree({ status: 'active', has_rsa_key: true, rsa_fingerprint: fp }))
+    renderPage()
+    expect((await screen.findByTestId('fleet-tree-rsa')).textContent).toBe(fp)
+    fireEvent.click(screen.getByRole('button', { name: 'Approve its RSA key' }))
+    await waitFor(() => expect(approveRunnerFleetTreeRsaKey).toHaveBeenCalledWith(ID))
+    await waitFor(() => expect(screen.queryByTestId('fleet-tree-rsa-waiting')).toBeNull())
+    expect(approveRunnerFleetTree).not.toHaveBeenCalled()
   })
 
   it('approves with one button and then says so', async () => {

@@ -97,6 +97,7 @@ from .fleets import (  # noqa: F401
     RunnerFleetOut,
     RunnerFleetReplacementOut,
     RunnerFleetRotationIn,
+    RunnerFleetRsaKeyIn,
     RunnerFleetSizeIn,
     RunnerFleetTreeApproveIn,
     RunnerFleetTreeIn,

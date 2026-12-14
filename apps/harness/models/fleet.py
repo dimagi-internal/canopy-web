@@ -181,6 +181,14 @@ class RunnerFleet(models.Model):
     role_jkt = models.CharField(max_length=64, unique=True)
     #: The fleet's ECDH public key (its KMS key), approved with the fleet.
     ecdh_public_jwk = models.JSONField(default=dict, blank=True)
+    #: The fleet's RSA-4096 public key (its KMS `RSA_4096` key, beside the ECDH one), `{}`
+    #: when its stack has made none. Approved with the fleet when it came with it; one added
+    #: to an approved fleet waits for its owner's approval (`fleet_rsa`), and its members
+    #: hold it only once approved. Every member's device key carries it as its RSA key.
+    rsa_public_jwk = models.JSONField(default=dict, blank=True, db_default={})
+    rsa_approved_at = models.DateTimeField(null=True, blank=True)
+    rsa_approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                        null=True, blank=True, related_name="+")
     region = models.CharField(max_length=32)
     group_name = models.CharField(max_length=255)
     min_members = models.PositiveSmallIntegerField(default=1)
@@ -321,6 +329,12 @@ class RunnerFleetTree(models.Model):
     #: fleet's key or another tree's (`fleets.request_tree`), so a vault copy for this
     #: tree opens for no other tree's runner on the same machine.
     ecdh_public_jwk = models.JSONField(default=dict, blank=True)
+    #: The tree's OWN RSA-4096 key, beside its ECDH key (as `RunnerFleet.rsa_public_jwk`):
+    #: approved with the tree, or, added later, by the tree's owner (`fleet_rsa`).
+    rsa_public_jwk = models.JSONField(default=dict, blank=True, db_default={})
+    rsa_approved_at = models.DateTimeField(null=True, blank=True)
+    rsa_approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                        null=True, blank=True, related_name="+")
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=PENDING)
     #: The person of THIS tree who approved it: the owner of its runners, as a
     #: fleet's creator is of its own tree's.

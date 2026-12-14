@@ -105,3 +105,10 @@ export async function withdrawFleetCharter(id: string, tree: string | null): Pro
   const res = await apiV2.POST('/api/harness/runner-fleets/{fleet_id}/charter/withdraw', { ...fleetPath(id), body: { tree } })
   return unwrap(res, 'withdrawFleetCharter') as FleetCharterOfferOut[]
 }
+
+/** Approve the RSA-4096 key the fleet's stack made after the fleet was approved (its owner,
+ *  from a browser: the API client answers `step_up_required` with a passkey and retries). */
+export async function approveFleetRsaKey(id: string): Promise<RunnerFleetOut> {
+  const res = await apiV2.POST('/api/harness/runner-fleets/{fleet_id}/rsa-key/approve', fleetPath(id))
+  return unwrap(res, 'approveFleetRsaKey') as RunnerFleetOut
+}

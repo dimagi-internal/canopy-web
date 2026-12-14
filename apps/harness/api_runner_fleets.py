@@ -19,6 +19,10 @@
 * `POST …/{id}/machines/{instance_id}/replace`, `POST …/{id}/replacements/{id}/cancel`.
 * `POST /api/harness/runner-fleets/{id}/retire` — no more members join and the
   scaler leaves its group alone (`fleet.sh down` then sets the group to zero).
+* `POST …/{id}/rsa-key` — `fleet.sh up`: an RSA-4096 key the fleet's (or a tree's) `-ecdh`
+  stack made after it was approved; `POST …/{id}/rsa-key/approve` (the fleet's own) and
+  `POST …/trees/{tree_id}/rsa-key/approve` (a tree's), from a browser behind a passkey,
+  by whoever approves those machines (`fleet_rsa.py`).
 
 Only a fleet's owner sees or changes it, as only an invitation's creator does.
 
@@ -51,7 +55,16 @@ from apps.events import audit as events_audit
 from apps.passkeys import stepup
 from apps.workspaces import permissions as perms
 
-from . import aws_iam_proof, device_key_notify, device_keys, fleet_agents, fleet_charters, fleet_replacements, fleets
+from . import (
+    aws_iam_proof,
+    device_key_notify,
+    device_keys,
+    fleet_agents,
+    fleet_charters,
+    fleet_replacements,
+    fleet_rsa,
+    fleets,
+)
 from .api_runner_invitations import _may_invite_into, approve_url, fleet_out, fleet_tree_out, invitation_out
 from .models import RunnerCredentialSet, RunnerFleet, RunnerFleetReplacement, RunnerFleetTree
 from .schemas import (
@@ -66,6 +79,7 @@ from .schemas import (
     RunnerFleetOut,
     RunnerFleetReplacementOut,
     RunnerFleetRotationIn,
+    RunnerFleetRsaKeyIn,
     RunnerFleetSizeIn,
     RunnerFleetTreeApproveIn,
     RunnerFleetTreeIn,
@@ -112,8 +126,8 @@ def create_runner_fleet(request: HttpRequest, payload: RunnerFleetIn):
             user=request.user, name=payload.name, workspace=slug, role_arn=payload.role_arn,
             ecdh_public_jwk=payload.ecdh_public_jwk, region=payload.region, group_name=payload.group_name,
             min_members=payload.min_members, max_members=payload.max_members,
-            member_turns=payload.member_turns, credential_set=cset)
-    except (fleets.FleetRefused, aws_iam_proof.AwsProofError, device_keys.KeyError_) as exc:
+            member_turns=payload.member_turns, credential_set=cset, rsa_public_jwk=payload.rsa_public_jwk)
+    except (fleets.FleetRefused, aws_iam_proof.AwsProofError, device_keys.KeyError_, fleet_rsa.RsaRefused) as exc:
         raise HttpError(422, str(exc)) from exc
     activity.emit(activity.RUNNER_INVITED, workspace=slug, actor=request.user, surface="runner",
                   ref=str(invitation.pk), meta={"name": invitation.name, "fleet": payload.name})
@@ -228,6 +242,24 @@ def retire_runner_fleet_tree(request: HttpRequest, tree_id: uuid.UUID):
     return fleet_tree_out(_tree_or_404(request, tree_id))
 
 
+@router.post("/trees/{tree_id}/rsa-key/approve", response=RunnerFleetTreeOut,
+             summary="Approve the RSA key a fleet's workspace tree added (browser session + passkey step-up)")
+# an admin (runners.route) of the TREE's root, as for approving the tree, from a browser
+# behind a fresh passkey: which key receives the tree's vault keys is a trust decision
+@gate("runners.route", setting=True, step_up=True)
+def approve_runner_fleet_tree_rsa_key(request: HttpRequest, tree_id: uuid.UUID):
+    """The tree's machines may receive its vault keys wrapped to the RSA-4096 key its stack
+    made beside its ECDH key (compare `rsa_fingerprint` with `fleet.sh`'s first). Every
+    machine of the tree carries it from now on; approving twice is a no-op."""
+    tree = _tree_or_404(request, tree_id)
+    stepup.require_recent_step_up(request)
+    try:
+        fleets.approve_rsa_key(tree, request.user)
+    except fleets.FleetRefused as exc:
+        raise HttpError(403 if not fleets.may_approve_rsa(tree, request.user) else 409, str(exc)) from exc
+    return fleet_tree_out(_tree_or_404(request, tree_id))
+
+
 @router.get("/{fleet_id}", response=RunnerFleetOut, summary="A runner fleet and its members")
 @gate("self")  # its owner only
 def get_runner_fleet(request: HttpRequest, fleet_id: uuid.UUID):
@@ -249,13 +281,54 @@ def request_runner_fleet_tree(request: HttpRequest, fleet_id: uuid.UUID, payload
     fleet = _own_fleet_or_404(request, fleet_id)
     slug = _may_invite_into(request, payload.workspace)
     try:
-        tree = fleets.request_tree(fleet, user=request.user, workspace=slug, ecdh_public_jwk=payload.ecdh_public_jwk)
-    except (fleets.FleetRefused, device_keys.KeyError_) as exc:
+        tree = fleets.request_tree(fleet, user=request.user, workspace=slug, ecdh_public_jwk=payload.ecdh_public_jwk,
+                                   rsa_public_jwk=payload.rsa_public_jwk)
+    except (fleets.FleetRefused, device_keys.KeyError_, fleet_rsa.RsaRefused) as exc:
         raise HttpError(422, str(exc)) from exc
     activity.emit(activity.RUNNER_INVITED, workspace=slug, actor=request.user, surface="runner",
                   ref=str(tree.pk), meta={"name": fleet.name, "fleet": fleet.name, "tree": slug})
     tree = RunnerFleetTree.objects.select_related("fleet__owner", "owner", "credential_set").get(pk=tree.pk)
     return Status(201, fleet_tree_out(tree))
+
+
+@router.post("/{fleet_id}/rsa-key", response=RunnerFleetOut,
+             summary="Record the RSA key a fleet's stack made (waits for approval)")
+# the fleet's owner (else 404), as `fleet.sh up` with their token; asking: the key waits
+# for the approval of whoever approves those machines (`…/rsa-key/approve`)
+@gate("self", kind="request")
+def add_runner_fleet_rsa_key(request: HttpRequest, fleet_id: uuid.UUID, payload: RunnerFleetRsaKeyIn):
+    """The fleet's (or, with `workspace`, one tree's) KMS RSA-4096 key, beside its ECDH key,
+    as `fleet.sh up` read it from KMS. The same key again changes nothing. A new one waits
+    for one approval — yours for the fleet's own tree, an admin of the tree's root for
+    another — and until then the machines go on with their ECDH key."""
+    fleet = _own_fleet_or_404(request, fleet_id)
+    holder = fleet
+    if payload.workspace:
+        holder = fleet.trees.select_related("fleet__owner").filter(workspace_id=payload.workspace).first()
+        if holder is None:
+            raise HttpError(404, "fleet tree not found")
+    try:
+        fleets.add_rsa_key(holder, payload.rsa_public_jwk, user=request.user)
+    except fleets.FleetRefused as exc:
+        raise HttpError(422, str(exc)) from exc
+    return fleet_out(_own_fleet_or_404(request, fleet_id))
+
+
+@router.post("/{fleet_id}/rsa-key/approve", response=RunnerFleetOut,
+             summary="Approve the RSA key your fleet added (browser session + passkey step-up)")
+# its owner only (else 404), from a browser behind a fresh passkey, as approving the fleet
+@gate("self", setting=True, step_up=True)
+def approve_runner_fleet_rsa_key(request: HttpRequest, fleet_id: uuid.UUID):
+    """The fleet's machines may receive vault keys wrapped to the RSA-4096 key its stack
+    made beside its ECDH key (compare `rsa_fingerprint` with `fleet.sh`'s first). Every
+    member carries it from now on; approving twice is a no-op."""
+    fleet = _own_fleet_or_404(request, fleet_id)
+    stepup.require_recent_step_up(request)
+    try:
+        fleets.approve_rsa_key(fleet, request.user)
+    except fleets.FleetRefused as exc:
+        raise HttpError(409, str(exc)) from exc
+    return fleet_out(_own_fleet_or_404(request, fleet_id))
 
 
 @router.put("/{fleet_id}/size", response=RunnerFleetOut, summary="Set the bounds a fleet scales between")

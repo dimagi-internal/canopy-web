@@ -3200,6 +3200,77 @@ def _ecdh_public_key() -> dict:
         return {}
 
 
+#: rsaEncryption (1.2.840.113549.1.1.1), as DER: the RSA SubjectPublicKeyInfo KMS gives.
+_RSA_OID = bytes.fromhex("06092a864886f70d010101")
+
+
+def _der(data: bytes, at: int, tag: int) -> tuple[bytes, int]:
+    """The value of the DER element of `tag` at `at`, and where the next one starts."""
+    if at + 2 > len(data) or data[at] != tag:
+        raise ValueError("not the DER this key should be")
+    n, at = data[at + 1], at + 2
+    if n & 0x80:
+        size, n = n & 0x7F, 0
+        if not 1 <= size <= 4 or at + size > len(data):
+            raise ValueError("a DER length is malformed")
+        for b in data[at:at + size]:
+            n = n << 8 | b
+        at += size
+    if at + n > len(data):
+        raise ValueError("a DER element runs past the end")
+    return data[at:at + n], at + n
+
+
+def rsa_spki_to_jwk(der: bytes) -> dict:
+    """An RSA SubjectPublicKeyInfo (what KMS GetPublicKey answers) as the public JWK canopy
+    registers, `{kty: RSA, n: 512 bytes, e: AQAB}`; ValueError for anything but RSA-4096 with
+    e = 65537. The same parse as kms_broker.rsa_spki_to_jwk (pinned equal by the tests)."""
+    spki, end = _der(der, 0, 0x30)
+    if end != len(der):
+        raise ValueError("trailing bytes after the public key")
+    alg, at = _der(spki, 0, 0x30)
+    if not alg.startswith(_RSA_OID):
+        raise ValueError("not an RSA public key")
+    bits, _ = _der(spki, at, 0x03)
+    if not bits or bits[0] != 0:
+        raise ValueError("the RSA public key's bit string is malformed")
+    seq, _ = _der(bits[1:], 0, 0x30)
+    n_raw, at = _der(seq, 0, 0x02)
+    e_raw, _ = _der(seq, at, 0x02)
+    n, e = int.from_bytes(n_raw, "big"), int.from_bytes(e_raw, "big")
+    if n.bit_length() != 4096 or e != 65537:
+        raise ValueError("not an RSA-4096 (e = 65537) key")
+    b64u = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()  # noqa: E731
+    return {"kty": "RSA", "n": b64u(n.to_bytes(512, "big")), "e": b64u(e.to_bytes(3, "big"))}
+
+
+def rsa_kid(jwk: dict) -> str:
+    """RFC 7638 thumbprint of an RSA public JWK: the `kid` canopy-web registers it under."""
+    canon = json.dumps({"e": jwk["e"], "kty": "RSA", "n": jwk["n"]}, separators=(",", ":"), sort_keys=True)
+    return base64.urlsafe_b64encode(hashlib.sha256(canon.encode()).digest()).rstrip(b"=").decode()
+
+
+def _kms_rsa_public_key() -> dict:
+    """This box's KMS RSA-4096 key, as the canopy CLI pinned it in `kms-rsa.json` when it
+    adopted the key its `<stack>-ecdh` stack made (`alias/canopy-runner-rsa/<role>`, its
+    keeper pass: `canopy vault zk keep` registers it the first time). `{jwk, kid, store}`
+    (public only), or {} when the box has none yet — its stack made none, or the CLI has not
+    adopted it — and the role is enrolled with its ECDH key only, exactly as before. Read,
+    never written here: the marker is the CLI's. Never raises."""
+    path = _device_key_dir() / "kms-rsa.json"
+    try:
+        marker = json.loads(path.read_text())
+        if not isinstance(marker, dict) or marker.get("provider") != "aws-kms":
+            return {}
+        jwk = rsa_spki_to_jwk(base64.b64decode(str(marker.get("public_der") or ""), validate=True))
+    except FileNotFoundError:
+        return {}
+    except Exception as exc:  # noqa: BLE001 — an RSA key is an addition, never a failure
+        _log(f"device key: {path} names no usable RSA-4096 key ({exc.__class__.__name__}: {exc})")
+        return {}
+    return {"jwk": jwk, "kid": rsa_kid(jwk), "store": "aws-kms"}
+
+
 def enroll_aws_device_key(runner_id: str) -> dict:
     """Register this box's instance role as its device key: `POST /api/runner-device-keys/`
     {runner, kind: "aws-iam", role_arn, label, proof, ecdh_public_jwk}. Idempotent on the
@@ -3218,11 +3289,19 @@ def enroll_aws_device_key(runner_id: str) -> dict:
         payload = {"runner": runner_id, "kind": "aws-iam", "role_arn": role_arn,
                    "label": f"{RUNNER_NAME} (EC2 instance role)",
                    "proof": aws_proof(BASE_URL + path, creds=creds)}
+        rsa: dict = {}
         if ecdh:
             payload["ecdh_public_jwk"] = ecdh["jwk"]
             # Where its private half lives ("aws-kms" or "software"), so Settings
             # can say "key held by AWS". Display only.
             payload["ecdh_store"] = ecdh.get("kind", "")
+            # The RSA-4096 key every stored wrap ends up on, beside the ECDH key, as the
+            # canopy CLI's own enrollment sends it: on an approved key it waits for one
+            # approval ("adding an RSA key"); absent, the role enrolls as before.
+            if ecdh.get("kind") == "aws-kms":
+                rsa = _kms_rsa_public_key()
+            if rsa:
+                payload["rsa_public_jwk"], payload["rsa_store"] = rsa["jwk"], rsa["store"]
         status, body = _api("POST", "/", payload, prefix="/api/runner-device-keys")
     except Exception as exc:  # noqa: BLE001 — never take the runner down over its key
         _log(f"device key: aws-iam enrollment failed ({exc.__class__.__name__}: {exc})")
@@ -3239,6 +3318,14 @@ def enroll_aws_device_key(runner_id: str) -> dict:
         # canopy's cache fields, so `canopy vault zk` and a ZK resolve on this box know
         # which ECDH key is enrolled.
         st.update(ecdh_jkt=ecdh["jkt"], ecdh_kind=ecdh.get("kind") or "software")
+    if rsa:
+        # canopy's own fields (device_key.enroll), so its keeper's `add_rsa` makes no call
+        # once canopy-web holds this exact key, and offers it again when it does not.
+        registered = str(body.get("rsa_kid") or "")
+        st.update(rsa_kid=rsa["kid"], rsa_store=rsa["store"], rsa_registered=registered == rsa["kid"])
+        if registered != rsa["kid"]:
+            _log(f"device key: canopy-web did not register this box's RSA key {rsa['kid'][:12]}… "
+                 f"(it registered {registered[:12] or 'none'}) — the keeper offers it again")
     try:
         _write_device_key_cache(role_arn, st)
     except OSError as exc:
@@ -3304,6 +3391,10 @@ _RUNNER_NAME = re.compile(r"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$")
 #: so a box moved to several runners loses no wrap; every other runner's has its id
 #: appended.
 KMS_ALIAS_PREFIX = "alias/canopy-runner-ecdh/"
+#: The same, for the RSA-4096 key the stack makes beside each ECDH key (crypto agility):
+#: the canopy CLI finds a single box's by `alias/canopy-runner-rsa/<role>`
+#: (device_key_kms.RSA_ALIAS_PREFIX), the broker a runner's by `rsa_kms_key`.
+RSA_KMS_ALIAS_PREFIX = "alias/canopy-runner-rsa/"
 
 
 def parse_runners(spec: str, *, workspace: str, box: str) -> list[dict]:
@@ -3348,10 +3439,18 @@ def parse_runners(spec: str, *, workspace: str, box: str) -> list[dict]:
     return out
 
 
-def runner_kms_key(runner: dict, box: str, role_name: str) -> str:
-    """The KMS key id (an alias) of the runner `runner`'s ECDH key."""
+def runner_kms_key(runner: dict, box: str, role_name: str, *, prefix: str = KMS_ALIAS_PREFIX) -> str:
+    """The KMS key id (an alias) of the runner `runner`'s ECDH key (or, with
+    `prefix=RSA_KMS_ALIAS_PREFIX`, its RSA-4096 key: `runner_rsa_kms_key`)."""
     suffix = "" if runner["name"] == box else f"/{runner['id']}"
-    return f"{KMS_ALIAS_PREFIX}{role_name}{suffix}"
+    return f"{prefix}{role_name}{suffix}"
+
+
+def runner_rsa_kms_key(runner: dict, box: str, role_name: str) -> str:
+    """The KMS key id (an alias) of the runner `runner`'s RSA-4096 key, named as its ECDH
+    key is. The alias may not exist yet (a stack made before RSA keys): the broker then
+    answers its RSA ops "no RSA key", and the runner enrolls with its ECDH key only."""
+    return runner_kms_key(runner, box, role_name, prefix=RSA_KMS_ALIAS_PREFIX)
 
 
 def _csv_minus(value: str, drop: set) -> str:
@@ -3886,6 +3985,8 @@ def setup_runners(box: dict, *, run=subprocess.run, chown=os.chown, uid_of=None,
         _mkdir_owned(root.parent, uid=0, gid=0, mode=0o755, chown=chown)
         _mkdir_owned(root, uid=uid, gid=gid, mode=0o700, chown=chown)
         runner["kms_key"] = runner_kms_key(runner, box.get("RUNNER_NAME", ""), role_name) if role_name else ""
+        runner["rsa_kms_key"] = (runner_rsa_kms_key(runner, box.get("RUNNER_NAME", ""), role_name)
+                                 if role_name else "")
     doc = {"box": box.get("RUNNER_NAME", ""), "role_name": role_name, "runners": runners}
     _write_owned(etc / "runners.json", json.dumps(doc, indent=1).encode(), uid=0, gid=0, mode=0o644,
                  chown=chown)

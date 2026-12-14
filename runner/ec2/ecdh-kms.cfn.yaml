@@ -48,11 +48,24 @@ Parameters:
       Role path/name (wildcards allowed) of the only principal that may CreateGrant or
       PutKeyPolicy on these keys: the Identity Center administrator permission set.
 
+  # Whether the stack makes an RSA-4096 key beside each ECDH key (the RSA keys below).
+  # A key it made is retained even if this is later set to 'false'.
+  RsaKeys:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: Make each runner an RSA_4096 ENCRYPT_DECRYPT key beside its ECDH key ('false' = none).
+
 Conditions:
   HasRunner1: !Not [!Equals [!Ref Runner1, '']]
   HasRunner2: !Not [!Equals [!Ref Runner2, '']]
   HasRunner3: !Not [!Equals [!Ref Runner3, '']]
   HasRunner4: !Not [!Equals [!Ref Runner4, '']]
+  MakeRsaKeys: !Equals [!Ref RsaKeys, 'true']
+  HasRunner1Rsa: !And [!Condition MakeRsaKeys, !Condition HasRunner1]
+  HasRunner2Rsa: !And [!Condition MakeRsaKeys, !Condition HasRunner2]
+  HasRunner3Rsa: !And [!Condition MakeRsaKeys, !Condition HasRunner3]
+  HasRunner4Rsa: !And [!Condition MakeRsaKeys, !Condition HasRunner4]
 
 Resources:
   # The box's zero-knowledge ECDH key: the key a ZK agent's
@@ -398,6 +411,338 @@ Resources:
         - RoleName: !Select [1, !Split ['/', !Ref RunnerRoleArn]]
       TargetKeyId: !Ref Unit4Key
 
+  # ── RSA-4096 keys (crypto agility: docs/design/crypto-agility.md § A machine's keys) ──
+  # Every stored wrap ends up RSA-4096, so each ECDH key above gets an RSA_4096
+  # ENCRYPT_DECRYPT key beside it, made the same way: only this runner's instance role
+  # may kms:Decrypt (RSAES_OAEP_SHA_256) with it, the account administers it but cannot
+  # decrypt, and only break-glass may grant or rewrite. The canopy CLI finds the box's
+  # by alias/canopy-runner-rsa/<role name> (device_key_kms.find_rsa); the root-only
+  # broker (kms_broker.py) decrypts with a runner's own by the alias runners.json names.
+  # Retained like the ECDH keys: a vault key sealed to a deleted key is lost. Additive —
+  # RsaKeys=false makes none, and an RSA key already made is kept (Retain) either way.
+  RsaKey:
+    Type: AWS::KMS::Key
+    Condition: MakeRsaKeys
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub '${AWS::StackName} zero-knowledge vault RSA-4096 key'
+      KeySpec: RSA_4096
+      KeyUsage: ENCRYPT_DECRYPT
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountAdministersButCannotDecrypt
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:CreateAlias
+              - kms:Describe*
+              - kms:Enable*
+              - kms:List*
+              - kms:Update*
+              - kms:Revoke*
+              - kms:Disable*
+              - kms:Get*
+              - kms:Delete*
+              - kms:TagResource
+              - kms:UntagResource
+              - kms:ScheduleKeyDeletion
+              - kms:CancelKeyDeletion
+            Resource: '*'
+          # As for the ECDH keys: granting decrypt, or rewriting this policy, is the
+          # one way around the statement above, and only the break-glass principal may.
+          - Sid: OnlyBreakGlassGrantsOrRewritesPolicy
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:CreateGrant
+              - kms:PutKeyPolicy
+            Resource: '*'
+            Condition:
+              ArnLike:
+                aws:PrincipalArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRolePattern}'
+          - Sid: OnlyThisRunnerDecrypts
+            Effect: Allow
+            Principal: { AWS: !Ref RunnerRoleArn }
+            Action:
+              - kms:Decrypt
+              - kms:GetPublicKey
+            Resource: '*'
+      Tags:
+        - { Key: purpose, Value: canopy-cloud-runner }
+
+  RsaKeyAlias:
+    Type: AWS::KMS::Alias
+    Condition: MakeRsaKeys
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AliasName: !Sub
+        - 'alias/canopy-runner-rsa/${RoleName}'
+        - RoleName: !Select [1, !Split ['/', !Ref RunnerRoleArn]]
+      TargetKeyId: !Ref RsaKey
+
+  Unit1RsaKey:
+    Type: AWS::KMS::Key
+    Condition: HasRunner1Rsa
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub '${AWS::StackName} runner ${Runner1} zero-knowledge vault RSA-4096 key'
+      KeySpec: RSA_4096
+      KeyUsage: ENCRYPT_DECRYPT
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountAdministersButCannotDecrypt
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:CreateAlias
+              - kms:Describe*
+              - kms:Enable*
+              - kms:List*
+              - kms:Update*
+              - kms:Revoke*
+              - kms:Disable*
+              - kms:Get*
+              - kms:Delete*
+              - kms:TagResource
+              - kms:UntagResource
+              - kms:ScheduleKeyDeletion
+              - kms:CancelKeyDeletion
+            Resource: '*'
+          # As for the ECDH keys: granting decrypt, or rewriting this policy, is the
+          # one way around the statement above, and only the break-glass principal may.
+          - Sid: OnlyBreakGlassGrantsOrRewritesPolicy
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:CreateGrant
+              - kms:PutKeyPolicy
+            Resource: '*'
+            Condition:
+              ArnLike:
+                aws:PrincipalArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRolePattern}'
+          - Sid: OnlyThisRunnerDecrypts
+            Effect: Allow
+            Principal: { AWS: !Ref RunnerRoleArn }
+            Action:
+              - kms:Decrypt
+              - kms:GetPublicKey
+            Resource: '*'
+      Tags:
+        - { Key: purpose, Value: canopy-cloud-runner }
+        - { Key: runner, Value: !Ref Runner1 }
+
+  Unit1RsaKeyAlias:
+    Type: AWS::KMS::Alias
+    Condition: HasRunner1Rsa
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      # cloud_runner.runner_rsa_kms_key: alias/canopy-runner-rsa/<role name>/<the runner's id>.
+      AliasName: !Sub
+        - 'alias/canopy-runner-rsa/${RoleName}/${Runner1}'
+        - RoleName: !Select [1, !Split ['/', !Ref RunnerRoleArn]]
+      TargetKeyId: !Ref Unit1RsaKey
+
+  Unit2RsaKey:
+    Type: AWS::KMS::Key
+    Condition: HasRunner2Rsa
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub '${AWS::StackName} runner ${Runner2} zero-knowledge vault RSA-4096 key'
+      KeySpec: RSA_4096
+      KeyUsage: ENCRYPT_DECRYPT
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountAdministersButCannotDecrypt
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:CreateAlias
+              - kms:Describe*
+              - kms:Enable*
+              - kms:List*
+              - kms:Update*
+              - kms:Revoke*
+              - kms:Disable*
+              - kms:Get*
+              - kms:Delete*
+              - kms:TagResource
+              - kms:UntagResource
+              - kms:ScheduleKeyDeletion
+              - kms:CancelKeyDeletion
+            Resource: '*'
+          # As for the ECDH keys: granting decrypt, or rewriting this policy, is the
+          # one way around the statement above, and only the break-glass principal may.
+          - Sid: OnlyBreakGlassGrantsOrRewritesPolicy
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:CreateGrant
+              - kms:PutKeyPolicy
+            Resource: '*'
+            Condition:
+              ArnLike:
+                aws:PrincipalArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRolePattern}'
+          - Sid: OnlyThisRunnerDecrypts
+            Effect: Allow
+            Principal: { AWS: !Ref RunnerRoleArn }
+            Action:
+              - kms:Decrypt
+              - kms:GetPublicKey
+            Resource: '*'
+      Tags:
+        - { Key: purpose, Value: canopy-cloud-runner }
+        - { Key: runner, Value: !Ref Runner2 }
+
+  Unit2RsaKeyAlias:
+    Type: AWS::KMS::Alias
+    Condition: HasRunner2Rsa
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      # cloud_runner.runner_rsa_kms_key: alias/canopy-runner-rsa/<role name>/<the runner's id>.
+      AliasName: !Sub
+        - 'alias/canopy-runner-rsa/${RoleName}/${Runner2}'
+        - RoleName: !Select [1, !Split ['/', !Ref RunnerRoleArn]]
+      TargetKeyId: !Ref Unit2RsaKey
+
+  Unit3RsaKey:
+    Type: AWS::KMS::Key
+    Condition: HasRunner3Rsa
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub '${AWS::StackName} runner ${Runner3} zero-knowledge vault RSA-4096 key'
+      KeySpec: RSA_4096
+      KeyUsage: ENCRYPT_DECRYPT
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountAdministersButCannotDecrypt
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:CreateAlias
+              - kms:Describe*
+              - kms:Enable*
+              - kms:List*
+              - kms:Update*
+              - kms:Revoke*
+              - kms:Disable*
+              - kms:Get*
+              - kms:Delete*
+              - kms:TagResource
+              - kms:UntagResource
+              - kms:ScheduleKeyDeletion
+              - kms:CancelKeyDeletion
+            Resource: '*'
+          # As for the ECDH keys: granting decrypt, or rewriting this policy, is the
+          # one way around the statement above, and only the break-glass principal may.
+          - Sid: OnlyBreakGlassGrantsOrRewritesPolicy
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:CreateGrant
+              - kms:PutKeyPolicy
+            Resource: '*'
+            Condition:
+              ArnLike:
+                aws:PrincipalArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRolePattern}'
+          - Sid: OnlyThisRunnerDecrypts
+            Effect: Allow
+            Principal: { AWS: !Ref RunnerRoleArn }
+            Action:
+              - kms:Decrypt
+              - kms:GetPublicKey
+            Resource: '*'
+      Tags:
+        - { Key: purpose, Value: canopy-cloud-runner }
+        - { Key: runner, Value: !Ref Runner3 }
+
+  Unit3RsaKeyAlias:
+    Type: AWS::KMS::Alias
+    Condition: HasRunner3Rsa
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      # cloud_runner.runner_rsa_kms_key: alias/canopy-runner-rsa/<role name>/<the runner's id>.
+      AliasName: !Sub
+        - 'alias/canopy-runner-rsa/${RoleName}/${Runner3}'
+        - RoleName: !Select [1, !Split ['/', !Ref RunnerRoleArn]]
+      TargetKeyId: !Ref Unit3RsaKey
+
+  Unit4RsaKey:
+    Type: AWS::KMS::Key
+    Condition: HasRunner4Rsa
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub '${AWS::StackName} runner ${Runner4} zero-knowledge vault RSA-4096 key'
+      KeySpec: RSA_4096
+      KeyUsage: ENCRYPT_DECRYPT
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountAdministersButCannotDecrypt
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:CreateAlias
+              - kms:Describe*
+              - kms:Enable*
+              - kms:List*
+              - kms:Update*
+              - kms:Revoke*
+              - kms:Disable*
+              - kms:Get*
+              - kms:Delete*
+              - kms:TagResource
+              - kms:UntagResource
+              - kms:ScheduleKeyDeletion
+              - kms:CancelKeyDeletion
+            Resource: '*'
+          # As for the ECDH keys: granting decrypt, or rewriting this policy, is the
+          # one way around the statement above, and only the break-glass principal may.
+          - Sid: OnlyBreakGlassGrantsOrRewritesPolicy
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:CreateGrant
+              - kms:PutKeyPolicy
+            Resource: '*'
+            Condition:
+              ArnLike:
+                aws:PrincipalArn: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${BreakGlassRolePattern}'
+          - Sid: OnlyThisRunnerDecrypts
+            Effect: Allow
+            Principal: { AWS: !Ref RunnerRoleArn }
+            Action:
+              - kms:Decrypt
+              - kms:GetPublicKey
+            Resource: '*'
+      Tags:
+        - { Key: purpose, Value: canopy-cloud-runner }
+        - { Key: runner, Value: !Ref Runner4 }
+
+  Unit4RsaKeyAlias:
+    Type: AWS::KMS::Alias
+    Condition: HasRunner4Rsa
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      # cloud_runner.runner_rsa_kms_key: alias/canopy-runner-rsa/<role name>/<the runner's id>.
+      AliasName: !Sub
+        - 'alias/canopy-runner-rsa/${RoleName}/${Runner4}'
+        - RoleName: !Select [1, !Split ['/', !Ref RunnerRoleArn]]
+      TargetKeyId: !Ref Unit4RsaKey
+
 Outputs:
   EcdhKeyArn:
     Value: !GetAtt EcdhKey.Arn
@@ -415,3 +760,21 @@ Outputs:
   Runner4KeyArn:
     Condition: HasRunner4
     Value: !GetAtt Unit4Key.Arn
+  RsaKeyArn:
+    Condition: MakeRsaKeys
+    Value: !GetAtt RsaKey.Arn
+  RsaKeyAlias:
+    Condition: MakeRsaKeys
+    Value: !Ref RsaKeyAlias
+  Runner1RsaKeyArn:
+    Condition: HasRunner1Rsa
+    Value: !GetAtt Unit1RsaKey.Arn
+  Runner2RsaKeyArn:
+    Condition: HasRunner2Rsa
+    Value: !GetAtt Unit2RsaKey.Arn
+  Runner3RsaKeyArn:
+    Condition: HasRunner3Rsa
+    Value: !GetAtt Unit3RsaKey.Arn
+  Runner4RsaKeyArn:
+    Condition: HasRunner4Rsa
+    Value: !GetAtt Unit4RsaKey.Arn
