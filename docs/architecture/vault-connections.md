@@ -49,20 +49,9 @@ Rules:
 - **On a box** (`runner/ec2/cloud_runner.py`, the connections staging). The cloud runner asks which providers a turn's agent has and, for each, runs `canopy cred connection-token <provider> --runner` to write `~/.canopy/connections/<slug>/<provider>.json` (0600, a sensitive path), re-staged on the lease heartbeat and removed when the turn ends. CLI exit 3 means nothing to stage (not connected, or being revoked); exit 4 means waiting, no copy has reached this box yet: the turn keeps its hold and the heartbeat tries again. A person's own CLI needs the laptop **enrolled** (`canopy vault device --enroll`) and **Use on my computers** turned on for that connection; a PAT alone gets no token. Neither the material nor the lease routes are MCP tools (`apps/mcp/api_tools.EXCLUDED`).
 - **In a plain job.** A job (`runner-flags-and-schedules.md` § Plain jobs) holds its own 0600 copy of the access token of each connection its agent can use, in `$CANOPY_JOB_TOKENS/<provider>.json`, for its run only. It is an ACCESS token (never the refresh token), but whoever wrote the job, the repo's authors who can merge to `main`, can read it and print it or send it anywhere on the public internet. The runner scrubs the exact token value from what it streams back, which stops accidents and nothing more. Setting a job needs agent admin, as lending the agent's connections does; the connection used is the agent's by the usual rule (its own, else one lent to it).
 
-### Setting up Descript
+### Descript
 
-A Descript connection is for its MCP server (`apps/connections/providers/descript.py::MCP_URL`): a holder sends the access token there as a bearer, and it reaches the one Descript Drive the person was signed in to when they clicked Allow. Descript has no page for creating an OAuth client, so an admin registers one from a terminal, with the callback URL that Settings → Connections shows for the workspace:
-
-```bash
-curl -s https://auth.descript.com/v1/oauth2/register -H 'Content-Type: application/json' -d '{
-  "client_name": "Canopy",
-  "redirect_uris": ["https://canopy.dimagi.com/auth/connections/descript/<workspace>/callback/"],
-  "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
-  "token_endpoint_auth_method": "client_secret_post",
-  "scope": "openid profile email offline_access mcp:call_tool mcp:full_access"}'
-```
-
-The answer's `client_id` and `client_secret` go in that form. Descript shows the secret once, so keep it out of chats and tickets; a lost one means registering again. An agent uses the connection in a turn with `canopy cred connection-token descript --agent <slug>`.
+A Descript connection is for its MCP server (`apps/connections/providers/descript.py::MCP_URL`): a holder sends the access token there as a bearer, and it reaches the one Descript Drive the person was signed in to when they clicked Allow. Nobody sets Descript up: anyone may register an OAuth client there, so canopy registers the workspace's own at the first connect (`Provider.register_url`, `services.py::app_or_register`) and any member who may connect can start one. Settings offers it in the workspaces that use connections at all. An admin's Remove disconnects everyone but does not stop a later connect. An agent uses it in a turn with `canopy cred connection-token descript --agent <slug>`.
 
 ### Connection audit
 

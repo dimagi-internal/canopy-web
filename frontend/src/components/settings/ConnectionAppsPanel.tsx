@@ -68,7 +68,9 @@ export function ConnectionAppsPanel({ workspace }: { workspace: string }): JSX.E
           {apps?.map((a) => (
             // Keyed by provider alone: a save must not remount the card, or its
             // "Saved." note and any edits vanish with the old row.
-            <AppCard key={a.provider} workspace={workspace} app={a} onSaved={saved} onRemoved={removed} />
+            a.registers_itself
+              ? <SelfRegisteringCard key={a.provider} workspace={workspace} app={a} onRemoved={removed} />
+              : <AppCard key={a.provider} workspace={workspace} app={a} onSaved={saved} onRemoved={removed} />
           ))}
         </>
       )}
@@ -91,10 +93,6 @@ const PROVIDER_COPY: Record<string, { registerAt: string; help?: string }> = {
     registerAt: 'your Google OAuth client (Web application)',
     help: 'Use an OAuth client whose consent screen is published (In production). An app left in Testing loses its connections after 7 days.',
   },
-  descript: {
-    registerAt: 'a Descript OAuth client',
-    help: 'Descript has no page for creating one: a single command registers it and prints the client ID and secret. It is in docs/architecture/vault-connections.md, under Setting up Descript.',
-  },
 }
 
 function plural(n: number, one: string): string {
@@ -109,6 +107,46 @@ function initialOptions(app: ConnectionAppOut): Record<string, string> {
     out[f.name] = v === undefined || v === null ? '' : String(v)
   }
   return out
+}
+
+/** A provider canopy registers itself with (Descript): nothing to fill in, only Remove. */
+function SelfRegisteringCard({ workspace, app, onRemoved }: {
+  workspace: string
+  app: ConnectionAppOut
+  onRemoved: (provider: string) => Promise<ConnectionAppOut | undefined>
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function remove() {
+    if (!window.confirm(`Disconnect ${app.title}? This disconnects ${plural(app.connection_count, 'connection')}. People can connect again.`)) return
+    setBusy(true)
+    setError('')
+    try {
+      await removeConnectionApp(workspace, app.provider)
+      await onRemoved(app.provider)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not remove the app.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="space-y-3 rounded-xl border border-border bg-card p-5" data-testid={`connection-app-${app.provider}`}>
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-sm font-semibold text-foreground">{app.title}</h3>
+        <span className="text-[12px] text-success">Ready</span>
+      </div>
+      <p className="text-[12px] text-muted-foreground">
+        Nothing to set up. People connect their own {app.title} account in their Settings.
+      </p>
+      {error && <p role="status" className="text-[13px] text-destructive">{error}</p>}
+      {app.configured && (
+        <Button type="button" size="sm" variant="outline" aria-label={`Remove ${app.title}`} disabled={busy} onClick={() => void remove()}>
+          Remove
+        </Button>
+      )}
+    </section>
+  )
 }
 
 function AppCard({

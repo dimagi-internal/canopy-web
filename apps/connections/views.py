@@ -188,7 +188,9 @@ def connections_start(request: HttpRequest, provider: str, workspace: str) -> Ht
     try:
         app = (services.app_serving if screens else services.app_for)(workspace, provider)
     except services.NotConfigured:
-        return _land(request, return_to, provider, "error", "not_configured")
+        if short_lived or not providers.get_class(provider).register_url:
+            return _land(request, return_to, provider, "error", "not_configured")
+        app = None  # canopy registers this workspace's client itself, below, once the connect can go ahead
     if short_lived:
         # A grant that renews holds a refresh token, which is never handed to a turn: screens only.
         if not temporary.supported(provider) or (temporary.renews(provider) and not screens):
@@ -214,8 +216,17 @@ def connections_start(request: HttpRequest, provider: str, workspace: str) -> Ht
         services.owner_keyset(owner[0], owner_obj, request.user)
     except services.ConnectionError as e:  # no vault key: nothing to seal to, so nothing is begun
         return _land(request, return_to, provider, "error", e.code, setup=services.VAULT_KEY_SETUP)
+    redirect_uri = _redirect_uri(request, provider, workspace)
+    if app is None:
+        try:
+            app = services.app_or_register(workspace, provider, redirect_uri, by=request.user)
+        except services.NotConfigured:
+            return _land(request, return_to, provider, "error", "not_configured")
+        except providers.ProviderError as e:
+            services.log_registration_failed(provider, by=request.user, error=e)
+            return _land(request, return_to, provider, "error", "provider_error")
     url = services.begin(request.session, app=app, owner=owner,
-                         redirect_uri=_redirect_uri(request, provider, workspace), return_to=return_to,
+                         redirect_uri=redirect_uri, return_to=return_to,
                          lend_minutes=lend_minutes, owner_turns_only=not slug and params.get("owner_turns_only") == "1",
                          for_agent=for_agent if not slug and _SLUG.fullmatch(for_agent) else "")
     return HttpResponseRedirect(url)
