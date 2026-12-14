@@ -175,6 +175,25 @@ export async function setMemberRole(slug: string, userId: number, role: MemberRo
   return res.data as unknown as MemberOut
 }
 
+/** Put an app member in one app at an app role (adds the app, or changes their role in it). */
+export async function setAppMemberApp(slug: string, userId: number, appKey: string, appRole: string): Promise<MemberOut> {
+  const res = await apiV2.PUT('/api/workspaces/{slug}/members/{user_id}/apps/{app_key}', {
+    params: { path: { slug, user_id: userId, app_key: appKey } },
+    body: { app_role: appRole },
+  })
+  ensureOk(res, 'Failed to change their app role')
+  return res.data as unknown as MemberOut
+}
+
+/** Take an app member out of one app. `null` when that was their last app: they are no longer in the workspace. */
+export async function removeAppMemberApp(slug: string, userId: number, appKey: string): Promise<MemberOut | null> {
+  const res = await apiV2.DELETE('/api/workspaces/{slug}/members/{user_id}/apps/{app_key}', {
+    params: { path: { slug, user_id: userId, app_key: appKey } },
+  })
+  ensureOk(res, 'Failed to take them out of the app')
+  return res.response.status === 204 ? null : (res.data as unknown as MemberOut)
+}
+
 export async function listInvites(slug: string): Promise<InviteOut[]> {
   const res = await apiV2.GET('/api/workspaces/{slug}/invites/', {
     params: { path: { slug } },
@@ -183,10 +202,13 @@ export async function listInvites(slug: string): Promise<InviteOut[]> {
   return res.data as unknown as InviteOut[]
 }
 
-export async function createInvite(slug: string, email: string, role: InviteRole): Promise<InviteOut> {
+/** An app member's invite names its apps, `{ "<app key>": "<app role>" }`; any other role names none. */
+export async function createInvite(
+  slug: string, email: string, role: InviteRole, apps?: Record<string, string>,
+): Promise<InviteOut> {
   const res = await apiV2.POST('/api/workspaces/{slug}/invites/', {
     params: { path: { slug } },
-    body: { email, role },
+    body: apps ? { email, role, scope: { apps } } : { email, role },
   })
   ensureOk(res, 'Failed to create invite')
   return res.data as InviteOut

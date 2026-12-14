@@ -31,6 +31,34 @@ function Centered({ children }: { children: ReactNode }): JSX.Element {
   )
 }
 
+/** What the invite is to: the workspace at a role, or, for an app member, the apps they will use. */
+function InvitedTo({ preview }: { preview: InvitePreviewOut }): JSX.Element {
+  const apps = preview.apps ?? []
+  if (apps.length > 0) {
+    return (
+      <>
+        <h1 className="mb-2 text-lg font-semibold text-foreground">
+          You&apos;ve been invited to use {apps.map((a) => a.label).join(', ')}
+        </h1>
+        <p className="mb-6 text-sm text-muted-foreground">
+          in {preview.workspace_display_name} on Canopy. You will see {apps.length === 1 ? 'that app' : 'those apps'} and
+          nothing else of the workspace.
+        </p>
+      </>
+    )
+  }
+  return (
+    <>
+      <h1 className="mb-2 text-lg font-semibold text-foreground">
+        You&apos;ve been invited to {preview.workspace_display_name}
+      </h1>
+      <p className="mb-6 text-sm text-muted-foreground">
+        as <span className="capitalize">{memberRoleWord(preview.role)}</span>
+      </p>
+    </>
+  )
+}
+
 export function InviteAcceptPage(): JSX.Element | null {
   const { token } = useParams()
   const auth = useAuth()
@@ -60,7 +88,9 @@ export function InviteAcceptPage(): JSX.Element | null {
     setAccepting(true)
     try {
       const ws = await acceptInvite(token)
-      navigate(scopedPath(ws.slug, ''), { replace: true })
+      // An app member of one app lands in it: it is all of the workspace they can open.
+      const apps = state.kind === 'preview' ? (state.preview.apps ?? []) : []
+      navigate(scopedPath(ws.slug, apps.length === 1 ? `/apps/${apps[0].key}` : ''), { replace: true })
     } catch (e) {
       if (e instanceof ApiError && e.status === 403) {
         setState({ kind: 'mismatch' })
@@ -130,12 +160,7 @@ export function InviteAcceptPage(): JSX.Element | null {
   if (auth.status !== 'authenticated') {
     return (
       <Centered>
-        <h1 className="mb-2 text-lg font-semibold text-foreground">
-          You&apos;ve been invited to {preview.workspace_display_name}
-        </h1>
-        <p className="mb-6 text-sm text-muted-foreground">
-          as <span className="capitalize">{memberRoleWord(preview.role)}</span>
-        </p>
+        <InvitedTo preview={preview} />
         <a
           href={loginHref(currentPath)}
           className="inline-block rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
@@ -148,12 +173,7 @@ export function InviteAcceptPage(): JSX.Element | null {
 
   return (
     <Centered>
-      <h1 className="mb-2 text-lg font-semibold text-foreground">
-        You&apos;ve been invited to {preview.workspace_display_name}
-      </h1>
-      <p className="mb-6 text-sm text-muted-foreground">
-        as <span className="capitalize">{memberRoleWord(preview.role)}</span>
-      </p>
+      <InvitedTo preview={preview} />
       <Button onClick={() => void handleAccept()} disabled={accepting}>
         {accepting ? 'Accepting…' : 'Accept invite'}
       </Button>

@@ -35,6 +35,7 @@ import {
   type InstalledApp,
 } from '@/api/workspaceApps'
 import { listMembers, type MemberOut } from '@/api/workspaces'
+import { AppMembers } from './WorkspaceAppMembers'
 import { AddPeoplePicker, type Candidate } from '@/components/people/AddPeoplePicker'
 import { roleOptions } from '@/components/people/roles'
 import { useScopedPath } from '@/lib/scopedLinks'
@@ -247,6 +248,7 @@ export default function WorkspaceAppCustomizePage() {
 
       {app.may_manage && <Publishers workspace={workspace} app={app} />}
       {mayGrant && <Maintainers workspace={workspace} app={app} />}
+      {mayGrant && app.may_maintain && <AppMembers workspace={workspace} app={app} />}
       <OfferedAgents app={app} />
       {roleAllows(role, 'integrations') && <Privacy workspace={workspace} app={app} />}
     </div>
@@ -744,7 +746,7 @@ export function Maintainers({ workspace, app }: { workspace: string; app: Instal
       </ul>
       <AddPeoplePicker candidates={candidates} loading={members === null} options={roleOptions(roles)}
         onAdd={(email, role) => addGrant(workspace, app.key, email, role).then(load)} />
-      <p className="mt-1 text-xs text-muted-foreground">To let someone publish new versions, use <b>Who can publish new versions</b> above. Only members of this workspace are listed. Add someone to the workspace first to give them a role here.</p>
+      <p className="mt-1 text-xs text-muted-foreground">To let someone publish new versions, use <b>Who can publish new versions</b> above. Only members of this workspace are listed. For someone outside it, invite them under <b>App members</b> below.</p>
     </Section>
   )
 }

@@ -18,6 +18,8 @@ import {
   type MemberRole,
 } from '@/api/workspaces'
 import { AddPersonForm, PeopleTable, type PersonRow } from '@/components/people/PeopleTable'
+import { InviteAppMemberForm, type InvitableApp } from '@/components/people/InviteAppMemberForm'
+import { getInstalledApp, listInstalledApps } from '@/api/workspaceApps'
 import { roleOptions } from '@/components/people/roles'
 import { WorkspaceAgentDefaults } from '@/components/agents/WorkspaceAgentDefaults'
 import { MemberLearningModeSection } from '@/components/people/MemberLearningMode'
@@ -25,17 +27,11 @@ import { WorkspaceCoachesSection } from '@/components/people/WorkspaceCoaches'
 import { scopedPath } from '@/lib/scopedLinks'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { grantableRoles, isAppMember, mayManageMember, memberRoleWord, roleAllows, ROLE_RANK, type Capability, type WorkspaceRole } from '@/lib/workspaceRoles'
-import { emailOutcomeText, inviteExpiryLabel, isInviteOutstanding, isInvitePending, type EmailStatus } from './workspaceInvites'
+import { emailOutcomeText, inviteExpiryLabel, inviteLink, isInviteOutstanding, isInvitePending, type EmailStatus } from './workspaceInvites'
 import { ApiError } from '@/api/problem'
 import { PageHeader } from '@/components/PageHeader'
 
 
-// The absolute, copy-pasteable accept link — the same one the email carries,
-// and the fallback whenever the email did not go out.
-function inviteLink(token: string): string {
-  const base = (import.meta.env.BASE_URL || '/').replace(/\/$/, '')
-  return `${window.location.origin}${base}/invite/${token}`
-}
 
 // What each workspace role may do, as a table read off MINIMUM_ROLE (the mirror
 // of apps/workspaces/permissions.py), so it cannot drift from what the server
@@ -123,6 +119,23 @@ export function WorkspaceMembersPage(): JSX.Element | null {
       cancelled = true
     }
   }, [slug, navigate])
+
+  // The apps I may invite someone to use as an app member: those I maintain that have an app
+  // role an app member can hold. Asked only of someone who manages members.
+  const [invitableApps, setInvitableApps] = useState<InvitableApp[]>([])
+  useEffect(() => {
+    if (!slug || !canManage) return
+    let cancelled = false
+    listInstalledApps(slug)
+      .then((summaries) => Promise.all(summaries.map((a) => getInstalledApp(slug, a.key).catch(() => null))))
+      .then((apps) => {
+        if (cancelled) return
+        setInvitableApps(apps.flatMap((a) => (a && a.may_maintain && (a.app_member_roles ?? []).length
+          ? [{ key: a.key, name: a.name, roles: a.app_member_roles ?? [] }] : [])))
+      })
+      .catch(() => { if (!cancelled) setInvitableApps([]) })
+    return () => { cancelled = true }
+  }, [slug, canManage])
 
   // Search by name, address or role; sort by name (the default) or by role, highest first.
   const [query, setQuery] = useState('')
@@ -321,6 +334,19 @@ export function WorkspaceMembersPage(): JSX.Element | null {
             busyLabel="Sending…"
             placeholder="teammate@example.com"
           />
+          {invitableApps.length > 0 && (
+            <div className="mt-5 border-t border-border pt-4">
+              <h3 className="mb-1 text-sm font-semibold text-foreground">Invite someone to use one app</h3>
+              <p className="mb-3 text-[13px] text-muted-foreground">
+                An app member sees only that app, at the app role you choose, and nothing else of this workspace.
+              </p>
+              <InviteAppMemberForm
+                workspace={slug}
+                apps={invitableApps}
+                onInvited={(inv) => setInvites((prev) => [inv, ...(prev ?? []).filter((i) => i.id !== inv.id)])}
+              />
+            </div>
+          )}
 
           {created && (
             <div
@@ -383,7 +409,16 @@ export function WorkspaceMembersPage(): JSX.Element | null {
                 return (
                   <TableRow key={inv.id}>
                     <TableCell className="whitespace-normal text-foreground">{inv.email}</TableCell>
-                    <TableCell className="capitalize">{memberRoleWord(inv.role)}</TableCell>
+                    <TableCell>
+                      <span className="capitalize">{memberRoleWord(inv.role)}</span>
+                      {isAppMember(inv.role) && (
+                        <div className="text-[11px] text-muted-foreground">
+                          {Object.entries((inv.scope as { apps?: Record<string, string> } | undefined)?.apps ?? {})
+                            .map(([key, r]) => `${invitableApps.find((a) => a.key === key)?.name ?? key} (${r})`)
+                            .join(', ')}
+                        </div>
+                      )}
+                    </TableCell>
                     <TableCell className={live ? 'text-muted-foreground' : 'text-warning'}>
                       {inviteExpiryLabel(inv)}
                     </TableCell>

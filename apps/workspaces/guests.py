@@ -61,13 +61,19 @@ def register(kind: str, validate: Callable, describe: Callable | None = None) ->
         _DESCRIBERS[kind] = describe
 
 
-def describe(workspace: str, scope: dict | None) -> str:
-    """An app member's line on the members list: "App member: Home (household)"."""
-    parts: list[str] = []
+def parts(workspace: str, scope: dict | None) -> list[str]:
+    """What an app member's scope names, one entry each: ["Home (household)"]."""
+    out: list[str] = []
     for kind, entries in (scope or {}).items():
         fn = _DESCRIBERS.get(kind)
-        parts += fn(workspace, entries) if fn else [f"{k} ({v})" for k, v in (entries or {}).items()]
-    return "App member: " + ", ".join(parts) if parts else "App member"
+        out += fn(workspace, entries) if fn else [f"{k} ({v})" for k, v in (entries or {}).items()]
+    return out
+
+
+def describe(workspace: str, scope: dict | None) -> str:
+    """An app member's line on the members list: "App member: Home (household)"."""
+    named = parts(workspace, scope)
+    return "App member: " + ", ".join(named) if named else "App member"
 
 
 def validate_scope(workspace: str, scope, *, by=None) -> dict:

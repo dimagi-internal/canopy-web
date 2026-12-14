@@ -1062,6 +1062,39 @@ def remove_member(*, workspace: Workspace, user_id, by=None) -> None:
     _guarded_owner_mutation(workspace=workspace, user_id=user_id, mutate=_mutate)
 
 
+def set_app_member_app(*, workspace: Workspace, user_id, app_key: str, app_role: str | None,
+                       by=None) -> WorkspaceMembership | None:
+    """Change what an APP MEMBER (a guest) holds in ONE app: `app_role` puts them in `app_key` at
+    that app role (adding the app, or changing its role); None takes them out of it. Their other
+    apps are untouched. Taking them out of their last app removes them from the workspace
+    (`remove_member`, with its sweep) and returns None: an app member in for nothing is no one.
+
+    What they reach in an app is read live from this scope (`guest_app_role`, the session
+    tenant leg, `app_role` access lines), so the change holds at once with nothing to sweep.
+    Whether `app_role` is one the app declares and `by` may maintain the app is the caller's
+    (`guests.validate_scope`). `MemberError('not_found')` if they are not here at all,
+    `MemberError('invalid_role')` if they are a full member: a role, not a scope, says what
+    they reach."""
+    with transaction.atomic():
+        m = (WorkspaceMembership.objects.select_for_update()  # authz-exempt: the TARGET's row
+             .filter(workspace=workspace, user_id=user_id).first())
+        if m is None:
+            raise MemberError("not_found")
+        if m.role != _GUEST:
+            raise MemberError("invalid_role")
+        apps = dict((m.scope or {}).get("apps") or {})
+        if app_role is None:
+            apps.pop(app_key, None)
+        else:
+            apps[app_key] = app_role
+        if not apps:
+            remove_member(workspace=workspace, user_id=user_id, by=by)
+            return None
+        m.scope = {**(m.scope or {}), "apps": apps}
+        m.save(update_fields=["scope"])
+        return m
+
+
 def add_tree_member(*, workspace: Workspace, user_id, role: str, visible: set[str], by=None) -> WorkspaceMembership:
     """Add someone who is ALREADY in `workspace`'s tree to it directly, at `role`
     — the fix for a gap the member tree shows (an editor of the org who is not

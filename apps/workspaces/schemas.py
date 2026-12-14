@@ -206,6 +206,12 @@ class MemberRoleUpdateIn(StrictModel):
     role: Role
 
 
+class AppMemberAppIn(StrictModel):
+    # The app role the app member holds in this one app: one the app declares, never
+    # `maintainer`, `member` or `public`.
+    app_role: str = Field(min_length=1, max_length=80)
+
+
 class MemberAddIn(StrictModel):
     # Someone already in this workspace's tree, added here directly — no invite.
     user_id: int
@@ -281,6 +287,13 @@ class InviteOut(StrictModel):
 InviteStatus = Literal["pending", "expired", "revoked", "accepted"]
 
 
+class InviteAppOut(StrictModel):
+    """One app an app-member invite opens: its key and how it reads, "Home (household)"."""
+
+    key: str
+    label: str
+
+
 class InvitePreviewOut(StrictModel):
     """Pre-auth invite preview — deliberately minimal disclosure. For any
     non-pending status, workspace_slug/workspace_display_name/role stay None:
@@ -292,6 +305,9 @@ class InvitePreviewOut(StrictModel):
     workspace_slug: str | None = None
     workspace_display_name: str | None = None
     role: str | None = None
+    # A pending app-member invite: the apps it opens, so the page says what they are invited to
+    # use and accepting lands in the app. Empty for any other invite.
+    apps: list[InviteAppOut] = []
 
 
 class MyInviteOut(StrictModel):

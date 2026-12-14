@@ -317,7 +317,14 @@ def test_a_guest_invite_needs_a_scope_the_app_declares_and_an_inviter_who_runs_t
     assert r.status_code == 201 and r.json()["role"] == "app_member"
     # The email says what they are invited to: the app and its role, never "as guest".
     sent = next(m for m in reversed(mail.outbox) if m.to == ["g2@jacksonhome.org"])
-    assert "as an app member of Household (assistant)." in sent.body and "guest" not in sent.body
+    assert "invited you to use Household (assistant) on Canopy, in the Guard workspace." in sent.body
+    assert "nothing else of the workspace" in sent.body and "guest" not in sent.body
+    assert sent.subject.endswith("invited you to use Household (assistant) on Canopy")
+    # The page the link opens says the same before sign-in, and names the app to land in.
+    token = WorkspaceInvite.objects.get(email="g2@jacksonhome.org").token
+    preview = _client(world["guest"]).get(f"/api/workspaces/invites/{token}/preview").json()
+    assert preview["role"] == "app_member"
+    assert preview["apps"] == [{"key": "household", "label": "Household (assistant)"}]
     # `guest` stays an input alias of `app_member`, and makes the same stored row.
     r = invite(admin, {"apps": {"household": "assistant"}}, role="guest", email="g3@jacksonhome.org")
     assert r.status_code == 201 and r.json()["role"] == "app_member"
@@ -345,3 +352,57 @@ def test_removing_a_guest_shuts_their_app(world):
     assert guest.get("/api/workspace-apps/guardws/household").status_code == 200
     assert owner.delete(f"/api/workspaces/guardws/members/{world['guest'].pk}/").status_code == 204
     assert guest.get("/api/workspace-apps/guardws/household").status_code == 404
+
+
+# ---- one app at a time ----------------------------------------------------------------------
+
+
+def _apps_url(world, key="household", user=None):
+    return f"/api/workspaces/guardws/members/{(user or world['guest']).pk}/apps/{key}"
+
+
+def _scope(world):
+    return WorkspaceMembership.objects.get(user=world["guest"], workspace=world["ws"]).scope  # authz-exempt: the test's own check
+
+
+def test_an_app_member_is_put_in_another_app_or_given_another_app_role_one_app_at_a_time(world):
+    owner = _client(world["owner"])
+    r = owner.put(_apps_url(world, "secretapp"), {"app_role": "keeper"}, content_type=J)
+    assert r.status_code == 200, r.content
+    assert r.json()["scope"] == {"apps": {"household": "assistant", "secretapp": "keeper"}}
+    assert r.json()["label"] == "App member: Household (assistant), Secret (keeper)"
+    # The new app opens at once: read live from the scope.
+    assert app_access.guest_role_for(world["guest"], world["secretapp"]) == "keeper"
+    # A role the app does not declare, or one nobody is given by name, is refused; nothing changes.
+    for bad in ("assistant", "maintainer", "member", "public"):
+        assert owner.put(_apps_url(world, "secretapp"), {"app_role": bad}, content_type=J).status_code == 422
+    assert owner.put(_apps_url(world, "nope"), {"app_role": "keeper"}, content_type=J).status_code == 422
+    assert _scope(world) == {"apps": {"household": "assistant", "secretapp": "keeper"}}
+
+
+def test_putting_an_app_member_in_an_app_needs_the_right_to_run_it_and_never_touches_a_full_member(world):
+    # An editor manages nothing here; an admin can; a full member has no scope to change.
+    assert _client(world["editor"]).put(_apps_url(world), {"app_role": "assistant"},
+                                        content_type=J).status_code == 403
+    assert _client(world["admin"]).put(_apps_url(world), {"app_role": "assistant"},
+                                       content_type=J).status_code == 200
+    r = _client(world["owner"]).put(_apps_url(world, user=world["editor"]), {"app_role": "assistant"},
+                                    content_type=J)
+    assert r.status_code == 422
+    assert WorkspaceMembership.objects.get(user=world["editor"], workspace=world["ws"]).scope == {}  # authz-exempt: the test's own check
+    assert _client(world["owner"]).delete(_apps_url(world, user=world["editor"])).status_code == 422
+    assert wsvc.is_member(world["editor"], "guardws")
+
+
+def test_taking_an_app_member_out_of_one_app_keeps_the_others_and_out_of_the_last_removes_them(world):
+    owner, guest = _client(world["owner"]), _client(world["guest"])
+    assert owner.put(_apps_url(world, "secretapp"), {"app_role": "keeper"}, content_type=J).status_code == 200
+    r = owner.delete(_apps_url(world, "household"))
+    assert r.status_code == 200 and r.json()["scope"] == {"apps": {"secretapp": "keeper"}}
+    assert guest.get("/api/workspace-apps/guardws/household").status_code == 404
+    assert guest.get("/api/workspace-apps/guardws/secretapp").status_code == 200
+    # Out of the last one: no longer in the workspace at all, swept like any removal.
+    assert owner.delete(_apps_url(world, "secretapp")).status_code == 204
+    assert not WorkspaceMembership.objects.filter(user=world["guest"]).exists()
+    assert guest.get("/api/workspace-apps/guardws/secretapp").status_code == 404
+    assert owner.delete(_apps_url(world, "secretapp")).status_code == 404

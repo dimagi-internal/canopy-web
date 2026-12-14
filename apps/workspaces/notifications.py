@@ -69,18 +69,28 @@ def email_invite(*, invite: WorkspaceInvite) -> str:
     """
     if recently_emailed(invite):
         return "throttled"
-    # An app member is in for named apps, not the workspace: say which, and at what app role.
-    as_what = (guests.describe(invite.workspace_id, invite.scope).replace("App member: ", "an app member of ", 1)
-               if invite.role == WorkspaceMembership.GUEST else invite.role)
     workspace = invite.workspace
     inviter = invite.invited_by
     inviter_name = (inviter.get_full_name() or "").strip() or inviter.email
     link = invite_link(invite)
     expires = timezone.localtime(invite.expires_at).strftime("%-d %B %Y")
-    subject = f"{inviter_name} invited you to {workspace.display_name} on Canopy"
+    # An app member is in for named apps, not the workspace: say which apps, at which app role,
+    # and that nothing else of the workspace comes with them.
+    apps = guests.parts(invite.workspace_id, invite.scope) if invite.role == WorkspaceMembership.GUEST else []
+    if apps:
+        named = ", ".join(apps)
+        rest = f"You will see {'that app' if len(apps) == 1 else 'those apps'} and nothing else of the workspace."
+        subject = f"{inviter_name} invited you to use {named} on Canopy"
+        offer = f"invited you to use {named} on Canopy, in the {workspace.display_name} workspace. {rest}"
+        offer_html = (f"invited you to use <strong>{escape(named)}</strong> on Canopy, in the "
+                      f"{escape(workspace.display_name)} workspace. {escape(rest)}")
+    else:
+        subject = f"{inviter_name} invited you to {workspace.display_name} on Canopy"
+        offer = f"invited you to join the {workspace.display_name} workspace on Canopy as {invite.role}."
+        offer_html = (f"invited you to join the <strong>{escape(workspace.display_name)}</strong> workspace "
+                      f"on Canopy as {escape(invite.role)}.")
     text = (
-        f"{inviter_name} ({inviter.email}) invited you to join the "
-        f"{workspace.display_name} workspace on Canopy as {as_what}.\n\n"
+        f"{inviter_name} ({inviter.email}) {offer}\n\n"
         f"Accept the invite:\n{link}\n\n"
         f"Sign in with the Google account for {invite.email} — the invite only "
         f"works for that address. If you don't have a Canopy account yet, "
@@ -88,9 +98,7 @@ def email_invite(*, invite: WorkspaceInvite) -> str:
         f"This link expires on {expires}. If you weren't expecting it, ignore this email.\n"
     )
     html = (
-        f"<p>{escape(inviter_name)} ({escape(inviter.email)}) invited you to join the "
-        f"<strong>{escape(workspace.display_name)}</strong> workspace on Canopy as "
-        f"{escape(as_what)}.</p>"
+        f"<p>{escape(inviter_name)} ({escape(inviter.email)}) {offer_html}</p>"
         f'<p><a href="{escape(link)}" style="display:inline-block;padding:10px 18px;'
         f"background:#c2410c;color:#ffffff;border-radius:6px;text-decoration:none;"
         f'font-weight:600">Accept the invite</a></p>'

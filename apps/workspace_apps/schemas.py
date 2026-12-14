@@ -182,6 +182,9 @@ class InstallationOut(InstallationSummaryOut):
     agents: list[AppAgentOut] = []
     #: What a member page may send to a site that frames it (`canopy.host.emit`), as the manifest declares.
     host_events: list[dict[str, Any]] = []
+    #: The app roles an app member may be invited to or given here (`access.app_member_roles`), for
+    #: someone who maintains the app; empty otherwise.
+    app_member_roles: list[str] = []
 
 
 class PublicAppOut(Schema):

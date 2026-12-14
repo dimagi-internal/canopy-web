@@ -133,6 +133,12 @@ def is_guest_of(user, installation: AppInstallation) -> bool:
     return guest_role_for(user, installation) is not None
 
 
+def app_member_roles(manifest: dict) -> list[str]:
+    """The app roles an app member may hold in an app with this manifest: every role it declares
+    but the ones nobody is given by name (`NOT_FOR_LINES`). What `validate_guest_apps` accepts."""
+    return sorted(r for r in (manifest.get("roles") or {}) if r not in NOT_FOR_LINES)
+
+
 def validate_guest_apps(workspace: str, entries: dict, by) -> dict:
     """What a guest scope's `apps` may name (`workspaces.guests.validate_scope`): each an app
     installed here, at a role its manifest declares (never `maintainer`, `member` or
@@ -143,7 +149,7 @@ def validate_guest_apps(workspace: str, entries: dict, by) -> dict:
         if inst is None:
             raise guests.ScopeError(f"no app {key!r} in {workspace!r}")
         declared = inst.manifest.get("roles") or {}
-        if not isinstance(role, str) or role in NOT_FOR_LINES or role not in declared:
+        if not isinstance(role, str) or role not in app_member_roles(inst.manifest):
             raise guests.ScopeError(f"app {key!r} has no role {role!r} an app member can hold "
                                     f"(it declares: {', '.join(sorted(declared)) or 'none'})")
         if by is None or not may_maintain(by, inst):
