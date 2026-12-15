@@ -8,7 +8,7 @@ SHARED = {
     "salesforce": {"required_scopes": ("api", "refresh_token"), "rotates_refresh_token": True},
     "google": {"required_scopes": ("openid", "https://www.googleapis.com/auth/userinfo.email"),
                "rotates_refresh_token": False},
-    "descript": {"required_scopes": ("openid", "mcp:call_tool"), "rotates_refresh_token": True},
+    "descript": {"required_scopes": (), "rotates_refresh_token": True},
 }
 
 
