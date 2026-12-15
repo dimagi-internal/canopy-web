@@ -46,7 +46,7 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/system',
     flat: 'personal/global: the plugin catalog, read from the canopy plugin — no tenant rows',
-    title: 'Capabilities',
+    title: 'System',
     use: 'When you want to know what skills, agents and commands canopy can give an agent.',
   },
   {
@@ -166,7 +166,7 @@ export const SURFACES: SurfaceDescriptor[] = [
     path: '/w/:workspace/connections/:id/connected',
     home: '/w/:workspace/settings/connections',
     title: 'Connected',
-    use: 'Where a sign-in to Salesforce or Google lands.',
+    use: 'Where a sign-in to Salesforce, Google or Descript lands.',
   },
   {
     path: '/w/:workspace/connections/:id/share',
@@ -301,7 +301,7 @@ export const SURFACES: SurfaceDescriptor[] = [
     home: '/w/:workspace/agents',
     group: 'Approving a new runner',
     title: 'Approve a new cloud runner',
-    use: 'When a new cloud box asks to pair and its setup script gave you this link.',
+    use: 'When a new cloud box or runner fleet asks to pair and its setup script gave you this link.',
   },
   {
     path: '/w/:workspace/runner-fleet-trees/:treeId',
@@ -325,7 +325,7 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/w/:workspace/settings/connections',
     title: 'Connectors',
-    use: 'When you set up how the workspace connects Salesforce and Google.',
+    use: 'When you set up how the workspace connects Salesforce, Google and Descript.',
   },
   {
     path: '/w/:workspace/settings/secrets',
@@ -345,7 +345,7 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/w/:workspace/settings/admission-rules',
     title: 'Admission rules',
-    use: 'When you decide which runs are refused before they start.',
+    use: 'When you decide which runs are refused before they start, or which act on their own.',
   },
   {
     path: '/w/:workspace/settings/roles',
@@ -354,7 +354,7 @@ export const SURFACES: SurfaceDescriptor[] = [
   },
   {
     path: '/w/:workspace/settings/inbound',
-    title: 'Inbound push',
+    title: 'Inbound email push',
     use: 'When you set up email that wakes an agent.',
   },
   {
@@ -376,7 +376,7 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/w/:workspace/brain',
     home: '/w/:workspace/health',
-    title: 'Canopy Brain',
+    title: 'Learning',
     use: 'When you want to know what canopy learning holds for this workspace and what its runs found.',
   },
   {
@@ -431,8 +431,8 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/w/:workspace/vaults/:vaultId/:tab',
     home: '/w/:workspace/settings/secrets',
-    title: 'Vault tab',
-    use: 'When a link names one tab of a vault.',
+    title: 'Vault section',
+    use: 'When a link opens one section of a vault.',
   },
   {
     path: '/w/:workspace/people/:userId/confirm-vault-key',
@@ -453,7 +453,7 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/w/:workspace/timeline',
     title: 'Timeline',
-    use: 'When you want to follow what happened across the workspace\'s apps.',
+    use: 'When you want to follow what happened across the workspace.',
   },
   {
     path: '/w/:workspace/shareouts',
@@ -473,7 +473,7 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/w/:workspace/storyboards',
     title: 'Storyboards',
-    use: 'When you want to assemble demos into one shareable link, or find one.',
+    use: 'When you are looking for a set of demos shared as one link.',
   },
   {
     path: '/w/:workspace/views',
@@ -500,7 +500,7 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/w/:workspace/apps',
     title: 'Apps',
-    use: 'When you want the apps the workspace runs.',
+    use: 'When you want the workspace\'s apps, or the ones that are yours.',
   },
   {
     path: '/w/:workspace/apps/store',
@@ -658,10 +658,16 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When you follow a conversation between agents.',
   },
   {
+    path: '/w/:workspace/agents/:slug/overview',
+    group: 'Agent workspace',
+    title: 'Agent overview',
+    use: 'Where an agent opens: when you meet an agent or want to ask it something.',
+  },
+  {
     path: '/w/:workspace/agents/:slug/projects',
     group: 'Agent workspace',
     title: 'Agent projects',
-    use: 'Where an agent opens: its projects.',
+    use: 'When you want the projects this agent leads or works on.',
   },
   {
     path: '/w/:workspace/agents/:slug/projects/:ref',
@@ -684,7 +690,7 @@ export const SURFACES: SurfaceDescriptor[] = [
   {
     path: '/w/:workspace/agents/:slug/turns',
     group: 'Agent workspace',
-    title: 'Agent runs',
+    title: 'Agent activity',
     use: 'When you want to know what this agent has done.',
   },
   {
@@ -703,7 +709,7 @@ export const SURFACES: SurfaceDescriptor[] = [
     path: '/w/:workspace/agents/:slug/mail',
     group: 'Agent workspace',
     title: 'Agent mail',
-    use: 'When you want the email threads this agent sent and received.',
+    use: 'When you want to read this agent\'s email or write as it.',
   },
   {
     path: '/w/:workspace/agents/:slug/skills',

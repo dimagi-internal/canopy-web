@@ -52,9 +52,9 @@ active licence. The computer is a `PrivateRunner` linked to the `Runner` (`Priva
   on. For a sensitive-data box, allowlist its agents and leave directed-only off: directed-only would
   leave their routed turns with no taker.
 - A runner has one name, changeable in its Settings. For a cloud box that string is also its host: renaming
-  moves `Runner.host` with it and carries the runner's session records along, and the box's own heartbeat no
-  longer puts the old host back (a laptop's host stays the machine, `user@machine`). The box keeps the name it
-  paired as (`Runner.paired_as`, internal, not shown), and pair-by-role matches on either, so a replaced
+  moves `Runner.host` with it and carries the runner's session records along, and the box's own heartbeat does
+  not put the old host back (a laptop's host stays the machine, `user@machine`). The box keeps the name it
+  paired as (`Runner.paired_as`), and pair-by-role matches on either, so a replaced
   instance re-attaches to a renamed runner.
 
 ## Which workspaces a runner serves (the tenant gate)
@@ -209,17 +209,17 @@ isolates is in its module docstring and `runner/ec2/README.md` § Plain jobs; ho
 [runner-flags-and-schedules.md](runner-flags-and-schedules.md) § Plain jobs; the self check that must print PASS
 on a real box first is in [deploy.md](deploy.md).
 
-### The turn broker (`canopy-turn-broker`, off by default)
+### The turn broker (`canopy-turn-broker`)
 
-The first part of running each agent's turns as a user of its own (`ct-<runner>-<agent>`) instead of the
-runner's user, which holds the box's vault key. `runner/ec2/turn_broker.py` (root, uid from `SO_PEERCRED`)
+Runs each agent's turns as a user of its own (`ct-<runner>-<agent>`) instead of the runner's user, which
+holds the box's vault key. `runner/ec2/turn_broker.py` (root, uid from `SO_PEERCRED`)
 makes the agent's user and starts the turn's relay as it in a unit that cannot see the brokers, the runners'
 config or any runner's home; the turn's environment goes to a file only that user can read, which the relay
 removes before it starts anything. The runner reads the turn's folders through an ACL. A runner uses it only
-with `RUNNER_TURN_USERS=1`, and `--setup-runners` installs it only on a box whose env says so. A spawn the
-broker refuses runs the turn as the runner's child, as before. Not yet ready to turn on: the agent's
-worktree, `~/.claude`, plugins, the canopy CLI, gog, the AWS broker and the egress rules still belong to the
-runner's user, so every turn would fall back.
+with `RUNNER_TURN_USERS=1` (`cloud_runner.TURN_USERS`), and `--setup-runners` installs it only on a box whose
+env says so. A spawn the broker refuses runs the turn as the runner's child. Leave it off: the agent's
+worktree, `~/.claude`, plugins, the canopy CLI, gog, the AWS broker and the egress rules belong to the
+runner's user, so every turn falls back.
 
 ## Opted-in projects (`ProjectOptIn`)
 
@@ -338,8 +338,8 @@ not break:
   clock's `canopy_sessions.runner_leave` job. Each move is an ordinary transfer under the leave's
   starter, so the handoff carries the work and a message sent meanwhile runs on the target after it.
   A session the box no longer reports is the leave's too when a message waits on it.
-- **Running work gets a time limit** (`RunnerLeave.deadline`; `time_limit_minutes` on the route, 30 by
-  default, 0 for none). Starting a leave again keeps the running deadline unless it names a limit, which
+- **Running work gets a time limit** (`RunnerLeave.deadline`; `time_limit_minutes` on the route, default
+  `RunnerLeave.DEFAULT_TIME_LIMIT_MINUTES`, 0 for none). Starting a leave again keeps the running deadline unless it names a limit, which
   then counts from now. Past it, `runner_leave._cut_off` stops what drives each session
   (`control.cut_off_session`, which leaves queued messages alone), and the session moves only once the box
   has reported the run stopped: its files are never packed while the agent writes, and a run that ended
@@ -369,6 +369,13 @@ not break:
   (`runner_leave.owes`): a pack or close still due, or a task that kept the only copy of its work. So an
   old `KEPT` or close-pending handoff off the box keeps `done` false until it is resolved from its
   `transfer_left_open` alert — on purpose: terminating the box would lose that work.
+
+## Which canopy a runner runs
+
+The heartbeat reports `health.canopy_version` (`canopy --version`) and `canopy_plugin_version`
+(`runner/ec2/cloud_runner.py::health_report`, `runner/canopy_runner/canopy_runner/cli_refresh.py::versions`);
+the runner row serves them with `canopy_behind` against `Runner.expected_canopy_version`
+(`RunnerOut.resolve_canopy_behind`). Unknown is null, never behind.
 
 ## Which agents a box may hold
 

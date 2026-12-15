@@ -64,19 +64,7 @@ Pipeline: record the live task definition → build → push to ECR (`labs-jj-ca
 
 ### Post-deploy watch and automatic rollback
 
-A release can pass the target-group health check and still be broken: a DB-pool change that starves requests of connections serves `/health/` fine while the API and chat websockets fail. So once the service is stable on the new task definition, `deploy/aws/post_deploy_watch.py` watches it for 5 minutes (a poll every 30 s) and trips on any of:
-
-| Signal (log group `/ecs/labs-jj-canopy-web`, counted over the watch) | Trips at |
-|---|---|
-| `psycopg_pool.PoolTimeout` | 3 |
-| `Exception in ASGI application` | 15 |
-| `Traceback` | 20 |
-| websocket handler failure (uvicorn `websockets_sansio_impl.py … run_asgi`) or `session socket connect failed` | 10 |
-| `django.request` at ERROR (5xx) | 10 |
-| a target in `labs-jj-canopy-web-tg` `unhealthy` | 3 polls in a row |
-| `https://canopy.dimagi.com/health/` not 200 | 3 polls in a row |
-
-The limits are calibrated on a week of 5-minute slices: the worst clean slice (about twenty deploys among them) was 0 / 7 / 7 / 4 / 2, and the PoolTimeout outage crossed every limit in its first minute. Re-check before changing them: `AWS_PROFILE=labs python -m deploy.aws.post_deploy_watch --start <iso> --end <iso>` prints every slice's counts and whether it trips.
+A release can pass the target-group health check and still be broken: a DB-pool change that starves requests of connections serves `/health/` fine while the API and chat websockets fail. So once the service is stable on the new task definition, `deploy/aws/post_deploy_watch.py` watches it for a few minutes and trips when the log group's error lines (`CATEGORIES`, counted against `THRESHOLDS` over the whole watch), an `unhealthy` target or a failing `/health/` cross a limit; the module docstring and `THRESHOLDS` say what each limit is and how it was set. Re-check before changing them: `AWS_PROFILE=labs python -m deploy.aws.post_deploy_watch --start <iso> --end <iso>` prints every slice's counts and whether it trips.
 
 On a trip the workflow runs `aws ecs update-service --task-definition <the one recorded before the deploy>`, waits for the service to stabilise, and fails the job with what tripped, sample lines and the rollback target in the run summary. That is the one `update-service` outside CloudFormation: the stack's `ImageTag` stays on the release that tripped, and the next deploy's change set moves the service on from there. Migrations stay applied, and the held-back drops never run, so the previous code still finds its columns. Fix forward with a new commit: redeploying the same commit is an empty change set and leaves the rollback in place. If the watch itself cannot read AWS it warns and does not roll back.
 

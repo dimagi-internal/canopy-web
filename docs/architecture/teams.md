@@ -23,7 +23,7 @@ A team is a `Workspace` row with `kind = "team"` whose `parent` is the workspace
 | Projects and recipes | Not shared out, and nothing is shared in. | `apps/agents/services/projects.py`, `apps/recipes/` |
 | Learning | Settings, learners and coaches above do not cover it. | `apps/brain/registry.py`, `apps/brain/learning_reads.py` |
 | Email | Its agents know their own members as senders, nobody else. | `apps/agents/agent_ask.py` |
-| Failures | A failed turn in a team is not handed to the organisation's debugging agent. The team's owners and admins are told which agent failed, by an alert nobody above the team sees. | `apps/harness/auto_debug.py`, `apps/harness/alerts/team_turn.py` |
+| Failures | A failed turn in a team is not handed to the organisation's debugging agent. The team's owners and admins are told which agent failed, by an alert nobody above the team sees. | `apps/harness/auto_debug.py::_in_tree`, `apps/harness/alerts/team_turn.py` |
 
 What does reach it, because it is how the machinery runs and shows nobody anything: a hold or stop on the workspace above, its retention, its runner order, its mail domain, and the connection apps set up there.
 
@@ -43,7 +43,7 @@ What does reach it, because it is how the machinery runs and shows nobody anythi
 
 ## Which machines run its work
 
-A runner serves a team only if the runner's owner may work in the team (`services.runner_tenant_slugs`). The owner of a machine can read what runs on it, so put a team's agents only on machines whose owner is in the team. Someone who administers such a machine without being in the team sees none of the team's sessions through canopy.
+A runner serves a team only if the runner's owner may work in the team (`apps/harness/routing_orders.py::runner_tenant_slugs`). The owner of a machine can read what runs on it, so put a team's agents only on machines whose owner is in the team. Someone who administers such a machine without being in the team sees none of the team's sessions through canopy.
 
 ## What a member can still do
 

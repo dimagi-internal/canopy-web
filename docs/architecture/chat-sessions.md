@@ -226,11 +226,11 @@ thread's anchor and not the session it works in.
 `apps/push/stuck.py` (a tick, no agent and no model in the path) emails and pushes the
 sender of a message that waited too long for a runner, or whose run ended with no answer
 and no stop on record. It says `harness.waiting.explain`'s reason and links the
-conversation. Once per run (the `notified` ledger row), at most one per conversation an
-hour, and one email however many of a person's messages are stuck. An agent's own work,
+conversation. Once per run (the `notified` ledger row), at most one per conversation per
+`stuck.PER_CONVERSATION`, and one email however many of a person's messages are stuck. An agent's own work,
 a refusal (admission has its own notices) and anyone outside the workspace are left out.
-In the lists, a session with a message no runner has taken reads "Waiting to start",
-never "Idle" (`sessionDisplay`).
+In the lists, a session with a message no runner has taken reads as waiting to start,
+never as idle (`sessionDisplay`).
 
 ## Subagents on an `Agent` row
 

@@ -13,9 +13,9 @@ Every entry is an `Entry` with a stable `id` and a `kind`. A new kind of entry i
 by the same component; never a second menu or section.
 
 - **`local`**: an item a local app (on the person's own computer) declares in its manifest
-  (`apps/local_apps/manifest.py::_menu`, e.g. Voice assistant), shown once they turn it on in the app's settings
-  (`local_apps.services.menu_items`). An item may list agents to open it for (`pick: "agent"`; which ones is the
-  person's choice, `LocalAppMenuChoice`, at most `services.MAX_AGENTS`) and links beside them (Meeting).
+  (`apps/local_apps/manifest.py::_menu`), shown once they turn it on in the app's settings
+  (`apps/local_apps/services.py::menu_items`). An item may list agents to open it for (which ones is the person's
+  choice, `LocalAppMenuChoice`, capped by `apps/account_menu/services.py::MAX_AGENTS`) and links beside them.
 - **`workspace`**: a workspace app the person added (`AppMenuPin`), from any workspace they can open it in, with the
   star on its header or Settings → Your menu. It opens the app; when they can open more than one of its pages, those
   are its sub-menu (`pages`), grouped as the app groups them on its own header (`page_menu`, the manifest's `menu`).
