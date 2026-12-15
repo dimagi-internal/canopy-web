@@ -37,6 +37,7 @@ class FakeDescript:
         self.calls: list[tuple[str, dict]] = []
         self.granted = GRANTED
         self.registered, self.refuse = 0, False
+        self.mcp_status = 200
         self.who = {"sub": "user-live-1", "name": "Jo Doe", "email": "Jo@x.test", "email_verified": True}
 
     def _resp(self, body):
@@ -45,8 +46,13 @@ class FakeDescript:
         return r
 
     def post(self, url, data=None, headers=None, timeout=None, allow_redirects=True, json=None):
-        self.calls.append((url, dict(data or json or {})))
         assert allow_redirects is False
+        if url == MCP_URL:
+            assert headers["Authorization"] == "Bearer d-access" and json["method"] == "initialize"
+            r = self._resp({"jsonrpc": "2.0", "id": 1, "result": {}})
+            r.status_code = self.mcp_status
+            return r
+        self.calls.append((url, dict(data or json or {})))
         if url == REGISTER_URL:
             self.registered += 1
             if self.refuse:
@@ -104,8 +110,14 @@ def test_a_person_connects_the_account_they_allowed(descript, user):
     assert (conn.account_id, conn.account_label, conn.instance_url) == ("user-live-1", "jo@x.test", "")
 
 
-def test_a_grant_that_cannot_call_the_mcp_server_is_refused_and_revoked(descript, user):
-    descript.granted = "openid profile offline_access"
+def test_a_grant_whose_scope_names_no_mcp_scope_is_kept_when_the_mcp_server_takes_it(descript, user):
+    descript.granted = "openid profile email offline_access"
+    _connect(user)
+    assert Connection.objects.filter(provider="descript", user=user).exists()
+
+
+def test_a_grant_the_mcp_server_refuses_is_refused_and_revoked(descript, user):
+    descript.mcp_status = 403
     _connect(user)
     assert not Connection.objects.filter(provider="descript").exists()
     url, form = descript.calls[-1]
@@ -156,6 +168,13 @@ def test_an_unverified_email_is_only_a_label(descript):
     descript.who["email_verified"] = False
     got = DescriptProvider().identity(_token())
     assert (got.label, got.email) == ("jo@x.test", "")
+
+
+def test_an_mcp_server_that_is_down_is_not_a_refusal(descript):
+    from apps.connections.providers.base import ProviderUnavailable
+    descript.mcp_status = 503
+    with pytest.raises(ProviderUnavailable):
+        DescriptProvider().identity(_token())
 
 
 def test_an_identity_without_a_subject_is_refused(descript):

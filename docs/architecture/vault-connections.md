@@ -51,7 +51,7 @@ Rules:
 
 ### Descript
 
-A Descript connection is for its MCP server (`apps/connections/providers/descript.py::MCP_URL`): a holder sends the access token there as a bearer, and it reaches the one Descript Drive the person was signed in to when they clicked Allow. Nobody sets Descript up: anyone may register an OAuth client there, so canopy registers the workspace's own at the first connect (`Provider.register_url`, `services.py::app_or_register`) and any member who may connect can start one. Settings offers it in the workspaces that use connections at all. An admin's Remove disconnects everyone but does not stop a later connect. An agent uses it in a turn with `canopy cred connection-token descript --agent <slug>`.
+A Descript connection is for its MCP server (`apps/connections/providers/descript.py::MCP_URL`): a holder sends the access token there as a bearer, and it reaches the one Descript Drive the person was signed in to when they clicked Allow. Nobody sets Descript up: anyone may register an OAuth client there, so canopy registers the workspace's own at the first connect (`Provider.register_url`, `services.py::app_or_register`) and any member who may connect can start one. Settings offers it in the workspaces that use connections at all. An admin's Remove disconnects everyone but does not stop a later connect. An agent uses it in a turn with `canopy cred connection-token descript --agent <slug>`. A Descript grant is checked by what it can do, not by the scopes it names: Descript's token answer does not reliably list the MCP scopes, so the connect checks the userinfo and sends one MCP `initialize` with the new token, and refuses the grant if the MCP server turns it away.
 
 ### Connection audit
 
