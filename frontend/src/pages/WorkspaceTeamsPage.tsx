@@ -66,7 +66,7 @@ export function WorkspaceTeamsPage(): JSX.Element | null {
         <ul className="divide-y divide-border rounded-lg border border-border">
           {teams.map((t) => (
             <li key={t.slug} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-[13px]">
-              <Link to={scopedPath(t.slug, '/agents')} className="min-w-0 flex-1 font-medium text-foreground hover:text-primary">
+              <Link to={scopedPath(t.slug, '/team')} className="min-w-0 flex-1 font-medium text-foreground hover:text-primary">
                 {t.name}
               </Link>
               <span className="text-muted-foreground">{count(t.people, 'person')}, {count(t.agents, 'agent')}</span>

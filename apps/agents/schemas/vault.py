@@ -430,6 +430,9 @@ class VaultKeeperDelegatedOut(StrictModel):
 
     agent: str
     agent_id: str
+    #: What it is sealed under, when not `agent_id`: "team:<slug>" for one lent to the agent's team.
+    #: Trust (endorsements, the record) is still the agent's.
+    binding_id: str = ""
     name: str
     #: This box's key the value is sealed to.
     device_jkt: str

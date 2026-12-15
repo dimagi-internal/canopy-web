@@ -290,6 +290,11 @@ _NOT_THE_AGENTS = {
                       "reads it). It stays where it was made; its readers still need that workspace",
     "approvals.ApprovalRequest": "a decision about its SUBJECT workspace (who may approve it is that "
                                  "workspace's authority); `requested_by_agent` is who asked, kept as history",
+    "agents.TeamCredential": "an account lent to a TEAM, kept on the team; `delegated_by_agent` is the agent "
+                             "whose account was lent (Eva), not one that holds it. An agent leaving the team "
+                             "stops getting it (`team_lending.serves`)",
+    "agents.AgentGoogleMint": "a sign-in of a few minutes; `for_team` is the team an account is being lent to, "
+                              "which stays where it is. The finish checks the team's machines, not the agent's home",
 }
 
 

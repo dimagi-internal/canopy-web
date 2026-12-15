@@ -45,10 +45,27 @@ What does reach it, because it is how the machinery runs and shows nobody anythi
 
 A runner serves a team only if the runner's owner may work in the team (`apps/harness/routing_orders.py::runner_tenant_slugs`). The owner of a machine can read what runs on it, so put a team's agents only on machines whose owner is in the team. Someone who administers such a machine without being in the team sees none of the team's sessions through canopy.
 
+The team's page (`/w/<team>/team`, `GET /api/workspaces/{team}/team`, `apps/agents/api_team.py`) lists the machines its agents run on, by each agent's runner order, leaving out a machine that can never run that agent.
+
+## Lending an account to a team
+
+An owner or admin of a team can lend it a Google account once: their own, or the Google account of an agent they own (`google_mint.lending_agent`). Every agent in the team can then use it, including agents added later, until it is withdrawn (`credentials/team_lending.py`, `models.TeamCredential`). It starts on the team's page or with `POST /api/workspaces/{team}/team/google/lend {account, services}`.
+
+- **The sign-in.** It runs as a delegation to one of the team's agents would (vault.md § Connect your own Google account). The mint row names the team (`AgentGoogleMint.for_team`), and the runner of one of the team's agents finishes it. That runner seals the token to every machine that would hold a delegated credential of the lender's for ANY agent in the team, plus the lender's own vault key (`team_lending.recipients`). Google sends the lender back to the team's page.
+- **Bound to the team.** The value is `zks1`/`zks3` under the binding `team:<slug>` (`team_lending.binding_id`), where an agent's entry has its agent id. A copy for one team cannot be served as another's, or as one agent's entry. It is stored once, on the team, never per agent, and never under a vault key.
+- **Who gets it.** It is part of a runner's resolve, under `delegated`, with `binding_id` and `team` set (`team_lending.resolve_payload`), for any agent of the team while all of these hold:
+  - the agent is still in the team;
+  - the lender is still an owner or admin of the team;
+  - the lending agent, if there is one, is still the lender's;
+  - the machine is one that may hold it for that agent.
+  An agent's own delegated entry of the same name comes first. When an agent leaves, or the lender stops being an admin, it stops at once; there is no copy to delete.
+- **Keeping it.** A machine that holds it re-seals it for the machines waiting for it (`team_lending.keeper_work`, `reseal`). The keeper is given one agent of the team at a time, and judges that agent's waiting machines by that agent's endorsements and signed record. The re-seal goes to the agent's `…/vault-keeper/{agent}/delegated/{name}` route, which finds the team's entry when the agent has none of its own. `team_lending.prune` (run by `manage.py prune_delegated_recipients`) drops machines that may no longer hold it.
+- **Seeing and withdrawing.** The team's page lists each lent account: who lent it, its services, the machines that can open it and those still waiting. Never its value. The lender or an owner or admin of the team withdraws it (`DELETE /api/workspaces/{team}/team/lent/{id}`). As with any delegated credential, revoke it at Google too.
+
 ## What a member can still do
 
 A member can make a public link to something in the team, or post it to Slack, as anywhere else in canopy. Those are their own acts, under their own name. A team keeps others from looking in; it does not stop its members from telling.
 
 ## Tests
 
-`tests/test_teams_never_leak.py` walks every GET as the workspace's owner, admin, superuser and editor and as a canopy operator, and finds nothing of the team, its address included. `tests/test_mail_team_address.py` covers the team address. `tests/test_team_records.py` covers what is written down, counted and refused. `tests/test_teams.py` covers making, adding and leaving.
+`tests/test_teams_never_leak.py` walks every GET as the workspace's owner, admin, superuser and editor and as a canopy operator, and finds nothing of the team, its address included. `tests/test_mail_team_address.py` covers the team address. `tests/test_team_records.py` covers what is written down, counted and refused. `tests/test_teams.py` covers making, adding and leaving. `tests/test_team_lending.py` covers lending an account to a team.

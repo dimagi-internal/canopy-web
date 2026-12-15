@@ -281,6 +281,12 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When a few people and agents need a space nobody else can see into.',
   },
   {
+    path: '/w/:workspace/team',
+    home: '/w/:workspace/settings/teams',
+    title: 'A team',
+    use: 'When you want who is in a team, the machines its agents run on, or to lend its agents a Google account.',
+  },
+  {
     path: '/w/:workspace/members/:userId',
     home: '/w/:workspace/settings/members',
     title: 'A member',

@@ -31,7 +31,7 @@ describe('WorkspaceTeamsPage', () => {
   it('lists my teams', async () => {
     listTeams.mockResolvedValue([{ slug: 'strategy-board-1a2b', name: 'Virtual board', people: 1, agents: 3 }])
     show()
-    expect((await screen.findByText('Virtual board')).getAttribute('href')).toBe('/w/strategy-board-1a2b/agents')
+    expect((await screen.findByText('Virtual board')).getAttribute('href')).toBe('/w/strategy-board-1a2b/team')
     expect(screen.getByText('1 person, 3 agents')).toBeTruthy()
   })
 

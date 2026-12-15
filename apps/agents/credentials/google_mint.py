@@ -164,7 +164,7 @@ def lending_agent(agent, user, account: str) -> Agent | None:
             if a.google_identity() == account]
     if not same:
         return None
-    if agent in same:
+    if agent is not None and agent in same:
         raise MintRefused(422, "own_account", (
             f"{account} is {agent.slug}'s own Google account: connect it in {agent.slug}'s settings instead"))
     if any(a.owner_id != user.pk for a in same):  # every one: naming the account on an agent of yours makes it no more yours
@@ -209,8 +209,8 @@ def start_delegated(agent, *, user, account: str, services=None, session_minutes
             "runner of your own — never another person's laptop. Start one (or wait for one to come "
             "back online), then try again."))
     with transaction.atomic():
-        for old in AgentGoogleMint.objects.select_for_update().filter(agent=agent, delegated_by=user).exclude(
-                status__in=AgentGoogleMint.FINISHED):
+        for old in AgentGoogleMint.objects.select_for_update().filter(
+                agent=agent, delegated_by=user, for_team__isnull=True).exclude(status__in=AgentGoogleMint.FINISHED):
             _fail(old, "superseded", "superseded by a newer sign-in")
         mint = AgentGoogleMint.objects.create(agent=agent, runner=runners[0], requested_by=user,
                                               delegated_by=user, delegated_by_agent=lender, expected_account=account,
@@ -220,9 +220,76 @@ def start_delegated(agent, *, user, account: str, services=None, session_minutes
         return mint
 
 
+def _team():
+    from . import team_lending  # cycle: team_lending -> accounts -> services  # noqa: PLC0415
+
+    return team_lending
+
+
+def start_team(team, *, user, account: str, services=None) -> AgentGoogleMint:
+    """A sign-in for `user`'s own Google `account`, or that of an agent they own, LENT TO A TEAM:
+    stored once (`models.TeamCredential`) and used by every agent in the team, those that join
+    later included, until withdrawn (`team_lending`). For an owner or admin of the team. The
+    sign-in itself finishes on a runner of one of the team's agents, exactly as a delegation to
+    that agent would, and the runner seals the token to the machines of every agent in the team."""
+    team_lending = _team()
+    account = (account or "").strip().lower()
+    if not _ACCOUNT.match(account) or len(account) > 200:
+        raise MintRefused(422, "bad_account", "name the Google account you will sign in with (you@gmail.com)")
+    try:
+        services = google_oauth.delegated_services(services)
+    except ValueError as exc:
+        raise MintRefused(422, "bad_services", str(exc)) from exc
+    if not team_lending.is_team(team):
+        raise MintRefused(422, "not_a_team", "only a team can be lent an account; lend it to an agent instead")
+    if not team_lending.may_lend(team, user):
+        raise MintRefused(403, "not_a_team_admin", (
+            "only an owner or admin of the team can lend it an account: every agent in it can then use it"))
+    agents = team_lending.team_agents(team)
+    if not agents:
+        raise MintRefused(409, "no_agents", "the team has no agents yet: add one, then lend it the account")
+    own = [a for a in agents if a.google_identity() == account]
+    if own:
+        raise MintRefused(422, "own_account", f"{account} is {own[0].slug}'s own Google account, in this team already")
+    lender = lending_agent(None, user, account)
+    name = delegated_entry_name(account)
+    clash = team_lending.entries(team).filter(name=name).first()
+    if clash is not None and clash.delegated_by_id != user.pk:
+        raise MintRefused(409, "entry_taken", (
+            f"{account} is already lent to this team by someone else; only they or a team admin can withdraw it"))
+    if not google_oauth.google_client_id():
+        raise MintRefused(503, "no_google_client", "this deployment has no Google OAuth client configured")
+    carrier = runner = None
+    for agent in agents:
+        runners = eligible_runners(agent, user)
+        if runners:
+            carrier, runner = agent, runners[0]
+            break
+    if carrier is None:
+        raise MintRefused(409, "no_mint_runner", (
+            "No runner that may hold a credential of yours for this team's agents is online to finish the "
+            "sign-in: a cloud runner that runs one of them, or a runner of your own. Start one (or wait for "
+            "one to come back online), then try again."))
+    with transaction.atomic():
+        for old in AgentGoogleMint.objects.select_for_update().filter(for_team=team, delegated_by=user).exclude(
+                status__in=AgentGoogleMint.FINISHED):
+            _fail(old, "superseded", "superseded by a newer sign-in")
+        mint = AgentGoogleMint.objects.create(agent=carrier, runner=runner, requested_by=user, for_team=team,
+                                              delegated_by=user, delegated_by_agent=lender, expected_account=account,
+                                              services=services, login_hint=account)
+        _owed(mint)
+        return mint
+
+
+def get_team(team, mint_id, *, delegated_by) -> AgentGoogleMint | None:
+    """A team sign-in by id, only the caller's own."""
+    return _expire(AgentGoogleMint.objects.filter(for_team=team, pk=mint_id, delegated_by=delegated_by)
+                   .select_related("runner").first())
+
+
 def get(agent, mint_id, *, delegated_by=None) -> AgentGoogleMint | None:
     """The sign-in by id — with `delegated_by`, only that person's own delegated one."""
-    rows = AgentGoogleMint.objects.filter(agent=agent, pk=mint_id)
+    rows = AgentGoogleMint.objects.filter(agent=agent, pk=mint_id, for_team__isnull=True)
     rows = rows.filter(delegated_by=delegated_by) if delegated_by is not None else rows.filter(
         delegated_by__isnull=True)
     return _expire(rows.select_related("runner").first())
@@ -279,9 +346,14 @@ def work(mint: AgentGoogleMint, code: str) -> dict:
             # A person's own account: sealed to the machines that may hold a credential
             # of theirs and to their own vault key — never under the vault key, so the
             # box must not use one it holds (`delegated`), and under its own name.
+            readers = (_team().recipients(mint.for_team, mint.delegated_by) if mint.for_team_id
+                       else _accounts().recipients(agent, mint.delegated_by))
             out.update(delegated=True, name=delegated_entry_name(mint.expected_account), kv=agent.zk_kv,
                        recipients=[{"kind": kind, "target": target, "public_jwk": jwk}
-                                   for kind, target, jwk in _accounts().recipients(agent, mint.delegated_by)])
+                                   for kind, target, jwk in readers])
+            if mint.for_team_id:
+                # Lent to the team: bound to it, so every agent in it opens the one copy.
+                out.update(binding_id=_team().binding_id(mint.for_team_id))
             if mint.session_minutes:
                 # An access token only, sealed with its end: no refresh token is kept.
                 out.update(session=True, session_minutes=mint.session_minutes)
@@ -386,6 +458,8 @@ def _finish_delegated(runner, mint: AgentGoogleMint, *, value_zk: str, account: 
     """Store a person's own Google token as a credential they delegated to the agent: only
     a `zks1` value sealed to the machines that may hold a credential of theirs (and their
     own vault key), under the name it was sealed with, from the account they named."""
+    if mint.for_team_id:
+        return _finish_team(runner, mint, value_zk=value_zk, account=account, name=name)
     accounts = _accounts()
     agent, person = mint.agent, mint.delegated_by
     if not services.runner_may_hold_agent(runner, agent):
@@ -453,6 +527,71 @@ def _finish_delegated(runner, mint: AgentGoogleMint, *, value_zk: str, account: 
                 "account": "delegated", "delegated_by": person, "delegated_by_agent": lender,
                 "provider": "google", "identity": identity,
                 "purpose": purpose[:200],
+                "scopes": list(google_oauth.delegated_scopes(services_)),
+                "provider_expires_at": None, "checks": [], "checked_at": None, "checked_by": "",
+            })
+    mint.status, mint.outcome, mint.account, mint.detail = AgentGoogleMint.DONE, "ok", account[:254], ""
+    mint.save(update_fields=["status", "outcome", "account", "detail", "updated_at"])
+    return mint
+
+
+def _finish_team(runner, mint: AgentGoogleMint, *, value_zk: str, account: str, name: str) -> AgentGoogleMint:
+    """Store a Google token lent to a team (`start_team`): sealed only to the machines that may
+    hold a credential of the lender's for an agent of the team, and to their own vault key,
+    bound to the team. Checked as `_finish_delegated` checks one lent to an agent."""
+    team_lending = _team()
+    team, person = mint.for_team, mint.delegated_by
+    if not team_lending.may_lend(team, person):
+        return _fail(mint, "not-admin", f"{person.email} is no longer an owner or admin of the team")
+    try:
+        now = lending_agent(None, person, mint.expected_account)
+    except MintRefused as exc:
+        return _fail(mint, "not-the-lenders-owner", str(exc))
+    if mint.delegated_by_agent != now:
+        return _fail(mint, "not-the-lenders-owner", f"whose Google account {mint.expected_account} is changed "
+                     "during the sign-in; start again")
+    account = (account or "").strip()
+    if not account:
+        return _fail(mint, "no-email", "the runner did not say which Google account consented")
+    if account.lower() != mint.expected_account:
+        return _fail(mint, "wrong-account", f"Google signed in as {account}, not {mint.expected_account}",
+                     account=account)
+    entry_name = delegated_entry_name(mint.expected_account)
+    if (name or "").strip() != entry_name:
+        return _fail(mint, "outdated-runner", (
+            f"{runner.name}'s canopy CLI cannot seal a delegated Google account yet — it updates "
+            "itself; try again later"), account=account)
+    if not zk_seal.is_sealed(value_zk):
+        raise MintRefused(422, "not_sealed", "a lent credential is sealed (zks1) to the machines that "
+                          "may hold it — never a token, never under a vault key")
+    devices = team_lending.devices(team, person)
+    if runner.pk not in {k.runner_id for k in devices}:
+        return _fail(mint, "no-runner", f"{runner.name} may no longer hold a credential of {person.email}'s")
+    targets = zk_seal.sealed_targets(value_zk)
+    if targets - _accounts().allowed_targets(devices, person.pk):
+        raise MintRefused(422, "foreign_reader", "the token is sealed to a reader that may not hold a "
+                          f"credential of {person.email}'s for this team")
+    try:
+        team_lending.check_write(team, entry_name, value_zk, devices, person)
+    except zk.ZkError as exc:
+        raise MintRefused(exc.status, exc.code, str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 — the shape error names what is wrong
+        raise MintRefused(422, "not_ciphertext", str(exc)) from exc
+    if not any(kind == "device" for kind, _ in targets):
+        return _fail(mint, "zk-no-recipients", "no machine that runs the team's agents could open it",
+                     account=account)
+    services_ = list(mint.services or google_oauth.DEFAULT_DELEGATED_SERVICES)
+    with transaction.atomic():
+        clash = team_lending.entries(team).select_for_update(of=("self",)).filter(name=entry_name).first()
+        if clash is not None and clash.delegated_by_id != person.pk:
+            return _fail(mint, "taken", f"{entry_name} is already lent to the team by someone else", account=account)
+        team_lending.TeamCredential.objects.update_or_create(
+            team=team, name=entry_name,
+            defaults={
+                "value_zk": value_zk, "kv": None, "updated_by": person,
+                "account": "delegated", "delegated_by": person, "delegated_by_agent": mint.delegated_by_agent,
+                "provider": "google", "identity": {"email": mint.expected_account, "services": services_},
+                "purpose": f"the team's agents use {mint.expected_account}'s {', '.join(services_)}"[:200],
                 "scopes": list(google_oauth.delegated_scopes(services_)),
                 "provider_expires_at": None, "checks": [], "checked_at": None, "checked_by": "",
             })

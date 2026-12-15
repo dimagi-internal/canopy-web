@@ -10,13 +10,23 @@ from __future__ import annotations
 import uuid
 
 from django.http import HttpRequest
+from django.utils import timezone
 from ninja import Router
 
 from apps.api.auth import session_auth
 from apps.api.route_gates import gate
 from apps.harness.runner_queries import runner_or_404
 
-from .credentials import accounts, delegations, keeper_refusals, licenses, vault_keeper, vault_members, zk
+from .credentials import (
+    accounts,
+    delegations,
+    keeper_refusals,
+    licenses,
+    team_lending,
+    vault_keeper,
+    vault_members,
+    zk,
+)
 from .models import Agent, Vault
 from .route_refusals import zk_problem
 from .schemas import (
@@ -90,9 +100,14 @@ def put_delegated_reseal(request: HttpRequest, runner_id: uuid.UUID, slug: str, 
     agent = Agent.objects.filter(slug=slug).first()
     if agent is None:
         raise zk_problem(zk.ZkError(404, "not_found", "no such agent"))
+    lent = (team_lending.entry_for_reseal(agent, name)
+            if not accounts.delegated_entries(agent).filter(name=name).exists() else None)
     try:
-        machines = accounts.reseal(agent, name, value_zk=payload.value_zk, expect=payload.expect,
-                                   runner=runner)
+        if lent is not None:  # lent to the agent's team: kept for the whole team
+            machines = team_lending.reseal(lent, value_zk=payload.value_zk, expect=payload.expect, runner=runner)
+        else:
+            machines = accounts.reseal(agent, name, value_zk=payload.value_zk, expect=payload.expect,
+                                       runner=runner)
     except zk.ZkError as exc:
         raise zk_problem(exc) from exc
     return DelegatedResealOut(machines=machines)
@@ -219,6 +234,16 @@ def post_delegated_checks(request: HttpRequest, runner_id: uuid.UUID,
     runner = runner_or_404(request, runner_id)
     agent = Agent.objects.filter(slug=payload.agent).first()
     held = accounts.delegated_entries(agent).filter(name=payload.name).first() if agent else None
+    lent = team_lending.entry_for_reseal(agent, payload.name) if agent and held is None else None
+    if lent is not None and any(k.runner_id == runner.pk
+                                for k in accounts.delegated_devices(agent, lent.delegated_by)):
+        rows = [{"repo": str(c.repo or "")[:200], "ok": bool(c.ok), "detail": str(c.detail or "")[:300]}
+                for c in payload.checks[:20]]
+        if payload.error:
+            rows = [{"repo": "", "ok": False, "detail": str(payload.error)[:300]}]
+        lent.checks, lent.checked_at, lent.checked_by = rows, timezone.now(), runner.name[:120]
+        lent.save(update_fields=["checks", "checked_at", "checked_by", "updated_at"])
+        return RunnerDelegatedCheckOut(label=team_lending.label(lent))
     if held is None or not any(k.runner_id == runner.pk for k in accounts.entry_devices(held, agent)):
         raise zk_problem(zk.ZkError(404, "not_found", "no such delegated credential"))
     entry = delegations.record_checks(agent, payload.name, checks=[c.model_dump() for c in payload.checks],

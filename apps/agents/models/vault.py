@@ -126,6 +126,42 @@ class AgentCredential(VaultEntryAccount):
         return f"{self.agent.slug}:{self.name}"
 
 
+class TeamCredential(VaultEntryAccount):
+    """An account lent to a TEAM (`credentials/team_lending.py`): one sign-in, used by every
+    agent in the team, those that join later included, until it is withdrawn.
+
+    Always delegated: its person (`delegated_by`, an owner or admin of the team who lent
+    it) and, when the account is an agent's own (Eva's Google), that agent
+    (`delegated_by_agent`, which only its owner lends). Sealed exactly as an agent's
+    delegated entry is, to the cloud runners that run the team's agents and runners of
+    the lender's own, never under a vault key and readable by nobody through canopy, but
+    bound to the team (`team_lending.binding_id`, "team:<slug>") rather than to one
+    agent, so every agent in the team opens the same copy. In force while its person is
+    still an owner or admin of the team, and for an agent only while it is in the team."""
+
+    team = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="lent_credentials")
+    #: `google-delegated-<account>`: the name every agent in the team asks for it by.
+    name = models.CharField(max_length=120)
+    #: `zks1`/`zks3` sealed to the machines that may hold it (never `zk1`).
+    value_zk = models.TextField(blank=True, default="")
+    kv = models.PositiveIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name="+")
+
+    class Meta:
+        ordering = ["team_id", "name"]
+        constraints = [
+            models.UniqueConstraint(fields=["team", "name"], name="one_lent_credential_per_team_name"),
+            models.CheckConstraint(condition=models.Q(account="delegated"), name="teamcred_always_lent"),
+            *VaultEntryAccount.account_constraints("teamcred"),
+        ]
+
+    def __str__(self) -> str:
+        return f"team {self.team_id}:{self.name}"
+
+
 class AgentCredentialRead(models.Model):
     """One read of one agent credential's VALUE — the read log.
 
@@ -617,6 +653,10 @@ class AgentGoogleMint(models.Model):
     #: The agent whose Google account `delegated_by` is lending, when the account named is an agent's
     #: own and they own that agent. Null when the account is the person's.
     delegated_by_agent = models.ForeignKey(Agent, on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    #: Lent to this TEAM (`team_lending`), not to `agent` alone: `agent` is one of the team's agents,
+    #: whose runner finishes the sign-in, and the token is stored once for every agent in the team.
+    for_team = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, null=True, blank=True,
+                                 related_name="+")
     #: The account the consent must come from — for a delegated sign-in, the one the
     #: person named up front; "" = the agent's own rule (`google_oauth.expected_account`).
     expected_account = models.CharField(max_length=254, blank=True, default="")
