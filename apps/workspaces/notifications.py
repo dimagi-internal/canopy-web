@@ -94,7 +94,8 @@ def email_invite(*, invite: WorkspaceInvite) -> str:
         f"Accept the invite:\n{link}\n\n"
         f"Sign in with the Google account for {invite.email} — the invite only "
         f"works for that address. If you don't have a Canopy account yet, "
-        f"signing in creates one.\n\n"
+        f"signing in creates one; no Google account? The invite page lets you "
+        f"create one with a password (and a second factor).\n\n"
         f"This link expires on {expires}. If you weren't expecting it, ignore this email.\n"
     )
     html = (
@@ -104,7 +105,8 @@ def email_invite(*, invite: WorkspaceInvite) -> str:
         f'font-weight:600">Accept the invite</a></p>'
         f"<p>Sign in with the Google account for <strong>{escape(invite.email)}</strong> "
         f"&mdash; the invite only works for that address. If you don't have a Canopy "
-        f"account yet, signing in creates one.</p>"
+        f"account yet, signing in creates one; no Google account? The invite page lets "
+        f"you create one with a password (and a second factor).</p>"
         f'<p style="color:#78716c;font-size:13px">This link expires on {escape(expires)}. '
         f"If you weren't expecting it, ignore this email.<br>{escape(link)}</p>"
     )

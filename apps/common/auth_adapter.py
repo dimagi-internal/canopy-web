@@ -1,17 +1,26 @@
-"""Allauth adapters: close local signup, and gate social login on the
-email-domain allowlist (or a pending workspace invite)."""
+"""Allauth adapters: one login gate — the email-domain allowlist, or workspace standing —
+for both ways in (Google, and email + password + a second factor), and signup by invite only."""
 import logging
 
+from allauth.account import app_settings as account_settings
 from allauth.account.adapter import DefaultAccountAdapter
+from allauth.account.internal.stagekit import clear_login
+from allauth.account.models import EmailAddress
+from allauth.core import context
 from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
 from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied
 from django.shortcuts import render
+from django.urls import reverse
 
 from apps.workspaces.login_gate import email_admitted_outside_domain
 
 from .auth_domains import allowed_email_domains, email_in_allowlist
+from .client_ip import client_ip
 from .log_redact import path_template
+from .mfa_enforcement import signed_in_recently
+from .password_auth import signup_invite
 
 logger = logging.getLogger(__name__)
 
@@ -263,41 +272,132 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
         # Never onto an agent's login (`pre_social_login` refuses that sign-in
         # before it gets here; this keeps the merge itself from ever doing it).
         if len(matches) == 1 and not hasattr(matches[0], "agent_identity"):
-            sociallogin.connect(request, matches[0])
+            user = matches[0]
+            if user.has_usable_password() and not EmailAddress.objects.filter(
+                    user=user, email__iexact=email, verified=True).exists():
+                # A password set on an account whose mailbox nobody has proved (a signup
+                # abandoned before its code) is the signer-up's, not this person's: the
+                # Google owner of the address must not inherit a password someone else knows.
+                logger.warning("jit merge: dropped an unproven password on user=%s", user.pk)
+                user.set_unusable_password()
+                user.save(update_fields=["password"])
+            sociallogin.connect(request, user)
+
+
+def admits_password_sign_in(user) -> bool:
+    """The login gate for a password sign-in — the SAME rule Google's is held to.
+
+    An address on the allowlist, or one with workspace standing outside it
+    (`email_admitted_outside_domain`: a membership, a live invite, or a domain a workspace
+    proved it controls). Where Google's gate trusts an address because Google verified it,
+    a password account's address is verified by a code mailed to it (mandatory
+    verification, `ACCOUNT_EMAIL_VERIFICATION`), before the sign-in completes.
+
+    Never an agent's login: an agent signs in with its own Google account or its tokens,
+    and a password on its account would be a second door nobody watches. Never an inactive
+    account. Run on EVERY password sign-in, so removing someone's standing closes their
+    next sign-in exactly as it does for Google."""
+    if user is None or not user.is_active:
+        return False
+    if get_user_model().objects.filter(pk=user.pk, agent_identity__isnull=False).exists():
+        return False
+    email = (user.email or "").strip().lower()
+    if not email:
+        return False
+    return email_in_allowlist(email) or email_admitted_outside_domain(email)
+
+
+#: allauth mail canopy sends, and nothing else: each password flow's own message (a reset
+#: link, a mailbox code) and the security notices about a change to a sign-in method.
+_SENT_MAIL = frozenset({
+    "account/email/password_reset_key",
+    "account/email/email_confirmation",
+    "account/email/email_confirmation_signup",
+    "account/email/password_changed",
+    "account/email/password_set",
+    "account/email/password_reset",
+    "mfa/email/totp_activated",
+    "mfa/email/totp_deactivated",
+    "mfa/email/webauthn_added",
+    "mfa/email/webauthn_removed",
+    "mfa/email/recovery_codes_generated",
+})
 
 
 class CustomAccountAdapter(DefaultAccountAdapter):
-    """Close local (username/password) signup entirely.
+    """Email + password sign-in, held to Google's admission gate and a second factor.
 
-    Allauth's URLconf is mounted whole, which ships an OPEN
-    `/accounts/signup/` form by default. That route bypasses
-    CustomSocialAccountAdapter completely, so a stranger could register any
-    address — including one at an allowlisted domain — with a self-chosen
-    password and be auto-joined to the workspaces that trust that domain,
-    never touching Google. Every legitimate identity here comes from the
-    social provider (or is provisioned server-side by a management command
-    with an unusable password), so nothing is lost by closing it.
-
-    This adapter answers for the LOCAL form only. allauth's social adapter
-    would otherwise inherit this False for first-time Google sign-in too, which
-    is why `CustomSocialAccountAdapter.is_open_for_signup` overrides it.
-
-    NOTE: `ACCOUNT_LOGIN_METHODS` / `ACCOUNT_SIGNUP_FIELDS` were INERT when
-    this was written (allauth 0.63.x); the pin is now 65.x, which reads them.
-    This adapter stays the control regardless — it does not depend on which
-    allauth version is installed.
+    - **Signup is invite-only** (`is_open_for_signup`): open only to a browser that came
+      through a live invite's password-account link (`apps/common/password_auth.py`).
+      Allauth's URLconf is mounted whole; an open `/accounts/signup/` would let a stranger
+      register any address with a password of their choosing. allauth's social adapter
+      would inherit this answer for first-time Google sign-in, which is why
+      `CustomSocialAccountAdapter.is_open_for_signup` overrides it.
+    - **Every password sign-in re-runs the login gate** (`pre_login`,
+      `admits_password_sign_in`), then mailbox verification, then the second factor
+      (`get_login_stages`); `apps/common/mfa_enforcement.py` confines a session that has
+      none yet to enrolling one.
+    - **Mail is an allowlist** (`send_mail`): a new allauth message fails closed.
     """
 
     def is_open_for_signup(self, request):
-        return False
+        return signup_invite(request) is not None
 
-    def authenticate(self, request, **credentials):
-        # allauth's `/accounts/login/` password form ends here. Every identity comes
-        # from Google, so no stored password signs anyone in: an account that has one
-        # (a superuser made by `createsuperuser`) would otherwise reach the admin past
-        # Google and the domain allowlist (`apps/common/admin_access.py`).
-        logger.warning("refused a password sign-in at /accounts/login/")
-        return None
+    def pre_login(self, request, user, **kwargs):
+        response = super().pre_login(request, user, **kwargs)
+        if response is not None:
+            return response
+        if "sociallogin" in (kwargs.get("signal_kwargs") or {}):
+            return None  # Google's own gate ran in `CustomSocialAccountAdapter.pre_social_login`
+        if admits_password_sign_in(user):
+            return None
+        logger.warning("password sign-in refused by the login gate: user=%s", user.pk)
+        clear_login(request)
+        return render(request, "auth/domain_rejected.html", {
+            "email": user.email, "reason": CustomSocialAccountAdapter.NOT_ALLOWED,
+            "allowed_domain": ", ".join(allowed_email_domains()), "password": True,
+        }, status=403)
+
+    def get_login_stages(self):
+        # allauth.mfa's challenge, minus Google sign-ins (`mfa_enforcement.PasswordSecondFactorStage`).
+        return ["apps.common.mfa_enforcement.PasswordSecondFactorStage"
+                if path == "allauth.mfa.stages.AuthenticateStage" else path
+                for path in super().get_login_stages()]
+
+    def is_reauthentication_required(self, *, app: str, **kwargs) -> bool:
+        """Changing a password or a second factor needs a fresh proof. A sign-in in the
+        last few minutes is one (the session just proved it), and for a person who signs
+        in only with Google — no password, no factor to re-enter — so is a fresh Google
+        sign-in (`get_reauthentication_methods`)."""
+        if context.request is not None and signed_in_recently(
+                context.request, account_settings.REAUTHENTICATION_TIMEOUT):
+            return False
+        return True
+
+    def get_reauthentication_methods(self, user):
+        methods = super().get_reauthentication_methods(user)
+        if user.is_authenticated and user.socialaccount_set.filter(provider="google").exists():
+            methods.append({"id": "google", "description": "Sign in with Google again",
+                            "url": reverse("canopy_reauthenticate_google")})
+        return methods
+
+    def get_client_ip(self, request):
+        # The ONE reader of X-Forwarded-For (tests/test_client_ip_is_read_once.py): behind
+        # the ALB, allauth's own REMOTE_ADDR would make every per-IP limit one global one.
+        ip = client_ip(request)
+        if not ip:
+            raise PermissionDenied("Unable to determine client IP address")
+        return ip
+
+    def send_password_reset_mail(self, user, email, context):
+        # A reset changes a password; it never makes one. An account that signs in only
+        # with Google adds a password from its settings, signed in and re-authenticated —
+        # never through its inbox, which would make the inbox a way to give a Google
+        # account a door that skips Google. The page reads the same either way.
+        if not user.has_usable_password():
+            logger.info("password reset not sent: user=%s has no password", user.pk)
+            return None
+        return super().send_password_reset_mail(user, email, context)
 
     def is_safe_url(self, url):
         # allauth's own check trusts every host in ALLOWED_HOSTS, and labs runs
@@ -328,13 +428,12 @@ class CustomAccountAdapter(DefaultAccountAdapter):
         return url_has_allowed_host_and_scheme(url, allowed_hosts=allowed)
 
     def send_mail(self, template_prefix, email, context):
-        # allauth sends NO mail here — every one of its messages (password
-        # reset, "no account with that address", email confirmation) is for a
-        # local-account flow canopy does not have. It went unnoticed while
-        # there was no mail backend; once invites got SES (apps/common/email.py)
-        # a reset POST minted a working link that lets a Google-only account
-        # SET a password — a login that skips Google and the domain gate — and
-        # the unknown-account notice let anyone make canopy mail an arbitrary
-        # address from the shared labs domain. Dropped here, the one method
-        # every allauth send goes through, so a new allauth mail fails closed.
-        logger.warning("suppressed allauth mail %r to %s", template_prefix, email)
+        # The one method every allauth send goes through, so it is an allowlist: a new
+        # allauth message fails closed. Never "no account with that address" (it would
+        # let anyone make canopy mail an arbitrary address) or "that account already
+        # exists"; a reset link only to an account that has a password
+        # (`send_password_reset_mail`).
+        if template_prefix not in _SENT_MAIL:
+            logger.warning("suppressed allauth mail %r", template_prefix)
+            return None
+        return super().send_mail(template_prefix, email, context)

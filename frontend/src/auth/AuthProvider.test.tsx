@@ -61,7 +61,7 @@ describe('AuthProvider anonymous rendering', () => {
     await waitFor(() => expect(screen.getByText('Signing in…')).toBeTruthy())
     // The flicker itself: a button offering an action that is about to be
     // yanked out from under the user.
-    expect(screen.queryByText('Sign in with Google')).toBeNull()
+    expect(screen.queryByText('Sign in')).toBeNull()
     expect(screen.queryByText('protected content')).toBeNull()
   })
 
@@ -74,7 +74,7 @@ describe('AuthProvider anonymous rendering', () => {
     // The case that matters most: we came back from a FAILED round-trip and the
     // guard declined to navigate again. Nothing else will move now, so hiding
     // the button behind "Signing in…" would strand the user on a dead screen.
-    await waitFor(() => expect(screen.getByText('Sign in with Google')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Sign in')).toBeTruthy())
     expect(screen.queryByText('Signing in…')).toBeNull()
   })
 

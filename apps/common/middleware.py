@@ -19,7 +19,7 @@ from apps.common.site_verification import is_verification_path
 
 PUBLIC_PATH_PREFIXES = (
     "/accounts/",            # allauth login/logout/callback
-    "/admin/",               # the admin gates itself: staff, Google session only (apps/common/admin_access.py)
+    "/admin/",               # the admin gates itself: staff, a complete browser session only (apps/common/admin_access.py)
     "/health/",              # health check for Cloud Run
     "/static/",              # static assets
     # The built SPA's content-hashed bundles — the same class of thing as

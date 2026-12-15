@@ -45,8 +45,8 @@ describe('WalkthroughViewerPage — anonymous visitor on a private walkthrough (
 
     renderAt('/w/connect/walkthrough/w-1', ANON)
 
-    const link = await screen.findByRole('link', { name: /sign in with google/i })
-    expect(link.getAttribute('href')).toContain('/accounts/google/login/')
+    const link = await screen.findByRole('link', { name: /^sign in$/i })
+    expect(link.getAttribute('href')).toContain('/accounts/login/')
     // The whole point of the fix: they land back on the walkthrough afterwards.
     expect(link.getAttribute('href')).toContain('next=')
     expect(screen.queryByText(/Failed to load walkthrough/i)).toBeNull()
@@ -57,7 +57,7 @@ describe('WalkthroughViewerPage — anonymous visitor on a private walkthrough (
 
     renderAt('/w/connect/walkthrough/w-1', ANON)
 
-    expect(await screen.findByRole('link', { name: /sign in with google/i })).toBeTruthy()
+    expect(await screen.findByRole('link', { name: /^sign in$/i })).toBeTruthy()
   })
 
   it('says the share link is stale when one was supplied and still refused', async () => {
@@ -79,7 +79,7 @@ describe('WalkthroughViewerPage — anonymous visitor on a private walkthrough (
     renderAt('/w/connect/walkthrough/w-1', ANON)
 
     await waitFor(() => expect(screen.getByText(/Failed to fetch/)).toBeTruthy())
-    expect(screen.queryByRole('link', { name: /sign in with google/i })).toBeNull()
+    expect(screen.queryByRole('link', { name: /^sign in$/i })).toBeNull()
   })
 })
 
@@ -90,6 +90,6 @@ describe('WalkthroughViewerPage — signed-in visitor', () => {
     renderAt('/w/connect/walkthrough/w-1', AUTHED)
 
     expect(await screen.findByText(/Walkthrough not available/i)).toBeTruthy()
-    expect(screen.queryByRole('link', { name: /sign in with google/i })).toBeNull()
+    expect(screen.queryByRole('link', { name: /^sign in$/i })).toBeNull()
   })
 })

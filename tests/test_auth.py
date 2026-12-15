@@ -45,7 +45,7 @@ def test_page_requires_auth_redirects_to_login(db):
     client = Client()
     resp = client.get("/some-spa-route")
     assert resp.status_code == 302
-    assert resp["Location"].startswith("/accounts/google/login/")
+    assert resp["Location"].startswith("/accounts/login/")
     assert "next=%2Fsome-spa-route" in resp["Location"]
 
 

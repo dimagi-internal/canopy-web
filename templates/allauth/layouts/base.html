@@ -1,0 +1,82 @@
+{% load i18n %}<!doctype html>
+{% comment %}
+  canopy's frame for every allauth page — sign-in, password reset, the mailbox code,
+  two-factor setup and challenge. allauth's own pages render their content here unchanged;
+  this only gives them canopy's card (the same look as templates/auth/domain_rejected.html)
+  and a short menu. Links use {% url %}, never a literal path, so they keep any script prefix.
+{% endcomment %}
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block head_title %}{% endblock head_title %} · Canopy</title>
+  <style>
+    :root {
+      --stone-50: #fafaf9; --stone-100: #f5f5f4; --stone-200: #e7e5e4; --stone-300: #d6d3d1;
+      --stone-500: #78716c; --stone-700: #44403c; --stone-900: #1c1917; --orange: #ea580c;
+    }
+    html, body { min-height: 100%; margin: 0; }
+    body {
+      background: var(--stone-50); color: var(--stone-900);
+      font-family: "DM Sans", system-ui, -apple-system, Segoe UI, sans-serif;
+      display: flex; align-items: center; justify-content: center; padding: 2rem; box-sizing: border-box;
+    }
+    .card {
+      background: white; border: 1px solid var(--stone-200); border-radius: 12px; padding: 2.25rem;
+      max-width: 30rem; width: 100%; box-shadow: 0 1px 2px rgba(0,0,0,0.04); box-sizing: border-box;
+    }
+    .brand { font-weight: 600; color: var(--stone-500); font-size: 0.875rem; margin: 0 0 1.25rem; }
+    h1 { margin: 0 0 0.75rem; font-size: 1.5rem; }
+    h2 { margin: 1.25rem 0 0.5rem; font-size: 1.1rem; }
+    p { color: var(--stone-700); line-height: 1.5; margin: 0 0 1rem; }
+    a { color: var(--orange); }
+    label { display: block; font-size: 0.875rem; color: var(--stone-700); margin: 0.75rem 0 0.25rem; }
+    input[type=text], input[type=email], input[type=password], input[type=number], input:not([type]) {
+      width: 100%; box-sizing: border-box; padding: 0.6rem 0.75rem; border: 1px solid var(--stone-300);
+      border-radius: 8px; font: inherit; background: white;
+    }
+    input[type=checkbox] { margin-right: 0.4rem; }
+    button, a.btn {
+      display: inline-block; background: var(--orange); color: white; border: 0; text-decoration: none;
+      padding: 0.625rem 1.125rem; border-radius: 8px; font: inherit; font-weight: 500; cursor: pointer;
+      margin-top: 1rem;
+    }
+    button:hover, a.btn:hover { filter: brightness(0.95); }
+    a.btn.secondary, button.secondary { background: white; color: var(--stone-900); border: 1px solid var(--stone-300); }
+    ul.errorlist, .errorlist { color: #b91c1c; padding-left: 1.1rem; font-size: 0.875rem; }
+    .messages { background: var(--stone-100); border-radius: 8px; padding: 0.75rem 1rem; margin-bottom: 1rem; }
+    .messages ul { margin: 0; padding-left: 1.1rem; }
+    .helptext, small { color: var(--stone-500); font-size: 0.8rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 0.4rem 0.25rem; border-bottom: 1px solid var(--stone-200); }
+    pre, code { background: var(--stone-100); padding: 2px 6px; border-radius: 4px; }
+    nav.menu { margin-top: 1.75rem; padding-top: 1rem; border-top: 1px solid var(--stone-200);
+               font-size: 0.875rem; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+    nav.menu form { display: inline; }
+    nav.menu button { background: none; color: var(--orange); padding: 0; margin: 0; text-decoration: underline; }
+    hr { border: 0; border-top: 1px solid var(--stone-200); margin: 1.5rem 0; }
+  </style>
+  {% block extra_head %}{% endblock extra_head %}
+</head>
+<body>
+  <div class="card">
+    <p class="brand">Canopy</p>
+    {% block body %}
+      {% if messages %}
+        <div class="messages"><ul>{% for message in messages %}<li>{{ message }}</li>{% endfor %}</ul></div>
+      {% endif %}
+      {% block content %}{% endblock content %}
+      {% if user.is_authenticated %}
+        <nav class="menu" aria-label="Account">
+          <a href="{{ request.session.canopy_after_mfa|default:'/app' }}">Back to Canopy</a>
+          {% url 'mfa_index' as mfa_url_ %}<a href="{{ mfa_url_ }}">{% trans "Two-factor authentication" %}</a>
+          {% url 'account_set_password' as password_url_ %}<a href="{{ password_url_ }}">{% trans "Password" %}</a>
+          {% url 'account_logout' as logout_url_ %}
+          <form method="post" action="{{ logout_url_ }}">{% csrf_token %}<button type="submit">{% trans "Sign out" %}</button></form>
+        </nav>
+      {% endif %}
+    {% endblock body %}
+  </div>
+  {% block extra_body %}{% endblock extra_body %}
+</body>
+</html>

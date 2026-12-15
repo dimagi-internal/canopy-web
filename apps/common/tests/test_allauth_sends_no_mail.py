@@ -1,12 +1,10 @@
-"""allauth must never send email.
+"""allauth's mail is an allowlist (`auth_adapter._SENT_MAIL`).
 
-Every identity here comes from Google, so none of allauth's mail (password
-reset, "no account with that address", email confirmation) has a legitimate
-recipient. It only became reachable when canopy got a real mail backend for
-workspace invites: a password-reset POST would then mint a working link that
-lets a Google-only account set a password (a login that skips Google and the
-domain gate), and the unknown-account notice lets anyone make canopy mail an
-arbitrary address from the shared labs SES domain.
+A password-reset POST mints a working link to whoever holds the inbox, so it goes only
+to an account that already HAS a password: a Google-only account never gets a password
+through its inbox (that would be a door that skips Google). An address with no account
+gets nothing — canopy never mails an arbitrary address ("unknown account" notices would
+let anyone make canopy mail anyone from its SES domain).
 """
 from __future__ import annotations
 
@@ -19,7 +17,7 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.mark.parametrize("address", ["known@dimagi.com", "stranger@example.org"])
-def test_password_reset_sends_nothing(address):
+def test_password_reset_sends_nothing_without_a_password(address):
     user = get_user_model().objects.create(username="known", email="known@dimagi.com")
     user.set_unusable_password()
     user.save()
@@ -27,4 +25,13 @@ def test_password_reset_sends_nothing(address):
 
     Client().post("/accounts/password/reset/", data={"email": address})
 
+    assert mail.outbox == []
+
+
+def test_an_unlisted_allauth_message_fails_closed():
+    from allauth.account.adapter import get_adapter
+
+    mail.outbox.clear()
+    get_adapter().send_mail("account/email/unknown_account", "anyone@example.org", {})
+    get_adapter().send_mail("account/email/account_already_exists", "anyone@example.org", {})
     assert mail.outbox == []

@@ -1,0 +1,19 @@
+{% extends "allauth/layouts/base.html" %}
+{% comment %}Why an invite link cannot make a password account (apps/common/password_auth.py::refusal_for).{% endcomment %}
+{% block head_title %}Create an account{% endblock head_title %}
+{% block content %}
+  {% if reason == "use_google" %}
+    <h1>Sign in with Google</h1>
+    <p><code>{{ email }}</code> is an address your organisation manages with Google. Sign in with
+      that Google account to accept the invite; you can add a password later from Settings.</p>
+    <a class="btn" href="{% url 'google_login' %}?next={{ invite_page|urlencode:'' }}">Continue with Google</a>
+  {% elif reason == "has_account" %}
+    <h1>You already have an account</h1>
+    <p>An account for <code>{{ email }}</code> already exists, so this invite can't make another one.
+      Sign in the way you usually do and accept the invite; to add a password, use Settings → Security.</p>
+    <a class="btn" href="{% url 'account_login' %}?next={{ invite_page|urlencode:'' }}">Sign in</a>
+  {% else %}
+    <h1>Invite not available</h1>
+    <p>This invite has expired, was withdrawn, or was already used. Ask whoever invited you for a new link.</p>
+  {% endif %}
+{% endblock content %}

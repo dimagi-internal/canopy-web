@@ -59,7 +59,7 @@ CANOPY_HOST_PROBE_USERNAME = env("CANOPY_HOST_PROBE_USERNAME", default="canopy-p
 # must not touch anyone else's.
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Canopy <noreply@canopy.dimagi.com>")
 
-LOGIN_URL = "/accounts/google/login/"
+LOGIN_URL = "/accounts/login/"
 
 # The names stay tenant-unique (they were chosen to coexist with connect-labs and
 # ace-web on the shared labs hostname, and the SPA bundle reads the CSRF name via

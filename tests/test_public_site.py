@@ -83,7 +83,7 @@ def test_app_is_the_way_into_the_app(dists, member):
 def test_signed_out_app_goes_through_sign_in_and_back(dists, db):
     resp = Client().get("/app")
     assert resp.status_code == 302
-    assert resp["Location"].endswith("/accounts/google/login/?next=%2Fapp")
+    assert resp["Location"].endswith("/accounts/login/?next=%2Fapp")
 
 
 @pytest.mark.usefixtures("login_required")
@@ -105,7 +105,7 @@ def test_site_pages_are_served_to_members_too(dists, member):
 def test_an_app_route_is_never_the_sites(dists, db):
     resp = Client().get("/supervisor")
     assert resp.status_code == 302
-    assert "/accounts/google/login/" in resp["Location"]
+    assert "/accounts/login/" in resp["Location"]
 
 
 @pytest.mark.usefixtures("login_required")
@@ -115,7 +115,7 @@ def test_without_a_site_build_root_still_asks_for_sign_in(tmp_path, settings, db
     try:
         resp = Client().get("/")
         assert resp.status_code == 302
-        assert "/accounts/google/login/" in resp["Location"]
+        assert "/accounts/login/" in resp["Location"]
     finally:
         public_site._pages.cache_clear()
 

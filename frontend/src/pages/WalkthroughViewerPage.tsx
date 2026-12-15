@@ -123,13 +123,13 @@ export function WalkthroughViewerPage() {
             <p className="mb-6 text-sm text-muted-foreground">
               {shareToken
                 ? 'This share link is no longer valid — it may have been rotated. If you have a Dimagi account, sign in to view the walkthrough directly.'
-                : 'This walkthrough is shared with Dimagi. Sign in with your Dimagi Google account to open it.'}
+                : 'This walkthrough is shared with Dimagi. Sign in to open it.'}
             </p>
             <a
               href={loginHref(currentNext())}
               className="inline-block w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
             >
-              Sign in with Google
+              Sign in
             </a>
             {/* The card only renders for an anonymous visitor, so "already
                 signed in?" would be addressing nobody. The person who needs a

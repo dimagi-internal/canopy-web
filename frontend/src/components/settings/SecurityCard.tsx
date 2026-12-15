@@ -7,7 +7,8 @@ import { ZkAgentsPanel } from './ZkAgentsPanel'
  * Security — one card for everything that keeps agents' secrets safe:
  * You (how you confirm it's you, your recovery code),
  * Your runners (approve or revoke), Your agents (where each stands).
- * Deep links land: #passkeys, #vault-key,
+ * Signing in (password and second factor, on allauth's own pages under /accounts/).
+ * Deep links land: #passkeys, #vault-key, #sign-in,
  * #device-keys, #your-agents, and #your-machines (this row's alternate name,
  * kept for links already sent).
  */
@@ -29,6 +30,15 @@ export function SecurityCard({ machines }: { machines: ReactNode }) {
       <Row id="you" title="You">
         <PasskeysPanel />
         <RecoveryRow />
+      </Row>
+
+      <Row id="sign-in" title="Signing in"
+           hint="Google, or an email and password. A password always needs a second factor: an authenticator app or a security key.">
+        <p className="text-sm">
+          <a href="/accounts/2fa/" className="font-medium text-primary hover:underline">Two-factor authentication</a>
+          {' · '}
+          <a href="/accounts/password/set/" className="font-medium text-primary hover:underline">Password</a>
+        </p>
       </Row>
 
       <Row id="your-runners" title="Your runners"

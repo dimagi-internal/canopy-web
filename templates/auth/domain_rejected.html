@@ -73,6 +73,14 @@
     <p>
       Sign in with your work Google account for that address instead.
     </p>
+    {% elif password %}
+    <p>
+      {% if email %}<code>{{ email }}</code> has{% else %}This account has{% endif %} no access to Canopy right now:
+      it is not on the <code>@{{ allowed_domain }}</code> allowlist and belongs to no workspace or live invite.
+    </p>
+    <p>
+      If you expected access, ask a workspace admin to invite this address again.
+    </p>
     {% else %}
     <p>
       Canopy is currently limited to <code>@{{ allowed_domain }}</code> accounts.
@@ -92,7 +100,11 @@
       back, because Google signs in with whichever account the browser already
       holds and never shows a chooser. `next` returns an invitee to their invite.
     {% endcomment %}
+    {% if password %}
+    <a class="btn" href="{% url 'account_login' %}">Back to sign in</a>
+    {% else %}
     <a class="btn" href="{% url 'google_login' %}?auth_params=prompt%3Dselect_account{% if next %}&amp;next={{ next|urlencode:'' }}{% endif %}">Try another account</a>
+    {% endif %}
     <div class="contact">
       <p class="muted">
         Need access? Email

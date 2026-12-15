@@ -1,12 +1,10 @@
-"""Local username/password signup must be closed.
+"""Local signup is closed to everyone without a live invite.
 
 allauth's URLconf is mounted whole, which ships an OPEN /accounts/signup/ by
-default. That route bypasses CustomSocialAccountAdapter entirely — so before
-this was closed, a stranger could register ANY address (including one at an
-allowlisted domain), pick their own password, and be auto-joined as an EDITOR
-of every workspace trusting that domain, without ever touching Google. Every
-legitimate identity here is provider-issued or provisioned server-side with an
-unusable password, so the form has no legitimate user.
+default. Open, it would let a stranger register ANY address (including one at an
+allowlisted domain) with a password of their choosing. It opens only to a browser
+that came through a live invite's password-account link, for that invite's address
+(apps/common/password_auth.py; tests/test_password_login.py covers that path).
 """
 from __future__ import annotations
 

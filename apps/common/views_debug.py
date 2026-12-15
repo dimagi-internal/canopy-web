@@ -18,7 +18,7 @@ A MINTED SESSION IS STILL A MACHINE. The few "canopy web app only" decisions
 so a leaked token cannot take over an agent — and without this, any PAT could
 walk straight past that by minting a cookie first. Every minted session carries
 `DEBUG_SESSION_MARKER`, and `is_machine(request)` treats it exactly like a
-bearer, so those gates hold for a person signed in through Google and nobody else.
+bearer, so those gates hold for a person signed in in a browser and nobody else.
 """
 DEBUG_SESSION_MARKER = "_canopy_debug_session"
 

@@ -56,7 +56,7 @@ describe('RunnerDownloads', () => {
     render(<RunnerDownloads authed={false} developerCommand={DEV} />)
     expect(getRunnerDownloads).not.toHaveBeenCalled()
     expect(screen.getByRole('link', { name: 'Sign in to download' }).getAttribute('href')).toContain(
-      '/accounts/google/login/?next=',
+      '/accounts/login/?next=',
     )
   })
 

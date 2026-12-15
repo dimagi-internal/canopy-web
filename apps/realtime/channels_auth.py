@@ -96,6 +96,12 @@ def _session_user_sync(scope):
     session_hash = session.get(HASH_SESSION_KEY)
     if not (session_hash and constant_time_compare(session_hash, user.get_session_auth_hash())):
         return None
+    # A password sign-in with no second factor yet opens nothing but enrolment, and a
+    # socket is never that (apps/common/mfa_enforcement.py).
+    from apps.common.mfa_enforcement import session_needs_second_factor  # noqa: PLC0415 — loads allauth's models, like the import above
+
+    if session_needs_second_factor(session, user):
+        return None
     try:
         minted = bool(session.get(DEBUG_SESSION_MARKER))
     except Exception:  # noqa: BLE001 — an unreadable session is not a person
