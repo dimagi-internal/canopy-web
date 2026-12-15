@@ -1,4 +1,5 @@
 import type { JSX } from 'react'
+import { Link } from 'react-router-dom'
 import { Dialog, DialogContent, DialogTitle } from 'canopy-ui'
 
 import { AddAgentRepoButton } from '@/components/supervisor/RunnerProjects'
@@ -51,6 +52,10 @@ export function RepoSetupDialog({
               <div key={id} className="flex flex-wrap items-baseline gap-2 text-[12px]">
                 <span className="font-mono text-foreground">{runners[i] ?? id}</span>
                 <AddAgentRepoButton runnerId={id} agentSlug={agentSlug} />
+                <Link to={`/runners/${id}/settings#agents`} onClick={onClose}
+                  className="text-[12px] text-primary hover:underline" data-testid={`repo-setup-folder-${id}`}>
+                  or use a folder already there
+                </Link>
               </div>
             ))}
           </div>

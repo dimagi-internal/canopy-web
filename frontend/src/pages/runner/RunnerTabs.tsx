@@ -12,7 +12,7 @@ import { RunnerFlags } from '@/components/supervisor/RunnerFlags'
 import { RunnerOnlyAgents } from '@/components/supervisor/RunnerOnlyAgents'
 import { RunnerPause } from '@/components/supervisor/RunnerPause'
 import { RunnerPrivate } from '@/components/supervisor/RunnerPrivate'
-import { RunnerProjects } from '@/components/supervisor/RunnerProjects'
+import { RunnerAgentCodeList, RunnerProjects } from '@/components/supervisor/RunnerProjects'
 import { RunnerSessions } from '@/components/supervisor/RunnerSessions'
 import { RunnerWorkspaces } from '@/components/supervisor/RunnerWorkspaces'
 import type { RunnerOutletContext } from './RunnerPage'
@@ -139,6 +139,13 @@ export function RunnerSettingsTab({ runner, onChanged, onRetired }: RunnerOutlet
           )}
         </div>
       </Section>
+      {/* Where the runner app's Settings… lands, so setting an agent up on this
+          computer is here rather than a terminal command. */}
+      {runner.kind === 'emdash' && (
+        <Section id="agents" title="Agents on this computer">
+          <RunnerAgentCodeList runnerId={runner.id} />
+        </Section>
+      )}
       {/* Last: the one setting that cannot be undone in full. */}
       {runner.can_manage && (
         <Section id="retire" title="Retire">

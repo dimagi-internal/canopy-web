@@ -44,20 +44,25 @@ def _out(request: HttpRequest, runner: Runner) -> dict:
     # Narrows this row's report to what the caller may see (never saved).
     administered = harness_runners.administered_runner_ids(request.user, [runner])
     runner_repos.annotate_for_caller(request.user, [runner], administered)
+    can_add = (runner_projects.can_add_projects(runner)
+               and harness_runners.can_administer_runner(request.user, runner))
     return {
         "projects": sorted(runner.observed_projects()),
         "requests": list(rows),
-        "can_add": runner_projects.can_add_projects(runner)
-        and harness_runners.can_administer_runner(request.user, runner),
+        "can_add": can_add,
+        # Only those who can act on it see which agents it serves and the owner's folders.
+        "agents": runner_projects.agents_for(runner, request.user) if can_add else [],
     }
 
 
 @router.get("/runners/{runner_id}/projects", response=RunnerProjectsOut,
-            summary="The emdash projects a laptop runner holds, and repos asked of it")
+            summary="The emdash projects a laptop runner holds, repos asked of it, and its agents' code")
 @gate("member")  # runner_read_q: anyone who can see the runner
 def list_runner_projects(request: HttpRequest, runner_id: uuid.UUID):
     """The repos this runner reports as emdash projects, every ask to add one (with
-    `pending`/`added`/`failed` and the box's reason), and whether you may ask."""
+    `pending`/`added`/`failed` and the box's reason), and whether you may ask. For
+    its owner or an administrator, also each agent it serves: whether it has that
+    agent's code, and folders the owner already works in that look like it."""
     return _out(request, _readable_runner(request, runner_id))
 
 
@@ -71,7 +76,9 @@ def add_runner_project(request: HttpRequest, runner_id: uuid.UUID, payload: Runn
     `name`. The box reads the ask off its next heartbeat, clones the repo under
     its own account, opens it in emdash's Add Project dialog, checks emdash holds
     it, and reports back; poll `GET …/projects` for the outcome. Asking again for
-    the same name re-arms the ask. Its owner or a runner administrator only, and
+    the same name re-arms the ask. Give `path` to use a folder already on that
+    computer ("Use a folder I already have"): the box checks it is a checkout of
+    the repo and uses it, and never clones into it. Its owner or a runner administrator only, and
     only a laptop (emdash) runner: a cloud box clones its agents itself."""
     runner = runner_admin_or_404(request, runner_id)
     agent = None
@@ -86,7 +93,7 @@ def add_runner_project(request: HttpRequest, runner_id: uuid.UUID, payload: Runn
         repo_url, name = agent.repo_url, agent.slug
     try:
         row = runner_projects.request_project(runner, repo_url=repo_url, name=name, agent=agent,
-                                              user=request.user)
+                                              user=request.user, path=payload.path)
     except runner_projects.ProjectRequestError as exc:
         raise HttpError(422, str(exc)) from exc
     return Status(201, row)

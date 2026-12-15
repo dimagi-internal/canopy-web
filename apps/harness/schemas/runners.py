@@ -239,6 +239,8 @@ class RunnerProjectAskOut(Schema):
     name: str
     repo_url: str
     requested_at: dt.datetime
+    # A folder already on the box to use instead of cloning; "" means clone.
+    path: str = ""
 
 
 class RunnerProjectRequestOut(Schema):
@@ -250,6 +252,7 @@ class RunnerProjectRequestOut(Schema):
     runner_id: uuid.UUID
     name: str
     repo_url: str
+    path: str = ""
     agent: str | None = None
     status: str
     detail: str = ""
@@ -266,23 +269,40 @@ class RunnerProjectRequestOut(Schema):
         return obj.requested_by.email if obj.requested_by_id else None
 
 
+class RunnerAgentCodeOut(Schema):
+    """One agent a laptop serves, and whether that laptop has its code: `ready`
+    when its report holds the agent's project. When not, `suggested_folders` are
+    folders its owner already works in that look like the agent's repo (shown to
+    the owner only) — the box checks one is a checkout of the repo before using it."""
+
+    slug: str
+    name: str
+    repo_url: str
+    ready: bool
+    suggested_folders: list[str] = []
+
+
 class RunnerProjectsOut(Schema):
     """What emdash projects a laptop holds (as it reports them), what it was asked
-    to add, and whether the caller may ask it (its owner or an administrator, on a
-    laptop — a cloud box clones its agents on its own)."""
+    to add, the agents it serves and whether it has each one's code, and whether
+    the caller may ask it (its owner or an administrator, on a laptop — a cloud
+    box clones its agents on its own)."""
 
     projects: list[str]
     requests: list[RunnerProjectRequestOut]
     can_add: bool
+    agents: list[RunnerAgentCodeOut] = []
 
 
 class RunnerProjectRequestIn(Schema):
     """Add a repo: name an `agent` (its repo, under its slug) or give `repo_url`
-    (and optionally `name`, else the repo's own name)."""
+    (and optionally `name`, else the repo's own name). Give `path` to use a folder
+    already on that computer instead of cloning a fresh copy."""
 
     agent: str = ""
     repo_url: str = ""
     name: str = ""
+    path: str = ""
 
 
 class RunnerProjectResultIn(Schema):
@@ -627,7 +647,8 @@ class RunnerOut(Schema):
         wanted = getattr(obj, "add_projects_wanted", None)
         if wanted is None:
             return None
-        return [RunnerProjectAskOut(id=r.pk, name=r.name, repo_url=r.repo_url, requested_at=r.requested_at)
+        return [RunnerProjectAskOut(id=r.pk, name=r.name, repo_url=r.repo_url, requested_at=r.requested_at,
+                                    path=r.path)
                 for r in wanted]
 
     @staticmethod

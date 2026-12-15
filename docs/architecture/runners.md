@@ -266,6 +266,13 @@ from canopy-web. The flow is in the module docstrings of `apps/harness/runner_pr
 - The outcome is `added` when the project shows in the box's heartbeat report (observation discharges an ask
   whoever made the project), else `failed` with the box's reason; a failure never marks the runner not-ready.
 - A repo that is not an agent's also needs the owner's opt-in before repo work routes to it.
+- An ask may carry `path`, a folder already on the laptop ("Use a folder I already have"). The box uses it
+  only if it is a checkout of the same repo, never clones into it, and fails the ask with what the folder
+  holds otherwise. Without `path` it downloads a fresh copy. Nothing is downloaded without that click.
+- The runner's Settings tab (where the runner app's Settings… lands) lists the agents the laptop serves
+  under "Agents on this computer" (`runner_projects.agents_for`: its own-order and inherited-order agents),
+  Ready or Not set up, for its owner or a runner admin. Suggested folders come from the cwds of the owner's
+  recent sessions whose path names the repo (worktrees left out); they are hints the box still checks.
 
 ## A stored agent on a runner
 

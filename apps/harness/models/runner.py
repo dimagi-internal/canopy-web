@@ -1052,6 +1052,10 @@ class RunnerProjectRequest(models.Model):
     #: The emdash project name — an agent's slug when it is the agent's repo.
     name = models.CharField(max_length=100)
     repo_url = models.CharField(max_length=500)
+    #: A folder already on the laptop to use instead of cloning ("Use a folder I
+    #: already have"). The box checks it is a checkout of `repo_url` and never
+    #: clones into it. Blank: clone a fresh copy.
+    path = models.CharField(max_length=500, blank=True, default="", db_default="")
     agent = models.ForeignKey("agents.Agent", on_delete=models.SET_NULL, null=True, blank=True,
                               related_name="+")
     requested_by = models.ForeignKey("auth.User", on_delete=models.SET_NULL, null=True, blank=True,

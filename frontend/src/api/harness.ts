@@ -180,10 +180,13 @@ export async function setRunnerEgress(
 // reads `refresh_pending` off its own heartbeat, so this survives a dropped
 // socket, and it stays pending until the box reports a newer bootstrap.
 export type RunnerProjectRequest = components['schemas']['RunnerProjectRequestOut']
+export type RunnerAgentCode = components['schemas']['RunnerAgentCodeOut']
 export type RunnerProjects = {
   projects: string[]
   requests: RunnerProjectRequest[]
   can_add: boolean
+  /** Each agent the laptop serves and whether it has its code (its owner or an administrator only). */
+  agents: RunnerAgentCode[]
 }
 
 /** The emdash projects a laptop reports, and each ask to add one (pending/added/failed). */
@@ -192,18 +195,24 @@ export async function listRunnerProjects(runnerId: string): Promise<RunnerProjec
     params: { path: { runner_id: runnerId } },
   })
   const body = unwrap(res, 'listRunnerProjects')
-  return { projects: Array.from(body.projects), requests: Array.from(body.requests), can_add: body.can_add }
+  return {
+    projects: Array.from(body.projects),
+    requests: Array.from(body.requests),
+    can_add: body.can_add,
+    agents: Array.from(body.agents ?? [], (a) => ({ ...a, suggested_folders: Array.from(a.suggested_folders ?? []) })),
+  }
 }
 
 /** Ask a laptop to clone a repo and add it to emdash on its own: an agent's repo
- *  (`agent`, under its slug), or any repo (`repoUrl`, optional `name`). */
+ *  (`agent`, under its slug), or any repo (`repoUrl`, optional `name`). With
+ *  `path`, it uses that folder already on the computer instead of cloning. */
 export async function addRunnerProject(
   runnerId: string,
-  ask: { agent?: string; repoUrl?: string; name?: string },
+  ask: { agent?: string; repoUrl?: string; name?: string; path?: string },
 ): Promise<RunnerProjectRequest> {
   const res = await apiV2.POST('/api/harness/runners/{runner_id}/projects', {
     params: { path: { runner_id: runnerId } },
-    body: { agent: ask.agent ?? '', repo_url: ask.repoUrl ?? '', name: ask.name ?? '' },
+    body: { agent: ask.agent ?? '', repo_url: ask.repoUrl ?? '', name: ask.name ?? '', path: ask.path ?? '' },
   })
   return unwrap(res, 'addRunnerProject')
 }
