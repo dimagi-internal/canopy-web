@@ -193,3 +193,77 @@ def test_name_from_repo_url():
     assert runner_projects.name_from_repo_url(REPO + ".git") == "bailey"
     assert runner_projects.name_from_repo_url("git@github.com:dimagi/canopy-web.git") == "canopy-web"
 
+
+
+# "Use a folder I already have": Muse failed on Amie's claude-cli laptop with "no
+# checkout for project 'muse'" while her own Muse sessions ran from
+# ~/Projects/Claude/muse, a folder the runner never looked in. The runner page now
+# lists the agents a laptop serves, says which it has, suggests the folders its owner
+# already works in, and asks the box to use the one chosen instead of cloning.
+
+def test_a_folder_already_there_rides_the_ask(setup):
+    _jj, _ws, box, _bailey, c = setup
+    resp = _ask(c, box, agent="bailey", path="/Users/jj/Projects/Claude/bailey")
+    assert resp.status_code == 201, resp.content
+    assert resp.json()["path"] == "/Users/jj/Projects/Claude/bailey"
+    owed = _beat(c, box, projects=["ada", "hal"]).json()["add_projects"]
+    assert [(a["name"], a["path"]) for a in owed] == [("bailey", "/Users/jj/Projects/Claude/bailey")]
+    # Choosing "Download it" afterwards re-arms the same ask as a fresh clone.
+    again = _ask(c, box, agent="bailey").json()
+    assert again["path"] == "" and _beat(c, box, projects=["ada"]).json()["add_projects"][0]["path"] == ""
+
+
+@pytest.mark.parametrize("path", ["Projects/bailey", "../bailey", "/x\n/y", "/" + "a" * 600])
+def test_a_folder_that_is_not_a_full_path_is_refused(setup, path):
+    _jj, _ws, box, _bailey, c = setup
+    resp = _ask(c, box, agent="bailey", path=path)
+    assert resp.status_code == 422 and "full path" in resp.json()["detail"]
+    assert not RunnerProjectRequest.objects.exists()
+
+
+@pytest.mark.parametrize("path", ["~/Projects/bailey", "C:\\Users\\jj\\bailey"])
+def test_a_home_or_windows_folder_is_accepted(setup, path):
+    _jj, _ws, box, _bailey, c = setup
+    assert _ask(c, box, agent="bailey", path=path).status_code == 201
+
+
+def _session(user, ws, *cwds):
+    from apps.canopy_sessions.models import Session
+    return Session.objects.create(created_by=user, workspace=ws,
+                                  activity={"cwd": cwds[-1], "cwds": list(cwds)})
+
+
+def test_the_page_lists_the_agents_it_serves_and_suggests_the_owners_folders(setup):
+    jj, ws, box, bailey, c = setup
+    WorkspaceRunnerOrder.objects.create(workspace=ws, runner=box, rank=0)
+    Agent.objects.create(slug="ada", name="Ada", workspace=ws, owner=jj, repo_url="https://github.com/x/ada")
+    _session(jj, ws, "/Users/jj/Projects/Claude/bailey/src", "/Users/jj/Projects/Claude/bailey")
+    # A worktree is not where the checkout lives; someone else's session is not the owner's.
+    _session(jj, ws, "/Users/jj/emdash/worktrees/bailey-1a2b/task")
+    _session(_user("amie"), ws, "/Users/amie/elsewhere/bailey")
+    body = c.get(f"/api/harness/runners/{box.id}/projects").json()
+    rows = {a["slug"]: a for a in body["agents"]}
+    assert rows["ada"]["ready"] is True and rows["ada"]["suggested_folders"] == []
+    assert rows["bailey"]["ready"] is False
+    assert rows["bailey"]["suggested_folders"] == ["/Users/jj/Projects/Claude/bailey"]
+    assert rows["bailey"]["repo_url"] == REPO
+
+
+def test_an_agent_listing_the_box_in_its_own_order_is_listed(setup):
+    from apps.harness.models import RunnerAssignment
+    _jj, _ws, box, bailey, c = setup
+    RunnerAssignment.objects.create(agent=bailey, runner=box, rank=0)
+    body = c.get(f"/api/harness/runners/{box.id}/projects").json()
+    assert [(a["slug"], a["ready"]) for a in body["agents"]] == [("bailey", False)]
+
+
+def test_only_those_who_can_act_see_its_agents(setup):
+    _jj, ws, box, _bailey, _c = setup
+    WorkspaceRunnerOrder.objects.create(workspace=ws, runner=box, rank=0)
+    other = _user("other")
+    WorkspaceMembership.objects.create(workspace=ws, user=other, role=WorkspaceMembership.EDITOR)
+    c2 = Client()
+    c2.force_login(other)
+    resp = c2.get(f"/api/harness/runners/{box.id}/projects")
+    assert resp.status_code == 200, resp.content
+    assert resp.json()["agents"] == [] and resp.json()["can_add"] is False

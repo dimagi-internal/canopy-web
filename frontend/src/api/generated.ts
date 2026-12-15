@@ -15737,9 +15737,11 @@ export interface paths {
             readonly cookie?: never;
         };
         /**
-         * The emdash projects a laptop runner holds, and repos asked of it
+         * The emdash projects a laptop runner holds, repos asked of it, and its agents' code
          * @description The repos this runner reports as emdash projects, every ask to add one (with
-         *     `pending`/`added`/`failed` and the box's reason), and whether you may ask.
+         *     `pending`/`added`/`failed` and the box's reason), and whether you may ask. For
+         *     its owner or an administrator, also each agent it serves: whether it has that
+         *     agent's code, and folders the owner already works in that look like it.
          */
         readonly get: operations["list_runner_projects"];
         readonly put?: never;
@@ -15751,7 +15753,9 @@ export interface paths {
          *     `name`. The box reads the ask off its next heartbeat, clones the repo under
          *     its own account, opens it in emdash's Add Project dialog, checks emdash holds
          *     it, and reports back; poll `GET …/projects` for the outcome. Asking again for
-         *     the same name re-arms the ask. Its owner or a runner administrator only, and
+         *     the same name re-arms the ask. Give `path` to use a folder already on that
+         *     computer ("Use a folder I already have"): the box checks it is a checkout of
+         *     the repo and uses it, and never clones into it. Its owner or a runner administrator only, and
          *     only a laptop (emdash) runner: a cloud box clones its agents itself.
          */
         readonly post: operations["add_runner_project"];
@@ -51375,6 +51379,28 @@ export interface components {
             readonly error: string;
         };
         /**
+         * RunnerAgentCodeOut
+         * @description One agent a laptop serves, and whether that laptop has its code: `ready`
+         *     when its report holds the agent's project. When not, `suggested_folders` are
+         *     folders its owner already works in that look like the agent's repo — the box
+         *     checks one is a checkout of the repo before using it.
+         */
+        readonly RunnerAgentCodeOut: {
+            /** Slug */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /** Repo Url */
+            readonly repo_url: string;
+            /** Ready */
+            readonly ready: boolean;
+            /**
+             * Suggested Folders
+             * @default []
+             */
+            readonly suggested_folders: readonly string[];
+        };
+        /**
          * RunnerProjectRequestOut
          * @description An ask to add a repo to a laptop runner, and how it went: `pending` until
          *     the box adds it (or its heartbeat reports the project), `added`, or `failed`
@@ -51395,6 +51421,11 @@ export interface components {
             readonly name: string;
             /** Repo Url */
             readonly repo_url: string;
+            /**
+             * Path
+             * @default
+             */
+            readonly path: string;
             /** Agent */
             readonly agent?: string | null;
             /** Status */
@@ -51417,8 +51448,9 @@ export interface components {
         /**
          * RunnerProjectsOut
          * @description What emdash projects a laptop holds (as it reports them), what it was asked
-         *     to add, and whether the caller may ask it (its owner or an administrator, on a
-         *     laptop — a cloud box clones its agents on its own).
+         *     to add, the agents it serves and whether it has each one's code, and whether
+         *     the caller may ask it (its owner or an administrator, on a laptop — a cloud
+         *     box clones its agents on its own).
          */
         readonly RunnerProjectsOut: {
             /** Projects */
@@ -51427,11 +51459,17 @@ export interface components {
             readonly requests: readonly components["schemas"]["RunnerProjectRequestOut"][];
             /** Can Add */
             readonly can_add: boolean;
+            /**
+             * Agents
+             * @default []
+             */
+            readonly agents: readonly components["schemas"]["RunnerAgentCodeOut"][];
         };
         /**
          * RunnerProjectRequestIn
          * @description Add a repo: name an `agent` (its repo, under its slug) or give `repo_url`
-         *     (and optionally `name`, else the repo's own name).
+         *     (and optionally `name`, else the repo's own name). Give `path` to use a folder
+         *     already on that computer instead of cloning a fresh copy.
          */
         readonly RunnerProjectRequestIn: {
             /**
@@ -51449,6 +51487,11 @@ export interface components {
              * @default
              */
             readonly name: string;
+            /**
+             * Path
+             * @default
+             */
+            readonly path: string;
         };
         /**
          * RunnerProjectResultIn
@@ -51790,6 +51833,11 @@ export interface components {
              * Format: date-time
              */
             readonly requested_at: string;
+            /**
+             * Path
+             * @default
+             */
+            readonly path: string;
         };
         /**
          * RunnerRefreshOut

@@ -56,7 +56,7 @@ def test_a_runtime_with_its_own_worktrees_reports_only_projects_it_can_open(tmp_
     monkeypatch.setattr(desktop, "_current", runtime)
     assert sessions.reported_projects(cfg) == ["ada"]
     assert desktop.project_repo(cfg, "ada")[0] == repo
-    with pytest.raises(RuntimeError, match="no checkout"):
+    with pytest.raises(RuntimeError, match="not set up on this computer"):
         desktop.project_repo(cfg, "muse")
     # emdash's own runtime opens what emdash holds.
     monkeypatch.setattr(desktop, "_current", desktop.EMDASH)

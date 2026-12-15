@@ -5,6 +5,7 @@ import {
   addRunnerProject,
   deleteRunnerProjectRequest,
   listRunnerProjects,
+  type RunnerAgentCode,
   type RunnerProjectRequest,
   type RunnerProjects as RunnerProjectsData,
 } from '@/api/harness'
@@ -223,6 +224,148 @@ export function RunnerProjects({
         </div>
       )}
       {err && <p className="text-[12px] text-destructive" data-testid="runner-projects-error">{err}</p>}
+    </div>
+  )
+}
+
+/** "Agents on this computer": each agent this laptop serves, whether it has the
+ *  agent's code, and — when it does not — two ways to set it up, both done by the
+ *  runner itself: use a folder already on the computer (suggested from folders its
+ *  owner already works in; the runner checks it is that agent's repo), or download
+ *  a fresh copy. Until then the agent's work goes to another computer. */
+export function RunnerAgentCodeList({ runnerId }: { runnerId: string }): JSX.Element | null {
+  const { data, error, reload } = useRunnerProjects(runnerId)
+  if (error) return <p className="text-[12px] text-destructive">{error}</p>
+  if (!data) return <div className="h-6 w-48 animate-pulse rounded-md bg-muted" />
+  const agents = data.agents ?? []
+  if (!data.can_add) {
+    return (
+      <p className="text-[12px] text-muted-foreground" data-testid="runner-agent-code-readonly">
+        Only its owner or an administrator can set up agents on this computer.
+      </p>
+    )
+  }
+  if (agents.length === 0) {
+    return (
+      <p className="text-[12px] text-muted-foreground" data-testid="runner-agent-code-none">
+        No agent sends its work to this computer yet. Add it to an agent&rsquo;s routing first.
+      </p>
+    )
+  }
+  return (
+    <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card px-3"
+      data-testid="runner-agent-code">
+      {agents.map((a) => (
+        <AgentCodeRow key={a.slug} runnerId={runnerId} agent={a}
+          request={data.requests.find((r) => r.name === a.slug)} reload={reload} />
+      ))}
+    </div>
+  )
+}
+
+function AgentCodeRow({
+  runnerId,
+  agent,
+  request,
+  reload,
+}: {
+  runnerId: string
+  agent: RunnerAgentCode
+  request: RunnerProjectRequest | undefined
+  reload: () => void
+}): JSX.Element {
+  const [choosing, setChoosing] = useState(false)
+  const [folder, setFolder] = useState(agent.suggested_folders[0] ?? '')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const pending = request?.status === 'pending'
+  const ask = (path?: string) => {
+    setBusy(true)
+    setErr(null)
+    addRunnerProject(runnerId, { agent: agent.slug, path })
+      .then(() => { setChoosing(false); reload() })
+      .catch((e: unknown) => setErr(e instanceof Error ? e.message : 'could not ask it'))
+      .finally(() => setBusy(false))
+  }
+  const input = 'h-7 min-w-0 flex-1 rounded-md border border-input bg-input px-1.5 font-mono text-[12px] text-foreground'
+  return (
+    <div className="flex flex-col gap-1.5 py-2" data-testid={`runner-agent-code-${agent.slug}`}>
+      <div className="flex flex-wrap items-baseline gap-2">
+        <span className="text-[13px] text-foreground">{agent.name}</span>
+        {agent.ready ? (
+          <span className="text-[12px] text-success" data-testid={`runner-agent-code-ready-${agent.slug}`}>Ready</span>
+        ) : pending ? (
+          <span className="text-[12px] text-warning">
+            {request?.path ? `Checking ${request.path}…` : 'Downloading…'}
+          </span>
+        ) : (
+          <span className="text-[12px] text-warning" data-testid={`runner-agent-code-missing-${agent.slug}`}>
+            Not set up
+          </span>
+        )}
+      </div>
+      {!agent.ready && !pending && (
+        <>
+          <p className="m-0 text-[12px] text-muted-foreground">
+            This computer doesn&rsquo;t have {agent.name}&rsquo;s code yet, so {agent.name}&rsquo;s work goes to
+            another computer. Point it at a copy you already have, or download one.
+          </p>
+          {request?.status === 'failed' && request.detail && (
+            <p className="m-0 text-[12px] text-destructive" data-testid={`runner-agent-code-failed-${agent.slug}`}>
+              Last try: {request.detail}
+            </p>
+          )}
+          {choosing ? (
+            <div className="flex flex-col gap-1.5 rounded-md border border-border bg-muted/30 p-2">
+              {agent.suggested_folders.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[12px] text-muted-foreground">You work in:</span>
+                  {agent.suggested_folders.map((f) => (
+                    <button key={f} type="button" onClick={() => setFolder(f)}
+                      className={clsx('rounded border px-1.5 font-mono text-[11px]',
+                        f === folder ? 'border-primary text-primary' : 'border-border text-foreground-secondary')}
+                      data-testid={`runner-agent-code-suggest-${agent.slug}`}>
+                      {f}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input value={folder} onChange={(e) => setFolder(e.target.value)}
+                  placeholder={`/Users/you/Projects/${agent.slug}`} className={input}
+                  data-testid={`runner-agent-code-folder-${agent.slug}`} />
+                <button type="button" disabled={busy || !folder.trim()} onClick={() => ask(folder.trim())}
+                  className="text-[12px] text-primary hover:underline disabled:opacity-50"
+                  data-testid={`runner-agent-code-use-${agent.slug}`}>
+                  Use this folder
+                </button>
+                <button type="button" onClick={() => setChoosing(false)}
+                  className="text-[12px] text-muted-foreground hover:text-foreground">
+                  Cancel
+                </button>
+              </div>
+              <p className="m-0 text-[11px] text-muted-foreground">
+                The full path on this computer. The runner checks the folder holds {agent.name}&rsquo;s repo
+                (<span className="font-mono">{agent.repo_url}</span>) before using it, and changes nothing in it.
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" disabled={busy} onClick={() => setChoosing(true)}
+                className="text-[12px] text-primary hover:underline disabled:opacity-50"
+                data-testid={`runner-agent-code-choose-${agent.slug}`}>
+                Use a folder I already have
+              </button>
+              <button type="button" disabled={busy} onClick={() => ask()}
+                className="text-[12px] text-primary hover:underline disabled:opacity-50"
+                data-testid={`runner-agent-code-download-${agent.slug}`}>
+                Download it
+              </button>
+            </div>
+          )}
+        </>
+      )}
+      {err && <p className="m-0 text-[12px] text-destructive">{err}</p>}
     </div>
   )
 }

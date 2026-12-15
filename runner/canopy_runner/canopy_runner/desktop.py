@@ -391,7 +391,10 @@ def project_repo(cfg, project: str, turn: dict | None = None) -> tuple[Path, str
             con.close()
         if row and row[0]:
             return Path(row[0]), (row[1] or "HEAD")
-    raise RuntimeError(f"no checkout for project '{project}' on this runner")
+    raise RuntimeError(
+        f"'{project}' is not set up on this computer: the runner has no folder with its code. "
+        f"Open this runner's page on canopy (the runner app's Settings…), and under "
+        f"\"Agents on this computer\" choose \"Use a folder I already have\" or \"Download it\"")
 
 
 def local_projects(cfg) -> list[str]:

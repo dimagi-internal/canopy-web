@@ -82,9 +82,10 @@ How a Claude CLI session is driven (`desktop.py` + `headless.py`):
 - **The mod stays out of headless turns:** they run with `CANOPY_HEADLESS=1`.
 - **No emdash needed** (Windows, or a laptop without it): a `claude-cli` box
   claims and reports ready with emdash closed or absent. It drives the projects
-  emdash holds whose checkout is on this box, if any, plus its own list in runner.json's `project_paths`:
-  `canopy-runner projects add <name> <checkout>` (`list`, `remove <name>`); the
-  running daemon reports the change on its next tick. A follow-up on a thread
+  emdash holds whose checkout is on this box, if any, plus its own list in runner.json's `project_paths`.
+  A person fills that list from the runner's Settings on canopy-web ("Agents on this computer": use a
+  folder already there, or download it); `canopy-runner projects add <name> <checkout>` (`list`,
+  `remove <name>`) does the same from a terminal. The running daemon reports the change on its next tick. A follow-up on a thread
   still held by an emdash session needs emdash, and fails while it is closed.
 
 ## Adding a repo from canopy-web

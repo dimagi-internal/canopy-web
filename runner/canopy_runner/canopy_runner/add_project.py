@@ -18,6 +18,10 @@ The ask rides the heartbeat reply (`add_projects`: id, name, repo_url). For each
 4. Check emdash's DB holds the project — a dialog that closed is not a project —
    and report the outcome with the reason.
 
+An ask with a `path` uses that folder, already on this computer, instead of a
+fresh clone ("Use a folder I already have" on the runner's page): it must be a
+checkout of the same repo, and nothing is ever cloned into it.
+
 On a `claude-cli` runner, which opens no emdash project, steps 3 and 4 are instead one
 entry in runner.json's `project_paths` (`desktop.set_project_path`), the list that runtime
 drives.
@@ -65,6 +69,8 @@ class _Ask:
     name: str
     repo_url: str
     dest: Path
+    #: The person named this folder: use it as it is, never clone into it.
+    own_folder: bool = False
     clone: threading.Thread | None = None
     cloned: bool = False
     error: str = ""
@@ -124,8 +130,10 @@ def observe(me: dict | None, cfg, client, *, healthy: bool = True, run: Run = su
             ask = _asks.get(key)
             if ask is None:
                 name = str(raw.get("name") or "")
+                folder = str(raw.get("path") or "").strip()
                 ask = _Ask(key=key, id=str(raw["id"]), name=name, repo_url=str(raw.get("repo_url") or ""),
-                           dest=root / name)
+                           dest=Path(os.path.expanduser(folder)) if folder else root / name,
+                           own_folder=bool(folder))
                 _asks[key] = ask
         if ask.outcome is None:
             ask.outcome = _decide(ask, cfg, run=run, list_projects=list_projects, background=background)
@@ -147,14 +155,17 @@ def _decide(ask: _Ask, cfg, *, run: Run, list_projects, background: bool) -> tup
         return False, f"{ask.name!r} cannot be a project name"
     if not REPO_URL_RE.match(ask.repo_url):
         return False, f"{ask.repo_url!r} is not a repo URL this runner will clone"
+    if ask.own_folder and not ask.dest.is_absolute():
+        return False, f"{ask.dest} is not a full path on this computer"
     if not desktop.needs_emdash():
         # What this runtime would open, not what emdash merely lists: a name with no
-        # checkout is the case this ask has to repair.
+        # checkout is the case this ask has to repair. A folder the person named
+        # replaces whatever was registered before.
         try:
             repo, _ = desktop.project_repo(cfg, ask.name)
-            if repo.is_dir():
+            if repo.is_dir() and (not ask.own_folder or repo.resolve() == ask.dest.resolve()):
                 return True, f"'{ask.name}' is already on this runner ({repo})"
-        except (RuntimeError, sqlite3.Error):
+        except (RuntimeError, sqlite3.Error, OSError):
             pass
     else:
         db = cfg.emdash_db or ""
@@ -171,6 +182,10 @@ def _decide(ask: _Ask, cfg, *, run: Run, list_projects, background: bool) -> tup
     if ask.cloned:
         return None
     if ask.clone is None:
+        if ask.own_folder and not ask.dest.is_dir():
+            ask.error = (f"there is no folder at {ask.dest} on this computer — check the path, or "
+                         "choose Download it instead")
+            return False, ask.error
         if ask.dest.exists():
             ask.error = _existing_checkout_problem(ask, run)
             ask.cloned = not ask.error
@@ -219,10 +234,15 @@ def _existing_checkout_problem(ask: _Ask, run: Run) -> str:
     except (OSError, subprocess.SubprocessError) as exc:
         return f"{ask.dest} exists and could not be read as a git checkout: {exc}"
     if proc.returncode != 0:
+        if ask.own_folder:
+            return f"{ask.dest} is not a git checkout with an origin, so it cannot be {ask.repo_url}"
         return (f"{ask.dest} already exists and is not a git checkout with an origin — move it "
                 "aside, or add it in emdash yourself")
     origin = (proc.stdout or "").strip()
     if _norm_remote(origin) != _norm_remote(ask.repo_url):
+        if ask.own_folder:
+            return (f"{ask.dest} is a checkout of {origin}, not {ask.repo_url} — pick the folder "
+                    f"that holds {ask.repo_url}")
         return (f"{ask.dest} already exists as a checkout of {origin}, not {ask.repo_url} — move it "
                 "aside, or add it in emdash yourself")
     logger.info("add project %s: using the existing checkout at %s", ask.name, ask.dest)
@@ -238,6 +258,8 @@ def _add_to_runner(ask: _Ask, cfg) -> tuple[bool, str]:
     except (OSError, ValueError) as exc:
         return False, f"cloned to {ask.dest}, but this runner's runner.json could not be updated: {exc}"
     logger.info("add project %s: registered %s in runner.json", ask.name, ask.dest)
+    if ask.own_folder:
+        return True, f"using {ask.dest} for '{ask.name}' on this runner"
     return True, f"cloned to {ask.dest} and added to this runner as '{ask.name}'"
 
 
@@ -256,7 +278,8 @@ def _add_in_emdash(ask: _Ask, cfg, *, add, list_projects, sleep, now) -> tuple[b
         try:
             if ask.name in list_projects(cfg.emdash_db):
                 logger.info("add project %s: emdash holds it (%s)", ask.name, ask.dest)
-                return True, f"cloned to {ask.dest} and added to emdash as '{ask.name}'"
+                how = "using" if ask.own_folder else "cloned to"
+                return True, f"{how} {ask.dest} and added to emdash as '{ask.name}'"
         except emdash.EmdashReadError:
             pass
         if now() >= deadline:

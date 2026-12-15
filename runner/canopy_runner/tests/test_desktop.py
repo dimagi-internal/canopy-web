@@ -1005,7 +1005,7 @@ def test_a_stored_agent_resolves_to_its_materialized_checkout(cfg, tmp_path, mon
     assert repo == tmp_path / ".canopy" / "agents" / "connect-helper" and base == "HEAD"
     assert seen == ["connect-helper"]
     # Without the turn (or for a repo agent) nothing changes: no emdash project, no checkout.
-    with pytest.raises(RuntimeError, match="no checkout"):
+    with pytest.raises(RuntimeError, match="not set up on this computer"):
         desktop.project_repo(cfg, "connect-helper")
 
 

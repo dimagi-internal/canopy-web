@@ -210,6 +210,56 @@ def test_a_claude_cli_runner_that_cannot_save_the_checkout_says_so(cfg, tmp_path
     assert client.reports[0][2] is False and "runner.json" in client.reports[0][3]
 
 
+def test_a_claude_cli_runner_uses_a_folder_the_person_already_has(cfg, tmp_path, monkeypatch):
+    """"Use a folder I already have": their own checkout, somewhere emdash never
+    looks (Amie's ~/Projects/Claude/muse), is registered as is — nothing cloned."""
+    monkeypatch.setattr(desktop, "_current", desktop.CLAUDE_CLI)
+    conf = tmp_path / "runner.json"
+    conf.write_text(json.dumps({"token": "t"}))
+    cfg.config_path = str(conf)
+    mine = tmp_path / "Projects" / "Claude" / "bailey"
+    mine.mkdir(parents=True)
+    client, run = FakeClient(), git_ok(origin="git@github.com:marshellis/bailey.git")
+    _observe(ask(path=str(mine)), cfg, client, FakeEmdash(), run, tmp_path / "repos")
+    assert not any(c[:2] == ["git", "clone"] for c in run.calls)
+    assert client.reports == [("r-1", "a-1", True, f"using {mine} for 'bailey' on this runner")]
+    assert desktop.project_repo(cfg, "bailey")[0] == mine
+
+
+def test_an_emdash_runner_opens_the_named_folder_in_emdash(cfg, tmp_path):
+    mine = tmp_path / "code" / "bailey"
+    mine.mkdir(parents=True)
+    em, client, run = FakeEmdash(), FakeClient(), git_ok()
+    _observe(ask(path=str(mine)), cfg, client, em, run, tmp_path / "repos")
+    assert em.calls == [("bailey", str(mine), 9222)]
+    assert not any(c[:2] == ["git", "clone"] for c in run.calls)
+    assert client.reports[0][2] is True and client.reports[0][3].startswith(f"using {mine}")
+
+
+def test_a_named_folder_that_is_not_there_is_never_cloned_into(cfg, tmp_path):
+    gone = tmp_path / "nope" / "bailey"
+    em, client, run = FakeEmdash(), FakeClient(), git_ok()
+    _observe(ask(path=str(gone)), cfg, client, em, run, tmp_path / "repos")
+    (_, _, ok, detail), = client.reports
+    assert ok is False and f"no folder at {gone}" in detail
+    assert run.calls == [] and em.calls == [] and not gone.exists()
+
+
+def test_a_named_folder_of_another_repo_is_refused_with_what_it_holds(cfg, tmp_path):
+    mine = tmp_path / "bailey"
+    mine.mkdir()
+    em, client = FakeEmdash(), FakeClient()
+    _observe(ask(path=str(mine)), cfg, client, em, git_ok(origin="https://github.com/someone/else"), tmp_path)
+    (_, _, ok, detail), = client.reports
+    assert ok is False and "someone/else" in detail and "pick the folder" in detail and em.calls == []
+
+
+def test_a_relative_folder_is_refused(cfg, tmp_path):
+    client = FakeClient()
+    _observe(ask(path="Projects/bailey"), cfg, client, FakeEmdash(), git_ok(), tmp_path)
+    assert client.reports[0][2] is False and "full path" in client.reports[0][3]
+
+
 def test_a_report_that_does_not_land_is_sent_again_without_redoing_the_work(cfg, tmp_path):
     em, run = FakeEmdash(), git_ok()
     down = FakeClient(fail_with=ClientError("POST -> 503", transient=True, status=503))

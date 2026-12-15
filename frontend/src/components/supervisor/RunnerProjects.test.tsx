@@ -11,7 +11,7 @@ const addRunnerProject = vi.fn()
 const deleteRunnerProjectRequest = vi.fn()
 vi.mock('@/api/harness', () => ({ listRunnerProjects, addRunnerProject, deleteRunnerProjectRequest }))
 
-const { RunnerProjects } = await import('./RunnerProjects')
+const { RunnerAgentCodeList, RunnerProjects } = await import('./RunnerProjects')
 
 const failed = {
   id: 'q1', runner_id: 'r1', name: 'bailey', repo_url: 'https://github.com/marshellis/bailey', agent: 'bailey',
@@ -55,5 +55,48 @@ describe('RunnerProjects', () => {
     render(<RunnerProjects runnerId="r1" agents={agents} />)
     await screen.findByTestId('runner-projects')
     expect(screen.queryByTestId('runner-projects-url')).toBeNull()
+  })
+})
+
+// "Agents on this computer" on the runner's Settings (where the runner app's
+// Settings… lands): each agent it serves, Ready or Not set up, and the two ways to
+// set one up — a folder already there (suggested from where its owner works), or a
+// fresh download — instead of a terminal command.
+const muse = {
+  slug: 'muse', name: 'Muse', repo_url: 'https://github.com/dimagi/muse', ready: false,
+  suggested_folders: ['/Users/amie/Projects/Claude/muse'],
+}
+const ada = { slug: 'ada', name: 'Ada', repo_url: 'https://github.com/x/ada', ready: true, suggested_folders: [] }
+
+describe('RunnerAgentCodeList', () => {
+  it('says which agents are ready and sets one up from a suggested folder', async () => {
+    listRunnerProjects.mockResolvedValue({ projects: ['ada'], requests: [], can_add: true, agents: [ada, muse] })
+    addRunnerProject.mockResolvedValue({})
+    render(<RunnerAgentCodeList runnerId="r1" />)
+    expect((await screen.findByTestId('runner-agent-code-ready-ada')).textContent).toBe('Ready')
+    expect(screen.getByTestId('runner-agent-code-missing-muse').textContent).toBe('Not set up')
+    fireEvent.click(screen.getByTestId('runner-agent-code-choose-muse'))
+    expect((screen.getByTestId('runner-agent-code-folder-muse') as HTMLInputElement).value)
+      .toBe('/Users/amie/Projects/Claude/muse')
+    fireEvent.click(screen.getByTestId('runner-agent-code-use-muse'))
+    await waitFor(() => expect(addRunnerProject).toHaveBeenCalledWith(
+      'r1', { agent: 'muse', path: '/Users/amie/Projects/Claude/muse' }))
+  })
+
+  it('downloads a fresh copy only when asked, and shows why the last try failed', async () => {
+    const lastTry = { ...failed, name: 'muse', agent: 'muse', detail: '/x is a checkout of a/b, not dimagi/muse' }
+    listRunnerProjects.mockResolvedValue({ projects: [], requests: [lastTry], can_add: true, agents: [muse] })
+    addRunnerProject.mockResolvedValue({})
+    render(<RunnerAgentCodeList runnerId="r1" />)
+    expect((await screen.findByTestId('runner-agent-code-failed-muse')).textContent).toContain('not dimagi/muse')
+    expect(addRunnerProject).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('runner-agent-code-download-muse'))
+    await waitFor(() => expect(addRunnerProject).toHaveBeenCalledWith('r1', { agent: 'muse', path: undefined }))
+  })
+
+  it('tells someone who may not set it up so', async () => {
+    listRunnerProjects.mockResolvedValue({ projects: [], requests: [], can_add: false, agents: [] })
+    render(<RunnerAgentCodeList runnerId="r1" />)
+    await screen.findByTestId('runner-agent-code-readonly')
   })
 })
