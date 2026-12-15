@@ -74,7 +74,7 @@ def _agent_chain(parsed, thread) -> bool:
     return False
 
 
-def _wake(route, parsed, msg, thread) -> None:
+def _wake(route, parsed, msg, thread, via=None) -> None:
     agent = route.agent
     harness.enqueue_turn(
         agent=agent, origin=Turn.ORIGIN_EMAIL,
@@ -87,7 +87,9 @@ def _wake(route, parsed, msg, thread) -> None:
                     # Who else is on the thread: the email channel admits the members
                     # among them to its session (`email_channel.admit_thread_people`).
                     "to": list(parsed.to or []), "cc": list(parsed.cc or []),
-                    "message_count": thread.message_count, "headers": _auth_results(parsed)},
+                    "message_count": thread.message_count, "headers": _auth_results(parsed),
+                    # The team address it came through (`team_mail`), when it did.
+                    **({"via": via.address} if via is not None else {})},
         authserv_id=settings.MAIL_SES_AUTHSERV_ID,
         initiator=None,  # email derives its initiator from the sender inside enqueue_turn
     )
@@ -168,9 +170,11 @@ def keep_spam(route, parsed, *, verdicts: dict | None = None) -> str:
     return "duplicate" if stored is None else "stored:spam"
 
 
-def deliver(route, parsed, raw_key: str, *, verdicts: dict | None = None, raw_size: int = 0) -> str:
+def deliver(route, parsed, raw_key: str, *, verdicts: dict | None = None, raw_size: int = 0,
+            via=None) -> str:
     """Store one inbound copy for `route` and wake its agent. `raw_size` is the raw MIME
-    object's length, counted against the mailbox's cap with the stored parts."""
+    object's length, counted against the mailbox's cap with the stored parts. `via` is the team
+    address the copy came through (`team_mail`); the copy is the agent's own all the same."""
     ws = route.workspace
     existing = (MailMessage.objects.filter(workspace=ws, mailbox=route.address,
                                            message_id=parsed.message_id)
@@ -186,7 +190,7 @@ def deliver(route, parsed, raw_key: str, *, verdicts: dict | None = None, raw_si
         if _agent_chain(parsed, thread):
             MailThread.objects.filter(pk=thread.pk).update(unread=False)
             return "stored:agent-chain"
-        _wake(route, parsed, msg, thread)
+        _wake(route, parsed, msg, thread, via)
         return "agent"
 
     # Redelivery: heal a crash between commit and enqueue.
@@ -198,7 +202,7 @@ def deliver(route, parsed, raw_key: str, *, verdicts: dict | None = None, raw_si
         return "duplicate"
     if _agent_chain(parsed, existing.thread):
         return "duplicate"
-    _wake(route, parsed, existing, existing.thread)
+    _wake(route, parsed, existing, existing.thread, via)
     return "agent"
 
 

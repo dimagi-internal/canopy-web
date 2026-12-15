@@ -27,6 +27,8 @@ A team is a `Workspace` row with `kind = "team"` whose `parent` is the workspace
 
 What does reach it, because it is how the machinery runs and shows nobody anything: a hold or stop on the workspace above, its retention, its runner order, its mail domain, and the connection apps set up there.
 
+**A team address.** A team may have one address on a mail domain it may use (route kind `team`, set by its owners and admins in its Email settings). Mail to it reaches each of the team's agents that has its own address, as if written to that agent; one an agent of the team sends to it reaches the others. The workspace above sees neither the address nor its mail (`docs/architecture/mail.md` § Team address).
+
 **A walk down the workspace tree leaves teams out** unless the caller says `teams=True` (`services.descendant_map`). That is allowed only where the answer is then cut to the reader's own memberships, or nothing is shown. `tests/test_team_tree_walks.py` lists each one with its reason.
 
 **What is written down or counted because of a team says nothing of it outside.** The events, settings and call logs kept in any other workspace have a team's slug replaced by "elsewhere" and the team's own rows left out (`teams.conceal`, called where each log writes). Making a team, and losing a machine one of its agents ran on, are recorded in the team. Lists and counts that a machine's administrator or a workspace's owner reads (open sessions, queued and stopped turns, a role's usage, the mail ledger) leave out the teams they are not in (`teams.hidden_from`). A refusal a team causes says "something private to other people". That last one is deliberate: deleting the workspace has to be refused, and a false reason would be worse.
@@ -49,4 +51,4 @@ A member can make a public link to something in the team, or post it to Slack, a
 
 ## Tests
 
-`tests/test_teams_never_leak.py` walks every GET as the workspace's owner, admin, superuser and editor and as a canopy operator, and finds nothing of the team. `tests/test_team_records.py` covers what is written down, counted and refused. `tests/test_teams.py` covers making, adding and leaving.
+`tests/test_teams_never_leak.py` walks every GET as the workspace's owner, admin, superuser and editor and as a canopy operator, and finds nothing of the team, its address included. `tests/test_mail_team_address.py` covers the team address. `tests/test_team_records.py` covers what is written down, counted and refused. `tests/test_teams.py` covers making, adding and leaving.

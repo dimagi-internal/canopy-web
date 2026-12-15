@@ -70,6 +70,10 @@ class MailDomainOut(Schema):
 class MailDomainListOut(Schema):
     enabled: bool
     can_manage: bool = False
+    team: bool = False
+    """This is a team: it may hold one team address (route kind `team`), which reaches all its agents."""
+    team_address: str = ""
+    """The team's address, "" when it has none (or this is not a team)."""
     items: list[MailDomainOut]
 
 
@@ -96,6 +100,9 @@ class MailDomainShareIn(Schema):
 class MailRouteIn(Schema):
     local_part: str
     kind: str
+    """`agent` (an agent's mailbox, `agent_slug`), `forward` (to a member, `forward_to_user_id`),
+    `drop`, or `team`: the team's one address, delivered to every agent of the team that has its
+    own address (set in the team's own workspace; agent_slug and forward_to_user_id stay empty)."""
     agent_slug: str = ""
     forward_to_user_id: int | None = None
     enabled: bool = True

@@ -26820,6 +26820,16 @@ export interface components {
              * @default false
              */
             readonly can_manage: boolean;
+            /**
+             * Team
+             * @default false
+             */
+            readonly team: boolean;
+            /**
+             * Team Address
+             * @default
+             */
+            readonly team_address: string;
             /** Items */
             readonly items: readonly components["schemas"]["MailDomainOut"][];
         };

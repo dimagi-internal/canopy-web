@@ -23,6 +23,7 @@ const OUTCOME: Record<string, string> = {
   'dropped:no-email': 'Dropped: the destination has no email',
   'dropped:loop': 'Dropped: would loop back into canopy',
   'stored:own-mail': 'Stored (the agent\'s own mail)',
+  'dropped:no-team-agent': 'Dropped: no agent in the team has its own address',
   'stored:automated': 'Stored (automated mail, agent not woken)',
 }
 
@@ -36,6 +37,8 @@ const DELIVERY: Record<string, { text: string; bad: boolean }> = {
 }
 
 function describe(outcome: string): { text: string; bad: boolean } {
+  // A team address: one copy per agent of the team, e.g. `team:agent=2,duplicate=1`.
+  if (outcome.startsWith('team:')) return { text: `To the team's agents (${outcome.slice(5).replaceAll(',', ', ')})`, bad: false }
   const known = OUTCOME[outcome]
   if (known) return { text: known, bad: outcome.startsWith('dropped') }
   return { text: outcome, bad: outcome.startsWith('dropped') || outcome.startsWith('error') }

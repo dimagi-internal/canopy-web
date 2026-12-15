@@ -22,7 +22,7 @@ from apps.attention.models import Alert
 from apps.canopy_sessions.models import Message, RunnerBinding, Session
 from apps.contacts.models import Contact
 from apps.harness.models import FailureInvestigation, Runner, RunnerAdmin, Turn
-from apps.mail.models import MailDomain, MailDomainShare, MailMessage, MailRoute, MailThread
+from apps.mail.models import MailDomain, MailDomainShare, MailInboundLog, MailMessage, MailRoute, MailThread
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -85,6 +85,11 @@ def world() -> dict:
     domain = MailDomain.objects.create(workspace=org, name="guard.test", status="verified", agent_addresses=True)
     MailDomainShare.objects.create(domain=domain, workspace=org)
     route = MailRoute.objects.create(domain=domain, workspace=team, local_part=f"{MARK}-box", kind="agent", agent=agent)
+    # The team's own address, and the ledger row of mail it took (apps/mail/team_mail.py).
+    MailRoute.objects.create(domain=domain, workspace=team, local_part=f"{MARK}-board", kind="team")
+    MailInboundLog.objects.create(domain=domain, workspace=team, recipient=f"{MARK}-board@guard.test",
+                                  message_id="<guard-board@x>", original_from="lead@dimagi.com",
+                                  subject=S("mail.subject"), outcome="team:agent=1")
     thread = MailThread.objects.create(workspace=team, route=route, subject=S("mail.subject"), agent_slug=agent.slug,
                                        address=f"{MARK}-box@guard.test", message_count=1, last_message_at=now)
     MailMessage.objects.create(thread=thread, workspace=team, direction="in", mailbox=f"{MARK}-box@guard.test",
@@ -148,6 +153,7 @@ def test_the_teams_own_member_reads_it(world):
     assert "Guard Lead" in _body(c.get("/api/w/guardorg/agents/"))
     assert "lead@dimagi.com" in _body(c.get("/api/workspaces/guardws/members/"))
     assert S("mail.subject") in _body(c.get("/api/mail/threads/guardws"))
+    assert f"{MARK}-board@guard.test" in _body(c.get("/api/mail/domains/guardws"))
     reached = {line.split(" ")[0] for line in _walk(world, world["captain"])[0]}
     assert len(reached) > 60, f"only {len(reached)} routes show a member anything: the walk above proves little"
     assert [t["slug"] for t in c.get("/api/workspaces/guardorg/teams").json()] == ["guardws"]

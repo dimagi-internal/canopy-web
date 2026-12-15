@@ -691,6 +691,9 @@ def _trigger(turn, ref: dict) -> dict:
         "discovered_by": ref.get("discovered_by"),
         "from": ref.get("from"),
         "message_id": ref.get("message_id"),
+        # The team address the mail came through, when it was sent to the whole team
+        # (apps/mail/team_mail.py); null when it was addressed to this agent.
+        "via": ref.get("via"),
         "message_count": count,
         # Mail on this thread folded into this one turn (apps/harness/mail_coalesce.py):
         # read the thread since `message_count` minus this many, not just the newest.
