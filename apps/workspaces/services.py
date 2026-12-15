@@ -1185,7 +1185,9 @@ def add_tree_member(*, workspace: Workspace, user_id, role: str, visible: set[st
         raise MemberError("not_found")
     root = tree_roots({workspace.slug})[workspace.slug]
     theirs = user_workspace_slugs(user) & set(visible)
-    if not theirs or root not in set(tree_roots(theirs).values()):
+    # An agent's own login always belongs where its agent lives.
+    home = getattr(getattr(user, "agent_identity", None), "workspace_id", None)
+    if home != workspace.slug and (not theirs or root not in set(tree_roots(theirs).values())):
         raise MemberError("not_found")
     # authz-exempt: is the TARGET already here
     if WorkspaceMembership.objects.filter(workspace=workspace, user=user).exists():  # authz-exempt

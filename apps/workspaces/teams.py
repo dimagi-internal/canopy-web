@@ -12,6 +12,7 @@ import json
 import re
 import secrets
 
+from django.contrib.auth import get_user_model
 from django.db import transaction
 
 from . import services
@@ -95,9 +96,16 @@ def create(parent: Workspace, name: str, *, by) -> WorkspaceMembership:
     return m
 
 
+def home_of(user) -> str | None:
+    """The workspace or team whose agent `user` is the login of: where that login always belongs."""
+    agent = getattr(user, "agent_identity", None)
+    return agent.workspace_id if agent is not None else None
+
+
 def candidates(user, team: Workspace) -> list:
     """Who `user` may add to `team`: everyone (people, and agents by their own login) in a workspace
-    of the same organisation `user` is in, and not here yet. The same people `add_tree_member` takes."""
+    of the same organisation `user` is in, and the logins of the team's own agents, not here yet. The
+    same people `add_tree_member` takes."""
     root = services.tree_roots({team.slug})[team.slug]
     mine = services.user_workspace_slugs(user)
     here = services.member_user_ids(team)
@@ -108,6 +116,9 @@ def candidates(user, team: Workspace) -> list:
         for m in services.effective_memberships(slug):
             if m.user_id not in here and m.user.is_active and m.user.email:
                 out[m.user_id] = m.user
+    logins = get_user_model().objects.filter(agent_identity__workspace=team, is_active=True)
+    for login in logins.exclude(pk__in=here):
+        out[login.pk] = login
     return sorted(out.values(), key=lambda u: u.email.lower())
 
 
@@ -120,7 +131,9 @@ def leave_with_organisation(user, root: str, *, by=None) -> list[str]:
     rows = list(WorkspaceMembership.objects.filter(user=user, workspace__kind=Workspace.TEAM)  # authz-exempt: the leaver's rows
                 .select_related("workspace"))
     roots = services.tree_roots({m.workspace_id for m in rows})
-    rows = [m for m in rows if roots[m.workspace_id] == root]
+    # An agent's own login stays where its agent lives: that team is its place in the organisation.
+    home = home_of(user)
+    rows = [m for m in rows if roots[m.workspace_id] == root and m.workspace_id != home]
     if not rows:
         return []
     teams = set(Workspace.objects.filter(kind=Workspace.TEAM).values_list("slug", flat=True))

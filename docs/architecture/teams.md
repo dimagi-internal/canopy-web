@@ -36,6 +36,7 @@ What does reach it, because it is how the machinery runs and shows nobody anythi
 - **Making one** takes `members.manage` on the workspace. Its maker is its owner and only member.
 - **Adding** is picking from people and agents already in the organisation (`GET …/team-candidates`, then `POST …/members/`). There are no invites and no access requests: someone new joins the organisation first.
 - **Its agents** are moved in (`POST /api/agents/{slug}/move`) or made there. A new team gets two default lines (`member_access.open_to_team`): every member may ask its agents, and editors and above may drive them. An agent that should act in the team with its own login is added as a member too, which is also what lets one of its agents ask another.
+- **An agent's own login belongs where its agent lives.** It can always be added to that team, and stays when it leaves every other workspace (`teams.home_of`).
 - **Leaving the organisation** leaves its teams (`teams.leave_with_organisation`). If that was the last owner, the person with the highest role who has been there longest becomes owner. A team with no person left has no owner, and `manage.py team_owner <team> <email>` names one.
 
 ## Which machines run its work

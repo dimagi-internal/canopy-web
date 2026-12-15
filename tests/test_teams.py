@@ -153,6 +153,29 @@ def test_leaving_the_organisation_leaves_its_teams_and_the_team_keeps_an_owner(o
     assert wsvc.member_role(org["other"], slug) is None
 
 
+def test_an_agents_login_stays_in_and_can_rejoin_the_team_it_lives_in(org):
+    slug = _make(org)["slug"]
+    team = Workspace.objects.get(slug=slug)
+    login = _user("advisor")
+    R.objects.create(user=login, workspace=org["root"], role=R.EDITOR)
+    Agent.objects.create(slug="advisor", name="Advisor", workspace=team, owner=org["boss"], user=login)
+    wsvc.ensure_member(team, login, R.VIEWER)
+    stray = _user("stray")
+    Agent.objects.create(slug="stray", name="Stray", workspace=org["root"], owner=org["boss"], user=stray)
+    wsvc.ensure_member(team, stray, R.VIEWER)
+    R.objects.create(user=stray, workspace=org["root"], role=R.EDITOR)
+    c = _client(org["boss"])
+    assert c.delete(f"/api/workspaces/org/members/{login.pk}/").status_code == 204
+    assert c.delete(f"/api/workspaces/org/members/{stray.pk}/").status_code == 204
+    assert wsvc.member_role(login, slug) == "viewer"  # its agent lives here
+    assert wsvc.member_role(stray, slug) is None  # its agent lives elsewhere
+    assert c.delete(f"/api/workspaces/{slug}/members/{login.pk}/").status_code == 204
+    found = [x["email"] for x in c.get(f"/api/workspaces/{slug}/team-candidates").json()]
+    assert found.count("advisor@dimagi.com") == 1
+    assert _add(org, slug, login, role="viewer").status_code == 201
+    assert _add(org, slug, stray, role="viewer").status_code == 404
+
+
 def test_an_operator_names_an_owner_only_for_a_team_without_one(org):
     slug = _make(org)["slug"]
     with pytest.raises(CommandError):
