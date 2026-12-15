@@ -199,7 +199,7 @@ export async function listRunnerProjects(runnerId: string): Promise<RunnerProjec
     projects: Array.from(body.projects),
     requests: Array.from(body.requests),
     can_add: body.can_add,
-    agents: Array.from(body.agents ?? []),
+    agents: Array.from(body.agents ?? [], (a) => ({ ...a, suggested_folders: Array.from(a.suggested_folders ?? []) })),
   }
 }
 
