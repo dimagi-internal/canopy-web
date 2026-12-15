@@ -4,6 +4,7 @@ here), confirm emdash's DB holds it, report back — and never mark the box
 not-ready over it."""
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -187,11 +188,26 @@ def test_unsafe_asks_are_refused_here_too(cfg, tmp_path, bad):
     assert run.calls == [] and em.calls == [] and client.reports[0][2] is False
 
 
-def test_a_claude_cli_runner_says_it_does_not_use_emdash(cfg, tmp_path, monkeypatch):
+def test_a_claude_cli_runner_registers_the_checkout_itself(cfg, tmp_path, monkeypatch):
+    """No emdash dialog: the repo goes into runner.json, and is then reported as drivable —
+    also when emdash lists the name without a checkout (the fake DB here has none)."""
     monkeypatch.setattr(desktop, "_current", desktop.CLAUDE_CLI)
-    em, client = FakeEmdash(), FakeClient()
-    _observe(ask(), cfg, client, em, git_ok(), tmp_path)
-    assert client.reports[0][2] is False and "claude-cli" in client.reports[0][3]
+    conf = tmp_path / "runner.json"
+    conf.write_text(json.dumps({"token": "t"}))
+    cfg.config_path = str(conf)
+    em, client, root = FakeEmdash(["bailey"]), FakeClient(), tmp_path / "repos"
+    _observe(ask(), cfg, client, em, git_ok(), root)
+    assert em.calls == [] and client.reports[0][2] is True
+    assert desktop.project_repo(cfg, "bailey")[0] == root / "bailey"
+    assert json.loads(conf.read_text())["token"] == "t"
+
+
+def test_a_claude_cli_runner_that_cannot_save_the_checkout_says_so(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr(desktop, "_current", desktop.CLAUDE_CLI)
+    cfg.config_path = str(tmp_path / "missing" / "runner.json")
+    client = FakeClient()
+    _observe(ask(), cfg, client, FakeEmdash(), git_ok(), tmp_path / "repos")
+    assert client.reports[0][2] is False and "runner.json" in client.reports[0][3]
 
 
 def test_a_report_that_does_not_land_is_sent_again_without_redoing_the_work(cfg, tmp_path):

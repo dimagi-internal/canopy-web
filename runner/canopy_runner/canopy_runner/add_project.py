@@ -18,6 +18,10 @@ The ask rides the heartbeat reply (`add_projects`: id, name, repo_url). For each
 4. Check emdash's DB holds the project — a dialog that closed is not a project —
    and report the outcome with the reason.
 
+On a `claude-cli` runner, which opens no emdash project, steps 3 and 4 are instead one
+entry in runner.json's `project_paths` (`desktop.set_project_path`), the list that runtime
+drives.
+
 Never writes emdash's DB. A failure marks only that ask failed on canopy-web; it
 never marks this box not-ready (a missing repo is a setup gap, not box health).
 """
@@ -26,6 +30,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import sqlite3
 import subprocess
 import threading
 import time
@@ -106,6 +111,8 @@ def observe(me: dict | None, cfg, client, *, healthy: bool = True, run: Run = su
     add = add or cdp_control.add_project
     list_projects = list_projects or emdash.list_projects
     root = root or repos_root()
+    from . import desktop
+
     ui_done = False
     for raw in asks:
         if not isinstance(raw, dict) or not raw.get("id"):
@@ -122,6 +129,8 @@ def observe(me: dict | None, cfg, client, *, healthy: bool = True, run: Run = su
                 _asks[key] = ask
         if ask.outcome is None:
             ask.outcome = _decide(ask, cfg, run=run, list_projects=list_projects, background=background)
+        if ask.outcome is None and ask.cloned and not desktop.needs_emdash():
+            ask.outcome = _add_to_runner(ask, cfg)
         if ask.outcome is None and ask.cloned and healthy and not ui_done and now() >= ask.not_before:
             ui_done = True   # one emdash dialog per tick
             ask.outcome = _add_in_emdash(ask, cfg, add=add, list_projects=list_projects, sleep=sleep,
@@ -134,21 +143,29 @@ def _decide(ask: _Ask, cfg, *, run: Run, list_projects, background: bool) -> tup
     """An outcome reached without touching emdash's UI, or None to keep going."""
     from . import desktop
 
-    if not desktop.needs_emdash():
-        return False, "this runner runs claude-cli, which does not use emdash projects"
     if not NAME_RE.match(ask.name):
-        return False, f"{ask.name!r} cannot be an emdash project name"
+        return False, f"{ask.name!r} cannot be a project name"
     if not REPO_URL_RE.match(ask.repo_url):
         return False, f"{ask.repo_url!r} is not a repo URL this runner will clone"
-    db = cfg.emdash_db or ""
-    if not db or not Path(db).is_file():
-        return False, "emdash's database is not on this runner (is emdash installed for this macOS account?)"
-    try:
-        if ask.name in list_projects(db):
-            return True, f"'{ask.name}' is already an emdash project here"
-    except emdash.EmdashReadError as exc:
-        logger.warning("add project %s: cannot read emdash's projects yet: %s", ask.name, exc)
-        return None
+    if not desktop.needs_emdash():
+        # What this runtime would open, not what emdash merely lists: a name with no
+        # checkout is the case this ask has to repair.
+        try:
+            repo, _ = desktop.project_repo(cfg, ask.name)
+            if repo.is_dir():
+                return True, f"'{ask.name}' is already on this runner ({repo})"
+        except (RuntimeError, sqlite3.Error):
+            pass
+    else:
+        db = cfg.emdash_db or ""
+        if not db or not Path(db).is_file():
+            return False, "emdash's database is not on this runner (is emdash installed for this macOS account?)"
+        try:
+            if ask.name in list_projects(db):
+                return True, f"'{ask.name}' is already an emdash project here"
+        except emdash.EmdashReadError as exc:
+            logger.warning("add project %s: cannot read emdash's projects yet: %s", ask.name, exc)
+            return None
     if ask.error:
         return False, ask.error
     if ask.cloned:
@@ -210,6 +227,18 @@ def _existing_checkout_problem(ask: _Ask, run: Run) -> str:
                 "aside, or add it in emdash yourself")
     logger.info("add project %s: using the existing checkout at %s", ask.name, ask.dest)
     return ""
+
+
+def _add_to_runner(ask: _Ask, cfg) -> tuple[bool, str]:
+    """Register the checkout in runner.json, which the running daemon re-reads each tick."""
+    from . import desktop
+
+    try:
+        desktop.set_project_path(cfg.config_path, ask.name, str(ask.dest))
+    except (OSError, ValueError) as exc:
+        return False, f"cloned to {ask.dest}, but this runner's runner.json could not be updated: {exc}"
+    logger.info("add project %s: registered %s in runner.json", ask.name, ask.dest)
+    return True, f"cloned to {ask.dest} and added to this runner as '{ask.name}'"
 
 
 def _add_in_emdash(ask: _Ask, cfg, *, add, list_projects, sleep, now) -> tuple[bool, str] | None:
