@@ -363,6 +363,8 @@ MFA_SUPPORTED_TYPES = ["totp", "recovery_codes", "webauthn"]
 MFA_PASSKEY_LOGIN_ENABLED = False
 MFA_TRUST_ENABLED = False
 MFA_TOTP_ISSUER = "Canopy"
+# Refuses removing the last factor of a password account (apps/common/mfa_adapter.py).
+MFA_ADAPTER = "apps.common.mfa_adapter.CanopyMFAAdapter"
 MFA_WEBAUTHN_ALLOW_INSECURE_ORIGIN = DEBUG  # http://localhost only; production is https
 SOCIALACCOUNT_LOGIN_ON_GET = True
 SOCIALACCOUNT_ADAPTER = "apps.common.auth_adapter.CustomSocialAccountAdapter"

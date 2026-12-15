@@ -432,3 +432,48 @@ def test_the_settings_that_hold_the_line():
     assert "code" not in settings.ACCOUNT_REAUTHENTICATION_METHODS
     assert settings.MFA_TRUST_ENABLED is False and settings.MFA_PASSKEY_LOGIN_ENABLED is False
     assert "totp" in settings.MFA_SUPPORTED_TYPES and "recovery_codes" in settings.MFA_SUPPORTED_TYPES
+
+
+# ── a password always keeps a factor behind it ────────────────────────────
+
+
+def _signed_in_with_totp(client: Client, user) -> None:
+    sign_in(client, user.email)
+    client.post("/accounts/2fa/authenticate/", {"code": totp_code()})
+    assert signed_in(client) and not session_needs_second_factor(client.session, user)
+
+
+def test_a_password_account_cannot_deactivate_its_only_authenticator():
+    from apps.common.mfa_adapter import CanopyMFAAdapter
+
+    user = password_user("pat@dimagi.com", totp=True)
+    totp = Authenticator.objects.get(user=user, type=Authenticator.Type.TOTP)
+    assert CanopyMFAAdapter().can_delete_authenticator(totp) is False
+    # With a second one enrolled, either may go.
+    other = Authenticator.objects.create(user=user, type=Authenticator.Type.WEBAUTHN, data={})
+    assert CanopyMFAAdapter().can_delete_authenticator(totp) is True
+    other.delete()
+    # Without a password (a Google-only account), the last factor may go.
+    user.set_unusable_password()
+    user.save()
+    totp = Authenticator.objects.get(pk=totp.pk)  # its cached `user` predates the change
+    assert CanopyMFAAdapter().can_delete_authenticator(totp) is True
+
+
+def test_the_deactivate_page_refuses_the_last_factor_of_a_password_account():
+    user = password_user("pat@dimagi.com", totp=True)
+    client = Client()
+    _signed_in_with_totp(client, user)
+    client.post("/accounts/2fa/totp/deactivate/", {})
+    assert Authenticator.objects.filter(user=user, type=Authenticator.Type.TOTP).exists()
+
+
+def test_the_webauthn_remove_page_refuses_the_last_factor_of_a_password_account():
+    user = password_user("pat@dimagi.com", totp=True)
+    client = Client()
+    _signed_in_with_totp(client, user)
+    Authenticator.objects.filter(user=user, type=Authenticator.Type.TOTP).delete()
+    key = Authenticator.objects.create(user=user, type=Authenticator.Type.WEBAUTHN, data={})
+    response = client.post(f"/accounts/2fa/webauthn/keys/{key.pk}/remove/")
+    assert response.status_code == 302
+    assert Authenticator.objects.filter(pk=key.pk).exists()
