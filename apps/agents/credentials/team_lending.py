@@ -255,7 +255,7 @@ def reseal(entry, *, value_zk: str, expect: str, runner) -> list[str]:
     writer must have held it and still does; `expect` checked under the team row's lock."""
     value_zk = zk_seal.check_sealed_value(value_zk, entry.name)
     with transaction.atomic():
-        entry = TeamCredential.objects.select_for_update().select_related(
+        entry = TeamCredential.objects.select_for_update(of=("self",)).select_related(
             "team", "delegated_by", "delegated_by_agent").get(pk=entry.pk)
         if not serves(entry):
             raise ZkError(404, "not_found", f"no credential {entry.name} is lent to this team")

@@ -582,7 +582,7 @@ def _finish_team(runner, mint: AgentGoogleMint, *, value_zk: str, account: str, 
                      account=account)
     services_ = list(mint.services or google_oauth.DEFAULT_DELEGATED_SERVICES)
     with transaction.atomic():
-        clash = team_lending.entries(team).select_for_update().filter(name=entry_name).first()
+        clash = team_lending.entries(team).select_for_update(of=("self",)).filter(name=entry_name).first()
         if clash is not None and clash.delegated_by_id != person.pk:
             return _fail(mint, "taken", f"{entry_name} is already lent to the team by someone else", account=account)
         team_lending.TeamCredential.objects.update_or_create(
