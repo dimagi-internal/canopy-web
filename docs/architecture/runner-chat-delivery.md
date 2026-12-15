@@ -20,7 +20,7 @@ debugger's prompt).
    session id), falling back to the path convention.
 2. **It types and presses Enter** through the emdash sidecar (`cdp_control.open_and_send`),
    then posts `delivery_snapshot`: what the input box held right after (`found`, `running`).
-3. **It waits up to `delivery.CONFIRM_TIMEOUT` (20 s)** for a new prompt record in the
+3. **It waits up to `delivery.CONFIRM_TIMEOUT`** for a new prompt record in the
    transcript (`delivery.confirm`). A prompt record is a `user` record a person could have
    typed, or a `queue-operation` `enqueue` record: Claude Code writes that one AT ONCE when a
    message is typed into a busy session and queued. So a queued message counts as delivered
@@ -41,7 +41,7 @@ that might hold the first.
 |---|---|---|
 | input box holds our text | press Enter | `delivery_retry action=submit` |
 | our text is on screen | believe it | `delivery_seen_on_screen landed=yes` |
-| session busy | wait up to `BUSY_WAIT_TIMEOUT` (180 s) for idle, watching the transcript, then look again | `delivery_wait_idle` |
+| session busy | wait up to `execute.BUSY_WAIT_TIMEOUT` for idle, watching the transcript, then look again | `delivery_wait_idle` |
 | empty, idle, no trace | retype once (after one last transcript check) | `delivery_retry action=retype` |
 | anything else | leave it; the turn fails | `delivery_retry action=leave reason=<why>` |
 
@@ -50,23 +50,23 @@ A message that shows up during any of this is `delivery_late landed=yes` or
 
 ## The failure, and what each reason means
 
-If recovery gives up, the turn fails with "Couldn't confirm your message was delivered…"
-plus ONE sentence per reason (`execute._NOT_RECEIVED_CAUSES`), so each cause is its own
-failure investigation. The last event is `undelivered`:
+If recovery gives up, the turn fails with the note from `execute._not_received_note` plus ONE
+sentence per reason (`execute._NOT_RECEIVED_CAUSES`), so each cause is its own failure
+investigation. The note never says the message was lost or asks for a resend: the keystrokes
+went out and the runner only could not see them land, and a false "lost" costs a duplicate.
+The last event is `undelivered`:
 
 | Field | Meaning |
 |---|---|
-| `reason` | why recovery gave up: `session_busy_timeout`, `composer_not_visible`, `composer_holds_other_text`, `pasted_text_on_screen`, `unreadable`, `collision_on_retype`, `failed`, `retries_exhausted` |
+| `reason` | why recovery gave up: a key of `execute._NOT_RECEIVED_CAUSES` |
 | `landed` | the runner's verdict: `no` (the watched transcript was read throughout and never showed it), `unknown` (the session could not be read) |
-| `transcript_grew_bytes` | how much the file watched at the send grew afterwards |
-| `transcript_still_current` | whether the session's transcript still resolves to that file |
-| `followed` | how many new transcript files the verifier followed the session to |
+| `transcript_grew_bytes`, `transcript_still_current`, `followed` | what the verifier saw of the transcript, sizes and yes/no only (`execute._transcript_evidence`) |
 
-**Reading `landed=no` with those three:**
+**Reading `landed=no` with the three transcript fields** (grew: bytes the watched file grew after the send; still current: the session's transcript still resolves to that file; followed: new files the verifier followed the session to):
 
 | grew | still current | followed | What happened |
 |---|---|---|---|
-| > 0 | true | 0 | the session kept writing the watched file and no prompt or enqueue record came: **the message did not reach Claude Code**. The person resends. |
+| > 0 | true | 0 | the session kept writing the watched file and no prompt or enqueue record came: **the message did not reach Claude Code**. The person checks the session, then resends. |
 | 0 | true | 0 | the watched file got nothing while the session ran: it was writing a file the resolver does not name (a resolution defect in `transcript.resolve_transcript`), or it was stuck. `get_session_info` shows whether its next turn worked. |
 | any | false | ≥ 1 | the session moved files; the verifier read the new one too and still found nothing: **lost**, as in the first row |
 | any | false | 0 | the session moved and the verifier did not follow (a box without `transcript_follow.py`): **unknown, probably landed**. Check the session's later turns. |

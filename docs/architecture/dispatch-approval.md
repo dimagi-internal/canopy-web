@@ -12,7 +12,8 @@ Code: `apps/harness/dispatch_approval.py` (module docstring: the rule), wired in
 ## The rule
 
 A dispatch declares the approval with `TurnIn.approved`, a short scope in the person's terms. `dispatch_approval.check`
-accepts it only when all of these hold, and otherwise refuses with a 403 or 422 that says why:
+accepts it only for an agent turn that is not an email turn, and only when all of these hold; otherwise it refuses
+with a sentence that says why:
 
 - **The request comes from inside the person's running turn.** It carries the login canopy-web issued for one turn of the
   dispatching agent, and that turn is executing (or, on a laptop, its session is still held). This is `turn_asker.of`, the
@@ -21,7 +22,7 @@ accepts it only when all of these hold, and otherwise refuses with a 403 or 422 
 - **The person spoke in that turn.** Its initiator is that person, verified (`caller_context.is_verified`). A turn that only
   carries them, because an earlier dispatch was made on their behalf, cannot pass their yes on: they did not give it there.
 - **Their own yes approves the target agent's outbound.** The rule of [access.md](access.md) § Turn mode, read from
-  `turn_context.resolve_turn_context` for the target agent: its owner or an admin, or a verified asker holding `write` on a
+  `turn_context.for_asker` for the target agent (`dispatch_approval._standing`): its owner or an admin, or a verified asker holding `write` on a
   line that is not `manual_only`. No new predicate.
 
 ## What it does
@@ -35,8 +36,7 @@ accepts it only when all of these hold, and otherwise refuses with a 403 or 422 
 - **The brief's footer says what is true.** `dispatch_approval.carry_into` swaps the "NOT human approval" sentence for
   `dispatch_marker.APPROVED_SENTENCE` (who, which turn, the scope; anything outside it still needs a person). A brief that
   was never stamped gets the sentence added beside its marker. Without an approval the footer is unchanged.
-- **The caller envelope names it:** `dispatch_approval` (`approved_by`, `parent_turn`, `scope`, `statement`, `covers`),
-  built by `dispatch_approval.envelope`.
+- **The caller envelope names it:** its `dispatch_approval` block, built by `dispatch_approval.envelope`.
 - **The person sees it.** The parent session's info lists every approval carried out of it (`carried_approvals` on
   `GET /api/canopy-sessions/{id}/info`, `dispatch_approval.carried_from`), and the decision is recorded as an on-behalf
   event (`turn_asker.note`, `agent.on_behalf.decided`).

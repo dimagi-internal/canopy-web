@@ -69,8 +69,7 @@ links). Record-level access is `scope.py`. An optional top-level `connections` d
 (same shape as a dynamic view's, composed through overlays unchanged) lets member-only
 pages call Salesforce through canopy-web; public pages never do. A shared agent connection
 is approved per app on the agent's Accounts tab ([`vault-connections.md`](vault-connections.md) § Calls from screens).
-A viewer's own account works the same way, per app: the app asks for itself ("Sales wants to use your
-Salesforce"), and the grant the person makes is for that app's pages alone, never another app's or a
+A viewer's own account works the same way, per app: the app asks for itself, and the grant the person makes is for that app's pages alone, never another app's or a
 view's; removing the app ends it ([`vault-connections.md`](vault-connections.md) § What a grant for screens is for).
 
 An optional top-level `ai` declaration (`{"purpose": …}`) lets member pages ask canopy's model with
@@ -80,8 +79,8 @@ An optional top-level `browser` declaration says which member pages the browser 
 side panel shows beside which tabs, and what each may ask of the tab's adapter
 ([`browser-extension.md`](browser-extension.md)).
 
-An optional top-level `host_events` declaration (`[{name, label, description, payload_schema?}]`, at
-most 10, template-only) says what a member page may tell a host site that frames it: such a page is drawn
+An optional top-level `host_events` declaration (template-only; shape and limits
+`manifest.py::_validate_host_events`) says what a member page may tell a host site that frames it: such a page is drawn
 inside another site at `/embed/app` as the visitor, and calls `canopy.host.emit(name, payload)` from a
 click; `canopy.host.available` is false on canopy itself. Adding one is an admin's change
 (`template_diff.changes`). The shell, the app-scoped token and the event's journey to the host:
@@ -151,7 +150,7 @@ for a JSX page's `canopy` prop and a bundle's `window.canopy`:
 | Call | What canopy checks |
 |---|---|
 | `canopy.open(url)` (also `canopy.openExternal(url)`) → Promise | `frameOut.ts::externalUrl` (https, no credentials); a live click on the frame; opened `noopener,noreferrer` (in the extension's panel, through `canopy.browser`'s gate) |
-| `canopy.reload()` | `DynamicViewFrame.tsx` (`reload`): a bundle page is drawn again in a fresh frame. A page must never reload or navigate its own frame: canopy treats a second load of a frame as a replaced document and stops answering it ("navigated its frame away") |
+| `canopy.reload()` | `DynamicViewFrame.tsx` (`reload`): a bundle page is drawn again in a fresh frame. A page must never reload or navigate its own frame: canopy treats a second load of a frame as a replaced document and stops answering it |
 | `canopy.open(page, params, {newTab})`, `app.go(page, params, {newTab})` | the page is the app's; a new tab only from a live click, else this tab |
 | `canopy.page.setParams(params)` → Promise | `frameOut.ts::cleanParams` (≤ `MAX_PARAMS`, never `draft`); the host rewrites its own address (`WorkspaceAppPage.tsx`, `history.replaceState` keeping the router's state), so nothing reloads and the frame stays; `app.params` follows. The panel has no address bar |
 | `canopy.clipboard.write(text)` → Promise | a live click (or a believed gesture, below); ≤ `MAX_CLIPBOARD_CHARS` |
@@ -188,9 +187,8 @@ above the screen.
   phone they are one menu named after the current page, every page in it under its group: a scrolling
   strip of a dozen tabs hides most of them with no sign they are there. Customize and the public pages
   sit in a "…" menu there and Canopy AI is an icon, so none takes a page's place.
-- **`menu` (optional, top-level; `manifest.py::_validate_menu`).** `{"primary": [slugs], "groups":
-  [{"label", "pages": [slugs]}]}`: primary pages are tabs, each group a menu. Each slug is a member page,
-  listed once. A page it leaves out (one a workspace adds, say) goes under "More"; a listed page the
+- **`menu` (optional, top-level; `manifest.py::_validate_menu` holds the shape).** Primary pages are
+  tabs, each group a menu; each slug is a member page, listed once. A page it leaves out (one a workspace adds, say) goes under "More"; a listed page the
   viewer cannot open, or one taken off the menu (`nav: false`), is skipped (`appNav.ts::buildMenu`).
   Without it every page is a tab and the fitting alone decides what folds.
 - **`"chrome": "collapsible"` (a member page's; `manifest.py::_chrome`).** Canopy's top bar slides away

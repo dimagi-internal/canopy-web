@@ -26,10 +26,10 @@ one runs.
   success through the server. Every answer carries the `mode` it ran in, local-only ones included,
   and an act without a click is refused `needs_click` in either mode.
 - **The person chooses.** The mode is kept per app on canopy-web, per person (`ConnectionChoices.gmail_mode`,
-  keyed `<workspace>/<app>`, read and written only by `apps/connections/choices.py`), default `server`, so the
+  keyed `<workspace>/<app>`, read and written only by `apps/connections/choices.py`, `DEFAULT_MODE`), so the
   panel and a canopy tab agree (their `localStorage` is not shared). `ModeStore` keeps its interface over the
-  page's one copy (`connections/choices.ts::myChoices`). It is set in Settings → Connections, "Your apps on this
-  computer", or by a page's `canopy.mode.set(mode)`, which needs a click like any act and writes the same
+  page's one copy (`frontend/src/connections/choices.ts::myChoices`). It is set in Settings → Connections
+  (`AppsOnThisComputerPanel`), or by a page's `canopy.mode.set(mode)`, which needs a click like any act and writes the same
   choice. The panel only says the mode, with a link to Settings (`ModeLabel`), and reads it again on focus. Every page of the app hears the
   change (`mode` message, `canopy.mode.on`). Outside the panel only `server` is available.
 - **One shape in both modes.** An operation that has both modes answers the same keys either way
@@ -49,13 +49,8 @@ one runs.
 
 ## The operations
 
-| Operation | Local | Server |
-|---|---|---|
-| `gmail.thread({threadId?})` | `read_open_thread`; a `threadId` must be the thread on screen | `GET gmail/threads/{id}?format=full` |
-| `gmail.draft({kind, threadId?, to?, cc?, bcc?, subject?, bodyText \| bodyHtml})` | `start_compose` (act); a reply's `threadId` must be on screen | `GET gmail/threads/{id}?format=metadata` for a reply (recipients as Gmail's Reply / Reply all, `In-Reply-To`, `References`), then `POST gmail/drafts` |
-| `gmail.open_email()` | `read_open_email` | none: the server can't see the screen |
-| `gmail.fill_compose({bodyText, mode?, subject?})` | `fill_compose` (act) | none |
-| `gmail.compose_recipients()` | `compose_recipients` | none |
-
-Gmail search, Calendar, Sheets, Docs and Drive have no local form (Docs draws on a canvas; the rest
-are about mail or files not on screen). A page calls them through `canopy.connection` as before.
+`GOOGLE_OPS` (`frontend/src/dynamicViews/googleOps.ts`) lists each operation, the modes it has and
+what each mode calls. A screen-only operation (the open email, the compose window) has no server form:
+the server can't see the screen. Gmail search, Calendar, Sheets, Docs and Drive have no local form
+(Docs draws on a canvas; the rest are about mail or files not on screen), so a page calls them through
+`canopy.connection`.

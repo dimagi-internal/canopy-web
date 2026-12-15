@@ -64,7 +64,7 @@ create a task for an agent in another workspace of the **same tenant tree**:
   write. Nothing is granted and no line is added.
 - **Anything else is the 404 of a missing agent**: another organisation, an access list
   that admits no such sender, a sender the target's workspace blocked, an agent in a
-  lowered role. A person is never let in this way.
+  lowered role, a target in a team (a team's agents answer only the team). A person is never let in this way.
 - An agent that IS a member of the target's workspace, in any role, is graded as a member.
 - **The grade belongs to the task, not the login**: only a turn holding a task canopy
   wrote for that agent, created by that login, has it. It is asked again at the claim and

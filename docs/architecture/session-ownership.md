@@ -4,9 +4,8 @@ Agents start sessions for other agents and for people. Every such child says, at
 drives it to done** — an agent (`managed`) or a named person (`handoff`), there is no third
 state — so a parent never leaves work running unowned and a person's
 session list is not filled with agent work they cannot tell apart. The rule and its one writer
-are `apps/canopy_sessions/ownership.py` (module docstring); the columns are on
-`canopy_sessions.Session` (`ownership`, `handoff_to`, `handoff_reason`, `owner_agent`,
-`reap_state`) and the log is `SessionOwnershipEvent`.
+are `apps/canopy_sessions/ownership.py` (module docstring); the state is on
+`canopy_sessions.Session` and the log is `SessionOwnershipEvent`.
 
 **See also:** [access-sessions-and-people.md](access-sessions-and-people.md) (who can see a
 session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the routes),
@@ -21,7 +20,7 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   an agent creating a child with no turn named owns it itself. People see it collapsed under its
   parent on /ide. It never lands on a person's attention list: that is what `handoff` is for.
 * **`handoff`** — made for a named person to take over, with a one-line `handoff_reason`
-  (at most 300 characters). `handoff_to` defaults to the person the parent turn works for
+  (`ownership.REASON_MAX`). `handoff_to` defaults to the person the parent turn works for
   (`turn_asker.accountable_person`: its verified asker, or the person an agent's chain carries),
   else the caller when the caller is a person. It is on that person's attention list until
   closed. The parent's duty ends at the handoff.
@@ -43,8 +42,9 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
 * **Spawn caps** (agent creates only, `error: spawn_cap`): open managed children per parent turn
   (`SESSION_SPAWN_CAP_MANAGED_PER_TURN`, counting sessions not archived and dispatched turns
   still without one, `ownership.open_managed_children`) and lineage depth
-  (`SESSION_SPAWN_CAP_DEPTH`, `ownership.depth_of`). Every refusal is logged (a
-  `SessionOwnershipEvent` with no session) so lineage-stats can count them.
+  (`SESSION_SPAWN_CAP_DEPTH`, `ownership.depth_of`). A missing mode and a spawn cap are logged through `ownership._refuse`
+  (a `SessionOwnershipEvent` with no session) so lineage-stats can count them; an unknown mode
+  value and a `managed` child with no turn to drive it are refused without a record.
 * **A turn carries its declaration to the session its runner makes** (`Turn.ownership`,
   `handoff_to`, `handoff_reason`; `ownership.adopt_from_turn`, from
   `session_sync._thread_session` and, for a session made first, `session_sync.link_turn_session`
@@ -87,25 +87,23 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   (no turn in flight, no activity) **without reporting back** is an orphan (`ownership.orphans`,
   the list's `orphaned=true` and lineage-stats' `orphaned`) and is `needs_judgment` however inert it
   looks — nobody heard the end of that work. An error while classifying is a judgment too. The
-  window measures silence only (a turn in flight is never timed out here), and 24h lets a parent on
-  a daily cadence pick a quiet child up on its next turn before a person is asked.
+  window measures silence only (a turn in flight is never timed out here), and its default is long
+  enough for a parent on a daily cadence to pick a quiet child up on its next turn before a person
+  is asked.
 * **Housekeeping is testable by hand, through the clock's own function**
   (`apps/canopy_sessions/housekeeping.py`, module docstring). The reaper
   (`POST /api/canopy-sessions/reaper/run`), the turn-end settle (`POST /api/canopy-sessions/settle/run`,
   `POST /api/canopy-sessions/{session_id}/settle`) and the stale-handoff nudges
   (`POST /api/canopy-sessions/handoff-nudges/run`) each run the very function their clock runs
   (`ownership.reap`, `housekeeping.settle`, `housekeeping.nudge_stale_handoffs`), and `dry_run`
-  (required on the API) decides and writes nothing. Each row says `{id, title, agent, action, why}`;
-  the title only to someone who may read the session (`housekeeping.rows_out`).
-  A session NAMED in a reaper run that the sweep passes over still gets a `skipped` row saying
-  why (parent turn still running, a turn in flight, recently active, not managed, already
-  decided…; `housekeeping._why_not_orphan`) —
-  a by-hand run never answers with silence.
+  (required on the API) decides and writes nothing. A row's title shows only to someone who may
+  read the session (`housekeeping.rows_out`). A session NAMED in a reaper run that the sweep
+  passes over still gets a `skipped` row saying why (`housekeeping._why_not_orphan`): a by-hand
+  run never answers with silence.
 * **"Asks a person" is read from the reply's last `ownership.ASK_TAIL` characters**
-  (`ownership._asking_lines`): a question mark, or a waiting-on-you phrasing without one — the fleet's
-  `⏸ … waiting on you for:` line, an approval, a decision, an unsent draft, a note "for <agent>'s
-  owner", a choice offered — unless the line says there is nothing (`Waiting on you: nothing`). A
-  reply that asks is handed off (settle) or left for judgment (reaper), never closed.
+  (`ownership._asking_lines`): a question mark, or a waiting-on-you phrasing without one (the
+  patterns are there), unless the line says there is nothing. A reply that asks is handed off
+  (settle) or left for judgment (reaper), never closed.
 * **Who may run them: `housekeeping.operator_slugs`** — `sessions.operate` (workspace admins), or
   whoever may start a runner's readiness drill (`harness.runners.can_administer_runner`) for the
   workspaces that box serves (`routing_orders.runner_tenant_slugs_of`); anyone else 403
@@ -150,26 +148,19 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   (`SessionOwnershipEvent.system`, `ownership.actor_name`). `?reap_state=…&since=` windows on when it
   was decided (`Session.reaped_at`, `api.LineageFilter.windows_decision`), so the reaps of a week
   can be audited.
-* **Runners say which canopy they run**: the heartbeat's `health.canopy_version` (`canopy --version`)
-  and `canopy_plugin_version` (`runner/ec2/cloud_runner.py::health_report`,
-  `runner/canopy_runner/canopy_runner/cli_refresh.py::versions`), served on the runner row as
-  `canopy_version`, `canopy_plugin_version` and `canopy_behind` against `expected_canopy_version`
-  (`RunnerOut.resolve_canopy_behind`); unknown is null, never behind.
-* **Reads**: the list filters (`api.LineageFilter`: `parent_session`, `parent_turn`,
-  `ownership`, `handoff_to=me`, `reap_state`, `orphaned`, `handoff_stale`) only narrow what the caller already
+* **Reads**: the list filters (`api.LineageFilter`) only narrow what the caller already
   reads. `GET /api/canopy-sessions/lineage-stats` is counts only, over the workspaces where the
   caller holds `logs.read` (`ownership.stats`). `GET /{id}/info` serves the log and the children
   the caller can read.
 
 ## On /ide
 
-`frontend/src/pages/ide/ideTree.ts`: rows and child links look as they always did — the
-ownership mode adds no badge or count. The one difference: a managed child is NOT also listed as
+`frontend/src/pages/ide/ideTree.ts`: the ownership mode adds no badge or count to rows and child
+links. The one difference: a managed child is NOT also listed as
 its own top-level row while its parent's row is in the tree (`collapsedIds`); it shows only as the
 usual link under the parent. A handoff child keeps its own row as well as the link. A managed child
 whose parent has no row (filtered out, archived, not listed, or itself collapsed) keeps its own row,
-so nothing vanishes. "Started by me" also keeps sessions handed to you (`isMine`); the default list
-is unchanged (`DEFAULT_FILTERS`). The row menu offers Take over and Hand back
+so nothing vanishes. "Started by me" also keeps sessions handed to you (`isMine`). The row menu offers Take over and Hand back
 (`SessionContextMenu.tsx`); Session info shows ownership, owner agent, children and the log
 (`SessionInfoPanel.tsx`).
 
@@ -178,10 +169,9 @@ is unchanged (`DEFAULT_FILTERS`). The row menu offers Take over and Hand back
 * OpenAI Agents SDK agents-as-tools vs handoffs, and Google ADK AgentTool vs
   transfer_to_agent: "the parent keeps control" and "control transfers" are two distinct,
   declared acts — here `managed` and `handoff`.
-* Structured concurrency (Trio nurseries) was the first model — a managed child closed before
-  its parent turn ends — and was dropped: agent work outlives the turn that dispatches it (a
-  build started from a Slack thread), so the parent's duty is to hear the result, not to wait for
-  it. A managed child reports back, like a background job's completion callback.
+* Structured concurrency (Trio nurseries), where a child closes before its parent ends, does not
+  fit: agent work outlives the turn that dispatches it (a build started from a Slack thread), so
+  the parent's duty is to hear the result, not to wait for it. A managed child reports back, like a background job's completion callback.
 * Kubernetes ownerReferences with garbage collection and finalizers, and Linux child
   subreapers: ownership lives on the child, and orphans go to a known reaper. Erlang/OTP
   supervisors: bounded restarts and spawns, and escalation instead of silent loss — the spawn caps
