@@ -272,8 +272,8 @@ class RunnerProjectRequestOut(Schema):
 class RunnerAgentCodeOut(Schema):
     """One agent a laptop serves, and whether that laptop has its code: `ready`
     when its report holds the agent's project. When not, `suggested_folders` are
-    folders its owner already works in that look like the agent's repo — the box
-    checks one is a checkout of the repo before using it."""
+    folders its owner already works in that look like the agent's repo (shown to
+    the owner only) — the box checks one is a checkout of the repo before using it."""
 
     slug: str
     name: str

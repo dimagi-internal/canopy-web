@@ -51,7 +51,7 @@ def _out(request: HttpRequest, runner: Runner) -> dict:
         "requests": list(rows),
         "can_add": can_add,
         # Only those who can act on it see which agents it serves and the owner's folders.
-        "agents": runner_projects.agents_for(runner) if can_add else [],
+        "agents": runner_projects.agents_for(runner, request.user) if can_add else [],
     }
 
 

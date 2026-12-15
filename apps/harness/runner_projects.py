@@ -221,15 +221,17 @@ def folder_suggestions(runner: Runner, agents) -> dict[str, list[str]]:
     return found
 
 
-def agents_for(runner: Runner) -> list[dict]:
+def agents_for(runner: Runner, viewer=None) -> list[dict]:
     """Each agent this laptop serves: whether it has the agent's code (`ready`),
-    the folder asks, and folders to suggest when it does not."""
+    and folders to suggest when it does not. Suggestions come from the owner's
+    own sessions, so only the owner sees them; an administrator gets none."""
     if not can_add_projects(runner):
         return []
     agents = _serving_agents(runner)
     held = set(runner.observed_projects())
     missing = [a for a in agents if a.slug not in held]
-    suggestions = folder_suggestions(runner, missing)
+    is_owner = viewer is not None and runner.owner_id is not None and viewer.pk == runner.owner_id
+    suggestions = folder_suggestions(runner, missing) if is_owner else {}
     return [{
         "slug": a.slug, "name": a.name, "repo_url": a.repo_url,
         "ready": a.slug in held, "suggested_folders": suggestions.get(a.slug, []),

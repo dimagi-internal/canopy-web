@@ -267,3 +267,16 @@ def test_only_those_who_can_act_see_its_agents(setup):
     resp = c2.get(f"/api/harness/runners/{box.id}/projects")
     assert resp.status_code == 200, resp.content
     assert resp.json()["agents"] == [] and resp.json()["can_add"] is False
+
+
+def test_an_administrator_sees_the_agents_but_not_the_owners_folders(setup):
+    jj, ws, box, _bailey, _c = setup
+    WorkspaceRunnerOrder.objects.create(workspace=ws, runner=box, rank=0)
+    _session(jj, ws, "/Users/jj/Projects/Claude/bailey")
+    admin = _user("admin")
+    WorkspaceMembership.objects.create(workspace=ws, user=admin, role=WorkspaceMembership.EDITOR)
+    RunnerAdmin.objects.create(runner=box, user=admin)
+    c2 = Client()
+    c2.force_login(admin)
+    rows = {a["slug"]: a for a in c2.get(f"/api/harness/runners/{box.id}/projects").json()["agents"]}
+    assert rows["bailey"]["ready"] is False and rows["bailey"]["suggested_folders"] == []
