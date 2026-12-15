@@ -86,6 +86,7 @@ from apps.harness.models import Runner, RunnerDeviceKey
 from apps.passkeys.models import UserVaultKeyset
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as workspaces
+from apps.workspaces import teams
 from apps.workspaces.models import Workspace
 
 from . import declarations, providers, server_key, wire
@@ -267,6 +268,27 @@ def app_serving(workspace, provider: str) -> ConnectionApp:
         _configured(app, provider)
         return app
     raise NotConfigured(f"{providers.get_class(provider).title} is not set up for this workspace")
+
+
+def app_reaches(app: ConnectionApp, workspace) -> bool:
+    """Whether an agent in `workspace` may be LENT a connection made with `app`: the app's own
+    workspace, or one below it that connects with it (`app_serving`: no app of its own for the
+    provider, and the nearest ancestor that has one shares it with the workspaces below). So a team
+    or a division uses an account lent from its organisation's app without one of its own, and a
+    workspace that set up its own app, or sits under an ancestor that does not share, is never
+    reached from above. The lender must still administer the agent (`recipients.administered`)."""
+    slug = _slug(workspace)
+    if slug == app.workspace_id:
+        return True
+    try:
+        return app_serving(slug, app.provider).pk == app.pk
+    except NotConfigured:
+        return False
+
+
+def reached_workspaces(app: ConnectionApp, slugs) -> set[str]:
+    """Those of `slugs` whose agents may be lent a connection of `app` (`app_reaches`)."""
+    return {w for w in set(slugs) if app_reaches(app, w)}
 
 
 def app_or_register(workspace, provider: str, redirect_uri: str, *, by) -> ConnectionApp:
@@ -1030,7 +1052,15 @@ def _record_for_grantee(subject: Subject, kind: str, grantee, *, by, summary: st
     in another workspace, in the grantee's too, so the workspace whose turns just
     gained or lost the connection can see why. A person's connection lent to an
     agent therefore always leaves an Event in the agent's workspace."""
-    record(subject, kind, by=by, grantee=grantee.slug, summary=summary, **context)
+    elsewhere = (subject.workspace is not None and grantee.workspace_id != subject.workspace.pk
+                 and grantee.workspace.is_team)
+    if elsewhere:
+        # A team's agents are not named outside it (docs/architecture/teams.md): the owner's
+        # workspace records that it was lent into a team, the team records which agent.
+        record(subject, kind, by=by, grantee=teams.ELSEWHERE, **context,
+               summary=summary.replace(grantee.slug, f"an agent {teams.ELSEWHERE}"))
+    else:
+        record(subject, kind, by=by, grantee=grantee.slug, summary=summary, **context)
     if subject.workspace is None or grantee.workspace_id != subject.workspace.pk:
         record(dataclasses.replace(subject, workspace=grantee.workspace), kind, by=by,
                grantee=grantee.slug, summary=summary, **context)

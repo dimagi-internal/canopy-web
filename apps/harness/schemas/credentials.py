@@ -264,8 +264,6 @@ class GoogleMintWorkOut(Schema):
     #: access token and its end, never a refresh token (Google issued none).
     session: bool = False
     session_minutes: int = 0
-    #: Seal under this instead of `agent_id`: "team:<slug>" for an account lent to a team. "" otherwise.
-    binding_id: str = ""
 
 
 class RunnerMintClaimOut(Schema):

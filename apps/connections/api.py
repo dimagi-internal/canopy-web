@@ -32,6 +32,8 @@ from apps.harness.models import RunnerDeviceKey
 from apps.passkeys import stepup
 from apps.tokens import kinds
 from apps.workspaces import permissions as perms
+from apps.workspaces import services as workspaces
+from apps.workspaces import teams
 from apps.workspaces.gates import workspace_for
 from apps.workspaces.links import base_url
 
@@ -172,8 +174,41 @@ def _switch_shown(conn: Connection) -> bool:
     return bool(calls and not conn.limited and (server_key.available() or conn.server_use))
 
 
-def _out(conn: Connection, *, usable: bool, granted_from: str | None = None, facts=None,
+def _out(conn: Connection, *, usable: bool, viewer, granted_from: str | None = None, facts=None,
          replaced=None) -> ConnectionOut:
+    return _concealed(_out_raw(conn, usable=usable, granted_from=granted_from, facts=facts, replaced=replaced),
+                      conn, viewer)
+
+
+def _concealed(out: ConnectionOut, conn: Connection, viewer) -> ConnectionOut:
+    """`out` as `viewer` may read it: an agent it is lent to inside a team `viewer` is not in is
+    "an agent elsewhere", never its slug (docs/architecture/teams.md). An agent's admins who are
+    not in the team see that it is lent into one, not to whom."""
+    in_teams = [g.agent for g in conn.grants.all() if g.agent.workspace.is_team]
+    if not in_teams:
+        return out
+    mine = workspaces.user_workspace_slugs(viewer)
+    hidden = {a.slug for a in in_teams if a.workspace_id not in mine}
+    if not hidden:
+        return out
+    label = f"an agent {teams.ELSEWHERE}"
+
+    def scrub(v):
+        if isinstance(v, str):
+            for slug in sorted(hidden, key=len, reverse=True):
+                v = v.replace(slug, label)
+            return v
+        if isinstance(v, dict):
+            return {k: scrub(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [scrub(x) for x in v]
+        return v
+
+    return ConnectionOut(**scrub(out.model_dump()))
+
+
+def _out_raw(conn: Connection, *, usable: bool, granted_from: str | None = None, facts=None,
+             replaced=None) -> ConnectionOut:
     lent = granted_from is not None
     pairs = rcpt.device_reasons(conn, facts=facts)
     return ConnectionOut(
@@ -241,13 +276,13 @@ def my_connections(request: HttpRequest) -> ConnectionsOut:
     one in a workspace I have left is listed with `usable` false, to disconnect;
     one missing a scope its app now asks for lists it in `missing_scopes`."""
     rows = (services.connections_for(("user", request.user.pk))
-            .select_related("connected_by", "app__workspace"))
+            .select_related("connected_by", "app__workspace").prefetch_related("grants__agent__workspace"))
     readable = services.readable_workspaces(request.user)
     facts = rcpt.facts_for(rows)
     replaced = rcpt.owner_keys_replaced(rows)
     return ConnectionsOut(providers=_person_provider_rows(request.user),
                           connections=[_out(c, usable=c.app.workspace_id in readable and not c.expired, facts=facts,
-                                            replaced=replaced)
+                                            replaced=replaced, viewer=request.user)
                                        for c in rows],
                           temporary=[TemporaryAccessOut(id=t.pk, provider=t.provider, workspace=t.app.workspace_id,
                                                         agent=t.agent.slug if t.agent else None,
@@ -517,10 +552,10 @@ def share_connection(request: HttpRequest, connection_id: uuid.UUID, payload: Sh
     except WireError as exc:
         raise problem_for_wire(exc) from None
     conn = (Connection.objects.select_related("connected_by", "app__workspace", "agent")
-            .prefetch_related("grants__agent").get(pk=conn.pk))
+            .prefetch_related("grants__agent__workspace").get(pk=conn.pk))
     usable = (conn.app.workspace_id in services.readable_workspaces(request.user) if conn.user_id
               else services.agent_connection_usable(conn))
-    return _out(conn, usable=usable)
+    return _out(conn, usable=usable, viewer=request.user)
 
 
 @router.post("/{connection_id}/server-use", response=ConnectionOut, summary="Stop canopy-web using a connection")
@@ -542,10 +577,10 @@ def set_server_use(request: HttpRequest, connection_id: uuid.UUID, payload: Serv
     except WireError as exc:
         raise problem_for_wire(exc) from None
     conn = (Connection.objects.select_related("connected_by", "app__workspace", "agent")
-            .prefetch_related("grants__agent").get(pk=conn.pk))
+            .prefetch_related("grants__agent__workspace").get(pk=conn.pk))
     usable = (conn.app.workspace_id in services.readable_workspaces(request.user) if conn.user_id
               else services.agent_connection_usable(conn))
-    return _out(conn, usable=usable)
+    return _out(conn, usable=usable, viewer=request.user)
 
 
 @router.delete("/{connection_id}", response=DisconnectOut, summary="Disconnect one of my connections")
@@ -581,18 +616,20 @@ def agent_connections(request: HttpRequest, slug: str) -> ConnectionsOut:
     unfinished = Connection.objects.unfinished().values("pk")
     own = (services.connections_for(("agent", agent.pk)).exclude(pk__in=unfinished)
            .select_related("connected_by", "agent", "app__workspace")
-           .prefetch_related("grants__agent"))
+           .prefetch_related("grants__agent__workspace"))
     granted = (Connection.objects.filter(grants__agent=agent).exclude(state=Connection.REVOKING)
                .select_related("connected_by", "agent", "user", "app__workspace")
+               .prefetch_related("grants__agent__workspace")
                .order_by("provider", "account_label", "pk").distinct())
     facts = rcpt.facts_for([*own, *granted])
     in_force = rcpt.lent_in_force(agent, granted)
     replaced = rcpt.owner_keys_replaced(own)
     return ConnectionsOut(
         providers=_agent_provider_rows(agent),
-        connections=([_out(c, usable=services.agent_connection_usable(c), facts=facts, replaced=replaced)
-                       for c in own]
-                     + [_out(c, usable=c.pk in in_force, granted_from=_lent_by(c), facts=facts) for c in granted]),
+        connections=([_out(c, usable=services.agent_connection_usable(c), facts=facts, replaced=replaced,
+                             viewer=request.user) for c in own]
+                     + [_out(c, usable=c.pk in in_force, granted_from=_lent_by(c), facts=facts, viewer=request.user)
+                        for c in granted]),
     )
 
 

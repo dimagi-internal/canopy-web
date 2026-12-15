@@ -566,7 +566,7 @@ api.add_router("", kb_router)
 api.add_router("", project_files_router)  # a project's files (its git repository)
 api.add_router("/workspaces", workspaces_router)
 api.add_router("/workspaces", teams_router)  # /{slug}/teams: the closed spaces inside a workspace
-api.add_router("/workspaces", team_page_router)  # /{team}/team: one team, and the accounts lent to it
+api.add_router("/workspaces", team_page_router)  # /{team}/team: one team, its people, agents and machines
 api.add_router("/workspaces", retention_router)  # /{slug}/retention… (workspace settings, served by the retention app)
 api.add_router("/workspaces", admission_rules_router)  # /{slug}/admission-… (served by the admission app)
 api.add_router("/workspaces", workspace_routing_router)  # /{slug}/runner-topology, /runner-order (harness)

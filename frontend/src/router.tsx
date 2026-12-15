@@ -381,7 +381,7 @@ export const routeTable: RouteObject[] = [
       // a 404 (a hand-written /w/<ws>/topology link, for example).
       ...['topology', 'email', 'access-requests', 'secrets', 'retention', 'admission-rules'].map((to) => (
         { path: `/w/:workspace/${to}`, element: <SettingsRedirect to={to} /> })),
-      // One team: its people, agents, machines and the accounts lent to it (apps/agents/api_team.py).
+      // One team: its people, agents and the machines they run on (apps/agents/api_team.py).
       { path: '/w/:workspace/team', element: <TeamPage /> },
       { path: '/w/:workspace/timeline', element: <TimelinePage /> },
       // Where the OAuth callback lands: "Connected as …", then who may use it (one passkey touch).

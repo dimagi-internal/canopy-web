@@ -12494,83 +12494,13 @@ export interface paths {
             readonly cookie?: never;
         };
         /**
-         * A team you are in: its people, agents, machines and lent accounts
-         * @description Who is in the team (people and agents, with their roles), the machines its agents run on,
-         *     and the accounts lent to it — never a credential's value, which nobody in canopy can read.
+         * A team you are in: its people, agents and the machines they run on
+         * @description Who is in the team (people and agents, with their roles) and the machines its agents run on.
          */
         readonly get: operations["get_team"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
-        readonly options?: never;
-        readonly head?: never;
-        readonly patch?: never;
-        readonly trace?: never;
-    };
-    readonly "/api/workspaces/{slug}/team/google/lend": {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path?: never;
-            readonly cookie?: never;
-        };
-        readonly get?: never;
-        readonly put?: never;
-        /**
-         * Lend my own Google account, or an agent's I own, to every agent in this team
-         * @description For an owner or admin of the team. `account` is your own Google account, or the Google
-         *     account of an agent you own (403 `not_the_lenders_owner` otherwise); `services` defaults to
-         *     `["gmail"]`. Every agent in the team can then use it, including agents added later, until you or
-         *     a team admin withdraw it; it is sealed only to the cloud runners that run the team's agents and
-         *     runners of your own, and nobody in canopy can read it, you included. Poll
-         *     `GET …/team/google/lend/{id}` until `authorize_url` is set, open it with a top-level navigation
-         *     and sign in as `account`; you come back to the team's page. 409 `no_mint_runner` when no runner
-         *     that may hold it is online.
-         */
-        readonly post: operations["lend_team_google"];
-        readonly delete?: never;
-        readonly options?: never;
-        readonly head?: never;
-        readonly patch?: never;
-        readonly trace?: never;
-    };
-    readonly "/api/workspaces/{slug}/team/google/lend/{mint_id}": {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path?: never;
-            readonly cookie?: never;
-        };
-        /**
-         * How lending my Google account to this team is going
-         * @description Your own sign-in only: `status` and, once it ends, `outcome` — never a code or a token.
-         */
-        readonly get: operations["get_team_google_lend"];
-        readonly put?: never;
-        readonly post?: never;
-        readonly delete?: never;
-        readonly options?: never;
-        readonly head?: never;
-        readonly patch?: never;
-        readonly trace?: never;
-    };
-    readonly "/api/workspaces/{slug}/team/lent/{credential_id}": {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path?: never;
-            readonly cookie?: never;
-        };
-        readonly get?: never;
-        readonly put?: never;
-        readonly post?: never;
-        /**
-         * Withdraw an account lent to this team
-         * @description No agent of the team gets it from the next run on. A run already going keeps it until it
-         *     ends, and a machine that opened it may have kept a copy, so revoke it at the provider too (for
-         *     Google, myaccount.google.com/connections), the only true recall.
-         */
-        readonly delete: operations["withdraw_team_lent"];
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -38869,11 +38799,6 @@ export interface components {
             /** Value Zk */
             readonly value_zk: string;
             /**
-             * Binding Id
-             * @default
-             */
-            readonly binding_id: string;
-            /**
              * Provider
              * @default
              */
@@ -38887,11 +38812,6 @@ export interface components {
              * @default
              */
             readonly delegated_by_email: string;
-            /**
-             * Team
-             * @default
-             */
-            readonly team: string;
             /** Waiting */
             readonly waiting?: readonly components["schemas"]["DelegatedWaitingOut"][];
         };
@@ -46558,69 +46478,6 @@ export interface components {
             readonly email: string;
         };
         /**
-         * TeamLentCredentialOut
-         * @description An account lent to the team: never its value, which nobody in canopy can read.
-         */
-        readonly TeamLentCredentialOut: {
-            /** Id */
-            readonly id: number;
-            /** Name */
-            readonly name: string;
-            /** Label */
-            readonly label: string;
-            /**
-             * Provider
-             * @default
-             */
-            readonly provider: string;
-            /**
-             * Account
-             * @default
-             */
-            readonly account: string;
-            /** Services */
-            readonly services?: readonly string[];
-            /**
-             * Lent By Email
-             * @default
-             */
-            readonly lent_by_email: string;
-            /**
-             * Lent By Name
-             * @default
-             */
-            readonly lent_by_name: string;
-            /**
-             * Purpose
-             * @default
-             */
-            readonly purpose: string;
-            /** Machines */
-            readonly machines?: readonly string[];
-            /** Waiting */
-            readonly waiting?: readonly string[];
-            /**
-             * In Force
-             * @default true
-             */
-            readonly in_force: boolean;
-            /**
-             * Can Withdraw
-             * @default false
-             */
-            readonly can_withdraw: boolean;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            readonly created_at: string;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            readonly updated_at: string;
-        };
-        /**
          * TeamMachineOut
          * @description A runner the team's agents run on, by their runner order.
          */
@@ -46666,8 +46523,6 @@ export interface components {
             readonly agents?: readonly components["schemas"]["TeamAgentOut"][];
             /** Machines */
             readonly machines?: readonly components["schemas"]["TeamMachineOut"][];
-            /** Lent */
-            readonly lent?: readonly components["schemas"]["TeamLentCredentialOut"][];
         };
         /** TeamPersonOut */
         readonly TeamPersonOut: {
@@ -46682,16 +46537,6 @@ export interface components {
             readonly name: string;
             /** Role */
             readonly role: string;
-        };
-        /**
-         * TeamLendIn
-         * @description Lend YOUR OWN Google account, or that of an agent you own, to a whole team.
-         */
-        readonly TeamLendIn: {
-            /** Account */
-            readonly account: string;
-            /** Services */
-            readonly services?: readonly string[];
         };
         /** RetentionChoice */
         readonly RetentionChoice: {
@@ -50876,11 +50721,6 @@ export interface components {
             readonly agent: string;
             /** Agent Id */
             readonly agent_id: string;
-            /**
-             * Binding Id
-             * @default
-             */
-            readonly binding_id: string;
             /** Name */
             readonly name: string;
             /** Device Jkt */
@@ -52390,11 +52230,6 @@ export interface components {
              * @default 0
              */
             readonly session_minutes: number;
-            /**
-             * Binding Id
-             * @default
-             */
-            readonly binding_id: string;
         };
         /**
          * RunnerMintClaimOut
@@ -82809,85 +82644,6 @@ export interface operations {
                 content: {
                     readonly "application/json": components["schemas"]["TeamPageOut"];
                 };
-            };
-        };
-    };
-    readonly lend_team_google: {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path: {
-                readonly slug: string;
-            };
-            readonly cookie?: never;
-        };
-        readonly requestBody: {
-            readonly content: {
-                readonly "application/json": components["schemas"]["TeamLendIn"];
-            };
-        };
-        readonly responses: {
-            /** @description OK */
-            readonly 200: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content: {
-                    readonly "application/json": components["schemas"]["GoogleMintOut"];
-                };
-            };
-            /** @description Unprocessable Content */
-            readonly 422: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content: {
-                    readonly "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readonly get_team_google_lend: {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path: {
-                readonly slug: string;
-                readonly mint_id: string;
-            };
-            readonly cookie?: never;
-        };
-        readonly requestBody?: never;
-        readonly responses: {
-            /** @description OK */
-            readonly 200: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content: {
-                    readonly "application/json": components["schemas"]["GoogleMintOut"];
-                };
-            };
-        };
-    };
-    readonly withdraw_team_lent: {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path: {
-                readonly slug: string;
-                readonly credential_id: number;
-            };
-            readonly cookie?: never;
-        };
-        readonly requestBody?: never;
-        readonly responses: {
-            /** @description No Content */
-            readonly 204: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };

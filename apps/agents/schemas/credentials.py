@@ -342,13 +342,9 @@ class DelegatedEntryOut(StrictModel):
     """One delegated credential, as a runner's resolve hands it out: ciphertext only."""
 
     value_zk: str
-    #: What it is sealed under, when not the agent's id: "team:<slug>" for one lent to the agent's team.
-    binding_id: str = ""
     provider: str = ""
     identity: dict[str, Any] = Field(default_factory=dict)
     delegated_by_email: str = ""
-    #: The team it was lent to; "" for one lent to the agent itself.
-    team: str = ""
     waiting: list[DelegatedWaitingOut] = Field(default_factory=list)
 
 
@@ -422,38 +418,6 @@ class ZkWrapMissingOut(StrictModel):
 # ---- zero-knowledge vault (apps/agents/credentials/zk.py) ----------------
 
 
-class TeamLendIn(StrictModel):
-    """Lend YOUR OWN Google account, or that of an agent you own, to a whole team."""
-
-    #: The Google account you will sign in as; the consent must match it.
-    account: str = Field(min_length=3, max_length=200)
-    #: gog's service names to grant: gmail (default), calendar, drive, docs, sheets, slides, forms.
-    services: list[str] = Field(default_factory=lambda: ["gmail"], max_length=8)
-
-
-class TeamLentCredentialOut(StrictModel):
-    """An account lent to the team: never its value, which nobody in canopy can read."""
-
-    id: int
-    name: str
-    label: str
-    provider: str = ""
-    account: str = ""
-    services: list[str] = Field(default_factory=list)
-    lent_by_email: str = ""
-    lent_by_name: str = ""
-    purpose: str = ""
-    #: The machines that can open it now, and those waiting for a machine that holds it to re-seal it.
-    machines: list[str] = Field(default_factory=list)
-    waiting: list[str] = Field(default_factory=list)
-    #: False once its person is no longer an owner or admin of the team.
-    in_force: bool = True
-    #: The caller may withdraw it (its person, or an owner or admin of the team).
-    can_withdraw: bool = False
-    created_at: datetime
-    updated_at: datetime
-
-
 class TeamPersonOut(StrictModel):
     user_id: int
     email: str
@@ -493,4 +457,3 @@ class TeamPageOut(StrictModel):
     people: list[TeamPersonOut] = Field(default_factory=list)
     agents: list[TeamAgentOut] = Field(default_factory=list)
     machines: list[TeamMachineOut] = Field(default_factory=list)
-    lent: list[TeamLentCredentialOut] = Field(default_factory=list)

@@ -86,9 +86,6 @@ A person can lend an agent their OWN Google account through the same runner sign
 
 **Using it in a turn.** The runner opens it from its resolve's `delegated` field with its own key, holds it in memory, and stages only a short-lived ACCESS token per delegated Google account for a turn to read (`runner/ec2/cloud_runner.py::_stage_delegated_google`). The refresh token never reaches a file a turn reads; a withdrawn credential's file is removed at the next stage. A laptop of anyone but the person never holds it, so a turn that needs it must run on a cloud runner that runs the agent.
 
-
-Lending one account to every agent in a team at once is teams.md § Lending an account to a team: the same sign-in and the same seal, bound to the team instead of one agent.
-
 ## An agent asking to change its own vault
 
 An agent never writes its own vault: `PUT /api/agents/{slug}/credentials` is for whoever manages it (`vault_gates.vault_manager`). It asks instead, `POST /api/agents/{slug}/credential-requests` (`canopy agent cred request`): names to set with their values, names to delete, and why. That files an `agent.credential_change` approval ([approvals.md](approvals.md)); the rules are `credentials/credential_changes.py`'s module docstring.

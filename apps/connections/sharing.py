@@ -38,6 +38,7 @@ from apps.agents.models import Agent
 from apps.common import crypto_policy, crypto_registry
 from apps.harness import canopy_release, device_keys
 from apps.passkeys.models import UserVaultKeyset
+from apps.workspaces import services as workspaces
 
 from . import providers, server_key, server_key_rsa, services, tokens, wire, wire_v3
 from . import recipients as rcpt
@@ -72,11 +73,15 @@ def _not_revoking(conn: Connection) -> None:
 
 
 def _choosable(conn: Connection, user) -> list[Agent]:
-    """The agents `user` may lend `conn` to: those they administer in the app's
-    workspace (for an agent's connection, its own agent among them)."""
+    """The agents `user` may lend `conn` to: those they administer in the app's workspace, or in
+    a workspace of theirs below it that connects with it (`services.app_reaches`: a team or a
+    division using its organisation's app). For an agent's connection, its own agent among them.
+    Only the workspaces `user` is in are looked at, so a team they are not in offers nothing."""
     if conn.agent_id is not None and not rcpt.owner_agent_usable(conn):
         return []
-    return rcpt.administered(user, Agent.objects.filter(workspace_id=conn.app.workspace_id).order_by("slug"))
+    mine = workspaces.user_workspace_slugs(user) - {conn.app.workspace_id}
+    where = {conn.app.workspace_id} | services.reached_workspaces(conn.app, mine)
+    return rcpt.administered(user, Agent.objects.filter(workspace_id__in=where).order_by("slug"))
 
 
 def _agent_out(agent: Agent) -> dict:
@@ -235,9 +240,10 @@ def _check_agents(conn: Connection, user, agent_pks: list[int]) -> None:
     for pk in added:
         if pk not in mine:
             raise WireError(403, "not_an_admin", "You can lend a connection only to agents you administer.")
-        if found[pk].workspace_id != conn.app.workspace_id:
+        if not services.app_reaches(conn.app, found[pk].workspace_id):
             raise WireError(422, "agent_outside_workspace",
-                            f"{found[pk].slug} is not in the workspace whose app made this connection.")
+                            f"{found[pk].slug} is not in the workspace whose app made this connection, "
+                            "or in one below it that connects with that app.")
 
 
 def _check_machines(conn: Connection, user, jkts: list[str], *, v3: bool = False) -> None:
