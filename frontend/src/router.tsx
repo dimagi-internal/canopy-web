@@ -34,6 +34,7 @@ import { RunnerFleetMachinePage } from './pages/topology/fleets/RunnerFleetMachi
 import { WorkspaceMembersPage } from './pages/WorkspaceMembersPage'
 import { WorkspaceMemberTreePage } from './pages/WorkspaceMemberTreePage'
 import { WorkspaceTeamsPage } from './pages/WorkspaceTeamsPage'
+import { TeamPage } from './pages/TeamPage'
 import { WorkspaceAccessRequestsPage } from './pages/WorkspaceAccessRequestsPage'
 import { AccessRequestPage } from './pages/AccessRequestPage'
 import { RunnerInvitationApprovePage } from './pages/RunnerInvitationApprovePage'
@@ -371,6 +372,8 @@ export const routeTable: RouteObject[] = [
       // a 404 (a hand-written /w/<ws>/topology link, for example).
       ...['topology', 'email', 'access-requests', 'secrets', 'retention', 'admission-rules'].map((to) => (
         { path: `/w/:workspace/${to}`, element: <SettingsRedirect to={to} /> })),
+      // One team: its people, agents, machines and the accounts lent to it (apps/agents/api_team.py).
+      { path: '/w/:workspace/team', element: <TeamPage /> },
       { path: '/w/:workspace/timeline', element: <TimelinePage /> },
       // Where the OAuth callback lands: "Connected as …", then who may use it (one passkey touch).
       { path: '/w/:workspace/connections/:id/connected', element: <ConnectedPage /> },

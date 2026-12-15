@@ -100,6 +100,43 @@ export async function createTeam(slug: string, name: string): Promise<TeamOut> {
   return res.data as unknown as TeamOut
 }
 
+export type TeamPageOut = components['schemas']['TeamPageOut']
+export type TeamLentCredentialOut = components['schemas']['TeamLentCredentialOut']
+type TeamGoogleMintOut = components['schemas']['GoogleMintOut']
+
+/** One team you are in: its people, agents, the machines they run on, and the accounts lent to it. */
+export async function getTeam(slug: string): Promise<TeamPageOut> {
+  const res = await apiV2.GET('/api/workspaces/{slug}/team', { params: { path: { slug } } })
+  ensureOk(res, 'Failed to load the team')
+  return res.data as unknown as TeamPageOut
+}
+
+/** Start lending a Google account to every agent in team `slug`: poll `getTeamGoogleLend`
+ *  until `authorize_url` is set, then navigate to it. */
+export async function lendTeamGoogle(slug: string, account: string, services: string[]): Promise<TeamGoogleMintOut> {
+  const res = await apiV2.POST('/api/workspaces/{slug}/team/google/lend', {
+    params: { path: { slug } },
+    body: { account, services },
+  })
+  ensureOk(res, 'Could not start the Google sign-in')
+  return res.data as unknown as TeamGoogleMintOut
+}
+
+export async function getTeamGoogleLend(slug: string, id: string): Promise<TeamGoogleMintOut> {
+  const res = await apiV2.GET('/api/workspaces/{slug}/team/google/lend/{mint_id}', {
+    params: { path: { slug, mint_id: id } },
+  })
+  ensureOk(res, 'Could not read how the sign-in went')
+  return res.data as unknown as TeamGoogleMintOut
+}
+
+export async function withdrawTeamLent(slug: string, id: number): Promise<void> {
+  const res = await apiV2.DELETE('/api/workspaces/{slug}/team/lent/{credential_id}', {
+    params: { path: { slug, credential_id: id } },
+  })
+  ensureOk(res, 'Could not withdraw it')
+}
+
 /** People and agents of the organisation who could be added to team `slug`. */
 export async function listTeamCandidates(slug: string): Promise<TeamCandidateOut[]> {
   const res = await apiV2.GET('/api/workspaces/{slug}/team-candidates', { params: { path: { slug } } })

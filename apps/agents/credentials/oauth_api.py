@@ -178,6 +178,9 @@ def google_callback(request: HttpRequest, code: str = "", state: str = "", error
                                 message="Google did not complete the sign-in, or the link had expired.",
                                 next_step="Go back to the canopy page and start it again.",
                                 agent_name=agent.name, account=account)
+        if mint is not None and mint.for_team_id:
+            # Lent to a team: back to the team's page, where its lent accounts are listed.
+            return HttpResponseRedirect(f"{root}/w/{mint.for_team_id}/team?{query}#lent")
         if mint is not None and mint.delegated_by_id:
             # A person's own account: back to the page they connected it from.
             return HttpResponseRedirect(
@@ -196,17 +199,30 @@ def google_callback(request: HttpRequest, code: str = "", state: str = "", error
     if request.user.is_authenticated and str(claims.get("user")) != str(request.user.pk):
         raise HttpError(403, "this sign-in was started by a different user")
 
-    if request.user.is_authenticated:
+    team_mint = AgentGoogleMint.objects.filter(pk=claims.get("mint") or None, agent__slug=claims.get("agent") or "",
+                                               for_team__isnull=False).select_related("agent", "for_team").first() \
+        if claims.get("mint") else None
+    if team_mint is not None:
+        # Lent to a team: its starter must still be an owner or admin of the team, signed in or not.
+        from . import team_lending  # noqa: PLC0415 — team_lending is only for this branch
+
+        agent, mint = team_mint.agent, team_mint
+        if str(mint.requested_by_id) != str(claims.get("user")):
+            raise HttpError(403, "this sign-in was started by a different user")
+        if not team_lending.may_lend(mint.for_team, mint.delegated_by):
+            raise HttpError(403, "whoever started this sign-in is no longer an owner or admin of the team")
+    elif request.user.is_authenticated:
         agent = agent_for_admin(request, claims["agent"])
     else:
         agent = Agent.objects.filter(slug=claims.get("agent") or "").first()
         if agent is None:
             raise HttpError(404, "no such agent")
-    mint = AgentGoogleMint.objects.filter(pk=claims.get("mint") or None, agent=agent).first() \
-        if claims.get("mint") else None
+    if team_mint is None:
+        mint = AgentGoogleMint.objects.filter(pk=claims.get("mint") or None, agent=agent).first() \
+            if claims.get("mint") else None
     if mint is not None and str(mint.requested_by_id) != str(claims.get("user")):
         raise HttpError(403, "this sign-in was started by a different user")
-    if mint is not None and not request.user.is_authenticated:
+    if mint is not None and team_mint is None and not request.user.is_authenticated:
         starter = mint.delegated_by or mint.requested_by
         if starter is None or not agent.is_admin(starter):
             raise HttpError(403, "whoever started this sign-in is no longer an admin of this agent")
