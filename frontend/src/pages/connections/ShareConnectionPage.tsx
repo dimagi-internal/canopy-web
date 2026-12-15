@@ -329,7 +329,13 @@ export function ShareConnectionPage(): JSX.Element | null {
 
           <fieldset className="space-y-2">
             <legend className="text-sm font-semibold text-foreground">Agents</legend>
-            {state.agents.length === 0 && <p className="text-[13px] text-muted-foreground">You administer no agents here.</p>}
+            {state.agents.length === 0 && (
+              <p data-testid="no-agents" className="text-[13px] text-muted-foreground">
+                You administer no agents in the {workspace} workspace. A connection is lent only to agents you
+                administer in the workspace it was made in: for an agent in another workspace, connect again from
+                that workspace; for one you don't administer, ask its admin.
+              </p>
+            )}
             {state.agents.map((a) => {
               const fixed = a.id === ownerAgent
               return (

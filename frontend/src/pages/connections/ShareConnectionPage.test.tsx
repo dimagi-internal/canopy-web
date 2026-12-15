@@ -117,6 +117,15 @@ describe('ShareConnectionPage', () => {
     expect(screen.getByText('No enrolled computers. Run: canopy vault device --enroll')).toBeTruthy()
   })
 
+  it('says why no agent is offered: only agents you administer, in the workspace it was made in', async () => {
+    getShareState.mockResolvedValue({ ...STATE, agents: [] })
+    await unlocked()
+    const why = screen.getByTestId('no-agents').textContent ?? ''
+    expect(why).toContain('in the dimagi workspace')
+    expect(why).toContain('connect again from that workspace')
+    expect(why).toContain('ask its admin')
+  })
+
   it('withdraws the last grant: everyone unticked goes through to the PUT, once it was shared', async () => {
     const statement = { agents: ['12'], my_computers: [] }
     openForOwner.mockResolvedValue({ account: ACCOUNT, statement })
