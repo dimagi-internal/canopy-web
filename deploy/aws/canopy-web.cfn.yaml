@@ -506,10 +506,10 @@ Resources:
             # base.py default of just `dimagi.com`, locking out dimagi-associate.com
             # / dimagi-ai.com logins.
             - { Name: AUTH_ALLOWED_EMAIL_DOMAIN, Value: "dimagi.com,dimagi-ai.com,dimagi-associate.com" }
-            # Postgres certificate verification (config/db_tls.py). Off until the boot-time
-            # DB_TLS_PROBE line in CloudWatch reads ok=true; then add
-            #   - { Name: DB_SSLMODE, Value: verify-full }
-            # here and deploy. Rollback: delete that line and deploy again.
+            # Postgres certificate verification (config/db_tls.py): the boot-time
+            # DB_TLS_PROBE line in CloudWatch reads ok=true, so the check is on.
+            # Rollback: delete this line and deploy again.
+            - { Name: DB_SSLMODE, Value: verify-full }
             # Memory (HCP) is on for these canopy addresses only; empty = nobody
             # (only the owner's address for now). Contacts on trusted
             # sites are not offered it until HCP_CONTACT_OPT_IN is true.
