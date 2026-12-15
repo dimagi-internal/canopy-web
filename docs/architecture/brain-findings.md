@@ -15,7 +15,7 @@ A run names what an output is with a `key`. An emit whose kind and key match an 
 workspace that is still active and `open` or `accepted` is a repeat and folds into it (`findings.match`, `fold`): `seen`
 counts it, the newer words replace the old, and this run's reads join the lineage, so a removal of any session either
 run read still reaches it. A `dismissed` one takes a repeat the same way while it is within its target's cooldown
-(`dismiss_cooldown_days`, 60 unless set, from when it was dismissed; `budget.dismiss_cooldown_days`) and **stays
+(`budget.dismiss_cooldown_days`, from when it was dismissed) and **stays
 dismissed**: a sighting, not news; after the cooldown a repeat is a new output. A `done` one never takes a repeat: the
 repeat is a new output naming it (`BrainOutput.recurs_of`, `findings.came_back_of`; `came_back` on the page), a fix that
 did not hold. A repeat spends no output of the run's budget. Every emit that makes or folds into an output adds a
@@ -34,19 +34,16 @@ that are one problem are merged (`POST /api/w/<ws>/brain/outputs/{id}/merge`, by
 `findings.merge`): the kept one takes the other's sightings, lineage and a `merged_from` note, the other becomes
 `duplicate` with `merged_into`, a repeat of its key folds into the kept one, and an `output.merged` event records it.
 An open or accepted finding no run re-saw within the fade window of its type is **faded** (`findings.faded`,
-computed, nothing deleted). The window is its body's `type`, else its `signal`, looked up in `budget.FADE_BY_TYPE`
-(friction and provision fade in weeks, a skill gap or over-claim in six, design in a quarter) under the target's own
-`fade_days_by_type`; a finding of no known type takes the target's `fade_days` (21 unless set) (`budget.fade_days_for`).
+computed, nothing deleted). The window is by its body's `type`, else its `signal` (`budget.fade_days_for`,
+`budget.FADE_BY_TYPE`, under the target's own settings).
 A faded finding is left out of runs' context, listed last on the page, fresh again when a
 repeat folds in or someone sets it open or accepted (`set_status` moves its `last_seen_at`).
 
 ## How sure, and what happens next (`apps/brain/judgment.py`)
 
-A `finding` carries a **judgment** (`BrainOutput.judgment`, required by `brain_emit`): a `confidence` from 0 to 1 and the
-`basis` it rests on; the `stakes` (high: security, who may see or do what, money, sends outside, hard to undo); a
-`route`, the next step (`act`, an agent ships the fix; `digest`; `hold`; `owner`, a person decides one `question`), where
-high stakes are never `act`; a `prediction`, a claim with a `check_by` day within 90; and the `link` of the work on it.
-A repeat brings the newer judgment, but a prediction still waiting stays, so a finding seen every week is still checked.
+A `finding` carries a **judgment** (`BrainOutput.judgment`, required by `brain_emit`; its parts are the `judgment`
+module docstring): how sure, on what basis, the stakes, the next step (`route`), a prediction checked by a set day, and
+the link of the work on it. High stakes never route to `act` (an agent shipping the fix itself). A repeat brings the newer judgment, but a prediction still waiting stays, so a finding seen every week is still checked.
 The run that saw it last adds the `link` of its own fix by emitting it again: no sighting, and the finding's words stay.
 
 A later run of the same learner, subject and workspace is told the predictions whose day has come (`predictions_due`) and
@@ -59,9 +56,8 @@ event that names what changed and not the words. The Findings tab filters by nex
 ## Run health (`apps/brain/health.py`, `alerts_run_health.py`)
 
 A finding must quote a session the run read, so a run cannot write one about its own trouble. Run health carries
-that instead, as counts and kinds, never a session's words: each finished run gets a verdict (`health.verdict`:
-`blind` when none of what it was served arrived, `partial`, `troubled` when its own turn reported a problem with
-`brain_report`, `ok`; a failed turn is `failed` and has its own alert). The scorecard lists each target's latest runs
+that instead, as counts and kinds, never a session's words: each finished run gets a verdict (`health.verdict`, from
+the reads never acknowledged and what its own turn reported with `brain_report`; a failed turn has its own alert). The scorecard lists each target's latest runs
 with theirs and the runs list shows it per run. A run with trouble is looked into like a failed turn: its end opens a
 failure investigation and a debug turn (`health.investigate`, `auto_debug.on_turn_troubled`), except one that only said
 where its budget ended. While a target's latest finished run could not read (`health.could_not_read`) it has a

@@ -54,7 +54,7 @@ to canopy's own origins.
 
 ## The token: a site's token, exchanged for one app's
 
-The loader mints the site's delegated token at `tokenUrl` (`canopy-widget/src/mint.ts::mintToken`,
+The loader mints the site's delegated token at `tokenUrl` (`frontend/packages/canopy-widget/src/mint.ts::mintToken`,
 shared with the chat panel) and posts it in. That token reaches only the site's chat
 (`apps/embedding/delegation.py::reaches`), so the frame exchanges it at `POST /api/embed/app-token`
 (`apps/workspace_apps/api_embed.py::embed_app_token`) for a `DelegatedToken` with `app_scope =
@@ -71,9 +71,8 @@ shared with the chat panel) and posts it in. That token reaches only the site's 
 
 An app-scoped token reaches **that app's own use routes and nothing else**
 (`apps/embedding/delegation.py::reaches_app`, enforced in `apps/tokens/middleware.py` before any view;
-no websocket, `apps/realtime/channels_auth.py`): read the app, query, run an action (one or in bulk), a
-record's history, upload or open a file, and the declared project's tasks; live only (`?draft` and
-`?as_public` are refused). Not the chat, not another app, not drafts, setup, grants, private links or
+no websocket, `apps/realtime/channels_auth.py`): the routes drawing a member page needs
+(`apps/embedding/delegation.py::_APP_SURFACE`), live only (`_APP_REFUSED_QUERY`). Not the chat, not another app, not drafts, setup, grants, private links or
 `canopy.ai`. Every view still applies the person's own rights. The frame puts the token on canopy's own
 `/api/` calls by wrapping `fetch` in its document (`frontend/src/embed/appToken.ts`) and re-mints through
 the host on a 401.
@@ -84,8 +83,8 @@ sandbox, kit and protocol as on canopy, with canopy reads, connections and canop
 ## Host events (`host_events`, `canopy.host`)
 
 An app declares what its pages may tell a site, top-level in its manifest
-(`apps/workspace_apps/manifest.py::_validate_host_events`): at most `MAX_HOST_EVENTS`, each `{name,
-label, description, payload_schema?}`, names matching `HOST_EVENT_NAME`. TEMPLATE-ONLY (no overlay op
+(`apps/workspace_apps/manifest.py::_validate_host_events`, which holds the fields and limits).
+TEMPLATE-ONLY (no overlay op
 reaches it), and a version that adds one is an admin's to publish
 (`apps/workspace_apps/template_diff.py::changes`): what it carries leaves canopy for the site.
 
@@ -93,7 +92,7 @@ A page (JSX `canopy.host`, bundle `window.canopy.host`) reads `canopy.host.avail
 site frames it) and calls `canopy.host.emit(name, payload)`. The canopy page checks every call
 (`frontend/src/dynamicViews/hostEvents.ts::checkHostEmit`): a site frames the page, the name is declared,
 the call comes from a live click on the page (as a write does), and the payload is plain JSON of at most
-`MAX_HOST_PAYLOAD_BYTES` (1 MiB). Each refusal rejects with a sentence; on canopy itself it is
+`MAX_HOST_PAYLOAD_BYTES`. Each refusal rejects with a sentence; on canopy itself it is
 `NO_HOST`, and the page shows its own fallback.
 
 The shell forwards `{type: "canopy:app-event", name, payload, page, appKey, workspace}` to its parent

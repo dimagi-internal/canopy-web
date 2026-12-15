@@ -38,9 +38,8 @@ the app from its list of apps, rather than because the tab matched:
 ]
 ```
 
-A home entry has exactly `page` (a `member` page of the app) and `home: true`; `matches`, an
-adapter, capabilities or events on it fail validation, and a page is a home page at most once.
-The first home entry is what the app's row in the list opens; the others are offered beside it.
+A home entry carries only `page` (a `member` page of the app) and `home: true`; the shape and its
+refusals are `browser.py`'s docstring. The first home entry is what the app's row in the list opens; the others are offered beside it.
 A page may be both: opened by its tab entry it has that entry's access, opened from the list it
 has none. An app may declare only home entries. Home entries never take part in matching a URL,
 and a template update that changes only them needs no admin (a member page grants nothing new
@@ -64,8 +63,8 @@ same set (moving between Gmail emails) or none (another site) leaves the person 
   (`browser.py::ADAPTERS`); its `matches` are https match patterns whose host is within the
   adapter's hosts. Unknown names fail validation. A template update that changes the
   declaration needs an admin (`template_diff.py`), and one that adds an act says so on its own.
-- **Reads and acts.** An adapter's `acts` (`browser.py::ADAPTERS`, a subset of its capabilities;
-  Gmail: `start_compose`, `fill_compose`) change the page; the rest read it. No adapter
+- **Reads and acts.** An adapter's `acts` (`browser.py::ADAPTERS`, a subset of its capabilities)
+  change the page; the rest read it. No adapter
   capability ever sends. The registry is the only source of the classification — never the
   extension's `hello`. `list_browser_apps` carries each row's `acts`; a page sees them as
   `canopy.browser.acts`.
@@ -79,8 +78,8 @@ same set (moving between Gmail emails) or none (another site) leaves the person 
   in front matches the page's patterns; an event reaches the page only if declared, from its
   adapter, about that tab. **An act, and `canopy.browser.open`, need a click on the page**: the
   canopy page reads it (`connectionCalls.ts::pageClickedFrame`) as the call arrives in
-  `DynamicViewFrame.tsx` and `BrowserGate.request` refuses an act without it, `needs_click`
-  ("This needs a click."), before anything reaches the extension — the same path for dynamic-view
+  `DynamicViewFrame.tsx` and `BrowserGate.request` refuses an act without it, `needs_click`,
+  before anything reaches the extension — the same path for dynamic-view
   and bundle pages. `open` also needs an https URL; so does `canopy.open(url)` in the panel,
   which goes through the same gate. A `layout: "full"` page fills the panel below the bar, unpadded
   (`ExtPanelPage.tsx`); `canopy.page.setParams` there changes only `app.params`, as the panel has no
@@ -120,7 +119,8 @@ being sent to the framed page, and the fix is a decision about cookies, not a co
 
 The cookies go with requests, but Chrome hides them from `document.cookie` in the framed page, so
 script there can't read the CSRF cookie. `/api/csrf/` therefore also says the token in its body;
-the SPA keeps it (`api/csrf.ts`) and sends it when the cookie reads empty (`api/base.ts::getCsrfToken`).
+the SPA keeps it (`frontend/src/api/csrf.ts`) and sends it when the cookie reads empty
+(`frontend/src/api/base.ts::getCsrfToken`).
 The panel asks again each time it checks the session, since a sign-in changes the token. Without
 it every write from the panel, including each Salesforce call an app page makes, is refused 403.
 
@@ -131,7 +131,7 @@ run): it signs in as the agent's login with its normal permissions, nothing to s
 ## Sign-ins the extension holds
 
 Besides the panel, the extension can hold the person's own sign-ins to outside systems for their apps, when
-they choose *Through the Dimagi Canopy extension* in Settings → Connections. canopy then asks it for an access
+they choose the extension as the way to sign in (Settings → Connections). canopy then asks it for an access
 token per call and keeps none ([vault-connections.md](vault-connections.md) § Signed in through the extension,
 which has the wire). The panel talks to it over its `ExtensionLink`; a canopy tab uses
 `chrome.runtime.sendMessage` to the ids canopy-web names. Both go through one client,

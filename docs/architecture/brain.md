@@ -10,20 +10,13 @@ Nothing here holds words. A `BrainSource` points at a session (`ref`, plus the t
 pointer); the session's own rows hold what was said, and every rule about them is read live from the
 session, never copied.
 
-- **`BrainSource`**: `kind` (`session` now), `workspace`, `state` (`open`/`withdrawn`),
-  `sealed_reason` (what the last refresh saw; `eligibility` never trusts it).
+- **`BrainSource`**: its `sealed_reason` is only what the last refresh saw; `eligibility` never trusts it.
 - **`SourceParticipant`**: every person whose words are in the source, from rows canopy already has
-  (`participants.people_of`): the creator, `SessionParticipant` rows, everyone who wrote a line
-  (`Message.author`) or started a turn in it (`Turn.initiator_user`/`initiator_contact`), including
-  people since taken out of it, and the owner of the box a runner-discovered session ran on. Agents are
-  never participants. A contact is, and makes the source ineligible for every shared use. The rows
-  follow the session (`sources.refresh`): on a `SessionParticipant` added or removed, a line or turn by
-  someone not yet in it (`signals.py`, after the commit), and on every look by the associator.
-- **`LearningConsent`**: one live row per person (`learning_consent_one_live`): `classes`, `workspaces`
-  (empty = all of theirs), `include_new`, `standing_rules`, `directives`. **`SourceExclusion`**: one
+  (`participants.people_of`), including people since taken out of it. Agents are never participants. A contact is,
+  and makes the source ineligible for every shared use. The rows follow the session (`sources.refresh`, `signals.py`).
+- **`LearningConsent`**: one live row per person (`learning_consent_one_live`). **`SourceExclusion`**: one
   person taking one source out, its own row.
-- **`BrainCapability`**: something that learns, in one purpose class, declaring the purposes it reads
-  for. Registered by a canopy admin (`registry.py`, `/api/brain/capabilities/`).
+- **`BrainCapability`**: something that learns, in one purpose class (§ What learns).
 
 Sources are made lazily (`sources.for_session`) and warmed by `manage.py brain_backfill`.
 
@@ -111,28 +104,15 @@ token over MCP is still refused. Every management write names who acted: a setti
 turn, the person it answers to; `audit.note_acting`), shown on the page as "by <agent> for <person>", and an event for
 Run now, a flag or a finding's status (`actor.event`, `findings.set_status`) (`tests/test_brain_agent_admin.py`).
 
-`PUT /api/me/learning/` takes the whole set of `classes`; every other field (`workspaces`, `include_new`,
-`standing_rules`, `directives`) changes only when sent, so a class toggle never moves the scope or resets
-`known_workspaces` (what makes a workspace joined later "new"). Sent workspaces the person has since left
-drop out; one they were never in is a 422, and so is a list left empty by that (empty would mean all).
-A change that narrows the consent (a class dropped, fewer workspaces, `include_new` turned off, a standing
-rule added) runs the removal cascade over the person's sources (`consent._narrows`).
+`PUT /api/me/learning/` is `consent.set_consent` (its docstring: what a partial update keeps). A change that narrows
+the consent runs the removal cascade over the person's sources (`consent._narrows`). What each class tells the person
+about who sees what is `consent.CLASS_COPY` (§ Who sees what it produced is what opens).
 
-Each class's `summary` and `seen_by` (`consent.CLASS_COPY`) say plainly who sees what: `individual` lets
-the person's coaches read their full transcripts and their manager see only what was learned; `memory`
-only the agents they grant; `project` anyone with access to the project, reading the session scrubbed,
-and only when everyone in it agreed; `system` canopy's learning systems.
+The person's controls are Settings → Learning (`LearningPanel`) and, on a session's page, "Learning…"
+(`SessionLearning.tsx`), shown only to a person in the session (the route answers anyone else 404 or 403): take a
+session out or back, and declare or take back its project ties (§ Which project a source belongs to).
 
-The person's controls: Settings → Learning (`/settings/learning`, `LearningPanel`) holds the class
-switches, who manages them (only their own reporting lines), what was read, and the sessions they took
-out, each linked to its page with "Let learning use this again". On a session's page, the ⋯ menu's
-"Learning…" (`SessionLearning.tsx`) shows only to a person in the session (the route answers anyone else
-404 or 403): it removes the session from learning or lets it back in, and lists the projects it is tied
-to with "Not this project" (`rejected`), "Belongs here" (`core`), "Take back my call" for a declared
-link, and a pick to tie it to another project of its workspace.
-
-Every change is on the person's own audit (`learning.consented|class_added|class_removed|revoked|
-source_withdrawn|source_restored` in `PersonAuditEvent`) and, ids only, in the event log of each
+Every change is on the person's own audit (`learning.*` in `PersonAuditEvent`) and, ids only, in the event log of each
 workspace they are in (source `brain.consent`); taking one session out or back is logged only in that session's
 own workspace, never another organisation's. `brain.consent` and `brain.read` events are kept from the event log's
 pruning (`events.keep`): the cascade asks who ever agreed (`cascade.ever_agreed`) and the disclosure summary is
@@ -140,7 +120,7 @@ recomputed from the reads.
 
 ## Coaching is `individual`
 
-`CoachingOptIn` still drives the coaching session ACL (leg 5 of `access.py`) and the runner's full
+`CoachingOptIn` drives the coaching session ACL (leg 5 of `access.py`) and the runner's full
 upload (`coaching.full_upload_session_ids`). Both honour removal: a session anyone in it took out of learning
 (`access.removed_from_learning`) is read by no coach and shipped for none, and a person is coached only where
 their consent allows coaching (`eligibility.coaching_allows`): the workspaces it covers, less any where a standing
@@ -151,17 +131,15 @@ the learning routes writes the opt-in (`consent._sync_coaching`).
 
 ## Which project a source belongs to (`apps/brain/associate.py`)
 
-`SourceLink` ties a source to a subject (a project today), one row per pair, in four layers where the
+`SourceLink` ties a source to a subject (a project), one row per pair, in four layers where the
 strongest wins (`associate.rank`): **dispatched** (a turn raised from a task of the project ran in the
 session: certain), **signals** (the project's `ProjectSignature` matched against the session's recorded
 `activity`; `associate.classify` applies the same rules as canopy's `project_history.classify`), **judged** (a judge
 run's ruling, below) and **declared** (an agent at close-out, or a person). A link is metadata and
 confers no read by itself; only a `core` link opens the project leg.
 
-- **Signals, not words.** Layer 2 reads `Session.activity` (repos, edited paths, PRs, MCP tool calls,
-  branches) and the title; it never reads a message. Strong signals (owns a project PR, edits project
-  paths, `mcp_min` or more project tool calls) make `core`, a lone owned PR makes `adjacent`, name terms
-  and branch patterns alone make a `candidate`.
+- **Signals, not words.** Layer 2 reads `Session.activity` and the title; it never reads a message. How strong a
+  signal makes which tier is `associate.classify`.
 - **A signature is seeded from certain sessions only** (`associate.seed_signature`): from `core` links
   that were dispatched or declared, never from a signals link, so a guess cannot feed itself. It only
   widens; nothing a person added is removed.
@@ -180,34 +158,30 @@ confers no read by itself; only a `core` link opens the project leg.
   (`signals._a_moved_session`, `sources.refresh`) and its links to projects of the workspace it left go
   (`sources.drop_foreign_links`); the project leg and a project run also read only links to a project of the
   session's own workspace.
-- **Computed, then written.** `associate.propose` (`propose_dispatched`, `propose_signals`) computes what layers 1 and
-  2 would make, reading only; `link_dispatched` and `link_signals` write what it returns, through `put`, whose
-  `outranks` decides whether a stored link keeps its place. The relations graph's would-be links are
-  `associate.proposals_for`: the same compute over the sessions the associator would look at (`may_look`).
-- **Off-request and debounced.** An activity fold (a `Session` save naming `activity`) only marks its
-  source due (`associate.schedule`, five minutes, so a burst is one look); the tick `brain.associate`
-  (`associate.run_due`) makes sources for sessions that have none and looks at what is due. A sealed
-  source (sensitive, a contact's, deleted words) is never looked at.
+- **Computed, then written.** `associate.propose` computes what layers 1 and 2 would make, reading only; writing goes
+  through `put`, whose `outranks` decides whether a stored link keeps its place. The relations graph's would-be links
+  are `associate.proposals_for`: the same compute over the sessions the associator may look at (`may_look`).
+- **Off-request and debounced.** An activity fold only marks its source due (`associate.schedule`); the tick
+  `brain.associate` (`associate.run_due`) looks at what is due. A sealed source is never looked at.
 - **Declaring.** A person: `PUT /api/me/learning/sessions/{id}/projects/{handle}/` (`core` or
   `rejected`), person-only and off MCP like the rest of `/api/me/learning/`. An agent:
   `PUT /api/brain/sessions/{id}/projects/{handle}/` from its own login inside its running turn, for that
   turn's own conversation only (`core` or `adjacent`).
-- **Validating a signature.** `associate.compare` measures a project's stored links against a
-  hand-checked list of session ids (precision and recall); `manage.py brain_validate_links` runs it.
+- **Validating a signature.** `manage.py brain_validate_links` (`associate.compare`) measures stored links against a
+  hand-checked list.
 
 ## What learns (`apps/brain/registry.py`)
 
 A `BrainCapability` is registered by a canopy admin (`POST /api/brain/capabilities/`, superuser only): one purpose
-class, the purposes it declares, the source kinds and output kinds it works with, its `operators` (agents that may run
-it) and the plugin `entry` a run starts with. It starts dark (`enabled` false), or preset (`registry.PRESETS`, applied by
-`registry.apply_presets` only to a learner with no operator), so turning it on is one switch plus a target. Its runs act for an accountable admin
+class, the purposes it declares, its `operators` (agents that may run it) and the plugin `entry` a run starts with. It
+starts dark, or preset (`registry.PRESETS`, applied by `registry.apply_presets` only to a learner with no operator), so
+turning it on is one switch plus a target. Its runs act for an accountable admin
 (`registry.accountable`: who registered it, while active); a canopy admin who enables or changes a feature nobody active
 answers for (a seeded learner, or one whose registrant left) becomes its accountable admin, and enabling one with nobody
 is refused. Its audience is its class's (`registry.CLASS_AUDIENCE`)
 and may only narrow: a wider one is refused, because that is a new class each person must agree to. Its `scope` is how
-much of a session its runs read, a view of the core read (`transcript_read.VIEWS`): the whole session (`full`) unless
-narrowed, and it too may only narrow; each change is an event (`brain.capability`, `capability.scope_changed`) on each
-of its operators' workspaces. The built-in
+much of a session its runs read, a view of the core read (`transcript_read.VIEWS`), and it too may only narrow; each
+change is an event (`brain.capability`) on each of its operators' workspaces. The built-in
 `project-readers` (migration `0005`) is the purpose a project's readers read a session under.
 
 ## Who sees what it produced (`apps/brain/outputs.py`)
@@ -257,9 +231,8 @@ cached; `tests/test_brain_project_leg.py` holds the two equal over a world.
 The server starts a run of a feature (`runs.start`) for a target (above): a conversation of the operator agent stamped
 `metadata.brain_run` (and `brain_target`), with no creator and no participant, and a first turn queued as canopy's own,
 accountable to the target schedule's creator (the learner's accountable admin). A run carries a workspace `scope` (`BrainRun.scope`): it reads only
-eligible sources of that workspace and the ones below it (`reading.candidates`, `reading.subtree`, the existing
-`descendant_slugs` walk), and what it emits is that workspace's (`emit`). Eligibility, consent and the cascade are
-unchanged. A `system` run's subject is its scope,
+eligible sources of that workspace and the ones below it (`reading.candidates`, `reading.subtree`), and what it emits is
+that workspace's (`emit`); eligibility, consent and the cascade apply inside it as everywhere. A `system` run's subject is its scope,
 so one run is open per feature and workspace.
 **The run's turn is an ordinary full-profile turn of the operator** (`turn_context` resolves it like any system turn of
 the agent): its entry skill may do anything the agent's turns may (a task, a PR, a draft, a finding), and outbound
@@ -282,16 +255,14 @@ follows the operator's turn mode and rails. What makes it a learning run:
   (`_isolated_forget_turn`), so no other turn reads it from memory or disk. A laptop takes none. Its turn names its conversation (`origin_ref.chat_session_id`), and no box makes an unstamped copy
   (`harness.session_sync._brain_run_conversation`; `brain_purge_run_copies`). It is archived at its end.
 
-- **`brain_read`** serves the run's next eligible sources once each, best first by triage (below; ties most recently
-  active first by `reading.activity`), only those active within its target's window (`budget.lookback_days`; an older session is never read and no run walks back
-  through a backlog), leaving out what a clean run of the same feature already read for the same subject. A session
-  that grew by `reading.REREAD_ROWS` rows past where its last clean read stopped (`BrainRunRead.through`) is due again
-  and served from there (`read_before`). Each through the core read (`transcript_read.read`) in the feature's
-  scope (`reading.view_of`; a judge never wider than `opening`), secrets scrubbed, never cut by speaker. One call serves
-  at most `reading.MAX_CHARS` of rows as sent (their JSON), so one tool result (`reading.CLIENT_RESULT_CHARS`); a larger source
-  pages (`next_index`), never splitting a row. Rows come as a digest (`reading.digest`; `read_whole` on asking). The directives of the people in a source travel with it, and the sources removed since the feature learned
-  from them are named once (`revoked`, from `RevocationNotice`). Every source served is recorded (`BrainRunRead`, a
-  `brain.read` event).
+- **`brain_read`** (the `reading` module docstring is the contract) serves the run's next eligible sources once each,
+  best first by triage, only those active within its target's window (an older session is never read and no run walks
+  back through a backlog), leaving out what a clean run of the same feature already read for the same subject unless it
+  grew since. Each comes through the core read (`transcript_read.read`) in the feature's scope (`reading.view_of`; a
+  judge never wider than `opening`), secrets scrubbed, never cut by speaker, and a page always fits one tool result
+  (`reading.CLIENT_RESULT_CHARS`: a longer MCP result is saved to a file the transcript rail will not let the agent
+  open). The directives of the people in a source travel with it, the sources removed since the feature learned from
+  them are named (`revoked`), and every source served is recorded (`BrainRunRead`, a `brain.read` event).
 - **Served is not read:** only an acknowledged read is learned (`reading.acknowledge`; undo:
   `runs.reread`); run health → brain-findings.md.
 - **Triage** (`triage` module docstring) orders what is due, never filters it: a deterministic, cached, counts-only
@@ -328,8 +299,8 @@ run ends (`lineage.record_reported`; canopy's own pages are rows already).
 
 When a removal reaches a source, the sweep (`lineage.sweep`, from `cascade.sweep`, judged by `cascade.removed_reason`
 on the run's learner) undoes what canopy can and **flags** what it cannot (`lineage.undo`): an app registers how to undo
-its rows (`lineage.register_undo`: a task no one has started or finished is deleted, a draft project update and a mail
-draft are deleted); a sent email, a published update, a PR, an issue, a link or anything else is flagged. A flag is
+its rows (`lineage.register_undo`: an unstarted task, a draft); a sent email, a published update, a PR, an issue, a
+link or anything else is flagged. A flag is
 listed on its workspace's brain page ("Could not be undone", `api_manage.flags_out`) to its owner (the person the run
 answered to) and the workspace's managers, and raised to its owner as a `learning_removal` alert until one of them
 acknowledges it (`POST /api/w/<ws>/brain/flags/{id}/acknowledge`, by the management rule). An artifact holds ids and a
@@ -338,7 +309,7 @@ link, never a word.
 ## Removal and the cascade (`apps/brain/cascade.py`)
 
 What a learner produced is written with its sources (`OutputLineage`), so a removal finds it. `cascade.sweep`
-runs on the tick `brain.cascade` (every 15 minutes) and also right after the act that removed something
+runs on the tick `brain.cascade` and also right after the act that removed something
 (`cascade.after_commit`, from `consent.exclude`, `consent.revoke`, a consent that narrows and a session's
 content deletion, `signals._cascade_content_deletion`). It is idempotent.
 
@@ -381,7 +352,7 @@ content deletion, `signals._cascade_content_deletion`). It is idempotent.
 ## Disclosure (`apps/brain/disclosure.py`)
 
 Each read the brain allows leaves a `brain.read` event (`readers.record_read`). `disclosure.compact` (tick
-`brain.disclosure`, hourly, and on each read of the summary, then over only the events of that person's sessions) folds
+`brain.disclosure`, and on each read of the summary, then over only the events of that person's sessions) folds
 them into `DisclosureDay`: per person whose
 words were in the sources, per learner and day, how many reads and how many of their sessions. Never the
 reader's own reads, never a word; recomputable from the raw events (`disclosure.raw_rows`).
@@ -410,7 +381,7 @@ run by one of them, its schedule's agent (`BrainTarget.operator`): named on add,
 in `runs.start`; an operator running a target stays (`targets.operator_refusal`).
 
 **Each target's schedule is a normal canopy schedule** (`harness.AgentSchedule`) on the operator that runs it, made with the
-target (`targets.add`; daily at 06:00 UTC unless given): its cron, Run now and history are on the agent's schedules page
+target (`targets.add`): its cron, Run now and history are on the agent's schedules page
 beside its other schedules, and canopy's own clock fires it (`harness.schedule_clock`, or a laptop runner reporting the
 slot). It fires as the learner's accountable admin's standing request (`created_by` is `registry.accountable`, kept in
 step by `targets.follow` when the learner's entry or admin changes; each keeps its own operator), so a fire whose admin may no longer
@@ -419,8 +390,7 @@ its `SettingChange`. Deleting the schedule deletes the target, and taking the ta
 
 The fire does not enqueue a plain turn: the harness asks the brain's announcer (`harness.schedule_hooks`, registered in
 `apps.py`; a project check-in's is the other), which consumes the slot whatever comes of it and starts a run
-(`targets.start` → `runs.start`) only when one may start (`targets.why_not`: learning reads, enabled, operator, entry,
-accountable, where the operator lives, an active project) and there is something new for the target (`targets.has_new`:
+(`targets.start` → `runs.start`) only when one may start (`targets.why_not`) and there is something new for the target (`targets.has_new`:
 an eligible source active in its window that no clean run of it read, or that grew since, so a session linked or agreed
 to late is still read, and a target with only old unread sessions does not fire). One run per
 target and slot (`brain_one_run_per_slot`), however many firers report it, and one open per target
@@ -429,26 +399,25 @@ occurrence of the schedule (`origin_ref.schedule_id`), so the schedule's history
 run timeout and it is `always_run`. There is no other scheduler: no learner field, interval or tick decides when a
 learner runs.
 
-**A target's budget** (`apps/brain/budget.py`, `BrainTarget.max_*`): sessions one run reads and outputs it writes, and
-runs, outputs and tokens a target spends in a UTC day, set by the same people on the brain page
-(`PATCH /api/w/<ws>/brain/targets/{id}/budget`, a setting) and shown there with today's use. A run stops cleanly at a
-cap: `brain_read` serves nothing more and answers `done` with `budget.stopped`, `brain_emit` refuses a new output with
-the reason, and a fire or Run now past a daily cap starts nothing (`budget.start_refusal`, in `targets.why_not`).
-Tokens are what the boxes reported for the runs' conversations (`events.SessionUsage`), so they are checked before a
-run starts, never during one; a run is one turn by construction (its first turn's end finishes it).
+**A target's budget** (the `budget` module docstring: each cap and where it bites) is set by the same people on the
+brain page, a setting. A run stops cleanly at a cap, never mid-source or mid-output, and a fire or Run now past a daily
+cap starts nothing (`budget.start_refusal`, in `targets.why_not`). Tokens are checked before a run starts, never during
+one (canopy-web cannot stop a model mid-turn); a run is one turn by construction.
 
 **Run now** on the brain page (`targets.run_now`) is the target's schedule's own Run now: one run, answering to the
 schedule's creator, with who pressed it recorded, or the reason it cannot start. Adding and taking away a target are
 settings of the same people, for `<ws>` or a workspace below it (`api_manage.may_manage_target`).
-A clean end of the run's turn (`signals`, `runs.finish`) makes what it read count as learned; a
+A clean end of the run's turn (`signals`, `runs.finish`) makes what it read and acknowledged count as learned
+(`reading.learned`); a
 failed one counts nothing and the next fire reads it again. A run open past `BRAIN_RUN_TIMEOUT_SECONDS` is abandoned as failed at the next fire, and its turn is stopped (`harness.cancel_turn`), so nothing runs on
 for a run that is over. A system run's outputs are findings: they act on nothing by themselves.
 
 The **judge** (layer 3 of the associations; the registered `project-link-judge`) is such a run with the purpose `judge`:
 it is served only the sessions weakly tied to the project (a `candidate` link made by signals, never one a person or a
-dispatch settled), each as the title and the core read's `opening` view (the first few lines people typed, short), beside the project's outcome and open tasks.
-Its one output kind, `link`, is a ruling on exactly one source it read: a tier, a confidence from 0 to 1 and the model
-that judged, written as a `judged` `SourceLink`, which never overrides a person's call or a dispatch. Only sessions whose
+dispatch settled), each as the title and the core read's `opening` view (the first few lines people typed), or, where
+no person typed and the feature's scope reaches the conversation, the program's first prompts cut the same way, never
+an agent's reply (`reading._brief`), beside the project's outcome and open tasks.
+Its one output kind, `link`, is a ruling on exactly one source it read, written as a `judged` `SourceLink`, which never overrides a person's call or a dispatch. Only sessions whose
 people agreed to project learning can be judged, since reading them is a project read. canopy makes no model calls: the
 judge is the operator agent's own turn. `manage.py brain_validate_links --how judged` measures its rulings against a
 hand-checked list; the plumbing is tested with a rule standing in for the model.
@@ -469,10 +438,9 @@ a workspace it manages (`actor.of`), and they write nothing (`tests/test_brain_p
 count. `tests/test_brain_workspace_scope.py` pins each role's slice.
 
 - **Its owners and admins** (`logs.read`, the health dashboard's gate; an ancestor's owner or admin holds it below)
-  see the aggregate of the workspaces they hold it in: consent as counts per workspace and class (never a name, and a
-  count below `state.SMALL`, three, hidden as "<3" so a small workspace's few are not named by elimination),
-  sources open, withdrawn and sealed by why, link counts by project and tier on its readable projects, removal work
-  (`state._scoped`), and the runs started for those workspaces (`state._runs`). They also manage learning there
+  see the aggregate of the workspaces they hold it in (`state._scoped`, `state._runs`): counts, never a name, and a
+  count below `state.SMALL` hidden so a small workspace's few are not named by elimination; link counts only on
+  projects they read. They also manage learning there
   (`can_manage`, `perms.BRAIN_MANAGE`, by the management rule): its `system` findings, its targets
   (add, Run now, take away), and the two settings below.
 - **A member** sees their own: their classes, their own sources and removals, the links of sessions they read, runs
@@ -488,20 +456,12 @@ count. `tests/test_brain_workspace_scope.py` pins each role's slice.
   an output's citation of it, is a count (`state.run_page`, `api_admin._cited`). A sub-workspace's owner never sees a
   sibling's or a parent's aggregate, runs or findings; a canopy admin also sees the unscoped runs. The runs list reads
   again while one is open.
-- **Two tabs.** Findings, the default (`frontend/src/pages/BrainFindings.tsx`): one row per finding (severity, title,
-  repo, reach), dropdown filters (status, open and fixing at first; severity; repo) and a search, most severe then most
-  recently seen. Opened: what's wrong, the fix, fixed when, quotes; the rest behind one disclosure. A quote names a
-  source id, mapped to a session only through `source_sessions` (sessions the viewer reads, `api_admin._cited`), else
-  "a session you do not read". The decision: **ask an operator to fix it** (`apps/brain/fixes.py`, `GET`
-  then `POST /api/w/<ws>/brain/outputs/<id>/fix`: the person's own conversation with `fixes.fixer`, an operator of
-  the finding's own organisation, brief shown first,
-  status `accepted` shown as Fixing and linked), already fixed (done) or not worth fixing (dismissed). Faded findings
-  sit in a collapsed group with Keep; a merged duplicate is never listed. `LineageStrip`, `Sightings` draw reach; it says
-  when it came back after done or was seen again since it was dismissed. Everything else is "Setup and audit"
-  (`?tab=setup`), whose **learner scorecard** (`GET /api/w/<ws>/brain/scorecard`, `apps/brain/scorecard.py`) gives
-  each target its findings of the last eight weeks by week and where each stands now, precision (accepted and done
-  over everything decided), open and faded now, and how many came back after done: counts over the findings the
-  viewer may read (`outputs.visible_to`), never wider.
+- **Two tabs.** Findings, the default (`frontend/src/pages/BrainFindings.tsx`). A quote names a source id, mapped to a
+  session only through `source_sessions` (sessions the viewer reads, `api_admin._cited`). The decision on a finding is
+  done, dismissed, or **ask an operator to fix it** (`apps/brain/fixes.py`): the person's own conversation with
+  `fixes.fixer`, never an agent of another organisation since the brief carries what the run read, the plan shown
+  before it starts. "Setup and audit" (`?tab=setup`) holds the **learner scorecard** (the `scorecard` module
+  docstring): counts over the findings the viewer may read (`outputs.visible_to`), never wider.
 
 ## Managing a workspace's learning (`apps/brain/api_manage.py`, `learning_reads.py`)
 

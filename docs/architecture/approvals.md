@@ -27,14 +27,14 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
 - **A link never decides by itself.** The email's buttons open the request with the choice made, to
   confirm (mail scanners open every link: `channel_email.py`). A Slack click decides, but only from
   the DM canopy sent THAT person for THAT request, matched on the message ts
-  (`slack/approvals.py::handle_click`). A decision carries no passkey step-up, except for a kind with `Kind.step_up` (`vault.attach_agent`, which stands in for a route that needs one; `agent.definition.publish`, so a turn acting as an admin never approves an agent's change it was asked for; `agent.aws_role`, because it grants AWS account rights; `agent.credential_change`, as changing an agent's vault by hand needs one): `services.decide` approves such a kind only when its caller verified the passkey, which only the web page's ceremony does.
+  (`apps/slack/approvals.py::handle_click`). A decision carries no passkey step-up, except for a kind with `Kind.step_up` (`vault.attach_agent`, which stands in for a route that needs one; `agent.definition.publish`, so a turn acting as an admin never approves an agent's change it was asked for; `agent.aws_role`, because it grants AWS account rights; `agent.credential_change`, as changing an agent's vault by hand needs one): `services.decide` approves such a kind only when its caller verified the passkey, which only the web page's ceremony does.
 - **A passkey kind is approved with a touch made for THAT request, never a recent one.** The page begins
   a WebAuthn assertion for the request and approver (`apps/approvals/api.py::begin_approve_approval`,
   slot `approval:<id>:<user>`) and approves only on its verification (`finish_approve_approval`), in a
-  browser, by a person who may approve it. The five-minute step-up window that other passkey routes
-  accept (`stepup.require_recent_step_up`) does not approve one: `decide_approval` refuses it with 403
+  browser, by a person who may approve it. The recent step-up window that other passkey routes
+  accept (`apps/passkeys/stepup.py::require_recent_step_up`) does not approve one: `decide_approval` refuses it with 403
   `passkey_for_this_request`, so a passkey touched for something else a minute ago never carries an
-  AWS role or a vault attachment through. A kind with `Kind.choices` (act-as-you: read-only or read + write) takes the
+  AWS role or a vault attachment through. A kind with `Kind.choices` (act-as-you's access) takes the
   approver's pick with the touch.
 - **A personal kind is addressed to one person, about their own authority.** `agent.act_as`
   (`kinds/agent_act_as.py`, filed only by `POST /api/me/act-as-requests/`, `api_act_as.py`) asks the
@@ -57,7 +57,7 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   `settings.CANOPY_AWS_ROLE_AGENTS`; its one param is the server-made `AgentAwsRoleRequest`, so the
   preview (agent, role and ARN, `settings.CANOPY_AWS_ROLE_SUMMARIES`, duration) is the server's. Only an
   owner of the agent's workspace or a canopy superuser may approve it, never an agent's login and never
-  an agent's admin as such (`kinds/agent_aws_role.py::AgentAwsRole.may_approve`). Approving makes a grant
+  an agent's admin as such (`apps/approvals/kinds/agent_aws_role.py::AgentAwsRole.may_approve`). Approving makes a grant
   that `aws-credentials` vends under until it ends or is revoked; the rules are
   `apps/agents/api_aws.py`'s module docstring. A request filed with `delivery: sealed` (`aws_sealed.py`)
   may be approved only by someone who also holds the role's sealed key (`may_approve` asks
@@ -77,8 +77,8 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
 - **An outbound act a manual turn cannot approve itself is filed, never relayed.** In manual mode a
   verified `write` asker's own yes covers their sends, publishing and deploys; anyone else's waits for
   the agent's owner or an admin ([access.md](access.md) § Turn mode). For that wait the agent files
-  `agent.outbound` (`kinds/agent_outbound.py`): the one act (`action` publish, deploy or send, `what`,
-  `target`) and who asked (`asked_by`, who never approves it). Its owner and admins get the card
+  `agent.outbound` (`kinds/agent_outbound.py`, whose `Params` are the one act, exactly) and who asked
+  (`asked_by`, who never approves it). Its owner and admins get the card
   (`may_approve` is `Agent.is_admin`); approving starts one turn of the agent as the approver, its
   prompt rendered from the params, covering that act only. The agent reads a decline with
   `GET /api/approvals/{id}`; it never asks the person in front of it to carry the question.

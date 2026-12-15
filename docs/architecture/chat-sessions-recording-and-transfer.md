@@ -162,7 +162,7 @@ and ignored files never travel.
   `apps/canopy_sessions/api_transfer.py`.
 - **How transfers went, across many sessions.** `GET /handoff-report`
   (`apps/canopy_sessions/api_handoffs.py`, counting in `apps/canopy_sessions/handoff_report.py`) reads every
-  `SessionHandoff` in a window (default 7 days), optionally off one source runner and/or
+  `SessionHandoff` in a window (`api_handoffs.DEFAULT_WINDOW`), optionally off one source runner and/or
   onto one target: each step counted on its own (capture, restore, close, each adding up to
   `total`), NO SNAPSHOT by why (`handoff_report.no_snapshot_reason`), median and p90 from the
   ask to settled and to a verified restore, and the PROBLEMS (`handoff_report.problems_of`)

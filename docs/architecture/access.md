@@ -136,7 +136,7 @@ the table does not make obvious:
 An **app member** belongs to one or more of a workspace's apps but not to the workspace: they are in it for what
 their `scope` names and nothing else, each app at one app role (`{"apps": {"home": "household"}}`), and what they may
 do in an app (often read AND write) is that app role. The relationship is explicit: listed on the members page
-("App member: Home (household)", `guests.describe`), invited and removed like any member.
+(`guests.describe`), invited and removed like any member.
 
 **The name.** People and agents see and send the role as `app_member` (`guests.PUBLIC_ROLE`; `guest` is accepted as
 an input alias, `guests.stored_role`). It is STORED as `WorkspaceMembership.GUEST` (`"guest"`, below viewer in
@@ -167,10 +167,9 @@ Below, "guest" is the code's word for an app member.
   AND maintain each named app; the scope is vouched for by the app that owns it (`guests.register`, from
   `workspace_apps`' `AppConfig.ready()`; no validator, no guest). Accepting grants exactly it (`services._grant`
   merges a further guest invite's apps; a full member stays a full member). A role change never makes a guest;
-  promoting one drops the scope. The screens make the same invite: an app's **App members** section on its
-  customize page (`pages/WorkspaceAppMembers.tsx`) and "Invite someone to use one app" on the members page, both
-  `components/people/InviteAppMemberForm.tsx`, offering only the roles `workspace_apps.access.app_member_roles`
-  allows. The invite email, the `/invite/<token>` page (`InvitePreviewOut.apps`) and the landing after accepting
+  promoting one drops the scope. The screens make the same invite (`components/people/InviteAppMemberForm.tsx`, from the
+  members page and an app's `pages/WorkspaceAppMembers.tsx`), offering only the roles
+  `workspace_apps.access.app_member_roles` allows. The invite email, the `/invite/<token>` page (`InvitePreviewOut.apps`) and the landing after accepting
   name the app, not the workspace.
 * **One app at a time.** `PUT`/`DELETE /api/workspaces/{slug}/members/{user_id}/apps/{app_key}`
   (`services.set_app_member_app`) puts an app member in one app at an app role, or takes them out of it, leaving

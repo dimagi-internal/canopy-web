@@ -17,7 +17,7 @@ at the bottom.
 | A piece of work with an agent: its messages, what it did, its state | **Session** | chat, conversation, thread, turn log | The agent-work products all say session (GitHub Copilot agent sessions, Linear `AgentSession`, Devin sessions, Claude Code sessions). "Chat" and "conversation" are what consumer assistants call pure Q&A; a canopy session also runs tools, waits on approvals and outlives the tab. |
 | Starting one | **Ask \<agent\>** (button / box), creating a session | New chat | The action is the person's intent (ask the agent for something); the thing it creates is a session. One verb everywhere an agent can be reached. |
 | One unit of execution: the agent picking up a message or a trigger and working until it stops or needs someone | **Run** | turn | LangGraph and the OpenAI Agents SDK both call one execution a run (the SDK: "one run = one turn of your app"). "Turn" is chat-protocol jargon. Lists of them are **Activity**; counts are "Runs (7 days)", "Last run". |
-| What a run was triggered by | **Web**, **Email**, **Slack**, **Schedule**, **API**, **API (ace-web)**, **Task**, **Local** (a person's own Claude Code session), **Site** (a message a host site relayed) | `canopy_web_chat`, `canopy_scheduler`, `api` | Show a person's words for the source; the enum stays in Details. |
+| What a run was triggered by | **Web**, **Email**, **Slack**, **Schedule**, **API**, **API (ace-web)**, **Task**, **Local** (a person's own Claude Code session), **Site** (a message a host site relayed) | `canopy_web_chat`, `canopy_scheduler`, `api` | Show a person's words for the source (`frontend/src/lib/vocabulary.ts::triggerLabel`); the enum stays in Details. |
 | Something an agent needs from a person | **Waiting on you** (the one list and the one count), each item one of: **Approval**, **Question**, **Review** | parked on you, ask, decide, request, interruption | OpenAI's SDK and LangChain call a held action an approval (approve / reject); Linear calls a clarifying ask a question. One list, one query, the same count on Home and on Tasks. |
 | How independently an agent may act | **Approval mode**: **Asks first (manual)** / **Acts on its own (auto)** | "Manual" / "Auto" alone, turn mode | Codex calls this the approval policy and Claude Code permission modes. "Manual" alone reads like "a person does it by hand", the opposite of what it means, so the plain words lead; the code word follows in brackets so the screen matches the docs, the API and the CLI. Every place a mode is chosen uses the same switch (`TurnModeSwitch`). |
 | Steering a running session | **Reply** (to the session) | send to runner, relay | GitHub calls it steering; for a newcomer "reply" is the plain word. |
@@ -28,7 +28,7 @@ at the bottom.
 | What an agent knows from documents | **Knowledge** | knowledge base (KB), corpus | Copilot Studio's term; short and plain. |
 | Where a session runs | **Runs in:** *Canopy cloud* / *\<name\>'s computer* | runner, cloud-ec2-live, local, `· local` | GitHub splits cloud and local sessions; Cursor says Cloud Agents. The runner's name belongs in Details and in admin screens, where **Runner** stays the term. **Shown to operators only** (admins and up of the workspace, `useOperatorCheck`): the Sessions list, Activity's Runs in column and runner tooltip, and the "Run on" step of Ask \<agent\>. Shown to every member, "\<name\>'s computer" on every row read as "\<name\> does the work" or "my data runs on their laptop". |
 | A person or an agent shown anywhere | **One chip**: avatar, display name, a small "Agent" tag for agents | email in one place, handle in another, slug in a third | One identity, one look. Emails appear only where an address is the point (members, invites). |
-| Someone in only some of a workspace's apps, at an app role | **App member** ("App member: Home (household)") | guest, outside collaborator | "Guest" reads as look-only, but an app member usually reads and writes; "app member" names where their membership stops. The stored role is still `guest`; nothing on a screen says it. |
+| Someone in only some of a workspace's apps, at an app role | **App member** ("App member: Home (household)") | guest, outside collaborator | "Guest" reads as look-only, but an app member usually reads and writes; "app member" names where their membership stops. The stored role is `guest`; nothing on a screen says it. |
 | An org's space | **Workspace** | tenant, org | Already canopy's term. A row from a child workspace carries a **workspace chip**. |
 
 ## Words kept, but only where they are the point
@@ -44,14 +44,10 @@ at the bottom.
 2. **Counts with the same label run the same query**, and every count links to the list it counts.
 3. **A status is a chip with a person's word** ("Running", "Waiting on you", "Done", "Failed"),
    the same set on Sessions, Activity and Tasks. One map holds the words for all three,
-   `frontend/src/lib/statusWords.ts::statusWord`, drawn by `frontend/src/components/StatusChip.tsx`:
-   - a **run**: Queued, Starting, Running, Waiting on you, Done, Failed, Missed (a schedule slot
-     that never ran), Interrupted (its computer stopped answering mid-run), Cancelled;
-   - a **session**: Running, Waiting on you, **Stalled** (it says it is running but has written
-     nothing for half an hour; `sessionDisplay.ts` decides when), Idle, Computer offline,
-     Computer paused;
-   - a **task**: its status category's name (Triage, Backlog, Todo, In progress, Done, Canceled),
-     or the workspace's own name for it.
+   `frontend/src/lib/statusWords.ts::statusWord` (the words for a run, a session and a task; a task's is
+   its status category's, or the workspace's own name for it), drawn by
+   `frontend/src/components/StatusChip.tsx`. Which state a session is in (stalled, idle, its computer
+   offline) is `frontend/src/components/sessions/sessionDisplay.ts`'s to decide; the map only words it.
 4. **An empty value is "—"**; an absent thing is a sentence ("No projects yet").
 5. **Internal names go behind Details**: ids, enums, runner names, template versions.
 

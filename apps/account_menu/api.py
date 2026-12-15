@@ -18,7 +18,7 @@ from apps.local_apps import services as local_apps
 from apps.tokens import kinds
 
 from . import services
-from .schemas import AccountMenuOut, AddableAppOut, MenuAgentsIn, MenuAgentsOut, MenuOrderIn
+from .schemas import AccountMenuOut, MenuAgentsIn, MenuAgentsOut, MenuAvailableOut, MenuOrderIn
 
 router = Router(auth=session_auth, tags=["account-menu"])
 
@@ -57,29 +57,30 @@ def set_account_menu_order(request: HttpRequest, payload: MenuOrderIn) -> Accoun
     return _do(request, lambda: services.reorder(request, payload.ids))
 
 
-@router.get("/workspace-apps/", response=list[AddableAppOut], summary="Workspace apps you can add to your menu")
+@router.get("/available/", response=list[MenuAvailableOut], summary="Everything you can have in your menu")
 @gate("self")
-def list_addable_workspace_apps(request: HttpRequest) -> list[AddableAppOut]:
-    """Every workspace app you can open, in every workspace you are in, and whether it is in your menu."""
-    return [AddableAppOut(workspace=i.workspace_id, workspace_name=i.workspace.display_name or i.workspace_id,
-                          key=i.key, name=i.name, in_menu=inside) for i, inside in services.addable_apps(request)]
+def list_menu_available(request: HttpRequest) -> list[MenuAvailableOut]:
+    """Every item your local apps offer, and every workspace app you can open in every workspace you are in, each
+    saying whether it is in your menu now. Put one in or take it out with `PUT`/`DELETE /entries/{id}`."""
+    return [MenuAvailableOut(**asdict(a)) for a in services.available(request)]
 
 
-@router.put("/workspace-apps/{workspace}/{key}", response={200: AccountMenuOut, **refusals(403, 404)},
-            summary="Add a workspace app to your menu")
+@router.put("/entries/{entry_id}", response={200: AccountMenuOut, **refusals(403, 404)},
+            summary="Put something in your menu")
 @gate("self", setting=True)
-def add_workspace_app_to_menu(request: HttpRequest, workspace: str, key: str) -> AccountMenuOut:
-    """Any app you can open (an app member's own app included). Changes only your menu; again is a no-op."""
-    return _do(request, lambda: services.add_app(request.user, workspace, key))
+def add_menu_entry(request: HttpRequest, entry_id: str) -> AccountMenuOut:
+    """An id from `available/`: a local app's item (switched on in that app, on every computer that has it) or a
+    workspace app you can open. Changes only your menu; again is a no-op. Answers with the menu."""
+    return _do(request, lambda: services.set_in_menu(request.user, entry_id, True))
 
 
-@router.delete("/workspace-apps/{workspace}/{key}", response={200: AccountMenuOut, **refusals(403, 404)},
-               summary="Take a workspace app out of your menu")
+@router.delete("/entries/{entry_id}", response={200: AccountMenuOut, **refusals(403, 404)},
+               summary="Take something out of your menu")
 @gate("self", setting=True)
-def remove_workspace_app_from_menu(request: HttpRequest, workspace: str, key: str) -> AccountMenuOut:
-    """Only for an app you can open (anything else is the same 404 as adding it); one that is not in your menu is a
-    no-op. An app you lost access to has already left your menu."""
-    return _do(request, lambda: services.remove_app(request.user, workspace, key))
+def remove_menu_entry(request: HttpRequest, entry_id: str) -> AccountMenuOut:
+    """The reverse of `PUT`. A workspace app must be one you can open (anything else is the same 404); one that is
+    not in your menu is a no-op. Answers with the menu."""
+    return _do(request, lambda: services.set_in_menu(request.user, entry_id, False))
 
 
 @router.get("/agents/", response=MenuAgentsOut, summary="Agents an account-menu item may list")

@@ -7,10 +7,12 @@ from django.db import models
 
 
 class AccountMenuOrder(models.Model):
-    """The order a person keeps their account menu in: entry ids (`services.Entry.id`), first to last. An entry not
-    listed (new, or never moved) follows the listed ones in its default place; an id no longer in the menu is
-    ignored, and dropped the next time they reorder."""
+    """How a person arranged their account menu. `ids`: the order, entry ids (`services.Entry.id`) first to last; an
+    entry not listed (new, or never moved) follows the listed ones in its default place, and an id no longer in the
+    menu is ignored and dropped the next time they reorder. `hidden`: local-app items they took out whose app has no
+    on/off setting for them (an item with one is switched off in the app instead, `local_apps.set_menu_item`)."""
 
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
     ids = models.JSONField(default=list, blank=True)
+    hidden = models.JSONField(default=list, blank=True)
     updated_at = models.DateTimeField(auto_now=True)

@@ -13,17 +13,16 @@ runs go after sharing.
 Code: `apps/recipes` (framework tier, L2 features — see `ARCHITECTURE.md`); start at its
 `models.py` docstring, then `access.py` (who), `services.py` (what happens) and `api.py`
 (the routes, `recipes_*`). Routes and bodies are `api.py` / `schemas.py` and the OpenAPI
-schema. The pages are `frontend/src/pages/recipes/`: the list, one recipe (where it stands,
-its latest run and what is next, its runs, a curve of one metric, its versions), one run,
-and the public shared run at `/w/<ws>/recipe-share/<token>`. They are written for someone
+schema. The pages are `frontend/src/pages/recipes/`, including the public shared run at
+`/w/<ws>/recipe-share/<token>`. They are written for someone
 who lands from a link and did not follow the work: a run is named by its title, the
 machine id is secondary.
 
 ## Rules
 
 - **A run is an `AgentRun`, not a second run table.** `services.start_run` writes an
-  `AgentRun` with `kind="recipe"`, `subject` the recipe's slug and `ext_id`
-  `<slug>-YYYY-MM-DD-NNN` (`agent_runs.documents.next_ext_id`, retried on a race), and a
+  `AgentRun` with `kind="recipe"`, `subject` the recipe's slug and an `ext_id` from
+  `agent_runs.documents.next_ext_id` (retried on a race), and a
   `RecipeRun` beside it for what only a recipe run has (the request as sent, inputs, units,
   diagnosis, headline, retention, share token). Steps, artifacts and verdicts are written
   through the agent-run store (`DbRunStore.upsert_step`, `record_artifact`,
@@ -67,13 +66,12 @@ machine id is secondary.
   unit may carry its own exact `prompt`. A share link shows neither prompt.
 - **A run's title is its `AgentRun.label`.** `services.run_title` reads it; a run started
   without one carries the recipe's title there (what the generic run pages show), which
-  reads as no title, and the pages fall back to "Run N · vX".
-- **A recipe's metrics decide how every page shows a number.** `Recipe.metrics` items are a
-  name or an object with `key` and optionally `label`, `format` (`schemas.METRIC_FORMATS`),
-  `hint` and `higher_is_better`, other keys kept (`schemas.check_metrics`). The pages
-  (`recipeParts.tsx::metricSpecs`, `MetricValues`) show them in the recipe's order with
-  their labels, "—" where a run lacks one, the hint as a tooltip; a headline value is a
-  scalar or `{value, scope}`. A verdict names its metric in `criteria.metric`.
+  reads as no title, and the pages fall back to the run's number and version.
+- **A recipe's metrics decide how every page shows a number.** `Recipe.metrics` (shape:
+  `schemas.check_metrics`) is the one place a metric's label, format and direction live;
+  the pages (`frontend/src/pages/recipes/recipeParts.tsx::metricSpecs`, `MetricValues`) show
+  them in the recipe's order and never guess a format. A verdict names its metric in
+  `criteria.metric`.
 - **Copying keeps the agent and records the lineage.** `api.recipes_run_copy` starts the
   new run on the copied run's agent with `AgentRun.forked_from` the source; `builds_on`
   defaults to the run copied.
@@ -85,16 +83,14 @@ machine id is secondary.
 - **A share link reads one run's page and nothing else.** `recipes_run_share` mints or
   revokes `RecipeRun.share_token`; `GET /api/recipes/shared/{token}/` (`recipes_run_shared`,
   anonymous through `apps/common/middleware.py::_is_recipe_run_share_link`, not an MCP
-  tool) returns the run's title, the request and its source, steps, skills, artifacts,
-  verdicts, diagnosis, headline and the recipe's metrics — never a unit's session or
-  prompt, the run's state or its prompt; sessions stay under the session
-  ACL. A wrong, revoked or other-workspace token is a 404.
+  tool) returns `schemas.RecipeRunSharedOut` and never a unit's session or prompt, the run's
+  state or its prompt; sessions stay under the session ACL. A wrong, revoked or other-workspace token is a 404.
 - **A page shows an action only where the API says so.** `RecipeOut.may_write` /
   `may_delete` and `RecipeRunOut.may_write` / `may_delete` are `access.may_write`,
   `may_write_run` and `may_delete` for the caller; the pages never decide it themselves.
   `RecipeRunShareOut.page_url` is the public viewer, a scoped viewer in
   `apps/common/middleware.py::_SCOPED_VIEWER` like the other share pages.
 - **Runs go when asked.** A run's `delete_after` (or its recipe's
-  `default_retention_days` at start) is enforced by `retention.sweep`, hourly on the
-  off-request clock and by `manage.py recipe_run_sweep` (`--dry-run`); it deletes the
+  `default_retention_days` at start) is enforced by `retention.sweep`, on the off-request
+  clock (`apps.py`) and by `manage.py recipe_run_sweep`; it deletes the
   `AgentRun` with its steps, artifacts and verdicts. Artifacts outside canopy are untouched.

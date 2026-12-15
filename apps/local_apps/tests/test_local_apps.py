@@ -861,9 +861,43 @@ def test_a_menu_item_shows_only_once_its_person_turns_it_on(world):
                               "workspace": "", "workspace_name": "", "pick": "agent",
                               "agents": [{"slug": "helper", "name": "Helper", "workspace": "dimagi"}],
                               "chosen": False, "links": [MEETING], "pages": [], "page_menu": None,
-                              "local_app": "meeting-assistant", "local_item": "voice-session", "app_key": ""}]
+                              "local_app": "meeting-assistant", "local_item": "voice-session", "app_key": "",
+                              "settings_path": "/w/dimagi/apps/personal/meeting-assistant"}]
     # Someone else's apps add nothing to your menu.
     assert _menu(world, world["other"])["items"] == []
+
+
+def _available(world, user=None) -> list[tuple[str, str, bool]]:
+    r = client(user or world["person"]).get("/api/account-menu/available/")
+    assert r.status_code == 200, r.content
+    return [(a["group"], a["id"], a["in_menu"]) for a in r.json() if a["kind"] == "local"]
+
+
+def test_a_local_apps_item_is_offered_off_and_turned_on_or_off_from_the_menu(world):
+    """Voice assistant and the like are in the same list as workspace apps: offered while off, and putting one in
+    the menu switches its setting on, on every computer that has the app."""
+    sub = released(world, with_menu())
+    install(world, sub)
+    world["laptop"] = Runner.objects.create(name="desk", kind=Runner.EMDASH, owner=world["person"])
+    install(world, sub)
+    assert _available(world) == [("On your computers", "local:meeting-assistant:voice-session", False)]
+    r = client(world["person"]).put("/api/account-menu/entries/local:meeting-assistant:voice-session")
+    assert r.status_code == 200 and [i["local_item"] for i in r.json()["items"]] == ["voice-session"]
+    assert all(i.settings.get("voice_session") is True
+               for i in LocalAppInstallation.objects.filter(user=world["person"]))
+    r = client(world["person"]).delete("/api/account-menu/entries/local:meeting-assistant:voice-session")
+    assert r.json()["items"] == [] and _available(world)[0][2] is False
+    assert client(world["person"]).put("/api/account-menu/entries/local:meeting-assistant:nope").status_code == 404
+    assert _available(world, world["other"]) == []
+
+
+def test_an_item_its_app_has_no_switch_for_is_taken_out_by_the_menu(world):
+    install(world, released(world, {**with_menu(), "menu": [{k: v for k, v in VOICE.items() if k != "shown_when"}]}))
+    assert _available(world)[0][2] is True
+    client(world["person"]).delete("/api/account-menu/entries/local:meeting-assistant:voice-session")
+    assert _menu(world)["items"] == [] and _available(world)[0][2] is False
+    client(world["person"]).put("/api/account-menu/entries/local:meeting-assistant:voice-session")
+    assert len(_menu(world)["items"]) == 1
 
 
 def test_a_menu_item_shows_once_however_many_computers_have_the_app(world):

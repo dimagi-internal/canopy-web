@@ -132,17 +132,14 @@ is the person's learning consent (`brain.eligibility.coaching_allows`).
 * **No workspace role reads a member's sessions by itself.** Learning mode is what opens leg 5 (coaches) and leg 8
   (the session workspace's owners and admins, the agent's admins) of `access.visible_session_q`. A workspace admin reads
   nobody who is not in it, and an agent's admin reads only the person's sessions with that agent.
-* **Who turns it on or off:** the person (`PUT /api/people/me/learning-mode/`, `set_my_learning_mode`), or an OWNER of
-  a workspace they are in (`PUT /api/coaching/workspaces/{slug}/learning-mode/{user_id}/`, `set_member_learning_mode`),
-  who acts only in the workspaces of that person they own: on never widens what the person agreed to elsewhere
+* **Who turns it on or off:** the person (`people_api.set_my_learning_mode`), or an OWNER of a workspace they are in
+  (`api_coaching.set_member_learning_mode`), who acts only in the workspaces of that person they own: on never widens what the person agreed to elsewhere
   (`brain.consent.owner_individual_on`, refused when their consent reaches further and lacks the class), off where it
   reaches further is a deny rule per owned workspace (`brain.consent.owner_rule`). Either may undo the other; the person
   turning it on lifts an owner's "off". An agent's login and a token that speaks for a turn change nobody's.
 * **The person is told and sees it:** an owner's change pushes to the person's browsers (`learning_mode._tell`), each change
-  is on their own audit and the event logs, and `GET /api/people/me/learning-mode/` (Settings → Learning) says whether it
-  is on, who turned it on and when, the workspaces it holds in, and the plain list of readers (`learning_mode.readers`).
-  Owners list their members' state with `GET /api/coaching/workspaces/{slug}/learning-mode/` (`list_learning_mode`), shown
-  on the members page.
+  is on their own audit and the event logs, and their settings show its state and the plain list of readers
+  (`learning_mode.state`, `learning_mode.readers`). Owners see their members' state (`api_coaching.list_learning_mode`).
 * **Never** a write, a share, a pull from a machine, a sensitive session, or a person not in learning mode.
   `tests/test_learning_mode.py`.
 
@@ -219,7 +216,7 @@ domain).
 * **What may be kept: work context only.** `PersonFact.kind` is closed (`PersonFact.KINDS`), by a DB CHECK constraint (`person_fact_kind_is_work_context`) as well as `people.record_fact` (anything else is a 400). No health, personal life, performance judgements or sentiment. Facts are append-only: superseded (same person, same workspace) or retracted, never edited.
 * **Per workspace.** A fact is written in one workspace and served only there: the envelope carries the facts of the turn's agent's workspace and no other. Reading or writing needs membership of that workspace (an agent's login is a member), AND the person must be someone that workspace deals with (`people.known_in`), otherwise 404, so an id or an address confirms nothing across tenants.
 * **Raw conversations stay private.** The people API's one read of turn content is `GET /api/people/{id}/conversations/?agent=<slug>` (`people_api.py::list_person_conversations`): the turns that person started with THAT agent, for that agent's OWN login. An admin of the agent may call it but sees only turns `turn_access.can_read_turn_content` already shows them. No other agent, and no plain member, can read them. A fact's `source_turn` is a link, readable only by whoever can already read the turn.
-* **The turn routes agree with it, without serving the words.** A person's private chat with an agent is shown to that agent's own login at the turn tier only (`turn_access.is_agents_own_chat`, `turn_queries.agents_own_chat_q`): `GET /api/harness/turns/` and `GET /api/harness/turns/{id}` show that each turn ran, content blanked with `content_hidden_reason` (`turn_access.OWN_CHAT_REASON`) pointing at the conversations route, and the content routes answer 403 with that reason. The chat ACL is unchanged (the login still cannot read the conversation), and nobody else learns the chat exists.
+* **The turn routes agree with it, without serving the words.** A person's private chat with an agent is shown to that agent's own login at the turn tier only (`turn_access.is_agents_own_chat`, `turn_queries.agents_own_chat_q`): `GET /api/harness/turns/` and `GET /api/harness/turns/{id}` show that each turn ran, content blanked with `content_hidden_reason` (`turn_access.OWN_CHAT_REASON`) pointing at the conversations route, and the content routes answer 403 with that reason. The chat ACL still holds (the login cannot read the conversation), and nobody else learns the chat exists.
 * **A person id is not a user id.** The members and access lists show user ids; a per-person route given the user id of a member of the workspace answers 404 naming that member's person id (`people_api.py::_user_id_given`), and never resolves it.
 * **The person decides what agents get, per session and per agent.** The record and use switches are policy, never a grant: an agent is served only under a grant the person gave THAT agent, and only for people the `HCP_PEOPLE` rollout gate names. Switches, grants, the envelope's `hcp` block and the rollout gate: [`hcp-service.md`](hcp-service.md) § "The person's record/use switches", § "canopy's own agents: grants per agent, only by the person's act" and § "Who has memory at all — the rollout gate".
 * **The subject sees everything.** `GET /api/people/me/` (the page `/people/me/`) shows every live fact in every workspace and the recent reads. Every read, the envelope's and the API's, is a `PersonAccess` row (`people.log_access`).

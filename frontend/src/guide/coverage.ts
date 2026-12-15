@@ -69,19 +69,18 @@ export const NOT_PAGES: Record<string, string> = {
   '/w/:workspace/secrets': 'redirect: → settings/secrets',
   '/w/:workspace/retention': 'redirect: → settings/retention',
   '/w/:workspace/admission-rules': 'redirect: → settings/admission-rules',
-  '/w/:workspace/agents/:slug': "the agent console's frame; its sections are the pages, and it opens on Projects",
+  '/w/:workspace/agents/:slug': "the agent console's frame; its sections are the pages, and it opens on Overview",
   '/w/:workspace/agents/:slug/needs-you': 'redirect: → Tasks, filtered to Waiting on you',
   '/w/:workspace/agents/:slug/credentials': "redirect: → the agent's Settings",
   '/w/:workspace/agents/:slug/settings': "redirect: → its Overview tab, or the tab an old #anchor names",
   // Two nouns, Projects and Tasks: Work is Tasks, Inbox and Items are Tasks
-  // filtered to Waiting on you, and Overview and Work products are Projects.
+  // filtered to Waiting on you, and Work products are Projects.
   '/w/:workspace/agents/:slug/work': 'redirect: → Tasks',
   '/w/:workspace/agents/:slug/inbox': 'redirect: → Tasks, filtered to Waiting on you',
   '/w/:workspace/agents/:slug/items': 'redirect: → Tasks, filtered to Waiting on you',
-  '/w/:workspace/agents/:slug/overview': 'redirect: → Projects',
   '/w/:workspace/agents/:slug/work-products': 'redirect: → Projects',
   // Syncs are Status reports (a section of Turns); History is a view of Skills.
-  '/w/:workspace/agents/:slug/syncs': 'redirect: → Runs',
+  '/w/:workspace/agents/:slug/syncs': 'redirect: → Activity',
   '/w/:workspace/agents/:slug/history': 'redirect: → Skills history',
 }
 

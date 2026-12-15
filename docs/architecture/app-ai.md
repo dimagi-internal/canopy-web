@@ -8,14 +8,12 @@ const answer = await canopy.ai.complete({
   model: 'fast',                       // or 'smart': an alias, never a model id
   system: 'You summarize sales history.',
   messages: [{ role: 'user', content: 'Summarize: …' }],
-  max_tokens: 800,                     // optional, 1–8192
-  json_schema: { type: 'object', … },  // optional: answer.json is the parsed answer
-  tools: [{ name, description, input_schema }],  // optional, not with json_schema
-  web_search: false,                   // optional (Gemini grounding)
-  feature: 'record-summary',           // optional label kept in canopy's log
+  feature: 'record-summary',           // the page's own label, kept in canopy's log
 })
-// → { text, content, stop_reason, model, usage, json? }
 ```
+
+The full request and answer shapes are `AiRequest` and `AiAnswer` in
+`frontend/src/dynamicViews/protocol.ts`; the limits are constants at the top of `apps/workspace_apps/ai.py`.
 
 canopy-web calls the model with **its own** credential and answers the page. Code:
 `apps/workspace_apps/ai.py` (the rules are its module docstring), the route
@@ -35,8 +33,7 @@ frame side in `frontend/src/dynamicViews/protocol.ts` (`AiRequest`, an `app` op 
 - **Aliases, in one place.** `APP_AI_MODELS` (`config/settings/base.py`, env `APP_AI_FAST_MODEL` /
   `APP_AI_SMART_MODEL`) maps `fast` and `smart` to a model; a page never names one. `vertex/<gemini>` is Gemini
   on Vertex (`generateContent`); `vertex/anthropic/<claude>` is Claude on Vertex (`rawPredict`). Switching
-  provider is a settings change. `APP_AI_LOCATION` is the Vertex location (`global`: where Gemini 3.x and
-  Claude are served).
+  provider is a settings change. `APP_AI_LOCATION` is the Vertex location (`ai._url`).
 - **Provider-neutral shape.** A message's content is text or blocks — `text`, `tool_use` (assistant) and
   `tool_result` (user) — translated per provider (`ai._gemini_body` / `ai._gemini_answer`,
   `ai._claude_body` / `ai._claude_answer`). A block's `signature` is opaque (Gemini's thought signature): the
@@ -47,16 +44,16 @@ frame side in `frontend/src/dynamicViews/protocol.ts` (`AiRequest`, an `app` op 
   (`apps/contacts/embeddings.py::_vertex_session`: workload identity from the ECS task role, no stored Google
   key) and only once the project is verified to keep nothing (`embeddings.check_retention`, cached for
   `RETENTION_TTL` per model). Off — a 503 the page shows — when `HCP_VERTEX_PROJECT` is empty or the check fails.
-- **Attributed, logged, limited.** Every call that passes the declaration check is an `AppAiCall` row: the
-  viewer, the app, the space, the alias, the model it named then, the page's `feature` label, tokens, time and
-  outcome (`ok`, `failed`, `refused`). Never the prompt or the answer. The same rows are the per-viewer limit
+- **Attributed, logged, limited.** Every call that passes the declaration check is an `AppAiCall` row
+  (who, which app and space, which alias and the model it named then, the outcome). Never the prompt or the
+  answer. The same rows are the per-viewer limit
   across every app (`APP_AI_PER_HOUR`, `APP_AI_PER_DAY`; a 429 problem).
 
 ## Errors a page sees
 
-The promise rejects with a sentence: 403 (the app does not declare `ai`), 422 (a malformed request, or a
-model id instead of an alias), 413 (over `MAX_REQUEST_CHARS`), 429 (the viewer's limit), 502 (the model
-failed), 503 (AI off, provider unverified, or the model busy).
+The promise rejects with the sentence of an `ai.Refused` (its status and text, raised by `ai.clean`,
+`ai.check_rate` and `ai.complete`): the app does not declare `ai`, a malformed request or a model id
+instead of an alias, an oversized request, the viewer's limit, a failed model, or AI off or unverified.
 
 ## Gotchas
 
