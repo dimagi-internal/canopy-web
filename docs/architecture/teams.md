@@ -11,6 +11,12 @@ A team is a `Workspace` row with `kind = "team"` whose `parent` is the workspace
 - It always has a parent, holds no workspace and no other team, stays where it was made, and cannot be turned into a workspace (or the reverse).
 - Its slug ends in random characters, so making a team never tells its maker that another has the same name.
 
+## Its address
+
+A team's pages are at `/w/<workspace>/teams/<key>/…`, under the workspace it is in, never beside the workspaces. `<key>` is the team's slug without its workspace's prefix: `strategy-virtual-board-94a5` is at `/w/strategy/teams/virtual-board-94a5/`. The workspace switcher lists no team (unless the caller is not in its workspace, when it is their only way in). On a team's pages it shows the team's workspace, and a line under the top bar reads "Strategy › Virtual board (team)".
+
+Only the address bar changes. The team's slug is its primary key, so the app still routes, links and calls the API with `/w/<slug>/…`: `frontend/src/lib/teamPaths.ts` wraps the browser history so the router reads the nested address as the team's slug and writes the nested address back. An old `/w/<slug>/…` link still opens, and its address is rewritten to the nested one once the caller's teams are known. The login gate admits a team's public links at the nested address too (`apps/common/middleware.py::_SCOPED_VIEWER`).
+
 ## What does not cross its edge
 
 | | Rule | Where |

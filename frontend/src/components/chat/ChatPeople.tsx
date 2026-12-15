@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { canonicalPath } from "@/lib/teamPaths";
 import { addAccessLine } from "@/api/agents";
 import { scopedPath } from "@/lib/scopedLinks";
 import { RefusalNotice } from "./RefusalNotice";
@@ -346,7 +347,7 @@ export function CannotTakeATurn({
   addLine?: typeof addAccessLine;
 }) {
   // The access list lives on the agent's page in this workspace; the IDE has no workspace in its address.
-  const workspace = decodeURIComponent(/^\/w\/([^/]+)/.exec(window.location.pathname)?.[1] ?? "");
+  const workspace = decodeURIComponent(/^\/w\/([^/]+)/.exec(canonicalPath(window.location.pathname))?.[1] ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [fixed, setFixed] = useState(false);

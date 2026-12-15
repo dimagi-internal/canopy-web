@@ -3,6 +3,7 @@ import type { paths } from "./generated";
 import { API_BASE, getCsrfToken } from "./base";
 import { currentNext, loginHref } from "../auth/loginHref";
 import { isScopedViewerPath } from "../lib/scopedLinks";
+import { canonicalPath } from "../lib/teamPaths";
 import { stepUpMiddleware } from "../auth/stepUp";
 
 // A lapsed session should bounce the user through OAuth exactly ONCE. The guard
@@ -171,7 +172,8 @@ export const WORKSPACE_HEADER = "X-Canopy-Workspace";
 
 function activeWorkspaceFromUrl(): string | null {
   // Strip the deployment prefix (/canopy) before reading the app route.
-  const p = window.location.pathname.slice(API_BASE.length);
+  // A team's page is shown at /w/<ws>/teams/<key>/…; the tenant is the team (lib/teamPaths.ts).
+  const p = canonicalPath(window.location.pathname.slice(API_BASE.length));
   const m = p.match(/^\/w\/([^/]+)(?:\/|$)/);
   return m ? m[1] : null;
 }

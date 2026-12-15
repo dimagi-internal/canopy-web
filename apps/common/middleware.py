@@ -147,7 +147,7 @@ def _is_public(path: str) -> bool:
 # lists, plural) and every other tenant page stay behind the gate — the
 # trailing slash after the viewer name is load-bearing.
 _SCOPED_VIEWER = re.compile(
-    r"^/w/[^/]+/(walkthrough|review|share|storyboard|narrative|ddd-release|recipe-share|app)/"
+    r"^/w/[^/]+/(?:teams/[^/]+/)?(walkthrough|review|share|storyboard|narrative|ddd-release|recipe-share|app)/"
 )
 
 

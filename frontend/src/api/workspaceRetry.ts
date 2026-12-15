@@ -24,11 +24,12 @@
 // time-ordered list sorts it itself. Only requests that would otherwise fail are
 // touched, so single-tree callers see exactly what they did before.
 import { API_BASE } from './base'
+import { canonicalPath } from '../lib/teamPaths'
 
 export const WORKSPACE_REQUIRED_TYPE_SUFFIX = '/workspace-required'
 
 function workspaceFromPath(pathname: string): string | null {
-  const m = pathname.slice(API_BASE.length).match(/^\/w\/([^/]+)(?:\/|$)/)
+  const m = canonicalPath(pathname.slice(API_BASE.length)).match(/^\/w\/([^/]+)(?:\/|$)/)
   return m ? m[1] : null
 }
 

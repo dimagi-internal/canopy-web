@@ -293,11 +293,13 @@ function WorkspaceSwitcher() {
   // beside it: the top bar on a phone had no room for both, and "+ Workspace"
   // broke onto two lines between the picker and the avatar.
   if (workspaces.length > 0) {
+    const listed = switcherWorkspaces(workspaces)
+    const shown = (slug: string) => listed.some((w) => w.slug === slug) ? slug : (workspaces.find((w) => w.slug === slug)?.parent ?? slug)
     return (
       <select
         aria-label="Workspace"
         className="min-h-11 max-w-40 rounded border border-input bg-input px-2 py-1 text-[13px] text-foreground sm:min-h-0"
-        value={onHome ? homeScope : (active ?? '')}
+        value={onHome ? (homeScope && shown(homeScope)) : (active ? shown(active) : '')}
         onChange={(e) => {
           const v = e.target.value
           if (v === NEW_WORKSPACE) navigate('/new-workspace')
@@ -311,7 +313,7 @@ function WorkspaceSwitcher() {
         {/* Plain names, tree ORDER only: a division follows its parent, but carries
             no glyph or indent — someone who is only in CommCare should just see
             "CommCare", not a branch marker pointing at an org they can't open. */}
-        {workspaceTree(workspaces).map(({ w }) => (
+        {workspaceTree(listed).map(({ w }) => (
           <option key={w.slug} value={w.slug}>
             {w.kind === 'team' ? `${w.display_name} (team)` : w.display_name}
           </option>
@@ -321,6 +323,37 @@ function WorkspaceSwitcher() {
     )
   }
   return <NewWorkspaceLink />
+}
+
+/**
+ * What the switcher lists: the workspaces, and no team. A team lives inside its
+ * workspace (Settings → Teams there), and on its pages the switcher shows that
+ * workspace. The one exception is a team whose workspace the caller is not in:
+ * the switcher is then their only way to it.
+ */
+export function switcherWorkspaces<T extends { slug: string; kind?: string | null; parent?: string | null }>(workspaces: T[]): T[] {
+  const slugs = new Set(workspaces.map((w) => w.slug))
+  return workspaces.filter((w) => w.kind !== 'team' || !w.parent || !slugs.has(w.parent))
+}
+
+/** On a team's pages: "Strategy › Virtual board (team)", the workspace a link back to it. */
+function TeamTrail() {
+  const { workspaces, active } = useWorkspace()
+  const here = workspaces.find((w) => w.slug === active)
+  if (here?.kind !== 'team' || !here.parent) return null
+  const above = workspaces.find((w) => w.slug === here.parent)
+  return (
+    <nav aria-label="Team" className="border-b border-border bg-card/40 text-[13px]">
+      <div className="mx-auto flex max-w-7xl items-center gap-1.5 px-4 py-1.5 sm:px-6 text-foreground-secondary">
+        {above ? (
+          <Link to={scopedPath(above.slug, '/settings/teams')} className="text-primary hover:underline">{above.display_name}</Link>
+        ) : <span>{here.parent}</span>}
+        <span aria-hidden="true">›</span>
+        <Link to={scopedPath(here.slug, '/team')} className="font-medium text-foreground hover:underline">{here.display_name}</Link>
+        <span className="text-muted-foreground">(team)</span>
+      </div>
+    </nav>
+  )
 }
 
 // Opening something that lives in another workspace (a Connect session from
@@ -721,7 +754,10 @@ function AppShell() {
       </header>
       )}
       {isAuthed && !appBarHidden && (
-        <WorkspaceMoveNotice />
+        <>
+          <TeamTrail />
+          <WorkspaceMoveNotice />
+        </>
       )}
       {fullBleed ? (
         // DDD (and the narrative editor at /review) is a full-bleed workspace:
