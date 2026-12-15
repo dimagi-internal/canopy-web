@@ -160,8 +160,10 @@ def list_mail_domains(request: HttpRequest, workspace: str) -> dict:
     ws = workspace_for(request.user, workspace)
     items = [_domain_out(domains.refresh(d) if d.workspace_id == ws.pk else d, request.user, ws)
              for d in domains.usable_domains(ws)]
+    team = MailRoute.objects.filter(workspace=ws, kind=MailRoute.TEAM).select_related("domain").first()
     return {"enabled": settings.MAIL_ENABLED, "items": items,
-            "can_manage": perms.can(request.user, ws, perms.INTEGRATIONS)}
+            "can_manage": perms.can(request.user, ws, perms.INTEGRATIONS),
+            "team": ws.is_team, "team_address": team.address if team is not None else ""}
 
 
 @router.post("/domains/{workspace}", response=MailDomainOut, summary="Add a mail domain (admin or owner)")
@@ -711,6 +713,27 @@ def _reply_recipients(t) -> list[str]:
     return sender
 
 
+def _keep_team_address(t, route, to: list[str], cc: list[str]) -> list[str]:
+    """The Cc of a reply that let canopy pick its To (a reply-all): the team address of the agent's
+    team stays on it when the thread came through it, so the next round reaches the whole team
+    (`team_mail`). Nothing is added twice, and the agent's own address never is."""
+    if route.kind != MailRoute.AGENT or not route.workspace.is_team:
+        return list(cc or [])
+    team = MailRoute.objects.filter(workspace=route.workspace_id, kind=MailRoute.TEAM,
+                                    enabled=True).select_related("domain").first()
+    out = list(cc or [])
+    if team is None:
+        return out
+    address = team.address.lower()
+    have = {a.strip().lower() for a in [*to, *out]}
+    if address in have or address == route.address.lower():
+        return out
+    for m in t.messages.only("to", "cc"):
+        if address in {a.strip().lower() for a in [*(m.to or []), *(m.cc or [])]}:
+            return [*out, team.address]
+    return out
+
+
 def _display_name(user) -> str:
     return (user.get_full_name() or "").strip()
 
@@ -937,11 +960,12 @@ def reply_mail_thread(request: HttpRequest, workspace: str, uuid: str, payload: 
     to = payload.to or _reply_recipients(t)
     if not to:
         raise HttpError(422, "no one to reply to")
-    caller_thread.check_reply(request, t, to=to, cc=payload.cc, bcc=payload.bcc,
+    cc = payload.cc if payload.to else _keep_team_address(t, sender.route, to, payload.cc)
+    caller_thread.check_reply(request, t, to=to, cc=cc, bcc=payload.bcc,
                               attachments=payload.attachments)
-    _check_scoped_recipients(request.user, to, payload.cc, payload.bcc)
+    _check_scoped_recipients(request.user, to, cc, payload.bcc)
     uploads = _uploads(ws, request.user, payload.attachments)
-    return _msg_out(_send_as(sender, uploads=uploads, to=to, cc=payload.cc, bcc=payload.bcc, text=payload.text,
+    return _msg_out(_send_as(sender, uploads=uploads, to=to, cc=cc, bcc=payload.bcc, text=payload.text,
                              html=payload.html, thread=t))
 
 

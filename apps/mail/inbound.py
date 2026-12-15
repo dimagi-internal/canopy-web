@@ -20,7 +20,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from django.db import InterfaceError, OperationalError
 from django.utils import timezone
 
-from . import domains, parse, ses
+from . import domains, parse, ses, team_mail
 from .models import MailInboundLog, MailRoute
 
 logger = logging.getLogger(__name__)
@@ -40,9 +40,10 @@ def _agent_mail():
     return agent_mail
 
 
-def deliver_agent(route, parsed, raw_key: str, *, verdicts: dict | None = None, raw_size: int = 0) -> str:
+def deliver_agent(route, parsed, raw_key: str, *, verdicts: dict | None = None, raw_size: int = 0,
+                  via: MailRoute | None = None) -> str:
     agent_mail = _agent_mail()
-    return agent_mail.deliver(route, parsed, raw_key, verdicts=verdicts, raw_size=raw_size)
+    return agent_mail.deliver(route, parsed, raw_key, verdicts=verdicts, raw_size=raw_size, via=via)
 
 
 def deliver_forward(route, parsed, raw: bytes, recipient: str) -> str:
@@ -82,7 +83,7 @@ def plan(rcpt: str) -> tuple[str, MailRoute | None]:
         return "dropped:unknown-domain", None
     if route is None:
         return "dropped:no-route", None
-    if route.kind in (MailRoute.AGENT, MailRoute.FORWARD):
+    if route.kind in (MailRoute.AGENT, MailRoute.FORWARD, MailRoute.TEAM):
         return route.kind, route
     return "dropped:drop-route", None
 
@@ -93,9 +94,33 @@ def _route_one(rcpt: str, parsed, raw: bytes, key: str, verdicts: dict) -> str:
         return kind
     if kind == MailRoute.AGENT:
         return deliver_agent(route, parsed, key, verdicts=verdicts, raw_size=len(raw))
+    if kind == MailRoute.TEAM:
+        return _deliver_team(route, parsed, key, verdicts, len(raw))
     if route.keep_copy:
         _keep_copy(route, parsed, key, verdicts, len(raw))
     return deliver_forward(route, parsed, raw, rcpt)
+
+
+def _deliver_team(route, parsed, key: str, verdicts: dict, raw_size: int) -> str:
+    """A team address: a copy to each of the team's agents but the sender, each exactly as if it had
+    been addressed to that agent (`team_mail`). One agent's failure costs the others nothing; a
+    transient one is raised after them all, and the redelivery is deduped for those that had theirs."""
+    outcomes, transient = [], None
+    for r in team_mail.recipients(route, parsed.from_addr):
+        try:
+            outcomes.append(deliver_agent(r, parsed, key, verdicts=verdicts, raw_size=raw_size, via=route))
+        except ses.MailOff:
+            raise
+        except TRANSIENT as exc:
+            logger.warning("mail %s -> %s via %s transient failure: %r", parsed.message_id, r.address,
+                           route.address, exc)
+            transient = transient or exc
+        except Exception as exc:  # noqa: BLE001 - isolate one agent from the rest
+            logger.exception("mail %s -> %s via %s failed", parsed.message_id, r.address, route.address)
+            outcomes.append(f"error:{type(exc).__name__}")
+    if transient is not None:
+        raise transient
+    return team_mail.summary(outcomes)
 
 
 def _keep_copy(route, parsed, key: str, verdicts: dict, raw_size: int) -> None:
@@ -196,7 +221,12 @@ def _spam(notification: dict, recipients: list[str], verdicts: dict, meta: dict)
         if parsed is not None:
             try:
                 kind, route = plan(rcpt)
-                if route is not None and (kind == MailRoute.AGENT or route.keep_copy):
+                if kind == MailRoute.TEAM:
+                    # Each agent's Spam folder, as for spam to its own address.
+                    kept = [_agent_mail().keep_spam(r, parsed, verdicts=verdicts)
+                            for r in team_mail.recipients(route, parsed.from_addr)]
+                    outcome = "stored:spam" if "stored:spam" in kept else ("duplicate" if kept else outcome)
+                elif route is not None and (kind == MailRoute.AGENT or route.keep_copy):
                     outcome = _agent_mail().keep_spam(route, parsed, verdicts=verdicts)
             except Exception:  # noqa: BLE001
                 logger.exception("mail spam for %s could not be stored; dropping it", rcpt)
@@ -299,8 +329,12 @@ def replay(key: str, recipients: list[str] | None = None, *, dry_run: bool = Fal
         out = []
         for r in rcpts:
             kind, route = plan(r)
-            target = "" if route is None else (
-                f" {route.agent.slug}" if kind == MailRoute.AGENT else f" to {route.forward_to.email}")
+            if route is None:
+                target = ""
+            elif kind == MailRoute.TEAM:
+                target = " " + ",".join(r.agent.slug for r in team_mail.recipients(route, parsed.from_addr))
+            else:
+                target = f" {route.agent.slug}" if kind == MailRoute.AGENT else f" to {route.forward_to.email}"
             out.append({"recipient": r, "outcome": f"would:{kind}{target}"})
         return out
     return deliver(parsed, raw, key, rcpts, verdicts=verdicts)

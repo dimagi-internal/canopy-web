@@ -46,6 +46,15 @@ One domain, many workspaces (`MailDomainShare`). The domain's own workspace keep
 - **Two caps on a send:** the domain-wide cap counts every workspace's sends; a shared workspace also has its grant's `daily_send_cap`, counted for that workspace alone. A bounce or complaint anywhere counts toward the one domain's reputation and a suspension stops every workspace on it: that is the cost of sharing, and why the per-workspace cap exists.
 - **Revoking** a grant deletes no route, thread or message: the routes go inert (`domains.route_is_live`: inbound falls through to the owner's catch-all, a send is 409 "no longer shared") and re-sharing revives them.
 
+## Team address
+
+A team (`docs/architecture/teams.md`) may hold ONE address of kind `team` on a domain it may use (`domains.save_route`, `_check_team_address`; the DB holds it to one per workspace). It is set by the team's owners and admins through the ordinary route write (`PUT /api/mail/domains/{team}/{id}/routes`, `kind: "team"`) and shown in the team's Email settings (`list_mail_domains` answers `team` and `team_address`). It is the team's route, so like every route it is invisible from the workspace above, and its ledger rows are hidden by `teams.hidden_from`.
+
+- **Inbound fans out** (`inbound._deliver_team`, `team_mail.recipients`): one copy to each agent of the team that has its own working agent route (`domains.team_agent_routes`), through `agent_mail.deliver` exactly as if addressed to that agent: the same sender checks, turn, quiet rules and agent-chain limit; spam goes to each agent's Spam folder. The turn's `origin_ref.via` (and the caller envelope's `trigger.via`) names the team address. The ledger keeps one row for the team address, `team:<outcome>=<n>,…` (`team_mail.summary`), or `dropped:no-team-agent`.
+- **An agent named directly and through the team address is woken once:** both copies land in the same mailbox, which dedupes on Message-ID.
+- **A team agent's own mail to the address wakes the others, never itself** (`team_mail._sent_it`, any of its addresses).
+- **A reply-all keeps the address:** the canopy CLI's reply-all Cc is every participant but the agent's own addresses; a reply that lets canopy pick its To also gets the team address on Cc when the thread came through it (`api._keep_team_address`). Naming the recipients explicitly is left alone.
+
 ## AWS side (`deploy/aws/canopy-mail.cfn.yaml`, stack `canopy-web-mail`, labs account, us-east-1)
 
 Deployed by hand with a labs admin login (the deploy role holds no `ses:*`), from `main` after merge. The stack's header comment and the template say what each resource is; `tests/test_mail_stack.py` pins the invariants. What to know:

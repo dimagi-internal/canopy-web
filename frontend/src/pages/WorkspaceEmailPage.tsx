@@ -43,7 +43,7 @@ const secondary =
 
 const heading = 'text-[11px] font-medium uppercase tracking-wide text-muted-foreground'
 
-type Kind = 'agent' | 'forward' | 'drop'
+type Kind = 'agent' | 'forward' | 'drop' | 'team'
 
 const STATUS: Record<string, { label: string; cls: string }> = {
   pending: { label: 'Pending DNS', cls: 'text-warning' },
@@ -58,12 +58,17 @@ function manyFound(found: readonly string[]): boolean {
 function goesTo(r: MailRouteOut): string {
   if (r.kind === 'agent') return r.agent_slug
   if (r.kind === 'forward') return r.keep_copy ? `${r.forward_to_email} (and kept in their canopy inbox)` : r.forward_to_email
+  if (r.kind === 'team') return 'Every agent in this team'
   return 'Dropped'
 }
 
-function DomainSection({ workspace, domain, agents, members, onChange, onRemoved }: {
+function DomainSection({ workspace, domain, agents, members, team, teamAddress, onChange, onRemoved }: {
   workspace: string
   domain: MailDomainOut
+  /** This workspace is a team: it may give one address to the whole team (kind `team`). */
+  team: boolean
+  /** The team's address now, "" when it has none. */
+  teamAddress: string
   agents: AgentOut[]
   members: MemberOut[]
   onChange: (d: MailDomainOut) => void
@@ -128,7 +133,7 @@ function DomainSection({ workspace, domain, agents, members, onChange, onRemoved
     }, 'Could not change the address')
   }
 
-  const canSave = local.trim() !== '' && (kind === 'drop' || (kind === 'agent' ? agent !== '' : member !== ''))
+  const canSave = local.trim() !== '' && (kind === 'drop' || kind === 'team' || (kind === 'agent' ? agent !== '' : member !== ''))
 
   // Set up once: first while any record is missing, then folded at the bottom.
   const dns = owned && (
@@ -351,7 +356,15 @@ function DomainSection({ workspace, domain, agents, members, onChange, onRemoved
               <option value="agent">Agent</option>
               <option value="forward">Forward to member</option>
               <option value="drop">Drop</option>
+              {team && <option value="team">Whole team</option>}
             </select>
+            {kind === 'team' && (
+              <span className="text-[12px] text-foreground-secondary" data-testid="team-address-hint">
+                {teamAddress && teamAddress !== `${local.trim().toLowerCase()}@${domain.name}`
+                  ? `This team's address is ${teamAddress}. Remove it first to use another.`
+                  : 'Mail to it reaches every agent in this team that has its own address.'}
+              </span>
+            )}
             {kind === 'agent' && (
               <AgentPicker agents={agents} value={agent} onChange={setAgent} className={field}
                 placeholder="Choose an agent" empty="This workspace has no agent to route mail to." />
@@ -531,7 +544,7 @@ export function WorkspaceEmailPage(): JSX.Element {
         <h2 className="text-[15px] font-semibold text-foreground">Email</h2>
         <p className="mt-1 max-w-3xl text-[13px] text-foreground-secondary">
           Addresses on your own domain, and where each one goes: an agent, a member of this workspace, or
-          nowhere.{' '}
+          nowhere.{list.team ? ' A team can also have one address for all its agents: mail to it reaches each of them, and when one of them writes to it, the others.' : ''}{' '}
           <Link to={scopedPath(slug, '/mail')} className="text-primary underline">Your forwarded mail</Link>
         </p>
       </section>
@@ -554,6 +567,7 @@ export function WorkspaceEmailPage(): JSX.Element {
           )}
           {list.items.map((d) => (
             <DomainSection key={d.id} workspace={slug} domain={d} agents={agents} members={members}
+              team={list.team ?? false} teamAddress={list.team_address ?? ''}
               onChange={(next) => setList({ ...list, items: list.items.map((x) => (x.id === next.id ? next : x)) })}
               onRemoved={load} />
           ))}

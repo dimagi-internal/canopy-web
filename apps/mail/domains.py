@@ -378,8 +378,10 @@ def save_route(domain: MailDomain, *, local_part: str, kind: str, agent_slug: st
         forward_to = get_user_model().objects.filter(pk=forward_to_user_id).first()
         if forward_to is None or not wsvc.is_member(forward_to, workspace.pk):
             raise DomainError(422, "mail can only be forwarded to a member of this workspace")
+    elif kind == MailRoute.TEAM:
+        _check_team_address(workspace, domain, local)
     elif kind != MailRoute.DROP:
-        raise DomainError(422, "kind must be agent, forward or drop")
+        raise DomainError(422, "kind must be agent, forward, drop or team")
     defaults = {"kind": kind, "agent": agent, "forward_to": forward_to, "enabled": enabled, "auto": False}
     if kind != MailRoute.FORWARD:
         defaults["keep_copy"] = False
@@ -394,6 +396,32 @@ def save_route(domain: MailDomain, *, local_part: str, kind: str, agent_slug: st
     except IntegrityError:  # another workspace took it between the check and the write
         raise DomainError(409, "that address is already taken") from None
     return route
+
+
+def _check_team_address(workspace, domain: MailDomain, local: str) -> None:
+    """A team address belongs to a team, is an exact address, and is the team's only one."""
+    if not workspace.is_team:
+        raise DomainError(422, "only a team has a team address")
+    if local == MailRoute.CATCH_ALL:
+        raise DomainError(422, "the catch-all cannot be a team address")
+    other = (MailRoute.objects.filter(workspace=workspace, kind=MailRoute.TEAM)
+             .exclude(domain=domain, local_part=local).select_related("domain").first())
+    if other is not None:
+        raise DomainError(409, f"this team's address is {other.address}: remove it first")
+
+
+def team_agent_routes(route: MailRoute) -> list[MailRoute]:
+    """The mailbox of each agent in the team that holds team address `route`: the agent's own
+    working agent route, one per agent (on the team address's domain when it has one there)."""
+    rows = (MailRoute.objects.filter(kind=MailRoute.AGENT, enabled=True, workspace=route.workspace_id,
+                                     agent__workspace=route.workspace_id)
+            .exclude(local_part=MailRoute.CATCH_ALL)
+            .select_related("agent", "domain", "workspace", "forward_to"))
+    out: dict[int, MailRoute] = {}
+    for r in sorted(rows, key=lambda r: (r.domain_id != route.domain_id, r.domain.name, r.local_part)):
+        if r.agent_id not in out and r.domain.routes_live and route_is_live(r):
+            out[r.agent_id] = r
+    return sorted(out.values(), key=lambda r: r.agent.slug)
 
 
 def hosted_domain_for(address: str, workspace) -> MailDomain | None:

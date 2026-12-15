@@ -79,8 +79,9 @@ class MailDomainShare(models.Model):
 
 
 class MailRoute(models.Model):
-    AGENT, FORWARD, DROP = "agent", "forward", "drop"
-    KIND_CHOICES = [(AGENT, "Agent mailbox"), (FORWARD, "Forward to a member"), (DROP, "Drop")]
+    AGENT, FORWARD, DROP, TEAM = "agent", "forward", "drop", "team"
+    KIND_CHOICES = [(AGENT, "Agent mailbox"), (FORWARD, "Forward to a member"), (DROP, "Drop"),
+                    (TEAM, "Every agent in the team")]
     CATCH_ALL = "*"
 
     domain = models.ForeignKey(MailDomain, on_delete=models.CASCADE, related_name="routes")
@@ -115,8 +116,12 @@ class MailRoute(models.Model):
                     models.Q(kind="agent", agent__isnull=False, forward_to__isnull=True)
                     | models.Q(kind="forward", agent__isnull=True, forward_to__isnull=False)
                     | models.Q(kind="drop", agent__isnull=True, forward_to__isnull=True)
+                    | models.Q(kind="team", agent__isnull=True, forward_to__isnull=True)
                 ),
             ),
+            # A team has one address (apps/mail/team_mail.py).
+            models.UniqueConstraint(fields=["workspace"], condition=models.Q(kind="team"),
+                                    name="mail_route_one_team_address"),
         ]
 
     @property
@@ -318,7 +323,8 @@ class MailInboundLog(models.Model):
     original_from = models.CharField(max_length=320, blank=True, default="")
     subject = models.CharField(max_length=998, blank=True, default="")
     outcome = models.CharField(max_length=80)
-    """`forwarded`, `agent`, `stored:*`, `duplicate`, `dropped:<why>` or `error:<Type>`."""
+    """`forwarded`, `agent`, `stored:*`, `duplicate`, `dropped:<why>` or `error:<Type>`; for a team
+    address, `team:` and each copy's outcome with its count (`team_mail.summary`)."""
     verdicts = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

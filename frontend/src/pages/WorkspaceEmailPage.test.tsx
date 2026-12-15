@@ -26,7 +26,7 @@ const domain = {
 
 vi.mock('@/api/mail', async (orig) => ({
   ...(await orig<typeof import('@/api/mail')>()),
-  listMailDomains: vi.fn(async () => ({ enabled: true, can_manage: true, items: [domain] })),
+  listMailDomains: vi.fn(async () => ({ enabled: true, can_manage: true, team: false, team_address: '', items: [domain] })),
   saveMailRoute: vi.fn(async () => domain.routes[0]),
   deleteMailRoute: vi.fn(async () => undefined),
   removeMailDomain: vi.fn(async () => undefined),
@@ -72,7 +72,7 @@ describe('WorkspaceEmailPage', () => {
   it('warns when several SPF records exist', async () => {
     const spf = domain.records[0]
     vi.mocked(mail.listMailDomains).mockResolvedValueOnce({
-      enabled: true, can_manage: true,
+      enabled: true, can_manage: true, team: false, team_address: '',
       items: [{ ...domain, records: [{ ...spf, found: ['v=spf1 include:a -all', 'v=spf1 include:b -all'] }] }],
     })
     renderPage()
@@ -87,7 +87,7 @@ describe('WorkspaceEmailPage', () => {
   })
   it('warns when the MX points at Google', async () => {
     vi.mocked(mail.listMailDomains).mockResolvedValueOnce({
-      enabled: true, can_manage: true,
+      enabled: true, can_manage: true, team: false, team_address: '',
       items: [{ ...domain, receiving: false, mx_provider: 'Google', mx_points_at_google: true }],
     })
     renderPage()
@@ -96,7 +96,7 @@ describe('WorkspaceEmailPage', () => {
   it('shows why SES gave up verifying and that Re-check restarts it', async () => {
     const error = "SES gave up verifying — the DKIM records weren't found within 72 hours"
     vi.mocked(mail.listMailDomains).mockResolvedValueOnce({
-      enabled: true, can_manage: true, items: [{ ...domain, verification_error: error }],
+      enabled: true, can_manage: true, team: false, team_address: '', items: [{ ...domain, verification_error: error }],
     })
     vi.mocked(mail.refreshMailDomain).mockResolvedValueOnce({
       ...domain, verification_error: '', restart_note: 'Restarted SES verification of DKIM.',
@@ -141,23 +141,23 @@ describe('WorkspaceEmailPage', () => {
     confirm.mockRestore()
   })
   it('hides everything but a note when email is off', async () => {
-    vi.mocked(mail.listMailDomains).mockResolvedValueOnce({ enabled: false, can_manage: true, items: [] })
+    vi.mocked(mail.listMailDomains).mockResolvedValueOnce({ enabled: false, can_manage: true, team: false, team_address: '', items: [] })
     renderPage()
     expect(await screen.findByText(/Email domains are off on this deployment/)).toBeTruthy()
   })
   it('shows the Add domain form only when the list says the caller may manage', async () => {
-    vi.mocked(mail.listMailDomains).mockResolvedValueOnce({ enabled: true, can_manage: false, items: [] })
+    vi.mocked(mail.listMailDomains).mockResolvedValueOnce({ enabled: true, can_manage: false, team: false, team_address: '', items: [] })
     const first = renderPage()
     await screen.findByText(/Addresses on your own domain/)
     expect(screen.queryByRole('button', { name: 'Add domain' })).toBeNull()
     first.unmount()
-    vi.mocked(mail.listMailDomains).mockResolvedValueOnce({ enabled: true, can_manage: true, items: [] })
+    vi.mocked(mail.listMailDomains).mockResolvedValueOnce({ enabled: true, can_manage: true, team: false, team_address: '', items: [] })
     renderPage()
     expect(await screen.findByRole('button', { name: 'Add domain' })).toBeTruthy()
   })
   it('editing a disabled address keeps it disabled', async () => {
     vi.mocked(mail.listMailDomains).mockResolvedValueOnce({
-      enabled: true, can_manage: true, items: [{ ...domain, routes: [{ ...domain.routes[0], enabled: false }] }],
+      enabled: true, can_manage: true, team: false, team_address: '', items: [{ ...domain, routes: [{ ...domain.routes[0], enabled: false }] }],
     })
     renderPage()
     await screen.findByText('*@marshellis.com')
@@ -176,7 +176,7 @@ describe('WorkspaceEmailPage', () => {
   })
   it('a non-admin sees Enabled as text, with no toggle', async () => {
     vi.mocked(mail.listMailDomains).mockResolvedValueOnce({
-      enabled: true, can_manage: false, items: [{ ...domain, can_manage: false }],
+      enabled: true, can_manage: false, team: false, team_address: '', items: [{ ...domain, can_manage: false }],
     })
     renderPage()
     await screen.findByText('*@marshellis.com')
@@ -203,7 +203,7 @@ describe('WorkspaceEmailPage', () => {
   })
   it('the form has its own Enabled control, so a disabled edit is visible and reversible', async () => {
     vi.mocked(mail.listMailDomains).mockResolvedValueOnce({
-      enabled: true, can_manage: true, items: [{ ...domain, routes: [{ ...domain.routes[0], enabled: false }] }],
+      enabled: true, can_manage: true, team: false, team_address: '', items: [{ ...domain, routes: [{ ...domain.routes[0], enabled: false }] }],
     })
     renderPage()
     await screen.findByText('*@marshellis.com')
@@ -219,7 +219,7 @@ describe('WorkspaceEmailPage', () => {
   })
   it('a shared domain shows its owner and only this workspace\'s addresses, no DNS or domain controls', async () => {
     vi.mocked(mail.listMailDomains).mockResolvedValueOnce({
-      enabled: true, can_manage: true,
+      enabled: true, can_manage: true, team: false, team_address: '',
       items: [{ ...domain, name: 'dimagi.ai', status: 'verified', owned: false, owner_workspace: 'dimagi',
                 records: [], routes: [], daily_send_cap: 50 }],
     })
@@ -234,7 +234,7 @@ describe('WorkspaceEmailPage', () => {
   })
   it('a superuser shares an owned domain with a workspace', async () => {
     vi.mocked(mail.listMailDomains).mockResolvedValueOnce({
-      enabled: true, can_manage: true,
+      enabled: true, can_manage: true, team: false, team_address: '',
       items: [{ ...domain, can_share: true, shares: [{ workspace: 'connect', daily_send_cap: 200 }] }],
     })
     renderPage()
@@ -261,7 +261,7 @@ describe('WorkspaceEmailPage', () => {
 
   it('folds the DNS records beneath the addresses once they all check out', async () => {
     const live = { ...domain, status: 'verified', receiving: true, records: domain.records.map((r) => ({ ...r, ok: true })) }
-    vi.mocked(mail.listMailDomains).mockResolvedValueOnce({ enabled: true, can_manage: true, items: [live] } as never)
+    vi.mocked(mail.listMailDomains).mockResolvedValueOnce({ enabled: true, can_manage: true, team: false, team_address: '', items: [live] } as never)
     const { container } = renderPage()
     expect((await screen.findByTestId('mail-records-summary')).textContent).toBe('All 2 in place')
     expect(screen.queryByTestId('mail-records')).toBeNull()
@@ -305,7 +305,7 @@ describe('WorkspaceEmailPage', () => {
   })
   it('the ledger says what happened to a forwarded copy after SES took it', async () => {
     vi.mocked(mail.listMailDomains).mockResolvedValueOnce({
-      enabled: true, can_manage: true, items: [{ ...domain, status: 'verified', receiving: true }] } as never)
+      enabled: true, can_manage: true, team: false, team_address: '', items: [{ ...domain, status: 'verified', receiving: true }] } as never)
     vi.mocked(mail.fetchInboundLog).mockResolvedValueOnce({ retention_days: 30, items: [
       { id: 2, recipient: 'a@marshellis.com', original_from: 'b@x.org', subject: 'S', outcome: 'forwarded', delivery: 'bounced',
         verdicts: {}, created_at: '2026-11-02T20:00:00Z' }] })
@@ -315,7 +315,7 @@ describe('WorkspaceEmailPage', () => {
   })
   it('an admin sees what happened to each inbound message, drops included', async () => {
     vi.mocked(mail.listMailDomains).mockResolvedValueOnce({
-      enabled: true, can_manage: true, items: [{ ...domain, status: 'verified', receiving: true }] } as never)
+      enabled: true, can_manage: true, team: false, team_address: '', items: [{ ...domain, status: 'verified', receiving: true }] } as never)
     renderPage()
     const log = await screen.findByTestId('mail-inbound-log')
     await vi.waitFor(() => expect(within(log).getByText('Dropped: SES marked it spam')).toBeTruthy())
@@ -328,5 +328,23 @@ describe('WorkspaceEmailPage', () => {
     fireEvent.click(await screen.findByLabelText('Keep a copy in canopy: *@marshellis.com'))
     await vi.waitFor(() => expect(mail.saveMailRoute).toHaveBeenCalledWith('marshellis', 1, {
       local_part: '*', kind: 'forward', agent_slug: '', forward_to_user_id: 1, enabled: true, keep_copy: true }))
+  })
+  it('a team gives one address to all its agents', async () => {
+    vi.mocked(mail.listMailDomains).mockResolvedValueOnce({
+      enabled: true, can_manage: true, team: true, team_address: '', items: [{ ...domain, owned: false }],
+    })
+    renderPage()
+    await screen.findByText(/one address for all its agents/)
+    fireEvent.change(screen.getByLabelText('Local part'), { target: { value: 'board' } })
+    fireEvent.change(screen.getByLabelText('Route kind'), { target: { value: 'team' } })
+    expect(screen.getByTestId('team-address-hint').textContent).toMatch(/every agent in this team/)
+    fireEvent.click(screen.getByRole('button', { name: 'Save address' }))
+    await vi.waitFor(() => expect(mail.saveMailRoute).toHaveBeenCalledWith('marshellis', 1, {
+      local_part: 'board', kind: 'team', agent_slug: '', forward_to_user_id: null, enabled: true, keep_copy: false }))
+  })
+  it('only a team is offered a team address', async () => {
+    renderPage()
+    const kind = await screen.findByLabelText('Route kind')
+    expect(within(kind).queryByRole('option', { name: 'Whole team' })).toBeNull()
   })
 })
