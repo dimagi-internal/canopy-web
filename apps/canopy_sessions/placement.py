@@ -11,8 +11,8 @@ from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
 
-from apps.harness import clis, routing, runner_sync, sensitivity
-from apps.harness.models import Runner, RunnerLeave, Turn
+from apps.harness import clis, fleets, routing, runner_sync, sensitivity
+from apps.harness.models import Runner, RunnerFleet, RunnerLeave, Turn
 
 from . import activity as session_activity
 from . import conversation_keys, handoff, services, staleness, transcript_read
@@ -162,6 +162,41 @@ def may_place(user, session: Session, runner) -> bool:
     return can_administer_runner(user, runner)
 
 
+def fleet_member_for(session: Session, fleet_id, *, user=None, exclude=None):
+    """The member of runner fleet `fleet_id` a chat chosen "on the fleet" runs on, or
+    None when no machine of it can take the chat now.
+
+    The fleet's own rules pick it, as fail-over does (`harness.fleets.in_service`,
+    then the fewest executing turns): only a machine in service, never a spare, one
+    being deleted or one leaving. Of those, only the runner that serves the chat's
+    workspace tree (a machine runs one runner per tree, `RunnerFleetTree`), that can
+    take this chat at all (`_placeable_runner`), and, with `user`, that they may
+    choose (`may_place`). `exclude`: a runner not to pick (a transfer's source).
+
+    Once placed the chat stays on that machine: its binding is sticky, and a
+    replacement moves it with the machine's other sessions (`fleet_replacements`)."""
+    try:
+        uuid.UUID(str(fleet_id))
+    except (ValueError, AttributeError, TypeError):
+        return None
+    fleet = RunnerFleet.objects.filter(pk=fleet_id, status=RunnerFleet.ACTIVE).first()
+    if fleet is None:
+        return None
+    members = list(fleet.members.exclude(status=Runner.RETIRED)
+                   .select_related("owner", "fleet", "fleet_tree").prefetch_related("enrollments"))
+    if exclude is not None:
+        members = [m for m in members if m.pk != getattr(exclude, "pk", exclude)]
+    members = fleets.in_service(members)
+    tenants = routing.runner_tenant_slugs_of(members)
+    members = [m for m in members if session.workspace_id in tenants[m.pk]
+               and _placeable_runner(session, m.pk) is not None
+               and (user is None or may_place(user, session, m))]
+    if not members:
+        return None
+    load = fleets.loads(members)
+    return min(members, key=lambda m: (load[m.pk], m.name))
+
+
 def _placement_forbidden(session: Session, runner) -> ValueError:
     if session.agent_id:
         return ValueError(AGENT_CHAT_PLACEMENT_REFUSED.format(
@@ -195,9 +230,17 @@ def _resolve_placement(session: Session, placement: str | None, user=None):
             raise _placement_forbidden(session, pinned)
         return pinned
     if not getattr(session, "runner_binding", None):
-        rid = (session.metadata or {}).get("requested_runner_id")
-        if rid:
-            return _placeable_runner(session, rid)
+        meta = session.metadata or {}
+        rid = meta.get("requested_runner_id")
+        chosen = _placeable_runner(session, rid) if rid else None
+        if meta.get("requested_fleet_id"):
+            # Started "on the fleet": the machine picked at creation, unless it has
+            # left service since (replaced, emptied, gone quiet); then the fleet
+            # picks again, by the same rule, for the person who started the chat.
+            if chosen is None or not fleets.in_service([chosen]):
+                chosen = fleet_member_for(session, meta["requested_fleet_id"],
+                                          user=session.created_by) or chosen
+        return chosen
     return None
 
 

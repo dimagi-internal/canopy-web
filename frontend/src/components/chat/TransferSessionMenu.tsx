@@ -7,7 +7,16 @@ import {
 } from 'canopy-ui/ui'
 import { transferSession, type ChatSession, type TransferResult } from '@/api/chat'
 import { listRunners, type RunnerOut } from '@/api/harness'
-import { onlineSessionCapableRunners, runnerOptionLabel } from './runnerEligibility'
+import {
+  FLEET_VALUE_PREFIX,
+  fleetMemberInService,
+  fleetOptionLabel,
+  groupFleets,
+  machineOptionLabel,
+  onlineSessionCapableRunners,
+  parseRunnerChoice,
+  runnerOptionLabel,
+} from './runnerEligibility'
 import { UNTITLED_SESSION } from './sessionDisplayTitle'
 
 /**
@@ -33,6 +42,8 @@ export function TransferSessionMenu({
   const [selectedRunnerId, setSelectedRunnerId] = useState('')
   const [brief, setBrief] = useState('')
   const [sending, setSending] = useState(false)
+  // A runner fleet is one choice; its machines are listed only when asked for.
+  const [showMachines, setShowMachines] = useState(false)
 
   // Unbound — nothing to move off of (services.request raises LookupError for
   // exactly this), and archived sessions refuse with a ValueError. Neither is
@@ -42,6 +53,9 @@ export function TransferSessionMenu({
   const options = onlineSessionCapableRunners(runners ?? [], session.runner_requirements).filter(
     (r) => r.name !== session.runner_name,
   )
+  // Each runner by itself, each fleet once (its machine picked by the server, never
+  // the one the session is on); machines that take no chat now are not offered.
+  const entries = groupFleets(options, fleetMemberInService)
 
   const load = () => {
     if (runners !== null || loading) return
@@ -55,12 +69,14 @@ export function TransferSessionMenu({
   const reset = () => {
     setSelectedRunnerId('')
     setBrief('')
+    setShowMachines(false)
   }
 
   const confirm = () => {
     if (!selectedRunnerId) return
+    const { runnerId, fleetId } = parseRunnerChoice(selectedRunnerId)
     setSending(true)
-    transferSession(session.id, selectedRunnerId, brief)
+    transferSession(session.id, fleetId ? { fleet: fleetId } : (runnerId ?? ''), brief)
       .then((result) => onResult(result, null))
       .catch((err: unknown) => onResult(null, err instanceof Error ? err.message : 'Could not transfer this session'))
       .finally(() => {
@@ -92,14 +108,39 @@ export function TransferSessionMenu({
               data-testid="transfer-runner-select"
             >
               <option value="">{loading ? 'Loading runners…' : 'Pick a runner'}</option>
-              {options.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {runnerOptionLabel(r)}
-                </option>
-              ))}
+              {entries.flatMap((e) =>
+                e.kind === 'runner'
+                  ? [<option key={e.runner.id} value={e.runner.id}>{runnerOptionLabel(e.runner)}</option>]
+                  : [
+                      <option key={`fleet-${e.fleet.id}`} value={`${FLEET_VALUE_PREFIX}${e.fleet.id}`}>
+                        {fleetOptionLabel(e.fleet.name)}
+                      </option>,
+                      ...(showMachines
+                        ? e.fleet.members.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {'\u00a0\u00a0\u00a0'}↳ {machineOptionLabel(m)}
+                            </option>
+                          ))
+                        : []),
+                    ],
+              )}
             </select>
           </label>
-          {!loading && runners !== null && options.length === 0 && (
+          {entries.some((e) => e.kind === 'fleet') && (
+            <button
+              type="button"
+              onClick={() => {
+                const picked = options.find((r) => r.id === selectedRunnerId)
+                if (showMachines && picked?.fleet_id) setSelectedRunnerId(`${FLEET_VALUE_PREFIX}${picked.fleet_id}`)
+                setShowMachines((v) => !v)
+              }}
+              className="self-start text-[11px] text-muted-foreground hover:text-foreground"
+              data-testid="transfer-machines"
+            >
+              {showMachines ? 'Hide machines' : 'Pick a machine…'}
+            </button>
+          )}
+          {!loading && runners !== null && entries.length === 0 && (
             <p className="text-[11px] text-muted-foreground">
               No other online, session-capable runner is eligible.
             </p>

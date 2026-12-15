@@ -155,7 +155,19 @@ def create_session(request: HttpRequest, payload: SessionCreateIn):
             offered = conversation_keys.check_offer(request.user, payload.conversation_key.model_dump(mode="json"))
         except conversation_keys.WrapRefused as exc:
             raise HttpError(422, str(exc)) from None
-    if payload.runner_id:
+    if payload.fleet_id and not payload.runner_id:
+        # "On the fleet": the fleet picks the machine now, by its own rules, among
+        # those this person may choose; the first send re-picks if it has left
+        # service by then (`placement._resolve_placement`).
+        draft = Session(agent=agent, project=payload.project, workspace=workspace,
+                        metadata=metadata, cli=payload.cli or "")
+        member = placement.fleet_member_for(draft, payload.fleet_id, user=request.user)
+        if member is None:
+            raise HttpError(422, "no machine of that runner fleet can take this chat right now; "
+                                 "start it on Auto, or try again in a minute")
+        metadata["requested_runner_id"] = str(member.pk)
+        metadata["requested_fleet_id"] = str(payload.fleet_id)
+    elif payload.runner_id:
         # The stash is consumed on the first send WITHOUT asking who may choose
         # (placement._resolve_placement), so the choice is decided here, by the one
         # placement rule every route asks (`placement.may_place`): for a chat with

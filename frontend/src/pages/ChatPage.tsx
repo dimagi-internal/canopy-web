@@ -505,6 +505,7 @@ function ChatPageInner({
           boundRunner={meta?.runner_name}
           requestedRunner={meta?.requested_runner_name}
           runsIn={runsInLabel(meta?.runner_location, meta?.runner_owner_name)}
+          fleet={meta?.runner_fleet}
         />
         {metaError && <span className="text-xs text-muted-foreground">· {metaError}</span>}
         <div className="ml-auto flex shrink-0 items-center gap-2">

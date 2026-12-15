@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
 import { turnView, type SessionState, type TurnStatus } from 'canopy-ui/chat'
 
 import { SessionStatusChip } from './SessionStatusChip'
@@ -50,5 +51,24 @@ describe('SessionStatusChip', () => {
   it('names the runner a new chat starts on', () => {
     render(<SessionStatusChip view={turnView({ state: state() })} requestedRunner="laptop" />)
     expect(screen.getByTestId('chat-requested-runner').textContent).toContain('starts on laptop')
+  })
+})
+
+describe('SessionStatusChip on a runner fleet', () => {
+  it('says the fleet and the machine, linked to the machine’s page', () => {
+    const view = turnView({ state: state(), runnerFallback: 'dimagi-fleet-1-0728ee16060fbf524' })
+    render(
+      <MemoryRouter>
+        <SessionStatusChip
+          view={view}
+          boundRunner="dimagi-fleet-1-0728ee16060fbf524"
+          runsIn="Canopy cloud"
+          fleet={{ id: 'f1', name: 'dimagi-fleet-1', workspace: 'dimagi', instance_id: 'i-0728ee16060fbf524' }}
+        />
+      </MemoryRouter>,
+    )
+    const link = screen.getByTestId('chat-runner-fleet')
+    expect(link.textContent).toBe('· dimagi-fleet-1 · on 0728ee')
+    expect(link.getAttribute('href')).toBe('/w/dimagi/settings/topology/fleets/f1/machines/i-0728ee16060fbf524')
   })
 })

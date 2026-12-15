@@ -25,6 +25,7 @@ from .api_runners import _open_sessions_by_runner, _with_roots
 from .models import (
     SERVES,
     Runner,
+    RunnerLeave,
 )
 from .schemas import (
     RunnerCapabilitiesIn,
@@ -64,7 +65,7 @@ def _visible_runners(request: HttpRequest):
         .filter(runner_read_q(request))
         # What every RunnerOut row reads (`owner_email`, `paused_by_email`,
         # `private_runner_id`), joined here rather than fetched per row.
-        .select_related("owner", "paused_by", "private_runner")
+        .select_related("owner", "paused_by", "private_runner", "fleet", "fleet_tree")
         .prefetch_related("declared_flags", "enrollments")
         .order_by(models.F("last_heartbeat_at").desc(nulls_last=True))
     )
@@ -84,7 +85,9 @@ def _runner_rows(request: HttpRequest, qs) -> list:
     routing.prime_dedicated_agents(rows)
     open_by_runner = _open_sessions_by_runner([r.pk for r in rows], request.user)
     administered = harness_runners.administered_runner_ids(request.user, rows)
+    leaving = set(RunnerLeave.objects.filter(runner__in=[r.pk for r in rows]).values_list("runner_id", flat=True))
     for r in rows:
+        r._leaving = r.pk in leaving
         reasons = open_by_runner.get(r.pk, {})
         r.open_sessions = sum(n for n, _ in reasons.values())
         r.open_sessions_by_reason = {

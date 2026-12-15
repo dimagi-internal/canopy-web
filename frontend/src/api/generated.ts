@@ -36102,6 +36102,23 @@ export interface components {
             readonly ready: boolean;
             /** Rank */
             readonly rank?: number | null;
+            /** Fleet Id */
+            readonly fleet_id?: string | null;
+            /**
+             * Fleet Name
+             * @default
+             */
+            readonly fleet_name: string;
+            /**
+             * Instance Id
+             * @default
+             */
+            readonly instance_id: string;
+            /**
+             * In Service
+             * @default true
+             */
+            readonly in_service: boolean;
         };
         /**
          * AgentRoutePreviewOut
@@ -51402,6 +51419,23 @@ export interface components {
              * @default
              */
             readonly fleet_name: string;
+            /** Fleet Id */
+            readonly fleet_id?: string | null;
+            /**
+             * Fleet Workspace
+             * @default
+             */
+            readonly fleet_workspace: string;
+            /**
+             * Fleet Tree
+             * @default
+             */
+            readonly fleet_tree: string;
+            /**
+             * Leaving
+             * @default false
+             */
+            readonly leaving: boolean;
             /**
              * Instance Id
              * @default
@@ -56794,6 +56828,7 @@ export interface components {
             readonly runner_host: string;
             /** Runner Location */
             readonly runner_location?: string | null;
+            readonly runner_fleet?: components["schemas"]["SessionRunnerFleetOut"] | null;
             /**
              * Runner Owner Name
              * @default
@@ -56973,6 +57008,25 @@ export interface components {
                 readonly [key: string]: unknown;
             };
             readonly slack?: components["schemas"]["SlackBindingOut"] | null;
+        };
+        /**
+         * SessionRunnerFleetOut
+         * @description The runner fleet a session runs on, and which of its machines.
+         */
+        readonly SessionRunnerFleetOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /** Name */
+            readonly name: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Instance Id */
+            readonly instance_id: string;
+            /** Tree */
+            readonly tree: string;
         };
         /**
          * SlackBindingOut
@@ -57311,6 +57365,8 @@ export interface components {
             };
             /** Runner Id */
             readonly runner_id?: string | null;
+            /** Fleet Id */
+            readonly fleet_id?: string | null;
             readonly parent?: components["schemas"]["ParentIn"] | null;
             readonly conversation_key?: components["schemas"]["ConversationKeyIn"] | null;
             /** Cli */
@@ -58228,8 +58284,13 @@ export interface components {
          *     box. This moves the session.
          */
         readonly TransferIn: {
-            /** Runner */
+            /**
+             * Runner
+             * @default
+             */
             readonly runner: string;
+            /** Fleet */
+            readonly fleet?: string | null;
             /**
              * Brief
              * @default
@@ -58621,6 +58682,7 @@ export interface components {
             readonly runner_host: string;
             /** Runner Location */
             readonly runner_location?: string | null;
+            readonly runner_fleet?: components["schemas"]["SessionRunnerFleetOut"] | null;
             /**
              * Runner Owner Name
              * @default

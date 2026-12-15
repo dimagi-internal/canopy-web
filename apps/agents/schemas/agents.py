@@ -309,6 +309,14 @@ class AgentPinnableRunnerOut(StrictModel):
     online: bool
     ready: bool
     rank: int | None = None
+    # A machine of a runner fleet (`harness.fleets`): the fleet, and the machine. A
+    # picker offers the fleet as one choice (`SessionCreateIn.fleet_id`).
+    fleet_id: uuid.UUID | None = None
+    fleet_name: str = ""
+    instance_id: str = ""
+    # Takes a chat now (`harness.fleets.in_service`): never a spare, a machine being
+    # deleted, or one leaving. Always True for a runner that is no fleet's.
+    in_service: bool = True
 
 
 class AgentRoutePreviewRunnerOut(StrictModel):

@@ -7,7 +7,7 @@ import uuid
 from apps.common import redact
 from apps.harness import claim_payload, clis, provenance, sensitivity, whose_machine
 from apps.harness import runner_requirements as rr
-from apps.harness.models import Runner
+from apps.harness.models import Runner, RunnerFleet
 
 from . import (
     access,
@@ -52,9 +52,17 @@ def _requested_runner_name(session: Session) -> str | None:
     """The name of the runner a not-yet-bound chat was started on (the stash
     `create_session` leaves for its first send), so a list can say where it will
     run before it has. Only unbound chats with a choice pay the lookup."""
-    rid = (session.metadata or {}).get("requested_runner_id")
+    meta = session.metadata or {}
+    rid = meta.get("requested_runner_id")
     if not rid:
         return None
+    if fid := meta.get("requested_fleet_id"):
+        # Started on a fleet: it starts on the fleet, whichever machine takes it.
+        try:
+            uuid.UUID(str(fid))
+        except ValueError:
+            return None
+        return RunnerFleet.objects.filter(pk=fid).values_list("name", flat=True).first()
     try:
         uuid.UUID(str(rid))
     except ValueError:
@@ -121,6 +129,18 @@ def is_brain_only(session, viewer) -> bool:
     if marked is not None:
         return marked
     return viewer is not None and access.read_through_brain_only(viewer, session)
+
+
+def _runner_fleet(runner) -> dict | None:
+    """The fleet a session's bound runner is a machine of (`SessionRunnerFleetOut`),
+    or None: what lets the session say "dimagi-fleet-1 · on 0728ee" and link to the
+    machine. Read off the binding's CURRENT runner, so it follows a replacement."""
+    if runner is None or not runner.fleet_id:
+        return None
+    fleet = runner.fleet
+    return {"id": fleet.pk, "name": fleet.name, "workspace": fleet.workspace_id,
+            "instance_id": runner.instance_id,
+            "tree": runner.fleet_tree.workspace_id if runner.fleet_tree_id else fleet.workspace_id}
 
 
 def _session_model(session, runner) -> str:
@@ -223,6 +243,7 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
         # two runners told apart by this, so it names WHICH login on a shared box.
         "runner_host": binding.host if binding and sees_whose else "",
         "runner_location": runner.location if runner else None,
+        "runner_fleet": _runner_fleet(runner),
         "runner_owner_name": runner.owner_name() if sees_whose else "",
         "requested_runner_name": None if runner else _requested_runner_name(session),
         # The emdash project its worktree lives under: the binding's reported one,

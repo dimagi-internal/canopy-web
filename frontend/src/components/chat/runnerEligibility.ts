@@ -3,6 +3,7 @@
 // placement banner (ChatPage). Kept pure so both surfaces stay unit-testable
 // without mounting React.
 import type { RunnerOut } from "@/api/harness";
+import { scopedPath } from "@/lib/scopedLinks";
 
 /**
  * Only a session-CAPABLE runner (capabilities.sessions === true) can execute
@@ -163,4 +164,101 @@ export function findBoundRunner<T extends { name: string }>(
 ): T | null {
   if (!runnerName) return null
   return fleet.find((r) => r.name === runnerName) ?? null
+}
+
+// ── Runner fleets as one choice ─────────────────────────────────────────────
+// A fleet (`apps/harness/fleets.py`) is several interchangeable machines, each its
+// own runner, cycled often. A picker offers the FLEET once ("dimagi-fleet-1 ·
+// fleet") and the server picks its machine (`placement.fleet_member_for`); its
+// machines are listed only on request, and only those that take a chat now.
+
+/** The fleet fields a picker groups by, on a `RunnerOut` or an agent's pinnable runner. */
+export type FleetFields = {
+  fleet_id?: string | null
+  fleet_name?: string | null
+  instance_id?: string | null
+}
+
+/** A machine's short id, as people read it: `i-0728ee16060fbf524` → `0728ee`. */
+export function machineShortId(instanceId: string | null | undefined): string {
+  return (instanceId ?? '').replace(/^i-/, '').slice(0, 6)
+}
+
+/** "dimagi-fleet-1 · fleet": the one entry a fleet gets. */
+export function fleetOptionLabel(name: string): string {
+  return `${name} · fleet`
+}
+
+/** "on 0728ee": one machine of a fleet, under its fleet. */
+export function machineOptionLabel(runner: FleetFields): string {
+  return `on ${machineShortId(runner.instance_id)}`
+}
+
+/**
+ * Whether a runner from the fleet list (`RunnerOut`) takes a chat now. Always
+ * true for a runner that is no fleet's (the caller's own online filter decides);
+ * a fleet machine must be in service (`power` on: never a spare, nor one being
+ * deleted), online and not leaving. Mirrors `harness.fleets.in_service`.
+ */
+export function fleetMemberInService(
+  runner: FleetFields & { power?: string | null; status?: string | null; leaving?: boolean | null },
+): boolean {
+  if (!runner.fleet_id) return true
+  return runner.power === 'on' && runner.status === 'online' && !runner.leaving
+}
+
+/** One fleet in a picker: its id, its name, and its machines that take a chat now. */
+export type FleetChoice<T> = { id: string; name: string; members: T[] }
+
+/**
+ * Split a picker's runners into the ones offered by themselves and one choice per
+ * fleet, in the order they came (a fleet takes the place of its first machine).
+ * Machines `inService` says no to are dropped, and a fleet left with none is not
+ * offered: a spare, a machine being deleted or one leaving is never a choice.
+ */
+export function groupFleets<T extends FleetFields>(
+  runners: readonly T[],
+  inService: (r: T) => boolean = () => true,
+): Array<{ kind: 'runner'; runner: T } | { kind: 'fleet'; fleet: FleetChoice<T> }> {
+  const out: Array<{ kind: 'runner'; runner: T } | { kind: 'fleet'; fleet: FleetChoice<T> }> = []
+  const fleets = new Map<string, FleetChoice<T>>()
+  for (const r of runners) {
+    if (!r.fleet_id) {
+      out.push({ kind: 'runner', runner: r })
+      continue
+    }
+    if (!inService(r)) continue
+    let f = fleets.get(r.fleet_id)
+    if (!f) {
+      f = { id: r.fleet_id, name: r.fleet_name || 'fleet', members: [] }
+      fleets.set(r.fleet_id, f)
+      out.push({ kind: 'fleet', fleet: f })
+    }
+    f.members.push(r)
+  }
+  for (const f of fleets.values()) f.members.sort((a, b) => machineShortId(a.instance_id).localeCompare(machineShortId(b.instance_id)))
+  return out
+}
+
+/** A picker `<option>` value for a fleet; any other value is a runner id. */
+export const FLEET_VALUE_PREFIX = 'fleet:'
+
+/** What a picker's value asks for: a runner, a fleet, or neither ("" = Auto). */
+export function parseRunnerChoice(value: string): { runnerId?: string; fleetId?: string } {
+  if (!value) return {}
+  if (value.startsWith(FLEET_VALUE_PREFIX)) return { fleetId: value.slice(FLEET_VALUE_PREFIX.length) }
+  return { runnerId: value }
+}
+
+/** The fleet and machine a session runs on (`SessionOut.runner_fleet`). */
+export type SessionRunnerFleet = { id: string; name: string; workspace: string; instance_id: string }
+
+/** "dimagi-fleet-1 · on 0728ee": where a session on a fleet runs. */
+export function fleetMachineLabel(fleet: SessionRunnerFleet): string {
+  return `${fleet.name} · ${machineOptionLabel(fleet)}`
+}
+
+/** The page of that machine, under its fleet's page. */
+export function fleetMachinePath(fleet: SessionRunnerFleet): string {
+  return scopedPath(fleet.workspace, `/settings/topology/fleets/${encodeURIComponent(fleet.id)}/machines/${encodeURIComponent(fleet.instance_id)}`)
 }
