@@ -202,7 +202,16 @@ ASGI_APPLICATION = "config.asgi.application"
 # In-memory by default so a fresh checkout / single-process runserver works with
 # zero infra. When REDIS_URL is set (docker-compose, prod) use the Redis layer so
 # fan-out crosses processes/containers. Tests keep the in-memory layer.
-_CHANNELS_REDIS_URL = env("REDIS_URL", default="")
+#
+# REDIS_URL is read here ONCE, and every Redis user (this layer, the cache and channel layer
+# in connectlabs.py, presence) takes it from this setting. REDIS_AUTH_TOKEN, when set (a
+# Secrets Manager secret for the TLS ElastiCache), becomes the URL's password, so the URL
+# itself can stay `rediss://<host>:6379/1` (config/redis_url.py). rediss:// verifies the
+# server certificate against the system CA store (redis-py's default).
+from config.redis_url import with_auth as _redis_with_auth  # noqa: E402
+
+REDIS_URL = _redis_with_auth(env("REDIS_URL", default=""), env("REDIS_AUTH_TOKEN", default=""))
+_CHANNELS_REDIS_URL = REDIS_URL
 if _CHANNELS_REDIS_URL:
     CHANNEL_LAYERS = {
         "default": {
@@ -220,7 +229,7 @@ else:
 # apps/realtime/presence_store.py). Reuses the same REDIS_URL as the Channels
 # layer above rather than inventing a second env var — when unset, presence
 # degrades to "not available" instead of crashing.
-PRESENCE_REDIS_URL = env("REDIS_URL", default="")
+PRESENCE_REDIS_URL = REDIS_URL
 
 # Database
 DATABASES = {

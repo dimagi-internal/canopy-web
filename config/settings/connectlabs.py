@@ -77,13 +77,26 @@ STATIC_URL = "/static/"
 # One psycopg connection pool per process (config/db_pool.py).
 from config.db_pool import apply as _pooled  # noqa: E402
 
-DATABASES = _pooled({"default": env.db("DATABASE_URL")}, env)
+# TLS to Postgres. DB_SSLMODE unset = libpq's default (encrypted by rds.force_ssl, certificate
+# NOT checked); verify-full checks it against config/certs/rds-global-bundle.pem. Staged
+# rollout, the boot-time probe and the one-setting rollback: config/db_tls.py.
+from config.db_tls import apply_tls as _apply_db_tls  # noqa: E402
+
+DATABASES = _pooled(
+    _apply_db_tls(
+        {"default": env.db("DATABASE_URL")},
+        env("DB_SSLMODE", default=""),
+        env("DB_SSLROOTCERT", default=None),
+    ),
+    env,
+)
 
 # Shared ElastiCache Redis. canopy uses a dedicated DB index (REDIS_URL ends in
 # /1) so its keyspace doesn't collide with ace/connect-labs. The Channels layer
 # (CHANNEL_LAYERS) is added in W4.1 once `channels` is a dependency; this cache
 # config is the same endpoint and is safe to ship now.
-_REDIS_URL = env("REDIS_URL", default="")
+# REDIS_URL is read once, in base.py, with REDIS_AUTH_TOKEN spliced in (config/redis_url.py).
+_REDIS_URL = REDIS_URL  # noqa: F405
 if _REDIS_URL:
     CACHES = {
         "default": {
