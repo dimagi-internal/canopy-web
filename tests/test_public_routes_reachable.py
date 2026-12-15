@@ -72,6 +72,8 @@ PUBLIC_PATHS = [
     "/api/recipes/shared/any-token/",
     "/w/connect/walkthrough/00000000-0000-0000-0000-000000000000",
     "/w/connect/walkthrough/00000000-0000-0000-0000-000000000000/content",
+    # A team's public link, at the team's nested address under its workspace.
+    "/w/strategy/teams/virtual-board-94a5/share/any-token",
     # The retired flat addresses serve only "this link no longer works"; a
     # signed-out reader must be told so, not sent to sign in first.
     "/review/00000000-0000-0000-0000-000000000000/",
@@ -116,6 +118,8 @@ GATED_PATHS = [
     "/api/recipes/",
     "/api/recipes/runs/rfi-outreach-2026-12-04-001/",
     "/w/dimagi/agents",
+    "/w/strategy/teams/virtual-board-94a5/team",
+    "/w/strategy/teams/virtual-board-94a5/agents",
     "/w/dimagi/ddd/verified-monitoring",
     "/ddd/verified-monitoring",
     "/api/walkthroughs/",

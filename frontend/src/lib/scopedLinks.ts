@@ -31,7 +31,7 @@ export function scopedPath(workspace: string, path: string): string {
  * `_SCOPED_VIEWER` in apps/common/middleware.py.
  */
 export const SCOPED_VIEWER_RE =
-  /^\/w\/[^/]+\/(walkthrough|review|share|storyboard|narrative|ddd-release|recipe-share|app)\//
+  /^\/w\/[^/]+\/(?:teams\/[^/]+\/)?(walkthrough|review|share|storyboard|narrative|ddd-release|recipe-share|app)\//
 
 export function isScopedViewerPath(path: string): boolean {
   return SCOPED_VIEWER_RE.test(path)

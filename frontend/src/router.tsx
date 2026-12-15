@@ -1,5 +1,14 @@
 import type { RouteObject } from 'react-router-dom'
-import { createBrowserRouter, Navigate, useLocation, useParams } from 'react-router-dom'
+import {
+  Navigate,
+  UNSAFE_createBrowserHistory as createBrowserHistory,
+  UNSAFE_createRouter as createRouter,
+  UNSAFE_hydrationRouteProperties as hydrationRouteProperties,
+  UNSAFE_mapRouteProperties as mapRouteProperties,
+  useLocation,
+  useParams,
+} from 'react-router-dom'
+import { teamHistory } from './lib/teamPaths'
 import { useWorkspace } from './workspace/WorkspaceProvider'
 import { FirstRunPage } from './pages/FirstRunPage'
 import { AppLayout } from './components/AppLayout/AppLayout'
@@ -578,8 +587,17 @@ export const routeTable: RouteObject[] = [
   },
 ]
 
-export const router = createBrowserRouter(guarded(routeTable), {
-  // "/" at root, "/canopy" as a labs tenant — keeps every route + <Link> under
-  // the deployment's path prefix (from Vite's import.meta.env.BASE_URL).
-  basename: import.meta.env.BASE_URL.replace(/\/$/, '') || '/',
-})
+// "/" at root, "/canopy" as a labs tenant — keeps every route + <Link> under
+// the deployment's path prefix (from Vite's import.meta.env.BASE_URL).
+const basename = import.meta.env.BASE_URL.replace(/\/$/, '') || '/'
+
+// createBrowserRouter, with the browser history wrapped so a team's pages show
+// at `/w/<workspace>/teams/<key>/…` while every route still reads the team's
+// slug as `:workspace` (lib/teamPaths.ts).
+export const router = createRouter({
+  basename,
+  history: teamHistory(createBrowserHistory(), basename),
+  routes: guarded(routeTable),
+  mapRouteProperties,
+  hydrationRouteProperties,
+}).initialize()

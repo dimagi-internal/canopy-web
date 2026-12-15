@@ -8,6 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { listWorkspaces, type WorkspaceOut } from '../api/workspaces'
 import { listGuestWorkspaces, type GuestWorkspaceOut } from '../api/guests'
 import { resolveActiveWorkspace } from './resolveActiveWorkspace'
+import { registerTeams } from '../lib/teamPaths'
 
 interface WorkspaceCtx {
   workspaces: WorkspaceOut[]
@@ -62,6 +63,8 @@ export function WorkspaceProvider({
   const [workspaces, setWorkspaces] = useState<WorkspaceOut[]>([])
   const [guestOf, setGuestOf] = useState<GuestWorkspaceOut[]>([])
   const [loading, setLoading] = useState(true)
+  // A team's pages show under its workspace (lib/teamPaths.ts): say which slugs are teams.
+  useEffect(() => registerTeams(workspaces), [workspaces])
 
   const refresh = useCallback(async () => {
     const ws = await listWorkspaces()
