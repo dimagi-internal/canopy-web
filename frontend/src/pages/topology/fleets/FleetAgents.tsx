@@ -73,7 +73,7 @@ export function FleetAgents({ fleetId }: { fleetId: string }): JSX.Element {
                     {a.detail && <div className="mt-1 text-[12px] text-muted-foreground">{a.detail}</div>}
                   </Td>
                   <Td density="roomy-gap" align="right" nowrap>
-                    {a.status === 'waiting' && a.can_give && a.key && (
+                    {(a.status === 'waiting' || a.status === 'no_key') && a.can_give && a.key && (
                       <Button size="sm" disabled={busy !== null} onClick={() => void give(a)}
                               data-testid={`fleet-agent-give-${a.slug}`}>
                         {busy === a.slug ? 'Giving access…' : 'Give access'}
@@ -98,6 +98,13 @@ function AgentSays({ a }: { a: RunnerFleetAgentOut }): JSX.Element {
     return a.can_give
       ? <StatusBadge tone="warning">Waiting for you</StatusBadge>
       : <StatusBadge tone="info">Being passed on</StatusBadge>
+  }
+  // Its vault has no key yet: no keeper can pass one on until someone its secrets were
+  // saved for sets it up (Give access makes the key first, then wraps it).
+  if (a.status === 'no_key') {
+    return a.can_give
+      ? <StatusBadge tone="warning">No vault key yet: you can set it up</StatusBadge>
+      : <StatusBadge tone="warning">No vault key yet</StatusBadge>
   }
   return <StatusBadge tone="warning">Needs a person in its vault to confirm</StatusBadge>
 }

@@ -194,3 +194,69 @@ def test_a_fleet_machine_waiting_on_an_admin_is_sent_to_the_fleets_agents(world)
     k1 = world["keys"][0]
     path = alerts_vault_key.give_path(k1, world["ada"])
     assert path == f"/w/{world['fleet'].workspace_id}/settings/topology/fleets/{world['fleet'].pk}#agents"
+
+
+# ---- an agent whose vault has no key yet (kv 0) ------------------------------------------
+#
+# Each secret is sealed straight to the people and machines that could read it when it was
+# saved. No keeper can pass on a key that does not exist, so the page must not say one will;
+# Give access (which makes the key from the giver's own copy of every secret) is offered only
+# to someone every secret was sealed to.
+
+def _no_key(world, recipients: list[tuple[str, str, dict]]):
+    from apps.agents.credentials.zk_seal import seal_to
+    from apps.agents.models import AgentCredential
+
+    ada = world["ada"]
+    Agent.objects.filter(pk=ada.pk).update(zk_kv=0)
+    AgentVaultWrap.objects.all().delete()
+    ada.refresh_from_db()
+    AgentCredential.objects.create(agent=ada, name="API_TOKEN", value_zk=seal_to(
+        "not-a-real-secret", agent_id=ada.pk, name="API_TOKEN", kv=0, recipients=recipients))
+
+
+def _as_member(world):
+    return ("member", str(world["org"]["user"].pk), ECDH)
+
+
+def test_a_vault_with_no_key_is_never_said_to_be_passed_on_by_a_keeper(world, monkeypatch):
+    _no_key(world, [_as_member(world)])
+    # Even where the fleet is approved for the organisation's vaults (a keeper's route).
+    monkeypatch.setattr(zk, "wrap_route", lambda agent, key: "keeper")
+    monkeypatch.setattr(zk, "chartered", lambda agent, key: True)
+    row = _agents(world)["ada"]
+    assert row["status"] == "no_key"
+    assert "keeper passes it" not in row["detail"]
+    assert "No one has set up ada's vault key yet" in row["detail"]
+
+
+def test_someone_every_secret_was_sealed_to_may_set_the_key_up(world):
+    _no_key(world, [_as_member(world)])
+    row = _agents(world)["ada"]
+    assert row["status"] == "no_key" and row["can_give"] is True
+    assert row["key"] == str(world["keys"][0].pk)
+
+
+def test_without_a_vault_key_of_your_own_you_are_told_who_can_set_it_up(world):
+    _no_key(world, [_as_member(world)])
+    UserVaultKeyset.objects.filter(user=world["org"]["user"]).delete()
+    row = _agents(world)["ada"]
+    assert row["status"] == "no_key" and row["can_give"] is False
+    email = world["org"]["user"].email
+    assert row["granters"] == [email] and email in row["detail"]
+
+
+def test_no_button_for_a_secret_the_caller_cannot_open(world):
+    from django.contrib.auth import get_user_model
+
+    stranger = get_user_model().objects.create_user(username="sealer", email="sealer@example.com")
+    _no_key(world, [("member", str(stranger.pk), ECDH)])
+    row = _agents(world)["ada"]
+    # Clicking would fail in the browser before anything is written; it is not offered.
+    assert row["status"] == "no_key" and row["can_give"] is False and row["granters"] == []
+    assert "saves its secrets again" in row["detail"]
+
+
+def test_a_secret_sealed_to_the_fleets_key_is_ready_without_a_vault_key(world):
+    _no_key(world, [_as_member(world), ("device", world["keys"][0].ecdh_jkt, ECDH)])
+    assert _agents(world)["ada"]["status"] == "ready"
