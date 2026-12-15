@@ -7,7 +7,7 @@ from django.views.generic import RedirectView
 
 from apps.agents.views import RETIRED_INTERFACE_PATH, retired_interface_route
 from apps.api.api import api as api_v2
-from apps.common import admin_access, password_auth
+from apps.common import admin_access, mfa_adapter, password_auth
 from apps.api.views import redoc_docs, scalar_docs
 from apps.harness.views import download_runner, runner_app_home
 from apps.agent_definitions import git_http
@@ -46,6 +46,9 @@ urlpatterns = [
     path("accounts/password/set/", password_auth.set_password, name="account_set_password"),
     path("accounts/reauthenticate/google/", password_auth.reauthenticate_with_google,
          name="canopy_reauthenticate_google"),
+    # Never the last factor of a password account (apps/common/mfa_adapter.py).
+    path("accounts/2fa/webauthn/keys/<int:pk>/remove/", mfa_adapter.remove_webauthn,
+         name="mfa_remove_webauthn"),
     path("accounts/", include("allauth.urls")),
     path("health/", health_check, name="health-check"),
     path("api/csrf/", csrf_view, name="csrf"),
