@@ -36,13 +36,20 @@ def _items(user):
 
 
 def _add(user, ws, key="hiring"):
-    return _client(user).put(f"{M}workspace-apps/{ws}/{key}")
+    return _client(user).put(f"{M}entries/workspace:{ws}:{key}")
+
+
+def _remove(user, ws, key="hiring"):
+    return _client(user).delete(f"{M}entries/workspace:{ws}:{key}")
+
+
+def _available(user):
+    return [(a["group"], a["id"], a["in_menu"]) for a in _client(user).get(f"{M}available/").json()]
 
 
 def test_apps_from_every_workspace_can_be_added_and_each_opens_with_its_pages_beneath(world):
-    choices = _client(world["owner"]).get(f"{M}workspace-apps/").json()
-    assert [(c["workspace"], c["key"], c["in_menu"]) for c in choices] == [
-        ("dimagi", "hiring", False), ("family", "hiring", False)]
+    assert _available(world["owner"]) == [
+        ("Dimagi", "workspace:dimagi:hiring", False), ("Family", "workspace:family:hiring", False)]
     r = _add(world["owner"], "family")
     assert r.status_code == 200
     (item,) = r.json()["items"]
@@ -50,11 +57,12 @@ def test_apps_from_every_workspace_can_be_added_and_each_opens_with_its_pages_be
         "workspace:family:hiring", "workspace", "/w/family/apps/hiring", "Family")
     assert len(item["pages"]) > 1 and all(p["path"] == f"/w/family/apps/hiring/{p['slug']}" for p in item["pages"])
     assert item["page_menu"] == world["hiring"].manifest.get("menu")              # the app's own grouping
+    assert item["settings_path"] == "/w/family/apps/hiring"
     _add(world["owner"], "dimagi")
     assert [i["id"] for i in _items(world["owner"])] == ["workspace:family:hiring", "workspace:dimagi:hiring"]
     assert _add(world["owner"], "family").status_code == 200 and AppMenuPin.objects.count() == 2   # again: no-op
-    assert [c["in_menu"] for c in _client(world["owner"]).get(f"{M}workspace-apps/").json()] == [True, True]
-    r = _client(world["owner"]).delete(f"{M}workspace-apps/family/hiring")
+    assert [a[2] for a in _available(world["owner"])] == [True, True]
+    r = _remove(world["owner"], "family")
     assert [i["id"] for i in r.json()["items"]] == ["workspace:dimagi:hiring"]
 
 
@@ -75,7 +83,7 @@ def test_the_person_arranges_their_menu(world):
     r = _client(world["owner"]).put(f"{M}order", {"ids": ["workspace:family:hiring", "nope"]}, content_type=J)
     assert r.status_code == 200
     assert [i["id"] for i in r.json()["items"]] == ["workspace:family:hiring", "workspace:dimagi:hiring"]
-    _client(world["owner"]).delete(f"{M}workspace-apps/family/hiring")
+    _remove(world["owner"], "family")
     _add(world["owner"], "family")                       # back in: still first, as they arranged it
     assert [i["id"] for i in _items(world["owner"])][0] == "workspace:family:hiring"
     assert _items(world["viewer"]) == []                 # nobody else's menu
@@ -84,7 +92,8 @@ def test_the_person_arranges_their_menu(world):
 def test_strangers_cannot_add_and_lost_access_hides_the_entry(world):
     assert _add(world["outsider"], "dimagi").status_code == 404
     assert _add(world["viewer"], "family").status_code == 404
-    assert _client(world["viewer"]).delete(f"{M}workspace-apps/family/hiring").status_code == 404
+    assert _remove(world["viewer"], "family").status_code == 404
+    assert _client(world["viewer"]).put(f"{M}entries/nonsense").status_code == 404
     _add(world["viewer"], "dimagi")
     world["hiring"].enabled = False
     world["hiring"].save()
@@ -101,11 +110,11 @@ def test_an_app_member_adds_the_app_their_scope_names(world):
     guest = _user("guest")
     WorkspaceMembership.objects.create(user=guest, workspace_id="dimagi", role=WorkspaceMembership.GUEST,
                                        scope={"apps": {"hiring": "recruiter"}})
-    assert [c["key"] for c in _client(guest).get(f"{M}workspace-apps/").json()] == ["hiring"]
+    assert [a[1] for a in _available(guest)] == ["workspace:dimagi:hiring"]
     assert _add(guest, "dimagi").status_code == 200
     assert len(_items(guest)) == 1
 
 
 def test_only_the_person_signed_in(world):
     assert Client().get(M).status_code in (401, 403)
-    assert Client().put(f"{M}workspace-apps/dimagi/hiring").status_code in (401, 403)
+    assert Client().put(f"{M}entries/workspace:dimagi:hiring").status_code in (401, 403)

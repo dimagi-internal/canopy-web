@@ -27,6 +27,7 @@ const VOICE: AccountMenuEntry = {
   id: 'local:meeting-assistant:voice-session', kind: 'local', label: 'Voice session', path: '/listen/voice',
   source: 'Meeting assistant', workspace: '', workspace_name: '', pick: 'agent', agents: [HAL, ACE], chosen: false,
   links: [], pages: [], page_menu: null, local_app: 'meeting-assistant', local_item: 'voice-session', app_key: '',
+  settings_path: '/w/dimagi/apps/personal/meeting-assistant',
 }
 const APP = (workspace: string, workspace_name: string, label: string, pages: AccountMenuEntry['pages'] = [],
   page_menu: AccountMenuEntry['page_menu'] = null): AccountMenuEntry => ({

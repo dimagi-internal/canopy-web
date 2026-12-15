@@ -9,7 +9,7 @@ import { unwrap } from './problem'
 export type AccountMenu = components['schemas']['AccountMenuOut']
 export type AccountMenuEntry = components['schemas']['AccountMenuEntryOut']
 export type MenuAgent = components['schemas']['MenuAgentOut']
-export type AddableApp = components['schemas']['AddableAppOut']
+export type MenuAvailable = components['schemas']['MenuAvailableOut']
 
 export async function getAccountMenu(): Promise<AccountMenu> {
   return unwrap(await apiV2.GET('/api/account-menu/'), 'Failed to load your menu') as AccountMenu
@@ -20,19 +20,22 @@ export async function setAccountMenuOrder(ids: string[]): Promise<AccountMenu> {
   return unwrap(await apiV2.PUT('/api/account-menu/order', { body: { ids } }), 'Failed to arrange your menu') as AccountMenu
 }
 
-/** Every workspace app you can open, in every workspace you are in, and whether it is in your menu. */
-export async function listAddableApps(): Promise<AddableApp[]> {
-  return Array.from(unwrap(await apiV2.GET('/api/account-menu/workspace-apps/'), 'Failed to load the apps you can add')) as AddableApp[]
+/** Everything you can have in your menu: your local apps' items and every workspace app you can open, each saying
+ *  whether it is in your menu now. */
+export async function listMenuAvailable(): Promise<MenuAvailable[]> {
+  return Array.from(unwrap(await apiV2.GET('/api/account-menu/available/'), 'Failed to load what you can add')) as MenuAvailable[]
 }
 
-export async function addAppToMenu(workspace: string, key: string): Promise<AccountMenu> {
-  const res = await apiV2.PUT('/api/account-menu/workspace-apps/{workspace}/{key}', { params: { path: { workspace, key } } })
-  return unwrap(res, 'Failed to add the app to your menu') as AccountMenu
+/** Put an entry (an id from `listMenuAvailable`) in your menu, whichever app it comes from; answers with the menu. */
+export async function putInMenu(id: string): Promise<AccountMenu> {
+  const res = await apiV2.PUT('/api/account-menu/entries/{entry_id}', { params: { path: { entry_id: id } } })
+  return unwrap(res, 'Failed to add it to your menu') as AccountMenu
 }
 
-export async function removeAppFromMenu(workspace: string, key: string): Promise<AccountMenu> {
-  const res = await apiV2.DELETE('/api/account-menu/workspace-apps/{workspace}/{key}', { params: { path: { workspace, key } } })
-  return unwrap(res, 'Failed to take the app out of your menu') as AccountMenu
+/** Take an entry out of your menu; answers with the menu. */
+export async function takeOutOfMenu(id: string): Promise<AccountMenu> {
+  const res = await apiV2.DELETE('/api/account-menu/entries/{entry_id}', { params: { path: { entry_id: id } } })
+  return unwrap(res, 'Failed to take it out of your menu') as AccountMenu
 }
 
 /** Every agent you may use, to choose which ones an agent item lists. */

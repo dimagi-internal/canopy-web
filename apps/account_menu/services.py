@@ -56,6 +56,23 @@ class Entry:
     local_app: str = ""
     local_item: str = ""
     app_key: str = ""
+    #: Where the app that adds it is set up: a local app's own page (its other settings), or the workspace app.
+    settings_path: str = ""
+
+
+@dataclass
+class Available:
+    """Something the person may have in their menu, in it or not: every item their local apps offer and every
+    workspace app they can open. `group` is where it comes from ("On your computers", or a workspace's name)."""
+    id: str
+    kind: str
+    label: str
+    source: str
+    group: str
+    in_menu: bool
+
+
+ON_YOUR_COMPUTERS = "On your computers"
 
 
 def local_id(app: str, item: str) -> str:
@@ -68,14 +85,24 @@ def workspace_id(workspace: str, key: str) -> str:
 
 # ---- what each kind of app adds ------------------------------------------------------------------------------------
 
-def _local_entries(user) -> list[Entry]:
-    """Each local-app item with the agents it lists. A chosen list checks only those agents, which keeps the menu quick
-    for someone who can use many; an unchosen one lists all."""
+def _layout(user) -> AccountMenuOrder:
+    return AccountMenuOrder.objects.filter(user=user).first() or AccountMenuOrder(user=user)
+
+
+def _local_settings_path(inst) -> str:
+    return f"/w/{inst.workspace_id}/apps/personal/{inst.template.key}" if inst.workspace_id else ""
+
+
+def _local_entries(user, hidden: set[str]) -> list[Entry]:
+    """Each local-app item that is on, with the agents it lists. A chosen list checks only those agents, which keeps
+    the menu quick for someone who can use many; an unchosen one lists all."""
     choices = {(c.app, c.item): c.agents for c in LocalAppMenuChoice.objects.filter(user=user)}
     everyone: list[dict] | None = None
     out = []
     for inst, item in local_apps.menu_items(user):
         app, key = inst.template.key, item["key"]
+        if local_id(app, key) in hidden:
+            continue
         agents: list[dict] = []
         if item["pick"] == "agent":
             if (app, key) in choices:
@@ -87,7 +114,8 @@ def _local_entries(user) -> list[Entry]:
                 agents = everyone
         out.append(Entry(id=local_id(app, key), kind=LOCAL, label=item["label"], path=item["path"],
                          source=inst.template.name, pick=item["pick"], agents=agents, chosen=(app, key) in choices,
-                         links=item.get("links") or [], local_app=app, local_item=key))
+                         links=item.get("links") or [], local_app=app, local_item=key,
+                         settings_path=_local_settings_path(inst)))
     return out
 
 
@@ -100,7 +128,7 @@ def _workspace_entry(user, inst: AppInstallation) -> Entry:
                  source=inst.name, workspace=inst.workspace_id,
                  workspace_name=inst.workspace.display_name or inst.workspace_id,
                  pages=pages if len(pages) > 1 else [], page_menu=inst.manifest.get("menu") if len(pages) > 1 else None,
-                 app_key=inst.key)
+                 app_key=inst.key, settings_path=base)
 
 
 def _added_apps(request) -> list[AppInstallation]:
@@ -116,18 +144,36 @@ def _added_apps(request) -> list[AppInstallation]:
 def entries(request) -> list[Entry]:
     """The whole menu, in the person's order."""
     user = request.user
-    items = _local_entries(user) + [_workspace_entry(user, i) for i in _added_apps(request)]
-    order = AccountMenuOrder.objects.filter(user=user).values_list("ids", flat=True).first() or []
-    rank = {eid: n for n, eid in enumerate(order)}
+    layout = _layout(user)
+    items = _local_entries(user, set(layout.hidden)) + [_workspace_entry(user, i) for i in _added_apps(request)]
+    rank = {eid: n for n, eid in enumerate(layout.ids)}
     return sorted(items, key=lambda e: (0, rank[e.id]) if e.id in rank else (1, 0))  # stable: defaults keep place
 
 
 # ---- what the person changes -------------------------------------------------------------------------------------
 
-def addable_apps(request) -> list[tuple[AppInstallation, bool]]:
-    """Every workspace app the person can open, in every workspace they are in, and whether it is in their menu."""
-    pinned = set(AppMenuPin.objects.filter(user=request.user).values_list("installation_id", flat=True))
-    return [(i, i.pk in pinned) for i in app_access.openable_across(request)]
+def available(request) -> list[Available]:
+    """Everything the person may have in their menu: their local apps' items, then every workspace app they can open
+    in every workspace they are in, each saying whether it is in the menu now."""
+    user = request.user
+    hidden = set(_layout(user).hidden)
+    pinned = set(AppMenuPin.objects.filter(user=user).values_list("installation_id", flat=True))
+    out = [Available(id=local_id(inst.template.key, item["key"]), kind=LOCAL, label=item["label"],
+                     source=inst.template.name, group=ON_YOUR_COMPUTERS,
+                     in_menu=on and local_id(inst.template.key, item["key"]) not in hidden)
+           for inst, item, on in local_apps.menu_offers(user)]
+    out += [Available(id=workspace_id(i.workspace_id, i.key), kind=WORKSPACE, label=i.name, source=i.name,
+                      group=i.workspace.display_name or i.workspace_id, in_menu=i.pk in pinned)
+            for i in app_access.openable_across(request)]
+    return out
+
+
+def _parse(entry_id: str) -> tuple[str, str, str]:
+    kind, _, rest = entry_id.partition(":")
+    first, _, second = rest.partition(":")
+    if kind not in (LOCAL, WORKSPACE) or not first or not second:
+        raise Refused(404, "no such entry")
+    return kind, first, second
 
 
 def _openable(user, workspace: str, key: str) -> AppInstallation:
@@ -137,12 +183,29 @@ def _openable(user, workspace: str, key: str) -> AppInstallation:
     return inst
 
 
-def add_app(user, workspace: str, key: str) -> None:
-    AppMenuPin.objects.get_or_create(user=user, installation=_openable(user, workspace, key))
-
-
-def remove_app(user, workspace: str, key: str) -> None:
-    AppMenuPin.objects.filter(user=user, installation=_openable(user, workspace, key)).delete()
+def set_in_menu(user, entry_id: str, on: bool) -> None:
+    """Put an entry in the menu or take it out, whichever app it comes from. A workspace app is pinned (only one the
+    person can open: anything else is the same 404, never a write there); a local app's item is switched on or off in
+    that app, or, when the app has no switch for it, kept out by the menu itself."""
+    kind, first, second = _parse(entry_id)
+    if kind == WORKSPACE:
+        inst = _openable(user, first, second)
+        if on:
+            AppMenuPin.objects.get_or_create(user=user, installation=inst)
+        else:
+            AppMenuPin.objects.filter(user=user, installation=inst).delete()
+        return
+    try:
+        switched = local_apps.set_menu_item(user, first, second, on)
+    except local_apps.Refused as exc:
+        raise Refused(exc.status, str(exc)) from exc
+    with transaction.atomic():
+        layout = _layout(user)
+        hidden = [h for h in layout.hidden if h != entry_id]
+        if not on and not switched:
+            hidden.append(entry_id)
+        layout.hidden = hidden
+        layout.save()
 
 
 def choose_agents(user, app: str, item: str, wanted: list[tuple[str, str]]) -> None:
@@ -169,5 +232,6 @@ def reorder(request, ids: list[str]) -> None:
     """Keep the menu in this order. Only ids of entries in it now count; the rest follow in their default places."""
     present = {e.id for e in entries(request)}
     with transaction.atomic():
-        AccountMenuOrder.objects.update_or_create(
-            user=request.user, defaults={"ids": [i for i in dict.fromkeys(ids) if i in present]})
+        layout = _layout(request.user)
+        layout.ids = [i for i in dict.fromkeys(ids) if i in present]
+        layout.save()

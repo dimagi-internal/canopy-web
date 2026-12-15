@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getInstalledApp, type InstalledApp } from '@/api/workspaceApps'
-import { addAppToMenu, inMenu, removeAppFromMenu } from '@/api/accountMenu'
+import { inMenu, putInMenu, takeOutOfMenu, workspaceAppEntryId } from '@/api/accountMenu'
 import { refreshAccountMenu, setAccountMenu, useAccountMenu } from '@/components/AppLayout/accountMenuStore'
 import { useAuth } from '@/auth/AuthProvider'
 import type { DeclaredConnection } from '@/dynamicViews/connectionCalls'
@@ -93,7 +93,7 @@ export default function WorkspaceAppPage() {
   const [pinBusy, setPinBusy] = useState(false)
   const togglePin = useCallback(() => {
     setPinBusy(true)
-    ;(pinned ? removeAppFromMenu : addAppToMenu)(workspace, appKey)
+    ;(pinned ? takeOutOfMenu : putInMenu)(workspaceAppEntryId(workspace, appKey))
       .then(setAccountMenu, () => undefined)
       .finally(() => setPinBusy(false))
   }, [pinned, workspace, appKey])

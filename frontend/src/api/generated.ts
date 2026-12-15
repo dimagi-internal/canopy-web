@@ -5004,7 +5004,7 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
-    readonly "/api/account-menu/workspace-apps/": {
+    readonly "/api/account-menu/available/": {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;
@@ -5012,10 +5012,11 @@ export interface paths {
             readonly cookie?: never;
         };
         /**
-         * Workspace apps you can add to your menu
-         * @description Every workspace app you can open, in every workspace you are in, and whether it is in your menu.
+         * Everything you can have in your menu
+         * @description Every item your local apps offer, and every workspace app you can open in every workspace you are in, each
+         *     saying whether it is in your menu now. Put one in or take it out with `PUT`/`DELETE /entries/{id}`.
          */
-        readonly get: operations["list_addable_workspace_apps"];
+        readonly get: operations["list_menu_available"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
@@ -5024,7 +5025,7 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
-    readonly "/api/account-menu/workspace-apps/{workspace}/{key}": {
+    readonly "/api/account-menu/entries/{entry_id}": {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;
@@ -5033,17 +5034,18 @@ export interface paths {
         };
         readonly get?: never;
         /**
-         * Add a workspace app to your menu
-         * @description Any app you can open (an app member's own app included). Changes only your menu; again is a no-op.
+         * Put something in your menu
+         * @description An id from `available/`: a local app's item (switched on in that app, on every computer that has it) or a
+         *     workspace app you can open. Changes only your menu; again is a no-op. Answers with the menu.
          */
-        readonly put: operations["add_workspace_app_to_menu"];
+        readonly put: operations["add_menu_entry"];
         readonly post?: never;
         /**
-         * Take a workspace app out of your menu
-         * @description Only for an app you can open (anything else is the same 404 as adding it); one that is not in your menu is a
-         *     no-op. An app you lost access to has already left your menu.
+         * Take something out of your menu
+         * @description The reverse of `PUT`. A workspace app must be one you can open (anything else is the same 404); one that is
+         *     not in your menu is a no-op. Answers with the menu.
          */
-        readonly delete: operations["remove_workspace_app_from_menu"];
+        readonly delete: operations["remove_menu_entry"];
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -32777,6 +32779,11 @@ export interface components {
              * @default
              */
             readonly app_key: string;
+            /**
+             * Settings Path
+             * @default
+             */
+            readonly settings_path: string;
         };
         /** AccountMenuOut */
         readonly AccountMenuOut: {
@@ -32814,18 +32821,23 @@ export interface components {
             readonly ids: readonly string[];
         };
         /**
-         * AddableAppOut
-         * @description A workspace app you can open, and whether it is in your menu.
+         * MenuAvailableOut
+         * @description Something you can have in your menu, and whether it is there now.
          */
-        readonly AddableAppOut: {
-            /** Workspace */
-            readonly workspace: string;
-            /** Workspace Name */
-            readonly workspace_name: string;
-            /** Key */
-            readonly key: string;
-            /** Name */
-            readonly name: string;
+        readonly MenuAvailableOut: {
+            /** Id */
+            readonly id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "local" | "workspace";
+            /** Label */
+            readonly label: string;
+            /** Source */
+            readonly source: string;
+            /** Group */
+            readonly group: string;
             /** In Menu */
             readonly in_menu: boolean;
         };
@@ -71234,7 +71246,7 @@ export interface operations {
             };
         };
     };
-    readonly list_addable_workspace_apps: {
+    readonly list_menu_available: {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;
@@ -71249,18 +71261,17 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": readonly components["schemas"]["AddableAppOut"][];
+                    readonly "application/json": readonly components["schemas"]["MenuAvailableOut"][];
                 };
             };
         };
     };
-    readonly add_workspace_app_to_menu: {
+    readonly add_menu_entry: {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;
             readonly path: {
-                readonly workspace: string;
-                readonly key: string;
+                readonly entry_id: string;
             };
             readonly cookie?: never;
         };
@@ -71295,13 +71306,12 @@ export interface operations {
             };
         };
     };
-    readonly remove_workspace_app_from_menu: {
+    readonly remove_menu_entry: {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;
             readonly path: {
-                readonly workspace: string;
-                readonly key: string;
+                readonly entry_id: string;
             };
             readonly cookie?: never;
         };
