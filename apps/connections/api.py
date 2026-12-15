@@ -16,7 +16,7 @@ import uuid
 from typing import Literal
 
 from django.conf import settings
-from django.db.models import Count, Q
+from django.db.models import Count, Prefetch, Q
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -39,7 +39,7 @@ from apps.workspaces.links import base_url
 
 from . import call_service, choices, declarations, proofs, providers, server_key, services, sharing, temporary, tokens
 from . import recipients as rcpt
-from .models import Connection, ConnectionApp, ConnectionSurfaceShare, TemporaryAccess
+from .models import Connection, ConnectionApp, ConnectionGrant, ConnectionSurfaceShare, TemporaryAccess
 from .problems import problem_for, problem_for_call, problem_for_wire
 from .schemas import (
     BrowserSigninOut,
@@ -174,6 +174,10 @@ def _switch_shown(conn: Connection) -> bool:
     return bool(calls and not conn.limited and (server_key.available() or conn.server_use))
 
 
+#: A connection's grants with their agents and the agents' workspaces, in one query.
+_GRANTS = Prefetch("grants", queryset=ConnectionGrant.objects.select_related("agent__workspace"))
+
+
 def _out(conn: Connection, *, usable: bool, viewer, granted_from: str | None = None, facts=None,
          replaced=None) -> ConnectionOut:
     return _concealed(_out_raw(conn, usable=usable, granted_from=granted_from, facts=facts, replaced=replaced),
@@ -276,7 +280,7 @@ def my_connections(request: HttpRequest) -> ConnectionsOut:
     one in a workspace I have left is listed with `usable` false, to disconnect;
     one missing a scope its app now asks for lists it in `missing_scopes`."""
     rows = (services.connections_for(("user", request.user.pk))
-            .select_related("connected_by", "app__workspace").prefetch_related("grants__agent__workspace"))
+            .select_related("connected_by", "app__workspace").prefetch_related(_GRANTS))
     readable = services.readable_workspaces(request.user)
     facts = rcpt.facts_for(rows)
     replaced = rcpt.owner_keys_replaced(rows)
@@ -552,7 +556,7 @@ def share_connection(request: HttpRequest, connection_id: uuid.UUID, payload: Sh
     except WireError as exc:
         raise problem_for_wire(exc) from None
     conn = (Connection.objects.select_related("connected_by", "app__workspace", "agent")
-            .prefetch_related("grants__agent__workspace").get(pk=conn.pk))
+            .prefetch_related(_GRANTS).get(pk=conn.pk))
     usable = (conn.app.workspace_id in services.readable_workspaces(request.user) if conn.user_id
               else services.agent_connection_usable(conn))
     return _out(conn, usable=usable, viewer=request.user)
@@ -577,7 +581,7 @@ def set_server_use(request: HttpRequest, connection_id: uuid.UUID, payload: Serv
     except WireError as exc:
         raise problem_for_wire(exc) from None
     conn = (Connection.objects.select_related("connected_by", "app__workspace", "agent")
-            .prefetch_related("grants__agent__workspace").get(pk=conn.pk))
+            .prefetch_related(_GRANTS).get(pk=conn.pk))
     usable = (conn.app.workspace_id in services.readable_workspaces(request.user) if conn.user_id
               else services.agent_connection_usable(conn))
     return _out(conn, usable=usable, viewer=request.user)
@@ -616,10 +620,10 @@ def agent_connections(request: HttpRequest, slug: str) -> ConnectionsOut:
     unfinished = Connection.objects.unfinished().values("pk")
     own = (services.connections_for(("agent", agent.pk)).exclude(pk__in=unfinished)
            .select_related("connected_by", "agent", "app__workspace")
-           .prefetch_related("grants__agent__workspace"))
+           .prefetch_related(_GRANTS))
     granted = (Connection.objects.filter(grants__agent=agent).exclude(state=Connection.REVOKING)
                .select_related("connected_by", "agent", "user", "app__workspace")
-               .prefetch_related("grants__agent__workspace")
+               .prefetch_related(_GRANTS)
                .order_by("provider", "account_label", "pk").distinct())
     facts = rcpt.facts_for([*own, *granted])
     in_force = rcpt.lent_in_force(agent, granted)
