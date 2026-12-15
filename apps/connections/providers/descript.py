@@ -16,7 +16,7 @@ from collections.abc import Mapping
 
 import requests
 
-from .base import Identity, Provider, ProviderError, TokenResponse
+from .base import Identity, Provider, ProviderError, ProviderUnavailable, TokenResponse
 
 AUTHORIZE_URL = "https://web.descript.com/authorize"
 TOKEN_URL = "https://auth.descript.com/v1/oauth2/token"
@@ -32,9 +32,12 @@ class DescriptProvider(Provider):
     title = "Descript"
     # The scopes the MCP server asks for, plus `email`, which only names the account in the UI.
     scopes = ("openid", "profile", "email", "offline_access", "mcp:call_tool", "mcp:full_access")
-    # `openid` says whose account this is; `mcp:call_tool` is what the connection is for.
-    # A grant with no refresh token is refused on its own, whatever its scopes say.
-    required_scopes = ("openid", "mcp:call_tool")
+    # None are required by name: the `scope` Descript's token endpoint returns does not reliably
+    # name the MCP scopes (its authorization server does not list them), and a check on it refused
+    # a grant that had been allowed in full. `identity()` proves the grant instead: the userinfo
+    # answers only for `openid`, and the MCP server answers only a token it accepts. A grant with
+    # no refresh token is refused on its own.
+    required_scopes = ()
     rotates_refresh_token = True
     register_url = REGISTER_URL
 
@@ -61,6 +64,24 @@ class DescriptProvider(Provider):
         sub = str(body.get("sub") or "")
         if not sub:
             raise ProviderError("Descript identity response had no sub")
+        self._check_mcp(token)
         email = str(body.get("email") or "").strip().lower()
         return Identity(account_id=sub, label=email or str(body.get("name") or "") or sub,
                         email=email if body.get("email_verified") is True else "")
+
+    def _check_mcp(self, token: TokenResponse) -> None:
+        """Refuse a grant the MCP server will not take: an MCP `initialize` with the token
+        (no tool is called and nothing changes in Descript)."""
+        resp = self._call(
+            requests.post, MCP_URL, "MCP check", allow_redirects=False,
+            headers={"Authorization": f"Bearer {token.access_token}", "Content-Type": "application/json",
+                     "Accept": "application/json, text/event-stream"},
+            json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": {"name": "canopy", "version": "1"}}},
+        )
+        if resp.status_code >= 500 or resp.status_code == 429 or 300 <= resp.status_code < 400:
+            raise ProviderUnavailable(f"Descript MCP check failed ({resp.status_code})")
+        if resp.status_code != 200:
+            raise ProviderError(f"Descript's MCP server refused the grant ({resp.status_code})",
+                                code="insufficient_scope")
