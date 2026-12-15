@@ -1517,6 +1517,35 @@ def test_a_keeper_reads_and_writes_the_shared_record_over_the_version_it_read(fl
     assert work["pins"]["version"] == 1
 
 
+def test_a_keeper_too_old_to_know_the_signed_record_does_not_write_it(fleet):
+    # A canopy from before the signed record reads one as empty and would write an
+    # unsigned record back over it; the record write is refused for it, by version.
+    assert _enable(fleet).status_code == 200
+    _editor_with_a_key(fleet)
+    [work] = fleet.client.get(_keeper_url(fleet)).json()["agents"]
+    body = {"kv": 1, "expected_version": 0, "value": _pins_value(fleet)}
+    res = fleet.client.put(work["pins_path"], data=body, content_type="application/json",
+                           HTTP_X_CANOPY_CLIENT="canopy-cli/0.2.961")
+    assert res.status_code == 409 and res.json()["error"] == "keeper_too_old", res.content
+    assert "0.2.976" in res.json()["detail"]
+    [work] = fleet.client.get(_keeper_url(fleet)).json()["agents"]
+    assert work["pins"]["version"] == 0
+    res = fleet.client.put(work["pins_path"], data=body, content_type="application/json",
+                           HTTP_X_CANOPY_CLIENT="canopy-cli/0.2.1000")
+    assert res.status_code == 200, res.content
+
+
+def test_keeper_too_old_reads_only_a_canopy_version():
+    from apps.agents.credentials.vault_keeper import keeper_too_old
+
+    assert keeper_too_old("canopy-cli/0.2.975")
+    assert not keeper_too_old("canopy-cli/0.2.976")
+    assert not keeper_too_old("canopy-cli/0.3.0")
+    assert not keeper_too_old("")
+    assert not keeper_too_old("canopy-runner/0.1.0")
+    assert not keeper_too_old("canopy-cli/dev")
+
+
 def test_only_a_holder_of_the_current_key_writes_the_record(fleet):
     assert _enable(fleet, wraps=[member_wrap(fleet), recovery_wrap(fleet)]).status_code == 200
     res = fleet.client.put(_keeper_url(fleet, "/eva/pins"), content_type="application/json",

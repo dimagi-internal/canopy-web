@@ -262,10 +262,39 @@ def _current_kv(vault: Vault) -> int:
     return vault.agent.zk_kv if vault.kind == Vault.AGENT else vault.kv
 
 
-def put_pins(runner, vault: Vault, *, kv: int, expected_version: int, value: str) -> dict:
+#: The first canopy whose keeper reads a signed record (v2) as one and never writes over it.
+#: An earlier keeper reads a signed record as an empty v1 one and writes v1 back over it, so
+#: every keeper then refuses the vault's record until an owner or admin signs it again.
+SIGNED_RECORD_KEEPER = (0, 2, 976)
+
+
+def keeper_too_old(client: str) -> str:
+    """Why a keeper record write from ``client`` (the X-Canopy-Client header, e.g.
+    ``canopy-cli/0.2.961``) is refused, or "" when it is not. A client that names no canopy
+    version is let through: only a canopy keeper writes the record, and every canopy
+    that has one sends its version."""
+    tool, _, version = (client or "").strip().partition("/")
+    if tool != "canopy-cli":
+        return ""
+    try:
+        parts = tuple(int(p) for p in version.split(".")[:3])
+    except ValueError:
+        return ""
+    if parts >= SIGNED_RECORD_KEEPER:
+        return ""
+    want = ".".join(str(p) for p in SIGNED_RECORD_KEEPER)
+    return (f"this keeper runs canopy {version}, which does not know the signed vault record and "
+            f"would replace it: update canopy to {want} or later on this machine")
+
+
+def put_pins(runner, vault: Vault, *, kv: int, expected_version: int, value: str, client: str = "") -> dict:
     """Store a keeper's new record. Only a box that holds the vault's current key may,
     at that kv, and only over the version it read (409 `keeper_pins_stale` otherwise:
-    read again, merge, retry)."""
+    read again, merge, retry), and only from a canopy that knows the signed record
+    (409 `keeper_too_old`)."""
+    why = keeper_too_old(client)
+    if why:
+        raise zk.ZkError(409, "keeper_too_old", why)
     held = ({w.agent_id for w in _held(runner)} if vault.kind == Vault.AGENT
             else {w.vault_id for w in _held_workspace(runner)})
     if (vault.agent_id if vault.kind == Vault.AGENT else vault.pk) not in held:

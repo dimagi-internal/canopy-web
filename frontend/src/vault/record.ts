@@ -92,6 +92,15 @@ export async function personOf(t: ZkTargetOut): Promise<[string, RecordPerson] |
 
 export type PinsBody = { kv: number; expected_version: number; value: string }
 
+/** The sequence number of the next signed version. Keepers remember the last one they accepted
+ *  and refuse a lower one, or the same one with another body. When the stored record is not a
+ *  signed one (it never was, or it was replaced by an unsigned one) its own sequence says
+ *  nothing, so start above the stored version, which goes up on every write and so is never
+ *  below any sequence a keeper has seen. */
+export function nextSeq(recordSeq: number, storedVersion: number | undefined): number {
+  return Math.max(recordSeq, storedVersion ?? 0) + 1
+}
+
 /**
  * Write a new version of the vault's record: read it, change it with `change`, add me as an
  * admin (an existing owner stays owner), sign it with my vault key and store it over the
@@ -115,7 +124,7 @@ export async function writeRecord(
       const { body, revoked, signed } = await readRecord(vk, s.agent_id, s.kv, s.pins)
       const mine = body.people[me.userId]
       if (signed && !(mine && ADMIN_ROLES.includes(mine.role) && await isMine(mine.jkt, myJkt, me.userId))) return false
-      const next: RecordBody = { binding: s.agent_id, seq: body.seq + 1, people: { ...body.people },
+      const next: RecordBody = { binding: s.agent_id, seq: nextSeq(body.seq, s.pins?.version), people: { ...body.people },
                                  charters: [...body.charters] }
       const rev = [...revoked]
       await change(next, rev)
