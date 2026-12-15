@@ -26,6 +26,7 @@ const ANCHORS: Record<string, SettingsSection> = {
   security: 'security',
   you: 'security',
   passkeys: 'security',
+  'sign-in': 'security',
   'vault-key': 'security',
   'device-keys': 'security',
   'your-runners': 'security',

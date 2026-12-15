@@ -68,8 +68,11 @@ describe('InviteAcceptPage', () => {
     expect(await screen.findByText(/Connect/)).toBeTruthy()
     expect(screen.getByText(/editor/i)).toBeTruthy()
     const signIn = screen.getByRole('link', { name: /sign in/i })
-    expect(signIn.getAttribute('href')).toContain('/accounts/google/login/')
+    expect(signIn.getAttribute('href')).toContain('/accounts/login/')
     expect(signIn.getAttribute('href')).toContain(encodeURIComponent('/invite/tok-abc'))
+    // No Google account: the invite makes a password account (server-side, second factor required).
+    const passwordAccount = screen.getByRole('link', { name: /create a password account/i })
+    expect(passwordAccount.getAttribute('href')).toBe('/accounts/invite/tok-abc/')
     expect(screen.queryByRole('button', { name: /accept/i })).toBeNull()
   })
 

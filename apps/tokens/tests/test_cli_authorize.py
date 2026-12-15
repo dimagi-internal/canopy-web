@@ -178,7 +178,7 @@ def test_unauthenticated_get_redirects_to_login(db, client):
     resp = client.get(reverse("cli_authorize") + "?" + urlencode(_qs()))
     assert resp.status_code == 302
     # Django's @login_required preserves the full request path (incl. query) in ?next=
-    assert "/accounts/google/login/" in resp["Location"]
+    assert "/accounts/login/" in resp["Location"]
     assert "next=" in resp["Location"]
 
 

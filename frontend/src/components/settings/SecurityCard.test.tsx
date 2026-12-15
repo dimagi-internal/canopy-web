@@ -52,6 +52,10 @@ describe('SecurityCard', () => {
     expect(await screen.findByTestId('security-you')).toBeTruthy()
     expect(screen.getByTestId('security-your-runners').textContent).toContain('machines here')
     expect(screen.getByTestId('security-your-agents')).toBeTruthy()
+    // Password and second factor are managed on allauth's pages, linked from here.
+    const signIn = screen.getByTestId('security-sign-in')
+    expect(signIn.querySelector('a[href="/accounts/2fa/"]')).toBeTruthy()
+    expect(signIn.querySelector('a[href="/accounts/password/set/"]')).toBeTruthy()
     expect(await screen.findByTestId('security-no-key')).toBeTruthy()
     expect(document.body.textContent).not.toMatch(/PRF|ECDH|wrap|\bkv\b/)
   })

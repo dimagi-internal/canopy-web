@@ -207,7 +207,7 @@ def test_old_link_without_a_token_takes_a_member_to_the_board_tokenless(world):
 def test_old_link_without_a_token_sends_a_stranger_to_sign_in(world):
     review = _create(world)
     resp = Client().get(f"/w/connect/review/{review.pk}")
-    assert resp.status_code == 302 and resp["Location"].startswith("/accounts/google/login/")
+    assert resp.status_code == 302 and resp["Location"].startswith("/accounts/login/")
     assert world["outsider"].get(f"/w/connect/review/{review.pk}/").status_code == 404
 
 

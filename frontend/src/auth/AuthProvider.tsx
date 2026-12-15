@@ -129,13 +129,13 @@ function LoginPrompt() {
           <CanopyWordmark />
         </h1>
         <p className="text-sm text-foreground-secondary mb-6">
-          Sign in with your Dimagi Google account to continue.
+          Sign in to continue: with Google, or with your email and password.
         </p>
         <a
           href={href}
           className="inline-block w-full rounded-lg bg-primary text-primary-foreground font-medium py-2.5 hover:bg-primary/90 transition-colors"
         >
-          Sign in with Google
+          Sign in
         </a>
       </div>
     </div>

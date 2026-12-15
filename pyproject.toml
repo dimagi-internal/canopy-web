@@ -16,7 +16,7 @@ dependencies = [
     # caution and behaved as a freeze: it held the AUTH library at 0.63.6 while
     # 65.x shipped, and silently ignored the ACCOUNT_LOGIN_METHODS /
     # ACCOUNT_SIGNUP_FIELDS settings this repo already declares.
-    "django-allauth[socialaccount]>=65.19,<66.0",
+    "django-allauth[socialaccount,mfa]>=65.19,<66.0",
     "whitenoise>=6.6,<7.0",
     "uvicorn[standard]>=0.27,<1.0",
     "psycopg[binary,pool]>=3.1,<4.0",

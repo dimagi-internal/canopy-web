@@ -1,0 +1,8 @@
+{% extends "account/email/base_message.txt" %}
+{% block content %}{% autoescape off %}Someone is creating a Canopy password account for this address, or signing in to one.
+
+{% if code %}If it was you, enter this code in the browser window that asked for it:
+
+{{ code }}{% else %}If it was you, confirm here: {{ activate_url }}{% endif %}
+
+If it wasn't you, ignore this email: nothing happens without the code.{% endautoescape %}{% endblock content %}

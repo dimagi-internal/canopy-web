@@ -142,7 +142,8 @@ failure again.
 
 ### Users
 
-- **Sign-in:** Google OAuth via django-allauth, restricted to `AUTH_ALLOWED_EMAIL_DOMAIN`
+- **Sign-in:** one page (`LOGIN_URL`, `templates/account/login.html`), two doors, one gate.
+  **Google** OAuth via django-allauth, restricted to `AUTH_ALLOWED_EMAIL_DOMAIN`
   (`config/settings/base.py`; the deployed value is in `deploy/aws/canopy-web.cfn.yaml`).
   A new login domain also needs the Google consent screen to allow it. An allowlisted
   address counts only when Google marks it verified AND the account is a Google Workspace
@@ -150,6 +151,25 @@ failure again.
   an allowlisted address is refused; an agent's own Google account signs in as the agent's
   login, with its normal permissions (`apps/common/auth_adapter.py::CustomSocialAccountAdapter.pre_social_login`,
   [access.md](access.md) § Browser sign-in for an agent).
+- **Email + password** is held to the same gate on every sign-in — allowlisted, or standing
+  via `email_admitted_outside_domain`; never inactive, never an agent's login
+  (`apps/common/auth_adapter.py::admits_password_sign_in`) — with its address proved by a
+  code typed into the browser that asked (`ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED`).
+  **A password is never enough:** allauth.mfa (authenticator app + recovery codes, or a
+  security key / passkey; never an emailed code) challenges a person who has a factor, and
+  `apps/common/mfa_enforcement.py::SecondFactorRequiredMiddleware` confines a password
+  session that has none to enrolling one and signing out — decided from how that session
+  signed in (`session_needs_second_factor`), so a Google session is exempt, tokens are
+  untouched, and a socket (`apps/realtime/channels_auth.py`) and the admin refuse an
+  unfinished one. A reset proves the inbox only: it never signs in (`ACCOUNT_LOGIN_ON_PASSWORD_RESET`),
+  answers the same for an unknown address, and goes only to an account that has a password.
+- **A password account comes from an invite, never onto an existing account**
+  (`apps/common/password_auth.py`): an invite's link opens signup for exactly its address,
+  unless the address is allowlisted (sign in with Google) or already has an account (sign
+  in, then add a password from Settings → Security). Adding a password needs a second factor
+  first (`password_auth.set_password`); changing either re-authenticates, by password, factor
+  or a fresh Google sign-in, never by email. A locked-out person's factors are removed by
+  staff in the admin (allauth.mfa's `Authenticator`); their next sign-in enrols anew.
 - **Personal access tokens** (`apps/tokens/`) authenticate machine callers with
   `Authorization: Bearer <raw>`; `apps.tokens.middleware.BearerTokenAuthMiddleware` resolves
   them after `AuthenticationMiddleware` and before `LoginRequiredMiddleware`. An MCP OAuth
@@ -157,10 +177,9 @@ failure again.
   visitor who has an account) resolves to a `User`; every surface applies that user's ACL.
   A token acts with exactly its person's role (`roles.md` → "A token can do whatever its
   person can").
-- **No stored password signs anyone in.** allauth's password form refuses
-  (`auth_adapter.CustomAccountAdapter.authenticate`), and `/admin/` has no login form: it opens
-  only to an active staff user's browser session, never a token or a token-minted session
-  (`apps/common/admin_access.py`). The passkey relying party is pinned to `canopy.dimagi.com`
+- **`/admin/` has no login form:** it opens only to an active staff user's complete browser
+  session (Google, or a password with its second factor), never a token or a token-minted
+  session (`apps/common/admin_access.py`). The step-up passkey relying party is pinned to `canopy.dimagi.com`
   in production (`config/settings/production.py`; `PASSKEY_RP_ID` / `PASSKEY_ORIGINS`
   override), never the request's Host.
 - **One resolver, and a prefix per kind.** REST, MCP and the WebSocket handshake all resolve a

@@ -7,7 +7,7 @@ from django.views.generic import RedirectView
 
 from apps.agents.views import RETIRED_INTERFACE_PATH, retired_interface_route
 from apps.api.api import api as api_v2
-from apps.common import admin_access
+from apps.common import admin_access, password_auth
 from apps.api.views import redoc_docs, scalar_docs
 from apps.harness.views import download_runner, runner_app_home
 from apps.agent_definitions import git_http
@@ -32,7 +32,7 @@ from apps.walkthroughs.streaming import walkthrough_content as views_walkthrough
 from config import crawlers
 from config.views import FLAT_ARTIFACT_PATH, csrf_view, flat_artifact_gone, health_check, spa_view
 
-# The admin opens through the Google session only: no password form.
+# The admin opens to a complete browser session only: no password form of its own.
 admin_access.install()
 
 urlpatterns = [
@@ -40,6 +40,12 @@ urlpatterns = [
     # allauth's own address page would let someone make a second address their primary, or
     # drop the one they sign in with. Addresses are managed in Settings (contacts/address_proof.py).
     path("accounts/email/", RedirectView.as_view(url="/settings/account#contact-details")),
+    # Password accounts (apps/common/password_auth.py): made from a live invite, and a
+    # password set only behind a second factor; a Google-only person re-authenticates by Google.
+    path("accounts/invite/<str:token>/", password_auth.invite_signup, name="canopy_invite_signup"),
+    path("accounts/password/set/", password_auth.set_password, name="account_set_password"),
+    path("accounts/reauthenticate/google/", password_auth.reauthenticate_with_google,
+         name="canopy_reauthenticate_google"),
     path("accounts/", include("allauth.urls")),
     path("health/", health_check, name="health-check"),
     path("api/csrf/", csrf_view, name="csrf"),

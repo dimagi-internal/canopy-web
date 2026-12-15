@@ -1,6 +1,6 @@
 /**
- * The Google OAuth entry URL, returning to `next` once the session is
- * established.
+ * canopy's sign-in page (Google, or email + password), returning to `next`
+ * once the session is established.
  *
  * Prefix-aware: `BASE_URL` is `/` at the root deployment and `/canopy/` as a
  * labs tenant, so the bounce stays under THIS deployment rather than landing on
@@ -13,7 +13,16 @@
  */
 export function loginHref(next: string): string {
   const base = (import.meta.env.BASE_URL || '/').replace(/\/$/, '')
-  return `${base}/accounts/google/login/?next=${encodeURIComponent(next)}`
+  return `${base}/accounts/login/?next=${encodeURIComponent(next)}`
+}
+
+/**
+ * Where an invitee without a Google account makes a password account to accept
+ * invite `token` (apps/common/password_auth.py::invite_signup). Same prefix rule.
+ */
+export function inviteSignupHref(token: string): string {
+  const base = (import.meta.env.BASE_URL || '/').replace(/\/$/, '')
+  return `${base}/accounts/invite/${encodeURIComponent(token)}/`
 }
 
 /**

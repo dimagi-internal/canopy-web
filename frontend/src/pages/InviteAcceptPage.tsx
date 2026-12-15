@@ -2,7 +2,7 @@ import { useEffect, useState, type JSX, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Button } from 'canopy-ui/ui'
 import { useAuth } from '@/auth/AuthProvider'
-import { loginHref } from '@/auth/loginHref'
+import { inviteSignupHref, loginHref } from '@/auth/loginHref'
 import { getCsrfToken } from '@/api/base'
 import { acceptInvite, previewInvite, type InvitePreviewOut } from '@/api/workspaces'
 import { scopedPath } from '../lib/scopedLinks'
@@ -165,8 +165,15 @@ export function InviteAcceptPage(): JSX.Element | null {
           href={loginHref(currentPath)}
           className="inline-block rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
         >
-          Sign in with Google to accept
+          Sign in to accept
         </a>
+        <p className="mt-4 text-xs text-muted-foreground">
+          No Google account?{' '}
+          <a href={inviteSignupHref(token)} className="font-medium text-primary hover:underline">
+            Create a password account
+          </a>{' '}
+          for {preview.email_hint} — it asks for a second factor too.
+        </p>
       </Centered>
     )
   }

@@ -1,11 +1,11 @@
-"""Django admin opens only to a staff person signed in through Google.
+"""Django admin opens only to a staff person signed in through canopy's own sign-in.
 
-The admin's own login form checks a stored password, a way in that skips
-Google, the domain allowlist and every check `auth_adapter` makes. So the form
-is gone: `/admin/login/` sends a visitor to the normal Google sign-in and back,
-and the admin lets in only a browser session (never a bearer token or a session
-minted from one, `views_debug.is_machine`) of an active staff user. No stored
-password, whoever holds one, opens it.
+The admin's own login form checks a stored password, a way in that skips the
+login gate (`auth_adapter`) and the second factor. So the form is gone:
+`/admin/login/` sends a visitor to canopy's sign-in page and back, and the admin
+lets in only a COMPLETE browser session — Google, or a password with its second
+factor (`mfa_enforcement.request_needs_second_factor`), never a bearer token or a
+session minted from one (`views_debug.is_machine`) — of an active staff user.
 """
 from __future__ import annotations
 
@@ -17,12 +17,14 @@ from django.http import HttpRequest, HttpResponse, HttpResponseForbidden, HttpRe
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 
+from apps.common.mfa_enforcement import request_needs_second_factor
 from apps.common.views_debug import is_machine
 
 
 def has_permission(request: HttpRequest) -> bool:
     user = getattr(request, "user", None)
-    return bool(user is not None and user.is_active and user.is_staff) and not is_machine(request)
+    return (bool(user is not None and user.is_active and user.is_staff) and not is_machine(request)
+            and not request_needs_second_factor(request))
 
 
 def login(request: HttpRequest, extra_context=None) -> HttpResponse:
@@ -38,7 +40,7 @@ def login(request: HttpRequest, extra_context=None) -> HttpResponse:
         return HttpResponseRedirect(nxt)
     # Signed in, but not staff (or a machine session): sending them back to the
     # sign-in would only loop.
-    return HttpResponseForbidden("The admin is for canopy staff, signed in through Google in a browser.")
+    return HttpResponseForbidden("The admin is for canopy staff, signed in in a browser.")
 
 
 def install(site: admin.AdminSite = admin.site) -> None:

@@ -1,0 +1,30 @@
+{% extends "allauth/layouts/base.html" %}
+{% comment %}
+  canopy's ONE sign-in page (settings.LOGIN_URL): Google, or email + password. Both doors
+  lead through the same login gate (apps/common/auth_adapter.py); a password sign-in also
+  needs a second factor (apps/common/mfa_enforcement.py). There is no "sign up" link:
+  a password account is made only from a workspace invite (apps/common/password_auth.py).
+{% endcomment %}
+{% block head_title %}Sign in{% endblock head_title %}
+{% block content %}
+  <h1>Sign in to Canopy</h1>
+  {% url 'google_login' as google_url %}
+  <a class="btn" data-testid="google-sign-in"
+     href="{{ google_url }}{% if redirect_field_value %}?next={{ redirect_field_value|urlencode:'' }}{% endif %}">Continue with Google</a>
+  <hr />
+  <form method="post" action="{% url 'account_login' %}" data-testid="password-sign-in">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    <label for="{{ form.login.id_for_label }}">Email</label>
+    {{ form.login.errors }}{{ form.login }}
+    <label for="{{ form.password.id_for_label }}">Password</label>
+    {{ form.password.errors }}{{ form.password }}
+    {{ redirect_field }}
+    <button type="submit">Sign in with email</button>
+  </form>
+  <p style="margin-top:1rem"><a href="{% url 'account_reset_password' %}">Forgot your password?</a></p>
+  <p class="helptext">
+    No Google account? A workspace invite lets you create a password account from its link.
+    Signing in with a password always asks for a second factor too.
+  </p>
+{% endblock content %}

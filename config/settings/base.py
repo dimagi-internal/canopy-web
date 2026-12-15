@@ -83,6 +83,8 @@ INSTALLED_APPS = [
     "allauth.account",
     "allauth.socialaccount",
     "allauth.socialaccount.providers.google",
+    # The second factor every password sign-in needs (apps/common/mfa_enforcement.py).
+    "allauth.mfa",
     # Local apps
     "apps.common",
     "apps.projects.apps.ProjectsConfig",
@@ -173,6 +175,9 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "allauth.account.middleware.AccountMiddleware",
+    # A password-signed-in browser session without a second factor reaches only
+    # MFA enrolment and sign-out; tokens are untouched (apps/common/mfa_enforcement.py).
+    "apps.common.mfa_enforcement.SecondFactorRequiredMiddleware",
     "apps.common.middleware.LoginRequiredMiddleware",
     # Last, so a caller who is not signed in still gets the 401 first.
     "apps.api.nul_guard.RefuseNulInJsonMiddleware",  # no NUL anywhere in a JSON body (see module)
@@ -304,22 +309,61 @@ AUTHENTICATION_BACKENDS = [
     "allauth.account.auth_backends.AuthenticationBackend",
 ]
 
-LOGIN_URL = "/accounts/google/login/"
+# One sign-in page: "Continue with Google" and email + password (templates/account/login.html).
+LOGIN_URL = "/accounts/login/"
 # `/app`, not `/`: `/` is the public site for everyone (config/public_site.py).
 LOGIN_REDIRECT_URL = "/app"
 ACCOUNT_LOGOUT_REDIRECT_URL = "/"
 
-# allauth
-ACCOUNT_EMAIL_VERIFICATION = "none"
-# Identity comes from Google only: close the local username/password signup
-# form that allauth.urls otherwise exposes at /accounts/signup/ (it bypasses
-# the social adapter's domain/invite gate entirely).
+# allauth — two ways in, one admission gate (apps/common/auth_adapter.py,
+# docs/architecture/tenancy.md § Users). Google, or email + password + a second factor.
+# The adapter admits a password sign-in on the same rule as Google's, opens signup only to
+# the holder of a live invite, and sends only the mail the password flows need.
 ACCOUNT_ADAPTER = "apps.common.auth_adapter.CustomAccountAdapter"
-# NB: the two settings below are allauth>=65 names and are INERT on the
-# pinned 0.63.x. Kept for the eventual upgrade; they are NOT what closes
-# signup today — ACCOUNT_ADAPTER above is.
 ACCOUNT_LOGIN_METHODS = {"email"}
-ACCOUNT_SIGNUP_FIELDS = ["email*"]
+ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*", "password2*"]
+ACCOUNT_FORMS = {"signup": "apps.common.password_auth.InviteSignupForm"}
+# A password account must prove its mailbox, by a code typed into the SAME browser session
+# that signed up: a link could be clicked by the mailbox's owner on someone else's signup.
+ACCOUNT_EMAIL_VERIFICATION = "mandatory"
+ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED = True
+# Google vouches for its own addresses; its sign-in is unchanged.
+SOCIALACCOUNT_EMAIL_VERIFICATION = "none"
+# A reset proves the mailbox, not the second factor: it never signs anyone in.
+ACCOUNT_LOGIN_ON_PASSWORD_RESET = False
+# Reset and signup answer the same whether or not an account exists, and canopy never
+# mails an address that has no account ("someone tried to reset…" is abuse of the domain).
+ACCOUNT_PREVENT_ENUMERATION = True
+ACCOUNT_EMAIL_UNKNOWN_ACCOUNTS = False
+# Changing a password or a second factor needs a fresh proof: the password, a second
+# factor, or a Google sign-in in the last few minutes (`CustomAccountAdapter`). Never an
+# emailed code — the inbox is the reset channel, so it is the same factor as the password.
+ACCOUNT_REAUTHENTICATION_REQUIRED = True
+ACCOUNT_REAUTHENTICATION_METHODS = ("password", "mfa")
+# Mail the person when a password or a second factor of theirs changes.
+ACCOUNT_EMAIL_NOTIFICATIONS = True
+# Not the Site row's name: canopy never maintained it (templates/account/email/ say "Canopy" too).
+ACCOUNT_EMAIL_SUBJECT_PREFIX = "[Canopy] "
+ACCOUNT_RATE_LIMITS = {
+    "login": "30/m/ip",
+    # Failed attempts: per address (the brute-force bound) and per client IP. allauth.mfa
+    # spends this same limit, keyed per user, on every wrong second-factor code.
+    "login_failed": "10/m/ip,5/5m/key",
+    "reset_password": "20/m/ip,3/10m/key",
+    "reset_password_from_key": "20/m/ip",
+    "signup": "10/m/ip",
+    "confirm_email": "1/10s/key",
+    "change_password": "5/m/user",
+    "reauthenticate": "10/m/user",
+}
+# The second factor (allauth.mfa): an authenticator app with recovery codes, or a security
+# key / passkey. Never an emailed code, never a passkey as the whole sign-in, and no
+# "trust this browser" skip.
+MFA_SUPPORTED_TYPES = ["totp", "recovery_codes", "webauthn"]
+MFA_PASSKEY_LOGIN_ENABLED = False
+MFA_TRUST_ENABLED = False
+MFA_TOTP_ISSUER = "Canopy"
+MFA_WEBAUTHN_ALLOW_INSECURE_ORIGIN = DEBUG  # http://localhost only; production is https
 SOCIALACCOUNT_LOGIN_ON_GET = True
 SOCIALACCOUNT_ADAPTER = "apps.common.auth_adapter.CustomSocialAccountAdapter"
 SOCIALACCOUNT_PROVIDERS = {

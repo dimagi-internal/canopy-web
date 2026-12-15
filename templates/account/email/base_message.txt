@@ -1,0 +1,6 @@
+{% load i18n %}{% autoescape off %}Hello from Canopy.
+{% comment %}canopy's frame for allauth's mail (the Site row is not canopy's name; allauth's own text reads it).{% endcomment %}
+{% block content %}{% endblock content %}
+
+— Canopy
+{% endautoescape %}
