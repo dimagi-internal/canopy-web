@@ -16,6 +16,7 @@ import { CopyButton } from "canopy-ui/ui";
 import { cliLabel } from "@/lib/clis";
 import { slackLabel } from "@/lib/slackLinks";
 import { Row, Section } from "./SessionInfoRows";
+import { fleetMachineLabel, fleetMachinePath } from "./runnerEligibility";
 import { SessionContextSection, TurnContextNowSection, TurnRanAsView, type Loaded } from "./TurnContextSections";
 import { readableSessionTitle, UNTITLED_SESSION } from './sessionDisplayTitle'
 
@@ -232,6 +233,14 @@ export function SessionInfoPanel({ sessionId }: { sessionId: string }) {
                   label="Runner"
                   value={b.runner_name ? `${b.runner_name}${b.runner_kind ? ` (${b.runner_kind})` : ""} · ${s.runner_status ?? "?"}` : "unbound"}
                 />
+                {s.runner_fleet && (
+                  <Row
+                    label="Runner fleet"
+                    value={fleetMachineLabel(s.runner_fleet)}
+                    href={fleetMachinePath(s.runner_fleet)}
+                    testId="session-info-fleet"
+                  />
+                )}
                 <Row label="Host" value={b.host} />
                 <Row label="emdash project" value={b.emdash_project} mono />
                 <Row label="emdash task" value={b.session_key} mono copy />

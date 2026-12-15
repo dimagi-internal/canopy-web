@@ -86,6 +86,9 @@ export interface CreateSessionInput {
   // Directed placement: pin the session's turns to this runner from creation
   // (rather than the default assignment-cascade routing).
   runnerId?: string;
+  // Directed placement on a runner FLEET: the server picks its machine by the
+  // fleet's own rules and the chat stays there. Ignored with runnerId.
+  fleetId?: string;
   // The agent CLI the conversation runs on for its whole life ("claude-code" |
   // "codex"); omit for the agent's default.
   cli?: string;
@@ -109,6 +112,7 @@ export async function createSession(
       project: input.project ?? "",
       metadata: input.metadata ?? {},
       runner_id: input.runnerId ?? null,
+      ...(input.fleetId && !input.runnerId ? { fleet_id: input.fleetId } : {}),
       ...(input.cli ? { cli: input.cli } : {}),
       ...(conversationKey ? { conversation_key: conversationKey } : {}),
     }),
@@ -347,11 +351,14 @@ export type TransferResult = components["schemas"]["TransferOut"];
  * already waiting, 422 for a target the session can't move onto (already
  * there, or archived), 404 for an unknown runner or an unbound session.
  */
-export function transferSession(id: string, runner: string, brief = ""): Promise<TransferResult> {
+/** Move a session onto `target`: a runner's id, or `{ fleet }` for a runner fleet,
+ *  whose machine the server picks (never the one the session is on). */
+export function transferSession(id: string, target: string | { fleet: string }, brief = ""): Promise<TransferResult> {
+  const to = typeof target === "string" ? { runner: target } : { fleet: target.fleet };
   return request<TransferResult>(`/api/canopy-sessions/${encodeURIComponent(id)}/transfer`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ runner, brief }),
+    body: JSON.stringify({ ...to, brief }),
   });
 }
 

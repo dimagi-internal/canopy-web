@@ -1549,6 +1549,24 @@ def _gone(r: Runner, now: dt.datetime) -> bool:
     return r.last_heartbeat_at is None or now - r.last_heartbeat_at >= failover_after()
 
 
+def in_service(members: list[Runner]) -> list[Runner]:
+    """The members that take a chat now: in service (`power` on), online, not paused,
+    retired or leaving (`RunnerLeave`: being emptied for a replacement, which placement
+    refuses anyway). What fail-over moves a chat to, and what a chat started "on the
+    fleet" is placed on (`canopy_sessions.placement.fleet_member_for`): never a spare,
+    a machine being deleted, or one on its way out."""
+    leaving = set(RunnerLeave.objects.filter(runner__in=[m.pk for m in members])
+                  .values_list("runner_id", flat=True))
+    return [m for m in members if m.power == Runner.POWER_ON and m.status != Runner.RETIRED
+            and m.live_status == Runner.ONLINE and not m.paused and m.pk not in leaving]
+
+
+def loads(members: list[Runner]) -> dict:
+    """{runner pk: turns it is executing now}: the member with the fewest takes the
+    next chat, as fail-over moves one."""
+    return {m.pk: Turn.objects.filter(claimed_by=m, status__in=list(EXECUTING)).count() for m in members}
+
+
 def fail_over(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
     """Move each chat that is bound to a gone member runner and has a turn waiting to
     the live runner OF THE SAME TREE with the most room — never to another tree's
@@ -1572,14 +1590,10 @@ def fail_over(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
                             session__turns__status=Turn.QUEUED).distinct())
     if not bindings:
         return []
-    # Never onto a leaving member (`RunnerLeave`): placement refuses it.
-    leaving = set(RunnerLeave.objects.filter(runner__in=members).values_list("runner_id", flat=True))
-    targets = [m for m in members if m.pk not in gone and m.power == Runner.POWER_ON
-               and m.status != Runner.RETIRED and m.live_status == Runner.ONLINE and not m.paused
-               and m.pk not in leaving]
+    targets = in_service([m for m in members if m.pk not in gone])
     if not targets:
         return []  # the grow step is already bringing one in for these turns
-    load = {m.pk: Turn.objects.filter(claimed_by=m, status__in=list(EXECUTING)).count() for m in targets}
+    load = loads(targets)
     did = []
     for b in bindings:
         session = b.session

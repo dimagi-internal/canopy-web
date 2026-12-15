@@ -66,6 +66,10 @@ class SessionCreateIn(OwnershipFields):
     # session's FIRST send (as long as the session is still unbound) — see
     # send.send_message.
     runner_id: uuid.UUID | None = None
+    # Directed placement on a runner FLEET (`harness.fleets`) rather than one of its
+    # machines: the server picks the machine by the fleet's own rules
+    # (`placement.fleet_member_for`) and the chat stays on it. Ignored with `runner_id`.
+    fleet_id: uuid.UUID | None = None
     # What this session was opened from (apps/harness/schemas.ParentIn) — the
     # same as the X-Canopy-Parent-* headers. Optional, never checked.
     parent: ParentIn | None = None
@@ -119,7 +123,10 @@ class TransferIn(Schema):
     # The target runner's UUID. No "wait" spelling here — `place`'s "wait" means
     # "pin to where this session already is", which is the one thing a transfer
     # can never mean.
-    runner: str
+    runner: str = ""
+    # Or a runner FLEET: the server picks its machine (`placement.fleet_member_for`),
+    # never the one the session is on. One of `runner` and `fleet` is required.
+    fleet: uuid.UUID | None = None
     # What the new box should know beyond the work itself. The source's branch,
     # commits and uncommitted files travel as a snapshot (`handoff.py`) and the
     # prompt describes them server-side, so this carries only what no checkout
@@ -553,6 +560,18 @@ class SessionContentDeletedOut(Schema):
     turns: int
 
 
+class SessionRunnerFleetOut(Schema):
+    """The runner fleet a session runs on, and which of its machines."""
+    id: uuid.UUID
+    name: str
+    #: The fleet's own workspace: where its page is (`/settings/topology/fleets/{id}`).
+    workspace: str
+    #: The machine (EC2 instance) the session is on.
+    instance_id: str
+    #: The workspace tree the bound runner serves (a machine runs one runner per tree).
+    tree: str
+
+
 class SessionOut(Schema):
     # Set once its person deleted this session's words: the row stays and takes no more.
     content_deleted_at: dt.datetime | None = None
@@ -598,6 +617,10 @@ class SessionOut(Schema):
     #: `harness.whose_machine`).
     runner_host: str = ""
     runner_location: str | None = None
+    #: The runner fleet the bound runner is a machine of, None for any other runner
+    #: or none (`session_row._runner_fleet`): from the binding's current runner, so
+    #: it follows the session when a replacement moves it to another machine.
+    runner_fleet: SessionRunnerFleetOut | None = None
     #: Whose computer the bound runner is ("" for a cloud runner or none): what
     #: "Runs in" names (`Runner.owner_name`). Told only to the runner's owner and the
     #: workspace's operators (`harness.whose_machine`), "" for every other reader.

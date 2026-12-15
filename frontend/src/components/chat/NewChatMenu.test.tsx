@@ -208,3 +208,59 @@ describe('NewChatMenu as the one agent picker', () => {
     expect(createSession).toHaveBeenCalledWith({ agentSlug: 'hal', workspace: 'dimagi', runnerId: undefined })
   })
 })
+
+describe('NewChatMenu offers a runner fleet as one choice', () => {
+  const member = (id: string, instance: string, extra: Record<string, unknown> = {}) => ({
+    runner_id: id, runner_name: `dimagi-fleet-1-${instance}`, kind: 'cloud', online: true, ready: true,
+    rank: 0, fleet_id: 'f1', fleet_name: 'dimagi-fleet-1', instance_id: `i-${instance}`, in_service: true, ...extra,
+  })
+
+  function openAce() {
+    render(
+      <MemoryRouter>
+        <NewChatMenu agents={[ace]} runners={[]} target={{ kind: 'agent', agent: ace }} label=""
+                     title="New chat" onError={vi.fn()} onCreated={vi.fn()} />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByLabelText('New chat'))
+  }
+
+  it('lists the fleet once, never its spare or leaving machines, and starts on the fleet', async () => {
+    createSession.mockResolvedValue({ id: 'new', workspace: 'dimagi' } as ChatSession)
+    getAgentPinnableRunners.mockResolvedValueOnce([
+      member('m1', '0728ee16060fbf524'),
+      member('m2', '064104f5fb1d50fe9'),
+      member('m3', '022d62f0457d97855', { in_service: false, online: false }),
+      { runner_id: 'r1', runner_name: 'jj-mbp', kind: 'emdash', online: true, ready: true, rank: null,
+        fleet_id: null, fleet_name: '', instance_id: '', in_service: true },
+    ] as never)
+    openAce()
+    const select = (await screen.findByTestId('run-on-select')) as HTMLSelectElement
+    await waitFor(() => expect(select.options.length).toBeGreaterThan(1))
+    const texts = Array.from(select.options).map((o) => o.text)
+    expect(texts.filter((t) => t.includes('dimagi-fleet-1'))).toEqual(['● dimagi-fleet-1 · fleet'])
+    expect(texts.some((t) => t.includes('jj-mbp'))).toBe(true)
+    fireEvent.change(select, { target: { value: 'fleet:f1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask ACE' }))
+    await waitFor(() => expect(createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ agentSlug: 'ace', fleetId: 'f1', runnerId: undefined })))
+  })
+
+  it('lists its machines in service only when asked, to pick one yourself', async () => {
+    createSession.mockResolvedValue({ id: 'new', workspace: 'dimagi' } as ChatSession)
+    getAgentPinnableRunners.mockResolvedValueOnce([
+      member('m1', '0728ee16060fbf524'),
+      member('m3', '022d62f0457d97855', { in_service: false }),
+    ] as never)
+    openAce()
+    const select = (await screen.findByTestId('run-on-select')) as HTMLSelectElement
+    await waitFor(() => expect(select.options.length).toBe(2))
+    fireEvent.click(screen.getByTestId('run-on-machines'))
+    const texts = Array.from(select.options).map((o) => o.text.trim())
+    expect(texts).toEqual(['Auto', '● dimagi-fleet-1 · fleet', '↳ on 0728ee'])
+    fireEvent.change(select, { target: { value: 'm1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask ACE' }))
+    await waitFor(() => expect(createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ runnerId: 'm1', fleetId: undefined })))
+  })
+})

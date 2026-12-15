@@ -85,7 +85,8 @@ def _session_or_404(request: HttpRequest, session_id: uuid.UUID, *, write: bool 
     session = (
         readable_sessions(request, brain=brain and not write)
         .select_related("agent", "created_by", "runner_binding", "runner_binding__runner",
-                        "runner_binding__runner__owner")
+                        "runner_binding__runner__owner", "runner_binding__runner__fleet",
+                        "runner_binding__runner__fleet_tree")
         .annotate(_last_msg_at=transcript_read.last_message_at())
         .filter(pk=session_id)
         .first()
@@ -184,7 +185,8 @@ def _filtered_sessions(
         # (`session_row._brain_scrubbed`).
         _site_scoped(request, access.readable_sessions(request.user, workspace_slugs=slugs, brain=True))
         .select_related("agent", "created_by", "runner_binding", "runner_binding__runner",
-                        "owner_agent", "handoff_to", "runner_binding__runner__owner")
+                        "owner_agent", "handoff_to", "runner_binding__runner__owner", "runner_binding__runner__fleet",
+                        "runner_binding__runner__fleet_tree")
     )
     # Embedder filters: an embedder (e.g. ace-web) narrows the shared
     # session list to the sessions it cares about, keyed on the opaque

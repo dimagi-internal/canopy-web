@@ -13,7 +13,19 @@ import {
 import { createSession, type ChatSession } from '@/api/chat'
 import { getAgentPinnableRunners, getAgentRoutePreview, listMyAgents, type AgentOut, type AgentPinnableRunnerOut } from '@/api/agents'
 import { listRunners, type RunnerOut } from '@/api/harness'
-import { onlineSessionCapableRunners, repoChoices, runnerOptionLabel, type RepoChoice } from './runnerEligibility'
+import {
+  FLEET_VALUE_PREFIX,
+  fleetMemberInService,
+  fleetOptionLabel,
+  groupFleets,
+  machineOptionLabel,
+  onlineSessionCapableRunners,
+  parseRunnerChoice,
+  repoChoices,
+  runnerOptionLabel,
+  type FleetFields,
+  type RepoChoice,
+} from './runnerEligibility'
 import { scopedPath } from '../../lib/scopedLinks'
 import { cliLabel } from '../../lib/clis'
 import { CREATE_BUTTON, CreatePlus } from '@/components/CreateButton'
@@ -88,6 +100,8 @@ export function NewChatMenu({
   const [selectedRunnerId, setSelectedRunnerId] = useState('')
   // "" = the agent's default CLI; offered only when it is set up for more than one.
   const [selectedCli, setSelectedCli] = useState('')
+  // A runner fleet is one choice; its machines are listed only when asked for.
+  const [showMachines, setShowMachines] = useState(false)
 
   useEffect(() => {
     if (runnersProp !== undefined) return
@@ -139,6 +153,7 @@ export function NewChatMenu({
     setPending(null)
     setSelectedRunnerId('')
     setSelectedCli('')
+    setShowMachines(false)
   }, [])
 
   // pickAgent is an event handler, not an effect, so there's no cleanup
@@ -190,18 +205,35 @@ export function NewChatMenu({
 
   const confirmStart = useCallback(() => {
     if (!pending) return
-    const runnerId = selectedRunnerId || undefined
+    // A runner, or a fleet whose machine the server picks.
+    const { runnerId, fleetId } = parseRunnerChoice(selectedRunnerId)
     if (pending.kind === 'agent') {
       start({
         agentSlug: pending.agent.slug,
         workspace: pending.agent.workspace ?? undefined,
         runnerId,
+        fleetId,
         cli: selectedCli || undefined,
       })
     } else {
-      start({ project: pending.project.slug, workspace: pending.project.workspace ?? undefined, runnerId })
+      start({ project: pending.project.slug, workspace: pending.project.workspace ?? undefined, runnerId, fleetId })
     }
   }, [pending, selectedRunnerId, selectedCli, start])
+
+  // Whether the boxes on offer include a fleet: only then is "Pick a machine" offered.
+  const offersFleet = pending?.kind === 'agent'
+    ? agentRunnerOptions.some((r) => r.fleet_id && r.in_service !== false)
+    : projectRunnerOptions.some((r) => r.fleet_id && fleetMemberInService(r))
+  const toggleMachines = () => {
+    // Hiding the machines again leaves a chosen one's fleet chosen, not a hidden option.
+    if (showMachines) {
+      const options: readonly (FleetFields & { id?: string; runner_id?: string })[] =
+        pending?.kind === 'agent' ? agentRunnerOptions : projectRunnerOptions
+      const picked = options.find((r) => (r.runner_id ?? r.id) === selectedRunnerId)
+      if (picked?.fleet_id) setSelectedRunnerId(`${FLEET_VALUE_PREFIX}${picked.fleet_id}`)
+    }
+    setShowMachines((v) => !v)
+  }
 
   return (
     <DropdownMenu
@@ -278,14 +310,27 @@ export function NewChatMenu({
               >
                 <option value="">Auto</option>
                 {pending.kind === 'agent'
-                  ? <AgentRunnerOptions agent={pending.agent.name} runners={agentRunnerOptions} />
-                  : projectRunnerOptions.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        ● {runnerOptionLabel(r)}
-                      </option>
-                    ))}
+                  ? <AgentRunnerOptions agent={pending.agent.name} runners={agentRunnerOptions} showMachines={showMachines} />
+                  : <ChoiceOptions
+                      runners={projectRunnerOptions}
+                      inService={fleetMemberInService}
+                      showMachines={showMachines}
+                      id={(r) => r.id}
+                      label={(r) => `● ${runnerOptionLabel(r)}`}
+                    />}
               </select>
             </label>
+            )}
+            {showRunOn && offersFleet && (
+              <button
+                type="button"
+                onClick={toggleMachines}
+                className="self-start text-[11px] text-muted-foreground hover:text-foreground"
+                data-testid="run-on-machines"
+                title="A fleet picks its machine for you. List its machines to choose one yourself."
+              >
+                {showMachines ? 'Hide machines' : 'Pick a machine…'}
+              </button>
             )}
             {showRunOn && pending.kind === 'agent' && selectedRunnerId === '' && autoSummary && (
               <div className="text-[11px] text-muted-foreground" data-testid="run-on-auto">
@@ -331,21 +376,74 @@ export function NewChatMenu({
 }
 
 
-/** The agent's runner order, then the other boxes the caller may choose — each
- *  group only when it has a box, so an agent with no order reads as one list. */
-function AgentRunnerOptions({ agent, runners }: { agent: string; runners: readonly AgentPinnableRunnerOut[] }) {
-  const option = (r: AgentPinnableRunnerOut) => (
-    <option key={r.runner_id} value={r.runner_id}>
-      {r.online ? '●' : '○'} {r.runner_name}
-    </option>
-  )
-  const ordered = runners.filter((r) => r.rank != null)
-  const others = runners.filter((r) => r.rank == null)
-  if (!ordered.length || !others.length) return <>{runners.map(option)}</>
+/**
+ * A picker's options: each runner by itself, and each runner fleet ONCE ("dimagi-fleet-1
+ * · fleet", value `fleet:<id>`: the server picks its machine). With `showMachines` a
+ * fleet's machines follow it ("↳ on 0728ee"), to choose one yourself. Machines that do
+ * not take a chat now (a spare, one being deleted or leaving) are never offered.
+ */
+function ChoiceOptions<T extends FleetFields>({
+  runners,
+  inService,
+  showMachines,
+  id,
+  label,
+}: {
+  runners: readonly T[]
+  inService: (r: T) => boolean
+  showMachines: boolean
+  id: (r: T) => string
+  label: (r: T) => string
+}) {
   return (
     <>
-      <optgroup label={`${agent}'s runner order`}>{ordered.map(option)}</optgroup>
-      <optgroup label="Other runners you can use">{others.map(option)}</optgroup>
+      {groupFleets(runners, inService).flatMap((e) =>
+        e.kind === 'runner'
+          ? [<option key={id(e.runner)} value={id(e.runner)}>{label(e.runner)}</option>]
+          : [
+              <option key={`fleet-${e.fleet.id}`} value={`${FLEET_VALUE_PREFIX}${e.fleet.id}`}>
+                ● {fleetOptionLabel(e.fleet.name)}
+              </option>,
+              ...(showMachines
+                ? e.fleet.members.map((m) => (
+                    <option key={id(m)} value={id(m)}>
+                      {'\u00a0\u00a0\u00a0'}↳ {machineOptionLabel(m)}
+                    </option>
+                  ))
+                : []),
+            ],
+      )}
+    </>
+  )
+}
+
+
+/** The agent's runner order, then the other boxes the caller may choose — each
+ *  group only when it has a box, so an agent with no order reads as one list. A
+ *  fleet is one choice, in the order when any of its machines is. */
+function AgentRunnerOptions({ agent, runners, showMachines }: {
+  agent: string
+  runners: readonly AgentPinnableRunnerOut[]
+  showMachines: boolean
+}) {
+  const ranked = new Set(runners.filter((r) => r.rank != null).map((r) => r.fleet_id || r.runner_id))
+  const inOrder = (r: AgentPinnableRunnerOut) => ranked.has(r.fleet_id || r.runner_id)
+  const options = (rows: readonly AgentPinnableRunnerOut[]) => (
+    <ChoiceOptions
+      runners={rows}
+      inService={(r) => r.in_service !== false}
+      showMachines={showMachines}
+      id={(r) => r.runner_id}
+      label={(r) => `${r.online ? '●' : '○'} ${r.runner_name}`}
+    />
+  )
+  const ordered = runners.filter(inOrder)
+  const others = runners.filter((r) => !inOrder(r))
+  if (!ordered.length || !others.length) return options(runners)
+  return (
+    <>
+      <optgroup label={`${agent}'s runner order`}>{options(ordered)}</optgroup>
+      <optgroup label="Other runners you can use">{options(others)}</optgroup>
     </>
   )
 }

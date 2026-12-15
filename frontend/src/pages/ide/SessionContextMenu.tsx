@@ -3,7 +3,14 @@ import { clsx } from 'clsx'
 import type { ChatSession } from '@/api/chat'
 import type { RunnerOut } from '@/api/harness'
 import { closeIntent } from '@/components/chat/closeAction'
-import { onlineSessionCapableRunners, runnerOptionLabel } from '@/components/chat/runnerEligibility'
+import {
+  fleetMemberInService,
+  fleetOptionLabel,
+  groupFleets,
+  machineOptionLabel,
+  onlineSessionCapableRunners,
+  runnerOptionLabel,
+} from '@/components/chat/runnerEligibility'
 import { deleteConsequence, handedToMe } from './ideTree'
 import { listTitle } from '@/components/chat/privateConversation'
 import { UNTITLED_SESSION } from '@/components/chat/sessionDisplayTitle'
@@ -22,6 +29,8 @@ export type IdeAction =
   | { kind: 'open-desktop'; href: string }
   | { kind: 'stop' }
   | { kind: 'transfer'; runner: RunnerOut }
+  /** Onto a runner fleet: the server picks its machine, never the one it is on. */
+  | { kind: 'transfer-fleet'; fleet: { id: string; name: string } }
   | { kind: 'archive' }
   | { kind: 'unarchive' }
   | { kind: 'close' }
@@ -112,6 +121,8 @@ export function SessionContextMenu({
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ left: x, top: y })
   const [transferOpen, setTransferOpen] = useState(false)
+  // The fleet whose machines are listed under it ("pick a machine"), if any.
+  const [machinesOpen, setMachinesOpen] = useState<string | null>(null)
 
   // Keep the menu on screen when opened near the bottom or right edge.
   useLayoutEffect(() => {
@@ -122,7 +133,7 @@ export function SessionContextMenu({
       left: Math.max(4, Math.min(x, window.innerWidth - width - 4)),
       top: Math.max(4, Math.min(y, window.innerHeight - height - 4)),
     })
-  }, [x, y, transferOpen])
+  }, [x, y, transferOpen, machinesOpen])
 
   useEffect(() => {
     const away = (e: Event) => {
@@ -159,13 +170,15 @@ export function SessionContextMenu({
   const targets = onlineSessionCapableRunners(runners, session.runner_requirements).filter(
     (r) => r.name !== session.runner_name,
   )
+  // Each runner by itself, each fleet once; a fleet's machines only on request.
+  const entries = groupFleets(targets, fleetMemberInService)
   // Mirrors the server's own refusals (transfer_requests.request): nothing to
   // move off an unbound session, and an archived one cannot move.
   const transferBlocked = !session.runner_name
     ? 'This session has no runner to move off'
     : archived
       ? 'Archived sessions cannot move'
-      : targets.length === 0
+      : entries.length === 0
         ? 'No other online, session-capable runner is eligible'
         : null
 
@@ -241,17 +254,56 @@ export function SessionContextMenu({
       </Item>
       {transferOpen && !transferBlocked && (
         <div className="mb-1 ml-3 border-l border-border pl-1">
-          {targets.map((r) => (
-            <Item
-              key={r.id}
-              onClick={() => onAction({ kind: 'transfer', runner: r })}
-              title={r.host}
-              testId={`ide-menu-transfer-${r.id}`}
-            >
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-hidden />
-              <span className="truncate">{runnerOptionLabel(r)}</span>
-            </Item>
-          ))}
+          {entries.map((e) =>
+            e.kind === 'runner' ? (
+              <Item
+                key={e.runner.id}
+                onClick={() => onAction({ kind: 'transfer', runner: e.runner })}
+                title={e.runner.host}
+                testId={`ide-menu-transfer-${e.runner.id}`}
+              >
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-hidden />
+                <span className="truncate">{runnerOptionLabel(e.runner)}</span>
+              </Item>
+            ) : (
+              <div key={`fleet-${e.fleet.id}`}>
+                <div className="flex items-center">
+                  <Item
+                    onClick={() => onAction({ kind: 'transfer-fleet', fleet: { id: e.fleet.id, name: e.fleet.name } })}
+                    title="The fleet picks one of its machines in service"
+                    testId={`ide-menu-transfer-fleet-${e.fleet.id}`}
+                  >
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-hidden />
+                    <span className="truncate">{fleetOptionLabel(e.fleet.name)}</span>
+                  </Item>
+                  <button
+                    type="button"
+                    onClick={() => setMachinesOpen((o) => (o === e.fleet.id ? null : e.fleet.id))}
+                    title="Pick one of its machines yourself"
+                    aria-label={`Machines of ${e.fleet.name}`}
+                    data-testid={`ide-menu-transfer-machines-${e.fleet.id}`}
+                    className="shrink-0 rounded px-1.5 text-[11px] text-muted-foreground hover:bg-muted"
+                  >
+                    {machinesOpen === e.fleet.id ? '▾' : '▸'}
+                  </button>
+                </div>
+                {machinesOpen === e.fleet.id && (
+                  <div className="ml-3 border-l border-border pl-1">
+                    {e.fleet.members.map((m) => (
+                      <Item
+                        key={m.id}
+                        onClick={() => onAction({ kind: 'transfer', runner: m })}
+                        title={m.name}
+                        testId={`ide-menu-transfer-${m.id}`}
+                      >
+                        <span className="truncate">{machineOptionLabel(m)}</span>
+                      </Item>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ),
+          )}
         </div>
       )}
       {!archived && session.ownership === 'managed' && (

@@ -36,6 +36,7 @@ import { scopedPath } from '@/lib/scopedLinks'
 import { SessionInfoPanel } from '@/components/chat/SessionInfoPanel'
 import { AddRepoToRunnerDialog } from '@/components/supervisor/AddRepoToRunnerDialog'
 import { useCloseReview } from './useCloseReview'
+import { fleetChipLabel, runnerChips, runnerFilterRows, type RunnerChip } from './runnerChips'
 import { useAuth } from '@/auth/AuthProvider'
 import { IdeTree, MODE_LABEL, STATE_LABEL, StateDot, sessionLabel } from './SessionTree'
 import { LIST_LIMIT, POLL_MS, useIdeData } from './useIdeData'
@@ -48,7 +49,6 @@ import {
   childLinks,
   collapsedIds,
   deleteConsequence,
-  runnerKey,
   sessionBelow,
   type IdeMode,
   type IdeState,
@@ -62,8 +62,6 @@ import {
  * It shows data, not verdicts: every filter is a plain on/off toggle over a
  * reported field, and nothing ranks one session above another.
  */
-
-type RunnerChip = { key: string; name: string; status: string | null; host: string; count: number }
 
 function runnerOnline(status: string | null): boolean {
   return status === 'online'
@@ -125,28 +123,10 @@ export function IdePage() {
   }, [setRailHidden])
 
   // Every runner you can see, plus any a visible session is bound to (a
-  // teammate's box you cannot list), plus "no runner" for web chats.
-  const chips = useMemo<RunnerChip[]>(() => {
-    const byKey = new Map<string, RunnerChip>()
-    for (const r of runners) {
-      if (r.status === 'retired') continue
-      byKey.set(r.id, { key: r.id, name: r.name, status: r.status, host: r.host, count: 0 })
-    }
-    for (const s of sessions) {
-      if (!filters.archived && s.status === 'archived') continue
-      const key = runnerKey(s)
-      const chip =
-        byKey.get(key) ??
-        (key === NO_RUNNER
-          ? { key, name: 'no runner', status: null, host: '', count: 0 }
-          : { key, name: s.runner_name ?? key, status: s.runner_status ?? null, host: s.runner_host ?? '', count: 0 })
-      chip.count += 1
-      byKey.set(key, chip)
-    }
-    return [...byKey.values()].sort(
-      (a, b) => Number(b.key !== NO_RUNNER) - Number(a.key !== NO_RUNNER) || a.name.localeCompare(b.name),
-    )
-  }, [runners, sessions, filters.archived])
+  // teammate's box you cannot list), plus "no runner" for web chats; a runner
+  // fleet is one row with its runners under it (`runnerChips`).
+  const chips = useMemo(() => runnerChips(runners, sessions, filters.archived), [runners, sessions, filters.archived])
+  const runnerRows = useMemo(() => runnerFilterRows(chips), [chips])
 
   const tree = useMemo(() => buildTree(sessions, filters, undefined, me), [sessions, filters, me])
   // What each folder's + starts a session with: the agent of that name, else a
@@ -213,13 +193,21 @@ export function IdePage() {
       ...f,
       hiddenRunners: f.hiddenRunners.includes(key) ? f.hiddenRunners.filter((k) => k !== key) : [...f.hiddenRunners, key],
     }))
-  // Alt-click: show only this runner, or everything again if it already is.
-  const soloRunner = (key: string) =>
+  // A fleet's row switches all its runners: on if any is off, else all off.
+  const toggleRunners = (keys: readonly string[]) =>
     setFilters((f) => {
-      const others = chips.map((c) => c.key).filter((k) => k !== key)
-      const alreadySolo = !f.hiddenRunners.includes(key) && others.every((k) => f.hiddenRunners.includes(k))
+      const anyOff = keys.some((k) => f.hiddenRunners.includes(k))
+      const rest = f.hiddenRunners.filter((k) => !keys.includes(k))
+      return { ...f, hiddenRunners: anyOff ? rest : [...rest, ...keys] }
+    })
+  // Alt-click: show only this runner (or fleet), or everything again if it already is.
+  const soloRunners = (keys: readonly string[]) =>
+    setFilters((f) => {
+      const others = chips.map((c) => c.key).filter((k) => !keys.includes(k))
+      const alreadySolo = keys.every((k) => !f.hiddenRunners.includes(k)) && others.every((k) => f.hiddenRunners.includes(k))
       return { ...f, hiddenRunners: alreadySolo ? [] : others }
     })
+  const soloRunner = (key: string) => soloRunners([key])
   const toggleState = (k: IdeState) => setFilters((f) => ({ ...f, states: { ...f.states, [k]: f.states[k] === false } }))
   const toggleMode = (k: IdeMode) => setFilters((f) => ({ ...f, modes: { ...f.modes, [k]: !f.modes[k] } }))
   const toggleLinks = (sessionId: string) =>
@@ -322,6 +310,17 @@ export function IdePage() {
         case 'stop': {
           const r = await stopSession(s.id)
           setNote({ text: r.cancelled ? `Stopped “${label(s)}”` : `Asked ${s.runner_name ?? 'its runner'} to interrupt “${label(s)}”`, error: false })
+          break
+        }
+        case 'transfer-fleet': {
+          const r = await transferSession(s.id, { fleet: a.fleet.id })
+          setNote({
+            text:
+              r.status === 'moved'
+                ? `Moved “${label(s)}” to ${r.runner || a.fleet.name}`
+                : `Transfer to ${a.fleet.name} is waiting on ${r.approvers?.join(', ') || 'its admin'}`,
+            error: false,
+          })
           break
         }
         case 'transfer': {
@@ -482,28 +481,49 @@ export function IdePage() {
             <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
               Runners · Alt-click to show only one
             </DropdownMenuLabel>
-            {chips.map((c) => (
-              <DropdownMenuCheckboxItem
-                key={c.key}
-                checked={!filters.hiddenRunners.includes(c.key)}
-                onClick={(e) => (e.altKey ? soloRunner(c.key) : toggleRunner(c.key))}
-                data-testid={`ide-runner-${c.key}`}
-                title={[c.name, c.host, c.status].filter(Boolean).join(' · ')}
-                className="text-[12px]"
-              >
-                {c.key !== NO_RUNNER && (
-                  <span
-                    aria-hidden
-                    className={clsx(
-                      'mr-1.5 h-1.5 w-1.5 shrink-0 rounded-full',
-                      runnerOnline(c.status) ? 'bg-success' : 'bg-muted-foreground/50',
-                    )}
+            {runnerRows.map((row) => {
+              if (row.kind === 'runner') {
+                const c = row.chip
+                return (
+                  <RunnerFilterItem
+                    key={c.key}
+                    testId={`ide-runner-${c.key}`}
+                    checked={!filters.hiddenRunners.includes(c.key)}
+                    onClick={(alt) => (alt ? soloRunner(c.key) : toggleRunner(c.key))}
+                    title={[c.name, c.host, c.status].filter(Boolean).join(' · ')}
+                    dot={c.key === NO_RUNNER ? undefined : runnerOnline(c.status)}
+                    label={c.name}
+                    count={c.count}
                   />
-                )}
-                <span className="min-w-0 flex-1 truncate">{c.name}</span>
-                <span className="ml-2 text-[11px] tabular-nums text-muted-foreground">{c.count}</span>
-              </DropdownMenuCheckboxItem>
-            ))}
+                )
+              }
+              const keys = row.chips.map((c) => c.key)
+              return [
+                <RunnerFilterItem
+                  key={`fleet-${row.id}`}
+                  testId={`ide-fleet-${row.id}`}
+                  checked={keys.some((k) => !filters.hiddenRunners.includes(k))}
+                  onClick={(alt) => (alt ? soloRunners(keys) : toggleRunners(keys))}
+                  title={`Runner fleet ${row.name}: ${row.chips.length} runner${row.chips.length === 1 ? '' : 's'}`}
+                  dot={runnerOnline(row.status)}
+                  label={`${row.name} · fleet`}
+                  count={row.count}
+                />,
+                ...row.chips.map((c: RunnerChip) => (
+                  <RunnerFilterItem
+                    key={c.key}
+                    testId={`ide-runner-${c.key}`}
+                    checked={!filters.hiddenRunners.includes(c.key)}
+                    onClick={(alt) => (alt ? soloRunner(c.key) : toggleRunner(c.key))}
+                    title={[c.name, c.host, c.status].filter(Boolean).join(' · ')}
+                    dot={runnerOnline(c.status)}
+                    label={fleetChipLabel(c)}
+                    count={c.count}
+                    indent
+                  />
+                )),
+              ]
+            })}
             <DropdownMenuSeparator />
             <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">Approval mode</DropdownMenuLabel>
             {(['manual', 'auto', 'none'] as IdeMode[]).map((k) => (
@@ -695,3 +715,45 @@ export function IdePage() {
 }
 
 export default IdePage
+
+
+/** One row of the Filters menu's runner list: a runner, a fleet, or a fleet's runner (indented). */
+function RunnerFilterItem({
+  testId,
+  checked,
+  onClick,
+  title,
+  dot,
+  label,
+  count,
+  indent,
+}: {
+  testId: string
+  checked: boolean
+  onClick: (alt: boolean) => void
+  title: string
+  /** Online (green) or not; undefined for "no runner", which has no dot. */
+  dot?: boolean
+  label: string
+  count: number
+  indent?: boolean
+}) {
+  return (
+    <DropdownMenuCheckboxItem
+      checked={checked}
+      onClick={(e) => onClick(e.altKey)}
+      data-testid={testId}
+      title={title}
+      className={clsx('text-[12px]', indent && 'pl-9')}
+    >
+      {dot !== undefined && (
+        <span
+          aria-hidden
+          className={clsx('mr-1.5 h-1.5 w-1.5 shrink-0 rounded-full', dot ? 'bg-success' : 'bg-muted-foreground/50')}
+        />
+      )}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span className="ml-2 text-[11px] tabular-nums text-muted-foreground">{count}</span>
+    </DropdownMenuCheckboxItem>
+  )
+}

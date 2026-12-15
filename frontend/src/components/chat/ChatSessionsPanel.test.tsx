@@ -45,6 +45,10 @@ function agentRunner(id: string, overrides: Partial<AgentPinnableRunnerOut> = {}
     rank: 1,
     online: true,
     ready: true,
+    fleet_id: null,
+    fleet_name: '',
+    instance_id: '',
+    in_service: true,
     ...overrides,
   }
 }
@@ -91,6 +95,10 @@ function fleetRunner(id: string, overrides: Partial<RunnerOut> = {}): RunnerOut 
     egress_allow: [],
     egress_forced: false,
     fleet_name: '',
+    fleet_id: null,
+    fleet_workspace: '',
+    fleet_tree: '',
+    leaving: false,
     instance_id: '',
     power: 'on',
     roots: ['dimagi'], spans_trees: false,

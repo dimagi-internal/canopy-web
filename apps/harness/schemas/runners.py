@@ -478,6 +478,16 @@ class RunnerOut(Schema):
     # instance ("" for any other runner), and where the scaler has it — on /
     # stopped (a spare in the warm pool, or being deleted) / waking / held.
     fleet_name: str = ""
+    # The fleet's id and its own workspace (where its page is), and the workspace tree
+    # this member serves: a machine runs one runner per tree, so two runners of one
+    # machine differ only here. None / "" for any other runner.
+    fleet_id: uuid.UUID | None = None
+    fleet_workspace: str = ""
+    fleet_tree: str = ""
+    # On its way out (`RunnerLeave`): emptied for a replacement, or by a person. It
+    # takes no new chat, so a picker leaves it out. Stamped by `GET /runners/` and
+    # `GET /runners/{id}/`; False on every other route.
+    leaving: bool = False
     instance_id: str = ""
     power: str = "on"
     power_changed_at: dt.datetime | None = None
@@ -539,6 +549,22 @@ class RunnerOut(Schema):
     def resolve_fleet_name(obj) -> str:
         # Only a member reads its fleet (one query each); every other runner is "".
         return obj.fleet.name if getattr(obj, "fleet_id", None) else ""
+
+    @staticmethod
+    def resolve_fleet_workspace(obj) -> str:
+        return obj.fleet.workspace_id if getattr(obj, "fleet_id", None) else ""
+
+    @staticmethod
+    def resolve_fleet_tree(obj) -> str:
+        if not getattr(obj, "fleet_id", None):
+            return ""
+        return obj.fleet_tree.workspace_id if obj.fleet_tree_id else obj.fleet.workspace_id
+
+    @staticmethod
+    def resolve_leaving(obj) -> bool:
+        # Stamped by the fleet list and the one-runner read (one query for every
+        # row); False elsewhere (the heartbeat reply, which only the box reads).
+        return bool(getattr(obj, "_leaving", False))
 
     @staticmethod
     def resolve_only_agents(obj) -> list[str]:

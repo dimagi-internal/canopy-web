@@ -237,9 +237,20 @@ def transfer(request: HttpRequest, session_id: uuid.UUID, payload: TransferIn):
     # Its writers, or an admin of the box it is on (`access.may_move`).
     if not access.may_move(request.user, session):
         raise HttpError(403, "you can read this session but not move it")
+    runner_value = payload.runner
+    if payload.fleet is not None and not runner_value:
+        # Onto a runner fleet: its rules pick the machine, never the one it is on.
+        binding = getattr(session, "runner_binding", None)
+        member = placement.fleet_member_for(session, payload.fleet,
+                                            exclude=binding.runner_id if binding else None)
+        if member is None:
+            raise HttpError(422, "no other machine of that runner fleet can take this session right now")
+        runner_value = str(member.pk)
+    if not runner_value:
+        raise HttpError(422, "name a runner or a runner fleet to move it to")
     try:
         req, moved = transfer_requests.request(
-            session=session, runner_value=payload.runner, brief=payload.brief,
+            session=session, runner_value=runner_value, brief=payload.brief,
             user=request.user, initiator=who.for_request(request, via="transfer"),
             cli=payload.cli or "",
         )

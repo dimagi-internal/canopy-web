@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { RunnerOut } from '@/api/harness'
 import type { ChatSession, TransferResult } from '@/api/chat'
 
-const transferSession = vi.fn<(id: string, runner: string, brief?: string) => Promise<TransferResult>>()
+const transferSession = vi.fn<(id: string, runner: string | { fleet: string }, brief?: string) => Promise<TransferResult>>()
 const listRunners = vi.fn<() => Promise<RunnerOut[]>>()
 
 vi.mock('@/api/chat', () => ({ transferSession }))
@@ -161,5 +161,48 @@ describe('TransferSessionMenu', () => {
     await waitFor(() => expect(onResult).toHaveBeenCalledWith(
       null, 'a turn is executing — stop the session first',
     ))
+  })
+})
+
+describe('TransferSessionMenu offers a runner fleet as one choice', () => {
+  const member = (id: string, instance: string, overrides: Partial<RunnerOut> = {}) =>
+    runner(id, {
+      name: `dimagi-fleet-1-${instance}`, kind: 'cloud', fleet_id: 'f1', fleet_name: 'dimagi-fleet-1',
+      instance_id: `i-${instance}`, power: 'on', leaving: false, ...overrides,
+    })
+
+  it('lists the fleet once and never a spare, deleting or leaving machine', async () => {
+    listRunners.mockResolvedValue([
+      member('m1', '0728ee16060fbf524'),
+      member('m2', '064104f5fb1d50fe9'),
+      member('m3', '022d62f0457d97855', { power: 'stopped' }),
+      member('m4', '045459acadd351330', { leaving: true }),
+    ])
+    render(<TransferSessionMenu session={session()} onResult={vi.fn()} />)
+    fireEvent.click(screen.getByTestId('transfer-session-s1'))
+    const select = (await screen.findByTestId('transfer-runner-select')) as HTMLSelectElement
+    await waitFor(() =>
+      expect(Array.from(select.options).map((o) => o.textContent)).toEqual(['Pick a runner', 'dimagi-fleet-1 · fleet']),
+    )
+    fireEvent.click(screen.getByTestId('transfer-machines'))
+    expect(Array.from(select.options).map((o) => o.textContent?.trim())).toEqual(
+      ['Pick a runner', 'dimagi-fleet-1 · fleet', '↳ on 064104', '↳ on 0728ee'])
+  })
+
+  it('moves the session onto the fleet, which picks the machine', async () => {
+    listRunners.mockResolvedValue([member('m1', '0728ee16060fbf524')])
+    transferSession.mockResolvedValue({
+      session_id: 's1', runner: 'dimagi-fleet-1-0728ee16060fbf524', transferred_from: 'Laptop', index_offset: 3,
+      turn_id: 't1', status: 'moved', request_id: null, approvers: [],
+    })
+    render(<TransferSessionMenu session={session()} onResult={vi.fn()} />)
+    fireEvent.click(screen.getByTestId('transfer-session-s1'))
+    const select = (await screen.findByTestId('transfer-runner-select')) as HTMLSelectElement
+    await waitFor(() => expect(select.options.length).toBe(2))
+    fireEvent.change(select, { target: { value: 'fleet:f1' } })
+    await act(async () => {
+      fireEvent.click(screen.getByText('Transfer'))
+    })
+    expect(transferSession).toHaveBeenCalledWith('s1', { fleet: 'f1' }, '')
   })
 })

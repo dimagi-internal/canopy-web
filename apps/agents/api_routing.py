@@ -24,7 +24,7 @@ from ninja.errors import HttpError
 from apps.api.auth import session_auth
 from apps.api.errors import refusals
 from apps.api.route_gates import gate
-from apps.harness import clis, routing, routing_audit, turn_asker
+from apps.harness import clis, fleets, routing, routing_audit, turn_asker
 from apps.harness import runners as harness_runners
 from apps.harness.actors import ACTORLESS_ORIGINS, actor_of, normalize_actor
 from apps.harness.models import Runner, RunnerAssignment, Turn, WorkspaceRunnerOrder, agent_turns_q
@@ -272,7 +272,7 @@ def list_agent_pinnable_runners(request: HttpRequest, slug: str) -> list[AgentPi
     runners = [
         r for r in Runner.objects.filter(owner__isnull=False)
         .exclude(status=Runner.RETIRED).exclude(kind=Runner.COMPUTER)
-        .select_related("owner").prefetch_related("enrollments")
+        .select_related("owner", "fleet").prefetch_related("enrollments")
         if r.session_capable()
     ]
     tenants = runner_tenant_slugs_of(runners)
@@ -294,9 +294,14 @@ def list_agent_pinnable_runners(request: HttpRequest, slug: str) -> list[AgentPi
              else [r.pk for r in getattr(inherited_orders([agent.pk]).get(agent.pk), "runners", [])])
     rank = {rid: i for i, rid in enumerate(order)}
     runners.sort(key=lambda r: (rank.get(r.pk, len(rank)), r.live_status != r.ONLINE, r.name))
+    members = [r for r in runners if r.fleet_id]
+    serving = {r.pk for r in fleets.in_service(members)}
     return [
         AgentPinnableRunnerOut(runner_id=r.pk, runner_name=r.name, kind=r.kind,
-                               online=r.live_status == r.ONLINE, ready=r.ready, rank=rank.get(r.pk))
+                               online=r.live_status == r.ONLINE, ready=r.ready, rank=rank.get(r.pk),
+                               fleet_id=r.fleet_id, fleet_name=r.fleet.name if r.fleet_id else "",
+                               instance_id=r.instance_id,
+                               in_service=not r.fleet_id or r.pk in serving)
         for r in runners
     ]
 @router.get("/{slug}/route-preview", response=AgentRoutePreviewOut,
