@@ -47,3 +47,24 @@ updates:
     labels:
       - "dependencies"
     open-pull-requests-limit: 2
+
+  # The Dockerfile's base images are pinned by digest for the same reason as the
+  # actions above (a floating tag changed the OS under a rebuild once), and a digest
+  # pin rots the same way: it stops getting Debian security fixes. One grouped PR a
+  # week moves them. Only the root Dockerfile; the runner's images are not here.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # Digests (and patch tags) only: moving Python 3.13 or Node 22 is a decision, not a chore.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      base-images:
+        patterns: ["*"]
+    commit-message:
+      prefix: "deps"
+    labels:
+      - "dependencies"
+    open-pull-requests-limit: 2

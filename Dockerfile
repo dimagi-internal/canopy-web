@@ -2,7 +2,7 @@
 # Docker Hub: the deploy runner pulls anonymously, and Docker Hub answers that with
 # 429 rate limits and 504s on auth.docker.io. Same images, same tags.
 # ─── Stage 1: build the React SPA ────────────────────────────────────
-FROM public.ecr.aws/docker/library/node:22-slim AS frontend-build
+FROM public.ecr.aws/docker/library/node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS frontend-build
 WORKDIR /app/frontend
 COPY frontend/package*.json ./
 # The npm WORKSPACES must exist before `npm ci`, or it cannot link them and any
@@ -47,7 +47,7 @@ RUN if [ -n "$CARRY_ASSETS_FROM" ]; then \
 # Static HTML served at / to signed-out visitors (config/public_site.py). Its own
 # stage and lockfile: it shares nothing with the SPA, which is what lets it move
 # to its own host later.
-FROM public.ecr.aws/docker/library/node:22-slim AS site-build
+FROM public.ecr.aws/docker/library/node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS site-build
 WORKDIR /app/site
 COPY site/package*.json ./
 RUN npm ci
@@ -56,7 +56,12 @@ RUN npm run build
 
 
 # ─── Stage 2: Python runtime ─────────────────────────────────────────
-FROM public.ecr.aws/docker/library/python:3.13-slim
+# Pinned by release AND digest. The bare `3.13-slim` tag floats across Debian releases (it
+# moved bookworm -> trixie), so what OS a rebuild got depended on the day. Trixie is
+# deliberate: OpenSSL 3.5, which negotiates the post-quantum hybrid X25519MLKEM768, and
+# Python's ssl module links the system libssl. Dependabot (docker ecosystem,
+# .github/dependabot.yml) moves the digests; the node stages below are pinned the same way.
+FROM public.ecr.aws/docker/library/python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 # No Node or Claude Code CLI here: canopy-web makes no model calls of its own
 # (agents run on runners), so there is no in-process `claude -p` backend.
@@ -140,3 +145,11 @@ EXPOSE 8000
 CMD ["uvicorn", "config.asgi:application", "--host", "0.0.0.0", "--port", "8000", \
      "--ws-ping-interval", "5", "--ws-ping-timeout", "20", "--no-access-log", \
      "--timeout-keep-alive", "620"]
+
+# The DB TLS probe (config/db_tls.py): one extra connection with sslmode=verify-full and
+# one `DB_TLS_PROBE alias=default ok=...` line in CloudWatch, backgrounded so it never
+# delays or fails the boot. `exec "$@"` then runs the CMD above, so uvicorn stays PID 1 and
+# still receives ECS's SIGTERM. (The finished probe stays a zombie under uvicorn, which
+# does not reap: one defunct process, no resources.) Delete this ENTRYPOINT once
+# DB_SSLMODE=verify-full is live.
+ENTRYPOINT ["sh", "-c", "(python manage.py db_tls_check --no-fail || true) & exec \"$@\"", "--"]
