@@ -396,22 +396,33 @@ jobs:
               *) echo "::error::upload of $2 failed: $err"; return 1 ;;
             esac
           }
+          # Actions runs this with `bash -e`: a bare `put …; rc=$?` would exit on the
+          # first non-zero return before the case below ever saw it.
+          uploaded=0
           for f in dist/*.dmg dist/*.app.zip dist/*.exe; do
             case "$f" in
               *.dmg) ct=application/x-apple-diskimage ;;
               *.zip) ct=application/zip ;;
               *.exe) ct=application/vnd.microsoft.portable-executable ;;
             esac
-            put "$f" "$prefix/$(basename "$f")" "$ct"; rc=$?
-            if [ "$rc" -eq 3 ]; then
+            rc=0; put "$f" "$prefix/$(basename "$f")" "$ct" || rc=$?
+            if [ "$rc" -eq 3 ] && [ "$uploaded" -eq 0 ]; then
               echo "::notice::runner release $SHA is already published (s3://$RELEASES_BUCKET/$prefix/$(basename "$f") exists) — nothing uploaded. Dispatch with force=true to rebuild and overwrite it."
               echo "### Skipped: \`$SHA\` already published" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
+            if [ "$rc" -eq 3 ]; then
+              # A platform that failed its smoke test the first time passed on a re-run:
+              # its files are new, but the published manifest does not list them, so
+              # laptops on that platform get no update until it is rewritten.
+              echo "::error::$SHA was already published without some platforms ($(basename "$f") exists, but this run uploaded $uploaded new file(s)). Dispatch this workflow with force=true so manifest.json lists every platform."
+              exit 1
+            fi
             [ "$rc" -eq 0 ] || exit 1
+            uploaded=$((uploaded + 1))
           done
           # LAST: until this exists the server treats the sha as unbuilt (404).
-          put manifest.json "$prefix/manifest.json" application/json; rc=$?
+          rc=0; put manifest.json "$prefix/manifest.json" application/json || rc=$?
           if [ "$rc" -eq 3 ]; then
             echo "::error::artifacts were new but manifest.json already existed for $SHA — re-run with force=true so the manifest matches the uploaded bytes."
             exit 1
