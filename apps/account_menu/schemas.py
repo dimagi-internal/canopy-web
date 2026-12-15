@@ -53,6 +53,8 @@ class AccountMenuEntryOut(Schema):
     local_app: str = ""
     local_item: str = ""
     app_key: str = ""
+    #: Where the app that adds it is set up: a local app's own page, or the workspace app.
+    settings_path: str = ""
 
 
 class AccountMenuOut(Schema):
@@ -81,10 +83,13 @@ class MenuOrderIn(Schema):
     ids: list[str]
 
 
-class AddableAppOut(Schema):
-    """A workspace app you can open, and whether it is in your menu."""
-    workspace: str
-    workspace_name: str
-    key: str
-    name: str
+class MenuAvailableOut(Schema):
+    """Something you can have in your menu, and whether it is there now."""
+    id: str
+    kind: Literal["local", "workspace"]
+    label: str
+    #: The app it comes from.
+    source: str
+    #: Where it comes from: "On your computers" for a local app's item, else the workspace's name.
+    group: str
     in_menu: bool

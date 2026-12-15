@@ -367,13 +367,13 @@ def resolve(inst: LocalAppInstallation) -> dict:
     return {"version": version, "needs_acceptance": needs_acceptance, "changes": changes, "refusal": refusal}
 
 
-def menu_items(user) -> list[tuple[LocalAppInstallation, dict]]:
-    """The account-menu items this person's apps add, each once however many computers
-    have the app. An item shows while its `shown_when` setting is on; an app with no
-    released version left adds nothing. Read from the newest release, since an item is
-    not part of what they accepted."""
+def menu_offers(user) -> list[tuple[LocalAppInstallation, dict, bool]]:
+    """Every account-menu item this person's apps offer, each once however many computers have the app, and
+    whether it is on: an item with an on/off setting (`shown_when`) is on while that setting is, one without is
+    always offered on. An app with no released version left offers nothing. Read from the newest release, since an
+    item is not part of what they accepted."""
     seen: set[tuple[str, str]] = set()
-    out: list[tuple[LocalAppInstallation, dict]] = []
+    out: list[tuple[LocalAppInstallation, dict, bool]] = []
     newest: dict[str, LocalAppSubmission | None] = {}
     rows = LocalAppInstallation.objects.filter(user=user).select_related("template").order_by("template__name", "id")
     for inst in rows:
@@ -385,14 +385,33 @@ def menu_items(user) -> list[tuple[LocalAppInstallation, dict]]:
             continue
         spec = top.manifest.get("settings") or {}
         for item in top.manifest.get("menu") or []:
+            if (key, item["key"]) in seen:
+                continue
+            seen.add((key, item["key"]))
             switch = item.get("shown_when") or ""
-            if switch and inst.settings.get(switch, (spec.get(switch) or {}).get("default")) is not True:
-                continue
-            if (inst.template.key, item["key"]) in seen:
-                continue
-            seen.add((inst.template.key, item["key"]))
-            out.append((inst, item))
+            on = not switch or inst.settings.get(switch, (spec.get(switch) or {}).get("default")) is True
+            out.append((inst, item, on))
     return out
+
+
+def menu_items(user) -> list[tuple[LocalAppInstallation, dict]]:
+    """The account-menu items this person's apps add: the ones that are on (`menu_offers`)."""
+    return [(inst, item) for inst, item, on in menu_offers(user) if on]
+
+
+def set_menu_item(user, app: str, item_key: str, on: bool) -> bool:
+    """Turn an item's on/off setting on or off, on every computer that has the app. False when the item has no
+    such setting (its app always offers it), so the caller keeps it in or out of the menu itself."""
+    offer = next(((inst, item) for inst, item, _ in menu_offers(user)
+                  if (inst.template.key, item["key"]) == (app, item_key)), None)
+    if offer is None:
+        raise Refused("that item isn't one your apps offer", 404)
+    switch = offer[1].get("shown_when") or ""
+    if not switch:
+        return False
+    for inst in LocalAppInstallation.objects.filter(user=user, template__key=app):
+        configure(inst, {switch: on}, user)
+    return True
 
 
 def agent_slug(inst: LocalAppInstallation, version: LocalAppSubmission) -> str:

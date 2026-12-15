@@ -162,7 +162,7 @@ PERSON_ONLY: dict[str, str] = {
     r"^POST /api/meetings/[^/]+/follow-up$": "asking an agent for help with a meeting",
     r"^POST /api/local-apps/store/apps/[^/]+/install$": "installing an app on the person's computer",
     r"^PUT /api/account-menu/local/[^/]+/[^/]+/agents$": "the agents the person's apps may reach",
-    r"^(PUT /api/account-menu/order|(PUT|DELETE) /api/account-menu/workspace-apps/[^/]+/[^/]+)$":
+    r"^(PUT /api/account-menu/order|(PUT|DELETE) /api/account-menu/entries/[^/]+)$":
         "what the person's own account menu holds",
     r"^(PATCH /api/local-apps/installations/[^/]+|POST /api/local-apps/installations/[^/]+/accept)$":
         "what the person agreed to for an app on their computer",
