@@ -169,6 +169,20 @@ describe("the fleet page's Agents", () => {
     expect(only({ kind: 'member', target: 'k1' })).toBe(false)
     await waitFor(() => expect(screen.getByTestId('fleet-agent-ada').textContent).toContain('Can open its secrets'))
   })
+  it('says when an agent has no vault key yet, and offers Give access only to someone who can set it up', async () => {
+    api.listFleetAgents.mockResolvedValue([
+      agent({ slug: 'neo', name: 'Neo', status: 'no_key', can_give: false, granters: ['owner@example.com'],
+              detail: "No one has set up neo's vault key yet, so no keeper can pass it on." }),
+      agent({ slug: 'rivet', name: 'Rivet', status: 'no_key', can_give: true }),
+    ])
+    show()
+    const neo = await screen.findByTestId('fleet-agent-neo')
+    expect(neo.textContent).toContain('No vault key yet')
+    expect(neo.textContent).not.toContain('Being passed on')
+    expect(screen.queryByTestId('fleet-agent-give-neo')).toBeNull()
+    expect(screen.getByTestId('fleet-agent-rivet').textContent).toContain('you can set it up')
+    expect(screen.getByTestId('fleet-agent-give-rivet')).toBeTruthy()
+  })
 })
 
 describe('the page of a machine being replaced', () => {

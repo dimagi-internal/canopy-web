@@ -265,6 +265,8 @@ class RunnerFleetAgentOut(Schema):
     #: ready (every machine can open them, now and after replacements) / waiting (the
     #: caller gives the fleet access once, or a keeper is passing it on) / needs_person
     #: (someone else in the agent's vault has to act first; `detail` says who and what).
+    #: / no_key (the agent's vault has no key yet, so no keeper can pass one on; `detail` says
+    #: who can set it up).
     status: str
     #: The caller can give access now: they manage the agent's vault and hold its key.
     can_give: bool = False

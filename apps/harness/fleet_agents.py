@@ -22,6 +22,8 @@ from .routing import ServingFacts
 from .routing_serving import agents_routed_to_of
 
 READY, WAITING, NEEDS_PERSON = "ready", "waiting", "needs_person"
+#: The agent's vault has no key yet (kv 0) and some secret is not sealed to the fleet.
+NO_KEY = "no_key"
 
 
 def agents_of(fleet, user) -> list[dict]:
@@ -81,10 +83,12 @@ def _row(agent, holder, jkt: str, keys: list, facts, user, has_keyset: bool) -> 
                  key=lambda k: (k.runner.power != Runner.POWER_ON, k.runner.name))[0]
     row["key"] = key.pk
     ms = vault_members.members(vault)
+    manages = vault_members.is_admin(vault_members.role_of(vault, user)) and agent.is_admin(user)
+    if not kv:
+        return _no_key_yet(row, agent, ms, user, manages, has_keyset)
     held, _ = zk.copies(agent)
     row["granters"] = [e for e in vault_members.granters(ms, held) if e]
-    manages = vault_members.is_admin(vault_members.role_of(vault, user)) and agent.is_admin(user)
-    has_copy = kv == 0 or zk.my_wrap(agent, user) is not None
+    has_copy = zk.my_wrap(agent, user) is not None
     row["can_give"] = bool(manages and has_keyset and has_copy)
     if zk.wrap_route(agent, key) == "keeper":
         row["status"] = WAITING
@@ -108,6 +112,58 @@ def _row(agent, holder, jkt: str, keys: list, facts, user, has_keyset: bool) -> 
     row["detail"] = (f"{why}. A person who holds it ({who}) opens this page and gives the fleet access, "
                      "with one passkey touch.")
     return row
+
+
+def _no_key_yet(row: dict, agent, ms: dict, user, manages: bool, has_keyset: bool) -> dict:
+    """The agent's vault has no key yet (kv 0): each secret is sealed straight to the people
+    and machines that could read it when it was saved, and this fleet's machines were not
+    among them. No keeper can pass on a key that does not exist, so nothing happens by
+    itself. Giving access here first MAKES the key in the browser, opening every stored
+    secret with the giver's own key: only someone every secret was sealed to can do it
+    (anyone else's attempt fails before anything is written). Who that is comes from the
+    sealed entries' recipients, which are public."""
+    from apps.agents.credentials import vault_members  # noqa: PLC0415 — agents imports harness
+
+    openers = _opens_every_secret(agent)
+    makers = [e for e in vault_members.granters(ms, openers) if e]
+    row["granters"] = makers
+    row["status"] = NO_KEY
+    row["can_give"] = bool(manages and has_keyset and user.pk in openers)
+    if row["can_give"]:
+        row["detail"] = (f"No one has set up {agent.slug}'s vault key yet, so no keeper can pass it on. "
+                         "Giving access sets it up from your copy of its secrets; the fleet then has it on "
+                         "every machine.")
+        return row
+    owner = getattr(agent.owner, "email", "") or "its owner"
+    if makers:
+        who = ", ".join(makers[:3])
+        row["detail"] = (f"No one has set up {agent.slug}'s vault key yet, so no keeper can pass it on. "
+                         f"Only someone its secrets were saved for can set it up: {who} opens this page "
+                         "and gives the fleet access (or uses Give access on the agent's vault page). "
+                         "After that the fleet gets it automatically.")
+    else:
+        row["detail"] = (f"No one has set up {agent.slug}'s vault key yet, and no one who manages its vault "
+                         f"can open every one of its secrets. {owner} saves its secrets again on the agent's "
+                         "vault page, which seals them to this fleet's machines too.")
+    return row
+
+
+def _opens_every_secret(agent) -> set[int]:
+    """The people every stored (non-delegated) secret of a kv-0 agent is sealed to: who can
+    open all of them to make the vault key. Empty when one is not sealed at all."""
+    from apps.agents.credentials.zk_seal import is_sealed, sealed_targets  # noqa: PLC0415 — agents imports harness
+    from apps.agents.models import AgentCredential  # noqa: PLC0415 — as above
+
+    people: set[int] | None = None
+    for value in (AgentCredential.objects.filter(agent=agent).exclude(account="delegated")
+                  .values_list("value_zk", flat=True)):
+        if not is_sealed(value):
+            return set()
+        mine = {int(t) for kind, t in sealed_targets(value) if kind == "member" and str(t).isdecimal()}
+        people = mine if people is None else people & mine
+        if not people:
+            return set()
+    return people or set()
 
 
 def _why_none(agent, holder, keys: list) -> str:
