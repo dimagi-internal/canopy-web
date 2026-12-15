@@ -174,7 +174,7 @@ def _put_pins(request, runner_id, vault, payload: VaultKeeperPinsIn) -> VaultKee
         raise zk_problem(zk.ZkError(404, "no_such_vault", "no such vault"))
     try:
         out = vault_keeper.put_pins(runner, vault, kv=payload.kv, expected_version=payload.expected_version,
-                                    value=payload.value)
+                                    value=payload.value, client=request.headers.get("X-Canopy-Client", ""))
     except zk.ZkError as exc:
         raise zk_problem(exc) from exc
     return VaultKeeperPinsOut(**out)

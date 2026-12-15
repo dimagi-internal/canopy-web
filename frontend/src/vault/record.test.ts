@@ -41,3 +41,22 @@ describe('writeRecord after a key succession', () => {
     expect(put2).not.toHaveBeenCalled()
   })
 })
+
+describe('writeRecord over an unsigned record', () => {
+  it('signs a sequence above the stored version, so keepers that saw an earlier signed one accept it', async () => {
+    const vk = zk.randomBytes(32)
+    const me = await unlocked('7')
+    // A signed record a keeper accepted at some sequence was later replaced by an unsigned one:
+    // its own numbering is gone, but the stored version kept counting every write.
+    const unsigned = await zk.encryptValue(vk, '42', '~keeper-pins', 1,
+      JSON.stringify({ v: 1, people: { '9': { jkt: 'abc', email: 'x@example.com' } } }))
+    const s = { agent: 'a', agent_id: '42', kv: 1, wraps: [], pending: [],
+                pins: { value: unsigned, kv: 1, version: 43 } } as unknown as ZkStateOut
+    const put = putter()
+    expect(await writeRecord(s, vk, me, () => {}, put, async () => s)).toBe(true)
+    const rec = JSON.parse(await zk.decryptValue(vk, '42', '~keeper-pins', 1, put.mock.calls[0][0].value))
+    expect(rec.v).toBe(2)
+    expect(rec.body.seq).toBe(44)
+    expect(rec.body.people['9'].role).toBe('member')
+  })
+})
