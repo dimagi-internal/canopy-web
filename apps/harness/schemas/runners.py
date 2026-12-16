@@ -10,7 +10,7 @@ from canopy_sdk import contract
 from ninja import Schema
 from pydantic import Field
 
-from .. import canopy_release, runner_refresh
+from .. import canopy_release, runner_behind, runner_refresh
 from .. import clis as cli_vocab
 from ..runner_requirements import is_sensitive_data_box
 
@@ -147,12 +147,52 @@ class RefreshChangeOut(Schema):
     after: str = ""
 
 
+class RefreshUpdatingOut(Schema):
+    name: str
+    have: str
+    want: str
+
+
+class RunnerBehindPartOut(Schema):
+    # `runner code` or `canopy CLI`.
+    name: str
+    have: str
+    want: str
+    # The heartbeat that first showed it behind; null for a box not stamped yet.
+    since: dt.datetime | None = None
+    # Runner code: days between the commit it runs and the one shipped.
+    days: float | None = None
+    # canopy CLI: releases between the two.
+    releases: int | None = None
+    how_far: str = ""
+
+
+class RunnerBehindOut(Schema):
+    """What this box is behind on and since when (`runner_behind.signal`)."""
+
+    parts: list[RunnerBehindPartOut]
+    since: dt.datetime | None = None
+    summary: str
+
+
+def behind_out(runner) -> RunnerBehindOut | None:
+    b = runner_behind.signal(runner)
+    if b is None:
+        return None
+    return RunnerBehindOut(
+        parts=[RunnerBehindPartOut(name=p.name, have=p.have, want=p.want, since=p.since, days=p.days,
+                                   releases=p.releases, how_far=p.how_far()) for p in b.parts],
+        since=b.since, summary=b.summary())
+
+
 class RunnerRefreshOut(Schema):
     """Where this runner's Refresh is (`runner_refresh.status`): `none`, `pending`
     with what it waits on (`offline`, `busy`, `floor`; empty = its next
-    heartbeat), or `done` with what changed since it was asked."""
+    heartbeat), `updating` when it bootstrapped but a part (runner code, canopy
+    CLI) is still behind what shipped, named in `updating`, or `done` with what
+    changed since it was asked."""
 
-    state: Literal["none", "pending", "done"]
+    state: Literal["none", "pending", "updating", "done"]
     requested_at: dt.datetime | None = None
     requested_by: str = ""
     waiting_on: list[Literal["offline", "busy", "floor"]] = []
@@ -162,6 +202,7 @@ class RunnerRefreshOut(Schema):
     took_seconds: int | None = None
     changes: list[RefreshChangeOut] = []
     problems: list[str] = []
+    updating: list[RefreshUpdatingOut] = []
 
 
 class RunnerFlagsIn(Schema):
@@ -416,6 +457,9 @@ class RunnerOut(Schema):
     canopy_plugin_version: str | None = None
     # The CLI is strictly older than `expected_canopy_version`; null when either is unknown.
     canopy_behind: bool | None = None
+    # What it is behind on (runner code, canopy CLI), how far and since when; null
+    # when current or unknown.
+    behind: RunnerBehindOut | None = None
     # `v`: the runner's sync version (`runner_sync`). A box that reads `sync` asks
     # `GET /runners/{id}/sync` when this differs from the version it last synced.
     sync_version: int = 0
@@ -627,7 +671,8 @@ class RunnerOut(Schema):
         return sorted(contract.RUNNER_FLAGS)
     refresh_requested_at: dt.datetime | None = None
     # Asked to refresh and has not bootstrapped since. The runner reads this off
-    # its own heartbeat reply — the durable request, not a frame.
+    # its own heartbeat reply — the durable request, not a frame — so it drops at the
+    # bootstrap, before the runner code arrives; a person reads `refresh.state`.
     refresh_pending: bool | None = None
     # The same request as a person reads it — what it waits on, or what it changed.
     refresh: RunnerRefreshOut | None = None
@@ -724,6 +769,10 @@ class RunnerOut(Schema):
         if not (canopy_release.parse(have) and canopy_release.parse(want)):
             return None
         return canopy_release.behind(have, want)
+
+    @staticmethod
+    def resolve_behind(obj) -> RunnerBehindOut | None:
+        return behind_out(obj) if hasattr(obj, "code_behind_since") else None
 
     @staticmethod
     def resolve_workspace(obj) -> str | None:

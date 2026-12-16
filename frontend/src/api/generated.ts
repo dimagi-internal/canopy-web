@@ -47241,6 +47241,29 @@ export interface components {
             readonly repo_url: string;
         };
         /**
+         * TopologyBehindPartOut
+         * @description One program a runner is behind on (`harness.runner_behind.Part`).
+         */
+        readonly TopologyBehindPartOut: {
+            /** Name */
+            readonly name: string;
+            /** Have */
+            readonly have: string;
+            /** Want */
+            readonly want: string;
+            /** Since */
+            readonly since?: string | null;
+            /** Days */
+            readonly days?: number | null;
+            /** Releases */
+            readonly releases?: number | null;
+            /**
+             * How Far
+             * @default
+             */
+            readonly how_far: string;
+        };
+        /**
          * TopologyFollowsOut
          * @description An agent with no default order of its own follows `workspace`'s. Runners
          *     in that order the agent cannot use are listed here, not routed: laptops
@@ -47373,6 +47396,11 @@ export interface components {
              * @default
              */
             readonly expected_code_sha: string;
+            /**
+             * Behind
+             * @default []
+             */
+            readonly behind: readonly components["schemas"]["TopologyBehindPartOut"][];
             /**
              * Agents
              * @default []
@@ -51748,6 +51776,47 @@ export interface components {
              */
             readonly after: string;
         };
+        /** RefreshUpdatingOut */
+        readonly RefreshUpdatingOut: {
+            /** Name */
+            readonly name: string;
+            /** Have */
+            readonly have: string;
+            /** Want */
+            readonly want: string;
+        };
+        /**
+         * RunnerBehindOut
+         * @description What this box is behind on and since when (`runner_behind.signal`).
+         */
+        readonly RunnerBehindOut: {
+            /** Parts */
+            readonly parts: readonly components["schemas"]["RunnerBehindPartOut"][];
+            /** Since */
+            readonly since?: string | null;
+            /** Summary */
+            readonly summary: string;
+        };
+        /** RunnerBehindPartOut */
+        readonly RunnerBehindPartOut: {
+            /** Name */
+            readonly name: string;
+            /** Have */
+            readonly have: string;
+            /** Want */
+            readonly want: string;
+            /** Since */
+            readonly since?: string | null;
+            /** Days */
+            readonly days?: number | null;
+            /** Releases */
+            readonly releases?: number | null;
+            /**
+             * How Far
+             * @default
+             */
+            readonly how_far: string;
+        };
         /**
          * RunnerCliOut
          * @description One agent CLI on a box, as the server reads its report (`clis.reported`).
@@ -51850,6 +51919,7 @@ export interface components {
             readonly canopy_plugin_version?: string | null;
             /** Canopy Behind */
             readonly canopy_behind?: boolean | null;
+            readonly behind?: components["schemas"]["RunnerBehindOut"] | null;
             /**
              * Sync Version
              * @default 0
@@ -52043,14 +52113,16 @@ export interface components {
          * RunnerRefreshOut
          * @description Where this runner's Refresh is (`runner_refresh.status`): `none`, `pending`
          *     with what it waits on (`offline`, `busy`, `floor`; empty = its next
-         *     heartbeat), or `done` with what changed since it was asked.
+         *     heartbeat), `updating` when it bootstrapped but a part (runner code, canopy
+         *     CLI) is still behind what shipped, named in `updating`, or `done` with what
+         *     changed since it was asked.
          */
         readonly RunnerRefreshOut: {
             /**
              * State
              * @enum {string}
              */
-            readonly state: "none" | "pending" | "done";
+            readonly state: "none" | "pending" | "updating" | "done";
             /** Requested At */
             readonly requested_at?: string | null;
             /**
@@ -52084,6 +52156,11 @@ export interface components {
              * @default []
              */
             readonly problems: readonly string[];
+            /**
+             * Updating
+             * @default []
+             */
+            readonly updating: readonly components["schemas"]["RefreshUpdatingOut"][];
         };
         /** RunnerIn */
         readonly RunnerIn: {

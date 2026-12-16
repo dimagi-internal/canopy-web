@@ -5,6 +5,7 @@ import { Section } from '@/components/objectPage/settingsLayout'
 import { RunnerDrills } from '@/components/supervisor/RunnerDrills'
 import { RunnerHealth } from '@/components/supervisor/RunnerHealth'
 import { RunnerRefreshStatus } from '@/components/supervisor/RunnerRefresh'
+import { RunnerBehindNotice } from '@/components/runners/RunnerBehind'
 import { RunnerTransfers } from '@/components/supervisor/RunnerTransfers'
 import type { RunnerOutletContext } from './RunnerPage'
 import { Td, Th, Tr } from '@/components/DataTable'
@@ -84,6 +85,8 @@ export function RunnerOverview({ runner, agents }: RunnerOutletContext): JSX.Ele
       <AlertList scope={`runner:${runner.id}`} hideEmpty className="mb-6" />
       {/* A Refresh someone asked for: what it waits on, or what it changed. */}
       <RunnerRefreshStatus runner={runner} />
+      {/* Behind what shipped (runner code, canopy CLI): how far and since when. */}
+      <RunnerBehindNotice parts={runner.behind?.parts} kind={runner.kind} />
       <Section id="about" title="About">
         <RunnerFacts runner={runner} />
       </Section>

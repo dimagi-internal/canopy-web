@@ -265,6 +265,13 @@ class Runner(models.Model):
     # today's direction-less "different" rather than going quiet, since a runner
     # too old to report this is the one most likely to be genuinely behind.
     code_committed_at = models.BigIntegerField(default=0)
+    # When this box was first SEEN behind what shipped — its runner code
+    # (`runner_behind.code_behind`) and its canopy CLI (`canopy_release.behind`) —
+    # stamped by its heartbeat and cleared when it catches up (`runner_behind.stamp`).
+    # NULL is "not behind" or unknown. A seen-since, not a shipped-since: a box that
+    # was dark when the release landed is behind from the beat that shows it.
+    code_behind_since = models.DateTimeField(null=True, blank=True)
+    canopy_behind_since = models.DateTimeField(null=True, blank=True)
     # Moves whenever canopy-web records work this box owes (`apps/harness/runner_sync.py`):
     # the ETag of `GET /runners/{id}/sync` and the `v` on its heartbeat reply and
     # doorbell frames. Only `runner_sync.bump` writes it (an F() increment); `save`

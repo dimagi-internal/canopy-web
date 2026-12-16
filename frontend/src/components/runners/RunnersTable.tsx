@@ -9,6 +9,7 @@ import { statusTone } from '@/pages/runnerTopology'
 import { fixHref } from '@/components/supervisor/RunnerHealth'
 import { runnerHref, scopedPath } from '../../lib/scopedLinks'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { behindLine, behindShort } from './RunnerBehind'
 
 // THE RUNNER TABLE — one table for Health and Topology → Runners, over the
 // topology's own runner rows (`harness.topology.build`). Facts and states only:
@@ -92,7 +93,9 @@ export function RunnersTable({ runners, workspace, open: openProp, onOpen }: Pro
                   {!r.ready && <span className="text-muted-foreground"> · not ready</span>}
                 </Td>
                 <Td density="none" tone="secondary" nowrap>
-                  {r.code_current === true ? 'current' : r.code_current === false ? <span className="text-warning">update pending</span> : 'unknown'}
+                  {(r.behind ?? []).length > 0
+                    ? <span className="text-warning" data-testid="runner-behind-cell">{behindShort(r.behind ?? [])}</span>
+                    : r.code_current === true ? 'current' : r.code_current === false ? 'differs' : 'unknown'}
                 </Td>
                 <Td density="none" tone="secondary" nowrap data-testid="runner-checks"
                     title={r.problems.map((p) => p.name).join(', ') || undefined}>
@@ -174,6 +177,9 @@ function RunnerDetail({ runner: r, workspace }: { runner: TopologyRunnerOut; wor
         <dt className="text-muted-foreground">Code</dt>
         <dd className="text-foreground-secondary">
           runs <span className="font-mono">{short(r.code_sha)}</span>, server expects <span className="font-mono">{short(r.expected_code_sha)}</span>
+          {(r.behind ?? []).map((p) => (
+            <span key={p.name} className="block text-warning" data-testid="runner-behind-detail">{behindLine(p, now)}</span>
+          ))}
           {r.code_current === false && <span className="block text-muted-foreground">It updates itself within about 30 minutes, after any turn in flight; still behind after that, it raises an alert.</span>}
         </dd>
         <dt className="text-muted-foreground">Its own checks</dt>

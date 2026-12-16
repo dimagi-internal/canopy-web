@@ -25,7 +25,7 @@ from django.utils import timezone
 from apps.api.errors import TYPE_CONFLICT, ProblemError
 
 from . import clis as cli_vocab
-from . import mail_coalesce, runner_refresh, runner_sync, sensitivity, turn_snapshot
+from . import mail_coalesce, runner_behind, runner_refresh, runner_sync, sensitivity, turn_snapshot
 from .channels import email as email_channel
 from .claim import DEFAULT_LEASE_SECONDS
 from .dispatch_approval import KEY as DISPATCH_APPROVAL_KEY
@@ -636,6 +636,9 @@ def heartbeat(
         fields.append("health")
         if was_pending and not runner.refresh_requested():
             discharged = True
+    # How long the box has been behind what shipped (`runner_behind`): after its code
+    # and health are in hand, so both halves are this beat's.
+    fields += runner_behind.stamp(runner, now)
     if mailboxes_readable is not None:
         # Lowercased and de-duplicated here, not trusted from the wire: the
         # doorbell compares against `InboundMailbox.address` case-insensitively.
