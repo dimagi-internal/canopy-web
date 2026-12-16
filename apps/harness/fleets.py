@@ -1629,6 +1629,22 @@ def in_service(members: list[Runner]) -> list[Runner]:
     return [m for m in up if not lag[m.pk] or (m.fleet_tree_id, m.owner_id) not in current]
 
 
+def yields_to_current(runner: Runner) -> bool:
+    """Should this fleet member leave a ROUTED turn (not pinned to it, not of a session it
+    holds) to a sibling: it is behind the deployed code (`fleet_replacements.behind`) and a
+    current member of its tree and owner is in service (`in_service`) to take it. The claim's
+    counterpart of `in_service`'s rule for chats. Never strands a turn: with no current member
+    of its tree (every box for a few minutes after a deploy) the behind one still claims.
+    False for any runner that is no fleet's member (laptops, standalone boxes). Asked once per
+    claim, only by a fleet member: one query, for its tree's other members in service."""
+    if runner.fleet_id is None or not fleet_replacements.behind(runner):
+        return False
+    siblings = list(Runner.objects.filter(fleet_id=runner.fleet_id, fleet_tree_id=runner.fleet_tree_id,
+                                          owner_id=runner.owner_id, power=Runner.POWER_ON)
+                    .exclude(status=Runner.RETIRED).exclude(pk=runner.pk))
+    return any(not fleet_replacements.behind(m) for m in in_service(siblings))
+
+
 def loads(members: list[Runner]) -> dict:
     """{runner pk: turns it is executing now}: the member with the fewest takes the
     next chat, as fail-over moves one."""
