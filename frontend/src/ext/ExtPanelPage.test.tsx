@@ -130,6 +130,18 @@ describe('the side panel on a matching tab', () => {
   })
 })
 
+describe("the panel's Sign-ins", () => {
+  it('ends the list of apps with the sign-in choice, and saves the way the person picks', async () => {
+    choicesApi.setConnectionChoices.mockImplementation(async (patch: { signin_path?: string }) =>
+      ({ signin_path: patch.signin_path ?? 'canopy_web', gmail_mode: { 'dimagi/sales': 'local' } }) as never)
+    panel(OTHER)
+    const section = await screen.findByTestId('panel-signin-choice')
+    expect(section.textContent).toContain('How your apps reach Google and Salesforce')
+    fireEvent.click(screen.getByRole('radio', { name: /Through the Dimagi Canopy extension/ }))
+    await waitFor(() => expect(choicesApi.setConnectionChoices).toHaveBeenCalledWith({ signin_path: 'extension' }))
+  })
+})
+
 describe('siteHost', () => {
   it('names a site and nothing else', () => {
     expect(siteHost('https://example.com/x')).toBe('example.com')

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { listBrowserHome, type BrowserHomeApp } from '@/api/workspaceApps'
 import { Td, Tr } from '@/components/DataTable'
-import { appRef, myChoices, type Choices, type SigninPath } from '@/connections/choices'
+import { appRef, myChoices, type Choices } from '@/connections/choices'
 import type { Mode } from '@/dynamicViews/protocol'
-import { ExtensionSignins } from './ExtensionSignins'
+import { SigninPathChoice } from './SigninPathChoice'
 
 /** The anchor the panel's "Change" link lands on (`ext/ExtPanelPage.tsx::SETTINGS_PATH`). */
 export const SECTION_ID = 'apps-on-this-computer'
@@ -14,8 +14,9 @@ const GMAIL_HOST = 'mail.google.com'
  * systems, kept on canopy-web (`connections/choices.ts`) so the extension's panel and a canopy tab agree.
  *
  * - How apps reach Google and Salesforce: through the Dimagi Canopy extension (sign in once per computer) or
- *   through canopy-web (Allow when asked). Both are complete; neither is a fallback for the other. With the
- *   extension chosen, `ExtensionSignins` shows this computer's sign-ins (the `extensionStatus` slot, for tests).
+ *   through canopy-web (Allow when asked). Both are complete; neither is a fallback for the other. Shown here
+ *   read-only (`SigninPathChoice`): the person chooses it, and signs in, in the extension's side panel. With the
+ *   extension chosen, this computer's sign-ins show without buttons (the `extensionStatus` slot, for tests).
  * - Gmail beside the side panel, per app with a Gmail page: Local (the Gmail tab) or Server
  *   (docs/architecture/local-and-server-modes.md).
  */
@@ -50,20 +51,7 @@ export function AppsOnThisComputerPanel({ extensionStatus }: { extensionStatus?:
       </div>
       {error && <p className="text-[13px] text-destructive">{error}</p>}
 
-      <fieldset className="space-y-2">
-        <legend className="text-[13px] font-semibold text-foreground">How your apps reach Google and Salesforce</legend>
-        <Choice<SigninPath> name="signin-path" value="canopy_web" current={choices.signin_path}
-          onPick={(v) => save(myChoices.setSigninPath(v))}
-          label="Through canopy-web"
-          hint="Allow Google or Salesforce when an app asks. Works on any computer or phone." />
-        <Choice<SigninPath> name="signin-path" value="extension" current={choices.signin_path}
-          onPick={(v) => save(myChoices.setSigninPath(v))}
-          label="Through the Dimagi Canopy extension"
-          hint="Sign in once per computer, in the extension. canopy-web holds no sign-in of yours; a computer without the extension uses canopy-web's way." />
-        {choices.signin_path === 'extension'
-          && (extensionStatus ?? <ExtensionSignins extensionIds={choices.extension_ids ?? []}
-            signins={choices.browser_signins ?? []} apps={apps ?? []} />)}
-      </fieldset>
+      <SigninPathChoice editable={false} apps={apps ?? []} extensionStatus={extensionStatus} />
 
       <section className="space-y-2">
         <h3 className="text-[13px] font-semibold text-foreground">Gmail beside the side panel</h3>
@@ -98,20 +86,6 @@ export function gmailRows(apps: readonly BrowserHomeApp[], choices: Choices): { 
     if (!rows.some((r) => r.ref === ref)) rows.push({ ref, name: ref })
   }
   return rows
-}
-
-function Choice<T extends string>({ name, value, current, onPick, label, hint }: {
-  name: string; value: T; current: T; onPick: (v: T) => void; label: string; hint: string
-}) {
-  return (
-    <label className="flex cursor-pointer items-start gap-2 text-sm">
-      <input type="radio" name={name} value={value} checked={current === value} onChange={() => onPick(value)} className="mt-1" />
-      <span>
-        <span className="text-foreground">{label}</span>
-        <span className="block text-[12px] text-muted-foreground">{hint}</span>
-      </span>
-    </label>
-  )
 }
 
 function ModePicker({ app, mode, onPick }: { app: string; mode: Mode; onPick: (m: Mode) => void }) {

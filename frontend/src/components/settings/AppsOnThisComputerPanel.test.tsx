@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
- * Settings → Connections, "Your apps on this computer": the two choices, each written through the page's one
- * copy of the person's choices (`connections/choices.ts`), and only apps with a page beside Gmail offered a mode.
+ * Settings → Connections, "Your apps on this computer": the sign-in path shown read-only (it is chosen in the
+ * extension's side panel), Gmail's mode written through the page's one copy of the person's choices
+ * (`connections/choices.ts`), and only apps with a page beside Gmail offered a mode.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -33,12 +34,12 @@ afterEach(() => {
 })
 
 describe('Your apps on this computer', () => {
-  it('saves the sign-in path the person picks', async () => {
+  it('shows the sign-in path read-only and says to change it in the side panel', async () => {
     render(<AppsOnThisComputerPanel extensionStatus={<p>extension status</p>} />)
-    const ext = await screen.findByRole('radio', { name: /Through the Dimagi Canopy extension/ })
-    fireEvent.click(ext)
-    await waitFor(() => expect(api.setConnectionChoices).toHaveBeenCalledWith({ signin_path: 'extension' }))
-    expect(await screen.findByText('extension status')).toBeTruthy()
+    const chosen = await screen.findByTestId('signin-path-chosen')
+    expect(chosen.textContent).toContain('Through canopy-web')
+    expect(chosen.textContent).toContain("Change this in the Dimagi Canopy extension's side panel.")
+    expect(screen.queryByRole('radio', { name: /Through/ })).toBeNull()
   })
 
   it("offers Gmail's mode only for apps with a page beside Gmail, and saves it", async () => {

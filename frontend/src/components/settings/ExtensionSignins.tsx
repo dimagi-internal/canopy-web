@@ -49,9 +49,11 @@ type State = { kind: 'loading' } | { kind: 'absent' } | { kind: 'ready'; status:
  * in to in the browser AND the Dimagi Canopy extension on THIS computer announces (`ext/extensionClient.ts`), with
  * Sign in / Sign out, then which of the person's apps use which. canopy-web holds none of it. A provider the
  * extension answers `not_configured` for shows as not signed in, and says so. No row is particular to a provider.
+ * `readOnly` (Settings, where the choice is only shown): the same rows without the buttons.
  */
-export function ExtensionSignins({ client = myExtension, extensionIds = [], signins = [], apps = [] }: {
+export function ExtensionSignins({ client = myExtension, readOnly = false, extensionIds = [], signins = [], apps = [] }: {
   client?: ExtensionClient
+  readOnly?: boolean
   extensionIds?: readonly string[]
   signins?: readonly BrowserSignin[]
   apps?: readonly BrowserHomeApp[]
@@ -126,7 +128,7 @@ export function ExtensionSignins({ client = myExtension, extensionIds = [], sign
                 : row.signedIn ? <>signed in as {row.account || 'your account'}</>
                   : <span className="text-muted-foreground">not signed in</span>}
             </span>
-            {!unset && (
+            {!unset && !readOnly && (
               <button type="button" disabled={busy !== null} onClick={() => act(s, row)}
                 className="rounded-md border border-border px-2 py-0.5 text-[12px] text-foreground hover:bg-muted disabled:opacity-50">
                 {busy === s.provider ? (row.signedIn ? 'Signing out…' : 'Waiting for sign-in…') : row.signedIn ? 'Sign out' : 'Sign in'}
