@@ -227,6 +227,15 @@ def unseen_q() -> Q:
     return (p.runner_quiet | p.web_quiet | p.cloud_retired) & ~p.transferring
 
 
+def cloud_held_q() -> Q:
+    """Held by a box that posts no wholesale session report (the cloud runner), so whether
+    the session is open is not observed: it stays open until closed, archived or retired
+    by `_predicates`' cloud rules (`unobserved` there)."""
+    return Q(runner_binding__runner__kind="cloud") & Q(
+        runner_binding__runner__sessions_reported_at__isnull=True
+    )
+
+
 class _Predicates:
     """The named checks `unseen_q` is built from, so `open_reason` can say which
     one holds a session open without restating any of them."""
@@ -263,9 +272,7 @@ def _predicates() -> _Predicates:
     # on the runner's KIND, not on its never having reported: a laptop that never
     # stamped `sessions_reported_at` is retired by the quiet rule. A session with no
     # binding, or whose binding lost its runner, keeps the rule above.
-    unobserved = Q(runner_binding__runner__kind="cloud") & Q(
-        runner_binding__runner__sessions_reported_at__isnull=True
-    )
+    unobserved = cloud_held_q()
     Runner = apps.get_model("harness", "Runner")
     cloud_gone = Q(runner_binding__runner__status=Runner.RETIRED)
     # A cloud-held session that ran on its own is done once nothing on it is in

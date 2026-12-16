@@ -17,9 +17,10 @@ from django.test import override_settings
 from django.utils import timezone
 
 from apps.canopy_sessions import housekeeping, ownership
-from apps.canopy_sessions.models import Message, Session, SessionOwnershipEvent
+from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionOwnershipEvent
+from apps.harness import runner_requirements as rr
 from apps.harness import session_sync, sweeps
-from apps.harness.models import AgentSchedule, RunnerAdmin, RunnerEnrollment, Turn
+from apps.harness.models import AgentSchedule, Runner, RunnerAdmin, RunnerEnrollment, Turn
 from apps.harness.turn_close import close_turn
 from tests.token_helpers import pat_client
 
@@ -72,7 +73,7 @@ def test_reaper_dry_run_returns_rows_and_changes_nothing(w, ada_operates):
     r = _post(ada_operates, "reaper/run", {"dry_run": True})
     assert r.status_code == 200, r.content
     body = r.json()
-    assert body["dry_run"] is True and body["counts"] == {"reaped": 1, "needs_judgment": 0}
+    assert body["dry_run"] is True and body["counts"] == {"reaped": 1, "needs_judgment": 0, "closed_quiet": 0}
     row = body["rows"][0]
     assert (row["id"], row["action"], row["agent"]) == (str(child.pk), "reaped", "hal")
     assert set(row) == {"id", "title", "agent", "action", "why"}
@@ -141,6 +142,95 @@ def test_a_paused_reaper_blocks_the_tick_and_an_apply(w, ada_operates):
     sweeps.reap_orphan_sessions()
     child.refresh_from_db()
     assert child.reap_state == "reaped"
+
+
+# --- the long-quiet close ------------------------------------------------------------
+
+@pytest.fixture
+def cloud(w):
+    return Runner.objects.create(name="cloud-ec2-live", kind=Runner.CLOUD, owner=w["jj"], workspace=w["ws"],
+                                 status=Runner.ONLINE, last_heartbeat_at=timezone.now())
+
+
+def _quiet(w, cloud, *, days=15, mode="manual", status=Turn.DONE, metadata=None, **binding):
+    """A session a cloud runner holds whose one manual-mode turn ended `days` ago — open only
+    because of `manual_turn`."""
+    then = timezone.now() - timedelta(days=days)
+    s = Session.objects.create(workspace=w["ws"], agent=w["hal"], title="hal: manual", metadata=metadata or {})
+    t = Turn.objects.create(chat_session=s, origin=Turn.ORIGIN_API, prompt="go", status=status,
+                            turn_mode=mode, initiator_kind="system", claimed_by=cloud,
+                            finished_at=then if status in Turn.TERMINAL else None,
+                            idempotency_key=uuid.uuid4().hex)
+    Message.objects.create(session=s, role=Message.USER, plaintext="go", typed=True, turn_index=0)
+    Message.objects.create(session=s, role=Message.ASSISTANT, plaintext="Done.", turn_index=1)
+    Message.objects.filter(session=s).update(created_at=then)
+    Session.objects.filter(pk=s.pk).update(created_at=then)
+    Turn.objects.filter(pk=t.pk).update(created_at=then)
+    RunnerBinding.objects.create(session=s, runner=cloud, session_key=f"c-{s.pk}", **binding)
+    return s
+
+
+def test_a_long_quiet_manual_session_is_closed_and_a_fresh_one_kept(w, cloud):
+    old, fresh = _quiet(w, cloud, days=15), _quiet(w, cloud, days=13)
+    dry = _post(_as(w["jj"]), "reaper/run", {"dry_run": True}).json()
+    assert [(r["id"], r["action"]) for r in dry["rows"]] == [(str(old.pk), "closed_quiet")]
+    assert dry["counts"]["closed_quiet"] == 1
+    old.refresh_from_db()
+    assert old.status == Session.ACTIVE
+    sweeps.reap_orphan_sessions()
+    old.refresh_from_db()
+    fresh.refresh_from_db()
+    assert (old.status, old.reap_state) == (Session.ARCHIVED, "reaped")
+    assert old.messages.count() == 2  # its history is kept
+    assert ownership.log_of(old)[-1]["actor"] == "system:reaper"
+    assert fresh.status == Session.ACTIVE
+
+
+@pytest.mark.parametrize("case", ["question", "needs_human", "queued", "handoff", "needs_judgment",
+                                  "sensitive", "slack", "laptop"])
+def test_what_waits_on_someone_or_is_protected_is_never_closed_quiet(w, cloud, case):
+    kw = {}
+    if case == "question":
+        kw["pending_question"] = {"text": "Which repo?"}
+    if case == "sensitive":
+        kw["metadata"] = {rr.METADATA_KEY: [rr.SENSITIVE_DATA]}
+    if case == "slack":
+        kw["metadata"] = {"slack_thread": "T:C:1"}
+    s = _quiet(w, cloud, **kw)
+    if case == "needs_human":
+        Turn.objects.filter(chat_session=s).update(status=Turn.NEEDS_HUMAN)
+    if case == "queued":
+        Turn.objects.create(chat_session=s, origin=Turn.ORIGIN_API, prompt="again",
+                            status=Turn.QUEUED, initiator_kind="system", idempotency_key=uuid.uuid4().hex)
+        Turn.objects.filter(chat_session=s, status=Turn.QUEUED).update(
+            created_at=timezone.now() - timedelta(days=20))
+    if case == "handoff":
+        Session.objects.filter(pk=s.pk).update(ownership=ownership.HANDOFF, handoff_to=w["jj"])
+    if case == "needs_judgment":
+        Session.objects.filter(pk=s.pk).update(reap_state=ownership.NEEDS_JUDGMENT)
+    if case == "laptop":
+        Runner.objects.filter(pk=cloud.pk).update(kind=Runner.EMDASH)
+    assert housekeeping.close_quiet(dry_run=False) == []
+    s.refresh_from_db()
+    assert s.status == Session.ACTIVE
+
+
+@override_settings(SESSION_QUIET_CLOSE_AFTER=3 * 24 * 3600)
+def test_the_setting_moves_the_threshold(w, cloud):
+    s = _quiet(w, cloud, days=4)
+    assert [r.session.pk for r in housekeeping.close_quiet(dry_run=True)] == [s.pk]
+    with override_settings(SESSION_QUIET_CLOSE_AFTER=0):
+        assert housekeeping.close_quiet(dry_run=False) == []
+    s.refresh_from_db()
+    assert s.status == Session.ACTIVE
+
+
+def test_a_paused_reaper_closes_nothing_quiet(w, cloud):
+    s = _quiet(w, cloud)
+    housekeeping.set_state(housekeeping.REAPER, enabled=False, reason="watching", user=w["jj"])
+    sweeps.reap_orphan_sessions()
+    s.refresh_from_db()
+    assert s.status == Session.ACTIVE
 
 
 # --- the turn-end settle ------------------------------------------------------------

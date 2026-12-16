@@ -3,6 +3,13 @@ runnable by hand with a dry run, each with a kill switch.
 
 * **The managed-child reaper** — `ownership.reap` (judges a managed child by its progress:
   reported back and done → closed; quiet without reporting back → needs judgment).
+* **The long-quiet close** — `close_quiet`, part of the reaper's run: a top-level session a
+  cloud runner holds (`staleness.cloud_held_q`; its openness is never observed, so a manual-mode
+  one stays open until someone closes it) that has been quiet `SESSION_QUIET_CLOSE_AFTER` (no
+  activity, no turn created or finished) is archived through the reaper's own close
+  (`control.archive_session`, history kept). Never one with a turn queued, running or waiting on
+  a person, a dialog up, a handoff or a `needs_judgment` decision open, a managed child (the
+  orphan reaper's), a Slack thread, a learning run's own conversation, or a sensitive one.
 * **The turn-end settle** — `settle`: a TOP-LEVEL session whose last turn ran unattended
   (`staleness.unattended_q`) is archived when clearly done (`reap_state=settled`), handed
   to the person accountable for the work when its last reply asks something (a
@@ -174,6 +181,8 @@ def run_reaper(*, dry_run: bool, workspace_slugs, session_ids=None, ignore_ttl: 
     require_on(REAPER, dry_run=dry_run)
     rows = ownership.reap(dry_run=dry_run, session_ids=session_ids, ignore_ttl=ignore_ttl,
                           workspace_slugs=workspace_slugs, actor=actor)
+    rows += close_quiet(dry_run=dry_run, session_ids=session_ids, workspace_slugs=workspace_slugs,
+                        actor=actor)
     if session_ids is None:
         return rows
     # A session named by hand that the reaper passed over still gets a row saying why: a
@@ -190,7 +199,8 @@ def run_reaper(*, dry_run: bool, workspace_slugs, session_ids=None, ignore_ttl: 
 def _why_not_orphan(s: Session, *, ignore_ttl: bool) -> str:
     """Why `ownership.reap` passed over `s`, in the order its filters apply."""
     if s.ownership != ownership.MANAGED:
-        return f"not a managed child (ownership {s.ownership or 'none'}): the reaper only takes managed ones"
+        return (f"not a managed child (ownership {s.ownership or 'none'}), and not a cloud-held session "
+                "quiet for SESSION_QUIET_CLOSE_AFTER with nothing waiting on it")
     if s.status == Session.ARCHIVED:
         return "already closed"
     if s.reap_state:
@@ -210,7 +220,71 @@ def _why_not_orphan(s: Session, *, ignore_ttl: bool) -> str:
 def reaper_tick() -> list[ownership.Row]:
     if not is_on(REAPER):
         return []
-    return ownership.reap()
+    return ownership.reap() + close_quiet(dry_run=False)
+
+
+# -- the long-quiet close ------------------------------------------------------------
+
+QUIET_CLOSED = "closed_quiet"
+
+
+def quiet_close_after() -> timedelta | None:
+    """`SESSION_QUIET_CLOSE_AFTER`, or None when it is off (0)."""
+    seconds = int(getattr(settings, "SESSION_QUIET_CLOSE_AFTER", 14 * 24 * 3600) or 0)
+    return timedelta(seconds=seconds) if seconds > 0 else None
+
+
+def quiet_candidates_q() -> Q:
+    """A top-level session a cloud runner holds that nothing waits on: open, no ownership
+    (a handoff waits on its person, a managed child is the orphan reaper's), no decision
+    left for a person, no dialog up, not bound to a Slack thread (a reply into a closed
+    thread is not delivered) and not a learning run's own conversation."""
+    no_dialog = Q(runner_binding__pending_question__isnull=True) | Q(runner_binding__pending_question={})
+    return (Q(parent_session__isnull=True) & Q(parent_turn__isnull=True) & Q(ownership="")
+            & ~Q(status=Session.ARCHIVED) & ~Q(reap_state=ownership.NEEDS_JUDGMENT)
+            & ~Q(metadata__has_key="slack_thread") & ~Q(metadata__has_key=BRAIN_RUN_METADATA_KEY)
+            & staleness.cloud_held_q() & no_dialog)
+
+
+def close_quiet(*, dry_run: bool, session_ids=None, workspace_slugs=None, actor=None,
+                now=None) -> list[ownership.Row]:
+    """Archive the sessions of `quiet_candidates_q` quiet longer than
+    `SESSION_QUIET_CLOSE_AFTER`: no activity (`transcript_read.with_activity`) and no turn
+    on them created or finished since, and none queued, running or waiting on a person.
+    A sensitive conversation is left alone. Through the reaper's own close, as the reaper
+    (`ownership.REAPER`); each a `reaped` event. Returns a row per session closed."""
+    after = quiet_close_after()
+    if after is None:
+        return []
+    now = now or timezone.now()
+    cutoff = now - after
+    recent = staleness.driving_turns().filter(
+        Q(status__in=list(Turn.NON_TERMINAL)) | Q(created_at__gte=cutoff) | Q(finished_at__gte=cutoff))
+    rows = (transcript_read.with_activity(Session.objects.filter(quiet_candidates_q()))
+            .filter(_activity__lt=cutoff).exclude(Exists(recent)))
+    if session_ids is not None:
+        rows = rows.filter(pk__in=list(session_ids))
+    if workspace_slugs is not None:
+        rows = rows.filter(workspace_id__in=list(workspace_slugs))
+    rows = rows.select_related("agent", "owner_agent", "runner_binding__runner").order_by("_activity")[:BATCH]
+    out: list[ownership.Row] = []
+    for session in rows:
+        if sensitivity.is_sensitive(session):
+            continue
+        why = f"quiet since {session._activity:%Y-%m-%d}, nothing queued or waiting on a person: closed"
+        if not dry_run:
+            try:
+                with transaction.atomic():
+                    control.archive_session(session, by=ownership.REAPER, user=actor)
+                    session.reap_state, session.reaped_at = ownership.REAPED, now
+                    Session.objects.filter(pk=session.pk).update(reap_state=ownership.REAPED, reaped_at=now)
+                    ownership._log(session, SessionOwnershipEvent.REAPED, before="", actor=actor,
+                                   reason=why, system=ownership.SYS_REAPER)
+            except Exception:  # noqa: BLE001 — one row must not stop the sweep
+                logger.exception("quiet close could not close %s", session.pk)
+                continue
+        out.append(ownership.Row(session, QUIET_CLOSED, why))
+    return out
 
 
 # -- the turn-end settle ------------------------------------------------------------

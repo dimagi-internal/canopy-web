@@ -172,7 +172,9 @@ def run_session_reaper(request: HttpRequest, payload: SweepRunIn):
     the parent turn: a child with a turn in flight is left alone; one that reported back
     and is clearly inert is archived (`reaped`); one quiet for `SESSION_ORPHAN_TTL` without
     reporting back (or reported but not clearly done by then) is marked `needs_judgment`.
-    `dry_run: true` says, per session, what it would do and changes nothing. `session_ids`
+    A top-level session a cloud runner holds that has been quiet for
+    `SESSION_QUIET_CLOSE_AFTER` with nothing queued, running or waiting on a person is
+    archived (`closed_quiet`, its history kept). `dry_run: true` says, per session, what it would do and changes nothing. `session_ids`
     narrows it; `ignore_ttl` drops the quiet window. Over the workspaces where you may run
     the housekeeping. A run that would act
     while the reaper is paused is 409 `reaper_paused`."""
@@ -181,7 +183,7 @@ def run_session_reaper(request: HttpRequest, payload: SweepRunIn):
                                    session_ids=payload.session_ids, ignore_ttl=payload.ignore_ttl,
                                    actor=request.user)
     return _run_out(rows, dry_run=payload.dry_run, viewer=request.user,
-                    keys=(ownership.REAPED, ownership.NEEDS_JUDGMENT))
+                    keys=(ownership.REAPED, ownership.NEEDS_JUDGMENT, housekeeping.QUIET_CLOSED))
 
 
 def _get_state(request: HttpRequest, sweep: str) -> dict:
