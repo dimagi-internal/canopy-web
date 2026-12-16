@@ -8,6 +8,12 @@ Bootstrapping: the FIRST passkey needs only a signed-in browser session — ther
 is nothing to confirm it with yet. Every later change to the set (adding
 another, deleting one) needs a fresh step-up with a passkey already held, so a
 stolen session cannot swap in its own authenticator once a person has one.
+
+A passkey is also a sign-in second factor for a password account
+(`apps/passkeys/mfa_views.py`). So registering one is the way an unfinished password
+session (`apps/common/mfa_enforcement.py`) may complete itself — the two
+`register/*` calls are the only API it can reach — and deleting the last factor of a
+password account is refused (`second_factor.is_last_passkey_factor_of_password_account`).
 """
 from __future__ import annotations
 
@@ -19,6 +25,7 @@ from ninja import Router, Status
 from apps.api.auth import session_auth
 from apps.api.errors import TYPE_CONFLICT, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError
 from apps.api.route_gates import gate
+from apps.common.mfa_enforcement import record_passkey_enrolment
 from apps.passkeys import services, stepup, vault_log
 from apps.passkeys.models import Passkey
 from apps.passkeys.schemas import (
@@ -28,6 +35,7 @@ from apps.passkeys.schemas import (
     PasskeyRegisterIn,
     StepUpStatusOut,
 )
+from apps.passkeys.second_factor import LAST_FACTOR_MESSAGE, is_last_passkey_factor_of_password_account
 
 router = Router(auth=session_auth, tags=["passkeys"])
 
@@ -95,6 +103,7 @@ def finish_passkey_registration(request: HttpRequest, payload: PasskeyRegisterIn
                   backed_up=passkey.backed_up, transports="/".join(passkey.transports or []) or "-",
                   label=passkey.label)
     stepup.mark_stepped_up(request)
+    record_passkey_enrolment(request, passkey.pk)
     return Status(201, _out(passkey))
 
 
@@ -108,6 +117,9 @@ def delete_passkey(request: HttpRequest, passkey_id: int) -> Status:
     passkey = Passkey.objects.filter(pk=passkey_id, user=request.user).first()
     if passkey is None:
         raise ProblemError(404, "Passkey not found", type_=TYPE_NOT_FOUND)
+    if is_last_passkey_factor_of_password_account(passkey):
+        raise ProblemError(409, "This is your only second factor", type_=TYPE_CONFLICT,
+                           detail=LAST_FACTOR_MESSAGE, members={"error": "last_second_factor"})
     from apps.passkeys.models import UserVaultKeyset
 
     # Its vault-key seal opens with nothing once it is gone.

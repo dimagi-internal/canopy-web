@@ -318,8 +318,6 @@ _SENT_MAIL = frozenset({
     "account/email/password_reset",
     "mfa/email/totp_activated",
     "mfa/email/totp_deactivated",
-    "mfa/email/webauthn_added",
-    "mfa/email/webauthn_removed",
     "mfa/email/recovery_codes_generated",
 })
 

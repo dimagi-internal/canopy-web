@@ -8,8 +8,9 @@ how THIS browser session signed in, as allauth recorded it
 - A session whose last sign-in was **Google** is exempt (Google holds the second factor,
   and its own gate is `auth_adapter.CustomSocialAccountAdapter.pre_social_login`).
 - A session whose last sign-in was a **password** (or a password signup) is complete only
-  once a second factor is recorded after it: a code at sign-in, or enrolling one in this
-  session. Until then it reaches only enrolment and sign-out
+  once a second factor is recorded after it: a code or a passkey at sign-in, or enrolling
+  one (an authenticator app, or a passkey in canopy's one passkey list, `apps/passkeys`)
+  in this session. Until then it reaches only enrolment and sign-out
   (`SecondFactorRequiredMiddleware`), over a socket nothing at all
   (`apps/realtime/channels_auth.py`), and never the admin (`admin_access.has_permission`).
 - A token (bearer, MCP, a minted session: `views_debug.is_machine`) is never a password
@@ -30,6 +31,7 @@ from allauth.account.internal.flows.login import (
     AUTHENTICATION_METHODS_SESSION_KEY,
     record_authentication,
 )
+from allauth.mfa.adapter import get_adapter as get_mfa_adapter
 from allauth.mfa.stages import AuthenticateStage
 from django.conf import settings
 from django.http import HttpResponseRedirect
@@ -46,6 +48,8 @@ MFA_REQUIRED = "mfa_required"
 AFTER_MFA_SESSION_KEY = "canopy_after_mfa"
 
 GOOGLE = "socialaccount"
+#: The `type` of an "mfa" record answered with one of canopy's passkeys (`apps/passkeys`).
+PASSKEY = "passkey"
 #: How a session can have signed in, as allauth names the record. Anything else (an "mfa"
 #: record, a re-authentication) says nothing about which door the session came in by.
 _PRIMARY = {"password", "code", GOOGLE}
@@ -115,10 +119,14 @@ def signed_in_with_google_recently(request, within: float) -> bool:
 # again, and signing out. Everything else, connecting a Google account included, waits.
 _ALLOWED_PREFIXES = ("/accounts/2fa/", "/accounts/logout/", "/accounts/reauthenticate/",
                      "/static/", "/assets/", "/api/csrf/", "/health/")
+# ...and registering a passkey, from the enrolment page: exactly the two calls of the
+# ceremony. Not the list, not delete, not the step-up, nor anything else under
+# /api/passkeys/ — those wait for a complete session like every other API.
+_ALLOWED_EXACT = frozenset({"/api/passkeys/register/begin", "/api/passkeys/register/finish"})
 
 
 def _allowed(path: str) -> bool:
-    return any(path.startswith(p) for p in _ALLOWED_PREFIXES)
+    return path in _ALLOWED_EXACT or any(path.startswith(p) for p in _ALLOWED_PREFIXES)
 
 
 class SecondFactorRequiredMiddleware:
@@ -158,14 +166,29 @@ def record_enrolment(sender, request=None, user=None, authenticator=None, **kwar
     record_authentication(request, user, method="mfa", type=authenticator.type, enrolled=True)
 
 
+def record_passkey_enrolment(request, passkey_id: int) -> None:
+    """Registering a passkey completes an unfinished password session, as enrolling an
+    authenticator app does: the person just verified with it (user verification is
+    required). Only an unfinished session is marked — a complete session's first passkey
+    needs no confirmation, and marking it would count as a fresh re-authentication for
+    changing the password or a factor (`signed_in_recently`)."""
+    if request_needs_second_factor(request):
+        record_authentication(request, request.user, method="mfa", type=PASSKEY,
+                              passkey=passkey_id, enrolled=True)
+
+
 class PasswordSecondFactorStage(AuthenticateStage):
-    """allauth.mfa's sign-in challenge, skipped for a Google sign-in.
+    """allauth.mfa's sign-in challenge, skipped for a Google sign-in, and asked of a person
+    with a passkey as well as of one with an authenticator app.
 
     Google holds the second factor for its own sign-in; asking a Google user who has also
-    set up an authenticator app for its code would be a second, redundant one. Every other
-    sign-in (a password) is challenged exactly as allauth does."""
+    set up a factor for it would be a second, redundant one. Every other sign-in (a
+    password) is challenged when the person has a factor: allauth's own test (an
+    authenticator app), or a passkey, which allauth does not know of — asked of the MFA
+    adapter (`apps/passkeys/second_factor.py`; this layer never imports apps.passkeys).
+    The challenge page (`apps/passkeys/mfa_views.py::authenticate`) takes either."""
 
     def _should_handle(self, request) -> bool:
         if "sociallogin" in (self.login.signal_kwargs or {}):
             return False
-        return super()._should_handle(request)
+        return super()._should_handle(request) or get_mfa_adapter().has_second_factor(self.login.user)

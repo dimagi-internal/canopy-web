@@ -1,0 +1,99 @@
+{% extends "mfa/base_entrance.html" %}
+{% load i18n %}
+{% load allauth %}
+{% comment %}
+  The second-factor challenge of a password sign-in (apps/passkeys/mfa_views.py): a passkey —
+  one from canopy's one passkey list (apps/passkeys) — or a code from the authenticator app
+  (a recovery code works in the same box).
+{% endcomment %}
+{% block head_title %}
+    {% trans "Sign In" %}
+{% endblock head_title %}
+{% block content %}
+    {% element h1 %}
+        {% trans "Two-Factor Authentication" %}
+    {% endelement %}
+    {% url 'mfa_authenticate' as action_url %}
+    {% if passkey_options %}
+        <p>Confirm it&rsquo;s you with your passkey (Touch ID, Face ID, security key).</p>
+        <form id="passkey-form" method="post" action="{{ action_url }}">
+            {% csrf_token %}
+            <input type="hidden" name="{{ passkey_field }}" id="passkey-credential">
+            <button type="button" id="use-passkey" data-testid="mfa-use-passkey">Use a passkey</button>
+        </form>
+        <p id="passkey-error" class="errorlist" role="alert">{{ passkey_error }}</p>
+        {{ passkey_options|json_script:"passkey-options" }}
+        <script>
+        (function () {
+          var o = JSON.parse(document.getElementById("passkey-options").textContent);
+          var button = document.getElementById("use-passkey");
+          var error = document.getElementById("passkey-error");
+          function toBuf(s) {
+            var b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
+            var out = new Uint8Array(b.length);
+            for (var i = 0; i < b.length; i++) out[i] = b.charCodeAt(i);
+            return out.buffer;
+          }
+          function toB64u(buf) {
+            var bytes = new Uint8Array(buf), s = "";
+            for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+            return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+          }
+          if (!window.PublicKeyCredential || !navigator.credentials) {
+            button.disabled = true;
+            error.textContent = "This browser does not support passkeys.";
+            return;
+          }
+          button.addEventListener("click", async function () {
+            error.textContent = "";
+            try {
+              var a = await navigator.credentials.get({publicKey: Object.assign({}, o, {
+                challenge: toBuf(o.challenge),
+                allowCredentials: (o.allowCredentials || []).map(function (d) {
+                  return Object.assign({}, d, {id: toBuf(d.id)});
+                }),
+              })});
+              if (!a) throw new Error("No passkey was used.");
+              var r = a.response;
+              document.getElementById("passkey-credential").value = JSON.stringify({
+                id: a.id, rawId: toB64u(a.rawId), type: a.type,
+                response: {
+                  clientDataJSON: toB64u(r.clientDataJSON),
+                  authenticatorData: toB64u(r.authenticatorData),
+                  signature: toB64u(r.signature),
+                  userHandle: r.userHandle ? toB64u(r.userHandle) : null,
+                },
+                clientExtensionResults: {},
+              });
+              document.getElementById("passkey-form").submit();
+            } catch (e) {
+              error.textContent = e && e.name === "NotAllowedError" ? "The passkey prompt was dismissed." : String(e.message || e);
+            }
+          });
+        })();
+        </script>
+    {% endif %}
+    {% if has_code %}
+        {% if passkey_options %}{% element hr %}{% endelement %}{% endif %}
+        {% element p %}
+            {% trans "Enter a code from your authenticator app (or a recovery code):" %}
+        {% endelement %}
+        {% element form form=form method="post" action=action_url %}
+            {% slot body %}
+                {% csrf_token %}
+                {% element fields form=form unlabeled=True %}
+                {% endelement %}
+            {% endslot %}
+            {% slot actions %}
+                {% element button type="submit" tags="primary,mfa,login" %}
+                    {% trans "Sign In" %}
+                {% endelement %}
+            {% endslot %}
+        {% endelement %}
+    {% endif %}
+    <form id="logout-from-stage" method="post" action="{% url 'account_logout' %}">
+        <input type="hidden" name="next" value="{% url 'account_login' %}">
+        {% csrf_token %}
+        <button type="submit" class="secondary">{% trans "Cancel" %}</button>
+    </form>
+{% endblock content %}

@@ -155,13 +155,19 @@ failure again.
   via `email_admitted_outside_domain`; never inactive, never an agent's login
   (`apps/common/auth_adapter.py::admits_password_sign_in`) — with its address proved by a
   code typed into the browser that asked (`ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED`).
-  **A password is never enough:** allauth.mfa (authenticator app + recovery codes, or a
-  security key / passkey; never an emailed code) challenges a person who has a factor, and
+  **A password is never enough:** a person who has a second factor — an authenticator app
+  (allauth.mfa TOTP, with recovery codes) or a passkey from canopy's one passkey list
+  (`apps/passkeys`, the same passkeys that confirm sensitive actions; allauth's own WebAuthn
+  registry is off) — is challenged for it (`mfa_enforcement.PasswordSecondFactorStage`,
+  answered on `apps/passkeys/mfa_views.py::authenticate`; never an emailed code, never a
+  passkey as the whole sign-in), and
   `apps/common/mfa_enforcement.py::SecondFactorRequiredMiddleware` confines a password
-  session that has none to enrolling one and signing out — decided from how that session
-  signed in (`session_needs_second_factor`), so a Google session is exempt, tokens are
-  untouched, and a socket (`apps/realtime/channels_auth.py`) and the admin refuse an
-  unfinished one. A reset proves the inbox only: it never signs in (`ACCOUNT_LOGIN_ON_PASSWORD_RESET`),
+  session that has none to enrolling one (the 2fa pages, plus exactly
+  `/api/passkeys/register/begin` and `/finish`) and signing out — decided from how that
+  session signed in (`session_needs_second_factor`), so a Google session is exempt, tokens
+  are untouched, and a socket (`apps/realtime/channels_auth.py`) and the admin refuse an
+  unfinished one. Removing the last factor of an account with a password — its app or its
+  last passkey — is refused (`apps/passkeys/second_factor.py`). A reset proves the inbox only: it never signs in (`ACCOUNT_LOGIN_ON_PASSWORD_RESET`),
   answers the same for an unknown address, and goes only to an account that has a password.
 - **A password account comes from an invite, never onto an existing account**
   (`apps/common/password_auth.py`): an invite's link opens signup for exactly its address,
@@ -169,7 +175,9 @@ failure again.
   in, then add a password from Settings → Security). Adding a password needs a second factor
   first (`password_auth.set_password`); changing either re-authenticates, by password, factor
   or a fresh Google sign-in, never by email. A locked-out person's factors are removed by
-  staff in the admin (allauth.mfa's `Authenticator`); their next sign-in enrols anew.
+  staff: an authenticator app in the admin (allauth.mfa's `Authenticator`); `Passkey` has no
+  admin page, so a lost passkey is deleted by an operator in the database. Their next
+  sign-in enrols anew.
 - **Personal access tokens** (`apps/tokens/`) authenticate machine callers with
   `Authorization: Bearer <raw>`; `apps.tokens.middleware.BearerTokenAuthMiddleware` resolves
   them after `AuthenticationMiddleware` and before `LoginRequiredMiddleware`. An MCP OAuth

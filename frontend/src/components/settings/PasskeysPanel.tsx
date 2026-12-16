@@ -6,9 +6,14 @@ import { defaultLabel, webauthnSupported } from '@/auth/webauthn'
 import { relativeAge } from '@/lib/relativeAge'
 
 /**
- * Your passkeys — never a way to sign in; the confirmation
- * canopy asks for before an action that handles a secret (revealing or setting
- * an agent credential, approving a runner's device key).
+ * Your passkeys — canopy's one passkey list. The confirmation canopy asks for
+ * before an action that handles a secret (revealing or setting an agent
+ * credential, approving a runner's device key), and the second factor of a
+ * password sign-in (`apps/passkeys/mfa_views.py`; never the whole sign-in). The
+ * two-factor page (/accounts/2fa/) lists these same passkeys.
+ *
+ * Deleting the last second factor of an account with a password is refused
+ * (409, shown as the error below).
  *
  * Your FIRST passkey needs only this signed-in session. Adding another, or
  * deleting one, asks for a passkey you already hold — the API client's step-up
@@ -80,9 +85,8 @@ export function PasskeysPanel() {
     // one plain line. Adding another is tucked below — most people need one.
     <div id="passkeys" className="space-y-2" data-testid="settings-passkeys">
       <p className="text-xs text-muted-foreground" data-testid="passkeys-explain">
-        <span className="text-foreground">Your passkey</span>
-        {synced ? ' (saved in your password manager)' : ''} — confirms it&rsquo;s you and unlocks your agents&rsquo;
-        secrets in this browser.
+        <span className="text-foreground">Passkeys</span> (Touch ID, Face ID, security key) — used to sign in and to
+        confirm sensitive actions.{synced ? ' Yours is saved in your password manager.' : ''}
       </p>
 
       {!supported && <p className="text-sm text-destructive">This browser does not support passkeys.</p>}
