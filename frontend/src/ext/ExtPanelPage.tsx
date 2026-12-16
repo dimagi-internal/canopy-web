@@ -8,7 +8,9 @@
  * Design: docs/architecture/browser-extension.md.
  *
  * When nothing matches the tab it shows the list of apps (`AppPicker`, `GET /api/browser/home`),
- * and the bar above an app page gets back to it. A page opened from that list (a manifest home
+ * and the bar above an app page gets back to it. Below the apps, "Sign-ins": the person's explicit choice of how
+ * apps reach Google and Salesforce, and the extension's Sign in / Sign out (`SigninPathChoice`); Settings only shows it.
+ * A page opened from that list (a manifest home
  * page) is drawn with NO browser host: it gets no `canopy.browser`, whatever the tab, so a page
  * opened without a URL match can never reach the tab's adapter. A change of tab that brings a
  * different set of matching pages puts the panel back on the tab's page.
@@ -34,6 +36,7 @@ import { ModeStore } from './modeStore'
 import { myChoices } from '@/connections/choices'
 import { setPanelLink, type SigninStatus } from './extensionClient'
 import { AppUses } from '@/components/settings/ExtensionSignins'
+import { SigninPathChoice } from '@/components/settings/SigninPathChoice'
 import { myExtension } from '@/connections/credentialSource'
 import type { Mode } from '@/dynamicViews/protocol'
 import { BrowserGate, ExtensionLink, allowedOrigins, visibleContext, type Context } from './extensionBridge'
@@ -277,6 +280,7 @@ export function SignedInPanel({ link, context, listeners, me }: SignedInProps) {
       back={from ? { label: backLabel(from, current), onBack: () => setView(from) } : null}
       onOpen={openHome}
       onOpenCanopy={(u) => openInTab(link, u)}
+      signins={<SigninPathChoice editable apps={home ?? []} />}
     />
   )
 

@@ -230,7 +230,7 @@ def _sign_in_in_the_extension(said: services.ConnectionError, provider: str,
     name = _title(provider)
     if signin == "not_configured":
         sentence = (f"{name} sign-in isn't set up in the Dimagi Canopy extension yet. Until it is, choose Through "
-                    "canopy-web in Settings → Connections.")
+                    "canopy-web in the extension's side panel, under Sign-ins.")
     elif said.code == "scope_added":
         sentence = (f"This page needs more of your {name} than your sign-in in the Dimagi Canopy extension allows. "
                     f"Sign in to {name} again in the extension, then try again.")

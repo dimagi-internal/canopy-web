@@ -131,7 +131,10 @@ run): it signs in as the agent's login with its normal permissions, nothing to s
 ## Sign-ins the extension holds
 
 Besides the panel, the extension can hold the person's own sign-ins to outside systems for their apps, when
-they choose the extension as the way to sign in (Settings → Connections). canopy then asks it for an access
+they choose the extension as the way to sign in. They choose it, and sign in, in the panel itself: the
+list of apps ends with **Sign-ins** (`AppPicker`'s `signins`, `components/settings/SigninPathChoice.tsx`), the two
+ways and, with the extension chosen, Sign in / Sign out per provider. Settings → Connections shows the same thing
+read-only and says to change it in the side panel. canopy then asks it for an access
 token per call and keeps none ([vault-connections.md](vault-connections.md) § Signed in through the extension,
 which has the wire). The panel talks to it over its `ExtensionLink`; a canopy tab uses
 `chrome.runtime.sendMessage` to the ids canopy-web names. Both go through one client,

@@ -1,5 +1,6 @@
-"""A person's choices about how their apps reach outside systems: Settings → Connections, "Your apps on this
-computer" (`ConnectionChoices`). Read and written only here.
+"""A person's choices about how their apps reach outside systems (`ConnectionChoices`). Read and written only here.
+`signin_path` is chosen in the Dimagi Canopy extension's side panel ("Sign-ins") and shown read-only in Settings →
+Connections, "Your apps on this computer"; `gmail_mode` is chosen there in Settings.
 
 - `signin_path`: how a screen's call gets the person's Google or Salesforce token. `canopy_web` (the default)
   is canopy-web's own grants, Allow when asked (`temporary`). `extension` is the Dimagi Canopy extension's

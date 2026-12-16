@@ -6,7 +6,8 @@
  * with no `canopy.browser`: nothing matched a tab, so the page gets no tab and no adapter. Its
  * other home pages sit beside it. An app whose pages only open beside a tab says on which sites,
  * and opens on canopy in a new tab. Canopy itself is always one click away, so the panel is never
- * a dead end. Design: docs/architecture/browser-extension.md.
+ * a dead end. Below the apps, "Sign-ins": where the person chooses how apps reach Google and Salesforce
+ * and signs in, in the extension (`SigninPathChoice`). Design: docs/architecture/browser-extension.md.
  */
 import { ArrowLeft, ChevronRight, ExternalLink, LayoutGrid } from 'lucide-react'
 import type { BrowserHomeApp } from '@/api/workspaceApps'
@@ -26,6 +27,8 @@ export interface AppPickerProps {
   onOpen: (app: BrowserHomeApp, pageSlug: string) => void
   /** Open a canopy address (absolute URL) in a new browser tab. */
   onOpenCanopy: (url: string) => void
+  /** The "Sign-ins" section below the apps: how apps reach Google and Salesforce, chosen here. */
+  signins?: React.ReactNode
 }
 
 /** An absolute address on this canopy, for a link that opens in a new tab. */
@@ -37,7 +40,7 @@ export function appKey(a: Pick<BrowserHomeApp, 'workspace' | 'app_key'>): string
   return `${a.workspace}/${a.app_key}`
 }
 
-export function AppPicker({ apps, error, noMatch, tabHost, back, onOpen, onOpenCanopy }: AppPickerProps) {
+export function AppPicker({ apps, error, noMatch, tabHost, back, onOpen, onOpenCanopy, signins }: AppPickerProps) {
   const manyWorkspaces = new Set((apps ?? []).map((a) => a.workspace)).size > 1
   const external = (url: string) => (e: React.MouseEvent) => {
     e.preventDefault()
@@ -125,6 +128,13 @@ export function AppPicker({ apps, error, noMatch, tabHost, back, onOpen, onOpenC
               )
             })}
           </ul>
+        )}
+
+        {signins && (
+          <section className="mt-6" aria-label="Sign-ins" data-testid="panel-signin-choice">
+            <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Sign-ins</h2>
+            <div className="rounded-lg border border-border bg-card p-3">{signins}</div>
+          </section>
         )}
       </main>
 
