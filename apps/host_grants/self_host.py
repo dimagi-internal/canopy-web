@@ -82,6 +82,7 @@ from canopy_sdk.host import (
     protected_resource_metadata,
 )
 from canopy_sdk.keys import generate_private_key
+from cryptography.hazmat.primitives import serialization
 from django.conf import settings
 
 from . import client_identity
@@ -247,7 +248,19 @@ def _retired_public() -> tuple[str, ...]:
     """`CANOPY_HOST_RETIRED_PUBLIC_KEYS`: the public halves a rotation retired, kept
     verifiable (and published) for the ID-JAGs signed just before it."""
     raw = getattr(settings, "CANOPY_HOST_RETIRED_PUBLIC_KEYS", "") or ""
-    return tuple(p.strip() for p in raw.split("|") if p.strip() and p.strip() != "PLACEHOLDER")
+    out = []
+    for pem in (p.strip() for p in raw.split("|")):
+        if not pem or pem == "PLACEHOLDER":
+            continue
+        try:
+            serialization.load_pem_public_key(pem.encode())
+        except ValueError:
+            # An unreadable retired key must not take the live key's JWKS down with it:
+            # the SDK raises on one, which would make /oauth/host/jwks.json a 500.
+            log.warning("CANOPY_HOST_RETIRED_PUBLIC_KEYS: skipping an entry that is not a PEM public key")
+            continue
+        out.append(pem)
+    return tuple(out)
 
 
 def site_document() -> str:
