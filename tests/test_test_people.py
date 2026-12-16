@@ -1,0 +1,269 @@
+"""Test people: a login to test a workspace with, made in one call with no human.
+
+`POST /api/workspaces/{slug}/test-people/` (apps/agents/test_people.py, apps/workspaces/test_people.py).
+Security-sensitive: each refusal is pinned here — an address off the workspace's verified
+canopy-hosted mail domains, an existing account, an admin or owner role, a caller who is neither
+a workspace admin nor an agent acting for one, an agent reaching another agent's vault — and so is
+what a test person is: marked everywhere, its token only ever in the requesting agent's vault.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import importlib.util
+import os
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
+from django.contrib.auth.models import User
+from django.core import mail
+from django.core.mail import EmailMessage
+from django.test import Client, override_settings
+from django.utils import timezone
+
+from apps.agents import services
+from apps.agents import test_people as atp
+from apps.agents.models import AgentCredential
+from apps.brain import consent
+from apps.events import activity
+from apps.mail.models import MailDomain
+from apps.passkeys.models import Passkey, UserVaultKeyset
+from apps.tokens.models import PersonalToken
+from apps.workspaces import test_people as wtp
+from apps.workspaces.models import TestPerson, WorkspaceMembership
+from apps.workspaces.testing import a_member, a_workspace
+
+pytestmark = pytest.mark.django_db
+J = "application/json"
+M = WorkspaceMembership
+ZK_DIR = Path(__file__).resolve().parents[1] / "docs" / "vault" / "zk-v1"
+HOME = {"apps": {"home": "household"}}
+
+
+def _ref():
+    spec = importlib.util.spec_from_file_location("zk_v1_reference", ZK_DIR / "zk_v1_reference.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+ref = _ref()
+
+
+def _keyset(user):
+    Passkey.objects.create(user=user, credential_id=ref.b64u(b"cred-1"), public_key=b"x", prf_enabled=True)
+    priv = ec.generate_private_key(ec.SECP256R1())
+    scalar = priv.private_numbers().private_value.to_bytes(32, "big")
+    seal = ref.seal_user_key(scalar, str(user.pk), ref.b64u(b"cred-1"), os.urandom(32), os.urandom(16),
+                             os.urandom(12))
+    return UserVaultKeyset.objects.create(user=user, public_jwk=ref.jwk(priv.public_key()), seals=[seal])
+
+
+def _manifest() -> dict:
+    return {
+        "key": "home", "name": "Home",
+        "roles": {"household": {"description": "the family's helper"}, "parent": {"capability": "content.write"}},
+        "collections": {"chore": {"read": "household", "fields": {"title": {"type": "text", "required": True}}}},
+        "actions": {"add": {"role": "household", "op": "create", "collection": "chore", "input": ["title"]}},
+        "pages": [{"slug": "list", "role": "household",
+                   "code": "function View({data}){return <Table rows={data.v} columns={[]}/>}",
+                   "sources": [{"alias": "v", "collection": "chore"}]}],
+    }
+
+
+def _bearer(user) -> Client:
+    raw, _ = PersonalToken.create_for_user(user=user, label="test")
+    return Client(HTTP_AUTHORIZATION=f"Bearer {raw}")
+
+
+@pytest.fixture
+def w():
+    ws = a_workspace("family")
+    owner = a_member(ws, email="mom@example.com", role=M.OWNER)
+    _keyset(owner)
+    login = a_member(ws, email="scout@family.example", role=M.EDITOR)
+
+    class _In:
+        slug, name, description, persona = "scout", "Scout", "", ""
+        email, avatar_url = "scout@family.example", ""
+
+    agent = services.upsert_agent(_In(), workspace=ws, owner=owner)
+    agent.user = login
+    agent.save(update_fields=["user"])
+    MailDomain.objects.create(workspace=ws, name="family.example", status="verified", receiving=True)
+    c = Client()
+    c.force_login(owner)
+    r = c.post(f"/api/workspace-apps/{ws.slug}/", {"manifest": _manifest()}, content_type=J)
+    assert r.status_code == 201, r.content
+    return {"ws": ws, "owner": owner, "login": login, "agent": agent}
+
+
+def _make(client, ws="family", **body):
+    payload = {"email": "house-test@family.example", "role": "app_member", "scope": HOME,
+               "vault_name": "HOUSEHOLD_TEST_PAT", **body}
+    return client.post(f"/api/workspaces/{ws}/test-people/", payload, content_type=J)
+
+
+def _captured_token(monkeypatch):
+    """The raw token on its way into the vault — the one place it exists."""
+    seen = {}
+    real = atp.set_agent_credentials
+
+    def spy(agent, values, **kw):
+        seen.update(values)
+        return real(agent, values, **kw)
+
+    monkeypatch.setattr(atp, "set_agent_credentials", spy)
+    return seen
+
+
+# ---- the one call ---------------------------------------------------------------------------
+
+
+def test_an_agent_acting_for_its_owner_makes_an_app_member_test_person_in_one_call(w, monkeypatch):
+    seen = _captured_token(monkeypatch)
+    r = _make(_bearer(w["login"]))
+    assert r.status_code == 201, r.content
+    body = r.json()
+    assert body["role"] == "app_member" and body["scope"] == HOME
+    assert (body["agent"], body["vault_name"]) == ("scout", "HOUSEHOLD_TEST_PAT")
+    assert "raw" not in body and seen["HOUSEHOLD_TEST_PAT"] not in r.content.decode()
+    user = User.objects.get(email="house-test@family.example")
+    assert not user.has_usable_password()
+    row = M.objects.get(user=user, workspace=w["ws"])  # authz-exempt: the test's own check
+    assert (row.role, row.scope) == (M.GUEST, HOME)
+    assert wtp.is_test(user)
+    cred = AgentCredential.objects.get(agent=w["agent"], name="HOUSEHOLD_TEST_PAT")
+    assert cred.value_zk.startswith("zks1:")  # sealed; canopy-web cannot read it back
+    # The token signs in as the test person, who lands in their one app.
+    me = Client(HTTP_AUTHORIZATION=f"Bearer {seen['HOUSEHOLD_TEST_PAT']}").get("/api/me/").json()
+    assert me["email"] == "house-test@family.example" and me["landing"] == "/w/family/apps/home/"
+    tok = PersonalToken.objects.get(user=user)
+    assert abs((tok.expires_at - TestPerson.objects.get(user=user).expires_at).total_seconds()) < 5
+
+
+def test_a_workspace_admin_person_names_an_agent_they_administer(w):
+    c = _bearer(w["owner"])
+    assert _make(c).status_code == 422  # no agent named: nowhere to put the token
+    r = _make(c, agent="scout")
+    assert r.status_code == 201, r.content
+
+
+# ---- refusals ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("email", ["someone@gmail.com", "house-test@other.example", "not-an-address"])
+def test_an_address_off_the_workspaces_verified_domains_is_refused(w, email):
+    MailDomain.objects.create(workspace=a_workspace("elsewhere"), name="other.example", status="verified")
+    assert _make(_bearer(w["login"]), email=email).status_code == 422
+    assert not User.objects.filter(email=email).exists()
+
+
+def test_an_unverified_domain_is_refused(w):
+    MailDomain.objects.filter(name="family.example").update(status="pending")
+    assert _make(_bearer(w["login"])).status_code == 422
+
+
+@pytest.mark.parametrize("email", ["mom@example.com", "Scout@Family.Example"])
+def test_an_existing_account_is_never_adopted(w, email):
+    if email.endswith("example.com"):
+        MailDomain.objects.create(workspace=w["ws"], name="example.com", status="verified")
+    before = M.objects.count()
+    assert _make(_bearer(w["login"]), email=email).status_code == 409
+    assert M.objects.count() == before and not TestPerson.objects.exists()
+
+
+@pytest.mark.parametrize("role", ["admin", "owner", "superuser"])
+def test_an_admin_or_owner_test_person_is_refused(w, role):
+    assert _make(_bearer(w["login"]), role=role, scope={}).status_code == 403
+    assert not User.objects.filter(email="house-test@family.example").exists()
+
+
+def test_a_caller_who_is_not_an_admin_nor_an_agent_acting_for_one_is_refused(w):
+    editor = a_member(w["ws"], email="kid@example.com", role=M.EDITOR)
+    assert _make(_bearer(editor), agent="scout").status_code == 403
+    # An agent whose owner is only an editor acts for nobody who may.
+    M.objects.filter(user=w["owner"], workspace=w["ws"]).update(role=M.EDITOR)  # authz-exempt: test setup
+    a_member(w["ws"], email="keeper@example.com", role=M.OWNER)
+    assert _make(_bearer(w["login"])).status_code == 403
+    # Outside the workspace it is not even there.
+    stranger = User.objects.create_user("stranger", "stranger@example.com", "pw")
+    assert _make(_bearer(stranger), agent="scout").status_code == 404
+    assert not TestPerson.objects.exists()
+
+
+def test_an_agent_seals_only_into_its_own_vault(w):
+    assert _make(_bearer(w["login"]), agent="someone-else").status_code == 403
+
+
+def test_a_vault_value_is_never_replaced(w):
+    AgentCredential.objects.create(agent=w["agent"], name="HOUSEHOLD_TEST_PAT", value_zk="zks1:x", kv=0)
+    assert _make(_bearer(w["login"])).status_code == 409
+    assert not TestPerson.objects.exists()
+
+
+def test_a_scope_the_app_does_not_vouch_for_is_refused(w):
+    assert _make(_bearer(w["login"]), scope={"apps": {"home": "maintainer"}}).status_code == 422
+
+
+# ---- what a test person is ------------------------------------------------------------------
+
+
+@pytest.fixture
+def tp(w):
+    assert _make(_bearer(w["login"])).status_code == 201
+    return TestPerson.objects.get()
+
+
+def test_labelled_test_on_the_members_list(w, tp):
+    rows = _bearer(w["owner"]).get("/api/workspaces/family/members/").json()
+    mine = {r["email"]: r["is_test"] for r in rows}
+    assert mine["house-test@family.example"] is True and mine["mom@example.com"] is False
+
+
+@override_settings(EMAIL_BACKEND="apps.common.email.SesEmailBackend")
+def test_never_sent_a_notification_but_an_essential_message_still_goes(tp, monkeypatch):
+    from apps.common import email as kit
+
+    sent = []
+    monkeypatch.setattr(kit.SesEmailBackend, "_ses", lambda self: type("C", (), {
+        "send_email": lambda _s, **kw: sent.append(kw["Destination"]["ToAddresses"])})())
+    EmailMessage("hi", "x", "canopy@example.com", ["house-test@family.example"]).send()
+    EmailMessage("hi", "x", "canopy@example.com", ["house-test@family.example", "mom@example.com"]).send()
+    EmailMessage("code", "x", "canopy@example.com", ["house-test@family.example"],
+                 headers={kit.ESSENTIAL_HEADER: "sign-in"}).send()
+    assert sent == [["mom@example.com"], ["house-test@family.example"]]
+    assert mail.outbox == []
+
+
+def test_out_of_analytics_coaching_and_learning(w, tp):
+    assert activity.emit(activity.CHAT_MESSAGE, workspace=w["ws"], actor=tp.user) is None
+    with pytest.raises(consent.RefusedError):
+        consent.set_consent(tp.user, classes=["individual"])
+    assert consent.live(tp.user) is None
+    r = _bearer(tp.user).post("/api/people/me/session-reviewers/", {}, content_type=J)
+    assert r.status_code in (404, 422), r.content  # never opted in to coaching
+
+
+def test_delete_removes_membership_revokes_tokens_and_empties_the_vault_entry(w, tp):
+    user_id = tp.user_id
+    c = _bearer(w["login"])
+    assert c.get("/api/workspaces/family/test-people/").json()[0]["user_id"] == user_id
+    assert c.delete(f"/api/workspaces/family/test-people/{user_id}").status_code == 204
+    assert not M.objects.filter(user_id=user_id).exists()  # authz-exempt: the test's own check
+    assert not PersonalToken.objects.filter(user_id=user_id, revoked_at__isnull=True,
+                                            user__is_active=True).exists()
+    assert not AgentCredential.objects.filter(agent=w["agent"], name="HOUSEHOLD_TEST_PAT").exists()
+    assert c.get("/api/workspaces/family/test-people/").json() == []
+
+
+def test_it_lapses_unless_renewed(w, tp):
+    c = _bearer(w["login"])
+    r = c.post(f"/api/workspaces/family/test-people/{tp.user_id}/renew", {"expires_in_days": 60}, content_type=J)
+    assert r.status_code == 200, r.content
+    tok = PersonalToken.objects.get(user_id=tp.user_id)
+    assert tok.expires_at > timezone.now() + dt.timedelta(days=59)
+    TestPerson.objects.filter(pk=tp.pk).update(expires_at=timezone.now() - dt.timedelta(minutes=1))
+    assert atp.sweep_expired() == 1
+    assert not User.objects.filter(pk=tp.user_id, is_active=True).exists()
+    assert atp.sweep_expired() == 0

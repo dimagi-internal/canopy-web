@@ -13,11 +13,51 @@ dependency and a raw send is one call, so a second package buys nothing.
 from __future__ import annotations
 
 import logging
+from email.utils import parseaddr
 
 from django.conf import settings
 from django.core.mail.backends.base import BaseEmailBackend
 
 logger = logging.getLogger(__name__)
+
+
+#: Callables `addresses -> set of lowercased addresses never to notify` (a test person's,
+#: `apps/workspaces/test_people.py`), registered from an AppConfig.ready: this kit module
+#: imports no app. A message that must still reach them (a sign-in code they asked for) says
+#: so with the `ESSENTIAL_HEADER` header.
+_SUPPRESSORS: list = []
+ESSENTIAL_HEADER = "X-Canopy-Essential"
+
+
+def register_suppressor(fn) -> None:
+    if fn not in _SUPPRESSORS:
+        _SUPPRESSORS.append(fn)
+
+
+def suppressed(addresses) -> set[str]:
+    """The addresses among `addresses` that no notification is sent to."""
+    out: set[str] = set()
+    for fn in _SUPPRESSORS:
+        out |= set(fn(addresses))
+    return out
+
+
+def _drop_suppressed(message) -> bool:
+    """Take suppressed recipients off `message`. False when nobody is left to send to."""
+    if (getattr(message, "extra_headers", None) or {}).get(ESSENTIAL_HEADER):
+        return True
+    gone = suppressed(message.recipients())
+    if not gone:
+        return True
+    for field in ("to", "cc", "bcc"):
+        kept = [a for a in (getattr(message, field, None) or []) if _address(a) not in gone]
+        setattr(message, field, kept)
+    logger.info("email %r not sent to %d test address(es)", message.subject, len(gone))
+    return bool(message.recipients())
+
+
+def _address(value: str) -> str:
+    return parseaddr(value)[1].strip().lower()
 
 
 class SesEmailBackend(BaseEmailBackend):
@@ -41,6 +81,8 @@ class SesEmailBackend(BaseEmailBackend):
     def send_messages(self, email_messages) -> int:
         sent = 0
         for message in email_messages or []:
+            if not _drop_suppressed(message):
+                continue
             kwargs = {
                 "FromEmailAddress": message.from_email,
                 "Destination": {"ToAddresses": list(message.recipients())},

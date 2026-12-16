@@ -442,3 +442,30 @@ def ancestor_chains(parents: dict[str, str | None]) -> dict[str, list[str]]:
             pid = known.get(pid)
         out[slug] = chain
     return out
+
+
+class TestPerson(models.Model):
+    """A login made for TESTING a workspace as one of its people would use it: never a person.
+
+    Made only by `apps/agents/test_people.py::create` (a workspace admin, or an agent acting for
+    one), at an address on a verified canopy-hosted mail domain of the workspace, as a brand-new
+    account that is never an existing one. Marked here so every reader can leave it out: no
+    notifications, coaching or learning, no analytics facts, labelled "Test" on the members list.
+    It lapses at `expires_at` unless renewed (the `workspaces.test_people` tick deletes it).
+    See docs/architecture/access.md § Getting into a workspace."""
+
+    __test__ = False  # not a pytest class, whatever its name
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True,
+                                related_name="test_person")
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="test_people")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
+                                   related_name="+")
+    #: The agent whose vault holds its token, and the name it is under (a record; never the value).
+    agent_slug = models.CharField(max_length=100, blank=True, default="")
+    vault_name = models.CharField(max_length=200, blank=True, default="")
+    created_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField()
+
+    def __str__(self) -> str:
+        return f"test person {self.user_id} in {self.workspace_id}"

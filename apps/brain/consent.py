@@ -24,6 +24,7 @@ from apps.contacts import hcp
 from apps.contacts import services as contact_services
 from apps.events import services as events
 from apps.workspaces import services as wsvc
+from apps.workspaces import test_people
 from apps.workspaces.models import Workspace
 
 from . import cascade
@@ -62,7 +63,16 @@ class RefusedError(ValueError):
 
 
 def live(user) -> LearningConsent | None:
+    # A test person is never learned from (workspaces/test_people.py): no consent reads as live.
+    if test_people.is_test(user):
+        return None
     return LearningConsent.objects.filter(user=user, revoked_at__isnull=True).first()
+
+
+def refuse_test_person(user, error=None) -> None:
+    """A test person never agrees to learning or coaching: it is not a person."""
+    if test_people.is_test(user):
+        raise (error or RefusedError)("a test person is never coached or learned from")
 
 
 def _person(user):
@@ -158,6 +168,7 @@ def set_consent(user, *, classes, workspaces=None, include_new: bool | None = No
     only when sent (None keeps it). No classes is refused: ending consent is `revoke`. Anything that
     narrows it (a class dropped, fewer workspaces, `include_new` off, a standing rule added) runs the
     removal cascade over the person's sources. Writes `CoachingOptIn` to match the `individual` class."""
+    refuse_test_person(user)
     classes = sorted(set(classes))
     if not classes or set(classes) - set(CLASSES):
         raise RefusedError(f"classes must be a non-empty set of {', '.join(CLASSES)}")
@@ -203,6 +214,7 @@ def admin_opt_in(user, *, classes, managed: set[str], by: str, by_user=None) -> 
     admin manages learning in: a person with no consent gets one covering only their workspaces in it (no new ones),
     and one whose consent already reaches a workspace outside it is refused (an admin never widens what the person
     agreed to somewhere they do not manage). Returns the row and the classes added."""
+    refuse_test_person(user, OptInRefusedError)
     classes = set(classes)
     if not classes or classes - set(CLASSES):
         raise RefusedError(f"classes must be a non-empty set of {', '.join(CLASSES)}")
@@ -372,6 +384,8 @@ def self_individual_on(user) -> None:
 def mirror_coaching(user, *, on: bool) -> None:
     """Coaching's own opt-in or opt-out happened (`session_reviewers`): make `individual` match,
     creating the consent if this is the person's first. Idempotent, and never calls back."""
+    if on:
+        refuse_test_person(user)
     row = live(user)
     if on:
         if row is None:

@@ -189,8 +189,8 @@ Below, "guest" is the code's word for an app member.
 ## Getting into a workspace
 
 Nothing is automatic: there is no self-join and no domain auto-join. People at a domain in a workspace's
-`access_request_domains` may only **request an invitation**. A person becomes a member in exactly four ways, and an
-agent's own login in a fifth. The only code that may create a `WorkspaceMembership` is `services._grant`,
+`access_request_domains` may only **request an invitation**. A person becomes a member in exactly four ways, an
+agent's own login in a fifth, and a test person in a sixth. The only code that may create a `WorkspaceMembership` is `services._grant`,
 `services.ensure_member` (its default role is editor) and workspace creation; `apps/workspaces/tests/test_access_requests.py`
 fails on any other path and `tests/test_no_implicit_enrolment.py` pins `ensure_member`'s callers.
 
@@ -210,6 +210,23 @@ fails on any other path and `tests/test_no_implicit_enrolment.py` pins `ensure_m
   agent-only domain (`is_agent_address`), so the account can never be a person's way into the workspace; any other
   address takes someone who can invite (`members.manage`). An address that is already a canopy user is refused, never
   adopted. Moving the agent brings its login into the destination on the same bar (`follow_agent`).
+
+* **A test person** (not a person): a login made to TEST the workspace as one of its people would use it
+  (`POST /api/workspaces/{slug}/test-people/`, `apps/agents/test_people.py`, the account and its marker
+  `apps/workspaces/test_people.py`). Made in one call with no human: no Google step, no invite to accept, the
+  membership granted through `services._grant`. The rails, each a pinned refusal (`tests/test_test_people.py`):
+  the caller holds `members.manage` here, or is an agent's own login whose agent's OWNER does (the agent acts with
+  its owner's authority, as a trigger does); the address is on a VERIFIED canopy-hosted mail domain of the
+  workspace or one above it (`login_gate.verified_domain_workspace`, the same proof of control sign-in trusts);
+  it is a NEW account, never an existing one; its role is `app_member` (a scope the app vouches for), viewer or
+  editor, never admin or owner. Its token is minted and sealed straight into the REQUESTING agent's vault under a
+  name the caller gives (add-only, never replacing a value; a person names an agent they administer in the same
+  organisation) and is never returned. It is marked everywhere (`TestPerson`): "Test" on the members list
+  (`MemberOut.is_test`), no email (`apps/common/email.py::register_suppressor`; a message carrying
+  `ESSENTIAL_HEADER`, such as a sign-in code, still goes) and no push, no coaching or learning consent
+  (`brain.consent.refuse_test_person`), no analytics facts (`events.activity.emit`). It lapses at `expires_at`
+  (default 30 days, at most 90) unless renewed, and deleting it, or its lapse (`agents.test_people.sweep_expired`,
+  a tick), revokes its tokens, takes the vault entry out and removes it from every workspace.
 
 There is no other way in. A host site's visitor is a **contact**, never a member, and `access_request_domains` means
 "may ask", never "may join". A request cannot probe tenants: a workspace whose domains do not match yours and one

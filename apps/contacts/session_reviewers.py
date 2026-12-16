@@ -61,6 +61,7 @@ def coaches_for(user) -> list[dict]:
 def opt_in(person: Person, *, user, by=None) -> CoachingOptIn:
     """Turn learning mode (coaching) on for `user`: their own act, or `by`'s, an owner acting for them
     (`learning_mode.set_for`). Doing it again is a no-op."""
+    brain_consent.refuse_test_person(user)  # a test person is never coached
     by = by or user
     with transaction.atomic():
         current = live(user).first()

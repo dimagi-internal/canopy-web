@@ -312,7 +312,9 @@ export function WorkspaceMembersPage(): JSX.Element | null {
                 editable: manageable && !guest,
                 roleLabel: guest ? 'App member' : undefined,
                 roleDisabled: isSoleOwner,
-                why: guest
+                why: m.is_test
+                  ? `Test · ${guest ? m.label || 'App member' : 'a login made for testing'}`
+                  : guest
                   ? m.label || 'App member'
                   : m.inherited
                   ? 'via parent workspace'

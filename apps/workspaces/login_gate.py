@@ -56,6 +56,18 @@ def sign_in_domain_workspace(email: str):
     return None
 
 
+def verified_domain_workspace(domain: str):
+    """The workspace that has PROVED control of `domain` (a verified canopy-hosted mail domain),
+    or None. Whatever its access-request list says: a test person's address (`test_people`)
+    needs only the proof of control, never the domain's sign-in."""
+    domain = (domain or "").strip().lower()
+    for owner_of in _VERIFIED_DOMAIN_OWNERS if domain else ():
+        ws = owner_of(domain)
+        if ws is not None:
+            return ws
+    return None
+
+
 #: Callables `domain -> Workspace | None` naming the workspace that has PROVED control of a
 #: domain (a verified canopy-hosted mail domain). Registered by `apps.mail` from its
 #: AppConfig.ready — framework code cannot import the product app (ARCHITECTURE.md).
