@@ -32,6 +32,8 @@ In precedence order:
 
 `menu.find_menu` returns a menu only when it sees consecutively-numbered options (the last run starting at 1 wins) **and** either a footer offering a way out (prose never offers one), **or** the TUI's selection cursor (`❯`) on an option with the dialog running to the bottom of the frame (a tall dialog overflows a short pane and the footer is the line that falls off). Numbered lines are the most common shape in an agent's own output, so both halves matter: a menu an agent merely *quoted* is rejected. The rest of the rules (wrap rejoining, tab strips) are in `menu.py`.
 
+**Claude Code rewords its dialog chrome between releases, and a miss is silent.** The footer is matched case-insensitively (`menu._FOOTER`), and the sidecar's pane check before any keystroke (`cdp/emdash_control.mjs`, the `isClaude` test in `send-keys`) keys on the same hint words. When an answer from the web logs `ignored — no dialog on screen now` while the dialog is visibly up, or is refused as `NOT_A_CLAUDE_PANE`, capture the screen with `cdp_control.read_terminal` and add it as a fixture beside `runner/canopy_runner/tests/test_menu_lowercase_footer.py` before changing either pattern.
+
 Read the **DOM, not the PTY**: Claude Code draws spaces as `ESC[nC`, so stripping ANSI from the raw stream welds words together.
 
 ## Storage: one authority, many copies
