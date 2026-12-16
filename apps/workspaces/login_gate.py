@@ -3,7 +3,7 @@ allowlist, and who may create a workspace. Neither ever creates a membership."""
 from __future__ import annotations
 
 from .invites import pending_invite_for_email
-from .models import WorkspaceMembership
+from .models import WorkspaceMembership, is_test_person
 from .services import _email_domain
 
 
@@ -56,6 +56,18 @@ def sign_in_domain_workspace(email: str):
     return None
 
 
+def verified_domain_workspace(domain: str):
+    """The workspace that has PROVED control of `domain` (a verified canopy-hosted mail domain),
+    or None. Whatever its access-request list says: a test person's address (`testpeople`)
+    needs only the proof of control, never the domain's sign-in."""
+    domain = (domain or "").strip().lower()
+    for owner_of in _VERIFIED_DOMAIN_OWNERS if domain else ():
+        ws = owner_of(domain)
+        if ws is not None:
+            return ws
+    return None
+
+
 #: Callables `domain -> Workspace | None` naming the workspace that has PROVED control of a
 #: domain (a verified canopy-hosted mail domain). Registered by `apps.mail` from its
 #: AppConfig.ready — framework code cannot import the product app (ARCHITECTURE.md).
@@ -84,6 +96,8 @@ def can_create_workspace(user) -> bool:
     """
     from apps.common.auth_domains import email_in_allowlist
 
+    if is_test_person(user):
+        return False  # a test person owns nothing and invites nobody (testpeople.py)
     email = getattr(user, "email", "") or ""
     if email_in_allowlist(email):
         return True

@@ -22,7 +22,7 @@ from apps.api.auth import session_auth
 from apps.api.route_gates import gate
 from apps.workspaces import permissions as perms
 
-from . import access_requests, guests, invites, login_gate, notifications, services
+from . import access_requests, guests, invites, login_gate, notifications, services, testpeople
 from .gates import membership_or_404 as _membership_or_404
 from .gates import require as _require
 from .gates import tree_reader as _tree_reader
@@ -141,14 +141,15 @@ def _target_role(slug: str, user_id: int) -> str | None:
     return services.member_role(target, slug, include_guests=True) if target is not None else None
 
 
-def _member_out(m: WorkspaceMembership, agent_slug: str = "") -> MemberOut:
+def _member_out(m: WorkspaceMembership, agent_slug: str = "", is_test: bool | None = None) -> MemberOut:
     guest = m.role == WorkspaceMembership.GUEST
     return MemberOut(user_id=m.user_id, email=m.user.email, display_name=m.user.get_full_name().strip(),
                      role=guests.public_role(m.role), joined_at=m.joined_at,
                      inherited=getattr(m, "inherited", False),
                      scope=(m.scope or {}) if guest else {},
                      label=guests.describe(m.workspace_id, m.scope) if guest else "",
-                     agent_slug=agent_slug)
+                     agent_slug=agent_slug,
+                     is_test=testpeople.is_test(m.user) if is_test is None else is_test)
 
 
 def _invite_out(inv: WorkspaceInvite, email_status: str | None = None, *,
@@ -233,7 +234,7 @@ def my_invites(request: HttpRequest) -> list[MyInviteOut]:
             workspace_display_name=inv.workspace.display_name, role=guests.public_role(inv.role), scope=inv.scope or {},
             invited_by_email=inv.invited_by.email or None, expires_at=inv.expires_at,
         )
-        for inv in invites.pending_invites_for(request.user.email)
+        for inv in invites.pending_invites_for_user(request.user)
     ]
 
 
@@ -539,7 +540,8 @@ def list_members(request: HttpRequest, slug: str) -> list[MemberOut]:
     m = _membership_or_404(request.user, slug)
     rows = list(services.effective_memberships(m.workspace, include_guests=True))
     agents = services.agent_slugs_of([row.user_id for row in rows])
-    return [_member_out(row, agents.get(row.user_id, "")) for row in rows]
+    tests = testpeople.test_user_ids([row.user_id for row in rows])
+    return [_member_out(row, agents.get(row.user_id, ""), row.user_id in tests) for row in rows]
 
 
 @router.post("/{slug}/members/", response={201: MemberOut},

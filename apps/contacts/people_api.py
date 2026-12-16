@@ -21,6 +21,7 @@ from django.contrib.auth import get_user_model
 from django.http import HttpRequest
 from django.utils.dateparse import parse_datetime
 from ninja import Router
+from ninja.errors import HttpError
 
 from apps.agents import access as agent_access
 from apps.agents.models import Agent, PreferredAgent
@@ -1159,7 +1160,10 @@ def add_my_session_reviewer(request: HttpRequest, payload: SessionReviewerIn | N
     you started and the runner sessions on your own boxes, to review them, never a sensitive
     conversation, and they can change, send or share nothing. On your audit. Only you can do this."""
     person = _the_person_themself(request)
-    session_reviewers.opt_in(person, user=request.user)
+    try:
+        session_reviewers.opt_in(person, user=request.user)
+    except ValueError as exc:  # a test person (brain.consent.refuse_test_person)
+        raise HttpError(422, str(exc)) from exc
     return _session_reviewers(person, request.user)
 
 

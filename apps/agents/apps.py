@@ -22,6 +22,7 @@ class AgentsConfig(AppConfig):
         from apps.workspaces.models import Workspace  # noqa: PLC0415 — ready(): models load only after the app registry
 
         from . import signals  # noqa: F401,PLC0415 — ready(): connects the task-collection page invalidation
+        from . import testpeople  # noqa: PLC0415 — ready(): models load only after the app registry
         from .credentials import pat_rotation
         from .models import Agent  # noqa: PLC0415 — ready(): models load only after the app registry
 
@@ -44,6 +45,9 @@ class AgentsConfig(AppConfig):
         teams.on_made(_open_team_agents)
 
         ticks.register("agents.zk_notify", _zk_notify, 60)
+
+        # A test person lapses unless renewed (apps/agents/testpeople.py).
+        ticks.register("agents.test_people_expiry", testpeople.sweep_expired, 60 * 60)
         ticks.register("agents.pat_rotation", _pat_rotation, pat_rotation.interval_s, dedupe=False)
         ticks.register("agents.skill_catalog", _skill_catalog, 5 * 60)
         # Each auto recurring task's instance for the period that has begun (idempotent per period,

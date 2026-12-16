@@ -7305,6 +7305,84 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/workspaces/{slug}/test-people/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * List test people
+         * @description The workspace's test people, soonest to expire first. Who may make one may list them.
+         */
+        readonly get: operations["list_test_people"];
+        readonly put?: never;
+        /**
+         * Make a test person (its token goes to the requesting agent's vault)
+         * @description A new login for testing this workspace as one of its people would use it, e.g.
+         *     `{"email": "household-test@marshellis.com", "role": "app_member", "scope": {"apps": {"home":
+         *     "household"}}, "vault_name": "HOUSEHOLD_TEST_PAT"}`.
+         *
+         *     Made at once (no invite, no Google step), at an address on one of the workspace's VERIFIED
+         *     canopy-hosted mail domains, never an existing canopy user (409). Role `app_member` (with a
+         *     `scope` the app vouches for), `viewer` or `editor`; admin and owner are refused (403). Its
+         *     token is minted and stored in the REQUESTING agent's vault under `vault_name` (an agent's
+         *     own login: its own vault; a person names one they administer in `agent`) and is never
+         *     returned. Marked as a test everywhere: labelled on the members list, sent no notifications,
+         *     kept out of coaching, learning and analytics. It is removed at `expires_at` (default 30
+         *     days) unless renewed. A workspace admin or owner, or an agent whose own login is one, with a session or a
+         *     personal access token (a caller, act-as or OAuth token is refused).
+         */
+        readonly post: operations["create_test_person"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspaces/{slug}/test-people/{user_id}/renew": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Renew a test person
+         * @description Push its expiry out to `expires_in_days` from now (default 30, at most 90); its token's too.
+         *     Like making one, never with a caller, act-as or OAuth token.
+         */
+        readonly post: operations["renew_test_person"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspaces/{slug}/test-people/{user_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /**
+         * Delete a test person
+         * @description Revokes its tokens, takes its token out of the agent's vault, removes it from the workspace
+         *     and ends the account.
+         */
+        readonly delete: operations["delete_test_person"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/agents/{slug}/syncs/": {
         readonly parameters: {
             readonly query?: never;
@@ -37099,6 +37177,76 @@ export interface components {
             /** Permissions */
             readonly permissions?: readonly string[] | null;
         };
+        /**
+         * TestPersonOut
+         * @description A test person. Its token is never shown: it is in `agent`'s vault under `vault_name`.
+         */
+        readonly TestPersonOut: {
+            /** User Id */
+            readonly user_id: number;
+            /** Email */
+            readonly email: string;
+            /** Role */
+            readonly role: string;
+            /**
+             * Scope
+             * @default {}
+             */
+            readonly scope: {
+                readonly [key: string]: unknown;
+            };
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+            /**
+             * Vault Name
+             * @default
+             */
+            readonly vault_name: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            readonly expires_at: string;
+        };
+        /**
+         * TestPersonIn
+         * @description A test person to make: its address (on a verified canopy-hosted mail domain of the
+         *     workspace, never an existing canopy user), its role (`app_member` with a `scope`, `viewer` or
+         *     `editor`; never admin or owner), and the name its token is stored under in the requesting
+         *     agent's vault (`vault_name`, an environment-variable name).
+         */
+        readonly TestPersonIn: {
+            /** Email */
+            readonly email: string;
+            /** Role */
+            readonly role: string;
+            /** Scope */
+            readonly scope?: {
+                readonly [key: string]: unknown;
+            };
+            /** Vault Name */
+            readonly vault_name: string;
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+            /** Expires In Days */
+            readonly expires_in_days?: number | null;
+        };
+        /** TestPersonRenewIn */
+        readonly TestPersonRenewIn: {
+            /** Expires In Days */
+            readonly expires_in_days?: number | null;
+        };
         /** AgentSyncOut */
         readonly AgentSyncOut: {
             /** Id */
@@ -46092,6 +46240,11 @@ export interface components {
              * @default
              */
             readonly agent_slug: string;
+            /**
+             * Is Test
+             * @default false
+             */
+            readonly is_test: boolean;
         };
         /** MemberAddIn */
         readonly MemberAddIn: {
@@ -75544,6 +75697,102 @@ export interface operations {
                 content: {
                     readonly "application/json": components["schemas"]["AgentRoleOut"];
                 };
+            };
+        };
+    };
+    readonly list_test_people: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["TestPersonOut"][];
+                };
+            };
+        };
+    };
+    readonly create_test_person: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["TestPersonIn"];
+            };
+        };
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TestPersonOut"];
+                };
+            };
+        };
+    };
+    readonly renew_test_person: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly user_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["TestPersonRenewIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TestPersonOut"];
+                };
+            };
+        };
+    };
+    readonly delete_test_person: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly user_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description No Content */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

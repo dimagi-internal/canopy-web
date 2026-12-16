@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.utils.html import escape
 
 from .links import access_request_link, access_request_path, base_url
-from .models import Workspace, WorkspaceAccessRequest, WorkspaceMembership
+from .models import Workspace, WorkspaceAccessRequest, WorkspaceMembership, is_test_person
 from .notifications import _button, _send, _who
 from .services import (
     _email_domain,
@@ -104,7 +104,8 @@ def request_access(user, slug: str, note: str = "") -> tuple[WorkspaceAccessRequ
     they can change the role or remove the person. Best-effort.
     """
     ws = Workspace.objects.filter(slug=slug).first()
-    if ws is None or ws.is_team or not _domain_matches(ws, user):
+    if ws is None or ws.is_team or not _domain_matches(ws, user) or is_test_person(user):
+        # A test person never asks its way in (testpeople.py): the same 404 as no match.
         raise AccessRequestError("not_found")
     if is_member(user, ws.slug):
         raise AccessRequestError("already_member")

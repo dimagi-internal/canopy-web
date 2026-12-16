@@ -84,6 +84,7 @@ function member(overrides: Partial<MemberOut> = {}): MemberOut {
     scope: {},
     label: '',
     agent_slug: '',
+    is_test: false,
     ...overrides,
   }
 }
@@ -156,6 +157,17 @@ describe('WorkspaceMembersPage', () => {
     expect(names()).toEqual(['Alice Ames', 'Zed Zane', 'Dan Dole', 'Erin Eto', 'Hal', 'Carol Cole'])
     fireEvent.change(screen.getByLabelText('Search members'), { target: { value: 'cole' } })
     expect(names()).toEqual(['Carol Cole'])
+  })
+
+  it('labels a test person "Test"', async () => {
+    listMembers.mockResolvedValue([
+      member({ user_id: 1, email: 'alice@dimagi.com', role: 'owner' }),
+      member({ user_id: 7, email: 'house-test@family.example', display_name: '', role: 'app_member',
+               label: 'App member: Home (household)', is_test: true }),
+    ])
+    listInvites.mockResolvedValue([])
+    renderPage()
+    expect(await screen.findByText('Test · App member: Home (household)')).toBeTruthy()
   })
 
   it('says what each role can do as a table read off the role mirror', async () => {

@@ -321,6 +321,7 @@ from apps.agents.api_access_list import defaults_router as agent_defaults_router
 from apps.agents.api_access_list import router as agent_access_list_router  # noqa: E402
 from apps.agents.api_answering import router as agent_answering_router  # noqa: E402
 from apps.agents.api_roles import router as agent_roles_router  # noqa: E402
+from apps.agents.api_test_people import router as test_people_router  # noqa: E402
 from apps.agents.api_routing import router as agent_routing_router  # noqa: E402
 from apps.agents.api_turn_mode import router as agent_turn_mode_router  # noqa: E402
 from apps.agents.api_skills import router as agent_skills_router  # noqa: E402
@@ -515,6 +516,7 @@ api.add_router("/agents", agent_access_list_router)
 api.add_router("/agents", agent_answering_router)
 api.add_router("/workspaces", agent_defaults_router)
 api.add_router("/workspaces", agent_roles_router)
+api.add_router("/workspaces", test_people_router)  # test people: logins to test a workspace with
 api.add_router("/agents", agent_turns_router)
 api.add_router("/agents", agent_skills_router)
 api.add_router("/agents", agent_board_router)

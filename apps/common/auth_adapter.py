@@ -15,6 +15,7 @@ from django.shortcuts import render
 from django.urls import reverse
 
 from apps.workspaces.login_gate import email_admitted_outside_domain
+from apps.workspaces.models import is_test_person
 
 from .auth_domains import allowed_email_domains, email_in_allowlist
 from .client_ip import client_ip
@@ -89,6 +90,10 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
 
     def pre_social_login(self, request, sociallogin):
         email = (sociallogin.account.extra_data.get("email") or "").strip().lower()
+        if email and is_test_person(get_user_model().objects.filter(email__iexact=email).first()):
+            # A test person (apps/workspaces/testpeople.py) is signed in to only by its token: a
+            # Google account at its address is never let in as it.
+            self._refuse(request, sociallogin, email)
         admitted_outside_domain = False
         if not email_in_allowlist(email):
             # An email outside the global domain allowlist is normally a

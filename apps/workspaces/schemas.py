@@ -183,6 +183,9 @@ class MemberOut(StrictModel):
     # The agent this account is the login of ("" for a person), so a member list
     # can tell an agent from a person.
     agent_slug: str = ""
+    # A test person (apps/workspaces/testpeople.py): a login made to test the workspace with,
+    # labelled "Test" on the members list.
+    is_test: bool = False
 
 
 class MemberAgentRef(StrictModel):
