@@ -156,7 +156,7 @@ class OptionField:
 
     name: str
     label: str
-    kind: Literal["url", "int", "text"]
+    kind: Literal["url", "int", "text", "bool"]
     required: bool = False
     default: Any = None
     help: str = ""  # one or two sentences the form shows under the field
@@ -195,6 +195,10 @@ class Provider:
     browser_signin: ClassVar[bool] = False
     pkce: ClassVar[bool] = True
     register_url: ClassVar[str] = ""
+    # Its MCP servers: the name of its catalog in `apps/connections/mcp_catalogs/` ("" for none), and the tools
+    # there that send something to another person (class `reach`, `mcp_catalog.tool_class`).
+    mcp_catalog: ClassVar[str] = ""
+    reaches_people: ClassVar[frozenset[str]] = frozenset()
     default_access_token_seconds: ClassVar[int] = 3600
 
     def __init__(self, app: ConnectionApp | None = None) -> None:
@@ -305,7 +309,12 @@ class Provider:
                 if f.required:
                     raise ValueError(f"{f.label} is required")
                 continue
-            if f.kind == "int":
+            if f.kind == "bool":
+                if not isinstance(value, bool):
+                    raise ValueError(f"{f.label} must be true or false")
+                if not value:
+                    continue  # off is the absence of the option
+            elif f.kind == "int":
                 if isinstance(value, bool):
                     raise ValueError(f"{f.label} must be a whole number")
                 try:

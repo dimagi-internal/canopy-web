@@ -228,7 +228,7 @@ def test_allowed_domains_are_normalised_and_checked(user, ws):
 
 
 def test_the_allowed_domains_field_explains_itself():
-    (field,) = GoogleProvider.option_fields
+    field = next(f for f in GoogleProvider.option_fields if f.name == "allowed_domains")
     assert field.label == "Allowed email domains"
     assert "Blank allows any Google account" in field.help and "not its subdomains" in field.help
 

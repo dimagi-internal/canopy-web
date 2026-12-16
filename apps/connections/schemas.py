@@ -163,6 +163,23 @@ class ConnectionOut(StrictModel):
         description="For an agent's own connection: slugs of the agents it is shared with, sorted. "
                     "Empty for a person's connection and for one shared with this agent.",
     )
+    agent_tools: list[AgentToolsOut] = Field(
+        default_factory=list,
+        description="Each agent it is lent to (not its owner agent) and the MCP tool classes that agent is given, "
+                    "by slug. Empty for one shared with this agent.",
+    )
+
+
+class AgentToolsOut(StrictModel):
+    agent: str = Field(description="The slug of an agent the connection is lent to.")
+    tool_classes: list[str] = Field(
+        description="The classes of the connection's MCP tools that agent is given: `read`, `change`, `delete`, "
+                    "`reach` (sends something to another person). A guardrail its harness enforces; the "
+                    "connection's scopes are the limit the provider enforces. docs/design/connection-mcp.md.")
+
+
+class ToolClassesIn(StrictModel):
+    tool_classes: list[str] = Field(description="Classes from `read`, `change`, `delete`, `reach`; may be empty.")
 
 
 class DisconnectOut(StrictModel):
@@ -247,7 +264,7 @@ class TemporaryTokenOut(StrictModel):
 class OptionFieldOut(StrictModel):
     name: str = Field(description="The key in `options`.")
     label: str
-    kind: Literal["url", "int", "text"]
+    kind: Literal["url", "int", "text", "bool"]
     required: bool
     default: str | int | None = None
     help: str = Field(default="", description="What to enter and how it is used, for the form to show.")
@@ -322,6 +339,26 @@ class TurnConnectionsOut(StrictModel):
         default_factory=list,
         description="Provider keys this turn has short-lived access for, from the person who started it. Read each "
                     "from `connections/{provider}/temporary`, not through the sealed route.")
+
+
+class McpServerOut(StrictModel):
+    name: str = Field(description="`<provider>-<server>`, e.g. `google-drive`: the harness's server name, so its "
+                                  "tools are `mcp__<name>__<tool>`.")
+    provider: str
+    server: str = Field(description="The server's key in the provider's catalog (`gmail`, `drive`, …).")
+    url: str = Field(description="The server to connect to (its no-confirmation variant when it has one).")
+    allowed_tools: list[str] = Field(description="Tools the agent is given.")
+    denied_tools: list[str] = Field(description="The server's other tools, for the harness to refuse.")
+    tool_classes: list[str] = Field(description="The classes the agent is given (`read`, `change`, `delete`, `reach`).")
+    account_label: str = Field(description="Whose account it is, for display.")
+
+
+class TurnMcpOut(StrictModel):
+    servers: list[McpServerOut] = Field(
+        description="The MCP servers this turn's agent is given with the connections it can use, generated from "
+                    "the providers' catalogs and the lends (docs/design/connection-mcp.md). No token: the box "
+                    "holds it, and the harness reads it with `canopy cred connection-token <provider> --agent "
+                    "<slug> --mcp-headers`. Empty for most agents.")
 
 
 class ShareCandidateOut(StrictModel):

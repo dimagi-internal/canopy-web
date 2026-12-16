@@ -1,0 +1,172 @@
+"""Connections reaching agents as MCP servers, from one model (docs/design/connection-mcp.md).
+
+The catalog (what each provider server and tool is), a lend's tool classes, and the one generator of a turn's
+servers (`mcp_manifest.for_turn`) with the runner route that serves it.
+"""
+from __future__ import annotations
+
+import json
+from unittest import mock
+
+import pytest
+from django.core.management import CommandError, call_command
+from django.test import Client
+
+from apps.connections import mcp_catalog, mcp_manifest, providers
+from apps.connections.models import ConnectionGrant
+from tests.fixtures.connections import ShareWorld, sealed_to_owner, sf_app
+
+pytestmark = pytest.mark.django_db
+
+G = "https://www.googleapis.com/auth/"
+DRIVE_READ = f"openid {G}userinfo.email {G}drive.readonly"
+GOOGLE = providers.get_class("google")
+
+
+def _tool(server, name):
+    return next(t for s in mcp_catalog.servers(GOOGLE) if s.key == server for t in s.tools if t.name == name)
+
+
+# ---- the catalog ----------------------------------------------------------------------------------------------------
+
+def test_google_declares_its_hosted_servers_with_their_no_confirmation_variant():
+    servers = {s.key: s for s in mcp_catalog.servers(GOOGLE)}
+    assert set(servers) == {"gmail", "drive", "docs", "sheets", "slides", "calendar"}
+    assert servers["drive"].url == "https://drivemcp.googleapis.com/mcp/v1"
+    assert all(s.self_url == s.url + "self" for s in servers.values())
+    assert f"{G}drive.readonly" in servers["docs"].scopes_supported
+
+
+@pytest.mark.parametrize(("server", "tool", "cls"), [
+    ("gmail", "search_threads", "read"), ("gmail", "create_draft", "change"), ("drive", "trash_file", "delete"),
+    ("gmail", "send_message", "reach"), ("drive", "share_file", "reach"), ("docs", "read_doc", "read"),
+])
+def test_each_tool_has_one_class_from_googles_own_hints(server, tool, cls):
+    assert mcp_catalog.tool_class(GOOGLE, _tool(server, tool)) == cls
+
+
+def test_a_provider_without_a_catalog_has_no_servers():
+    assert mcp_catalog.servers(providers.get_class("salesforce")) == ()
+
+
+def test_clean_classes_orders_and_refuses_unknown():
+    assert mcp_catalog.clean_classes(["reach", "read"]) == ["read", "reach"]
+    with pytest.raises(ValueError, match="unknown tool class"):
+        mcp_catalog.clean_classes(["admin"])
+
+
+def test_diff_names_each_change():
+    old = {"servers": [{"key": "docs", "scopes_supported": ["a"], "tools": [
+        {"name": "read_doc", "read_only": True, "destructive": False},
+        {"name": "update_doc", "read_only": False, "destructive": False}]}]}
+    new = {"servers": [{"key": "docs", "scopes_supported": ["a", "b"], "tools": [
+        {"name": "read_doc", "read_only": False, "destructive": False},
+        {"name": "comment", "read_only": False, "destructive": False}]},
+        {"key": "chat", "tools": []}]}
+    assert mcp_catalog.diff(old, new) == [
+        "chat: server added", "docs: scopes_supported changed", "docs.comment: tool added",
+        "docs.read_doc: hints changed", "docs.update_doc: tool removed"]
+
+
+def test_the_check_command_fails_on_drift_and_passes_when_equal():
+    snapshot = json.loads((mcp_catalog.CATALOG_DIR / "google.json").read_text())
+    with mock.patch.object(mcp_catalog, "fetch", return_value=snapshot):
+        call_command("mcp_catalog", "google", "--check")
+    drifted = json.loads(json.dumps(snapshot))
+    drifted["servers"][0]["tools"].pop()
+    with mock.patch.object(mcp_catalog, "fetch", return_value=drifted), pytest.raises(CommandError):
+        call_command("mcp_catalog", "google", "--check")
+
+
+def test_agent_client_is_a_yes_no_option():
+    assert GOOGLE.clean_options({"agent_client": True}) == {"agent_client": True}
+    assert GOOGLE.clean_options({"agent_client": False}) == {}
+    with pytest.raises(ValueError):
+        GOOGLE.clean_options({"agent_client": "yes"})
+
+
+# ---- lends and the manifest -----------------------------------------------------------------------------------------
+
+@pytest.fixture
+def world():
+    w = ShareWorld()
+    w.gapp = sf_app(w.ws, provider="google", agent_client=True)
+    return w
+
+
+def google_conn(world, scopes=DRIVE_READ):
+    conn = sealed_to_owner({"agent": world.eva}, world.person, app=world.gapp, scopes=scopes,
+                           account_label="eva@dimagi-ai.com", account_id="g-eva", instance_url="")
+    return world.shared(conn, agents=[world.eva, world.echo])
+
+
+def names(entries):
+    return {e.name for e in entries}
+
+
+def test_a_new_lend_gives_read_tools_only_and_the_owner_gets_everything(world):
+    google_conn(world)
+    lent = {e.name: e for e in mcp_manifest.for_turn(world.echo, None)}
+    assert set(lent) == {"google-drive", "google-docs", "google-sheets", "google-slides"}
+    drive = lent["google-drive"]
+    assert drive.url == "https://drivemcp.googleapis.com/mcp/v1self"
+    assert "read_file_content" in drive.allowed_tools and "share_file" in drive.denied_tools
+    assert drive.tool_classes == ("read",)
+    own = {e.name: e for e in mcp_manifest.for_turn(world.eva, None)}
+    assert own["google-drive"].tool_classes == mcp_catalog.CLASSES
+    assert not own["google-drive"].denied_tools
+
+
+def test_a_server_the_scopes_do_not_reach_is_not_offered(world):
+    google_conn(world, scopes=f"openid {G}userinfo.email")
+    assert mcp_manifest.for_turn(world.eva, None) == []
+
+
+def test_gmail_is_offered_only_with_a_gmail_scope(world):
+    google_conn(world, scopes=f"{DRIVE_READ} {G}gmail.readonly")
+    assert "google-gmail" in names(mcp_manifest.for_turn(world.eva, None))
+
+
+def test_no_google_server_until_the_client_is_marked_for_agents(world):
+    google_conn(world)
+    world.gapp.options = {}
+    world.gapp.save()
+    assert mcp_manifest.for_turn(world.eva, None) == []
+
+
+def test_a_lend_with_no_classes_gives_no_server(world):
+    google_conn(world)
+    ConnectionGrant.objects.filter(agent=world.echo).update(tool_classes=[])
+    assert mcp_manifest.for_turn(world.echo, None) == []
+
+
+def test_an_ambiguous_provider_is_skipped_not_fatal(world):
+    google_conn(world)
+    with mock.patch("apps.connections.services.connection_for_agent",
+                    side_effect=mcp_manifest.services.ConnectionError("ambiguous", "two")):
+        assert mcp_manifest.for_turn(world.echo, None) == []
+
+
+def test_the_lender_widens_a_lend_and_the_page_shows_it(world):
+    conn = google_conn(world)
+    c = Client()
+    c.force_login(world.person)
+    url = f"/api/connections/{conn.pk}/grants/echo/tools"
+    r = c.put(url, data={"tool_classes": ["change", "read"]}, content_type="application/json")
+    assert r.status_code == 200, r.content
+    assert r.json()["agent_tools"] == [{"agent": "echo", "tool_classes": ["read", "change"]}]
+    lent = {e.name: e for e in mcp_manifest.for_turn(world.echo, None)}
+    assert "create_file" in lent["google-drive"].allowed_tools
+    assert c.put(url, data={"tool_classes": ["root"]}, content_type="application/json").status_code == 422
+    assert c.put(f"/api/connections/{conn.pk}/grants/eva/tools", data={"tool_classes": []},
+                 content_type="application/json").status_code == 404
+
+
+def test_only_an_admin_of_the_agent_sets_its_classes(world):
+    conn = google_conn(world)
+    c = Client()
+    c.force_login(world.ada)  # an admin of eva (so she sees the connection), not of echo
+    r = c.put(f"/api/connections/{conn.pk}/grants/echo/tools", data={"tool_classes": ["read"]},
+              content_type="application/json")
+    assert r.status_code in (403, 404)
+    assert ConnectionGrant.objects.get(agent=world.echo).tool_classes == ["read"]

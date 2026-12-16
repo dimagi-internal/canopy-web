@@ -3,11 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
-const { listMyConnections, disconnectMine, turnOffServerUse, endTemporaryAccess } = vi.hoisted(() => ({
+const { listMyConnections, disconnectMine, turnOffServerUse, endTemporaryAccess, setGrantTools } = vi.hoisted(() => ({
   listMyConnections: vi.fn(),
   disconnectMine: vi.fn(),
   turnOffServerUse: vi.fn(),
   endTemporaryAccess: vi.fn(),
+  setGrantTools: vi.fn(),
 }))
 vi.mock('@/api/connections', async (orig) => ({
   ...(await orig<typeof import('@/api/connections')>()),
@@ -15,6 +16,7 @@ vi.mock('@/api/connections', async (orig) => ({
   disconnectMine,
   turnOffServerUse,
   endTemporaryAccess,
+  setGrantTools,
 }))
 
 import { ConnectionsPanel } from './ConnectionsPanel'
@@ -288,6 +290,25 @@ describe('ConnectionsPanel', () => {
       expect(screen.getByText('Held by: eva box')).toBeTruthy()
       expect(href('Change who can use it')).toBe(SHARE)
       expect(screen.queryByText(/Not shared yet/)).toBeNull()
+    })
+
+    it('says what each lent agent may do with the tools, and an admin changes it per agent', async () => {
+      listMyConnections.mockResolvedValue({
+        providers: [PROVIDER],
+        connections: [conn({
+          id: 'c9', statement: { version: 2, agents: ['eva', 'echo'], my_computers: [], endorsers: [] },
+          agent_tools: [{ agent: 'echo', tool_classes: ['read'] }, { agent: 'eva', tool_classes: ['read', 'reach'] }],
+        })],
+      })
+      setGrantTools.mockResolvedValue({})
+      at('/settings')
+      const echo = (await screen.findByLabelText('echo may use its tools:')) as HTMLSelectElement
+      expect(echo.selectedOptions[0].textContent).toBe('Read only')
+      // A mix no preset names is shown as it is, never silently re-labelled.
+      const eva = screen.getByLabelText('eva may use its tools:') as HTMLSelectElement
+      expect(eva.selectedOptions[0].textContent).toBe('read, reach')
+      fireEvent.change(echo, { target: { value: '1' } })
+      await waitFor(() => expect(setGrantTools).toHaveBeenCalledWith('c9', 'echo', ['read', 'change']))
     })
 
     it('names the machines still waiting and sends Give waiting machines a copy to the share page', async () => {

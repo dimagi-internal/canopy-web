@@ -495,7 +495,8 @@ AUDITED = frozenset({"connected", "disconnected", "shared", "granted", "grant_re
                      "refreshed", "server_refreshed", "server_write_failed", "server_use_on", "server_use_off",
                      "lease_expired_unwritten",
                      "reconnect_required", "resealed", "revoked", "revoke_unconfirmed", "app_configured",
-                     "app_removed", "connection_call", "surface_shared", "surface_unshared"})
+                     "app_removed", "connection_call", "surface_shared", "surface_unshared",
+                     "grant_tools_changed"})
 
 
 @dataclass(frozen=True)

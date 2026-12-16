@@ -968,3 +968,68 @@ def test_a_refused_temporary_token_leaves_no_file_and_never_logs_a_token(cr, mon
     assert "t1" not in cr._CONN_HOLDS
     assert any("stage_failed" in line for line in cr.logs)
     assert not any("SECRET" in line for line in cr.logs)
+
+
+# ── connections as MCP servers: the turn's harness is told (docs/design/connection-mcp.md) ──
+
+def _mcp_cli(cr, monkeypatch, *, code=0, out=None):
+    def run(argv, **kw):
+        cr.calls.append((argv, kw))
+        return subprocess.CompletedProcess(argv, code, json.dumps(out or {}) + "\n", "boom" if code else "")
+    monkeypatch.setattr(cr.subprocess, "run", run)
+
+
+def _staged_file(tmp_path, provider="google"):
+    p = _path(tmp_path, provider=provider)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"access_token": "SECRET", "expires_at": 10_000}))
+
+
+def test_mcp_config_is_asked_for_the_staged_providers_only(cr, monkeypatch, tmp_path):
+    _staged_file(tmp_path)
+    _mcp_cli(cr, monkeypatch, out={"config": "/c.json", "servers": ["google-drive"],
+                                   "disallowed": ["mcp__google-drive__share_file", "rm -rf /"]})
+    got = cr._connection_mcp("r1", "t1", "eva", frozenset({"google", "salesforce"}))
+    assert got == ("/c.json", ["mcp__google-drive__share_file"])
+    argv, kw = cr.calls[0]
+    assert argv == ["/bin/canopy", "cred", "mcp-config", "--runner", "--agent", "eva", "--runner-id", "r1",
+                    "--turn", "t1", "--staged", "google"]
+    assert kw["env"]["CANOPY_TOKEN"] == "runner-bearer"
+    assert cr.logs == ["connections.mcp agent=eva turn=t1 servers=google-drive refused=1"]
+
+
+def test_no_staged_file_or_an_old_cli_asks_nothing(cr, monkeypatch, tmp_path):
+    _mcp_cli(cr, monkeypatch, out={"config": "/c.json"})
+    assert cr._connection_mcp("r1", "t1", "eva", frozenset({"google"})) is None
+    _staged_file(tmp_path)
+    monkeypatch.setattr(cr, "_canopy_cli_version", lambda **k: (0, 2, 1000))
+    assert cr._connection_mcp("r1", "t1", "eva", frozenset({"google"})) is None
+    assert cr.calls == []
+
+
+def test_a_failing_cli_is_one_warn_and_no_servers(cr, monkeypatch, tmp_path):
+    _staged_file(tmp_path)
+    _mcp_cli(cr, monkeypatch, code=1)
+    assert cr._connection_mcp("r1", "t1", "eva", frozenset({"google"})) is None
+    assert len(cr.logs) == 1 and cr.logs[0].startswith("warn: connections.mcp_failed agent=eva turn=t1")
+    assert "SECRET" not in " ".join(cr.logs)
+
+
+def test_the_claude_command_carries_the_servers_and_refused_tools(cr, monkeypatch):
+    monkeypatch.setattr(cr, "SENSITIVE_DATA_MODE", False)
+    cr._TURN_ENV.connection_mcp = ("/c.json", ["mcp__google-drive__share_file", "mcp__google-drive__trash_file"])
+    try:
+        cmd = cr._claude_cmd("hi")
+    finally:
+        cr._TURN_ENV.connection_mcp = None
+    i = cmd.index("--mcp-config")
+    assert cmd[i + 1] == "/c.json" and "--strict-mcp-config" not in cmd
+    assert cmd[cmd.index("--disallowedTools") + 1] == "mcp__google-drive__share_file,mcp__google-drive__trash_file"
+
+
+def test_the_rendered_config_goes_with_the_turn(cr, tmp_path):
+    f = tmp_path / "c.json"
+    f.write_text("{}")
+    cr._TURN_ENV.connection_mcp = (str(f), [])
+    cr._drop_connection_mcp()
+    assert not f.exists() and cr._TURN_ENV.connection_mcp is None

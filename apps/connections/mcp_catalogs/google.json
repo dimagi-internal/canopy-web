@@ -1,0 +1,540 @@
+{
+ "servers": [
+  {
+   "key": "gmail",
+   "url": "https://gmailmcp.googleapis.com/mcp/v1",
+   "self_url": "https://gmailmcp.googleapis.com/mcp/v1self",
+   "scopes_supported": [
+    "https://mail.google.com/",
+    "https://www.googleapis.com/auth/gmail.compose",
+    "https://www.googleapis.com/auth/gmail.drafts",
+    "https://www.googleapis.com/auth/gmail.drafts.create",
+    "https://www.googleapis.com/auth/gmail.drafts.readonly",
+    "https://www.googleapis.com/auth/gmail.labels",
+    "https://www.googleapis.com/auth/gmail.labels.create",
+    "https://www.googleapis.com/auth/gmail.labels.readonly",
+    "https://www.googleapis.com/auth/gmail.messages",
+    "https://www.googleapis.com/auth/gmail.messages.delete",
+    "https://www.googleapis.com/auth/gmail.messages.modify",
+    "https://www.googleapis.com/auth/gmail.messages.readonly",
+    "https://www.googleapis.com/auth/gmail.metadata",
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.send",
+    "https://www.googleapis.com/auth/gmail.send.self",
+    "https://www.googleapis.com/auth/gmail.settings.basic",
+    "https://www.googleapis.com/auth/gmail.settings.filters",
+    "https://www.googleapis.com/auth/gmail.settings.filters.readonly"
+   ],
+   "tools": [
+    {
+     "name": "apply_sensitive_message_label",
+     "title": "Apply sensitive label (Trash or Spam) to message",
+     "read_only": false,
+     "destructive": true
+    },
+    {
+     "name": "apply_sensitive_thread_label",
+     "title": "Apply sensitive label (Trash or Spam) to thread",
+     "read_only": false,
+     "destructive": true
+    },
+    {
+     "name": "create_draft",
+     "title": "Create draft email",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "create_filter",
+     "title": "Create filter",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "create_label",
+     "title": "Create label",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "forward",
+     "title": "Forward email",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "get_draft",
+     "title": "Get draft email",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "get_message",
+     "title": "Get email message",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "get_thread",
+     "title": "Get email thread",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "label_message",
+     "title": "Add labels to message",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "label_thread",
+     "title": "Add labels to thread",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "list_drafts",
+     "title": "List draft emails",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "list_filters",
+     "title": "List filters",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "list_labels",
+     "title": "List labels",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "mark_message_spam",
+     "title": "Mark message as Spam",
+     "read_only": false,
+     "destructive": true
+    },
+    {
+     "name": "mark_thread_spam",
+     "title": "Mark thread as Spam",
+     "read_only": false,
+     "destructive": true
+    },
+    {
+     "name": "reply",
+     "title": "Reply to email",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "search_threads",
+     "title": "Search email threads",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "send_message",
+     "title": "Send email message",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "trash_message",
+     "title": "Move message to Trash",
+     "read_only": false,
+     "destructive": true
+    },
+    {
+     "name": "trash_thread",
+     "title": "Move thread to Trash",
+     "read_only": false,
+     "destructive": true
+    },
+    {
+     "name": "unlabel_message",
+     "title": "Remove labels from message",
+     "read_only": false,
+     "destructive": true
+    },
+    {
+     "name": "unlabel_thread",
+     "title": "Remove labels from thread",
+     "read_only": false,
+     "destructive": true
+    },
+    {
+     "name": "unmark_message_spam",
+     "title": "Unmark message as Spam",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "unmark_thread_spam",
+     "title": "Unmark thread as Spam",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "untrash_message",
+     "title": "Remove message from Trash",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "untrash_thread",
+     "title": "Remove thread from Trash",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "update_draft",
+     "title": "Update draft email",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "update_label",
+     "title": "Update label",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "update_message_labels",
+     "title": "Modify message labels",
+     "read_only": false,
+     "destructive": false
+    }
+   ]
+  },
+  {
+   "key": "drive",
+   "url": "https://drivemcp.googleapis.com/mcp/v1",
+   "self_url": "https://drivemcp.googleapis.com/mcp/v1self",
+   "scopes_supported": [
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/drive.file",
+    "https://www.googleapis.com/auth/drive.readonly"
+   ],
+   "tools": [
+    {
+     "name": "add_comment_reply",
+     "title": "Add comment reply",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "copy_file",
+     "title": "Copy file",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "create_file",
+     "title": "Create file",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "download_file_content",
+     "title": "Download file content",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "get_file_metadata",
+     "title": "Get file metadata",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "get_file_permissions",
+     "title": "Get file permissions",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "get_shared_drive_metadata",
+     "title": "Get shared drive metadata",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "list_file_revisions",
+     "title": "List file revisions",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "list_recent_files",
+     "title": "List recent files",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "list_shared_drives",
+     "title": "List shared drives",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "read_file_content",
+     "title": "Read file content",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "request_access",
+     "title": "Request access",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "resolve_comment_thread",
+     "title": "Resolve comment thread",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "search_files",
+     "title": "Search files",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "share_file",
+     "title": "Share file",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "trash_file",
+     "title": "Trash file",
+     "read_only": false,
+     "destructive": true
+    },
+    {
+     "name": "update_file",
+     "title": "Update file",
+     "read_only": false,
+     "destructive": true
+    },
+    {
+     "name": "upload_file_revision",
+     "title": "Upload file revision",
+     "read_only": false,
+     "destructive": true
+    }
+   ]
+  },
+  {
+   "key": "docs",
+   "url": "https://docsmcp.googleapis.com/mcp/v1",
+   "self_url": "https://docsmcp.googleapis.com/mcp/v1self",
+   "scopes_supported": [
+    "https://www.googleapis.com/auth/documents",
+    "https://www.googleapis.com/auth/documents.readonly",
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/drive.file",
+    "https://www.googleapis.com/auth/drive.readonly"
+   ],
+   "tools": [
+    {
+     "name": "read_doc",
+     "title": "Reads a document.",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "update_doc",
+     "title": "Update document content",
+     "read_only": false,
+     "destructive": false
+    }
+   ]
+  },
+  {
+   "key": "sheets",
+   "url": "https://sheetsmcp.googleapis.com/mcp/v1",
+   "self_url": "https://sheetsmcp.googleapis.com/mcp/v1self",
+   "scopes_supported": [
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/drive.file",
+    "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/spreadsheets.readonly"
+   ],
+   "tools": [
+    {
+     "name": "append_values",
+     "title": "Append values to a spreadsheet.",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "batch_clear_values",
+     "title": "Clear values in one or more ranges.",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "copy_sheet_to_another_spreadsheet",
+     "title": "Copy sheet to another spreadsheet.",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "get_spreadsheet",
+     "title": "Retrieves spreadsheet metadata and structure.",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "get_values",
+     "title": "Returns a range of values from a spreadsheet.",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "insert_dimension",
+     "title": "Insert rows or columns.",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "update_formulas",
+     "title": "Update formulas in a range.",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "update_spreadsheet",
+     "title": "Update spreadsheet content",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "update_values",
+     "title": "Update values in a range.",
+     "read_only": false,
+     "destructive": false
+    }
+   ]
+  },
+  {
+   "key": "slides",
+   "url": "https://slidesmcp.googleapis.com/mcp/v1",
+   "self_url": "https://slidesmcp.googleapis.com/mcp/v1self",
+   "scopes_supported": [
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/drive.file",
+    "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/presentations",
+    "https://www.googleapis.com/auth/presentations.readonly"
+   ],
+   "tools": [
+    {
+     "name": "read_presentation",
+     "title": "Google Slides: Read Presentation",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "read_slide_page",
+     "title": "Google Slides: Read Slide Page",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "read_slide_page_thumbnail",
+     "title": "Google Slides: Read Slide Page Thumbnail",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "update_presentation",
+     "title": "Google Slides: Update Presentation",
+     "read_only": false,
+     "destructive": true
+    }
+   ]
+  },
+  {
+   "key": "calendar",
+   "url": "https://calendarmcp.googleapis.com/mcp/v1",
+   "self_url": "https://calendarmcp.googleapis.com/mcp/v1self",
+   "scopes_supported": [
+    "https://www.googleapis.com/auth/calendar",
+    "https://www.googleapis.com/auth/calendar.acls",
+    "https://www.googleapis.com/auth/calendar.calendarlist",
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+    "https://www.googleapis.com/auth/calendar.calendars",
+    "https://www.googleapis.com/auth/calendar.calendars.readonly",
+    "https://www.googleapis.com/auth/calendar.events",
+    "https://www.googleapis.com/auth/calendar.events.freebusy",
+    "https://www.googleapis.com/auth/calendar.events.readonly",
+    "https://www.googleapis.com/auth/calendar.freebusy",
+    "https://www.googleapis.com/auth/calendar.readonly",
+    "https://www.googleapis.com/auth/calendar.settings.readonly"
+   ],
+   "tools": [
+    {
+     "name": "create_event",
+     "title": "Creates a calendar event.",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "delete_event",
+     "title": "Deletes a calendar event.",
+     "read_only": false,
+     "destructive": true
+    },
+    {
+     "name": "get_event",
+     "title": "Returns a single event on the specified calendar.",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "list_calendars",
+     "title": "Returns the calendars this user owns or has subscribed to (their calendar list).",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "list_events",
+     "title": "Lists calendar events in a given calendar.",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "respond_to_event",
+     "title": "Responds to an event.",
+     "read_only": false,
+     "destructive": false
+    },
+    {
+     "name": "search_events",
+     "title": "Searches for events on the user's primary calendar.",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "suggest_time",
+     "title": "Suggests time periods across one or more calendars.",
+     "read_only": true,
+     "destructive": false
+    },
+    {
+     "name": "update_event",
+     "title": "Updates a calendar event.",
+     "read_only": false,
+     "destructive": false
+    }
+   ]
+  }
+ ]
+}

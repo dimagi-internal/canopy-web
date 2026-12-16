@@ -669,6 +669,30 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/connections/{connection_id}/grants/{agent}/tools": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Which MCP tools an agent a connection is lent to is given
+         * @description Set the classes of the connection's MCP tools that `agent`, which it is lent to, is given in its turns
+         *     (`read`, `change`, `delete`, `reach`; docs/design/connection-mcp.md). Needs a viewer who may see the
+         *     connection and administers that agent; no passkey, because the classes are a guardrail the agent's harness
+         *     enforces, not the limit (the connection's scopes are). 404 when it is not lent to `agent` or the viewer
+         *     may not see it, 403 `not_an_admin`, 422 `bad_tool_classes`. Recorded `grant_tools_changed`.
+         */
+        readonly put: operations["set_grant_tools"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/connections/{connection_id}/server-use": {
         readonly parameters: {
             readonly query?: never;
@@ -15417,6 +15441,30 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runners/{runner_id}/turns/{turn_id}/connections/mcp": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The MCP servers one claimed turn's agent is given with its connections
+         * @description What the box tells the turn's harness: each provider MCP server the agent may use with the connection it
+         *     uses for that provider, and which of the server's tools it is given (`mcp_manifest.for_turn`, the one
+         *     generator; docs/design/connection-mcp.md). No token. 404 unless this runner holds the turn; 409
+         *     `no_agent` for a turn that runs as no agent. Each answer that names a server is one
+         *     `connections.mcp_manifest` log line (server names and classes, never a token).
+         */
+        readonly get: operations["turn_connection_mcp"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runners/{runner_id}/turns/{turn_id}/connections/{provider}/temporary": {
         readonly parameters: {
             readonly query?: never;
@@ -24963,6 +25011,19 @@ export interface components {
              */
             readonly repository_count: number;
         };
+        /** AgentToolsOut */
+        readonly AgentToolsOut: {
+            /**
+             * Agent
+             * @description The slug of an agent the connection is lent to.
+             */
+            readonly agent: string;
+            /**
+             * Tool Classes
+             * @description The classes of the connection's MCP tools that agent is given: `read`, `change`, `delete`, `reach` (sends something to another person). A guardrail its harness enforces; the connection's scopes are the limit the provider enforces. docs/design/connection-mcp.md.
+             */
+            readonly tool_classes: readonly string[];
+        };
         /** ConnectionOut */
         readonly ConnectionOut: {
             /**
@@ -25115,6 +25176,11 @@ export interface components {
              * @description For an agent's own connection: slugs of the agents it is shared with, sorted. Empty for a person's connection and for one shared with this agent.
              */
             readonly shared_with?: readonly string[];
+            /**
+             * Agent Tools
+             * @description Each agent it is lent to (not its owner agent) and the MCP tool classes that agent is given, by slug. Empty for one shared with this agent.
+             */
+            readonly agent_tools?: readonly components["schemas"]["AgentToolsOut"][];
         };
         /** ConnectionStatementOut */
         readonly ConnectionStatementOut: {
@@ -26018,6 +26084,14 @@ export interface components {
              * @description `sealed_digest` as read: the write replaces exactly that.
              */
             readonly expect: string;
+        };
+        /** ToolClassesIn */
+        readonly ToolClassesIn: {
+            /**
+             * Tool Classes
+             * @description Classes from `read`, `change`, `delete`, `reach`; may be empty.
+             */
+            readonly tool_classes: readonly string[];
         };
         /** ServerUseIn */
         readonly ServerUseIn: {
@@ -44555,38 +44629,45 @@ export interface components {
              */
             readonly visibility: "workspace" | "personal";
         };
-        /**
-         * McpServerOut
-         * @description One MCP server in the directory: a workspace project serving its own tools.
-         *     Listed so a person or agent can decide to add it; nothing adds it for them.
-         */
+        /** McpServerOut */
         readonly McpServerOut: {
-            /** Name */
+            /**
+             * Name
+             * @description `<provider>-<server>`, e.g. `google-drive`: the harness's server name, so its tools are `mcp__<name>__<tool>`.
+             */
             readonly name: string;
-            /** Address */
-            readonly address: string;
-            /** Workspace */
-            readonly workspace: string;
-            /** Workspace Name */
-            readonly workspace_name: string;
-            /** Title */
-            readonly title: string;
-            /** Description */
-            readonly description: string;
-            /** Kind */
-            readonly kind: string;
-            /** Steward Slug */
-            readonly steward_slug: string;
-            /** Url */
+            /** Provider */
+            readonly provider: string;
+            /**
+             * Server
+             * @description The server's key in the provider's catalog (`gmail`, `drive`, …).
+             */
+            readonly server: string;
+            /**
+             * Url
+             * @description The server to connect to (its no-confirmation variant when it has one).
+             */
             readonly url: string;
-            /** Add Command */
-            readonly add_command: string;
-            /** Project Url */
-            readonly project_url: string;
-            /** Published At */
-            readonly published_at?: string | null;
-            /** Bytes */
-            readonly bytes?: number | null;
+            /**
+             * Allowed Tools
+             * @description Tools the agent is given.
+             */
+            readonly allowed_tools: readonly string[];
+            /**
+             * Denied Tools
+             * @description The server's other tools, for the harness to refuse.
+             */
+            readonly denied_tools: readonly string[];
+            /**
+             * Tool Classes
+             * @description The classes the agent is given (`read`, `change`, `delete`, `reach`).
+             */
+            readonly tool_classes: readonly string[];
+            /**
+             * Account Label
+             * @description Whose account it is, for display.
+             */
+            readonly account_label: string;
         };
         /**
          * ProjectBoxOwnerOut
@@ -47831,7 +47912,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            readonly kind: "url" | "int" | "text";
+            readonly kind: "url" | "int" | "text" | "bool";
             /** Required */
             readonly required: boolean;
             /** Default */
@@ -51034,6 +51115,14 @@ export interface components {
              * @description Provider keys this turn has short-lived access for, from the person who started it. Read each from `connections/{provider}/temporary`, not through the sealed route.
              */
             readonly temporary?: readonly string[];
+        };
+        /** TurnMcpOut */
+        readonly TurnMcpOut: {
+            /**
+             * Servers
+             * @description The MCP servers this turn's agent is given with the connections it can use, generated from the providers' catalogs and the lends (docs/design/connection-mcp.md). No token: the box holds it, and the harness reads it with `canopy cred connection-token <provider> --agent <slug> --mcp-headers`. Empty for most agents.
+             */
+            readonly servers: readonly components["schemas"]["McpServerOut"][];
         };
         /** TemporaryTokenOut */
         readonly TemporaryTokenOut: {
@@ -65563,6 +65652,33 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["ShareIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConnectionOut"];
+                };
+            };
+        };
+    };
+    readonly set_grant_tools: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly connection_id: string;
+                readonly agent: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ToolClassesIn"];
             };
         };
         readonly responses: {
@@ -86015,6 +86131,29 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["TurnConnectionsOut"];
+                };
+            };
+        };
+    };
+    readonly turn_connection_mcp: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+                readonly turn_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TurnMcpOut"];
                 };
             };
         };

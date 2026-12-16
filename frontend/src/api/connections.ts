@@ -76,6 +76,17 @@ export async function putShare(id: string, body: ShareIn): Promise<ConnectionOut
   return unwrap(res, 'Could not share this connection.') as unknown as ConnectionOut
 }
 
+/** Which classes of a provider's MCP tools a lent agent may call in its turns (`read`, `change`, `delete`,
+ *  `reach`): set by an admin of that agent, never needs the owner's passkey (it narrows or widens use of a lend the
+ *  owner already made; the account's scopes stay the limit). */
+export async function setGrantTools(id: string, agent: string, toolClasses: string[]): Promise<ConnectionOut> {
+  const res = await apiV2.PUT('/api/connections/{connection_id}/grants/{agent}/tools', {
+    params: { path: { connection_id: id, agent } },
+    body: { tool_classes: toolClasses },
+  })
+  return unwrap(res, 'Could not change what this agent may do.') as unknown as ConnectionOut
+}
+
 /** Stop canopy-web using a connection (no passkey: giving up access is always easy). Turning it on is
  *  part of the signed share, so only `false` is sent. A shared connection answers 409 `needs_share`. */
 export async function turnOffServerUse(id: string): Promise<ConnectionOut> {

@@ -5,6 +5,7 @@ import {
   disconnectMine,
   endTemporaryAccess,
   listMyConnections,
+  setGrantTools,
   turnOffServerUse,
   type ConnectionOut,
   type ConnectionsView,
@@ -414,6 +415,7 @@ function Sharing({ c, returnTo, canChange = true, onChanged, owner }: {
   return (
     <div className="space-y-0.5 text-[12px] text-muted-foreground">
       {agents.length > 0 && <p>Lent to: {agents.join(', ')}</p>}
+      <LentTools c={c} onChanged={onChanged} />
       {machines.length > 0 && (
         <p>Used on your computers: {machines.map((m) => `${m.name || 'Unnamed computer'} (${m.fingerprint})`).join(', ')}</p>
       )}
@@ -441,6 +443,65 @@ function Sharing({ c, returnTo, canChange = true, onChanged, owner }: {
         </p>
       ) : only}
       {canChange && c.v3_ready && <p>{UPGRADE_WHY}</p>}
+    </div>
+  )
+}
+
+/** What a lent agent may do with the account's MCP tools in its turns, as the presets the API's tool classes make
+ *  (`read`, `change`, `delete`, `reach`: reach is anything that reaches a person, such as sending or sharing). */
+export const TOOL_PRESETS: readonly { label: string; classes: readonly string[] }[] = [
+  { label: 'Read only', classes: ['read'] },
+  { label: 'Read and change', classes: ['read', 'change'] },
+  { label: 'Everything except sending or sharing', classes: ['read', 'change', 'delete'] },
+  { label: 'Everything', classes: ['read', 'change', 'delete', 'reach'] },
+]
+
+function presetOf(classes: readonly string[]): number {
+  const key = [...classes].sort().join(',')
+  return TOOL_PRESETS.findIndex((p) => [...p.classes].sort().join(',') === key)
+}
+
+/** Per lent agent, what it may do with this account's tools (`agent_tools`, only for a provider with MCP tools).
+ *  The account's own scopes are still the limit; an admin of the agent changes it, and the API refuses anyone else. */
+function LentTools({ c, onChanged }: { c: ConnectionOut; onChanged?: () => void }) {
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const rows = c.agent_tools ?? []
+  if (rows.length === 0) return null
+  async function change(agent: string, index: number) {
+    setBusy(agent)
+    setError('')
+    try {
+      await setGrantTools(c.id, agent, [...TOOL_PRESETS[index].classes])
+      onChanged?.()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not change what this agent may do.')
+    } finally {
+      setBusy('')
+    }
+  }
+  return (
+    <div className="space-y-0.5">
+      {rows.map((r) => {
+        const at = presetOf(r.tool_classes)
+        const id = `lent-tools-${c.id}-${r.agent}`
+        return (
+          <p key={r.agent} className="flex flex-wrap items-center gap-2">
+            <label htmlFor={id}>{r.agent} may use its tools:</label>
+            <select
+              id={id}
+              className="rounded border border-border bg-background px-1 py-0.5 text-[12px]"
+              value={at}
+              disabled={busy === r.agent}
+              onChange={(e) => void change(r.agent, Number(e.target.value))}
+            >
+              {at < 0 && <option value={-1} disabled>{r.tool_classes.join(', ') || 'Nothing'}</option>}
+              {TOOL_PRESETS.map((p, i) => <option key={p.label} value={i}>{p.label}</option>)}
+            </select>
+          </p>
+        )
+      })}
+      {error && <p role="alert" className="text-warning">{error}</p>}
     </div>
   )
 }

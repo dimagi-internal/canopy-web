@@ -22,9 +22,9 @@ from apps.harness import routing
 from apps.harness.models import Turn
 from apps.harness.runner_queries import runner_or_404
 
-from . import proofs, providers, services, temporary, tokens
+from . import mcp_manifest, proofs, providers, services, temporary, tokens
 from .problems import problem_for, problem_for_wire
-from .schemas import ConnectionMaterialOut, TemporaryTokenOut, TurnConnectionsOut
+from .schemas import ConnectionMaterialOut, McpServerOut, TemporaryTokenOut, TurnConnectionsOut, TurnMcpOut
 from .wire import WireError
 
 router = Router(tags=["connections"])
@@ -67,6 +67,29 @@ def turn_connections(request: HttpRequest, runner_id: uuid.UUID, turn_id: uuid.U
     _, turn, agent = _turn_agent(request, runner_id, turn_id)
     return TurnConnectionsOut(providers=services.providers_for_agent(agent, turn=turn),
                               temporary=temporary.providers_for_turn(agent, turn))
+
+
+@router.get("/runners/{runner_id}/turns/{turn_id}/connections/mcp", response=TurnMcpOut,
+            summary="The MCP servers one claimed turn's agent is given with its connections")
+# turn must be claimed by this box; a read that hands out no credential
+@gate("runner", "runner-holds-agent")
+def turn_connection_mcp(request: HttpRequest, runner_id: uuid.UUID, turn_id: uuid.UUID) -> TurnMcpOut:
+    """What the box tells the turn's harness: each provider MCP server the agent may use with the connection it
+    uses for that provider, and which of the server's tools it is given (`mcp_manifest.for_turn`, the one
+    generator; docs/design/connection-mcp.md). No token. 404 unless this runner holds the turn; 409
+    `no_agent` for a turn that runs as no agent. Each answer that names a server is one
+    `connections.mcp_manifest` log line (server names and classes, never a token)."""
+    _, turn, agent = _turn_agent(request, runner_id, turn_id)
+    entries = mcp_manifest.for_turn(agent, turn)
+    if entries:
+        services.record(services.Subject(connection=None, provider=",".join(sorted({e.provider for e in entries})),
+                                         owner=f"agent:{agent.slug}", account_label="", workspace=None),
+                        "mcp_manifest", turn=str(turn.pk), servers=",".join(e.name for e in entries),
+                        classes=";".join(f"{e.name}={','.join(e.tool_classes)}" for e in entries))
+    return TurnMcpOut(servers=[McpServerOut(name=e.name, provider=e.provider, server=e.server, url=e.url,
+                                            allowed_tools=list(e.allowed_tools), denied_tools=list(e.denied_tools),
+                                            tool_classes=list(e.tool_classes), account_label=e.account_label)
+                               for e in entries])
 
 
 @router.get("/runners/{runner_id}/turns/{turn_id}/connections/{provider}/temporary", response=TemporaryTokenOut,

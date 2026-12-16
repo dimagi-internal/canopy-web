@@ -125,6 +125,22 @@ describe('ConnectionAppsPanel', () => {
     }))
   })
 
+  it('a yes/no setting is a checkbox and is sent as true or false', async () => {
+    m.listConnectionApps.mockResolvedValue([{ ...GOOGLE, options: { agent_client: true }, option_fields: [
+      { name: 'agent_client', label: 'Marked for AI agents in Google Cloud', kind: 'bool', required: false, default: null },
+    ] }])
+    show()
+    const box = (await screen.findByLabelText('Marked for AI agents in Google Cloud')) as HTMLInputElement
+    expect(box.type).toBe('checkbox')
+    expect(box.checked).toBe(true)
+    fireEvent.click(box)
+    fireEvent.change(document.getElementById('connection-app-google-client-id') as HTMLInputElement, {
+      target: { value: 'g-client' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Google' }))
+    await waitFor(() => expect(m.configureConnectionApp.mock.calls[0][2].options).toEqual({ agent_client: false }))
+  })
+
   it('unticking a scope drops it from the list sent', async () => {
     show()
     await screen.findByTestId('connection-app-google')

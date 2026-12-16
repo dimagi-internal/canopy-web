@@ -37,11 +37,13 @@ from apps.workspaces import teams
 from apps.workspaces.gates import workspace_for
 from apps.workspaces.links import base_url
 
-from . import call_service, choices, declarations, proofs, providers, server_key, services, sharing, temporary, tokens
+from . import call_service, choices, declarations, mcp_catalog, proofs, providers, server_key, services, sharing, temporary, tokens
 from . import recipients as rcpt
 from .models import Connection, ConnectionApp, ConnectionGrant, ConnectionSurfaceShare, TemporaryAccess
 from .problems import problem_for, problem_for_call, problem_for_wire
 from .schemas import (
+    AgentToolsOut,
+    ToolClassesIn,
     BrowserSigninOut,
     ConnectionAppIn,
     ConnectionAppOut,
@@ -240,6 +242,10 @@ def _out_raw(conn: Connection, *, usable: bool, granted_from: str | None = None,
         # Agent-owned, not itself a shared row. Callers prefetch `grants__agent`.
         shared_with=(sorted(g.agent.slug for g in conn.grants.all())
                      if conn.agent_id and not lent else []),
+        agent_tools=([] if lent else
+                     [AgentToolsOut(agent=g.agent.slug, tool_classes=list(g.tool_classes or []))
+                      for g in sorted(conn.grants.all(), key=lambda g: g.agent.slug)
+                      if g.agent_id != conn.agent_id]),
     )
 
 
@@ -555,6 +561,40 @@ def share_connection(request: HttpRequest, connection_id: uuid.UUID, payload: Sh
         conn = sharing.share(conn, user=request.user, **payload.model_dump())
     except WireError as exc:
         raise problem_for_wire(exc) from None
+    conn = (Connection.objects.select_related("connected_by", "app__workspace", "agent")
+            .prefetch_related(_GRANTS).get(pk=conn.pk))
+    usable = (conn.app.workspace_id in services.readable_workspaces(request.user) if conn.user_id
+              else services.agent_connection_usable(conn))
+    return _out(conn, usable=usable, viewer=request.user)
+
+
+@router.put("/{connection_id}/grants/{agent}/tools", response=ConnectionOut,
+            summary="Which MCP tools an agent a connection is lent to is given")
+@gate("self", setting=True)
+def set_grant_tools(request: HttpRequest, connection_id: uuid.UUID, agent: str,
+                    payload: ToolClassesIn) -> ConnectionOut:
+    """Set the classes of the connection's MCP tools that `agent`, which it is lent to, is given in its turns
+    (`read`, `change`, `delete`, `reach`; docs/design/connection-mcp.md). Needs a viewer who may see the
+    connection and administers that agent; no passkey, because the classes are a guardrail the agent's harness
+    enforces, not the limit (the connection's scopes are). 404 when it is not lent to `agent` or the viewer
+    may not see it, 403 `not_an_admin`, 422 `bad_tool_classes`. Recorded `grant_tools_changed`."""
+    conn = _visible(request, connection_id)
+    grant = (ConnectionGrant.objects.select_related("agent__workspace")
+             .filter(connection=conn, agent__slug=agent).exclude(agent_id=conn.agent_id).first())
+    if grant is None:
+        raise HttpError(404, "Not Found")
+    if not rcpt.administered(request.user, [grant.agent]):
+        raise ProblemError(403, "Not an admin of that agent", detail=f"Only an admin of {agent} can change this.",
+                           members={"error": "not_an_admin"})
+    try:
+        classes = mcp_catalog.clean_classes(payload.tool_classes)
+    except ValueError as exc:
+        raise ProblemError(422, "Not tool classes", detail=str(exc), members={"error": "bad_tool_classes"}) from None
+    if classes != list(grant.tool_classes or []):
+        grant.tool_classes = classes
+        grant.save(update_fields=["tool_classes"])
+        services.record(services.Subject.of(conn), "grant_tools_changed", agent=grant.agent.slug,
+                        classes=",".join(classes) or "none", by=request.user)
     conn = (Connection.objects.select_related("connected_by", "app__workspace", "agent")
             .prefetch_related(_GRANTS).get(pk=conn.pk))
     usable = (conn.app.workspace_id in services.readable_workspaces(request.user) if conn.user_id
