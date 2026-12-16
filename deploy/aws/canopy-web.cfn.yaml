@@ -211,7 +211,7 @@ Resources:
     Type: AWS::SecretsManager::Secret
     Properties:
       Name: canopy-web/redis-url
-      SecretString: "redis://labs-jj-redis.aceivh.0001.use1.cache.amazonaws.com:6379/1"
+      SecretString: "rediss://master.labs-jj-redis-tls.aceivh.use1.cache.amazonaws.com:6379/1"
 
   GoogleOauthClientId:
     Type: AWS::SecretsManager::Secret
@@ -597,10 +597,9 @@ Resources:
             - { Name: SECRET_KEY, ValueFrom: !Ref DjangoSecretKey }
             - { Name: DATABASE_URL, ValueFrom: !Ref DatabaseUrl }
             - { Name: REDIS_URL, ValueFrom: !Ref RedisUrl }
-            # Cutover to the TLS ElastiCache (connect-labs infra/redis-tls-migration.md):
-            # put `rediss://<new host>:6379/1` in canopy-web/redis-url and add
-            #   - { Name: REDIS_AUTH_TOKEN, ValueFrom: <the shared auth-token secret ARN> }
-            # here; config/redis_url.py splices the token into the URL's password.
+            # The TLS + AUTH ElastiCache (connect-labs infra/redis-tls-migration.md):
+            # config/redis_url.py splices this token into REDIS_URL's password.
+            - { Name: REDIS_AUTH_TOKEN, ValueFrom: !ImportValue labs-jj-redis-auth-token-arn }
             - { Name: GOOGLE_OAUTH_CLIENT_ID, ValueFrom: !Ref GoogleOauthClientId }
             - { Name: GOOGLE_OAUTH_CLIENT_SECRET, ValueFrom: !Ref GoogleOauthClientSecret }
             - { Name: CANOPY_DRIVE_SA_KEY_JSON, ValueFrom: !Ref DriveSaKeyJson }
