@@ -37,6 +37,7 @@ process instead (`CANOPY_OAUTH_EPHEMERAL_KEYS`), never in a deployment.
 """
 from __future__ import annotations
 
+import functools
 import threading
 
 from canopy_sdk import consumer, contract, keys, sign_offs, site_agents
@@ -66,17 +67,30 @@ def _pem_setting(name: str) -> str:
     return "" if value == "PLACEHOLDER" else value
 
 
+@functools.lru_cache(maxsize=16)
+def parse_pem(pem: str):
+    """A PEM private key, parsed once per process per PEM text.
+
+    Parsing is NOT cheap: `load_pem_private_key` validates an RSA key's
+    parameters, about 200 ms of CPU for RSA-4096 and every call on the request
+    path (one proxied MCP call loads three to five keys). Uncached, the
+    switch to RSA-4096 pegged the web tasks. Keyed on the text, so a rotated
+    setting is a new entry rather than a stale key.
+    """
+    from cryptography.hazmat.primitives import serialization
+
+    return serialization.load_pem_private_key(pem.encode(), password=None)
+
+
 def _load_private(name: str):
     """The private key behind setting `name`, or None when unconfigured.
 
     An ephemeral key is generated ONCE per process per setting when allowed —
     in dev and tests, where nothing outside the process ever caches it.
     """
-    from cryptography.hazmat.primitives import serialization
-
     pem = _pem_setting(name)
     if pem:
-        key = serialization.load_pem_private_key(pem.encode(), password=None)
+        key = parse_pem(pem)
         _check_type(key, name)
         return key
     if not getattr(settings, "CANOPY_OAUTH_EPHEMERAL_KEYS", False):

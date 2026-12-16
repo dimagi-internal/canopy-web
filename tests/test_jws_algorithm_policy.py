@@ -102,3 +102,29 @@ def test_canopy_as_its_own_host_keeps_a_retired_key_verifiable(rsa_key):
         config = self_host.config()
         assert config.signing_key.key_size == 4096
         assert {k["kty"] for k in config.jwks()["keys"]} == {"RSA", "OKP"}
+
+
+def test_a_configured_pem_is_parsed_once_per_process(rsa_key, monkeypatch):
+    """An RSA-4096 parse costs ~200 ms of CPU, and the request path asks for
+    canopy's keys several times per proxied MCP call; parsing each time pegged
+    the web tasks the day the keys moved to RSA-4096. A rotated PEM is a new
+    entry, so rotation still takes effect without a restart."""
+    from cryptography.hazmat.primitives import serialization
+
+    calls = []
+    real = serialization.load_pem_private_key
+    monkeypatch.setattr(serialization, "load_pem_private_key",
+                        lambda *a, **kw: calls.append(1) or real(*a, **kw))
+    client_identity.parse_pem.cache_clear()
+    dpop, host = generate_private_key("EdDSA"), generate_private_key("EdDSA")
+    with override_settings(CANOPY_OAUTH_CLIENT_KEY=private_pem(rsa_key),
+                           CANOPY_OAUTH_DPOP_KEY=private_pem(dpop),
+                           CANOPY_HOST_SIGNING_KEY=private_pem(host)):
+        for _ in range(5):
+            assert self_host.configured()
+            client_identity.dpop_jkt()
+        assert len(calls) == 3
+        rotated = generate_private_key("PS256")
+        with override_settings(CANOPY_OAUTH_CLIENT_KEY=private_pem(rotated)):
+            assert client_identity.published_jwks()["keys"][0]["n"] == public_jwk(rotated)["n"]
+        assert len(calls) == 4
