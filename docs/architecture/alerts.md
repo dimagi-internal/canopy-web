@@ -50,7 +50,10 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   for the kinds that do). Kinds whose fix is not optional offer none.
 - **`runner_credential` offers only the two actions that fix a broken credential**
   (replace it, or remove it when removing is allowed — never the runner's last token
-  or API key), and no dismiss (`apps/harness/alerts/runner_credential.py`).
+  or API key), and no dismiss (`apps/harness/alerts/runner_credential.py`). It is also
+  where a box's own `claude_auth_required` / `claude_credit_exhausted` report goes when no
+  probe check raises it (a laptop, an inconclusive probe, a runner with no workspace);
+  `credential_notify` mails only the two notices (usage cap, API-key fallback).
 - **`turn_failure` lives in the investigation's workspace (the debugger's), not
   the failing agent's**: `auto_debug.can_handle`, the gate on every action, is asked
   about that workspace. The exception is an alert handed to the failing
