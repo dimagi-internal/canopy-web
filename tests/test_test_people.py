@@ -197,7 +197,6 @@ def test_a_token_that_may_not_mint_is_refused(w):
     from ninja.errors import HttpError
 
     from apps.agents import api_test_people
-    from apps.agents.schemas.test_people import TestPersonIn
     from apps.harness import act_as
     from apps.tokens import kinds
 
@@ -205,7 +204,7 @@ def test_a_token_that_may_not_mint_is_refused(w):
     for kind in (kinds.OAUTH, kinds.ACT_AS, kinds.CALLER_TOKEN):
         req = RequestFactory().post("/api/workspaces/family/test-people/")
         req.user, req.auth_credential = w["login"], {"type": kind, "id": 1}
-        body = TestPersonIn(email="house-test@family.example", role="app_member", scope=HOME,
+        body = api_test_people.TestPersonIn(email="house-test@family.example", role="app_member", scope=HOME,
                             vault_name="HOUSEHOLD_TEST_PAT")
         with pytest.raises(HttpError) as exc:
             api_test_people.create_test_person(req, "family", body)
@@ -250,13 +249,12 @@ def test_renew_refuses_a_token_that_may_not_mint(w, tp):
     from ninja.errors import HttpError
 
     from apps.agents import api_test_people
-    from apps.agents.schemas.test_people import TestPersonRenewIn
     from apps.tokens import kinds
 
     req = RequestFactory().post("/")
     req.user, req.auth_credential = w["login"], {"type": kinds.OAUTH, "id": 1}
     with pytest.raises(HttpError) as exc:
-        api_test_people.renew_test_person(req, "family", tp.user_id, TestPersonRenewIn(expires_in_days=90))
+        api_test_people.renew_test_person(req, "family", tp.user_id, api_test_people.TestPersonRenewIn(expires_in_days=90))
     assert exc.value.status_code == 403
 
 
