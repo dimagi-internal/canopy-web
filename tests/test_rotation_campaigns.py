@@ -395,7 +395,7 @@ def test_coverage_reports_campaigns_and_the_downgrade_guards_condition(v):
     Runner.objects.filter(pk=v.runner.pk).update(health={"canopy_version": "0.2.990"})
     assert rc.downgrade_readiness()["ready"] is True
     # A box that beats today but last REPORTED its version weeks ago is "version unknown", not
-    # "behind": the number shown is a stale snapshot (acedimagi, 2026-12-16).
+    # "behind": the number shown is a stale snapshot.
     old = (timezone.now() - dt.timedelta(days=15)).isoformat()
     Runner.objects.filter(pk=v.runner.pk).update(health={"canopy_version": "0.2.931", "received_at": old})
     row = rc.downgrade_readiness()["behind"][0]
