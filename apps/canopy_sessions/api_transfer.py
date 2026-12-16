@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import uuid
 
-from django.http import HttpRequest
+from django.http import Http404, HttpRequest
 from django.shortcuts import get_object_or_404
 from ninja.errors import HttpError
 
@@ -14,8 +14,10 @@ from . import (
     access,
     handoff,
     placement,
+    runner_leave,
     transfer_requests,
 )
+from .models import SessionHandoff
 from .schemas import (
     TransferDecisionIn,
     HandoffOut,
@@ -287,25 +289,44 @@ def list_handoffs(request: HttpRequest, session_id: uuid.UUID):
 
 @router.post("/{session_id}/handoffs/{handoff_id}/restore", response=HandoffOut,
              summary="Restore a snapshot that arrived after its transfer")
-@gate("session-acl", kind="conversation")  # write
+@gate("session-acl", "runner-admin", kind="conversation")  # write; a box's admin, for its leave
 def restore_handoff(request: HttpRequest, session_id: uuid.UUID, handoff_id: uuid.UUID):
     """A source that was asleep at the transfer packs its work when it is back.
     This puts that snapshot into the session now: a turn on the session's
     current runner restores it — into a worktree with no uncommitted changes
     only; the report says otherwise and leaves the worktree alone. 409 while a
     turn is queued or running in the session."""
-    session = _session_or_404(request, session_id, write=True)
+    try:
+        session = _session_or_404(request, session_id, write=True)
+    except (Http404, HttpError) as exc:
+        # Moving is not reading (`runner_leave.may_retry_restore`): the administrator of
+        # a box being emptied may retry a restore its leave made, without reading the
+        # session. It runs as the session's own person; the answer carries no content.
+        h = (SessionHandoff.objects.select_related("session", "source_runner", "target_runner")
+             .filter(pk=handoff_id, session_id=session_id).first())
+        reason = runner_leave.may_retry_restore(request.user, h) if h is not None else ""
+        if not reason:
+            raise exc
+        owner = runner_leave._owner(h.session)
+        _restore_late(h, user=owner, retried_by=request.user, reason=reason,
+                      initiator=(who.for_user(owner, via="leave", assurance="") if owner is not None
+                                 else who.system(via="leave")))
+        h.refresh_from_db()
+        return handoff.content_free_summary(h)
     h = get_object_or_404(session.handoffs.select_related("source_runner", "target_runner"),
                           pk=handoff_id)
+    _restore_late(h, user=request.user, initiator=who.for_request(request, via="transfer"))
+    h.refresh_from_db()
+    return handoff.summary(h)
+
+
+def _restore_late(h, **kw) -> None:
     try:
-        handoff.restore_late(h, user=request.user,
-                             initiator=who.for_request(request, via="transfer"))
+        handoff.restore_late(h, **kw)
     except RuntimeError as exc:
         raise HttpError(409, str(exc))
     except ValueError as exc:
         raise HttpError(422, str(exc))
-    h.refresh_from_db()
-    return handoff.summary(h)
 
 
 def _moved_out(session, moved, req) -> dict:

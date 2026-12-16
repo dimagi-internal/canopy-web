@@ -351,6 +351,11 @@ not break:
   workspace (`runner_leave._in_its_tree`), its turn there runs as the session's own person, and that
   person is told (`apps/canopy_sessions/attention_moved.py`). A sensitive conversation, one whose content
   was deleted, and a plain transfer still need someone who may read it (`access.may_move`).
+  A restore that failed is part of the move: the box's administrator may retry it
+  (`POST /api/canopy-sessions/{id}/handoffs/{handoff}/restore`, the handoff id from the leave's
+  `work_left`) for a handoff that leave made (`runner_leave.may_retry_restore`). The answer carries no
+  content (`handoff.content_free_summary`), the turn runs as the session's own person, the retry is
+  recorded as theirs (`session.restore_retried`), and the person is not told again.
 - **Running work gets a time limit** (`RunnerLeave.deadline`; `time_limit_minutes` on the route, default
   `RunnerLeave.DEFAULT_TIME_LIMIT_MINUTES`, 0 for none). Starting a leave again keeps the running deadline unless it names a limit, which
   then counts from now. Past it, `runner_leave._cut_off` stops what drives each session

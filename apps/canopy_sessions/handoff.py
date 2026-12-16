@@ -45,7 +45,7 @@ from apps.harness import machine_names, runner_sync, sensitivity
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, Turn
 
-from . import carry_on, services, transcript_ingest
+from . import carry_on, lifecycle, services, transcript_ingest
 from .models import HandoffArchive, Message, RunnerBinding, Session, SessionHandoff, TransferRequest
 
 logger = logging.getLogger(__name__)
@@ -720,7 +720,7 @@ def record_restore(h: SessionHandoff, report: dict) -> SessionHandoff:
     return h
 
 
-def restore_late(h: SessionHandoff, *, user, initiator=None):
+def restore_late(h: SessionHandoff, *, user, initiator=None, retried_by=None, reason: str = ""):
     """Put a snapshot that arrived after its transfer settled into the session now:
     a turn on the session's current runner carrying it. Raises ValueError when
     there is nothing to restore, or the session is no longer where it can run."""
@@ -755,6 +755,10 @@ def restore_late(h: SessionHandoff, *, user, initiator=None):
         initiator=placement._initiator(initiator, user, "transfer"),
         parent={"session": session},
     )
+    # Who asked for it: the turn runs as `user`, which for a retry by a box's
+    # administrator who may not read the session is the session's own person.
+    lifecycle.record(lifecycle.RESTORE_RETRIED, session, by=retried_by or user,
+                     handoff=str(h.pk), turn_id=str(turn.pk), reason=reason)
     return turn
 
 
@@ -784,4 +788,17 @@ def summary(h: SessionHandoff) -> dict:
         "restore_status": h.restore_status, "restore_report": h.restore_report,
         "close_status": h.close_status, "close_error": h.close_error,
         "created_at": h.created_at, "settled_at": h.settled_at,
+    }
+
+
+def content_free_summary(h: SessionHandoff) -> dict:
+    """The handoff as someone who may not read its session sees it (a box's administrator
+    retrying a restore, `runner_leave.may_retry_restore`): where it stands, never what it
+    carried — no file names, branch, notes or restore report."""
+    return {
+        "id": str(h.id), "session_id": str(h.session_id),
+        "source_runner": h.source_runner.name if h.source_runner_id else "",
+        "target_runner": h.target_runner.name if h.target_runner_id else "",
+        "capture_status": h.capture_status, "restore_status": h.restore_status,
+        "close_status": h.close_status, "created_at": h.created_at, "settled_at": h.settled_at,
     }

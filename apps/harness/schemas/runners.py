@@ -931,6 +931,8 @@ class RunnerLeaveSessionOut(Schema):
 
 class RunnerLeaveWorkOut(Schema):
     session_id: str
+    #: The handoff holding that work: what `POST …/handoffs/{id}/restore` takes.
+    handoff_id: str = ""
     why: str = ""
 
 

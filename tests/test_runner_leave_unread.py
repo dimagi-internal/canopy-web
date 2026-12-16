@@ -137,3 +137,85 @@ def test_someone_who_does_not_administer_the_box_cannot_empty_it_of_what_they_ca
     leave.save(update_fields=["started_by"])
     authority, why = runner_leave._authority(leave, theirs)
     assert authority == "" and "do not administer cloud-old" in why
+
+
+# ---- a restore that failed is retried by the box's administrator ------------------
+
+def _kept(ctx, session):
+    """The leave moved `session`; its snapshot was packed, and the target could not
+    restore it, so the source's task is KEPT and holds the box."""
+    from apps.canopy_sessions import handoff
+    from apps.canopy_sessions.models import HandoffArchive
+    from apps.harness.models import Turn
+
+    h = SessionHandoff.objects.get(session=session)
+    HandoffArchive.objects.create(handoff=h, data=b"snapshot")
+    SessionHandoff.objects.filter(pk=h.pk).update(
+        capture_status=SessionHandoff.CAPTURED,
+        manifest={"kind": "folder", "files": {"secret-plan.md": {}}, "cwd": "/w/s"})
+    h.refresh_from_db()
+    handoff.record_restore(h, {"ok": False, "error": "/w/s is not a git worktree"})
+    Turn.objects.filter(chat_session=session).update(status=Turn.DONE)  # the move's turn ended
+    h.refresh_from_db()
+    assert h.close_status == SessionHandoff.KEPT
+    return h
+
+
+def _retry(c, h):
+    return c.post(f"/api/canopy-sessions/{h.session_id}/handoffs/{h.id}/restore",
+                  content_type="application/json")
+
+
+def test_the_boxs_administrator_retries_a_failed_restore_of_a_session_they_cannot_read(ctx, theirs):
+    from apps.harness.models import Turn
+
+    _leave(ctx)
+    h = _kept(ctx, theirs)
+    left = ctx.c.get(f"/api/harness/runners/{ctx.old.id}/leave").json()["work_left"]
+    assert left == [{"session_id": str(theirs.id), "handoff_id": str(h.id), "why": h.close_error}]
+    moved_notices = Event.objects.count()
+
+    r = _retry(ctx.c, h)
+
+    assert r.status_code == 200, r.content
+    body = r.content.decode()
+    # The answer says where it stands, never what it carries.
+    assert r.json()["restore_status"] == SessionHandoff.PENDING
+    assert "secret-plan.md" not in body and SECRET_TITLE not in body
+    assert r.json()["untracked_files"] == [] and r.json()["restore_report"] is None
+    # The restore turn runs as the session's own person, on the box it moved to.
+    turn = Turn.objects.filter(chat_session=theirs, status=Turn.QUEUED).get()
+    assert turn.enqueued_by_id == ctx.eg.pk and turn.pinned_runner_id == ctx.new.id
+    assert (turn.origin_ref or {}).get("handoff", {}).get("id") == str(h.id)
+    # Who retried it is recorded, and nothing new is sent to the session's person.
+    retried = Event.objects.get(source=lifecycle.SOURCE, kind=lifecycle.RESTORE_RETRIED)
+    assert retried.payload["actor"]["user_id"] == ctx.user.pk
+    assert retried.payload["handoff"] == str(h.id)
+    assert "emptying cloud-old" in retried.payload["reason"]
+    assert Event.objects.count() == moved_notices + 1
+    c = Client()
+    c.force_login(ctx.eg)
+    items = [i for g in ("now", "quiet") for i in c.get("/api/me/attention/").json()[g]
+             if i["kind"] == "session_moved"]
+    assert len(items) == 1
+
+
+def test_a_non_reader_cannot_retry_a_restore_that_did_not_come_from_a_leave(ctx, theirs):
+    from apps.canopy_sessions import runner_leave as rl
+
+    _leave(ctx)
+    h = _kept(ctx, theirs)
+    leave = rl.RunnerLeave.objects.get(runner=ctx.old)
+    leave.outcomes = {}  # this handoff is not one the leave made
+    leave.save(update_fields=["outcomes"])
+    assert _retry(ctx.c, h).status_code == 404
+
+
+def test_someone_who_does_not_administer_the_box_cannot_retry_it(ctx, theirs):
+    _leave(ctx)
+    h = _kept(ctx, theirs)
+    stranger = User.objects.create_user("st", "st@dimagi.com", "pw")
+    WorkspaceMembership.objects.create(user=stranger, workspace=ctx.ws, role=WorkspaceMembership.EDITOR)
+    c = Client()
+    c.force_login(stranger)
+    assert _retry(c, h).status_code == 404
