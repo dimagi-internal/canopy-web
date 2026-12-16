@@ -679,7 +679,9 @@ def record_close(h: SessionHandoff, *, ok: bool, error: str) -> SessionHandoff:
 
 def record_restore(h: SessionHandoff, report: dict) -> SessionHandoff:
     """The target's report. A verified restore lets the source close its task; any
-    other outcome keeps it open, because it still holds the work."""
+    other outcome keeps it open, because it still holds the work. A verified restore
+    that comes after one that failed (`restore_late`) puts a task KEPT for that back to
+    pending, so the source closes it and its machine is no longer held."""
     ok = bool(report.get("ok"))
     if ok:
         status = SessionHandoff.RESTORED
@@ -694,6 +696,10 @@ def record_restore(h: SessionHandoff, report: dict) -> SessionHandoff:
         h.close_error = (f"left open: {h.target_runner.name if h.target_runner else 'the target'} "
                          f"could not restore its work exactly "
                          f"({report.get('error') or report.get('mismatch')})")[:500]
+        fields += ["close_status", "close_error"]
+    elif ok and h.close_status == SessionHandoff.KEPT and not sensitivity.is_sensitive(h.session):
+        # The work is in the target now: the source's copy is no longer the only one.
+        h.close_status, h.close_error = SessionHandoff.PENDING, ""
         fields += ["close_status", "close_error"]
     with transaction.atomic():
         h.save(update_fields=fields)
