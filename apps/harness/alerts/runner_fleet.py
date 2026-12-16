@@ -56,7 +56,7 @@ def _listed(lines: list[str]) -> list[str]:
 def _sessions(r: RunnerFleetReplacement) -> str:
     """Each session keeping the machine, on the fleet owner's own runners, and what
     settles it; "" when the problem is not about sessions."""
-    from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
+    from apps.canopy_sessions import handoff, runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
     from apps.canopy_sessions.models import Session, SessionHandoff  # noqa: PLC0415 — same cycle
 
     if r.status != RunnerFleetReplacement.DRAINING:
@@ -69,6 +69,7 @@ def _sessions(r: RunnerFleetReplacement) -> str:
     kept = [f'- "{h.source_session_key or h.session.title or "a session"}" ({h.source_runner.name}): '
             f"{h.close_error or 'left open: it holds the only copy of its work'}\n  {_link(h.session)}"
             for h in (SessionHandoff.objects.filter(source_runner__in=mine, close_status=SessionHandoff.KEPT)
+                      .exclude(handoff.bound_task_q(same_session=True))
                       .select_related("session", "source_runner").order_by("created_at"))]
     if kept:
         parts.append("\n".join([f"Holding work that exists only on {r.instance_id}:", *_listed(kept), "",

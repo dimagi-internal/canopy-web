@@ -24,7 +24,7 @@ from apps.attention.alerts import DISMISS, Action, Raise
 from apps.harness.runners import can_administer_runner
 from apps.workspaces.links import scoped_path
 
-from . import access
+from . import access, handoff
 from .models import SessionHandoff
 
 KIND = "transfer_left_open"
@@ -48,6 +48,8 @@ def _left_open(now):
 
 
 def reconcile(now) -> list[Raise]:
+    # A task the session came back into is its live one: settle it, never offer to close it.
+    handoff.settle_superseded()
     out = []
     for h in _left_open(now):
         source = h.source_runner.name if h.source_runner_id else "the old runner"
@@ -103,5 +105,11 @@ def perform(alert, user, action_id) -> None:
     h = _handoff_of(alert)
     if h is None or h.close_status not in (SessionHandoff.PENDING, SessionHandoff.KEPT):
         raise ValueError("That task is no longer open; nothing was changed.")
+    if handoff.task_is_live(h):
+        # The session (or another) is bound to this very task now: "close it" would
+        # close the live conversation. Settle the row instead of closing anything.
+        handoff.settle_superseded(SessionHandoff.objects.filter(pk=h.pk))
+        raise ValueError("That task is a live session's task now, so it was not closed; "
+                         "nothing was changed.")
     h.close_status, h.close_forced, h.close_error = SessionHandoff.PENDING, True, ""
     h.save(update_fields=["close_status", "close_forced", "close_error"])
