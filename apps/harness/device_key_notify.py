@@ -1,20 +1,23 @@
 """Tell the people who can approve a runner's device key that one is waiting
 (Canopy Vault).
 
-(A new pending key on a workspace's runner is the `device_key_pending`
-alert instead of this notice; see `notify_pending`.)
-
 A box registering a key prints `approve_url` — to a terminal nobody may be
 watching. A runner coming back from a pause, or a laptop re-enrolling, sat
 with a pending key and every bound agent's turn failing until someone happened
-to open Settings. So a NEW pending key, and an active key sent back to pending
-by a new encryption key (`set_ecdh`), mails and Web-Pushes everyone who can
-approve it — the runner's owner and its explicit admins
-(`can_administer_runner`) — deep-linking to Settings → Your runners with that
-key highlighted, where approving (and giving it access) is one passkey touch.
+to open Settings. So a NEW pending key, an active key sent back to waiting by a
+new encryption key (`set_ecdh`, `set_rsa`), and a key a box replaced by
+re-pairing (`notify_rekeyed`) each reach everyone who can act on it — the
+runner's owner and its explicit admins (`can_administer_runner`).
+
+They reach them through ONE unified alert, `device_key_pending`
+(`alerts/device_key.py`: its shapes, actions and how each resolves), whose
+blocking notice is the email and Web Push. This module sends no mail for any of
+them; it raises the alert at the event (`alerts.raise_now`). Only a new runner's
+invitation (`notify_invitation`) is still a mail of its own here: it goes to the
+one person who created the invitation, before the runner exists.
 
 Once per event: registration is idempotent (a re-POST of a known key returns
-200 and sends nothing), so the two call sites fire only on a real transition.
+200 and raises nothing), so the call sites fire only on a real transition.
 BEST-EFFORT: a failed notice never fails the registration.
 """
 from __future__ import annotations
@@ -61,48 +64,40 @@ def machine(key) -> str:
 
 
 def notify_pending(key, *, reapproval: bool = False, adding_rsa: bool = False) -> dict:
-    """Email + Web Push each approver about `key`, now pending. Never raises.
+    """Tell the people who can approve `key` that it waits: through the unified alert
+    `device_key_pending` (`alerts.device_key`), never a mail of this module's own. Never
+    raises.
 
-    A NEW pending key on a runner that lives in a workspace is the
-    `device_key_pending` alert (`alerts.device_key`): its own blocking notice
-    reaches the same people once, so it is not also mailed here. Still mailed:
-    a re-approval (an active key with a new ECDH key — the alert covers only
-    `pending` keys) and any key on a private runner (workspace NULL — an alert
-    needs a workspace to live in)."""
-    from .api_device_keys import approve_url
-
-    result: dict = {"emailed": [], "failed": [], "not_configured": False, "pushed": 0}
+    A NEW pending key on a runner in a workspace is reconciled from the key itself, so
+    there is nothing to do here; on a runner with no workspace it is raised now (the
+    alert lives in its owner's workspace, `alerts.home`). A re-approval — an active key
+    with a new ECDH key, or adding an RSA key — is raised now: reconcile only
+    re-confirms it while that key still waits."""
+    result: dict = {"unified": "", "raised": False}
     try:
-        if not reapproval and key.runner.workspace_id is not None:
-            return result
-        runner = key.runner
-        link = approve_url(key)
-        where = f"{runner.name}, the canopy runner on {machine(key)},"
-        if reapproval and adding_rsa:
-            subject = f"Canopy · {runner.name} is adding an RSA key"
-            detail = (f"{where} is adding an RSA-4096 key for reading agents' private secrets, beside the "
-                      f"key you approved before (the move off P-256). It is the same machine. It keeps "
-                      f"reading what it reads today; approve the RSA key — one passkey touch — and new "
-                      f"secrets are sealed to it.")
-        elif reapproval:
-            subject = f"Canopy · {runner.name} needs re-approving"
-            detail = (f"{where} has a new key for reading agents' private secrets. It stays "
-                      f"online and keeps running other agents, but it cannot read those secrets until you "
-                      f"approve the new key — one passkey touch, which also gives it access.")
+        from .alerts import device_key as source  # noqa: PLC0415 — the source imports this module (`machine`)
+
+        if reapproval:
+            raised = source.reapproval_raise(key, source.RSA if adding_rsa else source.ECDH)
+        elif key.runner.workspace_id is None:
+            raised = source.pending_raise(key)
         else:
-            subject = f"Canopy · approve {runner.name}"
-            detail = (f"{where} is asking to be approved. The runner asked by itself when it started: it "
-                      f"registers its machine's key so it can read agents' secrets. Until you approve it, it "
-                      f"cannot read the secrets of agents that need an approved machine, so their turns there "
-                      f"will fail. "
-                      f"Approving takes one passkey touch and also gives it access to your agents.")
-        foot = "You are getting this because you administer this runner. If you did not expect it, revoke it there."
-        _send(approvers(runner), subject=subject, detail=detail, link=link, foot=foot,
-              link_text="Review it under Your runners", result=result)
+            return {**result, "unified": source.KIND}  # the tick's reconcile raises it
+        result["unified"] = source.KIND
+        result["raised"] = _raise(source.KIND, raised)
     except Exception:  # noqa: BLE001
         logger.exception("device key notice failed for %s", getattr(key, "pk", "?"))
         result["error"] = True
     return result
+
+
+def _raise(kind: str, raised) -> bool:
+    """`alerts.raise_now` the alert, if the source had one to raise."""
+    if raised is None:
+        return False
+    from apps.attention.alerts import raise_now  # noqa: PLC0415 — api_device_keys imports this module at load
+
+    return raise_now(kind, raised) is not None
 
 
 def _send(people, *, subject: str, detail: str, link: str, foot: str, link_text: str, result: dict) -> None:
@@ -176,22 +171,17 @@ def notify_pending_on_commit(key, *, reapproval: bool = False, adding_rsa: bool 
 
 
 def notify_rekeyed(key, *, adopted: bool = False) -> dict:
-    """Tell the runner's approvers its key was just replaced by its box re-pairing.
-    Approval-free for a runner re-attaching on its own machine, so it must never be
-    silent: if nobody expected it, revoking the key is one click. Never raises."""
-    from .api_device_keys import approve_url
-
-    result: dict = {"emailed": [], "failed": [], "not_configured": False, "pushed": 0}
+    """Tell the runner's approvers its key was just replaced by its box re-pairing,
+    through the unified alert `device_key_pending` (`alerts.device_key`, shape
+    `device_key_rekeyed`). Approval-free for a runner re-attaching on its own machine, so
+    it must never be silent: if nobody expected it, revoking the key is one click. Never
+    raises."""
+    result: dict = {"unified": "", "raised": False}
     try:
-        runner = key.runner
-        subject = f"Canopy · {runner.name} has a new key"
-        how = ("moved to its own Unix user on its machine" if adopted
-               else "re-paired on its machine (a replaced or rebuilt instance)")
-        detail = (f"{runner.name} {how}: its sign-in key was replaced. It keeps its runner, its routing "
-                  f"and its access. If you did not replace or rebuild this box, revoke the key now.")
-        foot = "You are getting this because you administer this runner."
-        _send(approvers(runner), subject=subject, detail=detail, link=approve_url(key), foot=foot,
-              link_text="Review it under Your runners", result=result)
+        from .alerts import device_key as source  # noqa: PLC0415 — the source imports this module (`machine`)
+
+        result["unified"] = source.KIND
+        result["raised"] = _raise(source.KIND, source.rekeyed_raise(key, adopted=adopted))
     except Exception:  # noqa: BLE001
         logger.exception("re-key notice failed for %s", getattr(key, "pk", "?"))
         result["error"] = True

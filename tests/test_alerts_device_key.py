@@ -1,5 +1,6 @@
-"""The `device_key_pending` alert source: a runner's new device key waits for a
-person, and the old "approve <runner>" mail steps aside where the alert covers it.
+"""The `device_key_pending` alert source: a runner's device key waits for a person
+(a new key, a re-approval) or was replaced by its box re-pairing — one unified alert
+per key event, never a mail of `device_key_notify`'s own.
 """
 from __future__ import annotations
 
@@ -87,12 +88,9 @@ def test_pending_key_raises_and_approval_resolves(box):
     assert a.status == Alert.RESOLVED and a.resolved_reason == Alert.REASON_SOURCE
 
 
-def test_private_runner_and_active_keys_raise_nothing(box):
+def test_active_and_revoked_keys_raise_nothing(box):
     _key(box["runner"], status=RunnerDeviceKey.ACTIVE, jkt="a")
     _key(box["runner"], status=RunnerDeviceKey.REVOKED, jkt="b")
-    private = Runner.objects.create(name="solo", kind=Runner.EMDASH, owner=box["jj"], status=Runner.ONLINE,
-                                    workspace=None, capabilities={})
-    _key(private, jkt="c")
     assert src.reconcile(timezone.now()) == []
 
 
@@ -105,11 +103,112 @@ def test_pending_key_no_longer_mails_directly(box, django_capture_on_commit_call
     assert "waiting for approval" in mail.outbox[0].subject
 
 
-def test_private_runner_keeps_the_pending_key_mail(box, django_capture_on_commit_callbacks):
+def _private(box):
+    """The runner with no workspace: its alerts live in its owner's (`alerts.home`)."""
     Runner.objects.filter(pk=box["runner"].pk).update(workspace=None)
+    box["runner"].refresh_from_db()
+
+
+def test_a_runner_with_no_workspace_raises_the_alert_in_its_owners_workspace(
+        box, django_capture_on_commit_callbacks):
+    _private(box)
     with django_capture_on_commit_callbacks(execute=True):
         assert _register(box).status_code == 201
-    assert {m.to[0] for m in mail.outbox} == {"ad@dimagi.com", "jj@dimagi.com"}
+    assert mail.outbox == []  # no mail of its own: the alert is raised at the event
+    a = Alert.objects.get(kind=src.KIND)
+    assert a.workspace_id == "dimagi" and a.subject_key.startswith("device_key:")
+    alerts.tick(timezone.now())
+    assert sorted(m.to[0] for m in mail.outbox) == ["ad@dimagi.com", "jj@dimagi.com"]
+    assert Alert.objects.filter(kind=src.KIND).count() == 1
+    mail.outbox.clear()
+    alerts.tick(timezone.now())  # one notice per alert, not per tick
+    assert mail.outbox == []
+    assert [x.id for x in src.actions(a, box["other"])] == []  # a fellow member sees nothing
+
+
+def test_a_waiting_key_from_before_the_alert_is_not_raised_from_state(box):
+    """Its people were mailed then: reconcile never invents a no-workspace pending key."""
+    _private(box)
+    _key(box["runner"], jkt="c")
+    assert src.reconcile(timezone.now()) == []
+
+
+def _active(box, jkt="jkt-a"):
+    return RunnerDeviceKey.objects.create(runner=box["runner"], kind=RunnerDeviceKey.SOFTWARE, jkt=jkt,
+                                          status=RunnerDeviceKey.ACTIVE, approved_at=timezone.now(), label="Mac")
+
+
+def test_a_new_ecdh_key_raises_a_re_approval_and_approving_it_resolves(box, django_capture_on_commit_callbacks):
+    from apps.harness.api_device_keys import set_ecdh
+
+    key = _active(box)
+    with django_capture_on_commit_callbacks(execute=True):
+        set_ecdh(key, {"kty": "EC"}, "ecdh-thumb-1")
+    assert mail.outbox == []
+    a = Alert.objects.get(kind=src.KIND)
+    assert a.subject_key == f"device_key_reapproval:{key.pk}:ecdh:ecdh-thumb-1"
+    assert a.title == "haldimagi-mbp needs re-approving" and "stays online" in a.body
+    assert [x.id for x in src.actions(a, box["jj"])] == ["approve", "revoke"]
+    alerts.tick(timezone.now())
+    assert sorted(m.to[0] for m in mail.outbox) == ["ad@dimagi.com", "jj@dimagi.com"]
+    assert "needs re-approving" in mail.outbox[0].subject
+    alerts.tick(timezone.now())
+    assert Alert.objects.get(pk=a.pk).status == Alert.OPEN  # still waiting: still open
+    RunnerDeviceKey.objects.filter(pk=key.pk).update(ecdh_approved_at=timezone.now())
+    alerts.tick(timezone.now())
+    a.refresh_from_db()
+    assert a.status == Alert.RESOLVED and a.resolved_reason == Alert.REASON_SOURCE
+
+
+def test_a_re_approval_whose_key_is_replaced_again_is_one_new_alert(box, django_capture_on_commit_callbacks):
+    from apps.harness.api_device_keys import set_ecdh
+
+    key = _active(box)
+    with django_capture_on_commit_callbacks(execute=True):
+        set_ecdh(key, {"kty": "EC"}, "ecdh-thumb-1")
+    alerts.tick(timezone.now())
+    with django_capture_on_commit_callbacks(execute=True):
+        set_ecdh(key, {"kty": "EC"}, "ecdh-thumb-2")
+    alerts.tick(timezone.now())
+    rows = {a.subject_key.rsplit(":", 1)[1]: a.status for a in Alert.objects.filter(kind=src.KIND)}
+    assert rows == {"ecdh-thumb-1": Alert.RESOLVED, "ecdh-thumb-2": Alert.OPEN}
+
+
+def test_a_rekey_raises_one_alert_revoke_closes_it(box, django_capture_on_commit_callbacks):
+    from apps.harness import device_key_notify
+
+    key = _active(box)
+    with django_capture_on_commit_callbacks(execute=True):
+        device_key_notify.notify_rekeyed_on_commit(key, adopted=True)
+    a = Alert.objects.get(kind=src.KIND)
+    assert a.subject_key == f"device_key_rekeyed:{key.pk}:jkt-a"
+    assert a.title == "haldimagi-mbp has a new key" and "own Unix user" in a.body
+    assert [x.id for x in src.actions(a, box["admin"])] == ["revoke", "dismiss"]
+    alerts.tick(timezone.now())
+    assert sorted(m.to[0] for m in mail.outbox) == ["ad@dimagi.com", "jj@dimagi.com"]
+    alerts.act(a, box["jj"], "revoke")
+    key.refresh_from_db()
+    assert key.status == RunnerDeviceKey.REVOKED
+    a.refresh_from_db()
+    assert a.status == Alert.RESOLVED and a.resolved_reason == Alert.REASON_ACTION
+
+
+def test_a_dismissed_rekey_stays_dismissed_then_ages_out(box, django_capture_on_commit_callbacks):
+    import datetime as dt
+
+    from apps.harness import device_key_notify
+
+    key = _active(box)
+    with django_capture_on_commit_callbacks(execute=True):
+        device_key_notify.notify_rekeyed(key)
+    a = Alert.objects.get(kind=src.KIND)
+    alerts.act(a, box["jj"], "dismiss")
+    alerts.tick(timezone.now())
+    a.refresh_from_db()
+    assert a.status == Alert.DISMISSED
+    alerts.tick(timezone.now() + src.REKEY_RECENT + dt.timedelta(minutes=1))
+    a.refresh_from_db()
+    assert a.status == Alert.RESOLVED
 
 
 def test_reject_revokes_the_pending_key_and_resolves(box):

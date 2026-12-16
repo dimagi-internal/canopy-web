@@ -270,7 +270,11 @@ def test_the_live_single_runner_box_is_adopted_keeping_its_id_bindings_and_wraps
     # Every re-key is seen: an activity, and the runner's approvers are told.
     rekey = Activity.objects.get(kind="runner.rekeyed")
     assert rekey.meta["adopted"] is True and rekey.ref == str(live_box["runner"].pk)
-    assert [m.to for m in mail.outbox] == [["jj@dimagi.com"]] and "new key" in mail.outbox[0].subject
+    from apps.attention.models import Alert
+
+    assert mail.outbox == []  # told through the unified alert, raised at the event
+    (alert,) = Alert.objects.filter(kind="device_key_pending")
+    assert alert.title == "cloud-ec2-2 has a new key" and "own Unix user" in alert.body
     assert res.json() == {"status": "reattached", "runner_id": str(live_box["runner"].pk),
                           "runners": {"cloud-ec2-2": str(live_box["runner"].pk)},
                           "device_keys": {"cloud-ec2-2": str(live_box["key"].pk)}, "waiting": []}
@@ -405,7 +409,10 @@ def test_a_runner_reattaching_on_its_machine_is_announced(two_trees, django_capt
         assert _pair_runners(same_ecdh).status_code == 200
     assert Activity.objects.filter(kind="runner.rekeyed").count() == 3
     assert all(not a.meta["adopted"] for a in Activity.objects.filter(kind="runner.rekeyed"))
-    assert len(mail.outbox) == 3
+    from apps.attention.models import Alert
+
+    assert mail.outbox == []
+    assert Alert.objects.filter(kind="device_key_pending", subject_key__startswith="device_key_rekeyed:").count() == 3
     # The same keys again (a restart before the state file landed) is not a re-key.
     Activity.objects.filter(kind="runner.rekeyed").delete()
 

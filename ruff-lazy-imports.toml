@@ -150,7 +150,7 @@
 "apps/harness/claim_payload.py" = ["PLC0415"]  # 4
 "apps/harness/claim_reach.py" = ["PLC0415"]  # 3
 "apps/harness/credential_notify.py" = ["PLC0415"]  # 3
-"apps/harness/device_key_notify.py" = ["PLC0415"]  # 7
+"apps/harness/device_key_notify.py" = ["PLC0415"]  # 5
 "apps/harness/device_key_out.py" = ["PLC0415"]  # 2
 "apps/harness/device_keys.py" = ["PLC0415"]  # 10
 "apps/harness/dispatch.py" = ["PLC0415"]  # 1
