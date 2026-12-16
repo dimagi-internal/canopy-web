@@ -19,19 +19,39 @@ button that would be refused. No dismiss: a broken credential is either fixed
 or gone. Resolves when the probe stops failing; `remove` also drops the box's
 stale check for that slot, so the alert can't reopen before the box re-probes.
 
-This replaces the once-a-day `claude_auth_required` mail in `credential_notify`:
-the alert's own blocking notice reaches the same people (the runner's owner and
-admins, who hold `replace`).
+This replaces the once-a-day `claude_auth_required` / `claude_credit_exhausted` mail
+in `credential_notify`: the alert's own blocking notice reaches the same people (the
+runner's owner and admins, who hold `replace`).
 
-Private runners (`workspace_id` NULL) are skipped in v1: an alert needs a
-workspace to live in (`Alert.workspace` is NOT NULL) and a private box's
-credentials are its owner's alone.
+**Where no probe check says so — the box's own report.** A box also POSTS those two
+to `/api/events/` (`runner.credential`), and some boxes are never covered by a probe
+check: a laptop that posts none (an older runner, or one whose login simply lapsed
+— it marks itself signed out, `Runner.signed_out`), a cloud box whose probe was
+inconclusive, and a runner with no workspace (whose probe checks the loop above does
+not read). For those `credential_notify` records the report on the runner
+(`record_report`, `Runner.meta["credential_reports"]`) and this source raises it:
+
+* a laptop's sign-out is the same subject as its probe would make (`…:cred:local`),
+  true while the box is marked signed out (`SIGNED_OUT_GRACE` covers the moments
+  before its next beat brings the mark);
+* anything else is `…:cred:reported:<kind>`, true while the box keeps reporting it
+  (`REPORT_RECENT`: it reposts once a UTC day while still broken). Its fix is on the
+  runner's page (`replace`); there is no entry to `remove`.
+
+Only reports recorded since this source took them (the `credential_reports` key is
+written by nothing else) are told, so a box mailed before is not told again on deploy.
+
+A runner with no workspace has its alert in a workspace its owner belongs to
+(`home.workspace_of`); who sees it is still who may act on it.
 """
 from __future__ import annotations
 
 import re
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
+
+from django.db import transaction
+from django.utils import timezone
 
 from apps.attention.alerts import Action, Raise
 
@@ -45,6 +65,7 @@ from ..runners import (
     can_administer_runner,
     remove_runner_credential,
 )
+from .home import workspace_of
 
 KIND = "runner_credential"
 SEVERITY = "blocking"
@@ -72,6 +93,19 @@ _BOX_LOGIN = "box-login"
 #: signed out). Not an entry on any credential list: whoever uses the machine
 #: signs it in there with `claude /login`, and the box re-probes on its own.
 LOCAL = "local"
+
+
+#: The box's own reports (`runner.credential` events) this source tells where no probe
+#: check does, and the runner meta key they are kept under (`record_report`).
+AUTH_REQUIRED, CREDIT_EXHAUSTED = "claude_auth_required", "claude_credit_exhausted"
+REPORT_KINDS = (AUTH_REQUIRED, CREDIT_EXHAUSTED)
+REPORTS = "credential_reports"
+REPORTED = "reported"
+#: How long a report holds with nothing newer: a box reposts at most once a UTC day
+#: while the credential is still broken (`events.after_record.first_today`).
+REPORT_RECENT = timedelta(hours=26)
+#: A laptop posts its report, then its next beat carries its signed-out mark.
+SIGNED_OUT_GRACE = timedelta(minutes=10)
 
 
 def runner_path(runner) -> str:
@@ -151,6 +185,8 @@ def entry_for(runner, slot: str):
 
 
 def _noun(slot: str) -> str:
+    if slot.startswith(REPORTED + ":"):
+        return "credential"
     if is_login(slot):
         return "login"
     return "API key" if slot == "api-key" or slot.startswith("api-key:") else "token"
@@ -217,6 +253,75 @@ def _routed_slugs(runner) -> list[str]:
     return list(agents_routed_to(runner).values_list("slug", flat=True))
 
 
+def covered(runner, kind: str) -> bool:
+    """Does a probe check already raise this report's alert — a runner the loop in
+    `reconcile` reads (`watches`) with a check that says so?"""
+    if not watches(runner):
+        return False
+    return bool(signed_out_checks(runner) if kind == AUTH_REQUIRED else out_of_credit_checks(runner))
+
+
+def record_report(runner, kind: str, summary: str, now=None) -> None:
+    """Keep the box's report of `kind` on the runner, for `residue_raise`. A targeted
+    update of `meta` under a row lock, never a save of the whole row."""
+    now = now or timezone.now()
+    with transaction.atomic():
+        meta = (Runner.objects.select_for_update().filter(pk=runner.pk)
+                .values_list("meta", flat=True).first()) or {}
+        reports = dict(meta.get(REPORTS) or {})
+        reports[kind] = {"at": now.isoformat(), "summary": (summary or "").strip()[:500]}
+        meta = {**meta, REPORTS: reports}
+        Runner.objects.filter(pk=runner.pk).update(meta=meta)
+    runner.meta = meta
+
+
+def _report(runner, kind: str):
+    """`(when, summary)` of the box's last report of `kind`, or None."""
+    rep = ((runner.meta or {}).get(REPORTS) or {}).get(kind)
+    if not isinstance(rep, dict):
+        return None
+    try:
+        return datetime.fromisoformat(str(rep.get("at"))), str(rep.get("summary") or "")
+    except ValueError:
+        return None
+
+
+def residue_raise(runner, kind: str, now) -> Raise | None:
+    """The alert the box's own report of `kind` needs, where no probe check raises one."""
+    rep = _report(runner, kind)
+    workspace = workspace_of(runner)
+    if rep is None or workspace is None or runner.status == Runner.RETIRED or covered(runner, kind):
+        return None
+    at, summary = rep
+    if kind == AUTH_REQUIRED and runner.kind != Runner.CLOUD:
+        # A laptop: its own signed-out mark is the state, cleared when Claude answers.
+        if not (runner.signed_out or now - at < SIGNED_OUT_GRACE):
+            return None
+        slot, title, body = LOCAL, title_for(runner, LOCAL), body_for(runner, LOCAL)
+    else:
+        if now - at >= REPORT_RECENT:
+            return None
+        slot = f"{REPORTED}:{kind}"
+        if kind == AUTH_REQUIRED:
+            title = f"A Claude credential on {runner.name} needs signing in again"
+            fix = "Sign it in again or replace it on the runner's page."
+        else:
+            title = f"A Claude credential on {runner.name} is out of credit"
+            fix = "Add credit to its account, or replace it on the runner's page."
+        body = f"{summary} {fix}".strip()
+    return Raise(
+        subject_key=f"runner:{runner.pk}:cred:{slot}",
+        workspace=workspace,
+        title=title,
+        url=runner_path(runner),
+        scopes=(f"runner:{runner.pk}", f"workspace:{workspace}",
+                *[f"agent:{s}" for s in _routed_slugs(runner)]),
+        body=body,
+        # A daily repeat of the same report is not news; which report it is, is.
+        fingerprint=f"{slot}\nreported",
+    )
+
+
 def reconcile(now) -> list[Raise]:
     out: list[Raise] = []
     for runner in _runners():
@@ -238,6 +343,13 @@ def reconcile(now) -> list[Raise]:
                 body=body_for(runner, slot, no_credit=no_credit),
                 fingerprint=f"{slot}\n{_stable(detail)}",
             ))
+    seen = {r.subject_key for r in out}
+    for runner in Runner.objects.exclude(status=Runner.RETIRED).filter(meta__has_key=REPORTS):
+        for kind in REPORT_KINDS:
+            r = residue_raise(runner, kind, now)
+            if r is not None and r.subject_key not in seen:
+                seen.add(r.subject_key)
+                out.append(r)
     return out
 
 

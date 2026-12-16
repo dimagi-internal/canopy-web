@@ -3,10 +3,11 @@
 A box that posts `claude_auth_required` to the flat `POST /api/events/` while its
 owner is in two workspaces has no default workspace to file it in. Nothing but the
 admin event log reads `runner.credential` rows, so nobody would be told.
-So an alert posted with a runner token files in the runner's workspace, and
-the credential alerts mail and push the runner's approvers once a day —
-`claude_auth_required` only where the runner's signed-out probe check has not
-already raised the `runner_credential` alert.
+So an alert posted with a runner token files in the runner's workspace. The two
+NOTICES (usage cap, API-key fallback) mail and push the runner's approvers once a
+day; the two ALERTS (`claude_auth_required`, `claude_credit_exhausted`) are the
+unified `runner_credential` alert, raised from the report where no probe check
+already raises it — never a mail of their own.
 """
 from __future__ import annotations
 
@@ -119,19 +120,81 @@ def test_the_api_key_fallback_mails_too(box):
     assert len(mail.outbox) == 2
 
 
-def test_auth_required_mails_a_runner_with_no_probe_checks(box):
-    """A laptop posts no `claude.probe.*` checks: the alert cannot cover it, so
-    the mail still does."""
+def _unified():
+    from apps.attention.models import Alert
+
+    return list(Alert.objects.filter(kind="runner_credential").order_by("pk"))
+
+
+def test_auth_required_with_no_probe_check_is_the_unified_alert_not_a_mail(box):
+    """No `claude.probe.*` check covers it (an older box, a laptop): the report is
+    recorded on the runner and raised as `runner_credential` — one alert, no mail."""
+    from apps.attention import alerts
+
+    # A blocking notice goes to the closers in the alert's workspace tree.
+    WorkspaceMembership.objects.create(workspace=box["ws_b"], user=RunnerAdmin.objects.get().user,
+                                       role=WorkspaceMembership.EDITOR)
     _post(box, _alert(kind="claude_auth_required", key="auth-required:cloud-ec2-fork"))
+    assert mail.outbox == [] and box["pushed"] == []
+    (a,) = _unified()
+    assert a.subject_key == f"runner:{box['runner'].pk}:cred:reported:claude_auth_required"
+    assert a.title == "A Claude credential on cloud-ec2-fork needs signing in again"
+    assert a.workspace_id == "connect" and a.severity == "blocking"
+    alerts.tick(timezone.now())
     assert sorted(m.to[0] for m in mail.outbox) == ["ad@dimagi.com", "jj@dimagi.com"]
+    mail.outbox.clear()
+    # The next day's report is the same alert, and tells no one again.
+    Event.objects.update(last_seen_at=timezone.now() - dt.timedelta(days=1))
+    _post(box, _alert(kind="claude_auth_required", key="auth-required:cloud-ec2-fork"))
+    alerts.tick(timezone.now())
+    assert len(_unified()) == 1 and mail.outbox == []
 
 
-def test_auth_required_mails_when_the_probe_was_inconclusive(box):
+def test_a_report_nobody_repeats_resolves_on_its_own(box):
+    from apps.attention import alerts
+    from apps.attention.models import Alert
+    from apps.harness.alerts import runner_credential as src
+
+    _post(box, _alert(kind="claude_auth_required", key="auth-required:cloud-ec2-fork"))
+    alerts.tick(timezone.now())
+    alerts.tick(timezone.now() + src.REPORT_RECENT + dt.timedelta(minutes=1))
+    (a,) = _unified()
+    assert a.status == Alert.RESOLVED and a.resolved_reason == Alert.REASON_SOURCE
+
+
+def test_auth_required_when_the_probe_was_inconclusive_is_the_alert(box):
     box["runner"].health = {"checks": [{"name": "claude.probe.subscription-1", "status": "warn",
                                         "detail": "could not check: no answer within 60s"}]}
     box["runner"].save(update_fields=["health"])
     _post(box, _alert(kind="claude_auth_required", key="auth-required:cloud-ec2-fork"))
-    assert len(mail.outbox) == 2
+    assert mail.outbox == []
+    assert len(_unified()) == 1
+
+
+def test_a_signed_out_laptop_is_its_local_alert_until_it_signs_in(box):
+    """A laptop's own signed-out mark is the state: the same subject its probe would
+    make (`…:cred:local`), resolved when Claude answers there again."""
+    from canopy_transcript import SIGNED_OUT_NOTE
+
+    from apps.attention import alerts
+    from apps.attention.models import Alert
+    from apps.harness.alerts import runner_credential as src
+
+    Runner.objects.filter(pk=box["runner"].pk).update(kind=Runner.EMDASH)
+    box["runner"].refresh_from_db()
+    _post(box, _alert(kind="claude_auth_required", key=f"auth-required:{box['runner'].pk}"))
+    (a,) = _unified()
+    assert a.subject_key == f"runner:{box['runner'].pk}:cred:local"
+    assert a.title == "Claude is not signed in on cloud-ec2-fork"
+    later = timezone.now() + src.SIGNED_OUT_GRACE + dt.timedelta(minutes=1)
+    Runner.objects.filter(pk=box["runner"].pk).update(ready=False, ready_note=f"{SIGNED_OUT_NOTE}: x")
+    alerts.tick(later)
+    a.refresh_from_db()
+    assert a.status == Alert.OPEN  # still signed out, long after the report
+    Runner.objects.filter(pk=box["runner"].pk).update(ready=True, ready_note="")
+    alerts.tick(later + dt.timedelta(minutes=1))
+    a.refresh_from_db()
+    assert a.status == Alert.RESOLVED
 
 
 def test_auth_required_is_not_mailed_where_the_alert_covers_it(box):
@@ -147,10 +210,12 @@ def test_auth_required_is_not_mailed_where_the_alert_covers_it(box):
     assert box["pushed"] == []
 
 
-def test_out_of_credit_mails_the_owner_and_admins(box):
+def test_out_of_credit_is_the_unified_alert_not_a_mail(box):
     _post(box, _alert(kind="claude_credit_exhausted", key="credit-exhausted:cloud-ec2-fork"))
-    assert sorted(m.to[0] for m in mail.outbox) == ["ad@dimagi.com", "jj@dimagi.com"]
-    assert "out of credit" in mail.outbox[0].subject
+    assert mail.outbox == []
+    (a,) = _unified()
+    assert a.subject_key.endswith(":cred:reported:claude_credit_exhausted")
+    assert "out of credit" in a.title
 
 
 def test_out_of_credit_is_not_mailed_where_the_alert_covers_it(box):
@@ -187,25 +252,29 @@ _AUTH_REQUIRED = {"source": "runner.credential", "kind": "claude_auth_required",
                   "key": "auth-required:cloud-ec2-fork", "summary": "cloud-ec2-fork needs a Claude sign-in."}
 
 
-@pytest.mark.parametrize("skipped", ["retired", "private"])
-def test_auth_required_still_mails_a_runner_the_alert_source_skips(box, skipped):
-    """`alert_covers` uses the source's own runner filter (in a workspace, not
-    retired): a signed-out box the `runner_credential` reconcile skips raises no
-    alert, so it must keep its mail."""
+def test_a_runner_with_no_workspace_raises_in_its_owners_workspace(box):
+    """`Alert.workspace` is NOT NULL: a runner with no workspace has its alert in one its
+    owner belongs to (`alerts.home`), where only those who may act on the runner see it."""
     from apps.harness import credential_notify
-    from apps.harness.alerts import runner_credential as alerts_runner_credential
 
     runner = box["runner"]
     runner.health = _SIGNED_OUT
-    if skipped == "retired":
-        runner.status = Runner.RETIRED
-    else:
-        runner.workspace = None
+    runner.workspace = None
     runner.save()
-    assert alerts_runner_credential.reconcile(timezone.now()) == []
-    assert credential_notify.alert_covers(runner) is False
     result = credential_notify.notify(runner, _AUTH_REQUIRED)
-    assert sorted(result["emailed"]) == ["ad@dimagi.com", "jj@dimagi.com"]
+    assert result["raised"] and mail.outbox == []
+    (a,) = _unified()
+    assert a.workspace_id == "connect"  # jj's first membership, by slug
+
+
+def test_a_retired_runner_raises_nothing(box):
+    from apps.harness import credential_notify
+
+    runner = box["runner"]
+    runner.status = Runner.RETIRED
+    runner.save()
+    assert credential_notify.notify(runner, _AUTH_REQUIRED)["raised"] is False
+    assert _unified() == [] and mail.outbox == []
 
 
 def test_alert_covers_a_signed_out_runner_the_source_reconciles(box):
@@ -216,4 +285,4 @@ def test_alert_covers_a_signed_out_runner_the_source_reconciles(box):
     box["runner"].save(update_fields=["health"])
     assert len(alerts_runner_credential.reconcile(timezone.now())) == 1
     assert credential_notify.alert_covers(box["runner"]) is True
-    assert credential_notify.notify(box["runner"], _AUTH_REQUIRED)["emailed"] == []
+    assert credential_notify.notify(box["runner"], _AUTH_REQUIRED)["raised"] is False
