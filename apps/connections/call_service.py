@@ -53,7 +53,7 @@ from apps.common.rate_limit import over
 from apps.common.views_debug import is_machine
 from apps.workspaces.links import base_url
 
-from . import access_sources, calls, declarations, providers, server_key, server_tokens, services, temporary
+from . import access_sources, calls, choices, declarations, providers, server_key, server_tokens, services, temporary
 from .models import Connection, ConnectionOperation, ConnectionSurfaceShare
 
 RATE_WINDOW_SECONDS = 60
@@ -303,6 +303,8 @@ def _access_source(request, user, provider: str, surface: declarations.Surface,
     if payload.browser_token or payload.browser_signin:
         if payload.as_ != "viewer":
             raise services.ConnectionError("not_allowed", "A sign-in from your browser is only for your own account.")
+        if not choices.accepts_browser_tokens(user):  # the page is behind the person's choice
+            raise access_sources.not_chosen(provider)
         if not payload.browser_token:  # the extension answered with no token: sign in there (`_what_to_do`)
             raise services.NotConnected(f"Your {_title(provider)} isn't signed in in the extension.")
         return access_sources.BrowserSource.checked(user, provider, surface, payload.browser_token,

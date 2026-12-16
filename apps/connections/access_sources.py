@@ -208,6 +208,15 @@ def _workspace(slug: str):
 BROWSER_CHECK_SECONDS = 300
 
 
+def not_chosen(provider: str) -> services.ConnectionError:
+    """A page brought the browser's answer (a token, or why there is none) but the person chose canopy-web: the page
+    is behind (it was open when they switched). Refused as `browser_not_chosen`, which the page answers by reading
+    the choice again and calling on canopy-web's way; the person's choice, kept here, is what counts."""
+    return services.ConnectionError(
+        "browser_not_chosen", f"Your apps reach {title(provider)} through canopy-web, not the Dimagi Canopy extension. "
+                              "You can change that in the extension's side panel, under Sign-ins.")
+
+
 class BrowserSource:
     """An access token the person's browser handed over for this call: the Dimagi Canopy extension holds their
     sign-in (docs/architecture/vault-connections.md § Signed in through the extension). Generic: what makes a
@@ -234,9 +243,7 @@ class BrowserSource:
     def checked(cls, user, provider: str, surface, token: str, extra: dict | None) -> BrowserSource:
         name = title(provider)
         if not choices.accepts_browser_tokens(user):
-            raise services.ConnectionError(
-                "browser_not_chosen", f"Your apps reach {name} through canopy-web, not the Dimagi Canopy extension. "
-                                      "You can change that in Settings → Connections.")
+            raise not_chosen(provider)
         p = providers.for_app(services.app_serving(surface.workspace, provider))
         if not p.browser_signin:
             raise services.ConnectionError("not_allowed", f"{name} can't be signed in to from the browser.")
