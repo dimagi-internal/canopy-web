@@ -22533,6 +22533,55 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/people/me/coaching/direct-sessions/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Your direct sessions with agents, and which you included in coaching
+         * @description The sessions you opened with an agent in your own Claude Code (direct turns), newest first, and
+         *     whether each is included in coaching. None is included unless you include it. Never a sensitive one.
+         *     Only you see this.
+         */
+        readonly get: operations["list_my_direct_sessions"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/people/me/coaching/direct-sessions/{turn_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Include one of your direct sessions in coaching
+         * @description Your act: your coaches may read this one session, read-only, while you are in learning mode and
+         *     your learning consent allows coaching in its agent's workspace. It contains what the agent read in it.
+         *     Never a sensitive one. On your audit. Not found for anything that is not one of your direct sessions.
+         */
+        readonly put: operations["include_my_direct_session"];
+        readonly post?: never;
+        /**
+         * Take one of your direct sessions out of coaching
+         * @description At once: a coach's next read of this session is refused. It cannot take back what was already read.
+         *     On your audit. Only you can do this.
+         */
+        readonly delete: operations["exclude_my_direct_session"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/people/me/session-reviewers/sessions/{session_id}/": {
         readonly parameters: {
             readonly query?: never;
@@ -22579,6 +22628,28 @@ export interface paths {
          *     Anyone else gets an empty list.
          */
         readonly get: operations["list_session_granters"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/people/session-reviewers/granted-to-me/{person_id}/direct-sessions/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The direct sessions a person included in coaching, that this coach may read now
+         * @description For a coach: the direct sessions (a person's own Claude Code sessions with an agent) this person
+         *     included in coaching that this coach may read now, by the same rule the turn routes ask. Read one with
+         *     `GET /api/harness/turns/{turn_id}/messages`. Anyone else, or a person who included none, gets an empty list.
+         */
+        readonly get: operations["list_granter_direct_sessions"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
@@ -61344,6 +61415,81 @@ export interface components {
              */
             readonly people: readonly components["schemas"]["LearningModePersonOut"][];
         };
+        /** DirectSessionOut */
+        readonly DirectSessionOut: {
+            /**
+             * Turn Id
+             * Format: uuid
+             * @description The direct turn: read its transcript with `GET /api/harness/turns/{turn_id}/messages`.
+             */
+            readonly turn_id: string;
+            /**
+             * Agent
+             * @description The agent's slug.
+             */
+            readonly agent: string;
+            /** Agent Name */
+            readonly agent_name: string;
+            /**
+             * Workspace
+             * @description The agent's workspace.
+             */
+            readonly workspace: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            readonly started_at: string;
+            /**
+             * Last Activity At
+             * Format: date-time
+             * @description Its finish, its transcript's last upload or its last renewal, whichever is latest.
+             */
+            readonly last_activity_at: string;
+            /**
+             * Status
+             * @description The turn's status (`running` while the session is open).
+             */
+            readonly status: string;
+            /**
+             * Title
+             * @description The title the agent reported for it, when it did.
+             */
+            readonly title: string;
+            /**
+             * Folder
+             * @description The folder the session was opened in (its last part).
+             */
+            readonly folder: string;
+            /**
+             * Part
+             * @description Which turn of its Claude session this is, oldest first: a session resumed after its turn ended has several.
+             */
+            readonly part: number;
+            /**
+             * Parts
+             * @description How many turns its Claude session has.
+             */
+            readonly parts: number;
+            /**
+             * Included
+             * @description Whether you included it in coaching.
+             */
+            readonly included: boolean;
+        };
+        /** DirectSessionsOut */
+        readonly DirectSessionsOut: {
+            /**
+             * Learning Mode
+             * @description Whether you are in learning mode: a coach reads the sessions you included only while it is on.
+             */
+            readonly learning_mode: boolean;
+            /**
+             * Sessions
+             * @description Your direct sessions with agents, newest first. None is included unless you include it.
+             */
+            readonly sessions: readonly components["schemas"]["DirectSessionOut"][];
+        };
         /** SessionReviewAskLiveOut */
         readonly SessionReviewAskLiveOut: {
             /**
@@ -61419,6 +61565,14 @@ export interface components {
         readonly SessionGrantersOut: {
             /** People */
             readonly people: readonly components["schemas"]["SessionGranterOut"][];
+        };
+        /** CoachDirectSessionsOut */
+        readonly CoachDirectSessionsOut: {
+            /**
+             * Sessions
+             * @description The direct sessions this person included that you may read now, newest first.
+             */
+            readonly sessions: readonly components["schemas"]["DirectSessionOut"][];
         };
         /** MemoryPageOut */
         readonly MemoryPageOut: {
@@ -94209,6 +94363,88 @@ export interface operations {
             };
         };
     };
+    readonly list_my_direct_sessions: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["DirectSessionsOut"];
+                };
+            };
+        };
+    };
+    readonly include_my_direct_session: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly turn_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["DirectSessionsOut"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly exclude_my_direct_session: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly turn_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["DirectSessionsOut"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly get_my_session_review: {
         readonly parameters: {
             readonly query?: never;
@@ -94291,6 +94527,28 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["SessionGrantersOut"];
+                };
+            };
+        };
+    };
+    readonly list_granter_direct_sessions: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly person_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["CoachDirectSessionsOut"];
                 };
             };
         };

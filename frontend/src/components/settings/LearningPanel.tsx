@@ -18,6 +18,7 @@ import { listWorkspaces } from '@/api/workspaces'
 import { useAuth } from '@/auth/AuthProvider'
 import { scopedPath } from '@/lib/scopedLinks'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { DirectSessionsCard } from './DirectSessionsCard'
 import { LearningModeCard } from './LearningModeCard'
 
 /** Settings → Learning: what canopy may learn from your sessions, by class; who sees what it produces; the
@@ -96,6 +97,7 @@ export function LearningPanel() {
   return (
     <div className="space-y-5">
       <LearningModeCard />
+      <DirectSessionsCard />
       <section className="rounded-xl border border-border bg-card p-5 space-y-3">
         <h2 className="text-sm font-semibold text-foreground">What canopy may learn from your sessions</h2>
         <p className="text-xs text-muted-foreground">

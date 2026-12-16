@@ -683,6 +683,76 @@ def is_removed_from_learning(session) -> bool:
     return SourceExclusion.objects.filter(source__session_id=session.pk).exists()
 
 
+def direct_turn_is_sensitive(turn) -> bool:
+    """A direct turn is sensitive by its own chain (`sensitivity.is_sensitive`) or by its Claude
+    session belonging to a sensitive conversation (`claude_session_is_sensitive`): either fails closed."""
+    return sensitivity.is_sensitive(turn) or sensitivity.claude_session_is_sensitive(turn.session_key)
+
+
+def coach_readable_direct_turns(user, turns) -> list:
+    """The coaching leg for DIRECT turns, kept apart from every session leg: which of `turns` the coach
+    `user` may read now. A direct turn (`Turn.ORIGIN_LOCAL`, a person's own Claude Code session that used an
+    agent) is never a `Session`, so no session leg reaches it; this is the only way a coach does, and only
+    for a turn its person included, one by one. ALL must hold:
+
+    * it is a direct turn (`ORIGIN_LOCAL`) of an agent, with a person as initiator, in no chat and raised
+      from no task;
+    * that person has a live `CoachingInclusion` for it (their own act; nothing is included by default);
+    * `user` is a coach (`coach_scope`) and the agent's workspace is in that scope;
+    * that person is among `review_grantors(user)`, so every asker rule there holds unchanged (inside a
+      running turn of the coach, answering to that person, or dispatched for them with `reads_for`; an
+      admin's turn, for any grantor), and a turn nobody asked for that names no one reads none (as `_coach_q`);
+    * their learning consent allows coaching in that workspace (`brain.eligibility.coaching_allows`);
+    * its conversation, if it has one, was not taken out of learning and its words were not deleted;
+    * it is not sensitive (`direct_turn_is_sensitive`).
+
+    Read-only: the routes that serve a turn's content (`harness.turn_access.can_read_turn_log`) are the only
+    callers, and the tenant gate before them still applies."""
+    turns = [t for t in turns
+             if t.origin == Turn.ORIGIN_LOCAL and t.agent_id and t.initiator_user_id
+             and not t.chat_session_id and not t.raised_from_task_id]
+    if not turns or not getattr(user, "is_authenticated", False):
+        return []
+    from apps.agents.models import Agent  # noqa: PLC0415 — access imports nothing of agents at load
+    from apps.brain.eligibility import coaching_allows  # noqa: PLC0415 — brain imports this module
+    from apps.brain.models import LearningConsent  # noqa: PLC0415 — brain imports this module
+    from apps.harness import turn_asker  # noqa: PLC0415 — harness imports this module
+
+    from .models import CoachingInclusion  # noqa: PLC0415 — beside the other coaching models
+
+    if not Agent.objects.filter(user=user).exists():
+        return []
+    stand = turn_asker.standing(user)
+    if stand is None or (stand.unattended and stand.reads_for is None):
+        return []
+    scope = coach_scope(user)
+    if not scope:
+        return []
+    grantors = set(review_grantors(user).values_list("user_id", flat=True))
+    turns = [t for t in turns if t.initiator_user_id in grantors and t.agent.workspace_id in scope]
+    if not turns:
+        return []
+    included = set(CoachingInclusion.objects.filter(revoked_at__isnull=True, turn_id__in=[t.pk for t in turns])
+                   .values_list("turn_id", "user_id"))
+    turns = [t for t in turns if (t.pk, t.initiator_user_id) in included]
+    if not turns:
+        return []
+    consents = {c.user_id: c for c in LearningConsent.objects.filter(
+        revoked_at__isnull=True, user_id__in={t.initiator_user_id for t in turns})}
+    turns = [t for t in turns if coaching_allows(consents.get(t.initiator_user_id), t.agent.workspace_id)]
+    conversations = {t.canopy_session_id for t in turns if t.canopy_session_id}
+    if conversations:
+        out = set(Session.objects.filter(pk__in=conversations).filter(
+            Q(content_deleted_at__isnull=False) | Q(pk__in=removed_from_learning())).values_list("pk", flat=True))
+        turns = [t for t in turns if t.canopy_session_id not in out]
+    return [t for t in turns if not direct_turn_is_sensitive(t)]
+
+
+def coach_reads_direct_turn(user, turn) -> bool:
+    """`coach_readable_direct_turns` for one turn in hand."""
+    return bool(coach_readable_direct_turns(user, [turn]))
+
+
 def _agent_admin_q(user) -> Q:
     """Sessions whose agent `user` is an admin of. The same three ways in as
     `Agent.is_admin`; `tests/test_session_acl.py` checks the two agree.
