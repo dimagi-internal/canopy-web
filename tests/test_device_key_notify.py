@@ -1,8 +1,8 @@
 """A pending runner device key tells the people who can approve it
-(apps/harness/device_key_notify.py): the owner and explicit runner admins get an
-email + Web Push linking to Settings → Your runners with the key highlighted —
-once per new key, again only when an active key is sent back to pending — and
-the box's own heartbeat reply says so for as long as the key waits.
+(apps/harness/device_key_notify.py) through the unified `device_key_pending` alert —
+once per new key, again only when an active key is sent back to waiting — never a
+mail of its own; and the box's own heartbeat reply says so for as long as the key
+waits.
 """
 from __future__ import annotations
 
@@ -53,22 +53,29 @@ def _register(box, key, ecdh=None):
                          HTTP_AUTHORIZATION=f"Bearer {box['pat']}")
 
 
-def test_a_new_pending_key_mails_and_pushes_the_owner_and_runner_admins(box, django_capture_on_commit_callbacks):
-    # A private runner has no workspace for the `device_key_pending` alert to
-    # live in, so its pending-key notice stays a mail (a workspace's runner's is
-    # the alert: tests/test_alerts_device_key.py).
+def _alerts():
+    from apps.attention.models import Alert
+
+    return list(Alert.objects.filter(kind="device_key_pending").order_by("pk"))
+
+
+def test_a_new_pending_key_raises_the_unified_alert_not_a_mail(box, django_capture_on_commit_callbacks):
+    # A runner with no workspace: the alert lives in its owner's (`alerts.home`), raised
+    # at the event. A workspace's runner's is reconciled (tests/test_alerts_device_key.py).
+    from apps.workspaces.models import WorkspaceMembership
+
+    WorkspaceMembership.objects.create(user=box["runner"].owner, workspace=box["runner"].workspace,
+                                       role=WorkspaceMembership.OWNER)
     Runner.objects.filter(pk=box["runner"].pk).update(workspace=None)
     key = ec.generate_private_key(ec.SECP256R1())
     with django_capture_on_commit_callbacks(execute=True):
         res = _register(box, key)
     assert res.status_code == 201
     kid = res.json()["id"]
-    assert sorted(m.to[0] for m in mail.outbox) == ["ad@dimagi.com", "jj@dimagi.com"]
-    msg = mail.outbox[0]
-    assert "approve haldimagi-mbp-cdp" in msg.subject
-    assert f"/settings?device_key={kid}#your-runners" in msg.body
-    assert sorted(u for u, _ in box["pushed"]) == ["ad", "jj"]
-    assert all(url.endswith(f"/settings?device_key={kid}#your-runners") for _, url in box["pushed"])
+    assert mail.outbox == [] and box["pushed"] == []
+    (alert,) = _alerts()
+    assert alert.subject_key == f"device_key:{kid}" and alert.workspace_id == "dimagi"
+    assert alert.url == f"/settings?device_key={kid}#your-runners"
 
 
 def test_re_registering_the_same_key_sends_nothing(box, django_capture_on_commit_callbacks):
@@ -86,14 +93,14 @@ def test_an_active_key_with_a_new_ecdh_key_asks_for_re_approval(box, django_capt
     with django_capture_on_commit_callbacks(execute=True):
         kid = _register(box, key).json()["id"]
     RunnerDeviceKey.objects.filter(pk=kid).update(status=RunnerDeviceKey.ACTIVE, approved_at=timezone.now())
-    mail.outbox.clear()
     with django_capture_on_commit_callbacks(execute=True):
         assert _register(box, key, ecdh=ec.generate_private_key(ec.SECP256R1())).status_code == 200
     after = RunnerDeviceKey.objects.get(pk=kid)
     assert after.status == RunnerDeviceKey.ACTIVE and after.ecdh_waiting  # still signs in
-    assert {m.to[0] for m in mail.outbox} == {"ad@dimagi.com", "jj@dimagi.com"}
-    assert "stays online" in mail.outbox[0].body
-    assert "needs re-approving" in mail.outbox[0].subject
+    assert mail.outbox == []
+    (alert,) = _alerts()
+    assert alert.subject_key.startswith(f"device_key_reapproval:{kid}:ecdh:")
+    assert "needs re-approving" in alert.title and "stays online" in alert.body
 
 
 def test_a_failing_notice_never_fails_the_registration(box, monkeypatch, django_capture_on_commit_callbacks):
@@ -129,18 +136,20 @@ def test_the_heartbeat_tells_the_box_a_key_waits_until_it_is_approved(box):
 
 def test_the_notice_names_the_computer_not_its_kernel(box, django_capture_on_commit_callbacks):
     """A default label is `host (platform.system())`; "Darwin" reads to a Mac owner as a
-    machine they have never heard of. The notice says "the Mac named …"."""
-    Runner.objects.filter(pk=box["runner"].pk).update(workspace=None)  # private: still mailed
+    machine they have never heard of. The re-approval alert says "the Mac named …"."""
     key = ec.generate_private_key(ec.SECP256R1())
     data = {"runner": str(box["runner"].pk), "public_jwk": _jwk(key), "kind": "secure-enclave",
             "label": "DIM-SA-A126 (Darwin)"}
+    kid = Client().post("/api/runner-device-keys/", data=data, content_type="application/json",
+                        HTTP_AUTHORIZATION=f"Bearer {box['pat']}").json()["id"]
+    RunnerDeviceKey.objects.filter(pk=kid).update(status=RunnerDeviceKey.ACTIVE, approved_at=timezone.now())
     with django_capture_on_commit_callbacks(execute=True):
-        assert Client().post("/api/runner-device-keys/", data=data, content_type="application/json",
-                             HTTP_AUTHORIZATION=f"Bearer {box['pat']}").status_code == 201
-    body = mail.outbox[0].body
-    assert "the canopy runner on the Mac named DIM-SA-A126" in body
-    assert "Darwin" not in body
-    assert "asked by itself when it started" in body
+        Client().post("/api/runner-device-keys/", content_type="application/json",
+                      data={**data, "ecdh_public_jwk": _jwk(ec.generate_private_key(ec.SECP256R1()))},
+                      HTTP_AUTHORIZATION=f"Bearer {box['pat']}")
+    (alert,) = _alerts()
+    assert "the canopy runner on the Mac named DIM-SA-A126" in alert.body
+    assert "Darwin" not in alert.body
 
 
 @pytest.mark.parametrize("label,kind,said", [

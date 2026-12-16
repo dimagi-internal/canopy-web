@@ -71,6 +71,13 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   docstring: who can end the wait and how it closes): it resolves itself when the key arrives, is
   raised at once by the refusal (`zk.device_wrap_missing`), and sends no email of its own
   (`vault_alerts.UNIFIED`).
+- **`device_key_pending` is one alert per key event** (`apps/harness/alerts/device_key.py`
+  docstring: the three shapes): a new pending key, an active key whose new ECDH/RSA key waits
+  for re-approval, and a key a box replaced by re-pairing (revoke, or dismiss if expected).
+  Only a workspace runner's pending key is reconciled from state; the rest are raised at the
+  event (`device_key_notify`, which mails only a new runner's invitation) and re-confirmed
+  while true. A runner with no workspace has its alerts in its owner's
+  (`apps/harness/alerts/home.py`).
 - **`vault_read_anomaly` is one alert per (agent, anomaly kind)** (`apps/agents/alerts_vault_read.py`
   docstring: the kinds, who is told, the closing actions): raised at once by the vault path, no
   email of its own; a repeat tells no one again, a dismiss holds only while the same boxes do it,

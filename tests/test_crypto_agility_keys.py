@@ -203,8 +203,12 @@ def test_the_adding_an_rsa_key_notice_says_so(fleet, django_capture_on_commit_ca
         res = Client().post("/api/runner-device-keys/", data=body, content_type="application/json",
                             HTTP_AUTHORIZATION=f"Bearer {fleet.pat}")
     assert res.status_code == 200, res.content
-    assert [m.subject for m in mail.outbox] == ["Canopy · box is adding an RSA key"]
-    assert "same machine" in mail.outbox[0].body
+    assert mail.outbox == []  # told through the unified alert, not a mail of its own
+    from apps.attention.models import Alert
+
+    (alert,) = Alert.objects.filter(kind="device_key_pending")
+    assert alert.title == "box is adding an RSA key" and "same machine" in alert.body
+    assert alert.subject_key.startswith(f"device_key_reapproval:{dk.pk}:rsa:")
 
 
 def test_a_machine_rsa_key_that_is_not_rsa_4096_is_refused(fleet):
