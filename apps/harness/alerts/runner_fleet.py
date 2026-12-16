@@ -4,6 +4,11 @@
 machine never got ready, a session cannot move, AWS refused) and keeps the old machine
 until it is settled. One that has stood `STUCK_AFTER` is raised to the fleet's owner, who
 alone can act on the fleet; it resolves itself when the problem goes.
+
+`problem` is one sentence with counts (it is also the fleet page's line). The alert's
+body adds what a person needs to act from the email alone: each session behind a
+count — its name, why, a link — and what settles it. Only the fleet owner's own
+runners are described; another owner's sessions stay a count (as in `_standing`).
 """
 from __future__ import annotations
 
@@ -13,9 +18,9 @@ from datetime import timedelta
 from django.db.models import Q
 
 from apps.attention.alerts import DISMISS, Action, Raise
-from apps.workspaces.links import scoped_path
+from apps.workspaces.links import base_url, scoped_path
 
-from ..models import RunnerFleet, RunnerFleetReplacement
+from ..models import Runner, RunnerFleet, RunnerFleetReplacement, RunnerLeave
 
 KIND = "runner_fleet"
 SEVERITY = "action"
@@ -24,10 +29,65 @@ CLOSING_ACTION_IDS = ("open", "dismiss")
 
 #: Most problems go by themselves: a machine answers again, a session is closed.
 STUCK_AFTER = timedelta(minutes=10)
+#: Sessions named one by one in the body; any more are counted.
+LISTED = 10
+
+KEPT_HOW = ("To settle each one: open it and copy out anything you still need, then press "
+            "\"Close it anyway\" on its \"was left open on <runner> after its transfer\" alert "
+            "in Canopy (Dismiss that alert instead if you already closed the task by hand). "
+            "The machine is replaced on its own once none is left.")
+REFUSED_HOW = ("To settle each one: fix what it names, or close the session; then press "
+               "Replace on this machine on the fleet page to try the move again.")
 
 
 def _path(fleet: RunnerFleet) -> str:
     return scoped_path(fleet.workspace_id, f"/settings/topology/fleets/{fleet.pk}")
+
+
+def _link(session) -> str:
+    return f"{base_url()}{scoped_path(session.workspace_id, f'/sessions/{session.pk}')}"
+
+
+def _listed(lines: list[str]) -> list[str]:
+    more = len(lines) - LISTED
+    return lines[:LISTED] + ([f"- and {more} more"] if more > 0 else [])
+
+
+def _sessions(r: RunnerFleetReplacement) -> str:
+    """Each session keeping the machine, on the fleet owner's own runners, and what
+    settles it; "" when the problem is not about sessions."""
+    from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
+    from apps.canopy_sessions.models import Session, SessionHandoff  # noqa: PLC0415 — same cycle
+
+    if r.status != RunnerFleetReplacement.DRAINING:
+        return ""
+    mine = list(Runner.objects.filter(fleet=r.fleet, instance_id=r.instance_id, owner_id=r.fleet.owner_id)
+                .exclude(status=Runner.RETIRED))
+    if not mine:
+        return ""
+    parts = []
+    kept = [f'- "{h.source_session_key or h.session.title or "a session"}" ({h.source_runner.name}): '
+            f"{h.close_error or 'left open: it holds the only copy of its work'}\n  {_link(h.session)}"
+            for h in (SessionHandoff.objects.filter(source_runner__in=mine, close_status=SessionHandoff.KEPT)
+                      .select_related("session", "source_runner").order_by("created_at"))]
+    if kept:
+        parts.append("\n".join([f"Holding work that exists only on {r.instance_id}:", *_listed(kept), "",
+                                 KEPT_HOW]))
+    refused = []
+    for leave in RunnerLeave.objects.filter(runner__in=mine).select_related("runner", "to_runner", "started_by"):
+        whys = {s["session_id"]: s["why"] for s in runner_leave.report(leave)["sessions"]
+                if s["state"] == RunnerLeave.REFUSED}
+        for s in Session.objects.filter(pk__in=list(whys)).order_by("created_at"):
+            refused.append(f'- "{s.title or "a session"}" ({leave.runner.name}): '
+                           f"{whys.get(str(s.pk)) or 'it cannot move'}\n  {_link(s)}")
+    if refused:
+        parts.append("\n".join(["Cannot move:", *_listed(refused), "", REFUSED_HOW]))
+    return "\n\n".join(parts)
+
+
+def _body(r: RunnerFleetReplacement) -> str:
+    detail = _sessions(r)
+    return f"{r.problem}\n\n{detail}" if detail else r.problem
 
 
 def reconcile(now) -> list[Raise]:
@@ -38,7 +98,7 @@ def reconcile(now) -> list[Raise]:
     return [Raise(
         subject_key=f"{KIND}:{r.pk}", workspace=r.fleet.workspace_id,
         title=f"Fleet {r.fleet.name} cannot replace {r.instance_id}",
-        url=_path(r.fleet), scopes=(f"workspace:{r.fleet.workspace_id}",), body=r.problem,
+        url=_path(r.fleet), scopes=(f"workspace:{r.fleet.workspace_id}",), body=_body(r),
         # The wording may carry a count that moves: what started it is the fact.
         fingerprint=f"{r.status}:{r.problem_since.isoformat()}",
         handler_user=r.fleet.owner_id,
