@@ -961,6 +961,12 @@ case "$MODE" in
     ;;
 esac
 
+# A runner sharing this machine has no sudo, so it asks for this run by leaving
+# `update-requested` in its state dir (cloud_runner.py `_request_update`: a Refresh, or
+# canopy-web's update doorbell); `canopy-runner-update.path` started us. Taken now,
+# whatever this tick decides, or the path unit would start us again at once.
+[ "$MODE" = "check" ] || rm -f /home/cu-*/.canopy-runner/update-requested 2>/dev/null || true
+
 # Move origin/main: the shim runs THIS script from it. Without this a box runs a
 # day-old updater. Takes effect from the next tick. Only refs/heads/main, by an
 # explicit refspec: origin/main is what runs as root next tick.

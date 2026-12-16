@@ -738,6 +738,21 @@ def _start_update_unit() -> None:
     )
 
 
+def _update_request_file() -> pathlib.Path:
+    """Where a runner sharing its machine asks root's updater to run now: its own state dir
+    (`/home/cu-<id>/.canopy-runner`), which `canopy-runner-update.path` watches."""
+    return pathlib.Path(IN_FLIGHT_FILE).parent / "update-requested"
+
+
+def _request_update() -> None:
+    """Ask root's updater to run now, from a runner that has no sudo (one sharing its
+    machine). The updater installs the code canopy-web expects, if it is not installed,
+    and restarts every runner on the machine onto it. Raises on a write it cannot make."""
+    path = _update_request_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{time.time():.0f}\n")
+
+
 def _nudge_updater(expected_sha: str, *, now: float | None = None) -> bool:
     """The `update_available` doorbell: start the SEPARATE update unit now
     instead of waiting out its 30-minute timer.
@@ -756,15 +771,16 @@ def _nudge_updater(expected_sha: str, *, now: float | None = None) -> bool:
         return False
     if now - _last_update_nudge < UPDATE_NUDGE_MIN_SECONDS:
         return False
-    if os.environ.get("CANOPY_RUNNER_INSTANCE", "").strip():
-        # A runner sharing its machine has no sudo: root's updater timer (30 min)
-        # installs for every runner on it.
-        return False
     # Advance the throttle on the ATTEMPT, not the success: a broken systemctl
     # would otherwise warn on every ~20s beat, and the timer rescues that case.
     _last_update_nudge = now
     try:
-        _start_update_unit()
+        if os.environ.get("CANOPY_RUNNER_INSTANCE", "").strip():
+            # A runner sharing its machine has no sudo: it asks root's updater, which
+            # installs for every runner on it (`canopy-runner-update.path`).
+            _request_update()
+        else:
+            _start_update_unit()
     except Exception as exc:  # noqa: BLE001
         _log(f"update nudge: could not start canopy-runner-update.service: {exc}")
         return False
@@ -2035,6 +2051,13 @@ def maybe_self_refresh(pending: bool, *, now: float | None = None) -> bool:
         return True
     _log(f"self-refresh: {reason}; restarting to re-run bootstrap")
     if RUNNER_INSTANCE:
+        # A bootstrap does not change the runner code, and this runner cannot run the updater
+        # itself: ask root's to bring the machine onto the deployed code too (it does nothing
+        # when it already is).
+        try:
+            _request_update()
+        except Exception as exc:  # noqa: BLE001 — the refresh itself still happens
+            _log(f"self-refresh: could not ask for a code update ({exc})")
         _exit_for_refresh()
         return True
     try:
@@ -4469,6 +4492,16 @@ PrivateTmp=yes
 [Install]
 WantedBy=multi-user.target
 """,
+    # A runner of the machine asking for the updater now (`_request_update`): it has no sudo.
+    # The updater takes the request when it starts, so this fires once per ask.
+    "canopy-runner-update.path": """[Unit]
+Description=Run the canopy runner updater when a runner on this machine asks
+[Path]
+PathExistsGlob=/home/cu-*/.canopy-runner/update-requested
+Unit=canopy-runner-update.service
+[Install]
+WantedBy=paths.target
+""",
     # The auto-updater, as ROOT on a machine of several runners: one install, every
     # runner restarted.
     "canopy-runner-update.service": """[Unit]
@@ -4737,7 +4770,8 @@ def install_runners(*, run=subprocess.run, systemd: pathlib.Path | None = None,
     runners = load_runners().get("runners") or []
     services = [f"canopy-runner@{u['id']}.service" for u in runners]
     run(["systemctl", "enable", "--now", "canopy-kms-broker.service", "canopy-pair.service",
-         "canopy-runner-update.timer", "canopy-egress-sync.timer", *services], capture_output=True)
+         "canopy-runner-update.timer", "canopy-runner-update.path", "canopy-egress-sync.timer", *services],
+        capture_output=True)
     if read_env_file(BOX_ENV_FILE).get("RUNNER_FLEET_GROUP"):
         run(["systemctl", "enable", "--now", "canopy-fleet-ready.timer"], capture_output=True)
     return services

@@ -85,3 +85,13 @@ def test_a_failing_start_never_raises(runner, monkeypatch):
     monkeypatch.setattr(runner, "build_info",
                         lambda refresh=False: {"sha": OLD, "committed_at": 1})
     assert runner._nudge_updater(SHIPPED) is False
+
+
+def test_a_runner_sharing_its_machine_asks_roots_updater(runner, kicks, monkeypatch, tmp_path):
+    """It has no sudo: it leaves a request that `canopy-runner-update.path` turns into a run."""
+    monkeypatch.setenv("CANOPY_RUNNER_INSTANCE", "dimagi")
+    assert runner._nudge_updater(SHIPPED) is True
+    assert kicks == [] and (tmp_path / "update-requested").exists()
+    unit = runner.SYSTEMD_UNITS["canopy-runner-update.path"]
+    assert "PathExistsGlob=/home/cu-*/.canopy-runner/update-requested" in unit
+    assert "Unit=canopy-runner-update.service" in unit
