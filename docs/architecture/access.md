@@ -273,7 +273,9 @@ either.
 * **Runner admin** (the runner's owner, or a `RunnerAdmin` grant: `apps/harness/runners.py::can_administer_runner`)
   sets its credentials and browser sign-in, declares its flags, reads its admin list, **lists every session open on the
   box as facts only and closes an idle one** (never a title, prompt or message; a close refuses a session with a turn
-  running, a question waiting, or mid-transfer: `apps/harness/api_runners_access.py`), starts readiness drills and reads their
+  running, a question waiting, or mid-transfer: `apps/harness/api_runners_access.py`), **empties the box of every
+  session on it, ones it cannot read included, without seeing them** (moving is not reading:
+  `apps/canopy_sessions/runner_leave.py::_authority`; a plain transfer still needs a reader), starts readiness drills and reads their
   results, and **routes agents' work onto the box** (`apps/agents/api_routing.py::_runners_for_routing`). That lets a runner admin
   direct whose Claude subscription the box spends, which is the owner's explicit choice. The agent side is unchanged:
   the caller needs `agent.work`, an **agent admin** for any `turn_mode: auto`, and the box must be able to hold the

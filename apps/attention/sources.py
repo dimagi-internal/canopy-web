@@ -20,6 +20,7 @@ REGISTRY: list[tuple[str, str]] = [
     ("access_request", "apps.attention.access_requests"),
     ("sign_off", "apps.host_grants.attention"),
     ("session_handoff", "apps.canopy_sessions.attention"),
+    ("session_moved", "apps.canopy_sessions.attention_moved"),
 ]
 
 

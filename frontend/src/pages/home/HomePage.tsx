@@ -85,6 +85,7 @@ const KIND_LABEL: Record<string, string> = {
   access_request: 'Access',
   sign_off: 'Sign-off',
   session_handoff: 'Session',
+  session_moved: 'Moved',
 }
 
 /** Home's three kinds of attention row. Tasks are "Waiting on you" — the

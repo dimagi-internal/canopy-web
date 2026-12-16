@@ -42,17 +42,21 @@ OPERATION_LABEL = "canopy_sessions"
 # `/transfer-requests` is registered before `/{session_id}` (api.py's import order),
 # so it is never read as a session id.
 
-def _transfer_request_out(req, transfer=None) -> dict:
+def _transfer_request_out(req, transfer=None, *, viewer=None) -> dict:
     def email(u):
         return getattr(u, "email", "") or ""
 
+    # A move made emptying a box by someone who cannot read the session: what it says
+    # stays with those who may read it.
+    hidden = req.mover_cannot_read and not (viewer is not None and access.can_read(viewer, req.session))
     out = {
         "id": req.id, "session_id": req.session_id,
-        "session_title": req.session.title or "",
+        "session_title": "" if hidden else (req.session.title or ""),
         "agent_slug": req.session.agent.slug if req.session.agent_id else "",
         "to_runner": req.to_runner.name, "to_runner_id": req.to_runner_id,
         "from_runner": req.from_runner.name if req.from_runner_id else "",
-        "requested_by": email(req.requested_by), "brief": req.brief, "status": req.status,
+        "requested_by": email(req.requested_by), "brief": "" if hidden else req.brief,
+        "status": req.status,
         "decided_by": email(req.decided_by), "decided_at": req.decided_at, "note": req.note,
         "created_at": req.created_at,
         "approvers": sorted(email(u) for u in transfer_requests.approvers(req.to_runner)),
@@ -89,7 +93,7 @@ def list_transfer_requests(request: HttpRequest, status: str = "pending"):
         transfer_requests._expire_if_stale(req)
     if status != "all":
         rows = [r for r in rows if r.status == status]
-    return [_transfer_request_out(r) for r in rows]
+    return [_transfer_request_out(r, viewer=request.user) for r in rows]
 
 
 @router.post("/transfer-requests/{request_id}/approve", response=TransferRequestOut,
@@ -112,7 +116,7 @@ def approve_transfer_request(request: HttpRequest, request_id: uuid.UUID):
         raise HttpError(409, str(exc))
     except ValueError as exc:
         raise HttpError(422, str(exc))
-    return _transfer_request_out(req, transfer)
+    return _transfer_request_out(req, transfer, viewer=request.user)
 
 
 @router.post("/transfer-requests/{request_id}/decline", response=TransferRequestOut,
@@ -127,7 +131,7 @@ def decline_transfer_request(request: HttpRequest, request_id: uuid.UUID, payloa
         raise HttpError(403, str(exc))
     except ValueError as exc:
         raise HttpError(422, str(exc))
-    return _transfer_request_out(req)
+    return _transfer_request_out(req, viewer=request.user)
 
 
 @router.post("/transfer-requests/{request_id}/cancel", response=TransferRequestOut,
@@ -141,7 +145,7 @@ def cancel_transfer_request(request: HttpRequest, request_id: uuid.UUID):
         raise HttpError(403, str(exc))
     except ValueError as exc:
         raise HttpError(422, str(exc))
-    return _transfer_request_out(req)
+    return _transfer_request_out(req, viewer=request.user)
 
 
 # ---- moving every session off one runner at once ----

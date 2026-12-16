@@ -345,6 +345,12 @@ not break:
   clock's `canopy_sessions.runner_leave` job. Each move is an ordinary transfer under the leave's
   starter, so the handoff carries the work and a message sent meanwhile runs on the target after it.
   A session the box no longer reports is the leave's too when a message waits on it.
+- **Moving is not reading** (`runner_leave._authority`): emptying a box you administer moves every session
+  on it, the ones you cannot read included. You see none of it (the report counts it without a name, its
+  `TransferRequest.mover_cannot_read` row keeps no brief), the target must serve the session's own
+  workspace (`runner_leave._in_its_tree`), its turn there runs as the session's own person, and that
+  person is told (`apps/canopy_sessions/attention_moved.py`). A sensitive conversation, one whose content
+  was deleted, and a plain transfer still need someone who may read it (`access.may_move`).
 - **Running work gets a time limit** (`RunnerLeave.deadline`; `time_limit_minutes` on the route, default
   `RunnerLeave.DEFAULT_TIME_LIMIT_MINUTES`, 0 for none). Starting a leave again keeps the running deadline unless it names a limit, which
   then counts from now. Past it, `runner_leave._cut_off` stops what drives each session
