@@ -207,11 +207,16 @@ Resources:
       Name: canopy-web/database-url
       SecretString: "postgres://PLACEHOLDER@labs-jj-postgres.cs74wyie8cdf.us-east-1.rds.amazonaws.com:5432/canopy_web"
 
+  # UNUSED since REDIS_URL became a plain environment value (task Environment
+  # below). Left byte-identical so CloudFormation never updates it: updating a
+  # SecretString makes CFN read the secret, and the deploy role is deliberately
+  # denied GetSecretValue (deploy_roles.py) — the read failed a deploy and its
+  # rollback once. Remove after the old labs-jj-redis node is retired.
   RedisUrl:
     Type: AWS::SecretsManager::Secret
     Properties:
       Name: canopy-web/redis-url
-      SecretString: "rediss://master.labs-jj-redis-tls.aceivh.use1.cache.amazonaws.com:6379/1"
+      SecretString: "redis://labs-jj-redis.aceivh.0001.use1.cache.amazonaws.com:6379/1"
 
   GoogleOauthClientId:
     Type: AWS::SecretsManager::Secret
@@ -488,6 +493,10 @@ Resources:
             - ContainerPort: !Ref ContainerPort
           Environment:
             - { Name: DJANGO_SETTINGS_MODULE, Value: config.settings.connectlabs }
+            # Not a secret: a host and db number. The credential is the separate
+            # REDIS_AUTH_TOKEN secret, which config/redis_url.py splices in.
+            # TLS + AUTH group per connect-labs infra/redis-tls-migration.md.
+            - { Name: REDIS_URL, Value: "rediss://master.labs-jj-redis-tls.aceivh.use1.cache.amazonaws.com:6379/1" }
             # Served at the ROOT of canopy.dimagi.com (HostListenerRule). The
             # old address, labs.connect.dimagi.com/canopy, arrives with this
             # prefix; it is stripped on the way in and never generated. Do NOT
@@ -596,7 +605,6 @@ Resources:
             # back to the insecure dev default; production.py now hard-fails on that.)
             - { Name: SECRET_KEY, ValueFrom: !Ref DjangoSecretKey }
             - { Name: DATABASE_URL, ValueFrom: !Ref DatabaseUrl }
-            - { Name: REDIS_URL, ValueFrom: !Ref RedisUrl }
             # The TLS + AUTH ElastiCache (connect-labs infra/redis-tls-migration.md):
             # config/redis_url.py splices this token into REDIS_URL's password.
             - { Name: REDIS_AUTH_TOKEN, ValueFrom: !ImportValue labs-jj-redis-auth-token-arn }
