@@ -276,7 +276,8 @@ def test_a_member_cannot_hold_a_full_login(org):
     assert not RunnerLogin.objects.exists()
 
 
-def test_the_first_members_owner_is_told_the_key_is_theirs_to_give(org, sts, aws, mailoutbox):
+def test_the_first_members_owner_is_told_the_key_is_theirs_to_give(org, sts, aws, mailoutbox,
+                                                                   django_capture_on_commit_callbacks):
     """Its vault serves runners only, so no keeper can ever pass a machine the key: the
     notice must not blame a keeper for being offline."""
     from django.utils import timezone
@@ -291,13 +292,17 @@ def test_the_first_members_owner_is_told_the_key_is_theirs_to_give(org, sts, aws
     vault = fleet.credential_set.vaults.get()
     type(vault).objects.filter(pk=vault.pk).update(kv=1)
     VaultKeyWrap.objects.create(vault=vault, kv=1, kind=VaultKeyWrap.MEMBER, user=fleet.owner, wrap={"ct": "x"})
+    from apps.attention import alerts
+
     mailoutbox.clear()
     t0 = timezone.now()
     zk_notify.sweep(t0)
-    assert zk_notify.sweep(t0 + zk_notify.GRACE) == 1
-    [msg] = mailoutbox
+    with django_capture_on_commit_callbacks(execute=True):
+        assert zk_notify.sweep(t0 + zk_notify.GRACE) == 1
+    alerts.notify_new_blocking(t0 + zk_notify.GRACE)
+    [msg] = mailoutbox  # the unified alert's notice, handed to the owner alone
     assert msg.to == [fleet.owner.email]
-    assert msg.subject == f"Canopy vault · your runner {one.name} needs the key to its Claude credentials"
+    assert msg.subject == f"Canopy: your runner {one.name} needs the key to its Claude credentials"
     assert "keeper" not in msg.body and "you need to" in msg.body
     assert "once for the dimagi fleet" in msg.body
 

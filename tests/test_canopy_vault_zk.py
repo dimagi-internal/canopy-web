@@ -1036,46 +1036,105 @@ def test_approving_a_key_covers_a_born_agent_whose_sealed_values_it_cannot_read(
 
 # ---- telling vault-key holders a target is waiting (zk_notify) --------------------------
 
-def test_a_pending_device_notifies_each_holder_once_after_the_grace_then_clears(fleet, mailoutbox):
+def _sweep(capture, now):
+    """One sweep, then the unified alert's own notice — the only way a wait is told now
+    (`vault_grant_waiting`): a blocking fan-out to the holders, or the one person it was
+    handed to (sent on commit)."""
+    from apps.agents.credentials import zk_notify
+    from apps.attention import alerts
+
+    with capture(execute=True):
+        told = zk_notify.sweep(now)
+    alerts.notify_new_blocking(now)
+    return told
+
+
+def _grant_alerts():
+    from apps.attention.models import Alert
+
+    return list(Alert.objects.filter(kind="vault_grant_waiting").order_by("pk"))
+
+
+def test_a_pending_device_notifies_each_holder_once_after_the_grace_then_clears(fleet, mailoutbox, django_capture_on_commit_callbacks):
     from apps.agents.credentials import zk_notify
     from apps.agents.models import ZkGrantNotice
 
     assert _enable(fleet, wraps=[member_wrap(fleet), recovery_wrap(fleet)]).status_code == 200
     t0 = timezone.now()
     # Inside the grace: an Approve usually grants in the same click — nobody is told.
-    assert zk_notify.sweep(t0) == 0
+    assert _sweep(django_capture_on_commit_callbacks, t0) == 0
     assert mailoutbox == []
     notice = ZkGrantNotice.objects.get(agent=fleet.agent)
     assert (notice.kind, notice.target, notice.kv) == ("device", str(fleet.device.pk), 1)
     # Past it: the one holder (jj, member wrap at kv 1) is told, with the deep link.
-    assert zk_notify.sweep(t0 + zk_notify.GRACE) == 1
+    assert _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE) == 1
     assert [m.to for m in mailoutbox] == [["jj@dimagi.com"]]
     assert "/agents/eva/settings/security#cred-zk" in mailoutbox[0].body
     assert "box" in mailoutbox[0].subject
+    (a,) = _grant_alerts()  # one unified alert per wait, no mail of zk_notify's own
+    assert a.status == "open" and a.url.endswith("/agents/eva/settings/security#cred-zk")
+    assert ZkGrantNotice.objects.get(pk=notice.pk).notified["unified"] == "vault_grant_waiting"
     # Once per target.
-    assert zk_notify.sweep(t0 + 2 * zk_notify.GRACE) == 0
+    assert _sweep(django_capture_on_commit_callbacks, t0 + 2 * zk_notify.GRACE) == 0
     assert len(mailoutbox) == 1
     # Granted: the notice closes.
     fleet.client.post(f"{ZK}/wraps", data={"kv": 1, "wraps": [device_wrap(fleet)]},
                       content_type="application/json")
-    zk_notify.sweep(t0 + 3 * zk_notify.GRACE)
+    _sweep(django_capture_on_commit_callbacks, t0 + 3 * zk_notify.GRACE)
     notice.refresh_from_db()
     assert notice.cleared_at is not None
+    from apps.attention import alerts
+
+    alerts.tick(t0 + 3 * zk_notify.GRACE)  # the closed wait resolves its alert
+    (a,) = _grant_alerts()
+    assert a.status == "resolved"
 
 
-def test_a_device_granted_within_the_grace_is_never_mentioned(fleet, mailoutbox):
+def test_a_wait_emailed_before_the_alert_existed_is_not_told_again(fleet, mailoutbox,
+                                                                   django_capture_on_commit_callbacks):
+    """A row zk_notify mailed itself (no `unified`) is never raised: its holders were told."""
+    from apps.agents import alerts_vault_grant as src
+    from apps.agents.credentials import zk_notify
+    from apps.agents.models import ZkGrantNotice
+
+    assert _enable(fleet, wraps=[member_wrap(fleet), recovery_wrap(fleet)]).status_code == 200
+    t0 = timezone.now()
+    zk_notify.sweep(t0)
+    ZkGrantNotice.objects.update(notified_at=t0, notified={"emailed": ["jj@dimagi.com"], "pushed": 1})
+    assert src.reconcile(t0) == []
+    _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE)
+    assert _grant_alerts() == [] and mailoutbox == []
+
+
+def test_only_a_holder_may_grant_or_dismiss_a_wait(fleet, django_capture_on_commit_callbacks):
+    from apps.agents import alerts_vault_grant as src
     from apps.agents.credentials import zk_notify
 
     assert _enable(fleet, wraps=[member_wrap(fleet), recovery_wrap(fleet)]).status_code == 200
     t0 = timezone.now()
     zk_notify.sweep(t0)
+    _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE)
+    (a,) = _grant_alerts()
+    assert [x.id for x in src.actions(a, fleet.user)] == ["grant", "dismiss"]
+    other = get_user_model().objects.create_user(username="o2", email="o2@dimagi.com")
+    WorkspaceMembership.objects.create(workspace=fleet.ws, user=other, role=WorkspaceMembership.EDITOR)
+    assert src.actions(a, other) == []
+    assert len(src.reconcile(t0 + 2 * zk_notify.GRACE)) == 1  # one alert per wait, every tick
+
+
+def test_a_device_granted_within_the_grace_is_never_mentioned(fleet, mailoutbox, django_capture_on_commit_callbacks):
+    from apps.agents.credentials import zk_notify
+
+    assert _enable(fleet, wraps=[member_wrap(fleet), recovery_wrap(fleet)]).status_code == 200
+    t0 = timezone.now()
+    _sweep(django_capture_on_commit_callbacks, t0)
     fleet.client.post(f"{ZK}/wraps", data={"kv": 1, "wraps": [device_wrap(fleet)]},
                       content_type="application/json")
-    assert zk_notify.sweep(t0 + zk_notify.GRACE) == 0
+    assert _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE) == 0
     assert mailoutbox == []
 
 
-def test_a_new_admin_with_a_keyset_is_a_target_and_only_holders_are_told(fleet, mailoutbox):
+def test_a_new_admin_with_a_keyset_is_a_target_and_only_holders_are_told(fleet, mailoutbox, django_capture_on_commit_callbacks):
     from apps.agents.credentials import zk_notify
 
     assert _enable(fleet).status_code == 200  # device wrapped too: nothing pending
@@ -1084,8 +1143,8 @@ def test_a_new_admin_with_a_keyset_is_a_target_and_only_holders_are_told(fleet, 
     _make_keyset(other, _add_passkey(other, "o-cred").credential_id)
     AgentAdmin.objects.create(agent=fleet.agent, user=other, granted_by=fleet.user)
     t0 = timezone.now()
-    zk_notify.sweep(t0)
-    assert zk_notify.sweep(t0 + zk_notify.GRACE) == 1
+    _sweep(django_capture_on_commit_callbacks, t0)
+    assert _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE) == 1
     assert [m.to for m in mailoutbox] == [["jj@dimagi.com"]]  # not the new admin: they hold nothing yet
     assert "o@dimagi.com" in mailoutbox[0].body
 
@@ -1569,7 +1628,7 @@ def test_a_keepers_grant_to_a_person_is_emailed_to_the_vaults_managers(fleet, se
 
 # ---- someone waiting for a vault's key: who is told, and what the vault page says ----------
 
-def test_a_member_waiting_for_a_workspace_vault_is_emailed_to_its_holders(fleet, mailoutbox):
+def test_a_member_waiting_for_a_workspace_vault_is_emailed_to_its_holders(fleet, mailoutbox, django_capture_on_commit_callbacks):
     from apps.agents.credentials import zk_notify
     from apps.agents.models import ZkGrantNotice
 
@@ -1577,10 +1636,10 @@ def test_a_member_waiting_for_a_workspace_vault_is_emailed_to_its_holders(fleet,
     vid, _, _ = _ws_enabled(fleet, {"x": "y"})
     ed, _ = _editor_with_a_key(fleet, name="ed5")   # full access to eva → a member of the attached vault
     t0 = timezone.now()
-    zk_notify.sweep(t0)
+    _sweep(django_capture_on_commit_callbacks, t0)
     notice = ZkGrantNotice.objects.get(vault_id=vid, kind="member", target=str(ed.pk))
     mailoutbox.clear()
-    assert zk_notify.sweep(t0 + zk_notify.GRACE) >= 1
+    assert _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE) >= 1
     [msg] = [m for m in mailoutbox if "Shared" in m.subject]
     assert msg.to == ["jj@dimagi.com"] and "ed5@dimagi.com" in msg.subject
     assert f"/vaults/{vid}" in msg.body and "a new admin" not in msg.body
@@ -1599,7 +1658,7 @@ def test_the_vault_page_says_who_is_waiting_and_who_can_pass_the_key_on(fleet):
 
 # ---- a person who started over with a new key: the browser grant confirms it ---------------
 
-def test_a_person_with_a_new_key_is_emailed_at_once_as_a_new_key(fleet, mailoutbox):
+def test_a_person_with_a_new_key_is_emailed_at_once_as_a_new_key(fleet, mailoutbox, django_capture_on_commit_callbacks):
     from apps.agents.credentials import zk_notify
 
     assert _enable(fleet).status_code == 200
@@ -1607,7 +1666,7 @@ def test_a_person_with_a_new_key_is_emailed_at_once_as_a_new_key(fleet, mailoutb
     UserVaultKeyset.objects.filter(user=ed).update(replaced_at=timezone.now(), key_setup={
         "how": "fresh", "seal": "passphrase", "browser": "Firefox on Windows", "at": timezone.now().isoformat()})
     t0 = timezone.now()
-    assert zk_notify.sweep(t0) >= 1           # no grace: no keeper grants a changed key
+    assert _sweep(django_capture_on_commit_callbacks, t0) >= 1           # no grace: no keeper grants a changed key
     [msg] = [m for m in mailoutbox if "ed7@dimagi.com" in m.subject]
     assert "new vault key" in msg.subject and "confirm it's them" in msg.subject
     # How the key was set up, from canopy-web's own records.
@@ -1615,24 +1674,24 @@ def test_a_person_with_a_new_key_is_emailed_at_once_as_a_new_key(fleet, mailoutb
             "Windows, on ") in msg.body
     assert "Check the fingerprint the link shows with ed7@dimagi.com directly" in msg.body
     assert f"/w/connect/people/{ed.pk}/confirm-vault-key" in msg.body
-    assert "You're getting this as an admin of eva's vault" in msg.body
+    [a] = [a for a in _grant_alerts() if "ed7@dimagi.com" in a.title]
+    assert a.url == f"/w/connect/people/{ed.pk}/confirm-vault-key"
 
 
-def test_someone_joining_for_the_first_time_is_named_as_that_to_the_admins(fleet, mailoutbox):
+def test_someone_joining_for_the_first_time_is_named_as_that_to_the_admins(fleet, mailoutbox, django_capture_on_commit_callbacks):
     from apps.agents.credentials import zk_notify
 
     assert _enable(fleet).status_code == 200
     _editor_with_a_key(fleet, name="ed8")
     t0 = timezone.now()
-    assert zk_notify.sweep(t0) == 0            # a keeper usually grants a newcomer first
-    assert zk_notify.sweep(t0 + zk_notify.GRACE) >= 1
+    assert _sweep(django_capture_on_commit_callbacks, t0) == 0            # a keeper usually grants a newcomer first
+    assert _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE) >= 1
     [msg] = [m for m in mailoutbox if "ed8@dimagi.com" in m.subject]
     assert "joining eva's vault for the first time" in msg.subject
     assert "If you expected ed8@dimagi.com to join" in msg.body
-    assert "You're getting this as an admin of eva's vault" in msg.body
 
 
-def test_a_member_who_holds_a_copy_but_cannot_grant_is_never_asked(fleet, mailoutbox):
+def test_a_member_who_holds_a_copy_but_cannot_grant_is_never_asked(fleet, mailoutbox, django_capture_on_commit_callbacks):
     from apps.agents.credentials import zk_notify
 
     assert _enable(fleet, wraps=[member_wrap(fleet), recovery_wrap(fleet)]).status_code == 200
@@ -1644,15 +1703,15 @@ def test_a_member_who_holds_a_copy_but_cannot_grant_is_never_asked(fleet, mailou
     body = fleet.client.get("/api/agents/eva/vault/members").json()
     assert body["holders"]["people"] == ["jj@dimagi.com"]   # ed9 holds a copy but can't let anyone in
     t0 = timezone.now()
-    zk_notify.sweep(t0)
-    assert zk_notify.sweep(t0 + zk_notify.GRACE) == 1        # the device, to jj only
+    _sweep(django_capture_on_commit_callbacks, t0)
+    assert _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE) == 1        # the device, to jj only
     assert [m.to for m in mailoutbox] == [["jj@dimagi.com"]]
     # box is jj's own machine and jj holds the key: theirs to finish, nobody else's to vouch for.
     assert "your machine box" in mailoutbox[0].subject
     assert "hand it over yourself" in mailoutbox[0].body
 
 
-def test_a_machine_its_own_person_can_grant_is_told_to_them_alone(fleet, mailoutbox):
+def test_a_machine_its_own_person_can_grant_is_told_to_them_alone(fleet, mailoutbox, django_capture_on_commit_callbacks):
     """mtheis approved their own laptop and holds sift's key: asking every other admin
     'would you let them read it?' is noise — they already do. Tell only them."""
     from apps.agents.credentials import zk_notify
@@ -1665,14 +1724,14 @@ def test_a_machine_its_own_person_can_grant_is_told_to_them_alone(fleet, mailout
     fleet.agent.refresh_from_db()
     assert ("device", str(key.pk)) in {(t["kind"], t["target"]) for t in zk.pending_targets(fleet.agent)}
     t0 = timezone.now()
-    zk_notify.sweep(t0)
-    assert zk_notify.sweep(t0 + zk_notify.GRACE) == 1
+    _sweep(django_capture_on_commit_callbacks, t0)
+    assert _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE) == 1
     assert [m.to for m in mailoutbox] == [["mt@dimagi.com"]]      # not jj, the admin
     assert "your machine mt-laptop" in mailoutbox[0].subject
     assert "Nobody else has been asked" in mailoutbox[0].body
 
 
-def test_a_machine_whose_person_is_waiting_too_is_asked_about_as_the_person_only(fleet, mailoutbox):
+def test_a_machine_whose_person_is_waiting_too_is_asked_about_as_the_person_only(fleet, mailoutbox, django_capture_on_commit_callbacks):
     from apps.agents.credentials import zk_notify
     from apps.agents.models import ZkGrantNotice
 
@@ -1698,8 +1757,8 @@ def test_a_machine_whose_person_is_waiting_too_is_asked_about_as_the_person_only
     pending = {(t["kind"], t["target"]) for t in zk.pending_targets(fleet.agent)}
     assert ("device", str(key.pk)) in pending and ("member", str(ed.pk)) in pending
     t0 = timezone.now()
-    zk_notify.sweep(t0)
-    zk_notify.sweep(t0 + zk_notify.GRACE)
+    _sweep(django_capture_on_commit_callbacks, t0)
+    _sweep(django_capture_on_commit_callbacks, t0 + zk_notify.GRACE)
     assert [m.subject for m in mailoutbox if "ed10@dimagi.com" in m.subject and "first time" in m.subject]
     assert not [m for m in mailoutbox if "DIM-SI-W021" in m.subject]
     notice = ZkGrantNotice.objects.get(agent=fleet.agent, kind="device", target=str(key.pk))
@@ -2437,14 +2496,14 @@ def test_the_confirm_read_shows_nothing_to_someone_who_manages_none_and_404s_out
 
 # ---- the holders' email --------------------------------------------------------------------------
 
-def test_a_keeper_reported_key_change_mails_the_holders_at_once_with_the_confirm_page(fleet, mailoutbox):
+def test_a_keeper_reported_key_change_mails_the_holders_at_once_with_the_confirm_page(fleet, mailoutbox, django_capture_on_commit_callbacks):
     from apps.agents.credentials import zk_notify
 
     assert _enable(fleet).status_code == 200
     ed, priv = _editor_with_a_key(fleet, name="ed11")
     assert _report(fleet, [{"vault": "eva", "user_id": ed.pk, "reason": "key_changed",
                             "current_jkt": _jkt(priv)}]).json() == {"stored": 1}
-    assert zk_notify.sweep(timezone.now()) >= 1        # no grace period
+    assert _sweep(django_capture_on_commit_callbacks, timezone.now()) >= 1        # no grace period
     [msg] = [m for m in mailoutbox if "ed11@dimagi.com" in m.subject]
     assert "new vault key" in msg.subject
     assert f"/w/connect/people/{ed.pk}/confirm-vault-key" in msg.body

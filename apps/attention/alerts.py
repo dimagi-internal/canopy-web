@@ -66,6 +66,7 @@ SOURCES: list[str] = [
     "apps.agents.alerts_agent_token",
     "apps.agents.alerts_vault_key",
     "apps.agents.alerts_vault_read",
+    "apps.agents.alerts_vault_grant",
     "apps.agents.alerts_skill_catalog",
     "apps.brain.alerts_removal",
     "apps.brain.alerts_run_health",
