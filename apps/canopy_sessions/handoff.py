@@ -161,17 +161,26 @@ SUPERSEDED_BACK = ("superseded: the session came back into this task, so it is t
 
 
 def bound_task_q(*, same_session: bool) -> Q:
-    """Rows whose source task is one a live binding points at now: that runner, that
-    task (and project). `same_session` asks whether it is the SAME session's — the
-    session moved away and came back into its old task, which is then not left-over
-    work but the live conversation. Either way the task must never be closed."""
+    """Rows whose source task is one a live binding points at now. Either way the
+    task must never be closed. `same_session` asks whether it is the SAME session's —
+    it moved away and came back into its old task, which is then not left-over work
+    but the live conversation.
+
+    What "the task" is depends on the source. An emdash box closes a task by its name
+    (`session_key`, within its project), so it is that runner's binding to that name.
+    A cloud box closes by the SESSION (it sets aside the session's worktree,
+    `cloud_runner._close_handoff`), so it is the session being bound to that runner
+    at all, whatever its key is now."""
     b = RunnerBinding.objects.filter(runner_id=OuterRef("source_runner_id"),
                                      session_key=OuterRef("source_session_key"))
     if same_session:
         b = b.filter(session_id=OuterRef("session_id"))
-    return (~Q(source_session_key="") & Q(source_runner__isnull=False)
-            & (Exists(b.filter(Q(emdash_project=OuterRef("source_project")) | Q(emdash_project="")))
-               | (Q(source_project="") & Exists(b))))
+    by_name = (~Q(source_session_key="")
+               & (Exists(b.filter(Q(emdash_project=OuterRef("source_project")) | Q(emdash_project="")))
+                  | (Q(source_project="") & Exists(b))))
+    by_session = Q(source_runner__kind=Runner.CLOUD) & Exists(RunnerBinding.objects.filter(
+        runner_id=OuterRef("source_runner_id"), session_id=OuterRef("session_id")))
+    return Q(source_runner__isnull=False) & (by_name | by_session)
 
 
 def task_is_live(h: SessionHandoff, *, same_session: bool = False) -> bool:

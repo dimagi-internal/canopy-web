@@ -20,9 +20,13 @@ def settle(apps, schema_editor):
     b = RunnerBinding.objects.filter(runner_id=OuterRef("source_runner_id"),
                                      session_key=OuterRef("source_session_key"),
                                      session_id=OuterRef("session_id"))
-    live = (~Q(source_session_key="") & Q(source_runner__isnull=False)
-            & (Exists(b.filter(Q(emdash_project=OuterRef("source_project")) | Q(emdash_project="")))
-               | (Q(source_project="") & Exists(b))))
+    by_name = (~Q(source_session_key="")
+               & (Exists(b.filter(Q(emdash_project=OuterRef("source_project")) | Q(emdash_project="")))
+                  | (Q(source_project="") & Exists(b))))
+    # A cloud box's task is the session itself (its worktree), whatever its key is now.
+    by_session = Q(source_runner__kind="cloud") & Exists(RunnerBinding.objects.filter(
+        runner_id=OuterRef("source_runner_id"), session_id=OuterRef("session_id")))
+    live = Q(source_runner__isnull=False) & (by_name | by_session)
     SessionHandoff.objects.filter(close_status__in=OPEN).filter(live).update(
         close_status="superseded", close_forced=False, close_error=BACK)
     later = SessionHandoff.objects.filter(

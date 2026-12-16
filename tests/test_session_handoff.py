@@ -679,3 +679,25 @@ def test_a_kept_task_the_session_did_not_come_back_into_still_holds_the_box(ctx)
     assert [r.subject_key for r in alerts_handoff.reconcile(timezone.now())] == [f"handoff:{h.id}"]
     h.refresh_from_db()
     assert h.close_status == SessionHandoff.KEPT
+
+
+def test_a_cloud_box_closes_by_session_so_coming_back_under_a_new_key_is_live(ctx):
+    """A cloud runner's close sets aside the SESSION's worktree, whatever its key: a
+    session back on that box is live there, and "close it anyway" would hit it."""
+    from apps.canopy_sessions import alerts_handoff, runner_leave
+
+    s = _session(ctx, runner=ctx.cloud)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = s.handoffs.get()
+    handoff.record_capture(h, ok=False, manifest=None, error="not a git worktree")
+    h.refresh_from_db()
+    assert h.close_status == SessionHandoff.KEPT
+    (raised,) = alerts_handoff.reconcile(timezone.now())
+    alert = SimpleNamespace(subject_key=raised.subject_key)
+    RunnerBinding.objects.filter(session=s).update(runner=ctx.cloud, session_key="new-claude-id")
+    with pytest.raises(ValueError, match="live session"):
+        alerts_handoff.perform(alert, ctx.user, "close")
+    h.refresh_from_db()
+    assert h.close_status == SessionHandoff.SUPERSEDED
+    assert runner_leave.owes(ctx.cloud) == (0, [])
+    assert _due(ctx, ctx.cloud) == []
