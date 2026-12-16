@@ -16,8 +16,8 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 from django.core.cache import cache
 from django.test import Client, override_settings
 
-from apps.host_grants import client_identity
 from apps.embedding import jwks
+from apps.host_grants import client_identity, self_host
 
 pytestmark = pytest.mark.django_db
 
@@ -253,3 +253,12 @@ def test_a_malformed_retired_key_never_takes_the_live_one_down():
     with override_settings(**_key_settings(new_priv, retired=["not a key at all"])):
         served = Client().get("/oauth/jwks.json").json()["keys"]
         assert len(served) == 1 and served[0]["kid"] == _active_kid()
+
+
+def test_a_malformed_retired_host_key_is_skipped_not_a_500():
+    """A retired host key the SDK cannot read is dropped, so /oauth/host/jwks.json
+    still serves the live key instead of a 500."""
+    _, good_pub = _keypair()
+    with override_settings(CANOPY_HOST_RETIRED_PUBLIC_KEYS="|".join(
+            [r"-----BEGIN PUBLIC KEY-----\nnot-a-key\n-----END PUBLIC KEY-----", good_pub])):
+        assert self_host._retired_public() == (good_pub.strip(),)

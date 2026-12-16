@@ -709,7 +709,9 @@ CANOPY_OAUTH_CLIENT_KEY = env("CANOPY_OAUTH_CLIENT_KEY", default="").replace("\\
 CANOPY_OAUTH_DPOP_KEY = env("CANOPY_OAUTH_DPOP_KEY", default="").replace("\\n", "\n")
 # Public halves of client keys retired by a rotation, pipe-separated PEMs, kept
 # in the JWKS until every host's cache (<= 1h) has moved on.
-CANOPY_OAUTH_CLIENT_RETIRED_PUBLIC_KEYS = env("CANOPY_OAUTH_CLIENT_RETIRED_PUBLIC_KEYS", default="")
+CANOPY_OAUTH_CLIENT_RETIRED_PUBLIC_KEYS = env(
+    "CANOPY_OAUTH_CLIENT_RETIRED_PUBLIC_KEYS", default=""
+).replace("\\n", "\n")
 CANOPY_OAUTH_EPHEMERAL_KEYS = env.bool("CANOPY_OAUTH_EPHEMERAL_KEYS", default=DEBUG)
 # canopy-web as a HOST of its own MCP (apps/host_grants/self_host.py): agents on
 # canopy's own pages call canopy's own /api/mcp/ AS THE VISITOR, through the same
@@ -722,7 +724,10 @@ CANOPY_OAUTH_EPHEMERAL_KEYS = env.bool("CANOPY_OAUTH_EPHEMERAL_KEYS", default=DE
 CANOPY_HOST_SIGNING_KEY = env("CANOPY_HOST_SIGNING_KEY", default="").replace("\\n", "\n")
 # Public halves of host signing keys retired by a rotation, pipe-separated PEMs:
 # still published and still verifying the ID-JAGs signed before the switch.
-CANOPY_HOST_RETIRED_PUBLIC_KEYS = env("CANOPY_HOST_RETIRED_PUBLIC_KEYS", default="")
+# Like every key setting here, a secret may hold the PEMs on one line with literal `\n`.
+CANOPY_HOST_RETIRED_PUBLIC_KEYS = env("CANOPY_HOST_RETIRED_PUBLIC_KEYS", default="").replace(
+    "\\n", "\n"
+)
 # The JWS algorithms canopy accepts on what host sites sign (visitor assertions,
 # ID-JAGs, sign-offs, site documents and every other site request), and, as a
 # host of its own MCP, on what canopy's client keys sign. Comma-separated; empty
