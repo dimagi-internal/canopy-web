@@ -9,10 +9,10 @@ const putInMenu = vi.fn()
 const takeOutOfMenu = vi.fn()
 const setAccountMenuOrder = vi.fn()
 const getAccountMenu = vi.fn()
-const getMenuAgents = vi.fn()
-const setMenuAgents = vi.fn()
+const getEntryChildren = vi.fn()
+const setEntryChildren = vi.fn()
 vi.mock('@/api/accountMenu', () => ({
-  listMenuAvailable, putInMenu, takeOutOfMenu, setAccountMenuOrder, getAccountMenu, getMenuAgents, setMenuAgents,
+  listMenuAvailable, putInMenu, takeOutOfMenu, setAccountMenuOrder, getAccountMenu, getEntryChildren, setEntryChildren,
 }))
 
 const { PersonalMenuPanel } = await import('./PersonalMenuPanel')
@@ -24,49 +24,46 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-const base: AccountMenuEntry = {
-  id: '', kind: 'local', label: '', path: '/', source: '', workspace: '', workspace_name: '', pick: '', agents: [],
-  chosen: false, links: [], pages: [], page_menu: null, local_app: '', local_item: '', app_key: '', settings_path: '',
-}
+const kid = (id: string) => ({ id, label: id, path: `/${id}` })
 const voice: AccountMenuEntry = {
-  ...base, id: 'local:meeting-assistant:voice-session', label: 'Voice assistant', source: 'Meeting assistant',
-  pick: 'agent', agents: [{ slug: 'hal', name: 'Hal', workspace: 'dimagi' }], local_app: 'meeting-assistant',
-  local_item: 'voice-session', settings_path: '/w/dimagi/apps/personal/meeting-assistant',
+  id: 'store:meeting-assistant:voice-session', label: 'Voice assistant', path: '/listen/voice',
+  source: 'Meeting assistant', group: 'Canopy', children: [kid('hal'), kid('ace')], child_menu: null,
+  choosable: true, chosen: false,
 }
 const home: AccountMenuEntry = {
-  ...base, id: 'workspace:marshellis:home', kind: 'workspace', label: 'Home', source: 'Home', workspace: 'marshellis',
-  workspace_name: 'Marshellis', app_key: 'home', pages: [{ slug: 'a', title: 'A', path: '/a' }, { slug: 'b', title: 'B', path: '/b' }],
+  id: 'workspace:marshellis:home', label: 'Home', path: '/w/marshellis/apps/home', source: 'Home', group: 'Marshellis',
+  children: [kid('week'), kid('guide')], child_menu: null, choosable: true, chosen: false,
 }
 const draw = () => render(<MemoryRouter><PersonalMenuPanel /></MemoryRouter>)
 
 describe('PersonalMenuPanel (Settings → Personal menu)', () => {
-  it("offers a local app's item beside workspace apps, grouped by where each comes from, and adds one", async () => {
+  it("offers canopy's apps beside workspace apps, grouped by where each comes from, and adds one", async () => {
     getAccountMenu.mockResolvedValue({ items: [home] })
     listMenuAvailable.mockResolvedValue([
-      { id: voice.id, kind: 'local', label: 'Voice assistant', source: 'Meeting assistant', group: 'On your computers', in_menu: false },
-      { id: home.id, kind: 'workspace', label: 'Home', source: 'Home', group: 'Marshellis', in_menu: true },
-      { id: 'workspace:dimagi:sales', kind: 'workspace', label: 'Sales', source: 'Sales', group: 'Dimagi', in_menu: false },
+      { id: voice.id, label: 'Voice assistant', source: 'Meeting assistant', group: 'Canopy', in_menu: false },
+      { id: home.id, label: 'Home', source: 'Home', group: 'Marshellis', in_menu: true },
+      { id: 'workspace:dimagi:sales', label: 'Sales', source: 'Sales', group: 'Dimagi', in_menu: false },
     ])
     putInMenu.mockResolvedValue({ items: [home, voice] })
     draw()
-    const computers = await screen.findByRole('group', { name: 'On your computers' })
+    const canopy = await screen.findByRole('group', { name: 'Canopy' })
     expect(screen.queryByRole('group', { name: 'Marshellis' })).toBeNull()          // Home is in already
-    fireEvent.click(within(computers).getByRole('button', { name: 'Add Voice assistant to your menu' }))
+    fireEvent.click(within(canopy).getByRole('button', { name: 'Add Voice assistant to your menu' }))
     await waitFor(() => expect(putInMenu).toHaveBeenCalledWith(voice.id))
-    expect(await screen.findByText('Meeting assistant · every agent you can use')).toBeTruthy()
+    expect(await screen.findByText('Meeting assistant · Canopy · all 2 under it')).toBeTruthy()
   })
 
-  it('keeps each entry’s settings beside it: agents for Voice assistant, its app’s own page, order, removal', async () => {
+  it('gives every entry the same controls: choose what shows under it, order, removal', async () => {
     getAccountMenu.mockResolvedValue({ items: [voice, home] })
     listMenuAvailable.mockResolvedValue([])
-    getMenuAgents.mockResolvedValue([{ slug: 'hal', name: 'Hal', workspace: 'dimagi' }])
+    getEntryChildren.mockResolvedValue({ id: home.id, label: 'Home', children: home.children.map((c) => ({ ...c, shown: true })) })
     setAccountMenuOrder.mockResolvedValue({ items: [home, voice] })
     takeOutOfMenu.mockResolvedValue({ items: [voice] })
     draw()
-    expect(await screen.findByText('Marshellis · 2 pages')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'App settings' }).getAttribute('href')).toBe(voice.settings_path)
-    fireEvent.click(screen.getByRole('button', { name: 'Agents' }))
-    expect(await screen.findByTestId('choose-agents')).toBeTruthy()
+    expect(await screen.findByText('Marshellis · all 2 under it')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Choose…' })).toHaveLength(2)        // the same for both
+    fireEvent.click(screen.getAllByRole('button', { name: 'Choose…' })[1])
+    expect(await screen.findByTestId('choose-children')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Move Home up' }))
     await waitFor(() => expect(setAccountMenuOrder).toHaveBeenCalledWith([home.id, voice.id]))
     fireEvent.click(screen.getByRole('button', { name: 'Take Home out of your menu' }))

@@ -203,9 +203,10 @@ WebSocket `/ws/listen/<sid>/?role=phone|laptop`:
 
 ### A voice note (`/listen/voice`)
 
-Meeting assistant adds Voice session to the account menu when its person turns it on in
-the app's settings (`local_apps/README.md`, "Add to the account menu"). They pick an agent
-there, and `VoiceNotePage.tsx` over `voiceNote.ts` does the rest:
+Meeting assistant offers Voice assistant for the account menu, and anyone can add it from
+Settings → Personal menu ([account-menu.md](account-menu.md)); the menu lists their agents under
+it. They pick one there, and `VoiceNotePage.tsx` over `voiceNote.ts` does the rest (it waits
+for their laptop, and says so when none is connected):
 - It uses the same pairing, session kind and relay as a meeting, so canopy-web and the
   runner can't tell a note from a meeting. Only the laptop and the phone know.
 - The laptop's `ready` lists `modes`. The phone asks for a note only from a laptop that

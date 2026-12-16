@@ -51,12 +51,6 @@
       "type": "bool",
       "label": "Open the chat in my browser when people start talking",
       "default": true
-    },
-    "voice_session": {
-      "type": "bool",
-      "label": "Show Voice assistant in my account menu",
-      "help": "From your phone: record a voice note to any of your agents, or record a meeting. This Mac turns it into words (no audio leaves it). You check a note's words before they're sent as a new chat.",
-      "default": false
     }
   },
   "menu": [
@@ -65,7 +59,6 @@
       "label": "Voice assistant",
       "path": "/listen/voice",
       "pick": "agent",
-      "shown_when": "voice_session",
       "links": [
         {
           "label": "Meeting",

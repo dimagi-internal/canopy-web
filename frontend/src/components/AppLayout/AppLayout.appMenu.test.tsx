@@ -1,39 +1,42 @@
 // @vitest-environment jsdom
-// The account menu: an entry that asks for an agent opens on a tap (a phone has no hover) and
-// lists its agents, each a link to the entry's page; the person chooses which agents it lists;
-// a workspace app lists its pages, grouped as its header groups them; and what was loaded shows
-// at once on the next open.
+// The account menu: every entry drawn the same way whatever app offered it. An entry with items under it opens on a
+// tap (a phone has no hover) and lists them, grouped as the app groups them; the person chooses which items show; an
+// entry with nothing under it is a link; and what was loaded shows at once on the next open.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import type { AccountMenu, AccountMenuEntry, MenuAgent } from '@/api/accountMenu'
+import type { AccountMenu, AccountMenuEntry, MenuEntryChildren } from '@/api/accountMenu'
 
 const getAccountMenu = vi.fn<() => Promise<AccountMenu>>()
-const getMenuAgents = vi.fn<() => Promise<MenuAgent[]>>()
-const setMenuAgents = vi.fn<(entry: AccountMenuEntry, agents: { workspace: string; slug: string }[]) => Promise<AccountMenu>>()
+const getEntryChildren = vi.fn<(id: string) => Promise<MenuEntryChildren>>()
+const setEntryChildren = vi.fn<(id: string, ids: string[] | null) => Promise<AccountMenu>>()
 vi.mock('@/api/accountMenu', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/accountMenu')>()),
   getAccountMenu,
-  getMenuAgents,
-  setMenuAgents,
+  getEntryChildren,
+  setEntryChildren,
 }))
 
 const { AccountMenuItems } = await import('./AppLayout')
 const { resetAccountMenuForTests } = await import('./accountMenuStore')
 
-const HAL = { slug: 'hal', name: 'Hal', workspace: 'jonathan' }
-const ACE = { slug: 'ace', name: 'ACE', workspace: 'dimagi' }
+const child = (id: string, label: string, path: string) => ({ id, label, path })
+const MEETING = child('link:/listen', 'Meeting', '/listen')
+const HAL = child('agent:jonathan/hal', 'Hal', '/listen/voice?agent=hal&workspace=jonathan')
+const ACE = child('agent:dimagi/ace', 'ACE', '/listen/voice?agent=ace&workspace=dimagi')
 const VOICE: AccountMenuEntry = {
-  id: 'local:meeting-assistant:voice-session', kind: 'local', label: 'Voice session', path: '/listen/voice',
-  source: 'Meeting assistant', workspace: '', workspace_name: '', pick: 'agent', agents: [HAL, ACE], chosen: false,
-  links: [], pages: [], page_menu: null, local_app: 'meeting-assistant', local_item: 'voice-session', app_key: '',
-  settings_path: '/w/dimagi/apps/personal/meeting-assistant',
+  id: 'store:meeting-assistant:voice-session', label: 'Voice assistant', path: '/listen/voice',
+  source: 'Meeting assistant', group: 'Canopy', children: [MEETING, HAL, ACE], child_menu: null,
+  choosable: true, chosen: false,
 }
-const APP = (workspace: string, workspace_name: string, label: string, pages: AccountMenuEntry['pages'] = [],
-  page_menu: AccountMenuEntry['page_menu'] = null): AccountMenuEntry => ({
-  ...VOICE, id: `workspace:${workspace}:x`, kind: 'workspace', label, path: `/w/${workspace}/apps/x`, source: label,
-  workspace, workspace_name, pick: '', agents: [], pages, page_menu, local_app: '', local_item: '', app_key: 'x',
-})
+const page = (slug: string, title: string) => child(slug, title, `/w/marshellis/apps/home/${slug}`)
+const HOME: AccountMenuEntry = {
+  id: 'workspace:marshellis:home', label: 'Home', path: '/w/marshellis/apps/home', source: 'Home',
+  group: 'Marshellis', children: [page('week', 'Checklist'), page('chores', 'All chores'), page('hours', 'Hours'),
+    page('guide', 'Guide')],
+  child_menu: { primary: ['week'], groups: [{ label: 'Plan', pages: ['chores', 'hours'] }] }, choosable: true,
+  chosen: false,
+}
 
 afterEach(() => {
   cleanup()
@@ -41,61 +44,70 @@ afterEach(() => {
   resetAccountMenuForTests()
 })
 
-const draw = () => render(<MemoryRouter><AccountMenuItems onNavigate={() => undefined} /></MemoryRouter>)
+const draw = (onNavigate = () => undefined) =>
+  render(<MemoryRouter><AccountMenuItems onNavigate={onNavigate} /></MemoryRouter>)
 
 describe('AccountMenuItems', () => {
-  it('opens an agent-picking item on a tap and links each agent to its page', async () => {
+  it("opens an entry on a tap and links each item under it: an assistant's agents and pages alike", async () => {
     getAccountMenu.mockResolvedValue({ items: [VOICE] })
     const onNavigate = vi.fn()
-    render(<MemoryRouter><AccountMenuItems onNavigate={onNavigate} /></MemoryRouter>)
-    const item = await screen.findByRole('button', { name: 'Voice session' })
-    expect(item.getAttribute('aria-expanded')).toBe('false')
+    draw(onNavigate)
+    const entry = await screen.findByRole('button', { name: /Voice assistant/ })
+    expect(entry.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByRole('link', { name: 'Hal' })).toBeNull()
-    fireEvent.click(item)
-    const hal = screen.getByRole('link', { name: 'Hal' })
-    expect(hal.getAttribute('href')).toBe('/listen/voice?agent=hal&workspace=jonathan')
-    expect(screen.getByRole('link', { name: 'ACE' }).getAttribute('href')).toBe('/listen/voice?agent=ace&workspace=dimagi')
-    fireEvent.click(hal)
+    fireEvent.click(entry)
+    expect(screen.getByRole('link', { name: 'Hal' }).getAttribute('href')).toBe(HAL.path)
+    expect(screen.getByRole('link', { name: 'Meeting' }).getAttribute('href')).toBe('/listen')
+    fireEvent.click(screen.getByRole('link', { name: 'ACE' }))
     expect(onNavigate).toHaveBeenCalledTimes(1)
   })
 
-  it('lists the item’s other pages, such as Meeting, beside its agents', async () => {
-    getAccountMenu.mockResolvedValue({ items: [{ ...VOICE, label: 'Voice assistant', links: [{ label: 'Meeting', path: '/listen' }] }] })
-    const onNavigate = vi.fn()
-    render(<MemoryRouter><AccountMenuItems onNavigate={onNavigate} /></MemoryRouter>)
-    fireEvent.click(await screen.findByRole('button', { name: 'Voice assistant' }))
-    const meeting = screen.getByRole('link', { name: 'Meeting' })
-    expect(meeting.getAttribute('href')).toBe('/listen')
-    expect(screen.getByRole('link', { name: 'Hal' })).toBeTruthy()
-    fireEvent.click(meeting)
-    expect(onNavigate).toHaveBeenCalledTimes(1)
+  it("draws every entry the same way, grouping a workspace app's pages as its header does", async () => {
+    getAccountMenu.mockResolvedValue({ items: [VOICE, HOME] })
+    draw()
+    fireEvent.click(await screen.findByRole('button', { name: /Home/ }))
+    expect(screen.getByRole('link', { name: 'Checklist' }).getAttribute('href')).toBe('/w/marshellis/apps/home/week')
+    const plan = screen.getByRole('group', { name: 'Plan' })
+    expect([...plan.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['All chores', 'Hours'])
+    expect(screen.getByRole('group', { name: 'More' }).textContent).toContain('Guide')
+    expect(screen.getAllByRole('button', { name: 'Choose…' })).toHaveLength(1)
+  })
+
+  it('links an entry with nothing under it straight to its page, naming where entries come from', async () => {
+    const one = { ...HOME, id: 'workspace:dimagi:crm', label: 'CRM', path: '/w/dimagi/apps/crm', group: 'Dimagi',
+      children: [], child_menu: null, choosable: false }
+    getAccountMenu.mockResolvedValue({ items: [VOICE, one] })
+    draw()
+    const link = await screen.findByRole('link', { name: /CRM/ })
+    expect([link.textContent, link.getAttribute('href')]).toEqual(['CRMDimagi', '/w/dimagi/apps/crm'])
   })
 
   it('shows what it loaded before at once when the menu opens again', async () => {
     getAccountMenu.mockResolvedValue({ items: [VOICE] })
     draw()
-    await screen.findByRole('button', { name: 'Voice session' })
+    await screen.findByRole('button', { name: /Voice assistant/ })
     cleanup()
     getAccountMenu.mockReturnValue(new Promise(() => undefined)) // the server is slow this time
     draw()
-    expect(screen.getByRole('button', { name: 'Voice session' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Voice assistant/ })).toBeTruthy()
   })
 
-  it('lets the person choose which agents an item lists, in their order', async () => {
+  it('lets the person choose what shows under an entry, in their order', async () => {
     getAccountMenu.mockResolvedValue({ items: [VOICE] })
-    getMenuAgents.mockResolvedValue([ACE, HAL, { slug: 'eva', name: 'Eva', workspace: 'dimagi' }])
-    setMenuAgents.mockResolvedValue({ items: [{ ...VOICE, agents: [HAL], chosen: true }] })
+    getEntryChildren.mockResolvedValue({ id: VOICE.id, label: VOICE.label,
+      children: [MEETING, HAL, ACE].map((c) => ({ ...c, shown: true })) })
+    setEntryChildren.mockResolvedValue({ items: [{ ...VOICE, children: [HAL], chosen: true }] })
     draw()
-    fireEvent.click(await screen.findByRole('button', { name: 'Voice session' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Choose agents…' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Voice assistant/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Choose…' }))
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Hal' }))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })) })
-    expect(setMenuAgents).toHaveBeenCalledWith(VOICE, [{ workspace: 'jonathan', slug: 'hal' }])
+    expect(setEntryChildren).toHaveBeenCalledWith(VOICE.id, [HAL.id])
     expect(screen.getByRole('link', { name: 'Hal' })).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'ACE' })).toBeNull()
   })
 
-  it('adds nothing when no app has turned an item on, or the menu fails to load', async () => {
+  it('adds nothing when the menu is empty or fails to load', async () => {
     getAccountMenu.mockResolvedValue({ items: [] })
     const { container } = draw()
     await vi.waitFor(() => expect(getAccountMenu).toHaveBeenCalled())
@@ -106,36 +118,5 @@ describe('AccountMenuItems', () => {
     const failed = draw()
     await vi.waitFor(() => expect(getAccountMenu).toHaveBeenCalledTimes(2))
     expect(failed.container.innerHTML).toBe('')
-  })
-
-  it('links an item that needs no agent straight to its page', async () => {
-    getAccountMenu.mockResolvedValue({ items: [{ ...VOICE, id: 'local:meeting-assistant:notes', local_item: 'notes', label: 'My notes', path: '/listen', pick: '', agents: [] }] })
-    draw()
-    expect((await screen.findByRole('link', { name: 'My notes' })).getAttribute('href')).toBe('/listen')
-  })
-  it("lists a workspace app's pages beneath it, grouped as its header groups them, beside a local app's items", async () => {
-    const page = (slug: string, title: string) => ({ slug, title, path: `/w/marshellis/apps/x/${slug}` })
-    const home = APP('marshellis', 'Marshellis', 'Home',
-      [page('week', 'Checklist'), page('chores', 'All chores'), page('hours', 'Hours'), page('guide', 'Guide')],
-      { primary: ['week'], groups: [{ label: 'Plan', pages: ['chores', 'hours'] }] })
-    getAccountMenu.mockResolvedValue({ items: [VOICE, home] })
-    draw()
-    const item = await screen.findByRole('button', { name: 'Home' })
-    expect(screen.getByRole('button', { name: 'Voice session' })).toBeTruthy()       // one menu, both kinds
-    fireEvent.click(item)
-    expect(screen.getByRole('link', { name: 'Checklist' }).getAttribute('href')).toBe('/w/marshellis/apps/x/week')
-    const plan = screen.getByRole('group', { name: 'Plan' })
-    expect([...plan.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['All chores', 'Hours'])
-    expect(screen.getByRole('group', { name: 'More' }).textContent).toContain('Guide')
-    expect(screen.queryByText('No agents you can use yet')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Choose agents…' })).toBeNull()
-  })
-
-  it('links a one-page workspace app straight to it, naming workspaces when entries span several', async () => {
-    getAccountMenu.mockResolvedValue({ items: [APP('marshellis', 'Marshellis', 'Tasks'), APP('dimagi', 'Dimagi', 'Tasks')] })
-    draw()
-    const links = await screen.findAllByRole('link', { name: /Tasks/ })
-    expect(links.map((l) => [l.textContent, l.getAttribute('href')])).toEqual([
-      ['TasksMarshellis', '/w/marshellis/apps/x'], ['TasksDimagi', '/w/dimagi/apps/x']])
   })
 })

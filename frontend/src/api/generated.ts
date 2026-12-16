@@ -4972,10 +4972,30 @@ export interface paths {
         };
         /**
          * Your account menu
-         * @description Everything in the menu behind your picture, in your order: the items your local apps add (the ones you turned
-         *     on), and the workspace apps you added, from any workspace, each with its pages beneath it.
+         * @description Your menu, in your order: each entry with the items you keep under it.
          */
         readonly get: operations["get_account_menu"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/account-menu/available/": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Everything you can have in your menu
+         * @description What canopy's apps offer and every workspace app you can open, in every workspace you are in, each saying
+         *     whether it is in your menu now.
+         */
+        readonly get: operations["list_menu_available"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
@@ -4994,30 +5014,9 @@ export interface paths {
         readonly get?: never;
         /**
          * Arrange your account menu
-         * @description Entry ids, first to last; anything left out follows in its default place. Answers with the menu.
+         * @description Entry ids, first to last; anything left out follows in its place. Answers with the menu.
          */
         readonly put: operations["set_account_menu_order"];
-        readonly post?: never;
-        readonly delete?: never;
-        readonly options?: never;
-        readonly head?: never;
-        readonly patch?: never;
-        readonly trace?: never;
-    };
-    readonly "/api/account-menu/available/": {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path?: never;
-            readonly cookie?: never;
-        };
-        /**
-         * Everything you can have in your menu
-         * @description Every item your local apps offer, and every workspace app you can open in every workspace you are in, each
-         *     saying whether it is in your menu now. Put one in or take it out with `PUT`/`DELETE /entries/{id}`.
-         */
-        readonly get: operations["list_menu_available"];
-        readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
@@ -5035,15 +5034,13 @@ export interface paths {
         readonly get?: never;
         /**
          * Put something in your menu
-         * @description An id from `available/`: a local app's item (switched on in that app, on every computer that has it) or a
-         *     workspace app you can open. Changes only your menu; again is a no-op. Answers with the menu.
+         * @description An id from `available/`; it goes last. Again is a no-op. Answers with the menu.
          */
         readonly put: operations["add_menu_entry"];
         readonly post?: never;
         /**
          * Take something out of your menu
-         * @description The reverse of `PUT`. A workspace app must be one you can open (anything else is the same 404); one that is
-         *     not in your menu is a no-op. Answers with the menu.
+         * @description Only for something you may have (anything else is the same 404); one not in your menu is a no-op.
          */
         readonly delete: operations["remove_menu_entry"];
         readonly options?: never;
@@ -5051,7 +5048,7 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
-    readonly "/api/account-menu/agents/": {
+    readonly "/api/account-menu/entries/{entry_id}/children": {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;
@@ -5059,32 +5056,15 @@ export interface paths {
             readonly cookie?: never;
         };
         /**
-         * Agents an account-menu item may list
-         * @description Every agent you may use, to choose which ones an agent item lists.
+         * What an entry in your menu offers under it
+         * @description Every item the entry offers (an app's pages, an assistant's agents), each saying whether you keep it.
          */
-        readonly get: operations["list_account_menu_agents"];
-        readonly put?: never;
-        readonly post?: never;
-        readonly delete?: never;
-        readonly options?: never;
-        readonly head?: never;
-        readonly patch?: never;
-        readonly trace?: never;
-    };
-    readonly "/api/account-menu/local/{app}/{item}/agents": {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path?: never;
-            readonly cookie?: never;
-        };
-        readonly get?: never;
+        readonly get: operations["list_menu_entry_children"];
         /**
-         * Choose the agents a menu item lists
-         * @description Which agents one of your local apps' items lists, in order. An empty list goes back to every agent you may
-         *     use.
+         * Choose what shows under an entry
+         * @description The items to keep under it, in order; null keeps every item it offers. Answers with the menu.
          */
-        readonly put: operations["set_account_menu_agents"];
+        readonly put: operations["set_menu_entry_children"];
         readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
@@ -32818,111 +32798,38 @@ export interface components {
         readonly AccountMenuEntryOut: {
             /** Id */
             readonly id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            readonly kind: "local" | "workspace";
             /** Label */
             readonly label: string;
             /** Path */
             readonly path: string;
             /** Source */
             readonly source: string;
-            /**
-             * Workspace
-             * @default
-             */
-            readonly workspace: string;
-            /**
-             * Workspace Name
-             * @default
-             */
-            readonly workspace_name: string;
-            /**
-             * Pick
-             * @default
-             */
-            readonly pick: string;
-            /**
-             * Agents
-             * @default []
-             */
-            readonly agents: readonly components["schemas"]["MenuAgentOut"][];
-            /**
-             * Chosen
-             * @default false
-             */
-            readonly chosen: boolean;
-            /**
-             * Links
-             * @default []
-             */
-            readonly links: readonly components["schemas"]["MenuLinkOut"][];
-            /**
-             * Pages
-             * @default []
-             */
-            readonly pages: readonly components["schemas"]["MenuPageOut"][];
-            /** Page Menu */
-            readonly page_menu?: {
+            /** Group */
+            readonly group: string;
+            /** Children */
+            readonly children: readonly components["schemas"]["MenuChildOut"][];
+            /** Child Menu */
+            readonly child_menu?: {
                 readonly [key: string]: unknown;
             } | null;
-            /**
-             * Local App
-             * @default
-             */
-            readonly local_app: string;
-            /**
-             * Local Item
-             * @default
-             */
-            readonly local_item: string;
-            /**
-             * App Key
-             * @default
-             */
-            readonly app_key: string;
-            /**
-             * Settings Path
-             * @default
-             */
-            readonly settings_path: string;
+            /** Choosable */
+            readonly choosable: boolean;
+            /** Chosen */
+            readonly chosen: boolean;
         };
         /** AccountMenuOut */
         readonly AccountMenuOut: {
             /** Items */
             readonly items: readonly components["schemas"]["AccountMenuEntryOut"][];
         };
-        /** MenuAgentOut */
-        readonly MenuAgentOut: {
-            /** Slug */
-            readonly slug: string;
-            /** Name */
-            readonly name: string;
-            /** Workspace */
-            readonly workspace: string;
-        };
-        /** MenuLinkOut */
-        readonly MenuLinkOut: {
+        /** MenuChildOut */
+        readonly MenuChildOut: {
+            /** Id */
+            readonly id: string;
             /** Label */
             readonly label: string;
             /** Path */
             readonly path: string;
-        };
-        /** MenuPageOut */
-        readonly MenuPageOut: {
-            /** Slug */
-            readonly slug: string;
-            /** Title */
-            readonly title: string;
-            /** Path */
-            readonly path: string;
-        };
-        /** MenuOrderIn */
-        readonly MenuOrderIn: {
-            /** Ids */
-            readonly ids: readonly string[];
         };
         /**
          * MenuAvailableOut
@@ -32931,11 +32838,6 @@ export interface components {
         readonly MenuAvailableOut: {
             /** Id */
             readonly id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            readonly kind: "local" | "workspace";
             /** Label */
             readonly label: string;
             /** Source */
@@ -32945,22 +32847,35 @@ export interface components {
             /** In Menu */
             readonly in_menu: boolean;
         };
-        /** MenuAgentsOut */
-        readonly MenuAgentsOut: {
-            /** Agents */
-            readonly agents: readonly components["schemas"]["MenuAgentOut"][];
+        /** MenuOrderIn */
+        readonly MenuOrderIn: {
+            /** Ids */
+            readonly ids: readonly string[];
         };
-        /** MenuAgentRef */
-        readonly MenuAgentRef: {
-            /** Workspace */
-            readonly workspace: string;
-            /** Slug */
-            readonly slug: string;
+        /** MenuEntryChildOut */
+        readonly MenuEntryChildOut: {
+            /** Id */
+            readonly id: string;
+            /** Label */
+            readonly label: string;
+            /** Path */
+            readonly path: string;
+            /** Shown */
+            readonly shown: boolean;
         };
-        /** MenuAgentsIn */
-        readonly MenuAgentsIn: {
-            /** Agents */
-            readonly agents: readonly components["schemas"]["MenuAgentRef"][];
+        /** MenuEntryChildrenOut */
+        readonly MenuEntryChildrenOut: {
+            /** Id */
+            readonly id: string;
+            /** Label */
+            readonly label: string;
+            /** Children */
+            readonly children: readonly components["schemas"]["MenuEntryChildOut"][];
+        };
+        /** MenuChildrenIn */
+        readonly MenuChildrenIn: {
+            /** Ids */
+            readonly ids: readonly string[] | null;
         };
         /** MeetingAttendee */
         readonly MeetingAttendee: {
@@ -71602,6 +71517,26 @@ export interface operations {
             };
         };
     };
+    readonly list_menu_available: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": readonly components["schemas"]["MenuAvailableOut"][];
+                };
+            };
+        };
+    };
     readonly set_account_menu_order: {
         readonly parameters: {
             readonly query?: never;
@@ -71622,26 +71557,6 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["AccountMenuOut"];
-                };
-            };
-        };
-    };
-    readonly list_menu_available: {
-        readonly parameters: {
-            readonly query?: never;
-            readonly header?: never;
-            readonly path?: never;
-            readonly cookie?: never;
-        };
-        readonly requestBody?: never;
-        readonly responses: {
-            /** @description OK */
-            readonly 200: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content: {
-                    readonly "application/json": readonly components["schemas"]["MenuAvailableOut"][];
                 };
             };
         };
@@ -71726,11 +71641,13 @@ export interface operations {
             };
         };
     };
-    readonly list_account_menu_agents: {
+    readonly list_menu_entry_children: {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;
-            readonly path?: never;
+            readonly path: {
+                readonly entry_id: string;
+            };
             readonly cookie?: never;
         };
         readonly requestBody?: never;
@@ -71741,24 +71658,32 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": components["schemas"]["MenuAgentsOut"];
+                    readonly "application/json": components["schemas"]["MenuEntryChildrenOut"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
     };
-    readonly set_account_menu_agents: {
+    readonly set_menu_entry_children: {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;
             readonly path: {
-                readonly app: string;
-                readonly item: string;
+                readonly entry_id: string;
             };
             readonly cookie?: never;
         };
         readonly requestBody: {
             readonly content: {
-                readonly "application/json": components["schemas"]["MenuAgentsIn"];
+                readonly "application/json": components["schemas"]["MenuChildrenIn"];
             };
         };
         readonly responses: {

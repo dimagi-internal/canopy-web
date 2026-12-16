@@ -1,18 +1,15 @@
-"""The account menu's own state. What each entry IS stays with the app that adds it (`local_apps.LocalAppMenuChoice`,
-`workspace_apps.AppMenuPin`); this holds only how the person arranged them."""
+"""The account menu's one record per person (docs/architecture/account-menu.md)."""
 from __future__ import annotations
 
 from django.conf import settings
 from django.db import models
 
-
-class AccountMenuOrder(models.Model):
-    """How a person arranged their account menu. `ids`: the order, entry ids (`services.Entry.id`) first to last; an
-    entry not listed (new, or never moved) follows the listed ones in its default place, and an id no longer in the
-    menu is ignored and dropped the next time they reorder. `hidden`: local-app items they took out whose app has no
-    on/off setting for them (an item with one is switched off in the app instead, `local_apps.set_menu_item`)."""
+class AccountMenu(models.Model):
+    """A person's menu: `entries`, first to last, each `{"id": <offer id>, "show": [child ids] | null}`. `show` is
+    which items they keep under it, in order; null is every item the entry offers. The menu is the one place that
+    says what is in it: an app only offers (`providers`), and an entry whose offer is gone (an app they can no longer
+    open, an app withdrawn from the store) is not shown, and comes back if the offer does."""
 
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
-    ids = models.JSONField(default=list, blank=True)
-    hidden = models.JSONField(default=list, blank=True)
+    entries = models.JSONField(default=list, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
