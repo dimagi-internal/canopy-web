@@ -20,7 +20,8 @@ import { FleetRsaKeys } from './FleetRsaKeys'
 import { FleetSettings } from './FleetSettings'
 import { ConfirmButton, FleetTrail, LinkButton, WaitingRow } from './fleetParts'
 import {
-  count, isOpen, limitWords, machineName, machineSaid, resultWords, sessionWords, span, waitingOnYou, whyReplaced,
+  count, isOpen, limitWords, machineName, machineSaid, replacedSessionWords, resultWords, sessionWords, span,
+  waitingOnYou, whyReplaced,
 } from './fleetWords'
 
 type Read = { fleet: RunnerFleetOut; machines: RunnerFleetMachineOut[]; replacements: RunnerFleetReplacementOut[] }
@@ -280,7 +281,17 @@ function History({ replacements }: { replacements: RunnerFleetReplacementOut[] }
                   </Td>
                   <Td density="roomy-gap">{whyReplaced(r)}</Td>
                   <Td density="roomy-gap" nowrap>{r.ready_after_s != null ? span(r.ready_after_s * 1000) : <EmptyValue title="It needed no new machine" />}</Td>
-                  <Td density="roomy-gap">{sessionWords(r)}</Td>
+                  <Td density="roomy-gap">
+                    {sessionWords(r)}
+                    {(r.sessions ?? []).length > 0 && (
+                      <details className="mt-1 text-[12px]" data-testid="fleet-history-sessions">
+                        <summary className="cursor-pointer text-muted-foreground">Each session</summary>
+                        <ul className="mt-1 space-y-0.5">
+                          {(r.sessions ?? []).map((s) => <li key={s.session_id} title={s.session_id}>{replacedSessionWords(s)}</li>)}
+                        </ul>
+                      </details>
+                    )}
+                  </Td>
                   <Td density="roomy-gap" nowrap>
                     {r.started_at && r.ended_at ? span(Date.parse(r.ended_at) - Date.parse(r.started_at)) : <EmptyValue title="It never started" />}
                   </Td>

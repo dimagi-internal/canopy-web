@@ -49843,6 +49843,11 @@ export interface components {
              * @default []
              */
             readonly runners: readonly components["schemas"]["RunnerFleetReplacementRunnerOut"][];
+            /**
+             * Sessions
+             * @default []
+             */
+            readonly sessions: readonly components["schemas"]["RunnerFleetReplacementSessionOut"][];
         };
         /**
          * RunnerFleetReplacementRunnerOut
@@ -49875,6 +49880,41 @@ export interface components {
             readonly refused: number;
             /** Executing */
             readonly executing: number;
+        };
+        /**
+         * RunnerFleetReplacementSessionOut
+         * @description One session the replacement moved or tried to move, and what became of it.
+         */
+        readonly RunnerFleetReplacementSessionOut: {
+            /** Session Id */
+            readonly session_id: string;
+            /** Outcome */
+            readonly outcome: string;
+            /**
+             * Why
+             * @default
+             */
+            readonly why: string;
+            /**
+             * Ended
+             * @default
+             */
+            readonly ended: string;
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+            /**
+             * Person
+             * @default
+             */
+            readonly person: string;
+            /**
+             * Title
+             * @default
+             */
+            readonly title: string;
         };
         /**
          * RunnerCredentialSetCandidateOut

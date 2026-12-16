@@ -151,6 +151,24 @@ class RunnerFleetProblemOut(Schema):
     problem: str
 
 
+class RunnerFleetReplacementSessionOut(Schema):
+    """One session the replacement moved or tried to move, and what became of it."""
+
+    session_id: str
+    #: moved / closed (quiet, closed instead of moved) / kept (moved, but its old task was
+    #: left open holding the only copy of its work) / refused (could not move) /
+    #: restore_failed (moved, but its work did not restore on the new machine) / waiting.
+    outcome: str
+    why: str = ""
+    #: Among the moved: `stopped` (cut off at the time limit) or `asking` (waiting for a
+    #: person's answer); "" when it finished by itself.
+    ended: str = ""
+    #: Who it is, for a session you may read; "" otherwise.
+    agent: str = ""
+    person: str = ""
+    title: str = ""
+
+
 class RunnerFleetReplacementOut(Schema):
     """A used machine being emptied and deleted, or one that was: kept as history."""
 
@@ -186,6 +204,8 @@ class RunnerFleetReplacementOut(Schema):
     refused: int = 0
     #: Each runner of the machine, while it is being emptied.
     runners: list[RunnerFleetReplacementRunnerOut] = []
+    #: Each session it moved or tried to, and what became of it.
+    sessions: list[RunnerFleetReplacementSessionOut] = []
 
 
 class RunnerFleetTreeOut(Schema):

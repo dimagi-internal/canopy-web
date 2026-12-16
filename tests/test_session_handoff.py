@@ -354,7 +354,8 @@ def test_a_failed_restore_keeps_the_source_open_and_raises_an_alert(ctx):
     assert h.restore_status == SessionHandoff.MISMATCH and h.close_status == SessionHandoff.KEPT
     assert _due(ctx) == []
     (raised,) = alerts_handoff.reconcile(timezone.now())
-    assert raised.title == '"export-audit" was left open on haldimagi-mbp-cdp after its transfer'
+    assert raised.title == ('A session started by jj@dimagi.com ("export-audit") was left open on '
+                            "haldimagi-mbp-cdp after its transfer")
     alert = SimpleNamespace(subject_key=raised.subject_key)
     assert [a.id for a in alerts_handoff.actions(alert, ctx.user)] == ["close", "dismiss"]
     alerts_handoff.perform(alert, ctx.user, "close")

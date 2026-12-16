@@ -417,7 +417,9 @@ def _tally(row: Row, report: dict) -> None:
         was = sessions.get(s["session_id"]) or {}
         sessions[s["session_id"]] = {
             "state": s["state"], "ended": s.get("ended") or "",
-            "refused": bool(was.get("refused")) or s["state"] == RunnerLeave.REFUSED}
+            "refused": bool(was.get("refused")) or s["state"] == RunnerLeave.REFUSED,
+            # Why it went as it did (or could not go): the record the replacement row shows.
+            "why": s.get("why") or was.get("why") or ""}
     row.sessions = sessions
 
 
@@ -432,12 +434,15 @@ def _standing(fleet: RunnerFleet, row: Row, old: list[Runner], reports: list, no
     problems = []
     if held := _held_work(old):
         problems.append(held)
+    mine = [rep for r, rep in reports if r.owner_id == fleet.owner_id]
     if refused:
-        whys = {s["why"] for r, rep in reports if r.owner_id == fleet.owner_id
-                for s in rep["sessions"] if s["state"] == RunnerLeave.REFUSED and s["why"]}
-        problems.append(f"{_n(refused, 'session')} cannot move" + (f": {'; '.join(sorted(whys))}" if whys else ""))
+        whys = {s["why"] for rep in mine for s in rep["sessions"] if s["state"] == RunnerLeave.REFUSED and s["why"]}
+        problems.append(f"{_n(refused, 'session')} cannot move" + _which(
+            [s["session_id"] for rep in mine for s in rep["sessions"] if s["state"] == RunnerLeave.REFUSED])
+            + (f": {'; '.join(sorted(whys))}" if whys else ""))
     if kept:
-        problems.append(f"{_n(kept, 'moved session')} left work here that exists nowhere else")
+        problems.append(f"{_n(kept, 'moved session')} left work here that exists nowhere else"
+                        + _which([w["session_id"] for rep in mine for w in rep["work_left"]]))
     ends = [rep["deadline"] for _r, rep in reports if rep.get("deadline")]
     if not problems and ends and now >= max(ends) + DRAIN_GRACE:
         problems.append(f"still not empty well past its time limit ({_n(running, 'run')} still going, {_n(left, 'session')} "
@@ -445,6 +450,19 @@ def _standing(fleet: RunnerFleet, row: Row, old: list[Runner], reports: list, no
     if not problems:
         return {"note": note}
     return {"note": note, "problem": "; ".join(problems) + ". The machine is kept until that is settled"}
+
+
+def _which(session_ids: list[str]) -> str:
+    """ " (Ada session started by Jonathan Jackson; …)": which sessions, by agent and
+    person, for the fleet owner's own runners only (another owner's stay a count)."""
+    from apps.canopy_sessions.models import Session  # noqa: PLC0415 — canopy_sessions imports harness
+    from apps.canopy_sessions.session_names import listed, session_label  # noqa: PLC0415 — same cycle
+
+    if not session_ids:
+        return ""
+    found = (Session.objects.filter(pk__in=list(dict.fromkeys(session_ids)))
+             .select_related("agent", "created_by").order_by("created_at"))
+    return f" ({listed([session_label(s, title=False) for s in found])})" if found else ""
 
 
 def _take_out(view: View, row: Row) -> tuple[list[str], bool]:
@@ -686,8 +704,53 @@ def counts(row: Row) -> dict:
             "refused": row.count(refused=True)}
 
 
-def out(row: Row) -> dict:
-    """`RunnerFleetReplacementOut`."""
+#: What became of one session of a replaced machine (`session_records`).
+MOVED, CLOSED, KEPT, REFUSED, RESTORE_FAILED, WAITING = (
+    "moved", "closed", "kept", "refused", "restore_failed", "waiting")
+
+
+def session_records(rows: list[Row], now: dt.datetime | None = None) -> dict:
+    """{row pk: [{session_id, outcome, why, ended}]} — each session a replacement moved
+    or tried to, from what the row kept (`Row.sessions`, which outlives the leaves) and
+    each moved session's transfer off that machine (`SessionHandoff`): a move whose work
+    did not restore is `restore_failed`, one whose old task was left open holding the
+    only copy is `kept`. Two queries, whatever the number of rows."""
+    from apps.canopy_sessions import handoff_report  # noqa: PLC0415 — canopy_sessions imports harness
+    from apps.canopy_sessions.models import SessionHandoff  # noqa: PLC0415 — same cycle
+
+    now = now or timezone.now()
+    ids = {sid for r in rows for sid in (r.sessions or {})}
+    machines = {(r.fleet_id, r.instance_id) for r in rows}
+    latest: dict = {}
+    if ids:
+        for h in (SessionHandoff.objects.filter(session_id__in=list(ids), source_runner__fleet_id__in=
+                                                {f for f, _i in machines})
+                  .select_related("source_runner").order_by("created_at")):
+            latest[(str(h.session_id), h.source_runner.fleet_id, h.source_runner.instance_id)] = h
+    out_: dict = {}
+    for r in rows:
+        recs = []
+        for sid, e in (r.sessions or {}).items():
+            state, why = e.get("state") or "", e.get("why") or ""
+            h = latest.get((sid, r.fleet_id, r.instance_id))
+            found = handoff_report.problems_of(h, now) if h is not None else []
+            if state == MOVED and {"restore_mismatch", "restore_failed"} & set(found):
+                outcome, why = RESTORE_FAILED, handoff_report.reason_text(h, found) or why
+            elif state == MOVED and "kept_open" in found:
+                outcome = KEPT
+                why = h.close_error or "its old task was left open: it holds the only copy of its work"
+            elif state in (MOVED, CLOSED, REFUSED):
+                outcome = state
+            else:
+                outcome = WAITING
+            recs.append({"session_id": sid, "outcome": outcome, "why": why, "ended": e.get("ended") or ""})
+        out_[r.pk] = recs
+    return out_
+
+
+def out(row: Row, sessions: list[dict] | None = None) -> dict:
+    """`RunnerFleetReplacementOut`; `sessions` from `session_records` when the caller
+    read many rows at once."""
     from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
 
     runners = []
@@ -709,6 +772,7 @@ def out(row: Row) -> dict:
         "ready_after_s": (int((row.ready_at - row.started_at).total_seconds())
                           if row.ready_at and row.started_at else None),
         **counts(row), "runners": runners,
+        "sessions": sessions if sessions is not None else session_records([row])[row.pk],
     }
 
 

@@ -53,6 +53,21 @@ export function sessionWords(r: RunnerFleetReplacementOut): string {
   return parts.join(', ') || 'None open'
 }
 
+type ReplacedSession = NonNullable<RunnerFleetReplacementOut['sessions']>[number]
+
+const OUTCOME: Record<string, string> = {
+  moved: 'moved', closed: 'closed as finished', kept: 'moved, but its old task was left open',
+  refused: 'could not move', restore_failed: 'moved, but its work did not restore', waiting: 'still to move',
+}
+
+/** "Echo session started by Ann (“Fix the reaper”): moved, but its work did not restore — restore: …" */
+export function replacedSessionWords(s: ReplacedSession): string {
+  const who = `${s.agent ? `${s.agent} session` : 'A session'}${s.person ? ` started by ${s.person}` : ''}`
+  const what = `${who}${s.title ? ` (“${s.title}”)` : ''}: ${OUTCOME[s.outcome] ?? s.outcome}`
+  const ended = s.ended === 'stopped' ? ' (stopped at the limit)' : s.ended === 'asking' ? ' (waiting for an answer)' : ''
+  return `${what}${ended}${s.why ? ` — ${s.why}` : ''}`
+}
+
 export function resultWords(r: RunnerFleetReplacementOut): string {
   if (r.status === 'done') return 'Machine and disk deleted'
   if (r.status === 'gone') return 'It left the fleet by itself'

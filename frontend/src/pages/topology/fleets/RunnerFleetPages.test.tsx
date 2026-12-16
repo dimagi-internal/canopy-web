@@ -104,7 +104,11 @@ describe('the fleet page', () => {
     api.getRunnerFleet.mockResolvedValue(fleet({ group_problem: 'its group keeps used machines' }))
     api.listFleetReplacements.mockResolvedValue([
       replacement({ problem: '1 session cannot move' }),
-      replacement({ id: 'p0', instance_id: 'i-0c41d7730aaaaaaa0', reason: 'age', status: 'done', ended_at: ago(60), started_at: ago(108), stopped: 2, refused: 1, problems: [{ at: ago(70), problem: 'late' }] }),
+      replacement({ id: 'p0', instance_id: 'i-0c41d7730aaaaaaa0', reason: 'age', status: 'done', ended_at: ago(60), started_at: ago(108), stopped: 2, refused: 1, problems: [{ at: ago(70), problem: 'late' }],
+        sessions: [
+          { session_id: 's1', outcome: 'restore_failed', why: 'restore: git status differs', ended: 'stopped', agent: 'Echo', person: 'Ann', title: 'Fix it' },
+          { session_id: 's2', outcome: 'kept', why: '', ended: '', agent: '', person: '', title: '' },
+        ] }),
     ])
     show()
     const waiting = await screen.findByRole('region', { name: 'Waiting on you' })
@@ -114,6 +118,9 @@ describe('the fleet page', () => {
     expect(history).toContain('Reached its age limit')
     expect(history).toContain('18 moved (2 stopped at the limit), 1 closed as finished, 1 could not move at first')
     expect(history).toContain('1 problem on the way')
+    const each = screen.getByTestId('fleet-history-sessions').textContent
+    expect(each).toContain('Echo session started by Ann (“Fix it”): moved, but its work did not restore (stopped at the limit) — restore: git status differs')
+    expect(each).toContain('A session: moved, but its old task was left open')
   })
 })
 

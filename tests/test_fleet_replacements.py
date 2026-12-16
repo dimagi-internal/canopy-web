@@ -185,6 +185,8 @@ def test_a_machine_is_replaced_emptied_and_deleted_and_the_record_is_kept(
     out = w.c.get(f"{FLEETS}{w.fleet.pk}/replacements").json()[0]
     assert (out["reason"], out["status"], out["asked_by_email"]) == ("asked", "done", "jj@dimagi.com")
     assert (out["moved"], out["stopped"], out["refused"]) == (2, 1, 0) and out["ready_after_s"] is not None
+    assert {(x["title"], x["outcome"], x["ended"]) for x in out["sessions"]} == {
+        ("idle", "moved", "finished"), ("busy", "moved", "stopped")}
     assert Activity.objects.get(kind="runner.fleet.replaced").meta["moved"] == 2
     # Nothing else goes: the fleet is at its minimum.
     w.tick(dt.timedelta(hours=2))
@@ -421,7 +423,10 @@ def test_a_session_that_cannot_move_keeps_the_machine_until_it_is_tried_again(w,
     w.tick()
     w.tick()
     row = w.row()
-    assert "1 session cannot move: it has no Codex login" in row.problem and ("desired", 1) not in aws.calls
+    assert ("1 session cannot move (A session started by jj@dimagi.com): it has no Codex login" in row.problem
+            and ("desired", 1) not in aws.calls)
+    (rec,) = w.c.get(f"{FLEETS}{w.fleet.pk}/replacements").json()[0]["sessions"]
+    assert (rec["outcome"], rec["why"]) == ("refused", "it has no Codex login")
     monkeypatch.setattr(runner_leave, "_movable", real)
     w.tick()
     assert w.row().status == Row.DRAINING, "refused once, kept until someone asks"
@@ -683,3 +688,50 @@ def test_the_alert_names_each_session_holding_work_and_how_to_settle_it(w, aws):
     assert "export-audit" in left_open.title, "past its window, it still holds a leaving machine"
     RunnerLeave.objects.all().delete()
     assert alerts_handoff.reconcile(timezone.now()) == [], "with no leave, an old one is history"
+
+
+def test_what_a_handover_did_names_each_session_by_agent_and_person(w, aws):
+    """An alert read `"c6d14d8b-…" was left open on dimagi-fleet-1-045459acadd351330`: a task id
+    and a machine nobody can name. Every line about the move names the session's agent, who
+    started it and the machine as "fleet · machine 0aaaaa"; and the replacement row says, per
+    session, what became of it and why, without a trip to each runner's leave and handoffs."""
+    from apps.canopy_sessions import alerts_handoff
+
+    s, _ = w.session(w.old[0], "export-audit")
+    Session.objects.filter(pk=s.pk).update(agent=w.echo)
+    w.starting()
+    w.machine(NEW)
+    w.tick()
+    w.tick()
+    why = "left open: a sensitive conversation's work is never packed, so this task holds the only copy"
+    SessionHandoff.objects.update(settled_at=timezone.now(), close_status=SessionHandoff.KEPT, close_error=why)
+    w.tick()
+    named = "Echo session started by jj@dimagi.com"
+    assert f"1 moved session left work here that exists nowhere else ({named})" in w.row().problem
+    (raised,) = alert.reconcile(timezone.now() + alert.STUCK_AFTER + dt.timedelta(minutes=1))
+    assert raised.title == "The fleet cannot replace dimagi · machine 0aaaaa"
+    assert f'{named} ("export-audit") (dimagi · machine 0aaaaa)' in raised.body
+    (left_open,) = alerts_handoff.reconcile(timezone.now())
+    assert left_open.title == f'{named} ("export-audit") was left open on dimagi · machine 0aaaaa after its transfer'
+    (rec,) = w.c.get(f"{FLEETS}{w.fleet.pk}/replacements").json()[0]["sessions"]
+    assert rec == {"session_id": str(s.pk), "outcome": "kept", "why": why, "ended": "finished",
+                   "agent": "Echo", "person": "jj@dimagi.com", "title": "export-audit"}
+
+    SessionHandoff.objects.update(close_status=SessionHandoff.PENDING, close_error="",
+                                  restore_status=SessionHandoff.MISMATCH,
+                                  restore_report={"mismatch": "git status differs"})
+    (rec,) = fleet_replacements.session_records([w.row()])[w.row().pk]
+    assert (rec["outcome"], rec["why"]) == ("restore_failed", "restore: git status differs")
+
+
+def test_a_replacement_names_only_the_sessions_its_reader_may_read(w, aws):
+    s, _ = w.session(w.old[0], "theirs")
+    w.starting()
+    w.machine(NEW)
+    w.tick()
+    w.tick()
+    stranger = User.objects.create_user("x", "x@example.com", "pw")
+    Session.objects.filter(pk=s.pk).update(workspace=Workspace.objects.create(
+        slug="elsewhere", display_name="e", created_by=stranger), created_by=stranger)
+    (rec,) = w.c.get(f"{FLEETS}{w.fleet.pk}/replacements").json()[0]["sessions"]
+    assert rec["outcome"] == "moved" and (rec["agent"], rec["person"], rec["title"]) == ("", "", "")
