@@ -63,7 +63,7 @@ describe('ConnectionAppsPanel', () => {
     expect(d.textContent).toContain('Nothing to set up')
     expect(within(d).queryByRole('textbox')).toBeNull()
     fireEvent.click(within(d).getByRole('button', { name: 'Remove Descript' }))
-    await waitFor(() => expect(m.removeConnectionApp).toHaveBeenCalledWith('w', 'descript'))
+    await waitFor(() => expect(m.removeConnectionApp).toHaveBeenCalledWith('w', 'descript', ''))
   })
 
   it('renders each provider from the API: status, callback URL and where to register it, fields', async () => {
@@ -122,15 +122,31 @@ describe('ConnectionAppsPanel', () => {
       options: { allowed_domains: 'dimagi.com' },
       scopes: [GMAIL_READ, CAL_READ],
       shared_with_children: false,
-    }))
+    }, ''))
+  })
+
+  it("shows Google's people and agents apps as two cards, each saved with its audience", async () => {
+    m.listConnectionApps.mockResolvedValue([
+      { ...GOOGLE, audience: 'people', title: 'Google for people' },
+      { ...GOOGLE, audience: 'agents', title: 'Google for agents' },
+    ])
+    show()
+    const people = await screen.findByTestId('connection-app-google-people')
+    expect(screen.getByTestId('connection-app-google-people-audience').textContent).toContain('not marked for AI agents')
+    expect(screen.getByTestId('connection-app-google-agents-audience').textContent)
+      .toContain('Use this client for an AI-powered agent')
+    fireEvent.change(within(people).getByLabelText('Client ID'), { target: { value: 'people-client' } })
+    fireEvent.click(within(people).getByRole('button', { name: 'Save Google for people' }))
+    await waitFor(() => expect(m.configureConnectionApp).toHaveBeenCalledWith(
+      'w', 'google', expect.objectContaining({ client_id: 'people-client' }), 'people'))
   })
 
   it('a yes/no setting is a checkbox and is sent as true or false', async () => {
-    m.listConnectionApps.mockResolvedValue([{ ...GOOGLE, options: { agent_client: true }, option_fields: [
-      { name: 'agent_client', label: 'Marked for AI agents in Google Cloud', kind: 'bool', required: false, default: null },
+    m.listConnectionApps.mockResolvedValue([{ ...GOOGLE, options: { a_flag: true }, option_fields: [
+      { name: 'a_flag', label: 'A yes/no setting', kind: 'bool', required: false, default: null },
     ] }])
     show()
-    const box = (await screen.findByLabelText('Marked for AI agents in Google Cloud')) as HTMLInputElement
+    const box = (await screen.findByLabelText('A yes/no setting')) as HTMLInputElement
     expect(box.type).toBe('checkbox')
     expect(box.checked).toBe(true)
     fireEvent.click(box)
@@ -138,7 +154,7 @@ describe('ConnectionAppsPanel', () => {
       target: { value: 'g-client' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Save Google' }))
-    await waitFor(() => expect(m.configureConnectionApp.mock.calls[0][2].options).toEqual({ agent_client: false }))
+    await waitFor(() => expect(m.configureConnectionApp.mock.calls[0][2].options).toEqual({ a_flag: false }))
   })
 
   it('unticking a scope drops it from the list sent', async () => {
@@ -188,7 +204,7 @@ describe('ConnectionAppsPanel', () => {
 
     confirm.mockReturnValue(true)
     fireEvent.click(screen.getByRole('button', { name: 'Remove Salesforce' }))
-    await waitFor(() => expect(m.removeConnectionApp).toHaveBeenCalledWith('w', 'salesforce'))
+    await waitFor(() => expect(m.removeConnectionApp).toHaveBeenCalledWith('w', 'salesforce', ''))
     confirm.mockRestore()
   })
 

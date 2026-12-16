@@ -48,13 +48,16 @@ def ws(user):
     """The workspace with Google set up, mail and calendar read chosen, no domain rule."""
     w = Workspace.objects.create(slug="w", display_name="W", created_by=user)
     WorkspaceMembership.objects.create(workspace=w, user=user, role=WorkspaceMembership.EDITOR)
-    services.configure_app(w, "google", client_id="123.apps.googleusercontent.com", client_secret="GOCSPX-s",
-                           scopes=[READ_MAIL, CALENDAR], by=user)
+    for audience in ("people", "agents"):
+        services.configure_app(w, "google", audience=audience, client_id="123.apps.googleusercontent.com",
+                               client_secret="GOCSPX-s", scopes=[READ_MAIL, CALENDAR], by=user)
     return w
 
 
 def _domains(ws, user, value):
-    return services.configure_app(ws, "google", client_id="123.apps.googleusercontent.com",
+    services.configure_app(ws, "google", audience="agents", client_id="123.apps.googleusercontent.com",
+                           options={"allowed_domains": value}, scopes=[READ_MAIL, CALENDAR], by=user)
+    return services.configure_app(ws, "google", audience="people", client_id="123.apps.googleusercontent.com",
                                   options={"allowed_domains": value}, scopes=[READ_MAIL, CALENDAR], by=user)
 
 
@@ -235,7 +238,8 @@ def test_the_allowed_domains_field_explains_itself():
 
 def test_allowed_domains_may_change_while_connections_exist(google, user, ws):
     """It gates new connects only: a connection made before stays."""
-    conn = _stored({"user": user}, user, app=ws.connection_apps.get(provider="google"), account_id="1098",
+    conn = _stored({"user": user}, user, app=ws.connection_apps.get(provider="google", audience="people"),
+                   account_id="1098",
                    account_label="someone@gmail.com", instance_url="")
     _domains(ws, user, "dimagi.com")
     assert Connection.objects.filter(pk=conn.pk).exists()
@@ -281,7 +285,8 @@ def test_an_agent_with_no_google_identity_is_not_hinted_and_takes_any_account(go
 # ---- disconnect ---------------------------------------------------------------------
 
 def test_disconnect_calls_nothing_at_google(google, user, ws):
-    conn = _stored({"user": user}, user, app=ws.connection_apps.get(provider="google"), account_id="1098",
+    conn = _stored({"user": user}, user, app=ws.connection_apps.get(provider="google", audience="people"),
+                   account_id="1098",
                    account_label="someone@gmail.com", instance_url="")
     services.disconnect(conn, by=user)
     assert google.calls == []                                 # canopy-web holds no token to revoke

@@ -89,9 +89,11 @@ class GoogleProvider(Provider):
     # the stored connection with that switch on (`call_service._on_temporary`). See
     # docs/architecture/vault-connections.md § Calls from screens.
     server_calls = False
-    # Google's hosted Workspace MCP servers (docs/architecture/vault-connections.md). They take a token only from an
-    # OAuth client marked "Use this client for an AI-powered agent", so a turn is offered them only when an admin
-    # says the app's client is (`agent_client`).
+    # One OAuth client for people and one for agents (`Provider.audiences`): Google asks a client that agents use
+    # to be marked "Use this client for an AI-powered agent", and its hosted Workspace MCP servers
+    # (docs/architecture/vault-connections.md) take a token only from such a client, so only connections made
+    # with the `agents` app are offered them.
+    audiences = ("people", "agents")
     mcp_catalog = "google"
     reaches_people = frozenset({"send_message", "reply", "forward", "share_file", "request_access"})
     option_fields = (
@@ -103,10 +105,6 @@ class GoogleProvider(Provider):
                          "the account's Google Workspace (a user on an organisation's secondary "
                          "domain needs its primary domain listed too); gmail.com admits personal "
                          "accounts."),
-        OptionField("agent_client", "Marked for AI agents in Google Cloud", "bool",
-                    help="Tick after marking this OAuth client \"Use this client for an AI-powered agent\" in "
-                         "Google Cloud and enabling the Workspace MCP services (gmailmcp, drivemcp, …) in its "
-                         "project. Agents are then given Google's MCP servers with the connections they use."),
     )
     # No locked options: the authorization server is always Google's, so nothing
     # here says which server a grant belongs to. `allowed_domains` may change while

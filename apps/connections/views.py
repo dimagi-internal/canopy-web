@@ -60,7 +60,9 @@ the share screen, `/w/<workspace>/connections/<id>/share?return_to=<return_to>` 
 `&agent=<for_agent>` when named), where the owner's browser opens the sealed token and
 shares it. Any other outcome lands back on a
 same-site `return_to` with `?connection=<provider>&status=error&reason=<code>`;
-reasons: `not_configured`, `no_vault_key`, `bad_lend`, `bad_state`, `bad_app`, `forbidden` (the caller
+reasons: `not_configured` (also when the workspace has no app for this owner's audience: a Google
+connection of a person's uses the workspace's people client, an agent's its agents client, and one never
+stands in for the other), `no_vault_key`, `bad_lend`, `bad_state`, `bad_app`, `forbidden` (the caller
 no longer administers the agent, the agent left the workspace, or the person
 left it), `access_denied`,
 `insufficient_scope`, `wrong_account` (the provider signed in an account this
@@ -185,8 +187,11 @@ def connections_start(request: HttpRequest, provider: str, workspace: str) -> Ht
     for_app = params.get("for_app", "") if screens else ""
     if for_app and not _may_open_app(request, workspace, for_app):
         return _land(request, return_to, provider, "error", "bad_app")
+    # Whose connection it is decides which of the workspace's apps it uses (`services.audience_for`: Google's
+    # people or agents client), never a choice made here; the other audience's app never stands in.
+    audience = services.audience_for(provider, owner[0])
     try:
-        app = (services.app_serving if screens else services.app_for)(workspace, provider)
+        app = (services.app_serving if screens else services.app_for)(workspace, provider, audience=audience)
     except services.NotConfigured:
         if short_lived or not providers.get_class(provider).register_url:
             return _land(request, return_to, provider, "error", "not_configured")

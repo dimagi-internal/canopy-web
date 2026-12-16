@@ -161,7 +161,7 @@ export function AgentAccountsPanel({
           <AccountRow
             id="cred-mailbox"
             testId="credential-status-mailbox"
-            name="Google"
+            name="Google (gog)"
             pill={connected ? { label: 'Connected', tone: 'success' } : { label: 'Not connected', tone: 'neutral' }}
             detail={googleLogin}
             action={

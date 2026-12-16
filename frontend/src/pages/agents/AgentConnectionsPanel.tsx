@@ -108,12 +108,13 @@ export function ConnectionsBanner({ conns }: { conns: AgentConnections }) {
   )
 }
 
-/** Google is two paths today: the agent's mailbox sign-in, and a Connections google
- *  provider. The list shows ONE Google row: the mailbox row when the agent has a mailbox, else
- *  this provider's. When the mailbox row shows, the provider is hidden unless the agent
- *  already has a Connections google connection, which must stay visible so it can be
- *  disconnected: that one reads "Google (other account)". */
+/** Google is two paths while agents move over: the agent's older mailbox sign-in, which gog reads
+ *  (its own row, "Google (gog)"), and its Google connection, made with the workspace's agents client:
+ *  the one Google's MCP servers take and the one it can lend. Both rows show, so an agent with a
+ *  mailbox can still be connected the new way. */
 const MAILBOX_GOOGLE = 'google'
+const BESIDE_GOG = 'Its Google account for Google’s MCP servers and lending, through the workspace’s agents client. '
+  + 'Separate from the gog sign-in above, which keeps working.'
 
 function rank(name: string): number {
   return name === 'google' ? 0 : name === 'salesforce' ? 1 : 2
@@ -131,9 +132,8 @@ export function ConnectionRows({ agent, conns, mailboxShown }: { agent: Agent; c
     <>
       {providers.map((p) => {
         const rows = listed(data.connections).filter((c) => c.provider === p.name)
-        const folded = p.name === MAILBOX_GOOGLE && mailboxShown
-        if (folded && rows.length === 0) return null
-        const title = folded ? 'Google (other account)' : p.title
+        const besideGog = p.name === MAILBOX_GOOGLE && mailboxShown
+        const title = p.title
         // A connection left behind by a move does not count: connect again here.
         const own = rows.filter((c) => !c.granted_from && c.usable)
         const start = { action: connectionStartAction(p.name, p.workspace || workspace), returnTo: pathname, agent: agent.slug, provider: p.name }
@@ -153,12 +153,13 @@ export function ConnectionRows({ agent, conns, mailboxShown }: { agent: Agent; c
                 onDisconnect={() => run(c.id, async () => disconnected(await disconnectAgentConnection(agent.slug, c.id), c.owner_key_replaced))}
               />
             ))}
-            {folded ? null : !p.configured ? (
+            {!p.configured ? (
               <AccountRow
                 testId={`agent-connection-provider-${p.name}`}
                 name={title}
                 pill={{ label: 'Not set up', tone: 'neutral' }}
-                detail="Not set up for this workspace"
+                detail={p.name === MAILBOX_GOOGLE ? 'This workspace has no Google app for agents yet'
+                  : 'Not set up for this workspace'}
                 action={
                   canSetUp && workspace ? (
                     <Link to={scopedPath(workspace, '/settings/connections')} className="text-[12px] text-primary hover:underline">
@@ -172,6 +173,7 @@ export function ConnectionRows({ agent, conns, mailboxShown }: { agent: Agent; c
                 testId={`agent-connection-provider-${p.name}`}
                 name={title}
                 pill={{ label: 'Not connected', tone: 'neutral' }}
+                detail={besideGog ? BESIDE_GOG : undefined}
                 action={<ConnectForm label={`Connect ${p.title}`} primary {...start} />}
               />
             ) : null}

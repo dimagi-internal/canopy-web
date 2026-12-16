@@ -135,7 +135,8 @@ def test_new_salesforce_connection_seals_to_owner_and_canopy_web(world, key):
 
 
 def test_new_google_connection_seals_to_owner_only(world, key):
-    services.configure_app(world.ws, "google", client_id="123.apps.googleusercontent.com", client_secret="GOCSPX-s",
+    services.configure_app(world.ws, "google", audience="people", client_id="123.apps.googleusercontent.com",
+                           client_secret="GOCSPX-s",
                            scopes=[f"{FakeGoogle.G}gmail.readonly"], by=world.person)
     with FakeGoogle():
         conn = connect(world, provider="google")
@@ -144,7 +145,8 @@ def test_new_google_connection_seals_to_owner_only(world, key):
 
 
 def test_new_google_connection_never_asks_kms(world, kms_down):
-    services.configure_app(world.ws, "google", client_id="123.apps.googleusercontent.com", client_secret="GOCSPX-s",
+    services.configure_app(world.ws, "google", audience="people", client_id="123.apps.googleusercontent.com",
+                           client_secret="GOCSPX-s",
                            scopes=[f"{FakeGoogle.G}gmail.readonly"], by=world.person)
     with FakeGoogle():
         connect(world, provider="google")

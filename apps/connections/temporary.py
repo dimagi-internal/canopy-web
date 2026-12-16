@@ -267,7 +267,7 @@ def for_screens(user, provider: str, workspace: str, for_app: str = "") -> Tempo
     app, and a screen in no app only the one made for such screens. It is the grant made with the OAuth
     app serving `workspace` (`services.app_serving`: its own, or a parent's it shares)."""
     try:
-        app = services.app_serving(workspace, provider)
+        app = services.app_serving(workspace, provider, audience=services.audience_for(provider, "user"))
     except services.NotConfigured:
         return None
     row = (TemporaryAccess.objects.select_related("app")

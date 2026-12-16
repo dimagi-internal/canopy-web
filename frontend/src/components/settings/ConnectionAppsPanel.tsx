@@ -46,9 +46,9 @@ export function ConnectionAppsPanel({ workspace }: { workspace: string }): JSX.E
 
   // One card's own save: swap in the row the PUT returned, without a reload.
   const saved = (a: ConnectionAppOut) =>
-    setApps((list) => list?.map((x) => (x.provider === a.provider ? a : x)) ?? list)
+    setApps((list) => list?.map((x) => (appKey(x) === appKey(a) ? a : x)) ?? list)
   // A removal disconnects connections elsewhere too, so re-read the lot.
-  const removed = async (provider: string) => (await load()).find((x) => x.provider === provider)
+  const removed = async (key: string) => (await load()).find((x) => appKey(x) === key)
 
   if (loading) return null
 
@@ -66,11 +66,11 @@ export function ConnectionAppsPanel({ workspace }: { workspace: string }): JSX.E
         <>
           {error && <p className="text-[13px] text-destructive">{error}</p>}
           {apps?.map((a) => (
-            // Keyed by provider alone: a save must not remount the card, or its
+            // Keyed by provider and audience alone: a save must not remount the card, or its
             // "Saved." note and any edits vanish with the old row.
             a.registers_itself
-              ? <SelfRegisteringCard key={a.provider} workspace={workspace} app={a} onRemoved={removed} />
-              : <AppCard key={a.provider} workspace={workspace} app={a} onSaved={saved} onRemoved={removed} />
+              ? <SelfRegisteringCard key={appKey(a)} workspace={workspace} app={a} onRemoved={removed} />
+              : <AppCard key={appKey(a)} workspace={workspace} app={a} onSaved={saved} onRemoved={removed} />
           ))}
         </>
       )}
@@ -82,6 +82,21 @@ export function ConnectionAppsPanel({ workspace }: { workspace: string }): JSX.E
 export function WorkspaceConnectionAppsSection(): JSX.Element {
   const { workspace = '' } = useParams()
   return <ConnectionAppsPanel workspace={workspace} />
+}
+
+/** One card per app: a provider, and for one with an app per audience (Google) which audience. */
+function appKey(a: ConnectionAppOut): string {
+  return a.audience ? `${a.provider}-${a.audience}` : a.provider
+}
+
+/** Who signs in with an app of an audience, and what its OAuth client must be. */
+const AUDIENCE_COPY: Record<string, string> = {
+  people: 'People sign in with this client: their own connections in Settings and the access their pages ask for. '
+    + 'Use a client that is not marked for AI agents. An agent never signs in with it.',
+  agents: 'Agents sign in with this client: an agent’s own connection, made on its Accounts tab. Only these get '
+    + 'Google’s MCP servers. In Google Cloud, tick “Use this client for an AI-powered agent” on it and enable the '
+    + 'Workspace MCP services (gmailmcp, drivemcp, docsmcp, sheetsmcp, slidesmcp, calendarmcp) in its project. '
+    + 'A person never signs in with it.',
 }
 
 /** The only provider-specific copy: where the callback URL is registered, and
@@ -116,7 +131,7 @@ function initialOptions(app: ConnectionAppOut): Record<string, OptionValue> {
 function SelfRegisteringCard({ workspace, app, onRemoved }: {
   workspace: string
   app: ConnectionAppOut
-  onRemoved: (provider: string) => Promise<ConnectionAppOut | undefined>
+  onRemoved: (key: string) => Promise<ConnectionAppOut | undefined>
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -125,8 +140,8 @@ function SelfRegisteringCard({ workspace, app, onRemoved }: {
     setBusy(true)
     setError('')
     try {
-      await removeConnectionApp(workspace, app.provider)
-      await onRemoved(app.provider)
+      await removeConnectionApp(workspace, app.provider, app.audience ?? '')
+      await onRemoved(appKey(app))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not remove the app.')
     } finally {
@@ -134,7 +149,7 @@ function SelfRegisteringCard({ workspace, app, onRemoved }: {
     }
   }
   return (
-    <section className="space-y-3 rounded-xl border border-border bg-card p-5" data-testid={`connection-app-${app.provider}`}>
+    <section className="space-y-3 rounded-xl border border-border bg-card p-5" data-testid={`connection-app-${appKey(app)}`}>
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-semibold text-foreground">{app.title}</h3>
         <span className="text-[12px] text-success">Ready</span>
@@ -161,8 +176,8 @@ function AppCard({
   workspace: string
   app: ConnectionAppOut
   onSaved: (a: ConnectionAppOut) => void
-  /** Resolves to the provider's row as re-read after the removal. */
-  onRemoved: (provider: string) => Promise<ConnectionAppOut | undefined>
+  /** Resolves to the app's row (by `appKey`) as re-read after the removal. */
+  onRemoved: (key: string) => Promise<ConnectionAppOut | undefined>
 }) {
   const [clientId, setClientId] = useState(app.client_id)
   const [secret, setSecret] = useState('')
@@ -181,13 +196,15 @@ function AppCard({
   const [note, setNote] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
 
   const p = app.provider
+  const key = appKey(app)
+  const audience = app.audience ?? ''
   const fields = app.option_fields ?? []
   const choices = app.scope_choices ?? []
   // The settings that, like the client ID, cannot change while connections use the
   // app (Salesforce's login URL): named by the API, labelled from the fields.
   const locked = (app.locked_options ?? []).map((n) => fields.find((f) => f.name === n)?.label ?? n)
   const copy = PROVIDER_COPY[p]
-  const id = (what: string) => `connection-app-${p}-${what}`
+  const id = (what: string) => `connection-app-${key}-${what}`
 
   function toggle(scope: string, on: boolean) {
     setScopes((s) => (on ? [...s.filter((x) => x !== scope), scope] : s.filter((x) => x !== scope)))
@@ -205,7 +222,7 @@ function AppCard({
         // The full list: the server replaces the saved scopes with it.
         scopes: choices.map((c) => c.scope).filter((s) => scopes.includes(s)),
         shared_with_children: shared,
-      })
+      }, audience)
       setSecret('') // never keep a secret in component state once it has landed
       reseed(updated)
       onSaved(updated)
@@ -226,9 +243,9 @@ function AppCard({
     setBusy(true)
     setNote(null)
     try {
-      await removeConnectionApp(workspace, p)
+      await removeConnectionApp(workspace, p, audience)
       setSecret('')
-      const fresh = await onRemoved(p)
+      const fresh = await onRemoved(key)
       if (fresh) reseed(fresh)
       setNote({ tone: 'ok', text: 'Removed.' })
     } catch (err) {
@@ -242,7 +259,7 @@ function AppCard({
     <form
       onSubmit={save}
       className="space-y-4 rounded-xl border border-border bg-card p-5"
-      data-testid={`connection-app-${p}`}
+      data-testid={`connection-app-${key}`}
     >
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-semibold text-foreground">{app.title}</h3>
@@ -250,6 +267,11 @@ function AppCard({
           {app.configured ? 'Set up' : app.inherited_from ? `Using ${app.inherited_from}'s` : 'Not set up'}
         </span>
       </div>
+      {audience && AUDIENCE_COPY[audience] && (
+        <p className="text-[12px] text-foreground-secondary" data-testid={`connection-app-${key}-audience`}>
+          {AUDIENCE_COPY[audience]}
+        </p>
+      )}
       {!app.configured && app.inherited_from && (
         <p className="text-[12px] text-muted-foreground">
           People here sign in with the {app.title} app of <b>{app.inherited_from}</b>, which shares it with the

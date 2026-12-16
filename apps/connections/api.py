@@ -103,8 +103,11 @@ def _person_provider_rows(user) -> list[ProviderOut]:
 
 
 def _agent_provider_rows(agent: Agent) -> list[ProviderOut]:
-    # The agent's own workspace's apps, set up or not: the only ones it connects with.
-    apps = {a.provider: a for a in ConnectionApp.objects.filter(workspace_id=agent.workspace_id)}
+    # The agent's own workspace's apps, set up or not: the only ones it connects with. For a provider with an app
+    # per audience, only its agents app (`services.audience_for`).
+    apps = {a.provider: a
+            for a in ConnectionApp.objects.filter(workspace_id=agent.workspace_id, removed_at__isnull=True)
+            if a.audience == services.audience_for(a.provider, "agent")}
     name = agent.workspace.display_name
     return [ProviderOut(name=c.name, title=c.title, workspace=agent.workspace_id, workspace_name=name,
                         configured=bool(c.register_url)
@@ -846,10 +849,10 @@ def _connection_count(app: ConnectionApp | None) -> int:
 
 
 def _app_out(request: HttpRequest, slug: str, cls: type[providers.Provider],
-             app: ConnectionApp | None) -> ConnectionAppOut:
+             app: ConnectionApp | None, audience: str = "") -> ConnectionAppOut:
     # Never the secret: `has_secret` only.
     return ConnectionAppOut(
-        provider=cls.name, title=cls.title,
+        provider=cls.name, audience=audience, title=f"{cls.title} for {audience}" if audience else cls.title,
         configured=app is not None and providers.for_app(app).is_configured(),
         registers_itself=bool(cls.register_url),
         client_id=app.client_id if app is not None else "",
@@ -864,26 +867,33 @@ def _app_out(request: HttpRequest, slug: str, cls: type[providers.Provider],
         callback_url=_callback_url(request, cls.name, slug),
         connection_count=_connection_count(app),
         shared_with_children=bool(app is not None and app.shared_with_children),
-        inherited_from=_inherited_from(slug, cls.name) if app is None or not providers.for_app(app).is_configured()
-        else None,
+        inherited_from=_inherited_from(slug, cls.name, audience)
+        if app is None or not providers.for_app(app).is_configured() else None,
         updated_at=app.updated_at if app is not None else None,
         configured_by_email=((app.configured_by.email or app.configured_by.get_username())
                              if app is not None and app.configured_by is not None else ""),
     )
 
 
-def _inherited_from(slug: str, provider: str) -> str | None:
-    """The ancestor whose shared app serves this workspace's screens, when it has none of its own."""
+def _inherited_from(slug: str, provider: str, audience: str) -> str | None:
+    """The ancestor whose shared app serves this workspace for `audience`, when it has none of its own."""
     try:
-        app = services.app_serving(slug, provider)
+        app = services.app_serving(slug, provider, audience=audience)
     except services.NotConfigured:
         return None
     return app.workspace_id if app.workspace_id != slug else None
 
 
-def _app_row(slug: str, provider: str) -> ConnectionApp | None:
+def _app_row(slug: str, provider: str, audience: str) -> ConnectionApp | None:
     return (ConnectionApp.objects.select_related("configured_by")
-            .filter(workspace_id=slug, provider=provider).first())
+            .filter(workspace_id=slug, provider=provider, audience=audience).first())
+
+
+def _audience_or_problem(cls: type[providers.Provider], audience: str) -> str:
+    try:
+        return services.check_audience(cls.name, audience)
+    except services.ConnectionError as exc:
+        raise problem_for(exc, title=cls.title, owner="This workspace's") from None
 
 
 @workspaces_router.get("/{workspace}/connection-apps", response=ConnectionAppsOut,
@@ -898,18 +908,18 @@ def list_connection_apps(request: HttpRequest, workspace: str) -> ConnectionApps
     ws = workspace_for(request.user, workspace, perms.INTEGRATIONS)
     # A removed app is hidden at once; it lingers only for its revoking rows' holders.
     live = ~Q(connections__state=Connection.REVOKING)
-    rows = {a.provider: a for a in ConnectionApp.objects.select_related("configured_by")
+    rows = {(a.provider, a.audience): a for a in ConnectionApp.objects.select_related("configured_by")
             .filter(workspace=ws, removed_at__isnull=True)
             .annotate(n_connections=Count("connections", filter=live))}
-    return ConnectionAppsOut(apps=[_app_out(request, ws.slug, c, rows.get(c.name))
-                                   for c in providers.CLASSES.values()])
+    return ConnectionAppsOut(apps=[_app_out(request, ws.slug, c, rows.get((c.name, aud)), aud)
+                                   for c in providers.CLASSES.values() for aud in (c.audiences or ("",))])
 
 
 @workspaces_router.put("/{workspace}/connection-apps/{provider}", response=ConnectionAppOut,
                        summary="Set up or change a workspace's connection app")
 @gate("integrations", setting=True, step_up=True)
 def configure_connection_app(request: HttpRequest, workspace: str, provider: str,
-                             payload: ConnectionAppIn) -> ConnectionAppOut:
+                             payload: ConnectionAppIn, audience: str = "") -> ConnectionAppOut:
     """Save this workspace's OAuth client for `provider`. A blank `client_secret`
     keeps the saved one; send a new one to rotate it (existing connections keep
     working). `options` merge over the saved settings; `scopes` replaces the
@@ -919,6 +929,9 @@ def configure_connection_app(request: HttpRequest, workspace: str, provider: str
     existing connections: each lists it in `missing_scopes` until reconnected.
     `shared_with_children` lets the workspaces below use it for their people's
     own screens when they have no app of their own.
+    `audience` says which app: Google has one for people and one for agents
+    (`?audience=people` or `?audience=agents`, required for it), each with its own
+    OAuth client; a provider with one app takes none.
     400 `invalid_app` says what was refused. From a browser this needs a fresh
     passkey check. Workspace admins only."""
     ws = workspace_for(request.user, workspace, perms.INTEGRATIONS)
@@ -926,25 +939,27 @@ def configure_connection_app(request: HttpRequest, workspace: str, provider: str
     if stepup.is_browser(request):
         stepup.require_recent_step_up(request)
     cls = _provider_or_404(provider)
+    audience = _audience_or_problem(cls, audience)
     try:
-        app = services.configure_app(ws, cls.name, client_id=payload.client_id,
+        app = services.configure_app(ws, cls.name, audience=audience, client_id=payload.client_id,
                                      client_secret=payload.client_secret, options=payload.options,
                                      scopes=payload.scopes, shared_with_children=payload.shared_with_children,
                                      by=request.user)
     except services.ConnectionError as exc:
         raise problem_for(exc, title=cls.title, owner="This workspace's") from None
-    return _app_out(request, ws.slug, cls, app)
+    return _app_out(request, ws.slug, cls, app, audience)
 
 
 @workspaces_router.delete("/{workspace}/connection-apps/{provider}", response={204: None},
                           summary="Remove a workspace's connection app")
 @gate("integrations", setting=True, step_up=True)
-def remove_connection_app(request: HttpRequest, workspace: str, provider: str) -> Status:
+def remove_connection_app(request: HttpRequest, workspace: str, provider: str, audience: str = "") -> Status:
     """Remove this workspace's OAuth client for `provider`: hidden at once. Every
     account connected with it is disconnected — people's and agents' — and agents
     it was shared with lose it; the app is deleted once the machines holding them
     have revoked them (or seven days pass). Removing an app that is
-    not set up is harmless. A workspace cannot be deleted while it has apps.
+    not set up is harmless. `audience` names which of Google's two apps (people
+    or agents). A workspace cannot be deleted while it has apps.
     From a browser this needs a fresh passkey check. Workspace admins only; not
     an MCP tool."""
     ws = workspace_for(request.user, workspace, perms.INTEGRATIONS)
@@ -952,7 +967,7 @@ def remove_connection_app(request: HttpRequest, workspace: str, provider: str) -
     if stepup.is_browser(request):
         stepup.require_recent_step_up(request)
     cls = _provider_or_404(provider)
-    app = _app_row(ws.slug, cls.name)
+    app = _app_row(ws.slug, cls.name, _audience_or_problem(cls, audience))
     if app is not None:
         services.remove_app(app, by=request.user)
     return Status(204, None)

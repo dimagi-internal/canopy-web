@@ -272,8 +272,15 @@ class OptionFieldOut(StrictModel):
 
 class ConnectionAppOut(StrictModel):
     provider: str = Field(description="The provider's key, e.g. `salesforce`.")
-    title: str = Field(description="The provider's display name.")
-    configured: bool = Field(description="A client id and secret are saved, so people and agents can connect.")
+    audience: str = Field(
+        default="",
+        description="Who connects with this app: \"people\" or \"agents\" for a provider with an app of each "
+                    "(Google: a person's connection always uses the people app, an agent's the agents app, and one "
+                    "never stands in for the other); empty for one whose single app serves both. Pass it as "
+                    "`?audience=` to change or remove this app.")
+    title: str = Field(description="The provider's display name, with the audience when it has one "
+                                   "(\"Google for agents\").")
+    configured: bool = Field(description="A client id and secret are saved, so its audience can connect.")
     registers_itself: bool = Field(
         default=False, description="canopy registers this provider's OAuth client itself the first time someone "
                                    "connects, so there is nothing to set up.")
