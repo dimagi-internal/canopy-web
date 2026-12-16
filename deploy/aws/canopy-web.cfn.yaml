@@ -207,17 +207,6 @@ Resources:
       Name: canopy-web/database-url
       SecretString: "postgres://PLACEHOLDER@labs-jj-postgres.cs74wyie8cdf.us-east-1.rds.amazonaws.com:5432/canopy_web"
 
-  # UNUSED since REDIS_URL became a plain environment value (task Environment
-  # below). Left byte-identical so CloudFormation never updates it: updating a
-  # SecretString makes CFN read the secret, and the deploy role is deliberately
-  # denied GetSecretValue (deploy_roles.py) — the read failed a deploy and its
-  # rollback once. Remove after the old labs-jj-redis node is retired.
-  RedisUrl:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Name: canopy-web/redis-url
-      SecretString: "redis://labs-jj-redis.aceivh.0001.use1.cache.amazonaws.com:6379/1"
-
   GoogleOauthClientId:
     Type: AWS::SecretsManager::Secret
     Properties:
