@@ -368,6 +368,9 @@ MFA_TOTP_ISSUER = "Canopy"
 # Knows a passkey as a second factor, and refuses removing the last factor of a password
 # account (apps/passkeys/second_factor.py).
 MFA_ADAPTER = "apps.passkeys.second_factor.CanopyMFAAdapter"
+# Recovery codes back up either factor: allauth's own form allows them only beside an
+# authenticator app, which leaves a passkey-only person with no backup.
+MFA_FORMS = {"generate_recovery_codes": "apps.passkeys.second_factor.GenerateRecoveryCodesForm"}
 SOCIALACCOUNT_LOGIN_ON_GET = True
 SOCIALACCOUNT_ADAPTER = "apps.common.auth_adapter.CustomSocialAccountAdapter"
 SOCIALACCOUNT_PROVIDERS = {

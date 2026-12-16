@@ -76,7 +76,11 @@
     {% if has_code %}
         {% if passkey_options %}{% element hr %}{% endelement %}{% endif %}
         {% element p %}
-            {% trans "Enter a code from your authenticator app (or a recovery code):" %}
+            {% if has_totp %}
+                {% trans "Enter a code from your authenticator app (or a recovery code):" %}
+            {% else %}
+                {% trans "No passkey to hand? Enter one of your recovery codes:" %}
+            {% endif %}
         {% endelement %}
         {% element form form=form method="post" action=action_url %}
             {% slot body %}

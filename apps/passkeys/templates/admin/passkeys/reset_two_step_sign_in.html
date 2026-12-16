@@ -1,0 +1,56 @@
+{% extends "admin/base_site.html" %}
+{% load l10n admin_urls %}
+{% comment %}
+  The confirmation before "Reset two-step sign-in" (apps/passkeys/admin.py): what it takes
+  from each person, said plainly — above all a vault key that nothing will open afterwards.
+{% endcomment %}
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Home</a> &rsaquo;
+  <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a> &rsaquo;
+  <a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a> &rsaquo;
+  Reset two-step sign-in
+</div>
+{% endblock %}
+{% block content %}
+<p>Use this only for a person who has lost their second factor and whose identity you have confirmed
+  another way. It removes, for each person below, their authenticator app, their sign-in recovery codes and
+  every passkey. Their next password sign-in will ask them to set up a second factor again.</p>
+<ul data-testid="reset-people">
+{% for p in people %}
+  <li>
+    <strong>{{ p.email }}</strong>:
+    {% if p.nothing_to_reset %}
+      no second factor — nothing to reset.
+    {% else %}
+      {% if p.totp %}authenticator app{% if p.recovery_codes or p.passkeys %}, {% endif %}{% endif %}
+      {% if p.recovery_codes %}recovery codes{% if p.passkeys %}, {% endif %}{% endif %}
+      {% if p.passkeys %}{{ p.passkeys|length }} passkey{{ p.passkeys|length|pluralize }} ({{ p.passkeys|join:", " }}){% endif %}
+      will be removed.
+      {% if p.vault_key_lost %}
+        <p class="errornote" data-testid="reset-vault-key-lost"><strong>Their vault key will be lost.</strong>
+          Only these passkeys open it, and nothing else will once they are gone: no one can recover it.
+          They will have to set up a new vault key, and every agent ({{ p.agent_vaults }}) and shared vault
+          ({{ p.shared_vaults }}) they can open now must give them access again, through an admin of each
+          confirming their new key.</p>
+      {% elif p.sealing_passkeys %}
+        <p data-testid="reset-vault-key-kept">Their vault key is also sealed by
+          {{ p.other_seals|join:" and " }} ("2skd" is a passphrase and Secret Key, "recovery" a vault recovery code),
+          so they can still open it with that and add a new passkey to it.</p>
+      {% endif %}
+    {% endif %}
+  </li>
+{% endfor %}
+</ul>
+<form method="post">{% csrf_token %}
+  <div>
+  {% for obj in queryset %}
+    <input type="hidden" name="{{ action_checkbox_name }}" value="{{ obj.pk|unlocalize }}">
+  {% endfor %}
+  <input type="hidden" name="action" value="reset_two_step_sign_in">
+  <input type="hidden" name="post" value="yes">
+  <input type="submit" value="Yes, reset two-step sign-in">
+  <a href="#" class="button cancel-link">No, take me back</a>
+  </div>
+</form>
+{% endblock %}

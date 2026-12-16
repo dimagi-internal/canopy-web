@@ -145,6 +145,10 @@
                     {% translate "Recovery Codes" %}
                 {% endslot %}
                 {% slot body %}
+                    <p data-testid="mfa-recovery-codes-help">Your backup if you lose your passkeys or your
+                      authenticator app: each code signs you in once, in place of either. (Not the vault
+                      recovery code in Settings → Security.) Lost every factor and every code? A canopy admin
+                      can reset your two-step sign-in.</p>
                     {% if authenticators.recovery_codes %}
                         {% element p %}
                             {% blocktranslate count unused_count=unused_count %}There is {{ unused_count }} out of {{ total_count }} recovery codes available.{% plural %}There are {{ unused_count }} out of {{ total_count }} recovery codes available.{% endblocktranslate %}
