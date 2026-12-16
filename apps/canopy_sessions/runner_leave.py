@@ -75,8 +75,17 @@ from apps.harness.models import Runner, RunnerAssignment, RunnerLeave, Turn
 from apps.harness.routing import EXECUTING
 from apps.harness.turn_close import close_turn
 
-from . import access, carry_on, control, housekeeping, ownership, placement, staleness
-from . import transfer_requests
+from . import (
+    access,
+    carry_on,
+    control,
+    housekeeping,
+    ownership,
+    placement,
+    staleness,
+    transcript_read,
+    transfer_requests,
+)
 from .models import Session, SessionHandoff
 
 logger = logging.getLogger(__name__)
@@ -105,11 +114,13 @@ BRIEF = ("{source} is being retired, so this conversation was moved here without
 # ---- marking a box leaving -----------------------------------------------------
 
 def start(*, runner: Runner, to_runner: Runner | None, user, note: str = "",
-          time_limit_minutes=UNSET) -> RunnerLeave:
+          time_limit_minutes=UNSET, to_fleet=None, close_quiet_after_days: int | None = None) -> RunnerLeave:
     """Mark `runner` leaving for `to_runner` (None: any runner `user` administers that
-    can take each session). `time_limit_minutes`: how long running work gets before it
-    is stopped; None for no limit, and the default is
-    `RunnerLeave.DEFAULT_TIME_LIMIT_MINUTES`.
+    can take each session; with `to_fleet`, only that fleet's runners of `runner`'s
+    tree, whichever is in service when each session moves). `time_limit_minutes`: how
+    long running work gets before it is stopped; None for no limit, and the default is
+    `RunnerLeave.DEFAULT_TIME_LIMIT_MINUTES`. `close_quiet_after_days`: a session
+    nothing drives that has been quiet longer is closed instead of moved (`_close_if_quiet`).
 
     Starting it again resets what it refused, so those sessions are tried once more; it
     keeps `started_at`. **The limit is changed only by naming one**: a retry that names
@@ -118,6 +129,8 @@ def start(*, runner: Runner, to_runner: Runner | None, user, note: str = "",
 
     Raises ValueError for a target that can never take the box's sessions,
     PermissionError for one `user` does not administer."""
+    if to_fleet is not None and to_runner is not None:
+        raise ValueError("a leave goes to one runner or to a fleet, not both")
     if to_runner is not None:
         if to_runner.pk == runner.pk:
             raise ValueError("a runner cannot leave for itself")
@@ -141,6 +154,7 @@ def start(*, runner: Runner, to_runner: Runner | None, user, note: str = "",
                      "deadline": None if minutes is None else now + dt.timedelta(minutes=minutes)}
         leave, _ = RunnerLeave.objects.update_or_create(runner=runner, defaults={
             "to_runner": to_runner, "to_any": to_runner is None, "started_by": user,
+            "to_fleet": to_fleet, "close_quiet_after_days": close_quiet_after_days,
             "note": (note or "")[:300], "outcomes": {}, "last_drained_at": None,
             # A run stopped before the retry still carries on where it lands; what is
             # forgotten is how long the box was given to stop it.
@@ -148,7 +162,8 @@ def start(*, runner: Runner, to_runner: Runner | None, user, note: str = "",
             **limit,
         })
     logger.info("runner %s leaving for %s, started by %s", runner.name,
-                to_runner.name if to_runner else "any runner", getattr(user, "pk", None))
+                to_runner.name if to_runner else f"fleet {to_fleet.name}" if to_fleet else "any runner",
+                getattr(user, "pk", None))
     return leave
 
 
@@ -295,7 +310,8 @@ def drain_one(leave: RunnerLeave, session: Session) -> dict | None:
     # their message runs on the target — closing it would cancel that message. One cut
     # off is not finished, whatever the housekeeping would say of it.
     waiting = Turn.objects.filter(chat_session=session, status=Turn.QUEUED).exists()
-    if ended == FINISHED and not waiting and (why := _close_if_dead(session)) is not None:
+    if ended == FINISHED and not waiting and (
+            (why := _close_if_dead(session)) is not None or (why := _close_if_quiet(leave, session)) is not None):
         leave.stops.pop(sid, None)
         return {"outcome": CLOSED, "why": why, "to": "", "ended": FINISHED}
     target, why, later = _movable(leave, session)
@@ -465,6 +481,28 @@ def _close_if_dead(session: Session) -> str | None:
     return "already closed" if session.status == Session.ARCHIVED else None
 
 
+def quiet_since(leave: RunnerLeave):
+    """The activity floor below which a session is closed rather than moved, or None."""
+    if leave.close_quiet_after_days is None:
+        return None
+    return timezone.now() - dt.timedelta(days=leave.close_quiet_after_days)
+
+
+def _close_if_quiet(leave: RunnerLeave, session: Session) -> str | None:
+    """Close `session` when it has been quiet longer than the leave's
+    `close_quiet_after_days`, through the reaper's own close (`control.archive_session`:
+    its open turns cancelled, the session archived, its history kept). Why, or None."""
+    floor = quiet_since(leave)
+    if floor is None:
+        return None
+    last = (transcript_read.with_activity(Session.objects.filter(pk=session.pk))
+            .values_list("_activity", flat=True).first())
+    if last is None or last >= floor:
+        return None
+    control.archive_session(session, by=ownership.REAPER, user=leave.started_by)
+    return f"closed, not moved: quiet since {last:%Y-%m-%d} (over {leave.close_quiet_after_days} days)"
+
+
 def _target(leave: RunnerLeave, session: Session) -> tuple[Runner | None, str, bool]:
     """Where `session` goes, or (None, why not, whether to try again later): with
     no runner online to choose from right now, a leave to any runner waits."""
@@ -481,6 +519,9 @@ def _target(leave: RunnerLeave, session: Session) -> tuple[Runner | None, str, b
         if placement._placeable_runner(session, str(r.pk)) is not None:
             return r, "", False
     if not candidates:
+        if leave.to_fleet_id:
+            return None, (f"no runner of fleet {leave.to_fleet.name} for this tree is online to take "
+                          "it right now — it moves when one is"), True
         return None, ("no other runner its starter administers is online to take it right "
                       "now — it moves when one is"), True
     first = candidates[0]
@@ -498,6 +539,14 @@ def _candidates(leave: RunnerLeave, session: Session) -> list[Runner]:
                         .select_related("owner", "fleet"))
             if r.live_status == Runner.ONLINE and not r.directed_only()
             and (r.fleet_id is None or r.power == Runner.POWER_ON)]
+    if leave.to_fleet_id:
+        from apps.harness import fleet_retire  # noqa: PLC0415 — fleet_retire reaches fleets
+
+        try:
+            holder = fleet_retire.holder_for(leave.to_fleet, source)
+        except fleet_retire.RetireRefusedError:
+            return []  # the fleet no longer serves the tree: nothing to move onto
+        rows = [r for r in rows if fleet_retire.serves_tree_of(r, holder)]
     mine = harness_runners.administered_runner_ids(leave.started_by, rows)
     rows = [r for r in rows if r.pk in mine or (source.owner_id and r.owner_id == source.owner_id)]
     ranks: dict = {}
@@ -576,6 +625,8 @@ def report(leave: RunnerLeave) -> dict:
         "runner": runner.name, "leaving": True,
         "to_runner": leave.to_runner.name if leave.to_runner_id else "",
         "to_any": leave.to_any,
+        "to_fleet": leave.to_fleet.name if leave.to_fleet_id else "",
+        "close_quiet_after_days": leave.close_quiet_after_days,
         "started_by": getattr(leave.started_by, "email", "") or "",
         "started_at": leave.started_at, "note": leave.note,
         "last_drained_at": leave.last_drained_at,

@@ -10,9 +10,8 @@ from canopy_sdk import contract
 from ninja import Schema
 from pydantic import Field
 
-from .. import canopy_release
+from .. import canopy_release, runner_refresh
 from .. import clis as cli_vocab
-from .. import runner_refresh
 from ..runner_requirements import is_sensitive_data_box
 
 
@@ -882,6 +881,10 @@ class RunnerLeaveOut(Schema):
     leaving: bool
     to_runner: str = ""
     to_any: bool = False
+    # The fleet whose runners of this runner's tree take its sessions ("" when not one).
+    to_fleet: str = ""
+    # Sessions quiet longer than this many days are closed rather than moved (null: none are).
+    close_quiet_after_days: int | None = None
     started_by: str = ""
     started_at: dt.datetime | None = None
     note: str = ""
@@ -907,6 +910,53 @@ class RunnerLeaveOut(Schema):
     done: bool = False
     summary: str = ""
     sessions: list[RunnerLeaveSessionOut] = []
+
+
+class RetireIntoFleetIn(Schema):
+    fleet_id: uuid.UUID
+    # True: change nothing and answer what would change.
+    dry_run: bool = False
+    # Sessions quiet longer than this many days are closed (history kept) instead of
+    # moved. Left out: every open session moves.
+    close_quiet_after_days: int | None = Field(None, ge=1, le=3650)
+    # As for a leave: minutes running work gets before it is stopped and carried on.
+    time_limit_minutes: int | None = Field(None, ge=0, le=7 * 24 * 60)
+    note: str = ""
+
+
+class RetireIntoFleetRouteOut(Schema):
+    # workspace_order, agent_order or agent_rule.
+    kind: str
+    workspace: str = ""
+    agent: str = ""
+    source: str = ""
+    actor: str = ""
+    rank: int = 0
+    enabled: bool = True
+    strict: bool = False
+    # moved (the fleet takes the runner's place) or merged (the fleet was already there).
+    action: str = ""
+    why: str = ""
+
+
+class RetireIntoFleetOut(Schema):
+    runner: str
+    fleet: str
+    # The workspace whose tree the fleet serves for this runner.
+    tree: str
+    dry_run: bool
+    counts: dict[str, int] = {}
+    routes: list[RetireIntoFleetRouteOut] = []
+    # References in another organisation's tree, left where they are.
+    skipped: list[RetireIntoFleetRouteOut] = []
+    pinned_turns: int = 0
+    # Open sessions on the runner, and of them those quiet past close_quiet_after_days.
+    open_sessions: int = 0
+    quiet_sessions: int = 0
+    # The fleet's runners of the tree that can take sessions now.
+    fleet_runners: list[str] = []
+    # The runner's leave, once started (not on a dry run).
+    leave: RunnerLeaveOut | None = None
 
 
 class HeartbeatIn(Schema):

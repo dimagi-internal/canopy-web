@@ -2,16 +2,20 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 
 from django.db import transaction
 from django.http import HttpRequest
+from django.utils import timezone
 from ninja.errors import HttpError
 
 from apps.api.route_gates import gate
 from apps.workspaces import teams
 
 from . import (
+    fleet_retire,
+    fleets,
     services,
 )
 from .api import (  # noqa: E402
@@ -22,12 +26,16 @@ from .api_runners import _with_roots
 from .models import (
     Runner,
     RunnerAssignment,
+    RunnerFleet,
+    RunnerFleetTree,
     RunnerLeave,
     Turn,
     WorkspaceRunnerOrder,
 )
 from .schemas import (
     PauseIn,
+    RetireIntoFleetIn,
+    RetireIntoFleetOut,
     RetireOut,
     RunnerLeaveIn,
     RunnerLeaveOut,
@@ -282,3 +290,89 @@ def cancel_runner_leave(request: HttpRequest, runner_id: uuid.UUID):
     runner = runner_or_404(request, runner_id)
     runner_leave.cancel(runner)
     return {"runner": runner.name, "leaving": False}
+
+
+@router.post("/runners/{runner_id}/retire-into-fleet", response=RetireIntoFleetOut)
+@gate("runner", setting=True)
+def retire_runner_into_fleet(request: HttpRequest, runner_id: uuid.UUID, payload: RetireIntoFleetIn):
+    """Move everything that routes to this runner onto a runner fleet, so its machine
+    can be retired: every workspace runner order, agent runner order and agent runner
+    rule (per source and person) in the runner's tree that names it names the fleet
+    instead, at the same rank, strict staying strict. Where the fleet is already in
+    that list or rule, the two become one row (the better rank). The fleet's runners
+    are routed as the fleet, so the rows follow its machines as they are replaced.
+
+    Then the runner starts leaving for the fleet (as `POST …/leave`): it claims nothing
+    new, queued turns pinned to it are released, and each open session moves to the
+    fleet's runner of this tree in service when it moves. With
+    `close_quiet_after_days`, a session nothing drives that has been quiet longer is
+    closed instead (its history kept). The leave's clock does the moving;
+    `GET …/leave` reports it and says `done` once the box can be terminated.
+
+    `dry_run` changes nothing and answers the same list. A reference in another
+    organisation's tree is left in place and listed in `skipped`.
+
+    For whoever administers the runner, owns the fleet (or the fleet's tree for this
+    organisation) and may decide routing at the tree's root. 404 for a fleet you
+    cannot see; 403 without the rest; 422 when the fleet serves none of the
+    organisations the runner serves."""
+    from apps.canopy_sessions import runner_leave, transcript_read  # noqa: PLC0415 — canopy_sessions imports harness
+    from apps.canopy_sessions.models import Session  # noqa: PLC0415 — canopy_sessions imports harness
+
+    runner = runner_or_404(request, runner_id)
+    fleet = RunnerFleet.objects.select_related("owner").filter(pk=payload.fleet_id).first()
+    if fleet is None:
+        raise HttpError(404, "fleet not found")
+    try:
+        holder = fleet_retire.holder_for(fleet, runner)
+    except fleet_retire.RetireRefusedError as exc:
+        if request.user.pk != fleet.owner_id:
+            raise HttpError(404, "fleet not found") from exc
+        raise HttpError(422, str(exc)) from exc
+    why = fleet_retire.may_retire(request.user, runner, fleet, holder)
+    if why:
+        if request.user.pk not in {fleet.owner_id, getattr(holder, "owner_id", None)} and not (
+                isinstance(holder, RunnerFleetTree) and fleets.is_tree_admin(request.user, holder)):
+            raise HttpError(404, "fleet not found")
+        raise HttpError(403, why)
+    try:
+        plan = fleet_retire.plan(runner, fleet)
+    except fleet_retire.RetireRefusedError as exc:
+        raise HttpError(422, str(exc)) from exc
+
+    opened = runner_leave.open_sessions(runner)
+    quiet = 0
+    if payload.close_quiet_after_days is not None:
+        floor = timezone.now() - dt.timedelta(days=payload.close_quiet_after_days)
+        quiet = (transcript_read.with_activity(Session.objects.filter(pk__in=opened.values("pk")))
+                 .filter(_activity__lt=floor)
+                 .exclude(pk__in=Turn.objects.filter(status=Turn.QUEUED, chat_session__isnull=False)
+                          .values("chat_session_id")).count())
+    members = [m.name for m in fleets._members_of(holder).exclude(status=Runner.RETIRED)
+               if m.live_status == Runner.ONLINE and m.power == Runner.POWER_ON]
+    out = {
+        "runner": runner.name, "fleet": fleet.name, "tree": fleets.tree_root(holder.workspace_id),
+        "dry_run": payload.dry_run, "counts": plan.counts(), "routes": plan.changes,
+        "skipped": plan.skipped, "pinned_turns": fleet_retire.pinned_turns(runner),
+        "open_sessions": opened.count(), "quiet_sessions": quiet, "fleet_runners": sorted(members),
+    }
+    if payload.dry_run:
+        from apps.events import audit  # noqa: PLC0415 — events imports harness
+
+        audit.note_change(scope=f"runner:{runner.name} retire into fleet", before=None, after=None)
+        return out
+    fleet_retire.apply(plan)
+    try:
+        leave = runner_leave.start(
+            runner=runner, to_runner=None, to_fleet=fleet, user=request.user,
+            note=payload.note or f"retired into fleet {fleet.name}",
+            close_quiet_after_days=payload.close_quiet_after_days,
+            **({} if payload.time_limit_minutes is None else
+               {"time_limit_minutes": payload.time_limit_minutes or None}))
+    except PermissionError as exc:
+        raise HttpError(403, str(exc)) from exc
+    except ValueError as exc:
+        raise HttpError(422, str(exc)) from exc
+    runner_leave.unpin(leave)
+    out["leave"] = _leave_out(request, runner_leave.report(leave))
+    return out

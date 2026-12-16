@@ -17063,6 +17063,46 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runners/{runner_id}/retire-into-fleet": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Retire Runner Into Fleet
+         * @description Move everything that routes to this runner onto a runner fleet, so its machine
+         *     can be retired: every workspace runner order, agent runner order and agent runner
+         *     rule (per source and person) in the runner's tree that names it names the fleet
+         *     instead, at the same rank, strict staying strict. Where the fleet is already in
+         *     that list or rule, the two become one row (the better rank). The fleet's runners
+         *     are routed as the fleet, so the rows follow its machines as they are replaced.
+         *
+         *     Then the runner starts leaving for the fleet (as `POST …/leave`): it claims nothing
+         *     new, queued turns pinned to it are released, and each open session moves to the
+         *     fleet's runner of this tree in service when it moves. With
+         *     `close_quiet_after_days`, a session nothing drives that has been quiet longer is
+         *     closed instead (its history kept). The leave's clock does the moving;
+         *     `GET …/leave` reports it and says `done` once the box can be terminated.
+         *
+         *     `dry_run` changes nothing and answers the same list. A reference in another
+         *     organisation's tree is left in place and listed in `skipped`.
+         *
+         *     For whoever administers the runner, owns the fleet (or the fleet's tree for this
+         *     organisation) and may decide routing at the tree's root. 404 for a fleet you
+         *     cannot see; 403 without the rest; 422 when the fleet serves none of the
+         *     organisations the runner serves.
+         */
+        readonly post: operations["retire_runner_into_fleet"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/fleet-hold": {
         readonly parameters: {
             readonly query?: never;
@@ -52697,6 +52737,13 @@ export interface components {
              */
             readonly to_any: boolean;
             /**
+             * To Fleet
+             * @default
+             */
+            readonly to_fleet: string;
+            /** Close Quiet After Days */
+            readonly close_quiet_after_days?: number | null;
+            /**
              * Started By
              * @default
              */
@@ -52841,6 +52888,127 @@ export interface components {
             readonly note: string;
             /** Time Limit Minutes */
             readonly time_limit_minutes?: number | null;
+        };
+        /** RetireIntoFleetOut */
+        readonly RetireIntoFleetOut: {
+            /** Runner */
+            readonly runner: string;
+            /** Fleet */
+            readonly fleet: string;
+            /** Tree */
+            readonly tree: string;
+            /** Dry Run */
+            readonly dry_run: boolean;
+            /**
+             * Counts
+             * @default {}
+             */
+            readonly counts: {
+                readonly [key: string]: number;
+            };
+            /**
+             * Routes
+             * @default []
+             */
+            readonly routes: readonly components["schemas"]["RetireIntoFleetRouteOut"][];
+            /**
+             * Skipped
+             * @default []
+             */
+            readonly skipped: readonly components["schemas"]["RetireIntoFleetRouteOut"][];
+            /**
+             * Pinned Turns
+             * @default 0
+             */
+            readonly pinned_turns: number;
+            /**
+             * Open Sessions
+             * @default 0
+             */
+            readonly open_sessions: number;
+            /**
+             * Quiet Sessions
+             * @default 0
+             */
+            readonly quiet_sessions: number;
+            /**
+             * Fleet Runners
+             * @default []
+             */
+            readonly fleet_runners: readonly string[];
+            readonly leave?: components["schemas"]["RunnerLeaveOut"] | null;
+        };
+        /** RetireIntoFleetRouteOut */
+        readonly RetireIntoFleetRouteOut: {
+            /** Kind */
+            readonly kind: string;
+            /**
+             * Workspace
+             * @default
+             */
+            readonly workspace: string;
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+            /**
+             * Source
+             * @default
+             */
+            readonly source: string;
+            /**
+             * Actor
+             * @default
+             */
+            readonly actor: string;
+            /**
+             * Rank
+             * @default 0
+             */
+            readonly rank: number;
+            /**
+             * Enabled
+             * @default true
+             */
+            readonly enabled: boolean;
+            /**
+             * Strict
+             * @default false
+             */
+            readonly strict: boolean;
+            /**
+             * Action
+             * @default
+             */
+            readonly action: string;
+            /**
+             * Why
+             * @default
+             */
+            readonly why: string;
+        };
+        /** RetireIntoFleetIn */
+        readonly RetireIntoFleetIn: {
+            /**
+             * Fleet Id
+             * Format: uuid
+             */
+            readonly fleet_id: string;
+            /**
+             * Dry Run
+             * @default false
+             */
+            readonly dry_run: boolean;
+            /** Close Quiet After Days */
+            readonly close_quiet_after_days?: number | null;
+            /** Time Limit Minutes */
+            readonly time_limit_minutes?: number | null;
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
         };
         /** FleetHoldOut */
         readonly FleetHoldOut: {
@@ -87742,6 +87910,32 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["RunnerLeaveOut"];
+                };
+            };
+        };
+    };
+    readonly retire_runner_into_fleet: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RetireIntoFleetIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RetireIntoFleetOut"];
                 };
             };
         };
