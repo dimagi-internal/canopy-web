@@ -25517,6 +25517,17 @@ export interface components {
             readonly provider: string;
             /** Title */
             readonly title: string;
+            /**
+             * Must Be
+             * @description The address this sign-in must be (mine), when the browser signs it in with the browser's own account (`Provider.browser_account_switch`); null when it names no address.
+             */
+            readonly must_be?: string | null;
+            /**
+             * Switch Account
+             * @description How I change which account the browser signs in with, when it is the browser's own.
+             * @default
+             */
+            readonly switch_account: string;
         };
         /** ConnectionChoicesOut */
         readonly ConnectionChoicesOut: {

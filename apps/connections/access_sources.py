@@ -273,7 +273,8 @@ class BrowserSource:
                                                             "sign-in allows.")
             again.connect_again = True
             return again
-        return services.ConnectionError("wrong_account", f"{e} Sign in to {name} as yourself.")
+        switch = providers.get_class(provider).browser_account_switch or f"Sign in to {name} as yourself."
+        return services.ConnectionError("wrong_account", f"{e} {switch}")
 
     @staticmethod
     def _ended(provider: str) -> services.ConnectionError:

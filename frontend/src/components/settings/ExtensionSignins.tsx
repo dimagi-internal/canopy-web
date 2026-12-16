@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { BrowserHomeApp } from '@/api/workspaceApps'
+import type { BrowserSigninChoice } from '@/connections/choices'
 import { myExtension } from '@/connections/credentialSource'
 import { BrowserError } from '@/ext/extensionBridge'
 import type { ExtensionClient, ProviderStatus, SigninStatus } from '@/ext/extensionClient'
 
 /** A provider canopy-web lets a person sign in to in the browser (`browser_signins` on their choices). */
-export interface BrowserSignin { provider: string; title: string }
+export type BrowserSignin = BrowserSigninChoice
+
+/** The account a signed-in row names, when it is not the one it must be (`must_be`): else null. */
+export function otherAccount(s: BrowserSignin, row: ProviderStatus): string | null {
+  const account = (row.account ?? '').trim().toLowerCase()
+  if (!row.signedIn || !s.must_be || !account) return null
+  return account === s.must_be.toLowerCase() ? null : account
+}
 
 /** Where the extension is installed from: its store page, by the first id this canopy talks to. */
 export function installUrl(ids: readonly string[]): string | null {
@@ -92,6 +100,7 @@ export function ExtensionSignins({ client = myExtension, readOnly = false, exten
         const unset = notSetUp.has(s.provider)
         const waiting = busy.has(s.provider)
         const users = usedBy(s.provider)
+        const other = unset ? null : otherAccount(s, row)
         return (
           <div key={s.provider} className="flex items-start justify-between gap-3 text-[13px]" data-testid={`signin-${s.provider}`}>
             <div className="min-w-0 flex-1">
@@ -105,6 +114,11 @@ export function ExtensionSignins({ client = myExtension, readOnly = false, exten
               </div>
               {row.signedIn && !unset && (
                 <div className="truncate text-[12px] text-muted-foreground" title={row.account}>{row.account || 'your account'}</div>
+              )}
+              {other && (
+                <div className="text-[12px] text-destructive" data-testid={`signin-${s.provider}-other-account`}>
+                  This is {other}, not your account ({s.must_be}), so your apps can't use it. {s.switch_account}
+                </div>
               )}
               {unset && (
                 <div className="text-[12px] text-muted-foreground">
