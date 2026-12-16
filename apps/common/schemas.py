@@ -94,6 +94,14 @@ class MeOut(StrictModel):
             "memory page still shows it, to download or delete."
         ),
     )
+    landing: str | None = Field(
+        default=None,
+        description=(
+            "Where `/` and `/home` take you, when it is not Home: the one app you are in, "
+            "`/w/<ws>/apps/<key>/`, when your only standing is one app-member scope with one "
+            "app. Null for everyone else."
+        ),
+    )
     passkeys_here: bool = Field(
         default=True,
         description=(

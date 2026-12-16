@@ -28,6 +28,7 @@ from apps.contacts.models import Person
 from apps.harness.models import RunnerAppPreference
 from apps.realtime.models import PresencePreference, show_presence_for
 from apps.workspaces import permissions as perms
+from apps.workspaces import services as wsvc
 from apps.workspaces.login_gate import can_create_workspace
 from apps.workspaces.models import Workspace
 
@@ -61,6 +62,7 @@ def me(request: HttpRequest) -> MeOut:
         memory_enabled=memory_enabled,
         memory_paused=memory_paused,
         passkeys_here=not is_machine(request),
+        landing=wsvc.app_landing(user),
     )
 
 

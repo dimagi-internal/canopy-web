@@ -171,6 +171,9 @@ Below, "guest" is the code's word for an app member.
   members page and an app's `pages/WorkspaceAppMembers.tsx`), offering only the roles
   `workspace_apps.access.app_member_roles` allows. The invite email, the `/invite/<token>` page (`InvitePreviewOut.apps`) and the landing after accepting
   name the app, not the workspace.
+* **Where they land.** A person whose ONLY standing is one app-member scope naming one app opens that app at `/`
+  and `/home` (`apps/workspaces/services.py::app_landing`, carried on `/api/me/` as `MeOut.landing`; the shell's
+  `RootRedirect` and `HomeRoute` follow it, never a copy of the rule). Anyone else lands on Home.
 * **One app at a time.** `PUT`/`DELETE /api/workspaces/{slug}/members/{user_id}/apps/{app_key}`
   (`services.set_app_member_app`) puts an app member in one app at an app role, or takes them out of it, leaving
   their other apps; the PUT needs the same rights as inviting. Out of their last app they are removed from the

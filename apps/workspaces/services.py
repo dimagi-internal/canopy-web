@@ -26,6 +26,7 @@ from django.utils import timezone
 
 from apps.api.errors import ProblemError
 
+from . import links
 from .models import (
     MAX_DEPTH,
     Workspace,
@@ -463,6 +464,24 @@ def guest_scopes(user) -> dict[str, dict]:
         return {}
     full = member_roles(user)
     return {slug: scope or {} for slug, scope in rows.items() if slug not in full}
+
+
+def app_landing(user) -> str | None:
+    """The page `/` and `/home` open for `user`, when that is not Home: their one app.
+
+    When a person's ONLY standing anywhere is one app-member scope naming exactly one app,
+    that app is all of canopy they can use, so they land in it (`/w/<ws>/apps/<key>/`).
+    Anyone with a full membership, or app-member standing in more than one app or workspace,
+    gets None (Home). The one rule for the landing: the shell's `/` and `/home` read it from
+    `/api/me/` (`MeOut.landing`), never a copy of it."""
+    scopes = guest_scopes(user)
+    if len(scopes) != 1 or member_roles(user):
+        return None
+    slug, scope = next(iter(scopes.items()))
+    apps = [k for k, role in (scope.get("apps") or {}).items() if isinstance(role, str) and role]
+    if len(apps) != 1:
+        return None
+    return links.scoped_path(slug, f"/apps/{apps[0]}/")
 
 
 def has_role_at_least(user, workspace, minimum: str) -> bool:
