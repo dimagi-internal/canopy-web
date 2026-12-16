@@ -640,3 +640,35 @@ class MemberLearningModeChangeOut(StrictModel):
     member: MemberLearningModeOut
     changed: list[str] = Field(description="The workspaces it was turned on or off in by this call; empty when "
                                            "nothing changed.")
+
+
+# ---- direct sessions included in coaching (apps/contacts/coaching_inclusions.py) --------------------------
+
+class DirectSessionOut(StrictModel):
+    turn_id: uuid.UUID = Field(description="The direct turn: read its transcript with "
+                                           "`GET /api/harness/turns/{turn_id}/messages`.")
+    agent: str = Field(description="The agent's slug.")
+    agent_name: str
+    workspace: str = Field(description="The agent's workspace.")
+    started_at: dt.datetime
+    last_activity_at: dt.datetime = Field(description="Its finish, its transcript's last upload or its last "
+                                                      "renewal, whichever is latest.")
+    status: str = Field(description="The turn's status (`running` while the session is open).")
+    title: str = Field(description="The title the agent reported for it, when it did.")
+    folder: str = Field(description="The folder the session was opened in (its last part).")
+    part: int = Field(description="Which turn of its Claude session this is, oldest first: a session resumed "
+                                  "after its turn ended has several.")
+    parts: int = Field(description="How many turns its Claude session has.")
+    included: bool = Field(description="Whether you included it in coaching.")
+
+
+class DirectSessionsOut(StrictModel):
+    learning_mode: bool = Field(description="Whether you are in learning mode: a coach reads the sessions you "
+                                            "included only while it is on.")
+    sessions: list[DirectSessionOut] = Field(description="Your direct sessions with agents, newest first. "
+                                                         "None is included unless you include it.")
+
+
+class CoachDirectSessionsOut(StrictModel):
+    sessions: list[DirectSessionOut] = Field(description="The direct sessions this person included that you may "
+                                                         "read now, newest first.")

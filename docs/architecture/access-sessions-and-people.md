@@ -154,6 +154,30 @@ session is sensitive, canopy holds none of the session's messages, or `turn_cont
 on the agent. Any access opens it, `read_only` too, because that profile is narrower than read mode. The
 coach needs no membership of the session's workspace: it reads as the person.
 
+## Direct sessions a person includes in coaching
+
+A direct turn (`Turn.ORIGIN_LOCAL`, `harness/local_turns.py`) is a person's own Claude Code session that used
+an agent. Its transcript is the turn's (`TurnTranscript`), never a `Session`'s, so no session leg, coaching
+included, reaches it. **Nothing of it is ever included automatically.** The person includes one at a time on
+Settings → Learning (`apps/contacts/coaching_inclusions.py`, `PUT`/`DELETE /api/people/me/coaching/direct-sessions/{turn_id}`):
+a `CoachingInclusion` per (person, turn), on their audit and the settings audit. Only their own direct turns
+with a transcript are offered (`coaching_inclusions.candidates`), never a sensitive one; anything else is
+"not found", and an inclusion opens nothing by itself.
+
+* **The coach's read is one separate leg** (`canopy_sessions/access.py::coach_readable_direct_turns`, asked
+  by `harness/turn_access.py::_coach_reads_direct_turn` before every other leg of `can_read_turn_log`). All
+  must hold: a live inclusion by the turn's initiator; the person among `review_grantors` (so every asker
+  rule of leg 5 applies unchanged, and a turn nobody asked for that names no one reads none, as `_coach_q`);
+  the agent's workspace in `coach_scope`; `coaching_allows` for their consent there; its conversation, if
+  any, not taken out of learning; never sensitive (`access.direct_turn_is_sensitive`). It is the one leg a
+  coaching turn dispatched `reads_for` a person reads past its reach with, and only that person's included
+  turns. The tenant gate before the turn routes still applies.
+* **What the coach uses:** the roster of what it may read now
+  (`GET /api/people/session-reviewers/granted-to-me/{person_id}/direct-sessions/`, `coaching_inclusions.included_for_coach`,
+  the same leg), then the turn's content routes (`harness/api_turns.py::read_turn_messages`).
+* **Ending it** (`DELETE`, or learning mode off) refuses the next read; it cannot take back what was read.
+  `tests/test_coaching_direct_sessions.py`.
+
 ## Who is in a session
 
 A session is visible to the people who were in the conversation where it happened, plus

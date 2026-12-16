@@ -1050,6 +1050,9 @@ class PersonAuditEvent(models.Model):
         # `session_reviewers.py`): let in, and let go.
         "sessionReviewer.granted", "sessionReviewer.revoked",
         "sessionReviewAsk.asked", "sessionReviewAsk.withdrawn",
+        # One direct turn the person included in coaching, or took back (`coaching_inclusions.py`);
+        # the turn's id in `detail`, nothing else about it.
+        "coachingInclusion.included", "coachingInclusion.excluded",
         # The person deleted the stored words of one of their sessions: the session's
         # id in `detail`, nothing else about it (`session_reviewers`).
         "session.contentDeleted",

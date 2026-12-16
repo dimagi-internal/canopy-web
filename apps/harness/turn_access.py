@@ -15,7 +15,9 @@ Content is readable by:
 * the human whose runner claimed it (they ran it on their box);
 * a workspace admin or owner (`LOGS_READ`);
 * for a chat turn, anyone who may read that chat (`canopy_sessions.access`) —
-  and ONLY them: a chat is private to its people, which no role overrides.
+  and ONLY them: a chat is private to its people, which no role overrides;
+* for a DIRECT turn (`ORIGIN_LOCAL`) its person included in coaching, a coach that may
+  read that person now (`_coach_reads_direct_turn`); never one not included.
 
 A turn raised from a task in a PERSONAL project is read only by that project's readers
 (`agents.services.may_read_project`): none of the people above reach past it, because
@@ -137,6 +139,21 @@ def refusal_reason(user, turn) -> str:
             "(logs.read) - your role in this workspace does not include that")
 
 
+def _coach_reads_direct_turn(user, turn, memo: dict) -> bool:
+    """The coaching leg for a DIRECT turn its person included in coaching, and nothing wider
+    (`canopy_sessions.access.coach_readable_direct_turns`: a live `CoachingInclusion`, the person among
+    the coach's `review_grantors`, the agent's workspace in `coach_scope`, their consent allowing it,
+    never sensitive). It is the one leg that reads past a reach, and only for that: a coaching turn
+    dispatched `reads_for` that person reads the direct turns they included, and no one else's. Every
+    other leg below is unchanged. A caller who coaches nothing pays one query per list (`memo`)."""
+    from apps.canopy_sessions import access as session_access  # noqa: PLC0415 — sessions import the harness
+
+    key = ("coach-scope",)
+    if key not in memo:
+        memo[key] = bool(session_access.coach_scope(user))
+    return memo[key] and session_access.coach_reads_direct_turn(user, turn)
+
+
 def can_read_turn_log(user, turn, _memo: dict | None = None) -> bool:
     """Who may read a turn's LOG — the people listed above — whether or not the turn
     is sensitive. Ask it only where what is served holds no words: a sensitive
@@ -147,6 +164,8 @@ def can_read_turn_log(user, turn, _memo: dict | None = None) -> bool:
     memo = _memo if _memo is not None else {}
     from apps.canopy_sessions import access as session_access  # noqa: PLC0415 — sessions import the harness
 
+    if turn.origin == turn.ORIGIN_LOCAL and _coach_reads_direct_turn(user, turn, memo):
+        return True
     # A request held to a reach (a caller token, a turn scoped to one grantor): none of the legs
     # below are its to use outside that reach, whoever it reads as, a project's reader included.
     held = session_access.reach_of(user) is not None

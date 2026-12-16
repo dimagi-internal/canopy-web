@@ -754,6 +754,7 @@ WORDS = {  # holds what was said: emptied (or dropped) by `content_deletion`
 }
 IDS_ONLY = {  # ids, switches and timestamps; nothing anyone said
     "canopy_sessions.SessionParticipant", "canopy_sessions.JoinRequest", "canopy_sessions.SessionReviewAsk",
+    "canopy_sessions.CoachingInclusion",  # a person's yes to coaching one direct turn: who, which turn, when
     "harness.TurnAgentToken",
     # who owns a child, and the dispatcher's one-line reason for a handoff; nothing said in it
     "canopy_sessions.SessionOwnershipEvent",

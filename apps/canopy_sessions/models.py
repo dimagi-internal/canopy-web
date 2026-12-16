@@ -446,6 +446,30 @@ class SessionReviewAsk(models.Model):
                                                name="session_review_ask_one")]
 
 
+class CoachingInclusion(models.Model):
+    """A person including ONE of their own direct turns (a Claude Code session of theirs that used an
+    agent, `harness.local_turns`, `Turn.ORIGIN_LOCAL`) in coaching. Nothing of a direct turn is ever
+    included by default: no row, no coach read.
+
+    Only the person makes or ends it (`apps/contacts/coaching_inclusions.py`), and it opens nothing by
+    itself: a coach reads the turn only while every condition of `access.coach_reads_direct_turn` holds
+    (the person in learning mode and among `review_grantors`, the agent's workspace in `coach_scope`,
+    their consent allowing coaching there, never sensitive). One live row per (person, turn); ending it
+    sets `revoked_at`, and the coach's next read is refused."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name="coaching_inclusions")
+    turn = models.ForeignKey("harness.Turn", on_delete=models.CASCADE, related_name="coaching_inclusions")
+    created_at = models.DateTimeField(auto_now_add=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "canopy_sessions_coaching_inclusion"
+        ordering = ["-created_at", "-pk"]
+        constraints = [models.UniqueConstraint(fields=["user", "turn"], condition=models.Q(revoked_at__isnull=True),
+                                               name="coaching_inclusion_one_live")]
+
+
 class SessionParticipant(models.Model):
     """Durable membership + role in a session (SP3 multiplayer). Presence — who is
     here *right now* — is ephemeral and lives in the cache (apps/canopy_sessions/presence.py);

@@ -32,16 +32,27 @@ from apps.passkeys import stepup
 from apps.tokens import kinds
 from apps.workspaces import services as wsvc
 
-from . import address_proof, hcp, learning_mode, people, session_review_asks, session_reviewers, viewers
+from . import (
+    address_proof,
+    coaching_inclusions,
+    hcp,
+    learning_mode,
+    people,
+    session_review_asks,
+    session_reviewers,
+    viewers,
+)
 from . import services as contact_services
 from .models import MemoryCollection, Person, PersonAccess, PersonAddress, PersonFact, PersonGrant
 from .people_schemas import (
     AgentGrantIn,
     AgentMemoryIn,
     AgentMemoryOut,
+    CoachDirectSessionsOut,
     ConfirmAddressIn,
     DefaultAgentIn,
     DefaultAgentOut,
+    DirectSessionsOut,
     GrantCollectionIn,
     LearningModeIn,
     LearningModeOut,
@@ -1195,6 +1206,40 @@ def set_my_learning_mode(request: HttpRequest, payload: LearningModeIn) -> dict:
     return learning_mode.set_mine(request.user, on=payload.on)
 
 
+@router.get("/me/coaching/direct-sessions/", response=DirectSessionsOut,
+            summary="Your direct sessions with agents, and which you included in coaching")
+@gate("self")  # only the person: never an agent's login or a caller token
+def list_my_direct_sessions(request: HttpRequest) -> dict:
+    """The sessions you opened with an agent in your own Claude Code (direct turns), newest first, and
+    whether each is included in coaching. None is included unless you include it. Never a sensitive one.
+    Only you see this."""
+    _the_person_themself(request)
+    return coaching_inclusions.state(request.user)
+
+
+@router.put("/me/coaching/direct-sessions/{turn_id}", response={200: DirectSessionsOut, **refusals(404)},
+            summary="Include one of your direct sessions in coaching")
+@gate("self", setting=True)  # who may read this session
+def include_my_direct_session(request: HttpRequest, turn_id: uuid.UUID) -> dict:
+    """Your act: your coaches may read this one session, read-only, while you are in learning mode and
+    your learning consent allows coaching in its agent's workspace. It contains what the agent read in it.
+    Never a sensitive one. On your audit. Not found for anything that is not one of your direct sessions."""
+    person = _the_person_themself(request)
+    coaching_inclusions.include(person, turn_id, user=request.user)
+    return coaching_inclusions.state(request.user)
+
+
+@router.delete("/me/coaching/direct-sessions/{turn_id}", response={200: DirectSessionsOut, **refusals(404)},
+               summary="Take one of your direct sessions out of coaching")
+@gate("self", setting=True)  # who may read this session
+def exclude_my_direct_session(request: HttpRequest, turn_id: uuid.UUID) -> dict:
+    """At once: a coach's next read of this session is refused. It cannot take back what was already read.
+    On your audit. Only you can do this."""
+    person = _the_person_themself(request)
+    coaching_inclusions.exclude(person, turn_id, user=request.user)
+    return coaching_inclusions.state(request.user)
+
+
 def _session_for_review(request: HttpRequest, session_id: uuid.UUID):
     from apps.canopy_sessions import access  # noqa: PLC0415 — as this module's other lazy imports
 
@@ -1251,6 +1296,16 @@ def list_session_granters(request: HttpRequest) -> dict:
                         "display_name": g.user.get_full_name() or g.user.username,
                         "granted_at": g.created_at}
                        for g in session_reviewers.granted_to(request.user)]}
+
+
+@router.get("/session-reviewers/granted-to-me/{person_id}/direct-sessions/", response=CoachDirectSessionsOut,
+            summary="The direct sessions a person included in coaching, that this coach may read now")
+@gate("authenticated")  # empty unless the caller is a coach (an agent's own login in its turn) that may read them
+def list_granter_direct_sessions(request: HttpRequest, person_id: int) -> dict:
+    """For a coach: the direct sessions (a person's own Claude Code sessions with an agent) this person
+    included in coaching that this coach may read now, by the same rule the turn routes ask. Read one with
+    `GET /api/harness/turns/{turn_id}/messages`. Anyone else, or a person who included none, gets an empty list."""
+    return {"sessions": coaching_inclusions.included_for_coach(request.user, person_id)}
 
 
 def _page_of(request: HttpRequest, person_id: int) -> Person:

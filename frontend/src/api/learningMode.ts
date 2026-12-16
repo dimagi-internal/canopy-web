@@ -31,3 +31,20 @@ export async function setMemberLearningMode(slug: string, userId: number, on: bo
   })
   return unwrap(res, 'Failed to change their learning mode') as MemberLearningModeChange
 }
+
+export type DirectSessions = components['schemas']['DirectSessionsOut']
+export type DirectSession = components['schemas']['DirectSessionOut']
+
+/** Your direct sessions with agents (your own Claude Code), and which you included in coaching. */
+export async function listMyDirectSessions(): Promise<DirectSessions> {
+  return unwrap(await apiV2.GET('/api/people/me/coaching/direct-sessions/'), 'Failed to load your direct sessions') as DirectSessions
+}
+
+/** Your act: include one direct session in coaching, or take it out. */
+export async function setMyDirectSessionIncluded(turnId: string, included: boolean): Promise<DirectSessions> {
+  const params = { params: { path: { turn_id: turnId } } }
+  const res = included
+    ? await apiV2.PUT('/api/people/me/coaching/direct-sessions/{turn_id}', params)
+    : await apiV2.DELETE('/api/people/me/coaching/direct-sessions/{turn_id}', params)
+  return unwrap(res, 'Failed to change this session') as DirectSessions
+}
