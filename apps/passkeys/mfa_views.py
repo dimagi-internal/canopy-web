@@ -12,18 +12,26 @@
   Security lists — beside the authenticator app and recovery codes, with "Add a passkey".
   That button runs `/api/passkeys/register/*`, the two API calls an unfinished session may
   make (`mfa_enforcement._ALLOWED_EXACT`); registering completes the session
-  (`mfa_enforcement.record_passkey_enrolment`).
+  (`mfa_enforcement.record_passkey_enrolment`). Recovery codes are offered once the person
+  has either factor (`second_factor.CanopyMFAAdapter.is_mfa_enabled`), a passkey included.
+- **Deactivating the authenticator app** (`deactivate_totp`) keeps the recovery codes while
+  a passkey remains for them to back up.
 """
 from __future__ import annotations
 
 import json
 import logging
 
+from allauth.account.adapter import get_adapter as get_account_adapter
 from allauth.account.internal.decorators import login_stage_required
 from allauth.account.internal.flows.login import record_authentication
+from allauth.account.internal.flows.reauthentication import raise_if_reauthentication_required
+from allauth.mfa import signals
 from allauth.mfa.base import views as mfa_views
 from allauth.mfa.models import Authenticator
 from allauth.mfa.stages import AuthenticateStage
+from allauth.mfa.totp import views as totp_views
+from django.contrib import messages
 from django.http import HttpResponseRedirect
 from django.urls import get_script_prefix, reverse
 from django.utils.decorators import method_decorator
@@ -87,9 +95,12 @@ class AuthenticateView(mfa_views.AuthenticateView):
 
     def get_context_data(self, **kwargs) -> dict:
         ret = super().get_context_data(**kwargs)
+        types = set(Authenticator.objects.filter(user=self.user).values_list("type", flat=True))
         ret.update({
-            "has_code": Authenticator.objects.filter(user=self.user, type__in=[
-                Authenticator.Type.TOTP, Authenticator.Type.RECOVERY_CODES]).exists(),
+            # A recovery code answers in the same box as the app's code, and for a person
+            # whose only factor is a passkey it is the one way in without it.
+            "has_code": bool(types & {Authenticator.Type.TOTP, Authenticator.Type.RECOVERY_CODES}),
+            "has_totp": Authenticator.Type.TOTP in types,
             # Issues a fresh challenge (in the session) on every render; None: no passkey.
             "passkey_options": services.begin_assertion(self.request, user=self.user),
             "passkey_error": self.passkey_error,
@@ -122,3 +133,26 @@ class IndexView(mfa_views.IndexView):
 
 
 index = IndexView.as_view()
+
+
+class DeactivateTOTPView(totp_views.DeactivateTOTPView):
+    """allauth's "deactivate the authenticator app", which also drops the recovery codes
+    once no allauth authenticator is left (`delete_dangling_recovery_codes`) — right for
+    allauth, wrong here when a passkey still stands behind them: the person would lose the
+    backup they kept for that passkey without being told. With a passkey, only the app goes."""
+
+    def form_valid(self, form):
+        if not Passkey.objects.filter(user=self.request.user).exists():
+            return super().form_valid(form)
+        raise_if_reauthentication_required(self.request, app="allauth.mfa")
+        authenticator = self.authenticator
+        authenticator.delete()
+        signals.authenticator_removed.send(sender=Authenticator, request=self.request, user=self.request.user,
+                                           authenticator=authenticator)
+        adapter = get_account_adapter(self.request)
+        adapter.add_message(self.request, messages.SUCCESS, "mfa/messages/totp_deactivated.txt")
+        adapter.send_notification_mail("mfa/email/totp_deactivated", self.request.user)
+        return HttpResponseRedirect(self.get_success_url())
+
+
+deactivate_totp = DeactivateTOTPView.as_view()

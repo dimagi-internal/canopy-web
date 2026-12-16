@@ -174,10 +174,21 @@ failure again.
   unless the address is allowlisted (sign in with Google) or already has an account (sign
   in, then add a password from Settings → Security). Adding a password needs a second factor
   first (`password_auth.set_password`); changing either re-authenticates, by password, factor
-  or a fresh Google sign-in, never by email. A locked-out person's factors are removed by
-  staff: an authenticator app in the admin (allauth.mfa's `Authenticator`); `Passkey` has no
-  admin page, so a lost passkey is deleted by an operator in the database. Their next
-  sign-in enrols anew.
+  or a fresh Google sign-in, never by email. **Sign-in recovery codes back up either factor**:
+  a person whose only factor is a passkey may generate them too (`MFA_FORMS`,
+  `second_factor.GenerateRecoveryCodesForm`, `CanopyMFAAdapter.is_mfa_enabled`) and answer
+  the challenge with one, once each; deactivating the authenticator app keeps them while a
+  passkey remains (`mfa_views.deactivate_totp`). They are never a factor alone — they satisfy
+  neither enrolment nor the last-factor rule — and an unfinished session can neither make nor
+  read them (`mfa_enforcement._REFUSED_PREFIXES`). **A locked-out person** is let back in by
+  staff with the admin's **Reset two-step sign-in** (Users list; `apps/passkeys/admin.py`):
+  it removes their authenticator app, recovery codes and every passkey
+  (`second_factor.reset_second_factors`), each passkey by the same
+  `services.remove_passkey` as the person's own delete, so its vault-key seal goes with it.
+  The confirmation says what is lost — above all a vault key whose only seals were those
+  passkeys, which nothing opens after — and the reset is recorded in the settings audit
+  (`SettingChange`, operation `reset_second_factors`, via `admin`), the admin's history and
+  the vault log. Their next password sign-in enrols anew.
 - **Personal access tokens** (`apps/tokens/`) authenticate machine callers with
   `Authorization: Bearer <raw>`; `apps.tokens.middleware.BearerTokenAuthMiddleware` resolves
   them after `AuthenticationMiddleware` and before `LoginRequiredMiddleware`. An MCP OAuth

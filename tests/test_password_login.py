@@ -643,3 +643,104 @@ def test_a_google_session_registering_a_passkey_records_no_second_factor():
            data={"credential": SoftAuthenticator().create(begin.json()["options"])})
     assert Passkey.objects.filter(user=user).exists()
     assert [r["method"] for r in c.session["account_authentication_methods"]] == ["socialaccount"]
+
+
+# ── recovery codes back up either factor, and are never one alone ─────────
+
+
+def _codes(user) -> list[str]:
+    return Authenticator.objects.get(user=user, type=Authenticator.Type.RECOVERY_CODES).wrap().get_unused_codes()
+
+
+def test_a_passkey_only_person_can_make_recovery_codes_and_sign_in_with_one_once():
+    user = password_user("alice@dimagi.com")
+    device = give_passkey(user)
+    c = Client()
+    sign_in(c, user.email)
+    answer_with_passkey(c, device)
+    assert b'href="/accounts/2fa/recovery-codes/generate/"' in c.get("/accounts/2fa/").content
+    made = c.post("/accounts/2fa/recovery-codes/generate/", {})
+    assert made.status_code == 302 and made["Location"] == "/accounts/2fa/recovery-codes/", made.content[:300]
+    code = _codes(user)[0]
+    # The challenge now takes a code too — and that code signs in in place of the passkey, once.
+    by_code = Client()
+    sign_in(by_code, user.email)
+    page = by_code.get("/accounts/2fa/authenticate/")
+    assert b'name="code"' in page.content and b"recovery codes" in page.content
+    by_code.post("/accounts/2fa/authenticate/", {"code": code})
+    assert signed_in(by_code) and by_code.get("/api/me/").status_code == 200
+    again = Client()
+    sign_in(again, user.email)
+    again.post("/accounts/2fa/authenticate/", {"code": code})
+    assert not signed_in(again)
+
+
+def test_recovery_codes_alone_are_no_second_factor():
+    from apps.passkeys.second_factor import CanopyMFAAdapter, GenerateRecoveryCodesForm
+
+    user = password_user("alice@dimagi.com")
+    RecoveryCodes.activate(user)
+    adapter = CanopyMFAAdapter()
+    assert adapter.is_mfa_enabled(user) is False and adapter.has_second_factor(user) is False
+    assert GenerateRecoveryCodesForm(user=user, data={}).is_valid() is False
+    # Not challenged for them, and the session that signs in still has to enrol.
+    c = Client()
+    assert sign_in(c, user.email)["Location"] != "/accounts/2fa/authenticate/"
+    assert session_needs_second_factor(c.session, user)
+    assert c.get("/api/me/").status_code == 403
+    # Nor do they keep the last real factor deletable.
+    give_passkey(user)
+    assert adapter.is_mfa_enabled(user) is True
+    passkey = Passkey.objects.get(user=user)
+    from apps.passkeys.second_factor import is_last_passkey_factor_of_password_account
+
+    assert is_last_passkey_factor_of_password_account(passkey)
+    # Nor satisfy the factor a new password needs.
+    google_only = User.objects.create_user("bob", "bob@dimagi.com")
+    RecoveryCodes.activate(google_only)
+    g = Client()
+    google_sign_in(g, google_only)
+    assert g.get("/accounts/password/set/")["Location"] == "/accounts/2fa/"
+
+
+def test_an_unfinished_session_can_neither_make_nor_read_recovery_codes():
+    """A session that proved only the password must not mint itself a second factor —
+    not even after the person adds a passkey elsewhere."""
+    user = password_user("alice@dimagi.com")
+    c = Client()
+    sign_in(c, user.email)
+    give_passkey(user)  # added in another browser since
+    for path in ("/accounts/2fa/recovery-codes/generate/", "/accounts/2fa/recovery-codes/",
+                 "/accounts/2fa/recovery-codes/download/"):
+        assert c.get(path)["Location"] == "/accounts/2fa/", path
+    assert c.post("/accounts/2fa/recovery-codes/generate/", {})["Location"] == "/accounts/2fa/"
+    assert not Authenticator.objects.filter(user=user).exists()
+
+
+def test_deactivating_the_app_keeps_the_recovery_codes_a_passkey_still_needs():
+    user = password_user("pat@dimagi.com", totp=True)
+    RecoveryCodes.activate(user)
+    give_passkey(user)
+    client = Client()
+    _signed_in_with_totp(client, user)
+    client.post("/accounts/2fa/totp/deactivate/", {})
+    assert list(Authenticator.objects.filter(user=user).values_list("type", flat=True)) == [
+        Authenticator.Type.RECOVERY_CODES]
+
+
+def test_deleting_the_last_passkey_takes_its_seal_and_the_codes_left_with_no_factor():
+    from apps.passkeys.models import UserVaultKeyset
+
+    user = User.objects.create_user("alice", "alice@dimagi.com")  # Google only: may delete its last
+    give_passkey(user)
+    passkey = Passkey.objects.get(user=user)
+    other = {"alg": "2skd", "kdf": "pbkdf2-sha256", "i": 650000, "s": "s", "n": "n", "ct": "c"}
+    UserVaultKeyset.objects.create(user=user, public_jwk={"kty": "EC"}, seals=[
+        {"alg": "prf", "cred": passkey.credential_id, "s": "s", "n": "n", "ct": "c"}, other])
+    RecoveryCodes.activate(user)
+    c = Client()
+    google_sign_in(c, user)
+    grant_step_up(c)
+    assert c.delete(f"/api/passkeys/{passkey.pk}").status_code == 204
+    assert UserVaultKeyset.objects.get(user=user).seals == [other]
+    assert not Authenticator.objects.filter(user=user).exists()

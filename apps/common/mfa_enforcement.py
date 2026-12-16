@@ -123,9 +123,15 @@ _ALLOWED_PREFIXES = ("/accounts/2fa/", "/accounts/logout/", "/accounts/reauthent
 # ceremony. Not the list, not delete, not the step-up, nor anything else under
 # /api/passkeys/ — those wait for a complete session like every other API.
 _ALLOWED_EXACT = frozenset({"/api/passkeys/register/begin", "/api/passkeys/register/finish"})
+# ...but never, under /accounts/2fa/, what only a COMPLETE session may do: make or read
+# recovery codes (codes made by a session that proved nothing but the password would be a
+# second factor in the hands of whoever holds the password), or remove a factor.
+_REFUSED_PREFIXES = ("/accounts/2fa/recovery-codes/", "/accounts/2fa/totp/deactivate/")
 
 
 def _allowed(path: str) -> bool:
+    if any(path.startswith(p) for p in _REFUSED_PREFIXES):
+        return False
     return path in _ALLOWED_EXACT or any(path.startswith(p) for p in _ALLOWED_PREFIXES)
 
 

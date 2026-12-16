@@ -33,7 +33,7 @@ export function SecurityCard({ machines }: { machines: ReactNode }) {
       </Row>
 
       <Row id="sign-in" title="Signing in"
-           hint="Google, or an email and password. A password always needs a second factor: one of your passkeys (above) or an authenticator app.">
+           hint="Google, or an email and password. A password always needs a second factor: one of your passkeys (above) or an authenticator app, with sign-in recovery codes as a backup for either.">
         <p className="text-sm">
           <a href="/accounts/2fa/" className="font-medium text-primary hover:underline">Two-factor authentication</a>
           {' · '}

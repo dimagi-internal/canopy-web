@@ -18,12 +18,14 @@ import hashlib
 import time
 from typing import Any
 
+from allauth.mfa.models import Authenticator
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.http import HttpRequest
 from django.utils import timezone
 
-from apps.passkeys.models import Passkey
+from apps.passkeys.models import Passkey, UserVaultKeyset
 
 CHALLENGE_TTL = 5 * 60
 _REG_KEY = "passkeys.reg_challenge"
@@ -227,3 +229,31 @@ def finish_assertion(request: HttpRequest, credential: dict, *, slot: str = "", 
     passkey.last_used_at = timezone.now()
     passkey.save(update_fields=["sign_count", "last_used_at"])
     return passkey
+
+
+# ---- removal ----------------------------------------------------------------
+
+@transaction.atomic
+def remove_passkey(passkey: Passkey) -> None:
+    """Remove one passkey, and everything that only it gave meaning to.
+
+    The ONE way a passkey goes — the person's own delete (`api.delete_passkey`) and an
+    admin's reset of their two-step sign-in (`second_factor.reset_second_factors`) both
+    come here, so neither leaves anything behind:
+
+    - its seal of the person's vault key (`UserVaultKeyset.seals`, `alg: prf`): it opens
+      with nothing once the passkey is gone, and a seal naming no passkey of theirs is
+      exactly what `zk.check_seal` refuses on the next write;
+    - their sign-in recovery codes, once no factor is left for them to stand in for
+      (no authenticator app, no other passkey) — as allauth drops them with the last
+      authenticator app (`allauth.mfa.base.internal.flows.delete_dangling_recovery_codes`).
+    """
+    user = passkey.user
+    ks = UserVaultKeyset.objects.select_for_update().filter(user=user).first()
+    if ks is not None and any(s.get("cred") == passkey.credential_id for s in ks.seals):
+        ks.seals = [s for s in ks.seals if s.get("cred") != passkey.credential_id]
+        ks.save(update_fields=["seals", "updated_at"])
+    passkey.delete()
+    remaining = Authenticator.objects.filter(user=user).exclude(type=Authenticator.Type.RECOVERY_CODES)
+    if not remaining.exists() and not Passkey.objects.filter(user=user).exists():
+        Authenticator.objects.filter(user=user, type=Authenticator.Type.RECOVERY_CODES).delete()

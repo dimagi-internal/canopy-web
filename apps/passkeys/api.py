@@ -120,14 +120,7 @@ def delete_passkey(request: HttpRequest, passkey_id: int) -> Status:
     if is_last_passkey_factor_of_password_account(passkey):
         raise ProblemError(409, "This is your only second factor", type_=TYPE_CONFLICT,
                            detail=LAST_FACTOR_MESSAGE, members={"error": "last_second_factor"})
-    from apps.passkeys.models import UserVaultKeyset
-
-    # Its vault-key seal opens with nothing once it is gone.
-    ks = UserVaultKeyset.objects.filter(user=request.user).first()
-    if ks is not None and any(s.get("cred") == passkey.credential_id for s in ks.seals):
-        ks.seals = [s for s in ks.seals if s.get("cred") != passkey.credential_id]
-        ks.save(update_fields=["seals", "updated_at"])
-    passkey.delete()
+    services.remove_passkey(passkey)  # its vault-key seal goes with it
     return Status(204, None)
 
 

@@ -51,6 +51,8 @@ urlpatterns = [
     # (apps/passkeys) as a second factor beside the authenticator app (apps/passkeys/mfa_views.py).
     path("accounts/2fa/", mfa_views.index, name="mfa_index"),
     path("accounts/2fa/authenticate/", mfa_views.authenticate, name="mfa_authenticate"),
+    # ...and its "deactivate the app", which keeps the recovery codes while a passkey stands behind them.
+    path("accounts/2fa/totp/deactivate/", mfa_views.deactivate_totp, name="mfa_deactivate_totp"),
     path("accounts/", include("allauth.urls")),
     path("health/", health_check, name="health-check"),
     path("api/csrf/", csrf_view, name="csrf"),

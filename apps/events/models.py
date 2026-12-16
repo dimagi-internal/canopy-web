@@ -101,7 +101,10 @@ class SettingChange(models.Model):
     the `canopy` CLI, a script and an MCP tool all reach a setting through those routes (every MCP
     tool IS a route, called in-process), so no entry point can change a setting
     without leaving a row. A new write route cannot ship until it is classified
-    as a setting or not (`tests/test_every_route_declares_its_gate.py`).
+    as a setting or not (`tests/test_every_route_declares_its_gate.py`). Outside the
+    routes, only a data migration (via ``system``) and staff resetting a person's
+    two-step sign-in in the Django admin (via ``admin``,
+    `apps/passkeys/second_factor.py::reset_second_factors`) write a row.
 
     Why it exists: routing rows carry no author, each save deletes and re-creates
     them, and only MCP-originated writes leave even a tool-call line
@@ -137,7 +140,8 @@ class SettingChange(models.Model):
     via = models.CharField(max_length=16)
     """How the change arrived: ``ui`` (browser session), ``mcp`` (an MCP tool),
     ``cli`` (the canopy CLI), ``api`` (any other token holder), ``runner`` (a
-    runner daemon). From the credential and the MCP flag — the credential is
+    runner daemon); ``admin`` (staff in the Django admin) and ``system`` (a migration)
+    outside the routes. From the credential and the MCP flag — the credential is
     verified; ``client``/``user_agent`` are only what the caller claimed."""
 
     credential = models.JSONField(default=dict, blank=True)
