@@ -13,6 +13,11 @@ how THIS browser session signed in, as allauth recorded it
   in this session. Until then it reaches only enrolment and sign-out
   (`SecondFactorRequiredMiddleware`), over a socket nothing at all
   (`apps/realtime/channels_auth.py`), and never the admin (`admin_access.has_permission`).
+- A password session of an address that signs in with Google only
+  (`auth_domains.must_sign_in_with_google`) — one opened before that rule, since
+  `auth_adapter.CustomAccountAdapter.pre_login` refuses any new one — can never be
+  completed: it is signed out on its next request (`is_refused_password_session`), refused
+  a socket and the admin. A second factor does not save it.
 - A token (bearer, MCP, a minted session: `views_debug.is_machine`) is never a password
   sign-in and is untouched. Nor is a session that recorded no sign-in at all — one from
   before password sign-in existed, when a stored password signed nobody in.
@@ -34,11 +39,13 @@ from allauth.account.internal.flows.login import (
 from allauth.mfa.adapter import get_adapter as get_mfa_adapter
 from allauth.mfa.stages import AuthenticateStage
 from django.conf import settings
+from django.contrib.auth import logout
 from django.http import HttpResponseRedirect
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 
 from apps.api.errors import TYPE_FORBIDDEN, problem_response
+from apps.common.auth_domains import must_sign_in_with_google
 from apps.common.script_prefix import self_full_path
 from apps.common.views_debug import is_machine
 
@@ -82,12 +89,36 @@ def session_needs_second_factor(session: Mapping[str, Any], user) -> bool:
     return not any(r.get("method") == "mfa" and (r.get("at") or 0) >= at for r in records)
 
 
-def request_needs_second_factor(request) -> bool:
+def is_refused_password_session(session: Mapping[str, Any], user) -> bool:
+    """This session signed in with a password, and its address now signs in with Google
+    only (`auth_domains.must_sign_in_with_google`): a session to end, not to complete."""
+    last = _last_sign_in(_records(session, user))
+    if last is None or last.get("method") == GOOGLE:
+        return False
+    return must_sign_in_with_google(getattr(user, "email", "") or "")
+
+
+def session_is_unfinished(session: Mapping[str, Any], user) -> bool:
+    """A password session that may not act: no second factor yet, or one to be signed out.
+    What a socket and the admin ask."""
+    return session_needs_second_factor(session, user) or is_refused_password_session(session, user)
+
+
+def _browser_session(request):
     user = getattr(request, "user", None)
     if user is None or not user.is_authenticated or is_machine(request):
-        return False
-    session = getattr(request, "session", None)
+        return None, None
+    return getattr(request, "session", None), user
+
+
+def request_needs_second_factor(request) -> bool:
+    session, user = _browser_session(request)
     return session is not None and session_needs_second_factor(session, user)
+
+
+def request_is_unfinished(request) -> bool:
+    session, user = _browser_session(request)
+    return session is not None and session_is_unfinished(session, user)
 
 
 def signed_in_recently(request, within: float) -> bool:
@@ -142,6 +173,13 @@ class SecondFactorRequiredMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        session, user = _browser_session(request)
+        if session is not None and is_refused_password_session(session, user):
+            # A password session from before its address had to sign in with Google: end it.
+            # The request continues signed out, so the login gate answers it as it would
+            # anyone (an API 401, a page's redirect to sign in).
+            logout(request)
+            return self.get_response(request)
         if _allowed(request.path_info) or not request_needs_second_factor(request):
             return self.get_response(request)
         if request.path_info.startswith("/api/"):

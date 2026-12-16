@@ -14,6 +14,7 @@ vi.mock('@/vault/prf', async (orig) => ({ ...(await orig<typeof import('@/vault/
 
 const zk = await import('@/vault/zk')
 const { SecurityCard } = await import('./SecurityCard')
+const { AuthContext } = await import('@/auth/AuthProvider')
 
 const USER = '7'
 const PRF_OUT = new Uint8Array(32).fill(9)
@@ -58,6 +59,20 @@ describe('SecurityCard', () => {
     expect(signIn.querySelector('a[href="/accounts/password/set/"]')).toBeTruthy()
     expect(await screen.findByTestId('security-no-key')).toBeTruthy()
     expect(document.body.textContent).not.toMatch(/PRF|ECDH|wrap|\bkv\b/)
+  })
+
+  it('shows the password as not used, with no link to set one, for an address that signs in with Google only', async () => {
+    vault.getKeyset.mockResolvedValue({ user_id: USER, exists: false, passkeys: [], seals: [] })
+    render(
+      <AuthContext.Provider value={{ status: 'authenticated', user: { email: 'pat@dimagi.com', google_only: true } as never }}>
+        <SecurityCard machines={<p>machines here</p>} />
+      </AuthContext.Provider>,
+    )
+    const signIn = await screen.findByTestId('security-sign-in')
+    expect(screen.getByTestId('security-password-not-used').textContent).toContain('not used')
+    expect(signIn.textContent).toContain("@dimagi.com accounts sign in with their organisation’s Google account")
+    expect(signIn.querySelector('a[href="/accounts/password/set/"]')).toBeNull()
+    expect(signIn.querySelector('a[href="/accounts/2fa/"]')).toBeNull()
   })
 
   it('set up once, from the You row: one passkey touch makes the key, then the recovery code — no agent involved', async () => {

@@ -17,11 +17,11 @@ from django.urls import reverse
 from apps.workspaces.login_gate import email_admitted_outside_domain
 from apps.workspaces.models import is_test_person
 
-from .auth_domains import allowed_email_domains, email_in_allowlist
+from .auth_domains import allowed_email_domains, email_in_allowlist, must_sign_in_with_google
 from .client_ip import client_ip
 from .log_redact import path_template
 from .mfa_enforcement import signed_in_recently
-from .password_auth import signup_invite
+from .password_auth import signup_invite, use_google_page
 
 logger = logging.getLogger(__name__)
 
@@ -337,7 +337,8 @@ class CustomAccountAdapter(DefaultAccountAdapter):
       would inherit this answer for first-time Google sign-in, which is why
       `CustomSocialAccountAdapter.is_open_for_signup` overrides it.
     - **Every password sign-in re-runs the login gate** (`pre_login`,
-      `admits_password_sign_in`), then mailbox verification, then the second factor
+      `admits_password_sign_in`), refuses an address that signs in with Google only
+      (`auth_domains.must_sign_in_with_google`), then mailbox verification, then the second factor
       (`get_login_stages`); `apps/common/mfa_enforcement.py` confines a session that has
       none yet to enrolling one.
     - **Mail is an allowlist** (`send_mail`): a new allauth message fails closed.
@@ -352,14 +353,22 @@ class CustomAccountAdapter(DefaultAccountAdapter):
             return response
         if "sociallogin" in (kwargs.get("signal_kwargs") or {}):
             return None  # Google's own gate ran in `CustomSocialAccountAdapter.pre_social_login`
-        if admits_password_sign_in(user):
-            return None
-        logger.warning("password sign-in refused by the login gate: user=%s", user.pk)
-        clear_login(request)
-        return render(request, "auth/domain_rejected.html", {
-            "email": user.email, "reason": CustomSocialAccountAdapter.NOT_ALLOWED,
-            "allowed_domain": ", ".join(allowed_email_domains()), "password": True,
-        }, status=403)
+        if not admits_password_sign_in(user):
+            logger.warning("password sign-in refused by the login gate: user=%s", user.pk)
+            clear_login(request)
+            return render(request, "auth/domain_rejected.html", {
+                "email": user.email, "reason": CustomSocialAccountAdapter.NOT_ALLOWED,
+                "allowed_domain": ", ".join(allowed_email_domains()), "password": True,
+            }, status=403)
+        if must_sign_in_with_google(user.email):
+            # An allowlisted address signs in with its organisation's Google account, so
+            # turning that account off closes canopy too. A password stored before this
+            # rule is kept, never deleted, and never opens a session. Reached only with the
+            # right password: an unknown address or a wrong one gets the form's usual error.
+            logger.warning("password sign-in refused: user=%s signs in with Google", user.pk)
+            clear_login(request)
+            return use_google_page(request, user.email, next_url=kwargs.get("redirect_url") or "")
+        return None
 
     def get_login_stages(self):
         # allauth.mfa's challenge, minus Google sign-ins (`mfa_enforcement.PasswordSecondFactorStage`).
@@ -399,6 +408,10 @@ class CustomAccountAdapter(DefaultAccountAdapter):
         # account a door that skips Google. The page reads the same either way.
         if not user.has_usable_password():
             logger.info("password reset not sent: user=%s has no password", user.pk)
+            return None
+        if must_sign_in_with_google(user.email):
+            # Its password can no longer sign in, and a reset must not make it one that does.
+            logger.info("password reset not sent: user=%s signs in with Google", user.pk)
             return None
         return super().send_password_reset_mail(user, email, context)
 

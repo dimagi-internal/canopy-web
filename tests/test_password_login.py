@@ -386,7 +386,10 @@ def test_signup_is_closed_without_a_live_invite():
     assert not User.objects.filter(email="new@partner.org").exists()
 
 
-def test_an_allowlisted_address_is_sent_to_google_not_given_a_password_account():
+def test_an_allowlisted_address_is_sent_to_google_not_given_a_password_account(settings):
+    # Google sign-in configured, as in every deployment (`auth_domains.must_sign_in_with_google`).
+    settings.SOCIALACCOUNT_PROVIDERS = {"google": {**settings.SOCIALACCOUNT_PROVIDERS["google"],
+                                                   "APP": {"client_id": "c", "secret": "s", "key": ""}}}
     inv = _invite("newhire@dimagi.com")
     page = Client().get(f"/accounts/invite/{inv.token}/")
     assert page.status_code == 200 and b"Continue with Google" in page.content

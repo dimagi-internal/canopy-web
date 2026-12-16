@@ -12,6 +12,7 @@ from ninja.errors import HttpError
 from apps.api.auth import session_auth
 from apps.api.route_gates import gate
 from apps.canopy_sessions import filing
+from apps.common.auth_domains import must_sign_in_with_google
 from apps.common.schemas import (
     MeOut,
     UiAnalyticsOut,
@@ -64,6 +65,7 @@ def me(request: HttpRequest) -> MeOut:
         memory_enabled=memory_enabled,
         memory_paused=memory_paused,
         passkeys_here=not is_machine(request),
+        google_only=must_sign_in_with_google(user.email),
         landing=wsvc.app_landing(user),
         ui_analytics=ui_analytics(),
     )

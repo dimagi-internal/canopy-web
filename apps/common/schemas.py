@@ -119,6 +119,14 @@ class MeOut(StrictModel):
             "browser instead of asking for it."
         ),
     )
+    google_only: bool = Field(
+        default=False,
+        description=(
+            "You sign in with your organisation's Google account only, never a password: "
+            "your address is at an allowlisted domain (AUTH_ALLOWED_EMAIL_DOMAIN) and Google "
+            "sign-in is configured. Settings shows the password as not used."
+        ),
+    )
     ui_analytics: UiAnalyticsOut | None = Field(
         default=None,
         description=(

@@ -5,7 +5,8 @@
   {% if reason == "use_google" %}
     <h1>Sign in with Google</h1>
     <p><code>{{ email }}</code> is an address your organisation manages with Google. Sign in with
-      that Google account to accept the invite; you can add a password later from Settings.</p>
+      that Google account to accept the invite. Accounts at this address never use a password: when
+      someone leaves, turning off their Google account closes Canopy too.</p>
     <a class="btn" href="{% url 'google_login' %}?next={{ invite_page|urlencode:'' }}">Continue with Google</a>
   {% elif reason == "has_account" %}
     <h1>You already have an account</h1>

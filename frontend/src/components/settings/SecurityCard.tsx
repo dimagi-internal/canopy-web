@@ -1,4 +1,5 @@
-import { type ReactNode } from 'react'
+import { useContext, type ReactNode } from 'react'
+import { AuthContext } from '@/auth/AuthProvider'
 import { PasskeysPanel } from './PasskeysPanel'
 import { RecoveryRow } from './RecoveryRow'
 import { ZkAgentsPanel } from './ZkAgentsPanel'
@@ -7,12 +8,17 @@ import { ZkAgentsPanel } from './ZkAgentsPanel'
  * Security — one card for everything that keeps agents' secrets safe:
  * You (how you confirm it's you, your recovery code),
  * Your runners (approve or revoke), Your agents (where each stands).
- * Signing in (password and second factor, on allauth's own pages under /accounts/).
+ * Signing in (password and second factor, on allauth's own pages under /accounts/). An
+ * address at an allowlisted domain signs in with Google only (`/api/me/` `google_only`):
+ * its password is shown as not used, with no link to set one.
  * Deep links land: #passkeys, #vault-key, #sign-in,
  * #device-keys, #your-agents, and #your-machines (this row's alternate name,
  * kept for links already sent).
  */
 export function SecurityCard({ machines }: { machines: ReactNode }) {
+  const me = useContext(AuthContext).user
+  const googleOnly = me?.google_only === true
+  const domain = (me?.email ?? '').split('@').pop() ?? ''
   return (
     <div id="security" className="rounded-xl border border-border bg-card p-5 space-y-5" data-testid="settings-security">
       <div>
@@ -32,14 +38,26 @@ export function SecurityCard({ machines }: { machines: ReactNode }) {
         <RecoveryRow />
       </Row>
 
-      <Row id="sign-in" title="Signing in"
-           hint="Google, or an email and password. A password always needs a second factor: one of your passkeys (above) or an authenticator app, with sign-in recovery codes as a backup for either.">
-        <p className="text-sm">
-          <a href="/accounts/2fa/" className="font-medium text-primary hover:underline">Two-factor authentication</a>
-          {' · '}
-          <a href="/accounts/password/set/" className="font-medium text-primary hover:underline">Password</a>
-        </p>
-      </Row>
+      {googleOnly ? (
+        <Row id="sign-in" title="Signing in">
+          <p className="text-sm" data-testid="security-password-not-used">
+            <span className="font-medium text-foreground">Password:</span> not used
+          </p>
+          <p className="text-xs text-muted-foreground">
+            @{domain} accounts sign in with their organisation&rsquo;s Google account, not a password. When
+            someone leaves, turning off their Google account closes Canopy too; a password would stay open.
+          </p>
+        </Row>
+      ) : (
+        <Row id="sign-in" title="Signing in"
+             hint="Google, or an email and password. A password always needs a second factor: one of your passkeys (above) or an authenticator app, with sign-in recovery codes as a backup for either.">
+          <p className="text-sm">
+            <a href="/accounts/2fa/" className="font-medium text-primary hover:underline">Two-factor authentication</a>
+            {' · '}
+            <a href="/accounts/password/set/" className="font-medium text-primary hover:underline">Password</a>
+          </p>
+        </Row>
+      )}
 
       <Row id="your-runners" title="Your runners"
            hint="Each can open the agents it runs. Approving a runner — one passkey tap — hands it its copy of the key.">

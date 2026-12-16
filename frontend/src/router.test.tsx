@@ -41,7 +41,7 @@ function renderWithEmptyWorkspaces(node: React.ReactElement) {
             avatar_url: '',
             can_create_workspace: true,
             memory_enabled: false,
-            memory_paused: false, passkeys_here: true,
+            memory_paused: false, passkeys_here: true, google_only: false,
           },
         }}
       >
@@ -90,7 +90,7 @@ describe('a one-app member lands in their app', () => {
             status: 'authenticated',
             user: {
               name: 'Addy', email: 'addy@example.org', avatar_url: '', can_create_workspace: false,
-              memory_enabled: false, memory_paused: false, passkeys_here: true, landing,
+              memory_enabled: false, memory_paused: false, passkeys_here: true, google_only: false, landing,
             },
           }}
         >
