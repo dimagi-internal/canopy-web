@@ -242,6 +242,96 @@ def test_work_that_cannot_be_packed_keeps_the_source_task_open(ctx):
     assert _due(ctx) == [], "a task holding the only copy is never closed unasked"
 
 
+def test_a_source_with_no_worktree_at_all_closes_and_holds_nothing(ctx):
+    """No worktree means no work that could be lost: the task is not kept as "the only
+    copy", so it never holds a machine that is being emptied."""
+    from apps.canopy_sessions import runner_leave
+
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = s.handoffs.get()
+    r = ctx.c.post(f"/api/harness/runners/{ctx.source.id}/handoffs/{h.id}/captured",
+                   data={"ok": False, "nothing": True,
+                         "error": "no worktree for this session on ip-172-31-86-194"},
+                   content_type="application/json")
+    assert r.status_code == 200
+    h.refresh_from_db()
+    assert h.capture_status == SessionHandoff.NOTHING and h.close_status == SessionHandoff.CLOSED
+    assert runner_leave.owes(ctx.source) == (0, [])
+    assert "Nothing to restore" in h.turn.prompt and "NO SNAPSHOT" not in h.turn.prompt
+    assert "There was no unsaved work to bring." in handoff.move_notice(h)
+    assert _due(ctx) == []
+
+
+def test_a_directory_that_is_not_a_worktree_is_still_kept(ctx):
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = s.handoffs.get()
+    ctx.c.post(f"/api/harness/runners/{ctx.source.id}/handoffs/{h.id}/captured",
+               data={"ok": False, "error": "x on h is not a git worktree"},
+               content_type="application/json")
+    h.refresh_from_db()
+    assert h.capture_status == SessionHandoff.FAILED and h.close_status == SessionHandoff.KEPT
+
+
+def test_the_person_reads_one_line_and_the_agent_answers_in_one(ctx):
+    """The move's prompt opens with the line the chat shows the person (fleet name and
+    short machine id, never the runner's full name); the brief is folded behind it."""
+    from apps.harness.models import RunnerCredentialSet, RunnerFleet, RunnerLeave
+
+    creds = RunnerCredentialSet.objects.create(name="s", workspace=ctx.ws, owner=ctx.user)
+    fleet = RunnerFleet.objects.create(name="dimagi-fleet-1", workspace=ctx.ws, owner=ctx.user,
+                                       region="us-east-1", group_name="g", credential_set=creds,
+                                       status=RunnerFleet.ACTIVE)
+    Runner.objects.filter(pk=ctx.source.pk).update(fleet=fleet, instance_id="i-045459acadd351330",
+                                                    name="dimagi-fleet-1-045459acadd351330")
+    Runner.objects.filter(pk=ctx.cloud.pk).update(fleet=fleet, instance_id="i-0ae8edb64bda2e39b",
+                                                   name="dimagi-fleet-1-0ae8edb64bda2e39b")
+    ctx.source.refresh_from_db()
+    RunnerLeave.objects.create(runner=ctx.source, to_runner=ctx.cloud, started_by=ctx.user)
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.cloud.id), user=ctx.user)
+    h = _upload(ctx, s.handoffs.get())
+    first, line, blank, *_rest = h.turn.prompt.split("\n")
+    assert first == handoff.MOVE_MARK and blank == ""
+    assert line == ("Moved to a new machine in dimagi-fleet-1 (0ae8ed) while the old one is "
+                    "replaced. Your work came with it.")
+    assert "ONE short line" in h.turn.prompt
+    # The brief keeps its substance: the restore check and what was shipped.
+    assert "canopy-handoff.json" in h.turn.prompt and "The work came with you" in h.turn.prompt
+
+
+def test_a_move_whose_work_did_not_come_says_so_in_its_line(ctx):
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = s.handoffs.get()
+    handoff.record_capture(h, ok=False, manifest=None, error="too big")
+    h.refresh_from_db()
+    assert handoff.move_notice(h) == ("Moved to jj-mbp-cdp. Some unsaved work could not come "
+                                      "with it — see what the agent was told.")
+
+
+def test_a_cut_off_session_is_not_told_to_answer_in_one_line(ctx):
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = s.handoffs.get()
+    SessionHandoff.objects.filter(pk=h.pk).update(carry_on=True)
+    h.refresh_from_db()
+    p = handoff.build_prompt(h, source_name="a", target_name="b", resumed=False)
+    assert p.startswith(handoff.MOVE_MARK) and "ONE short line" not in p
+
+
+def test_the_cold_fallback_prompt_is_a_programs_not_a_persons(ctx):
+    from apps.canopy_sessions import transcript_read
+
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.cloud.id), user=ctx.user)
+    h = _upload(ctx, s.handoffs.get(), manifest=_manifest(transcript={"session_id": "src-claude-uuid",
+                                                                      "records": 40}))
+    cold = h.turn.origin_ref["handoff"]["cold_prompt"]
+    assert transcript_read._normalized_prompt(cold) in transcript_read.program_prompts(s)
+
+
 def test_a_snapshot_that_does_not_match_its_checksum_is_refused(ctx):
     s = _session(ctx)
     session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)

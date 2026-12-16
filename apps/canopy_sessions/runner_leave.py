@@ -99,7 +99,7 @@ UNSET = object()
 #: What the transfer turn of an idle session is told, after the transfer preamble. One
 #: that was cut off gets `carry_on.brief` instead.
 BRIEF = ("{source} is being retired, so this conversation was moved here without "
-         "anyone asking. Check the state above, say briefly where things stand, and wait.")
+         "anyone asking. Check the state above and wait.")
 
 
 # ---- marking a box leaving -----------------------------------------------------

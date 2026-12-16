@@ -148,7 +148,14 @@ and ignored files never travel.
 - **Close only when the work is elsewhere.** The source closes its task after a verified
   restore, or once a late snapshot is held. Until then its session report does not file
   that task as a new session (`handoff.suppressed_tasks`). A failed close, or a task KEPT
-  because it holds the only copy, raises the `transfer_left_open` alert.
+  because it holds the only copy, raises the `transfer_left_open` alert. A source with no
+  worktree for the session at all says `nothing` (`HandoffCapturedIn`): no work
+  can be lost, so the task closes at once (`SessionHandoff.NOTHING`) and holds no machine.
+- **What the person sees.** A move's prompt opens with `handoff.MOVE_MARK` and one plain
+  line (`handoff.move_notice`: where to, by fleet and short machine id, and whether the
+  work came); the chat draws that line and folds the rest under "What the agent was told"
+  (`frontend/packages/canopy-ui/src/chat/MessageItem.tsx::describeMove`). An idle session's agent is told to answer a clean move
+  in one line (`handoff.REPLY_RULE`).
 - **The transfer turn runs first.** Until it has been claimed, the claim holds every
   other turn of the session (`routing.transfer_held_q`) and their status reads
   `queued_behind`, so nothing reaches the target before it has restored the work. A

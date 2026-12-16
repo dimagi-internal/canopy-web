@@ -107,7 +107,7 @@ def test_round_trip_matches_source_status_and_diff(origin, dirty_source, tmp_pat
     assert "git status matches" in handoff.summary(report)
 
 
-def test_pushed_branch_needs_no_bundle(origin, tmp_path):
+def test_pushed_branch_still_carries_its_commits(origin, tmp_path):
     src = clone(origin, tmp_path / "source")
     git(src, "checkout", "-q", "-b", "pushed")
     (src / "a.txt").write_text("a\n")
@@ -117,11 +117,52 @@ def test_pushed_branch_needs_no_bundle(origin, tmp_path):
     (src / "a.txt").write_text("a changed\n")
     archive, m = handoff.capture(src)
     assert m["local_commits"] == 0 and m["upstream"] == "origin/pushed"
-    assert "local.bundle" not in handoff._members(archive)
+    # Carried all the same: the branch could be deleted on origin before the restore.
+    assert m["carried_commits"] == 1 and "local.bundle" in handoff._members(archive)
     wt = target_worktree(origin, tmp_path)
     report = handoff.restore(wt, archive)
     assert report["ok"], report
     assert git(wt, "rev-parse", "--abbrev-ref", "@{u}") == "origin/pushed"
+
+
+def test_a_commit_whose_branch_was_deleted_on_origin_travels(origin, tmp_path):
+    """Pushed, squash-merged, branch deleted on origin: the source still has a stale
+    `origin/<branch>`, so the commit looks pushed. It must travel anyway."""
+    src = clone(origin, tmp_path / "source")
+    git(src, "checkout", "-q", "-b", "merged")
+    (src / "m.txt").write_text("m\n")
+    git(src, "add", "m.txt")
+    git(src, "commit", "-q", "-m", "m")
+    git(src, "push", "-q", "-u", "origin", "merged")
+    git(origin, "branch", "-D", "merged")  # origin deletes it; the source keeps its ref
+    git(src, "checkout", "-q", "--detach")
+    archive, m = handoff.capture(src)
+    assert m["local_commits"] == 0 and m["carried_commits"] == 1
+    report = handoff.restore(target_worktree(origin, tmp_path), archive)
+    assert report["ok"], report
+    assert report["head"] == git(src, "rev-parse", "HEAD")
+
+
+def test_a_shallow_target_fetches_a_commit_older_than_its_cut(origin, tmp_path):
+    """A cloud box clones shallow; the source sits on an older commit of main. A plain
+    fetch never reaches it — the restore asks origin for it."""
+    src = clone(origin, tmp_path / "source")
+    old_head = git(src, "rev-parse", "HEAD")
+    seed = clone(origin, tmp_path / "seed2")
+    for n in range(3):
+        (seed / "app.py").write_text(f"print({n})\n")
+        git(seed, "commit", "-q", "-am", f"later {n}")
+    git(seed, "push", "-q", "origin", "main")
+    git(src, "checkout", "-q", "--detach", old_head)
+    archive, m = handoff.capture(src)
+    assert m["carried_commits"] == 0
+    shallow = tmp_path / "shallow-clone"
+    git(tmp_path, "clone", "-q", "--depth", "1", f"file://{origin}", str(shallow))
+    wt = tmp_path / "shallow-wt"
+    git(shallow, "worktree", "add", "-q", "--detach", str(wt), "origin/main")
+    report = handoff.restore(wt, archive)
+    assert report["ok"], report
+    assert git(wt, "rev-parse", "HEAD") == old_head
 
 
 def test_clean_tree_restores_just_the_branch(origin, tmp_path):

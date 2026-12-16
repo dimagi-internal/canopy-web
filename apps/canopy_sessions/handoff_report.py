@@ -40,13 +40,13 @@ from .models import SessionHandoff
 #: A restore still pending this long after its transfer settled is stuck, not slow.
 RESTORE_STUCK_AFTER = dt.timedelta(hours=1)
 
-#: Why a transfer went with NO SNAPSHOT. `sensitive`, `no_open_session` and
-#: `not_on_runner` are by design; the rest lost a chance to carry the work.
+#: Why a transfer went with NO SNAPSHOT. `sensitive`, `no_open_session`, `not_on_runner`
+#: and `no_worktree` are by design; the rest lost a chance to carry the work.
 NO_SNAPSHOT_REASONS = ("unreachable", "timed_out", "pack_failed", "sensitive",
-                       "no_open_session", "not_on_runner", "other")
+                       "no_open_session", "not_on_runner", "no_worktree", "other")
 #: The NO SNAPSHOT reasons that are not a problem: nothing was there, or canopy
 #: must never hold it.
-BY_DESIGN = frozenset({"sensitive", "no_open_session", "not_on_runner"})
+BY_DESIGN = frozenset({"sensitive", "no_open_session", "not_on_runner", "no_worktree"})
 
 PROBLEM_KINDS = ("no_snapshot", "restore_mismatch", "restore_failed", "restore_stuck",
                  "close_failed", "kept_open")
@@ -80,6 +80,8 @@ def no_snapshot_reason(h: SessionHandoff) -> str:
         return "timed_out"
     if status == SessionHandoff.FAILED:
         return "pack_failed"
+    if status == SessionHandoff.NOTHING:
+        return "no_worktree"
     if status == SessionHandoff.NOT_ASKED:
         note = h.capture_note or ""
         if "sensitive conversation" in note:

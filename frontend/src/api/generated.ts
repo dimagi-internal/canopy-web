@@ -17548,7 +17548,8 @@ export interface paths {
          * Post Handoff Captured
          * @description The source's answer: packed (the archive is complete and matches
          *     `manifest.sha256`), or could not and why — which sends the transfer on with
-         *     NO SNAPSHOT and keeps this task open, since it holds the only copy.
+         *     NO SNAPSHOT and keeps this task open, since it holds the only copy. `nothing`:
+         *     there was no worktree to pack, so nothing can be lost and the task closes.
          */
         readonly post: operations["post_handoff_captured"];
         readonly delete?: never;
@@ -53894,6 +53895,11 @@ export interface components {
              * @default
              */
             readonly error: string;
+            /**
+             * Nothing
+             * @default false
+             */
+            readonly nothing: boolean;
         };
         /** HandoffCloseIn */
         readonly HandoffCloseIn: {

@@ -527,10 +527,11 @@ def post_handoff_captured(request: HttpRequest, runner_id: uuid.UUID, handoff_id
                           payload: HandoffCapturedIn):
     """The source's answer: packed (the archive is complete and matches
     `manifest.sha256`), or could not and why — which sends the transfer on with
-    NO SNAPSHOT and keeps this task open, since it holds the only copy."""
+    NO SNAPSHOT and keeps this task open, since it holds the only copy. `nothing`:
+    there was no worktree to pack, so nothing can be lost and the task closes."""
     h = _handoff_for(runner_or_404(request, runner_id), handoff_id, side="source")
     return _ack(handoff.record_capture(h, ok=payload.ok, manifest=payload.manifest,
-                                       error=payload.error))
+                                       error=payload.error, nothing=payload.nothing))
 
 
 @router.post("/runners/{runner_id}/handoffs/{handoff_id}/close-result", response=HandoffAckOut)
