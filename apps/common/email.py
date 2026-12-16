@@ -23,10 +23,8 @@ logger = logging.getLogger(__name__)
 
 #: Callables `addresses -> set of lowercased addresses never to notify` (a test person's,
 #: `apps/workspaces/test_people.py`), registered from an AppConfig.ready: this kit module
-#: imports no app. A message that must still reach them (a sign-in code they asked for) says
-#: so with the `ESSENTIAL_HEADER` header.
+#: imports no app.
 _SUPPRESSORS: list = []
-ESSENTIAL_HEADER = "X-Canopy-Essential"
 
 
 def register_suppressor(fn) -> None:
@@ -44,9 +42,7 @@ def suppressed(addresses) -> set[str]:
 
 def _drop_suppressed(message) -> bool:
     """Take suppressed recipients off `message`. False when nobody is left to send to."""
-    if (getattr(message, "extra_headers", None) or {}).get(ESSENTIAL_HEADER):
-        return True
-    gone = suppressed(message.recipients())
+    gone = suppressed([_address(a) for a in message.recipients()])
     if not gone:
         return True
     for field in ("to", "cc", "bcc"):

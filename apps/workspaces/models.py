@@ -464,8 +464,17 @@ class TestPerson(models.Model):
     #: The agent whose vault holds its token, and the name it is under (a record; never the value).
     agent_slug = models.CharField(max_length=100, blank=True, default="")
     vault_name = models.CharField(max_length=200, blank=True, default="")
+    #: sha256 of the sealed value written: delete takes the vault entry out only while it is still this one.
+    vault_value_sha = models.CharField(max_length=64, blank=True, default="")
     created_at = models.DateTimeField(default=timezone.now)
     expires_at = models.DateTimeField()
 
     def __str__(self) -> str:
         return f"test person {self.user_id} in {self.workspace_id}"
+
+
+def is_test_person(user) -> bool:
+    """Is `user` a test person (`TestPerson`)? For readers that cannot import `test_people`
+    (invites, the sign-in gates); everyone else asks `test_people.is_test`."""
+    pk = getattr(user, "pk", None)
+    return bool(pk) and TestPerson.objects.filter(user_id=pk).exists()

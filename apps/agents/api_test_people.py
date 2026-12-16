@@ -12,6 +12,7 @@ from ninja.errors import HttpError
 
 from apps.api.route_gates import gate
 from apps.passkeys import stepup
+from apps.tokens.middleware import minting_refusal
 from apps.workspaces import guests
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import TestPerson, Workspace, WorkspaceMembership
@@ -38,7 +39,8 @@ def _may(request: HttpRequest, ws: Workspace) -> None:
 
 
 def _out(tp: TestPerson) -> TestPersonOut:
-    m = WorkspaceMembership.objects.filter(workspace=tp.workspace, user=tp.user).first()  # authz-exempt: the test person's own row
+    # authz-exempt: the test person's own row
+    m = WorkspaceMembership.objects.filter(workspace=tp.workspace, user=tp.user).first()
     role = m.role if m is not None else ""
     return TestPersonOut(user_id=tp.user_id, email=tp.user.email, role=guests.public_role(role),
                          scope=(m.scope or {}) if m is not None and role == WorkspaceMembership.GUEST else {},
@@ -55,7 +57,8 @@ def _one(ws: Workspace, user_id: int) -> TestPerson:
 
 @router.post("/{slug}/test-people/", response={201: TestPersonOut},
              summary="Make a test person (its token goes to the requesting agent's vault)")
-# members.manage, or an agent's own login whose owner holds it (test_people.accountable).
+# members.manage held by the caller itself (a person, or an agent's login made an admin):
+# test_people.accountable; never a caller/act-as/OAuth token (minting_refusal).
 # Browser: + passkey step-up (it writes a secret into a vault).
 @gate("members.manage", "agent-login", setting=True, step_up=True)
 def create_test_person(request: HttpRequest, slug: str, payload: TestPersonIn) -> Status:
@@ -70,9 +73,13 @@ def create_test_person(request: HttpRequest, slug: str, payload: TestPersonIn) -
     own login: its own vault; a person names one they administer in `agent`) and is never
     returned. Marked as a test everywhere: labelled on the members list, sent no notifications,
     kept out of coaching, learning and analytics. It is removed at `expires_at` (default 30
-    days) unless renewed. A workspace admin or owner, or an agent whose owner is one."""
+    days) unless renewed. A workspace admin or owner, or an agent whose own login is one, with a session or a
+    personal access token (a caller, act-as or OAuth token is refused)."""
     ws = _workspace(request, slug)
     _may(request, ws)
+    refused = minting_refusal(request)  # a caller, act-as or OAuth token never mints a login
+    if refused:
+        raise HttpError(403, refused)
     if stepup.is_browser(request):
         stepup.require_recent_step_up(request)
     try:

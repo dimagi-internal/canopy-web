@@ -3,7 +3,7 @@ allowlist, and who may create a workspace. Neither ever creates a membership."""
 from __future__ import annotations
 
 from .invites import pending_invite_for_email
-from .models import WorkspaceMembership
+from .models import WorkspaceMembership, is_test_person
 from .services import _email_domain
 
 
@@ -96,6 +96,8 @@ def can_create_workspace(user) -> bool:
     """
     from apps.common.auth_domains import email_in_allowlist
 
+    if is_test_person(user):
+        return False  # a test person owns nothing and invites nobody (test_people.py)
     email = getattr(user, "email", "") or ""
     if email_in_allowlist(email):
         return True

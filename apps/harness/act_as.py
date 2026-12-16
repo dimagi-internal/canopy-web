@@ -135,6 +135,7 @@ EXCLUDED_PATTERNS: dict[str, str] = {
     r"^/api/agents/[^/]+/(vault|test-vault-key|credentials|credential-source|credential-requests|google)(/|$)":
         "an agent's vault, credentials and keys",
     r"^/api/agents/[^/]+/secret-requests/[^/]+/value$": "filling an agent's secret",
+    r"^/api/workspaces/[^/]+/test-people(/|$)": "making a test person (it mints a login into a vault)",
     r"^/api/canopy-sessions/(my-keys|my-vault-key)$": "the person's conversation keys",
     r"^/api/canopy-sessions/[^/]+/(key-copies|secrets|sealed-attachments)(/|$)":
         "a conversation's key copies and secrets",

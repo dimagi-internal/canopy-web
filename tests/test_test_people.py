@@ -81,7 +81,7 @@ def w():
     ws = a_workspace("family")
     owner = a_member(ws, email="mom@example.com", role=M.OWNER)
     _keyset(owner)
-    login = a_member(ws, email="scout@family.example", role=M.EDITOR)
+    login = a_member(ws, email="scout@family.example", role=M.ADMIN)  # an agent a workspace owner made an admin
 
     class _In:
         slug, name, description, persona = "scout", "Scout", "", ""
@@ -120,7 +120,7 @@ def _captured_token(monkeypatch):
 # ---- the one call ---------------------------------------------------------------------------
 
 
-def test_an_agent_acting_for_its_owner_makes_an_app_member_test_person_in_one_call(w, monkeypatch):
+def test_an_agent_whose_login_is_a_workspace_admin_makes_an_app_member_test_person_in_one_call(w, monkeypatch):
     seen = _captured_token(monkeypatch)
     r = _make(_bearer(w["login"]))
     assert r.status_code == 201, r.content
@@ -164,10 +164,11 @@ def test_an_unverified_domain_is_refused(w):
     assert _make(_bearer(w["login"])).status_code == 422
 
 
-@pytest.mark.parametrize("email", ["mom@example.com", "Scout@Family.Example"])
-def test_an_existing_account_is_never_adopted(w, email):
-    if email.endswith("example.com"):
-        MailDomain.objects.create(workspace=w["ws"], name="example.com", status="verified")
+@pytest.mark.parametrize(("email", "extra_domain"), [("mom@example.com", "example.com"),
+                                                     ("Scout@Family.Example", "")])
+def test_an_existing_account_is_never_adopted(w, email, extra_domain):
+    if extra_domain:
+        MailDomain.objects.create(workspace=w["ws"], name=extra_domain, status="verified")
     before = M.objects.count()
     assert _make(_bearer(w["login"]), email=email).status_code == 409
     assert M.objects.count() == before and not TestPerson.objects.exists()
@@ -182,13 +183,56 @@ def test_an_admin_or_owner_test_person_is_refused(w, role):
 def test_a_caller_who_is_not_an_admin_nor_an_agent_acting_for_one_is_refused(w):
     editor = a_member(w["ws"], email="kid@example.com", role=M.EDITOR)
     assert _make(_bearer(editor), agent="scout").status_code == 403
-    # An agent whose owner is only an editor acts for nobody who may.
-    M.objects.filter(user=w["owner"], workspace=w["ws"]).update(role=M.EDITOR)  # authz-exempt: test setup
-    a_member(w["ws"], email="keeper@example.com", role=M.OWNER)
+    # An agent is not raised to its owner's standing: its own login must be an admin here.
+    M.objects.filter(user=w["login"], workspace=w["ws"]).update(role=M.EDITOR)  # authz-exempt: test setup
     assert _make(_bearer(w["login"])).status_code == 403
     # Outside the workspace it is not even there.
     stranger = User.objects.create_user("stranger", "stranger@example.com", "pw")
     assert _make(_bearer(stranger), agent="scout").status_code == 404
+    assert not TestPerson.objects.exists()
+
+
+def test_a_token_that_may_not_mint_is_refused(w):
+    from django.test import RequestFactory
+    from ninja.errors import HttpError
+
+    from apps.agents import api_test_people
+    from apps.agents.schemas.test_people import TestPersonIn
+    from apps.harness import act_as
+    from apps.tokens import kinds
+
+    assert act_as.route_refusal("POST", "/api/workspaces/family/test-people/", "write", is_tool=True) is not None
+    for kind in (kinds.OAUTH, kinds.ACT_AS, kinds.CALLER_TOKEN):
+        req = RequestFactory().post("/api/workspaces/family/test-people/")
+        req.user, req.auth_credential = w["login"], {"type": kind, "id": 1}
+        body = TestPersonIn(email="house-test@family.example", role="app_member", scope=HOME,
+                            vault_name="HOUSEHOLD_TEST_PAT")
+        with pytest.raises(HttpError) as exc:
+            api_test_people.create_test_person(req, "family", body)
+        assert exc.value.status_code == 403
+    assert not TestPerson.objects.exists()
+
+
+def test_an_ancestors_domain_is_not_this_workspaces(w):
+    from apps.workspaces.models import Workspace
+
+    child = a_workspace("family-kids")
+    Workspace.objects.filter(slug="family-kids").update(parent=w["ws"])
+    a_member(child, email="scout@family.example", role=M.ADMIN)
+    assert _make(_bearer(w["login"]), ws="family-kids").status_code == 422
+
+
+def test_an_address_someone_was_invited_at_or_proved_is_refused(w):
+    from allauth.account.models import EmailAddress
+
+    from apps.workspaces import invites
+
+    invites.create_invite(workspace=a_workspace("elsewhere"), email="alice@family.example", role=M.OWNER,
+                          invited_by=w["owner"])
+    assert _make(_bearer(w["login"]), email="alice@family.example").status_code == 409
+    bob = User.objects.create_user("bobx", "bob-old@example.com", "pw")
+    EmailAddress.objects.create(user=bob, email="bob@family.example", verified=True)
+    assert _make(_bearer(w["login"]), email="bob@family.example").status_code == 409
     assert not TestPerson.objects.exists()
 
 
@@ -215,6 +259,30 @@ def tp(w):
     return TestPerson.objects.get()
 
 
+def test_a_test_person_joins_nothing_else(w, tp):
+    from apps.workspaces import access_requests, invites, login_gate
+
+    other = a_workspace("elsewhere")
+    inv = invites.create_invite(workspace=other, email="house-test@family.example", role=M.OWNER,
+                                invited_by=w["owner"])
+    c = _bearer(tp.user)
+    assert c.get("/api/workspaces/invites/mine").json() == []
+    assert c.post(f"/api/workspaces/invites/{inv.token}/accept").status_code == 403
+    assert not M.objects.filter(user=tp.user, workspace=other).exists()  # authz-exempt: the test's own check
+    assert not login_gate.can_create_workspace(tp.user)
+    other.access_request_domains = ["family.example"]
+    other.auto_approve_role = M.EDITOR
+    other.save()
+    with pytest.raises(access_requests.AccessRequestError):
+        access_requests.request_access(tp.user, "elsewhere")
+
+
+def test_delete_leaves_a_value_written_since(w, tp):
+    AgentCredential.objects.filter(agent=w["agent"], name="HOUSEHOLD_TEST_PAT").update(value_zk="zks1:someone-elses")
+    assert _bearer(w["login"]).delete(f"/api/workspaces/family/test-people/{tp.user_id}").status_code == 204
+    assert AgentCredential.objects.filter(agent=w["agent"], name="HOUSEHOLD_TEST_PAT").exists()
+
+
 def test_labelled_test_on_the_members_list(w, tp):
     rows = _bearer(w["owner"]).get("/api/workspaces/family/members/").json()
     mine = {r["email"]: r["is_test"] for r in rows}
@@ -222,17 +290,15 @@ def test_labelled_test_on_the_members_list(w, tp):
 
 
 @override_settings(EMAIL_BACKEND="apps.common.email.SesEmailBackend")
-def test_never_sent_a_notification_but_an_essential_message_still_goes(tp, monkeypatch):
+def test_never_sent_a_notification(tp, monkeypatch):
     from apps.common import email as kit
 
     sent = []
     monkeypatch.setattr(kit.SesEmailBackend, "_ses", lambda self: type("C", (), {
         "send_email": lambda _s, **kw: sent.append(kw["Destination"]["ToAddresses"])})())
     EmailMessage("hi", "x", "canopy@example.com", ["house-test@family.example"]).send()
-    EmailMessage("hi", "x", "canopy@example.com", ["house-test@family.example", "mom@example.com"]).send()
-    EmailMessage("code", "x", "canopy@example.com", ["house-test@family.example"],
-                 headers={kit.ESSENTIAL_HEADER: "sign-in"}).send()
-    assert sent == [["mom@example.com"], ["house-test@family.example"]]
+    EmailMessage("hi", "x", "canopy@example.com", ["Test <house-test@family.example>", "mom@example.com"]).send()
+    assert sent == [["mom@example.com"]]
     assert mail.outbox == []
 
 

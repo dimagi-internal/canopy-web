@@ -4,10 +4,10 @@ A test person is a login made for testing a workspace as one of its people would
 app member of one app, say), made in one call with no human and no Google step. The account,
 its membership and its marker are `apps/workspaces/test_people.py`; this module adds:
 
-* **Who may.** A workspace admin (`members.manage` in the workspace), or an agent's own login
-  whose agent's OWNER is one: the agent acts for its owner, as a trigger fires with its
-  creator's authority (docs/architecture/access.md § Triggers). Nobody else; a caller token
-  is refused before it gets here (it only reads).
+* **Who may.** Whoever holds `members.manage` in the workspace themselves: a workspace admin
+  or owner, or an agent whose own login one of them made a workspace admin (an agent acting for
+  them). Never on another's authority, and never with a credential that may not mint one
+  (`tokens.middleware.minting_refusal`: a caller, act-as or OAuth token), which the route asks.
 * **Its token, never shown.** A PAT for the new login is minted and sealed straight into the
   REQUESTING agent's vault under the name the caller gives (`set_agent_credentials`,
   add-only: it never replaces a value already there). An agent's login seals only into its
@@ -18,9 +18,10 @@ its membership and its marker are `apps/workspaces/test_people.py`; this module 
 """
 from __future__ import annotations
 
+import hashlib
 import re
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.tokens.models import PersonalToken
@@ -30,10 +31,11 @@ from apps.workspaces import test_people as wtp
 from apps.workspaces.models import TestPerson, Workspace
 
 from .credentials import zk_seal
+from .credentials.zk import ZkError
 from .models import Agent, AgentCredential
 from .services import set_agent_credentials
 
-Refused = wtp.TestPersonRefused
+Refused = wtp.TestPersonRefusedError
 
 #: A vault name a caller may give: an environment variable's shape.
 VAULT_NAME = re.compile(r"^[A-Z][A-Z0-9_]{1,99}$")
@@ -47,18 +49,11 @@ def own_agent(user) -> Agent | None:
 
 
 def accountable(caller, workspace: Workspace) -> tuple[object, Agent | None]:
-    """`(person or login whose authority this is, the caller's own agent or None)`, or refused.
-
-    A caller holding `members.manage` here acts for themselves. An agent's login without it
-    acts for its owner, when the owner holds it here and is still active."""
-    agent = own_agent(caller)
-    if perms.can(caller, workspace, perms.MEMBERS_MANAGE):
-        return caller, agent
-    owner = getattr(agent, "owner", None)
-    if agent is not None and owner is not None and owner.is_active \
-            and perms.can(owner, workspace, perms.MEMBERS_MANAGE):
-        return owner, agent
-    raise Refused("making a test person takes a workspace admin or owner, or an agent whose owner is one", 403)
+    """`(the caller, the caller's own agent or None)` when the caller itself holds
+    `members.manage` here (an acting cap applies: `perms.can` reads it); else refused."""
+    if not perms.can(caller, workspace, perms.MEMBERS_MANAGE):
+        raise Refused("making a test person takes a workspace admin or owner, or an agent whose login is one", 403)
+    return caller, own_agent(caller)
 
 
 def vault_agent(caller, own: Agent | None, slug: str, workspace: Workspace) -> Agent:
@@ -96,14 +91,23 @@ def create(*, workspace: Workspace, caller, email: str, role: str, scope, vault_
         raise Refused(f"nobody can open {agent.slug}'s vault yet, so its token would have nowhere to go", 409)
     stored_role, vouched = wtp.check_role(workspace, role, scope, by)
     address = wtp.check_address(workspace, email)
-    with transaction.atomic():
-        tp = wtp.create(workspace=workspace, email=address, role=stored_role, scope=vouched, by=by,
-                        days=expires_in_days, agent_slug=agent.slug, vault_name=vault_name)
-        raw, _token = PersonalToken.create_for_user(
-            user=tp.user, label=f"test person for {agent.slug}", ttl=tp.expires_at - timezone.now())
-        set_agent_credentials(agent, {vault_name: raw}, user=caller, add_only=True)
-        del raw
+    try:
+        with transaction.atomic():
+            tp = wtp.create(workspace=workspace, email=address, role=stored_role, scope=vouched, by=by,
+                            days=expires_in_days, agent_slug=agent.slug, vault_name=vault_name)
+            raw, _token = PersonalToken.create_for_user(
+                user=tp.user, label=f"test person for {agent.slug}", ttl=tp.expires_at - timezone.now())
+            set_agent_credentials(agent, {vault_name: raw}, user=caller, add_only=True)
+            del raw
+            tp.vault_value_sha = _sha(AgentCredential.objects.get(agent=agent, name=vault_name).value_zk)
+            tp.save(update_fields=["vault_value_sha"])
+    except (IntegrityError, ValueError, ZkError) as exc:  # a race on the address or the name; no vault reader
+        raise Refused(f"could not make the test person: {exc}", 409) from exc
     return tp
+
+
+def _sha(value: str) -> str:
+    return hashlib.sha256((value or "").encode()).hexdigest()
 
 
 def _revoke_tokens(user) -> None:
@@ -121,8 +125,11 @@ def remove(tp: TestPerson, *, by=None) -> None:
     """Revoke its tokens, take its token out of the agent's vault, and remove the account."""
     with transaction.atomic():
         _revoke_tokens(tp.user)
-        if tp.agent_slug and tp.vault_name:
-            AgentCredential.objects.filter(agent__slug=tp.agent_slug, name=tp.vault_name).delete()
+        if tp.agent_slug and tp.vault_name and tp.vault_value_sha:
+            # Only while it is still this test person's token: a value written there since stays.
+            for cred in AgentCredential.objects.filter(agent__slug=tp.agent_slug, name=tp.vault_name):
+                if _sha(cred.value_zk) == tp.vault_value_sha:
+                    cred.delete()
         wtp.remove(tp, by=by)
 
 
@@ -134,10 +141,3 @@ def sweep_expired() -> int:
         n += 1
     return n
 
-
-def may_manage(caller, workspace: Workspace) -> bool:
-    try:
-        accountable(caller, workspace)
-    except Refused:
-        return False
-    return True

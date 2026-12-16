@@ -7331,7 +7331,8 @@ export interface paths {
          *     own login: its own vault; a person names one they administer in `agent`) and is never
          *     returned. Marked as a test everywhere: labelled on the members list, sent no notifications,
          *     kept out of coaching, learning and analytics. It is removed at `expires_at` (default 30
-         *     days) unless renewed. A workspace admin or owner, or an agent whose owner is one.
+         *     days) unless renewed. A workspace admin or owner, or an agent whose own login is one, with a session or a
+         *     personal access token (a caller, act-as or OAuth token is refused).
          */
         readonly post: operations["create_test_person"];
         readonly delete?: never;

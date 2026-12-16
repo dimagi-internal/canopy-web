@@ -234,7 +234,7 @@ def my_invites(request: HttpRequest) -> list[MyInviteOut]:
             workspace_display_name=inv.workspace.display_name, role=guests.public_role(inv.role), scope=inv.scope or {},
             invited_by_email=inv.invited_by.email or None, expires_at=inv.expires_at,
         )
-        for inv in invites.pending_invites_for(request.user.email)
+        for inv in invites.pending_invites_for_user(request.user)
     ]
 
 
