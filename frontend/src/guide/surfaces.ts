@@ -284,7 +284,7 @@ export const SURFACES: SurfaceDescriptor[] = [
     path: '/w/:workspace/team',
     home: '/w/:workspace/settings/teams',
     title: 'A team',
-    use: 'When you want who is in a team, the machines its agents run on, or to lend its agents a Google account.',
+    use: 'When you want who is in a team and the machines its agents run on.',
   },
   {
     path: '/w/:workspace/members/:userId',

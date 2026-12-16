@@ -117,12 +117,17 @@ def owner_agent_usable(conn: Connection) -> bool:
 
 def _in_force(conn: Connection, pks) -> list[Agent]:
     """The agents among `pks` a grant of `conn` may reach today: in the app's
-    workspace, and for a person's connection still administered by that person.
+    workspace or one below that connects with it (`services.app_reaches`), and for a
+    person's connection still administered by that person.
     An agent-owned connection whose agent has moved out of that workspace reaches
     nobody (`services.agent_connections_usable`)."""
     if not pks or not owner_agent_usable(conn):
         return []
-    agents = list(Agent.objects.filter(pk__in=set(pks), workspace_id=conn.app.workspace_id).order_by("pk"))
+    from . import services  # noqa: PLC0415 — services imports this module
+
+    found = list(Agent.objects.filter(pk__in=set(pks)).order_by("pk"))
+    reached = services.reached_workspaces(conn.app, {a.workspace_id for a in found})
+    agents = [a for a in found if a.workspace_id in reached]
     if conn.agent_id is not None or not agents:
         return agents
     return administered(conn.user, agents)
@@ -152,8 +157,10 @@ def lent_in_force(agent: Agent, conns) -> set:
     """The pks of `conns`, each with a grant row for `agent`, whose grant is in force now
     (`grants_in_force`, for one agent across many connections, reading who administers
     it once)."""
+    from . import services  # noqa: PLC0415 — services imports this module
+
     conns = [c for c in conns if str(agent.pk) in (c.statement or {}).get("agents", [])
-             and owner_agent_usable(c) and agent.workspace_id == c.app.workspace_id]
+             and owner_agent_usable(c) and services.app_reaches(c.app, agent.workspace_id)]
     people = {c.user_id: c.user for c in conns if c.user_id is not None}
     standings = access.Standings(list(people.values()), [agent]) if people else None
     return {c.pk for c in conns if c.user_id is None or standings.is_admin(c.user, agent)}

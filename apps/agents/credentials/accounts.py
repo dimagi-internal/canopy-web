@@ -180,8 +180,8 @@ def session_until(entry):
     try:
         when = dt.datetime.fromisoformat(str(raw))
     except ValueError:
-        return dt.datetime.min.replace(tzinfo=dt.UTC)  # unreadable: treat as ended
-    return when if when.tzinfo else when.replace(tzinfo=dt.UTC)
+        return dt.datetime.min.replace(tzinfo=dt.timezone.utc)  # unreadable: treat as ended
+    return when if when.tzinfo else when.replace(tzinfo=dt.timezone.utc)
 
 
 def session_ended(entry, now=None) -> bool:
@@ -270,11 +270,6 @@ def resolve_payload(agent, device_key) -> dict:
             "waiting": [{"kind": "device", "target": k.ecdh_jkt, "public_jwk": k.ecdh_public_jwk,
                          "runner_name": k.runner.name} for k in waiting_machines(entry, agent)],
         }
-    # What was lent to the agent's team, under its own binding; the agent's own entries come first.
-    from . import team_lending  # noqa: PLC0415 — team_lending builds on this module
-
-    taken = delegated_names(agent)
-    out.update(team_lending.resolve_payload(agent, device_key, taken))
     return out
 
 
@@ -285,13 +280,7 @@ def withheld_payload(agent) -> list[dict]:
     return [{"name": e.name, "provider": e.provider, "label": label(e, agent),
              "delegated_by_email": e.delegated_by.email if e.delegated_by_id else "",
              "use": f"{e.provider or e.name}: {authority.stance(authority.DIRECT, authority.DELEGATED).why}"}
-            for e in delegated_entries(agent) if serves(e, agent)] + _team_withheld(agent)
-
-
-def _team_withheld(agent) -> list[dict]:
-    from . import team_lending  # noqa: PLC0415 — team_lending builds on this module
-
-    return team_lending.withheld_payload(agent, delegated_names(agent))
+            for e in delegated_entries(agent) if serves(e, agent)]
 
 
 def label(entry, agent) -> str:
@@ -362,19 +351,13 @@ def _recipient_rows(entry, agent, devices=None) -> list[dict]:
     return out
 
 
-def box_targets(runner) -> set:
-    """Every name (ECDH thumbprint, RSA kid) of this box's active machines: one read."""
-    keys = RunnerDeviceKey.objects.filter(runner=runner, status=RunnerDeviceKey.ACTIVE).exclude(ecdh_jkt="")
-    return set().union(*(zk.device_targets(k) for k in keys))
-
-
-def _held_by(runner, mine=None) -> list:
+def _held_by(runner) -> list:
     """The delegated entries sealed to one of this box's active machines: the only ones
-    it can open, so the only ones it can keep. One read of the box's keys (`box_targets`,
-    unless the caller read them) and one of the delegated entries; the sealed envelope
-    names its recipients without a query."""
+    it can open, so the only ones it can keep. One read of the box's keys and one of the
+    delegated entries; the sealed envelope names its recipients without a query."""
 
-    mine = box_targets(runner) if mine is None else mine
+    keys = RunnerDeviceKey.objects.filter(runner=runner, status=RunnerDeviceKey.ACTIVE).exclude(ecdh_jkt="")
+    mine = set().union(*(zk.device_targets(k) for k in keys))
     if not mine:
         return []
     return [e for e in (AgentCredential.objects.filter(account=VaultEntryAccount.DELEGATED)
@@ -392,15 +375,9 @@ def keeper_work(runner) -> list[dict]:
     Runners poll this, so it asks about the agents of the entries sealed to this box
     (`_held_by`) and nobody else's, with the fleet read once for all of them."""
 
-    from . import team_lending  # noqa: PLC0415 — team_lending builds on this module
-
-    mine = box_targets(runner)
-    if not mine:
-        return []
-    team_work = team_lending.keeper_work(runner, mine)
-    held = _held_by(runner, mine)
+    held = _held_by(runner)
     if not held:
-        return team_work
+        return []
     held_pks = {e.pk for e in held}
     agents = list(Agent.objects.filter(pk__in={e.agent_id for e in held}))
     facts = device_keys.serving_facts(agents)
@@ -439,7 +416,7 @@ def keeper_work(runner) -> list[dict]:
     records = _vault_records(runner, {w["agent_id"]: w.pop("_holder") for w in out}, agents)
     for w in out:
         w["record"] = records.get((w["agent_id"], w["device_jkt"]))
-    return out + team_work
+    return out
 
 
 def _below_floor(entry, agent, devices, floors: dict) -> list[str]:
