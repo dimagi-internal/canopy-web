@@ -56,6 +56,8 @@ gh workflow run "Deploy to Labs (AWS)" --ref main -f reason="<what ships>" -f se
 #   add -f skip_migrations=true only in an EMERGENCY
 ```
 
+**Whoever merges a canopy-web change deploys it at once**, then checks it is live and that the logs are clean about 5 minutes after. Only infrastructure changes (`deploy/aws`, CloudFormation, task roles) and changes to the access or permission model wait for the owner's yes before deploying.
+
 `reason` and `session` are required and non-blank: every session deploys as the same GitHub user, so the run's name (`Deploy canopy-web: <reason> [<session>]`) is what tells deploys apart in `gh run list`.
 
 The workflow hard-fails on any ref other than `main`, and deploys main's tip as of when the run starts, not the dispatch-time sha — so a dispatch that waited behind another rollout ships everything merged meanwhile, and a queued deploy can never roll prod backwards. Dispatching the commit already serving ends green with build and deploy skipped; `-f force=true` rolls it again (e.g. to pick up a changed secret). The `guard` job in the workflow holds all of this.
@@ -89,6 +91,12 @@ To roll back, pause schedules with a job from Triggers; a box whose `canopy-job-
 - Migrations are idempotent (`migrate --noinput`) and run before cutover, on every deploy whose diff from the live image touches a `migrations/` file, `pyproject.toml` or `uv.lock` (otherwise the migrate task is skipped; an unknown live sha or `force` migrates). Write them the obvious way — destructive migrations are fine, and a brief window of errors during a deploy is accepted; don't split a one-line migration into expand/contract PRs.
 - **The pipeline does that split for drops.** The window hurts when the old task reads a column a migration just dropped: on a hot table, 30-40% of requests fail for about 3.5 minutes. So a deploy whose migration diff has a `RemoveField` or `DeleteModel` runs `migrate_for_rollout`, which applies everything except a tail of pure drops and makes those columns nullable; a plain `migrate` applies the drops after a successful rollout. If anything held back is more than a drop (an `AddField` or `RunPython` behind it, or a rename), new code might need it before cutover, so it falls back to a plain `migrate` and the window stays.
 - **PR CI fails what the pipeline cannot hold.** `manage.py check_migration_rollout --base <sha>` (PR fast checks) replays the split on the PR's new migrations and fails on a fallback, on a rename of a column or table (`RenameField`, `RenameModel`, `AlterModelTable`, an `AlterField` that changes `db_column`), and on raw SQL that drops or renames a column or table the models still read; raw SQL dropping a column the code stopped naming in an earlier deploy is the safe second step and passes. A migration with a `# rollout-safe: <why>` line is skipped.
+
+### Writing a migration
+
+- Write it the obvious way; the pipeline holds a pure drop until after the rollout (above), and `check_migration_rollout` fails what it cannot hold, naming the fix: a rename of a column or table (add and copy now, drop in a later PR), raw SQL that drops or renames something the models still read, and a drop sharing its app's tail with an addition or `RunPython` (give the drop a migration of its own, last). `# rollout-safe: <why>` waives it when the window is genuinely fine.
+- **A `RunPython` that deletes or updates rows other tables reference goes in its own migration, ahead of any schema change to those tables.** It fails the deploy rather than erroring briefly: PostgreSQL queues deferred FK trigger events for those rows and then refuses the ALTER in the same transaction ("pending trigger events"). SQLite and CI's empty Postgres test DB never see it, because there are no rows to touch.
+- **A data migration's test lives until its migration deploys.** One that walks the graph back (`MigrationExecutor.migrate(BEFORE)`, marked `needs_migrations`) costs more with every later migration, and once the migration has run in production it guards nothing: delete it in a later PR once a deploy includes it. `tests/test_migrations_apply.py` stays: it proves the whole graph applies to an empty DB.
 
 ### Preflight
 
