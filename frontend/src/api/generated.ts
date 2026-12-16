@@ -680,7 +680,7 @@ export interface paths {
         /**
          * Which MCP tools an agent a connection is lent to is given
          * @description Set the classes of the connection's MCP tools that `agent`, which it is lent to, is given in its turns
-         *     (`read`, `change`, `delete`, `reach`; docs/design/connection-mcp.md). Needs a viewer who may see the
+         *     (`read`, `change`, `delete`, `reach`; docs/architecture/vault-connections.md). Needs a viewer who may see the
          *     connection and administers that agent; no passkey, because the classes are a guardrail the agent's harness
          *     enforces, not the limit (the connection's scopes are). 404 when it is not lent to `agent` or the viewer
          *     may not see it or does not administer `agent`, 422 `bad_tool_classes`. Recorded `grant_tools_changed`.
@@ -15530,7 +15530,7 @@ export interface paths {
          * The MCP servers one claimed turn's agent is given with its connections
          * @description What the box tells the turn's harness: each provider MCP server the agent may use with the connection it
          *     uses for that provider, and which of the server's tools it is given (`mcp_manifest.for_turn`, the one
-         *     generator; docs/design/connection-mcp.md). No token. 404 unless this runner holds the turn; 409
+         *     generator; docs/architecture/vault-connections.md). No token. 404 unless this runner holds the turn; 409
          *     `no_agent` for a turn that runs as no agent. Each answer that names a server is one
          *     `connections.mcp_manifest` log line (server names and classes, never a token).
          */
@@ -25142,7 +25142,7 @@ export interface components {
             readonly agent: string;
             /**
              * Tool Classes
-             * @description The classes of the connection's MCP tools that agent is given: `read`, `change`, `delete`, `reach` (sends something to another person). A guardrail its harness enforces; the connection's scopes are the limit the provider enforces. docs/design/connection-mcp.md.
+             * @description The classes of the connection's MCP tools that agent is given: `read`, `change`, `delete`, `reach` (sends something to another person). A guardrail its harness enforces; the connection's scopes are the limit the provider enforces. docs/architecture/vault-connections.md.
              */
             readonly tool_classes: readonly string[];
         };
@@ -51378,7 +51378,7 @@ export interface components {
         readonly TurnMcpOut: {
             /**
              * Servers
-             * @description The MCP servers this turn's agent is given with the connections it can use, generated from the providers' catalogs and the lends (docs/design/connection-mcp.md). No token: the box holds it, and the harness reads it with `canopy cred connection-token <provider> --agent <slug> --mcp-headers`. Empty for most agents.
+             * @description The MCP servers this turn's agent is given with the connections it can use, generated from the providers' catalogs and the lends (docs/architecture/vault-connections.md). No token: the box holds it, and the harness reads it with `canopy cred connection-token <provider> --agent <slug> --mcp-headers`. Empty for most agents.
              */
             readonly servers: readonly components["schemas"]["TurnMcpServerOut"][];
         };

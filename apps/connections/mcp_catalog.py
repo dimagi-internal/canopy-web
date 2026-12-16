@@ -1,5 +1,5 @@
 """A provider's MCP servers and what each of their tools is: the catalog half of the one model a turn's MCP servers
-are generated from (`mcp_manifest`). Design: docs/design/connection-mcp.md.
+are generated from (`mcp_manifest`). Design: docs/architecture/vault-connections.md.
 
 A provider names its catalog (`Provider.mcp_catalog`), a JSON snapshot committed in `mcp_catalogs/<name>.json` and
 written from the servers themselves (`manage.py mcp_catalog <provider> --write`): each server's `tools/list` and its

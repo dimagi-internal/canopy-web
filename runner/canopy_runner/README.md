@@ -37,8 +37,7 @@ desktop keeps going there, including follow-ups. Routing, projects and pairing
 are identical either way. A caller's confined turn always runs on emdash, where
 confinement is enforced.
 
-How a Claude desktop session is driven (`desktop.py`, design and tests in
-canopy-web#1188):
+How a Claude desktop session is driven (`desktop.py`):
 - **New thread:** the runner makes a `git worktree add` from the same checkout emdash
   uses for that project, writes the worktree's `.claude/settings.local.json`
   (the `canopy-desktop` mod plus a tool allow-list), seeds a `claude -p` session,
@@ -52,10 +51,9 @@ canopy-web#1188):
   once per new session (not for follow-ups). That's invisible on a
   fast-user-switched runner account, and noticeable on the account you're typing
   in: Claude comes to the front for about a quarter second, then the runner
-  gives focus back to the app that had it. Opening sessions with the app's
-  `start_session` tool instead (no link, no focus) was tried in #1238: the app
-  refuses starts that no person typed, so it is off
-  (`CANOPY_DESKTOP_START_SESSION=1` turns the attempt on).
+  gives focus back to the app that had it. Starting sessions through the app's
+  `start_session` tool (no link, no focus) is off because the app refuses starts
+  that no person typed (`CANOPY_DESKTOP_START_SESSION=1` turns the attempt on).
 - **Keep the app running:** Claude.app must stay running (it may be hidden), and
   the runner starts it if it isn't. Quitting it stops that runtime's sessions.
 - **Windows:** the deep link goes to the claude:// protocol handler the app
@@ -254,8 +252,7 @@ What `pair` automates, for reference or a non-macOS box:
    ```
    This is also the **update** command: re-run it after any runner change. It
    installs a SNAPSHOT of `origin/main` into its own tool venv, so the daemon's
-   code cannot be moved by a `git checkout` in your working tree (which is what
-   used to happen).
+   code cannot be moved by a `git checkout` in your working tree.
    Pass `--ref <branch>` to install something else deliberately, or
    `--no-launchd` to install without touching the running daemon.
 
@@ -286,10 +283,8 @@ What `pair` automates, for reference or a non-macOS box:
      runner and its rescuer at the same instant, and nothing on that box
      updates, self-heals, or reports until somebody logs back in. Auto-update
      covers "the runner is broken"; it cannot cover "nobody is home."
-     Observed 2026-08-27 — `acedimagi-mbp-cdp` sat three days behind because
-     its account was logged out. The supervisor now raises a **dark runner**
-     banner after 24h of silence (`runnerAlertRules.ts`) so this is visible as
-     itself rather than as a version-drift warning nobody can act on.
+     A logged-out box shows as dark on its runner page; liveness is a fact
+     there, not an alert (`docs/architecture/alerts.md`, the raise bar).
    - Testing a branch on a box? The updater will revert it to the deployed sha
      within 30 minutes. `launchctl bootout gui/$(id -u)/com.canopy.runner.updater`
      first, or install with `--no-auto-update`.
@@ -309,9 +304,9 @@ What `pair` automates, for reference or a non-macOS box:
 
    The `realtime` extra (the WebSocket wake listener — instant claims instead of
    up to a 5s poll delay) is installed as part of this, into the tool venv's own
-   interpreter. It used to be a hand-run `pip install --user` against whichever
-   `python3` was on PATH, which meant a `brew upgrade python` silently returned
-   the fleet to poll-only. The log should read `wake listener connected: wss://…`.
+   interpreter; never `pip install --user` it against the PATH `python3`, which a
+   `brew upgrade python` silently drops back to poll-only. The log should read
+   `wake listener connected: wss://…`.
 
 5. **Sanity-check / smoke test** the config:
    ```bash

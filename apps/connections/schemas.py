@@ -175,7 +175,7 @@ class AgentToolsOut(StrictModel):
     tool_classes: list[str] = Field(
         description="The classes of the connection's MCP tools that agent is given: `read`, `change`, `delete`, "
                     "`reach` (sends something to another person). A guardrail its harness enforces; the "
-                    "connection's scopes are the limit the provider enforces. docs/design/connection-mcp.md.")
+                    "connection's scopes are the limit the provider enforces. docs/architecture/vault-connections.md.")
 
 
 class ToolClassesIn(StrictModel):
@@ -356,7 +356,7 @@ class TurnMcpServerOut(StrictModel):
 class TurnMcpOut(StrictModel):
     servers: list[TurnMcpServerOut] = Field(
         description="The MCP servers this turn's agent is given with the connections it can use, generated from "
-                    "the providers' catalogs and the lends (docs/design/connection-mcp.md). No token: the box "
+                    "the providers' catalogs and the lends (docs/architecture/vault-connections.md). No token: the box "
                     "holds it, and the harness reads it with `canopy cred connection-token <provider> --agent "
                     "<slug> --mcp-headers`. Empty for most agents.")
 

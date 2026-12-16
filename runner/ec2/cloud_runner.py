@@ -2959,7 +2959,7 @@ def _restage_connections(turn_id: str, *, now: float | None = None) -> None:
             _stage_failed_line(slug, provider, turn_id, f"re-stage: {exc}")
 
 
-# ── connections as MCP servers (docs/design/connection-mcp.md) ──
+# ── connections as MCP servers (docs/architecture/vault-connections.md) ──
 #
 # After staging, the turn's harness is told which provider MCP servers its agent is given:
 # canopy-web generates the list from its one model, the CLI renders it into Claude Code's

@@ -89,9 +89,9 @@ class GoogleProvider(Provider):
     # the stored connection with that switch on (`call_service._on_temporary`). See
     # docs/architecture/vault-connections.md § Calls from screens.
     server_calls = False
-    # Google's hosted Workspace MCP servers (docs/design/connection-mcp.md). They take a token only from an OAuth
-    # client marked "Use this client for an AI-powered agent", so a turn is offered them only when an admin says
-    # the app's client is (`agent_client`).
+    # Google's hosted Workspace MCP servers (docs/architecture/vault-connections.md). They take a token only from an
+    # OAuth client marked "Use this client for an AI-powered agent", so a turn is offered them only when an admin
+    # says the app's client is (`agent_client`).
     mcp_catalog = "google"
     reaches_people = frozenset({"send_message", "reply", "forward", "share_file", "request_access"})
     option_fields = (
