@@ -24441,6 +24441,11 @@ export interface components {
              */
             readonly memory_paused: boolean;
             /**
+             * Landing
+             * @description Where `/` and `/home` take you, when it is not Home: the one app you are in, `/w/<ws>/apps/<key>/`, when your only standing is one app-member scope with one app. Null for everyone else.
+             */
+            readonly landing?: string | null;
+            /**
              * Passkeys Here
              * @description Can a passkey be used on this session? False for a session minted from a token (the Canopy Runner desktop app signs in that way): a step-up or an approval is refused on one, so the app hands the passkey to the person's browser instead of asking for it.
              * @default true

@@ -15,8 +15,11 @@ const listWorkspaces = vi.fn<() => Promise<WorkspaceOut[]>>()
 // with an unhandled rejection even though the assertions themselves pass.
 const listRequestableWorkspaces = vi.fn().mockResolvedValue([])
 vi.mock('@/api/workspaces', () => ({ listWorkspaces, listRequestableWorkspaces }))
+vi.mock('@/api/guests', () => ({ listGuestWorkspaces: vi.fn().mockResolvedValue([]) }))
+vi.mock('./pages/home/HomePage', () => ({ HomePage: () => <p>Home page</p> }))
 
-const { RootRedirect, TenantRedirect } = await import('./router')
+const { RootRedirect, TenantRedirect, HomeRoute } = await import('./router')
+const { Routes, Route } = await import('react-router-dom')
 const { AuthContext } = await import('@/auth/AuthProvider')
 const { WorkspaceProvider } = await import('@/workspace/WorkspaceProvider')
 
@@ -68,5 +71,50 @@ describe('the first-run screen renders for a zero-workspace user', () => {
     renderWithEmptyWorkspaces(<TenantRedirect to="agents" />)
 
     expect(await screen.findByText('Welcome to Canopy')).toBeTruthy()
+  })
+})
+
+/** `/` and `/home` follow the server's landing (`MeOut.landing`): a person whose only standing is
+ *  one app lands in it; everyone else gets Home. */
+describe('a one-app member lands in their app', () => {
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  function renderAt(path: string, landing: string | null) {
+    return render(
+      <MemoryRouter initialEntries={[path]}>
+        <AuthContext.Provider
+          value={{
+            status: 'authenticated',
+            user: {
+              name: 'Addy', email: 'addy@example.org', avatar_url: '', can_create_workspace: false,
+              memory_enabled: false, memory_paused: false, passkeys_here: true, landing,
+            },
+          }}
+        >
+          <WorkspaceProvider urlSlug={null}>
+            <Routes>
+              <Route path="/" element={<RootRedirect />} />
+              <Route path="/home" element={<HomeRoute />} />
+              <Route path="/w/:workspace/apps/:appKey/" element={<p>The home app</p>} />
+            </Routes>
+          </WorkspaceProvider>
+        </AuthContext.Provider>
+      </MemoryRouter>,
+    )
+  }
+
+  it.each(['/', '/home'])('%s opens the one app', async (path) => {
+    listWorkspaces.mockResolvedValue([])
+    renderAt(path, '/w/house/apps/home/')
+    expect(await screen.findByText('The home app')).toBeTruthy()
+  })
+
+  it('/home stays Home with no landing', async () => {
+    listWorkspaces.mockResolvedValue([])
+    renderAt('/home', null)
+    expect(await screen.findByText('Home page')).toBeTruthy()
   })
 })

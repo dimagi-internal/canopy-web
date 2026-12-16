@@ -83,6 +83,7 @@ import { TriagePage } from './pages/work/TriagePage'
 import { ProjectPage } from './pages/work/ProjectPage'
 import { ProjectRefRedirect } from './pages/work/ProjectRefRedirect'
 import { HomePage } from './pages/home/HomePage'
+import { useAuth } from './auth/AuthProvider'
 import { AgentWorkspacePage } from './pages/AgentWorkspacePage'
 import { RunnerPage, RunnerTabRoute } from './pages/runner/RunnerPage'
 import { RunnerRedirect } from './pages/runner/RunnerRedirect'
@@ -177,12 +178,22 @@ export function TenantRedirect({ to }: { to: string }) {
   return <Navigate to={scopedPath(active, `/${to}${suffix}`)} replace />
 }
 
-// Bare "/" → the active workspace's index (which lands on its agents).
+// Bare "/" → Home, or the one app a person is in when that is all they are in (the
+// server decides: `MeOut.landing`, apps/workspaces/services.py::app_landing).
 export function RootRedirect() {
   const { active, loading } = useWorkspace()
+  const landing = useAuth().user?.landing
+  if (landing) return <Navigate to={landing} replace />
   if (loading) return null
   if (!active) return <FirstRunPage />
   return <Navigate to="/home" replace />
+}
+
+// /home → Home, or, like "/", the one app a person is in when that is all they are in.
+export function HomeRoute() {
+  const landing = useAuth().user?.landing
+  if (landing) return <Navigate to={landing} replace />
+  return <HomePage />
 }
 
 // A page that became a SECTION of /w/:workspace/settings. The workspace is
@@ -288,7 +299,7 @@ export const routeTable: RouteObject[] = [
       // /aws-keys — the labs roles' own AWS keys, sealed in a superuser's browser (global, not a workspace's).
       { path: '/aws-keys', element: <AwsSealedKeysPage /> },
       // What is waiting on you, across every workspace — the app's front page.
-      { path: '/home', element: <HomePage /> },
+      { path: '/home', element: <HomeRoute /> },
       // What the runner's menu bar opens: it knows no workspace.
       { path: '/apps', element: <TenantRedirect to="apps?tab=personal" /> },
       { path: '/supervisor', element: <SupervisorPage /> },
