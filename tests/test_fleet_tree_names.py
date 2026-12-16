@@ -16,7 +16,11 @@ import pytest
 from apps.canopy_sessions import handoff, session_row
 from apps.harness import fleets, machine_names
 from apps.harness.models import Runner, RunnerFleetTree
-from tests.test_runner_fleet_trees import FLEETS, I1, _member, aws, two_trees, world  # noqa: F401 — fixtures
+from tests import test_runner_fleet_trees as _trees
+from tests.test_runner_fleet_trees import FLEETS, I1, _member
+
+# The multi-tree fixtures, shared with that module (a fleet "dimagi" serving "marshellis" too).
+aws, world, two_trees = _trees.aws, _trees.world, _trees.two_trees
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fresh_cache")]
 
@@ -156,7 +160,7 @@ def test_a_tree_row_with_no_name_still_never_reads_as_the_fleet(two_trees):
     assert HOME not in machine_names.fleet_name(m1)
 
 
-def test_a_second_member_reads_the_same_name(two_trees, aws):  # noqa: F811 — the fixture
+def test_a_second_member_reads_the_same_name(two_trees, aws):
     w = two_trees
     m2 = _member(w, "i-0fedcba9876543210", w["tree"])
     m2 = Runner.objects.select_related("fleet", "fleet_tree").get(pk=m2.pk)
