@@ -4745,6 +4745,38 @@ def install_runners(*, run=subprocess.run, systemd: pathlib.Path | None = None,
 
 #: Written once the group has been told this boot (`/run` is emptied at every boot).
 FLEET_READY_DONE = pathlib.Path(os.environ.get("CANOPY_FLEET_READY_DONE", "/run/canopy-fleet-ready"))
+#: A booting member waits for the updater to run this boot (`_code_current_since`); one whose
+#: last run this boot did not leave it current is started again after this long.
+FLEET_READY_UPDATE_RETRY_SECONDS = 300
+#: Updater decisions (update_runner.sh `decide`) that leave the box on the code canopy-web
+#: expects, or say canopy-web expects none (`unknown`, which never holds a box back).
+_CODE_OK = ("current", "installed", "unknown")
+
+
+def _code_current_since(boot: float, *, run=subprocess.run, now: float | None = None) -> float | None:
+    """Has the updater left this machine on the deployed runner code since it booted? A spare
+    wakes on whatever code it was stopped with, and the code updater's own timer first fires
+    30 minutes after boot. So a member is not put in service (`fleet_ready_main`) until the
+    updater has run THIS boot and decided `_CODE_OK`: the time every runner must have
+    bootstrapped since (the decision's, for an install, which restarts them; else the boot).
+    None while it has not, after starting the update unit (no-block: it restarts the runners,
+    and this oneshot must not wait on that)."""
+    d = _read_json(UPDATE_DECISION_FILE)
+    try:
+        at = float(d.get("at") or 0)
+    except (TypeError, ValueError):
+        at = 0.0
+    verdict = str(d.get("verdict") or "")
+    if at >= boot and verdict in _CODE_OK:
+        return at if verdict == "installed" else boot
+    now = time.time() if now is None else now
+    if at < boot or now - at >= FLEET_READY_UPDATE_RETRY_SECONDS:
+        res = run(["systemctl", "start", "--no-block", "canopy-runner-update.service"],
+                  capture_output=True, text=True)
+        _log(f"fleet-ready: waiting for this boot's update (last decision: {verdict or 'none'}"
+             f"{' this boot' if at >= boot else ''}); started canopy-runner-update.service"
+             + ("" if res.returncode == 0 else f" — failed: {(res.stderr or '').strip()[:200]}"))
+    return None
 
 
 def _boot_time() -> float:
@@ -4759,14 +4791,14 @@ def _boot_time() -> float:
 
 def fleet_ready_main(*, run=subprocess.run, imds=None, boot_time=None) -> int:
     """ROOT, every minute on a FLEET member (`RUNNER_FLEET_GROUP` in box.env): once every
-    PAIRED runner has finished a bootstrap since this boot, complete the group's launch
-    lifecycle hook. Until then AWS holds the instance where it is — a member warming up
-    is not stopped into the warm pool half-installed, and one leaving the pool is not
-    put in service before it can take work. A runner canopy-web has not paired (its
-    workspace tree is waiting for a person's approval, `pair_runners_main`) cannot
-    bootstrap, so it does not hold the member; at least one runner must be paired.
-    Once per boot; a hook that is not waiting (the hook timed out and AWS continued, or
-    the box restarted) counts as done."""
+    PAIRED runner has finished a bootstrap since this boot, on the runner code canopy-web
+    expects (`_code_current_since`), complete the group's launch lifecycle hook. Until then
+    AWS holds the instance where it is — a member warming up is not stopped into the warm
+    pool half-installed, and one leaving the pool is not put in service before it can take
+    work. A runner canopy-web has not paired (its workspace tree is waiting for a person's
+    approval, `pair_runners_main`) cannot bootstrap, so it does not hold the member; at
+    least one runner must be paired. Once per boot; a hook that is not waiting (the hook
+    timed out and AWS continued, or the box restarted) counts as done."""
     box = read_env_file(BOX_ENV_FILE)
     group, hook = box.get("RUNNER_FLEET_GROUP", ""), box.get("RUNNER_FLEET_HOOK", "")
     if not group or not hook or FLEET_READY_DONE.exists():
@@ -4775,6 +4807,7 @@ def fleet_ready_main(*, run=subprocess.run, imds=None, boot_time=None) -> int:
     runners = [u for u in (load_runners().get("runners") or []) if _runner_state(u).get("runner_id")]
     if not runners:
         return 0
+    booted = []
     for u in runners:
         try:
             at = float((pathlib.Path(u["home"]) / ".canopy-bootstrapped-at").read_text().strip())
@@ -4782,6 +4815,12 @@ def fleet_ready_main(*, run=subprocess.run, imds=None, boot_time=None) -> int:
             return 0  # not bootstrapped yet: ask again next minute
         if at < boot:
             return 0  # a bootstrap from before this boot: wait for this one
+        booted.append(at)
+    since = _code_current_since(boot, run=run)
+    if since is None:
+        return 0  # the updater has not left it current yet: ask again next minute
+    if min(booted) < since:
+        return 0  # the update restarted its runners: wait for their bootstrap on the new code
     get = imds or _imds
     try:
         token = get("/latest/api/token", put=True, headers={"X-aws-ec2-metadata-token-ttl-seconds": "300"})

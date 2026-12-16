@@ -13,6 +13,9 @@ asked (ASKED), or the fleet no longer needs it (IDLE: nothing to do for
   pool: one already set up that has never done work). It counts only when ready for EVERY tree
   the old one serves (`not_ready`). Until then the old one works on, untouched: one that never
   gets ready is a `problem` after `READY_WITHIN`, and nothing else is replaced meanwhile.
+  Ready includes CURRENT: a spare wakes on whatever code it had when it was stopped, so a
+  runner behind the deployed runner code or the canopy release (`behind`) is "updating to
+  current code" (asked to, `_ask_to_update`), and a `problem` after `UPDATE_WITHIN`.
   An IDLE machine skips this: its sessions go to a machine already in service.
 * **draining**: every runner on the old machine is leaving for the new machine's runner of the
   same tree and owner (`canopy_sessions.runner_leave`, with the fleet's `drain_minutes`), as
@@ -44,6 +47,7 @@ from django.utils import timezone
 
 from apps.events import activity
 
+from . import canopy_release
 from .models import FleetHold, Runner, RunnerFleet, RunnerFleetReplacement, RunnerLeave, Turn
 from .routing import EXECUTING
 
@@ -54,6 +58,12 @@ Row = RunnerFleetReplacement
 #: A machine that is not ready this long after it was asked for is a problem. A spare takes
 #: minutes; one built from nothing up to about 40.
 READY_WITHIN = dt.timedelta(minutes=90)
+#: A machine in service whose runners are still behind the deployed code this long after it
+#: was asked for is a problem: a spare's updater runs within minutes of being asked (and its
+#: boot holds it out of service until it has, `cloud_runner.fleet_ready_main`).
+UPDATE_WITHIN = dt.timedelta(minutes=15)
+#: The words `not_ready` uses for a runner that is up but behind (`behind`).
+UPDATING = "updating to current code"
 #: Work that outlives the time limit by this much is a problem (a stop takes up to ten
 #: minutes to be given up on; what is never stopped may run for hours).
 DRAIN_GRACE = dt.timedelta(minutes=20)
@@ -287,7 +297,10 @@ def _starting(view: View, row: Row, here: set) -> tuple[list[str], bool]:
     if ready is None:
         note = (f"{new[0]} is in service but not ready: {why[new[0]]}" if new else
                 "a clean machine is starting: AWS has not put it in service yet")
-        late = now - row.started_at >= READY_WITHIN
+        updating = [i for i in new if UPDATING in why[i]]
+        for i in updating:
+            _ask_to_update(view.machines.get(i, []))
+        late = now - row.started_at >= (UPDATE_WITHIN if updating else READY_WITHIN)
         minutes = int((now - row.started_at).total_seconds() // 60)
         _say(row, now, note=note, problem=(
             f"its replacement is not ready after {minutes // 60} h {minutes % 60} min ({note}). "
@@ -592,7 +605,44 @@ def not_ready(old: list[Runner], new: list[Runner]) -> str:
             if vault.kv == holder.vault_wraps[str(vault.pk)].get("kv") and not VaultKeyWrap.objects.filter(
                     vault=vault, kv=vault.kv, kind=VaultKeyWrap.DEVICE, device_key__runner=n).exists():
                 return f"{who} has no copy of its vault key"
+        if lag := behind(n):
+            return f"{who} is {UPDATING} ({lag})"
     return ""
+
+
+def behind(r: Runner) -> str:
+    """How runner `r` is behind what it should run, "" when it is not: the runner code the
+    deployed server expects for its kind (`alerts.runner_code.fault`: a box AHEAD of the deploy,
+    or one either side cannot name, is not behind) or the canopy release
+    (`canopy_release.behind`, same rule). A spare reports the code it was stopped with."""
+    from .alerts.runner_code import fault  # noqa: PLC0415 — the alert loads attention; keep it off import
+
+    lag = []
+    if fault(r) == "outdated":
+        lag.append(f"runner code {r.code_sha[:9]}, expected {r.expected_code_sha()[:9]}")
+    have, want = canopy_release.reported(r.health), r.expected_canopy_version()
+    if canopy_release.behind(have, want):
+        lag.append(f"canopy {have}, expected {want}")
+    return "; ".join(lag)
+
+
+def _ask_to_update(runners: list[Runner]) -> None:
+    """Ask each behind runner of a machine taking over to update now rather than on its own
+    clock: the code updater's doorbell (as a stale heartbeat rings it), and a Refresh (as
+    POST /runners/{id}/refresh, by canopy) for a canopy CLI behind the release, which only a
+    re-bootstrap installs. A Refresh already pending is left as it is."""
+    from apps.realtime import groups  # noqa: PLC0415 — realtime imports harness
+
+    from .alerts.runner_code import fault  # noqa: PLC0415 — the alert loads attention; keep it off import
+    from .runners import request_refresh  # noqa: PLC0415 — runners loads the workspaces stack
+
+    for r in runners:
+        if fault(r) == "outdated":
+            groups.publish(groups.runner_group(r.pk),
+                           {"type": "runner.update_available", "expected_sha": r.expected_code_sha()})
+        if canopy_release.behind(canopy_release.reported(r.health), r.expected_canopy_version()) \
+                and not r.refresh_pending():
+            request_refresh(r)
 
 
 def _held_work(runners: list[Runner]) -> str:

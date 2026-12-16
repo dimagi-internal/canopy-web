@@ -534,6 +534,8 @@ def test_fleet_ready_waits_only_for_the_runners_canopy_web_paired(cloud_runner, 
     (paired_box.host.etc / "box.env").write_text("RUNNER_FLEET_GROUP=canopy-fleet-x\nRUNNER_FLEET_HOOK=canopy-ready\n")
     monkeypatch.setattr(cloud_runner, "BOX_ENV_FILE", paired_box.host.etc / "box.env")
     monkeypatch.setattr(cloud_runner, "FLEET_READY_DONE", tmp_path / "done")
+    monkeypatch.setattr(cloud_runner, "UPDATE_DECISION_FILE", tmp_path / "update-last.json")
+    (tmp_path / "update-last.json").write_text(json.dumps({"verdict": "current", "at": 150}))
     calls = []
 
     def run(argv, **kw):
@@ -554,3 +556,57 @@ def test_fleet_ready_waits_only_for_the_runners_canopy_web_paired(cloud_runner, 
     (pathlib.Path(home["home"]) / ".canopy-bootstrapped-at").write_text("200")
     assert cloud_runner.fleet_ready_main(run=run, imds=imds, boot_time=100.0) == 0
     assert len(calls) == 1 and "complete-lifecycle-action" in calls[0]
+
+
+def test_fleet_ready_waits_for_this_boots_update_to_current_code(cloud_runner, paired_box, monkeypatch, tmp_path):
+    """A spare wakes on the code it was stopped with: it is not put in service until the
+    updater has run this boot and left it current, and its runners bootstrapped on that code."""
+    (paired_box.host.etc / "box.env").write_text("RUNNER_FLEET_GROUP=canopy-fleet-x\nRUNNER_FLEET_HOOK=canopy-ready\n")
+    monkeypatch.setattr(cloud_runner, "BOX_ENV_FILE", paired_box.host.etc / "box.env")
+    monkeypatch.setattr(cloud_runner, "FLEET_READY_DONE", tmp_path / "done")
+    decision = tmp_path / "update-last.json"
+    monkeypatch.setattr(cloud_runner, "UPDATE_DECISION_FILE", decision)
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def imds(path, **kw):
+        return {"/latest/api/token": "t", "/latest/meta-data/instance-id": "i-1",
+                "/latest/meta-data/placement/region": "us-east-1"}[path]
+
+    home = paired_box.runners[0]
+    (pathlib.Path(home["home"]) / ".canopy-cloud-runner.json").write_text(json.dumps({"runner_id": "r"}))
+    (pathlib.Path(home["home"]) / ".canopy-bootstrapped-at").write_text("200")
+    start = ["systemctl", "start", "--no-block", "canopy-runner-update.service"]
+
+    # The last update is from before this boot (when it was stopped): run it now, and wait.
+    decision.write_text(json.dumps({"verdict": "current", "at": 50}))
+    assert cloud_runner.fleet_ready_main(run=run, imds=imds, boot_time=100.0) == 0
+    assert calls == [start]
+    # It installed the deployed code, which restarted the runners: wait for their bootstrap.
+    decision.write_text(json.dumps({"verdict": "installed", "at": 300}))
+    cloud_runner.fleet_ready_main(run=run, imds=imds, boot_time=100.0)
+    assert not [c for c in calls if "complete-lifecycle-action" in c]
+    (pathlib.Path(home["home"]) / ".canopy-bootstrapped-at").write_text("310")
+    cloud_runner.fleet_ready_main(run=run, imds=imds, boot_time=100.0)
+    assert len([c for c in calls if "complete-lifecycle-action" in c]) == 1
+
+
+def test_a_failed_update_this_boot_is_tried_again_and_holds_the_member(cloud_runner, monkeypatch, tmp_path):
+    decision = tmp_path / "update-last.json"
+    monkeypatch.setattr(cloud_runner, "UPDATE_DECISION_FILE", decision)
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    decision.write_text(json.dumps({"verdict": "failed", "at": 200}))
+    assert cloud_runner._code_current_since(100.0, run=run, now=260.0) is None and calls == []
+    later = 200.0 + cloud_runner.FLEET_READY_UPDATE_RETRY_SECONDS
+    assert cloud_runner._code_current_since(100.0, run=run, now=later) is None
+    assert len(calls) == 1
+    decision.write_text(json.dumps({"verdict": "unknown", "at": 210}))
+    assert cloud_runner._code_current_since(100.0, run=run) == 100.0

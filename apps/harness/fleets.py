@@ -1552,13 +1552,20 @@ def _gone(r: Runner, now: dt.datetime) -> bool:
 def in_service(members: list[Runner]) -> list[Runner]:
     """The members that take a chat now: in service (`power` on), online, not paused,
     retired or leaving (`RunnerLeave`: being emptied for a replacement, which placement
-    refuses anyway). What fail-over moves a chat to, and what a chat started "on the
-    fleet" is placed on (`canopy_sessions.placement.fleet_member_for`): never a spare,
-    a machine being deleted, or one on its way out."""
+    refuses anyway), and current while a current one of the same tree is there. What
+    fail-over moves a chat to, and what a chat started "on the fleet" is placed on
+    (`canopy_sessions.placement.fleet_member_for`): never a spare, a machine being
+    deleted, or one on its way out."""
     leaving = set(RunnerLeave.objects.filter(runner__in=[m.pk for m in members])
                   .values_list("runner_id", flat=True))
-    return [m for m in members if m.power == Runner.POWER_ON and m.status != Runner.RETIRED
-            and m.live_status == Runner.ONLINE and not m.paused and m.pk not in leaving]
+    up = [m for m in members if m.power == Runner.POWER_ON and m.status != Runner.RETIRED
+          and m.live_status == Runner.ONLINE and not m.paused and m.pk not in leaving]
+    # Behind the deployed code (`fleet_replacements.behind`: a spare that woke on what it had
+    # when stopped, or every box for a few minutes after a deploy) takes a chat only when no
+    # current member of its tree and owner can.
+    lag = {m.pk: bool(fleet_replacements.behind(m)) for m in up}
+    current = {(m.fleet_tree_id, m.owner_id) for m in up if not lag[m.pk]}
+    return [m for m in up if not lag[m.pk] or (m.fleet_tree_id, m.owner_id) not in current]
 
 
 def loads(members: list[Runner]) -> dict:
