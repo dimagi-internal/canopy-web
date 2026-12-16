@@ -1,4 +1,4 @@
-"""Connections reaching agents as MCP servers, from one model (docs/design/connection-mcp.md).
+"""Connections reaching agents as MCP servers, from one model (docs/architecture/vault-connections.md).
 
 The catalog (what each provider server and tool is), a lend's tool classes, and the one generator of a turn's
 servers (`mcp_manifest.for_turn`) with the runner route that serves it.

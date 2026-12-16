@@ -970,7 +970,7 @@ def test_a_refused_temporary_token_leaves_no_file_and_never_logs_a_token(cr, mon
     assert not any("SECRET" in line for line in cr.logs)
 
 
-# ── connections as MCP servers: the turn's harness is told (docs/design/connection-mcp.md) ──
+# ── connections as MCP servers: the turn's harness is told (docs/architecture/vault-connections.md) ──
 
 def _mcp_cli(cr, monkeypatch, *, code=0, out=None):
     def run(argv, **kw):

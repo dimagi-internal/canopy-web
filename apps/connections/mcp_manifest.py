@@ -1,14 +1,15 @@
 """The MCP servers one turn of an agent is given, generated from the one model: THE generator of what a box tells
-its harness about connections as MCP servers (docs/design/connection-mcp.md). Nothing else decides it.
+its harness about connections as MCP servers (docs/architecture/vault-connections.md). Nothing else decides it.
 
-For each provider the turn can use (the same rule as staging: the turn's temporary lend first, as the runner stages
-it, else `services.connection_for_agent`), every server in the provider's catalog (`mcp_catalog.servers`) that:
+For each provider the turn can use (`services.providers_for_agent`, then the one connection
+`services.connection_for_agent` picks; none while the turn holds a temporary lend for the provider, see `_source`),
+every server in the provider's catalog (`mcp_catalog.servers`) that:
 
 - the token's granted scopes reach (at least one of the server's `scopes_supported`), and
 - the provider's client takes (`Provider.option_fields` naming `agent_client`: only once an admin ticked it),
 
-with its tools split into allowed and denied by the classes the agent is given: every class for its own connection
-and for a turn's temporary lend (the person asking lent it), the lend's `ConnectionGrant.tool_classes` otherwise.
+with its tools split into allowed and denied by the classes the agent is given: every class for its own connection,
+the lend's `ConnectionGrant.tool_classes` otherwise. A server none of whose tools is allowed is left out.
 A runner turn has no person to answer a provider's confirmation prompts, so a server's `self_url` wins.
 
 No token, no envelope: the box already holds the token (`canopy cred connection-token`), and the harness asks for it
