@@ -11,6 +11,9 @@ import { Td } from '@/components/DataTable'
 //   pending — asked when and by whom, and what it waits on: the box is offline,
 //             turns are in flight (a cloud box restarts only when idle), or its
 //             floor between self-restarts (and when that ends)
+//   updating — it bootstrapped, but a part (its runner code, which its updater
+//             installs separately, or the canopy CLI) is still behind what shipped:
+//             named, so a finished bootstrap never reads as a finished refresh
 //   done    — when it finished, how long it took, the before → after of what the
 //             box reports (runner code, Claude Code, the canopy CLI), and any of
 //             its refresh checks that did not come back clean
@@ -129,15 +132,26 @@ export function RunnerRefreshStatus({ runner, now: fixedNow }: { runner: RunnerO
   const took = st.took_seconds != null ? ` (took ${minutes(st.took_seconds)})` : ''
   const problems = st.problems ?? []
   const changes = st.changes ?? []
+  const updating = st.state === 'updating' ? st.updating ?? [] : []
+  const tone = problems.length ? 'border-destructive/40' : updating.length ? 'border-primary/30 bg-primary/5' : 'border-success/40'
+  const dot = problems.length ? 'bg-destructive' : updating.length ? 'animate-pulse bg-primary' : 'bg-success'
   return (
-    <div className={`mb-4 rounded-lg border p-3 ${problems.length ? 'border-destructive/40' : 'border-success/40'}`}
-      data-testid="runner-refresh-done">
+    <div className={`mb-4 rounded-lg border p-3 ${tone}`}
+      data-testid={updating.length ? 'runner-refresh-updating' : 'runner-refresh-done'}>
       <p className="flex items-center gap-2 text-[13px] font-medium text-foreground">
-        <span className={`inline-block h-2 w-2 rounded-full ${problems.length ? 'bg-destructive' : 'bg-success'}`} />
-        Refreshed {st.finished_at ? relativeAge(st.finished_at, now, { words: true }) : ''}{took}
+        <span className={`inline-block h-2 w-2 rounded-full ${dot}`} />
+        {updating.length
+          ? `Bootstrapped ${st.finished_at ? relativeAge(st.finished_at, now, { words: true }) : ''}${took} — still updating`
+          : `Refreshed ${st.finished_at ? relativeAge(st.finished_at, now, { words: true }) : ''}${took}`}
         {problems.length > 0 && <span className="text-destructive">, with problems</span>}
         <span className="text-[11px] font-normal text-muted-foreground">· asked{by}</span>
       </p>
+      {updating.map((u) => (
+        <p key={u.name} className="mt-1 text-[12px] text-foreground-secondary" data-testid="runner-refresh-still-updating">
+          Still updating: {u.name} <span className="font-mono text-[11px]">{u.have}</span> → <span className="font-mono text-[11px]">{u.want}</span>
+          {u.name === 'runner code' && ' — its updater installs it next, after any turn in flight.'}
+        </p>
+      ))}
       {changes.length > 0 ? (
         <table className="mt-2 text-[12px]" data-testid="runner-refresh-changes">
           <tbody>

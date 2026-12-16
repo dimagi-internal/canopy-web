@@ -424,6 +424,18 @@ class RunnerAgentOut(StrictModel):
     workspace: str
 
 
+class TopologyBehindPartOut(StrictModel):
+    """One program a runner is behind on (`harness.runner_behind.Part`)."""
+
+    name: str
+    have: str
+    want: str
+    since: dt.datetime | None = None
+    days: float | None = None
+    releases: int | None = None
+    how_far: str = ""
+
+
 class TopologyRunnerOut(StrictModel):
     """A runner that lives in the tree or that an agent in it routes to.
     `in_tree` False = homed elsewhere (another workspace, or none)."""
@@ -457,6 +469,9 @@ class TopologyRunnerOut(StrictModel):
     remedy: str = ""
     code_sha: str = ""
     expected_code_sha: str = ""
+    # What it is behind on (runner code, canopy CLI), how far and since when;
+    # empty when current or unknown (`harness.runner_behind.signal`).
+    behind: list[TopologyBehindPartOut] = []
     # The agents in the tree it serves.
     agents: list[RunnerAgentOut] = []
     # When the box last sent its usage report (`harness.usage`).

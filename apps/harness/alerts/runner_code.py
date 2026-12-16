@@ -44,6 +44,7 @@ from django.utils import timezone
 from apps.attention.alerts import Action, Raise
 from apps.attention.models import Alert
 
+from .. import runner_behind
 from ..models import HEARTBEAT_ONLINE_WINDOW, Runner
 from ..routing import agents_routed_to
 from ..runners import can_administer_runner
@@ -72,11 +73,7 @@ def fault(runner) -> str:
     """`branch`, `outdated`, or "" (nothing wrong, unknown, or ahead of the deploy)."""
     if runner.code_branch and runner.code_branch != "main":
         return "branch"
-    expected = runner.expected_code_sha()
-    if not (runner.code_sha and expected) or runner.code_sha == expected:
-        return ""
-    mine, shipped = runner.code_committed_at or 0, runner.expected_code_committed_at()
-    return "" if mine and shipped and mine > shipped else "outdated"
+    return "outdated" if runner_behind.code_behind(runner) else ""
 
 
 def _raise(runner, kind: str) -> Raise:
@@ -88,7 +85,10 @@ def _raise(runner, kind: str) -> Raise:
         version = runner.code_version or "an unknown version"
         title = f"{runner.name} is running an older runner than shipped"
         updater = "update_runner.sh" if runner.kind == Runner.CLOUD else "~/.canopy/updater.log"
-        body = (f"It runs {version} built from {runner.code_sha[:12]}; "
+        behind = runner_behind.signal(runner)
+        part = next((p for p in (behind.parts if behind else []) if p.name == runner_behind.CODE), None)
+        far = f" ({part.how_far()} older)" if part and part.how_far() else ""
+        body = (f"It runs {version} built from {runner.code_sha[:12]}{far}; "
                 f"{runner.expected_code_sha()[:12]} has shipped and its updater hasn't installed it. "
                 f"On that machine check {updater} and ~/.canopy/hold-updates, or reinstall: {UPDATE_CMD}")
         fingerprint = f"outdated:{runner.expected_code_sha()}"

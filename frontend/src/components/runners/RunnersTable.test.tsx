@@ -70,3 +70,20 @@ describe('RunnersTable checks and detail', () => {
     expect(fixes).toEqual(['/w/dimagi/runners/cloud-ec2-2', '/w/dimagi/agents/jarvis/settings#cred-github'])
   })
 })
+
+describe('RunnersTable behind what shipped', () => {
+  it('says how far behind in the row, and each part with since when in the detail', () => {
+    const box = row('dimagi-fleet-1', {
+      code_current: false,
+      behind: [
+        { name: 'runner code', have: 'aaaaaaaaa', want: 'bbbbbbbbb', since: '2026-01-01T00:00:00Z', days: 9, releases: null, how_far: '9 days' },
+        { name: 'canopy CLI', have: '0.2.931', want: '0.2.1010', since: null, days: null, releases: 79, how_far: '79 releases' },
+      ],
+    })
+    render(<MemoryRouter><RunnersTable workspace="dimagi" runners={[box]} open="dimagi-fleet-1" onOpen={() => {}} /></MemoryRouter>)
+    expect(screen.getByTestId('runner-behind-cell').textContent).toBe('9 days, 79 releases behind')
+    const lines = screen.getAllByTestId('runner-behind-detail').map((e) => e.textContent)
+    expect(lines[0]).toContain('runner code aaaaaaaaa → bbbbbbbbb, 9 days behind, seen behind since')
+    expect(lines[1]).toBe('canopy CLI 0.2.931 → 0.2.1010, 79 releases behind')
+  })
+})

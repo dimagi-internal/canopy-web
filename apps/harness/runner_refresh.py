@@ -12,6 +12,11 @@ box's CLI is behind the release, which has no asker). This module is the account
   are in flight, or its floor between self-restarts), or done (when, how long it
   took, the before → after of what changed, and any of its refresh checks that
   did not come back clean).
+- `updating` — after the bootstrap, what is still behind what shipped. The box's
+  restart flag (`refresh_pending`) drops at the bootstrap, but its runner code
+  arrives through its updater, often many minutes later: until it does (or
+  `UPDATING_FOR` passes, after which it is simply behind, `runner_behind`), the
+  refresh reads `updating` with the parts still on their way, never `done`.
 - `finished` — the one notice the asker gets when the server sees the request
   discharged, by email and Web Push, linking to the runner's page. A refresh
   that never finishes is the `runner_refresh` alert's
@@ -22,7 +27,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from html import escape
 
 from django.core.mail import EmailMultiAlternatives
@@ -32,6 +37,7 @@ from django.utils import timezone
 from apps.push.services import send_to_user
 
 from . import clis as cli_vocab
+from . import runner_behind
 from .alerts.runner_credential import runner_path
 from .credential_notify import runner_url
 from .models import Runner, Turn
@@ -44,6 +50,11 @@ _VERSION = re.compile(r"\d+\.\d+\.\d+")
 #: in-place refresh, and the two installs it updates. One not `ok` after a
 #: refresh is what "it finished, but" means.
 REFRESH_CHECKS = ("bootstrap", "refresh", "canopy.cli", "claude.version")
+
+#: How long after its bootstrap a refresh still reads `updating` while a part is
+#: behind: the code updater's 30-minute timer, plus a turn in flight. Past it the
+#: part is not on its way, it is behind (`runner_behind`).
+UPDATING_FOR = timedelta(hours=2)
 
 
 def _checks(runner) -> dict[str, dict]:
@@ -77,8 +88,16 @@ class Change:
 
 
 @dataclass
+class Updating:
+    name: str
+    have: str
+    want: str
+
+
+@dataclass
 class Status:
-    #: `none` (never asked), `pending`, or `done`.
+    #: `none` (never asked), `pending`, `updating` (bootstrapped, but a part is
+    #: still behind what shipped: `updating`), or `done`.
     state: str
     requested_at: datetime | None = None
     requested_by: str = ""
@@ -95,6 +114,17 @@ class Status:
     #: Pending: why a box that is due and idle could not start it.
     changes: list[Change] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    #: Updating: the parts still behind what shipped (runner code, canopy CLI).
+    updating: list[Updating] = field(default_factory=list)
+
+
+def still_updating(runner, now) -> list[Updating]:
+    """What a finished refresh is still waiting to arrive, within `UPDATING_FOR`."""
+    finished = runner.refresh_finished_at
+    if finished is None or now - finished > UPDATING_FOR:
+        return []
+    behind = runner_behind.signal(runner)
+    return [Updating(p.name, p.have, p.want) for p in (behind.parts if behind else [])]
 
 
 def in_flight(runner) -> int:
@@ -137,8 +167,10 @@ def status(runner, now=None) -> Status:
     if not runner.refresh_requested():
         finished = runner.refresh_finished_at
         took = int((finished - runner.refresh_requested_at).total_seconds()) if finished else None
-        return Status("done", runner.refresh_requested_at, who, finished_at=finished, took_seconds=took,
-                      changes=changes(runner), problems=problems(runner))
+        updating = still_updating(runner, now)
+        return Status("updating" if updating else "done", runner.refresh_requested_at, who,
+                      finished_at=finished, took_seconds=took, changes=changes(runner),
+                      problems=problems(runner), updating=updating)
     waiting: list[str] = []
     if runner.live_status not in (Runner.ONLINE, Runner.DEGRADED):
         waiting.append("offline")
@@ -187,6 +219,7 @@ def message(runner) -> tuple[str, str]:
     title = (f"{runner.name} refreshed{took}" if not st.problems
              else f"{runner.name} refreshed{took}, with problems")
     lines = [f"{c.name}: {c.before or '?'} → {c.after or '?'}" for c in st.changes] or ["Nothing it reports changed version."]
+    lines += [f"Still updating: {u.name} {u.have} → {u.want}" for u in st.updating]
     lines += st.problems
     return title, "\n".join(lines)
 

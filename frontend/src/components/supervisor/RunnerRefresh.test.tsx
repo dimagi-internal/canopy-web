@@ -19,7 +19,7 @@ const ASKED = '2026-10-27T20:13:19Z'
 function runner(overrides: Partial<RunnerOut> = {}): RunnerOut {
   return {
     id: 'r1', name: 'cloud-ec2-2', kind: 'cloud', status: 'online', can_administer: true,
-    refresh_pending: false, refresh: { state: 'none', waiting_on: [], in_flight: 0, changes: [], problems: [] },
+    refresh_pending: false, refresh: { state: 'none', waiting_on: [], in_flight: 0, changes: [], problems: [], updating: [] },
     ...overrides,
   } as RunnerOut
 }
@@ -28,7 +28,7 @@ function pending(refresh: Partial<NonNullable<RunnerOut['refresh']>>): RunnerOut
   return runner({
     refresh_pending: true,
     refresh: { state: 'pending', requested_at: ASKED, requested_by: 'Jonathan Jackson', waiting_on: [],
-      in_flight: 0, changes: [], problems: [], ...refresh },
+      in_flight: 0, changes: [], problems: [], updating: [], ...refresh },
   })
 }
 
@@ -123,7 +123,7 @@ describe('the Refresh status', () => {
     render(<RunnerRefreshStatus now={NOW} runner={runner({
       refresh: {
         state: 'done', requested_at: '2026-10-27T20:08:19Z', requested_by: 'Jonathan Jackson',
-        finished_at: '2026-10-27T20:14:19Z', took_seconds: 360, waiting_on: [], in_flight: 0, problems: [],
+        finished_at: '2026-10-27T20:14:19Z', took_seconds: 360, waiting_on: [], in_flight: 0, problems: [], updating: [],
         changes: [
           { name: 'Claude Code', before: '2.1.1', after: '2.1.5' },
           { name: 'canopy CLI', before: '0.2.500', after: '0.2.509' },
@@ -136,11 +136,26 @@ describe('the Refresh status', () => {
     expect(screen.getByTestId('runner-refresh-change-canopy CLI').textContent).toBe('canopy CLI0.2.500→0.2.509')
   })
 
+  it('updating: bootstrapped, but names the part still on its way', () => {
+    render(<RunnerRefreshStatus now={NOW} runner={runner({
+      refresh: {
+        state: 'updating', requested_at: ASKED, requested_by: 'Jonathan Jackson', finished_at: '2026-10-27T20:14:19Z',
+        took_seconds: 360, waiting_on: [], in_flight: 0, problems: [],
+        changes: [{ name: 'canopy CLI', before: '0.2.500', after: '0.2.509' }],
+        updating: [{ name: 'runner code', have: 'aaaaaaaaa', want: 'bbbbbbbbb' }],
+      },
+    })} />)
+    const panel = screen.getByTestId('runner-refresh-updating')
+    expect(panel.textContent).toContain('still updating')
+    expect(panel.textContent).not.toContain('Refreshed')
+    expect(screen.getByTestId('runner-refresh-still-updating').textContent).toContain('runner code aaaaaaaaa → bbbbbbbbb')
+  })
+
   it('done with problems: names them', () => {
     render(<RunnerRefreshStatus now={NOW} runner={runner({
       refresh: {
         state: 'done', requested_at: ASKED, requested_by: '', finished_at: '2026-10-27T20:15:19Z',
-        took_seconds: 120, waiting_on: [], in_flight: 0, changes: [], problems: ['bootstrap: line 9: boom'],
+        took_seconds: 120, waiting_on: [], in_flight: 0, changes: [], problems: ['bootstrap: line 9: boom'], updating: [],
       },
     })} />)
     expect(screen.getByTestId('runner-refresh-done').textContent).toContain('with problems')

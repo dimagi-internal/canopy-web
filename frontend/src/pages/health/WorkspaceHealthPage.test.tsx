@@ -38,6 +38,7 @@ const HEALTH: WorkspaceHealthOut = {
   runners: [{ id: '00000000-0000-0000-0000-000000000001', name: 'laptop', kind: 'emdash', location: 'local', status: 'online',
     ready: true, ready_note: '', paused: false, host: 'h', last_heartbeat_at: '2026-10-17T00:00:00Z', workspace: 'dimagi',
     in_tree: true, owner_email: 'jj@x.org', flags: [], agent_count: 2, directed: false, code_current: false, machine: '', serves: '',
+    behind: [{ name: 'runner code', have: 'aaaaaaaaa', want: 'bbbbbbbbb', since: '2026-01-01T00:00:00Z', days: 2, releases: null, how_far: '2 days' }],
     usage_reported_at: null, can_administer: false,
     status_note: 'emdash CDP unreachable on :9223', remedy: 'open Emdash CDP', code_sha: 'aaaa1111', expected_code_sha: 'bbbb2222',
     agents: [{ slug: 'hal', name: 'Hal', workspace: 'connect' }],
@@ -189,7 +190,7 @@ describe('runners on Health', () => {
   it('lists each runner with whether its code is current and what its own checks say', async () => {
     renderPage()
     const row = (await screen.findByText('laptop')).closest('tr')!
-    expect(row.textContent).toContain('update pending')
+    expect(row.textContent).toContain('2 days behind')
     // Counted in the row, named on hover and in the detail.
     const checks = within(row).getByTestId('runner-checks')
     expect(checks.textContent).toBe('1 warning')

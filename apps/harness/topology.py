@@ -28,6 +28,7 @@ from django.db.models import prefetch_related_objects
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, ancestor_chains
 
+from . import runner_behind
 from .models import Runner, RunnerAssignment, WorkspaceRunnerOrder
 from .routing import inherited_orders, runner_tenant_slugs_of
 
@@ -38,6 +39,13 @@ def code_current(runner) -> bool | None:
     supervisor's own rule: empty is unknown, never stale."""
     expected = runner.expected_code_sha()
     return (runner.code_sha == expected) if (runner.code_sha and expected) else None
+
+
+def behind_parts(runner) -> list[dict]:
+    """What the box is behind on, how far and since when (`runner_behind.signal`)."""
+    b = runner_behind.signal(runner)
+    return [{"name": p.name, "have": p.have, "want": p.want, "since": p.since, "days": p.days,
+             "releases": p.releases, "how_far": p.how_far()} for p in (b.parts if b else [])]
 
 
 def machine_label(runner) -> str:
@@ -209,6 +217,7 @@ def build(root: Workspace, visible: Callable[[str], bool] = lambda _slug: True, 
             "code_current": code_current(r),
             "code_sha": r.code_sha,
             "expected_code_sha": r.expected_code_sha(),
+            "behind": behind_parts(r),
             "agents": sorted((by_pk[a] for a in serves.get(r.pk, ()) if a in by_pk), key=lambda a: a["slug"]),
             "problems": problems(r),
             "machine": machine_label(r),
