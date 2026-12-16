@@ -223,6 +223,11 @@ class ConnectionsOut(StrictModel):
 class BrowserSigninOut(StrictModel):
     provider: str
     title: str
+    must_be: str | None = Field(
+        default=None, description="The address this sign-in must be (mine), when the browser signs it in with the "
+                                  "browser's own account (`Provider.browser_account_switch`); null when it names no address.")
+    switch_account: str = Field(
+        default="", description="How I change which account the browser signs in with, when it is the browser's own.")
 
 
 class ConnectionChoicesOut(StrictModel):

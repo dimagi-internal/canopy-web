@@ -13,7 +13,7 @@ The browser legs of connecting are bare views (`views.py`).
 from __future__ import annotations
 
 import uuid
-from typing import Literal
+from typing import Any, Literal
 
 from django.conf import settings
 from django.db.models import Count, Prefetch, Q
@@ -308,9 +308,12 @@ def _app_title(for_app: str) -> str | None:
     return target.title if target is not None else None
 
 
-def _choices_out(c: choices.Choices) -> ConnectionChoicesOut:
+def _choices_out(c: choices.Choices, user: Any) -> ConnectionChoicesOut:
+    mine = (getattr(user, "email", "") or "").strip().lower() or None
     return ConnectionChoicesOut(signin_path=c.signin_path, gmail_mode=c.gmail_mode,
-                                browser_signins=[BrowserSigninOut(provider=p.name, title=p.title)
+                                browser_signins=[BrowserSigninOut(provider=p.name, title=p.title,
+                                                                  must_be=mine if p.browser_account_switch else None,
+                                                                  switch_account=p.browser_account_switch)
                                                  for p in providers.browser_signins()],
                                 extension_ids=list(settings.BROWSER_EXTENSION_IDS or []))
 
@@ -320,7 +323,7 @@ def _choices_out(c: choices.Choices) -> ConnectionChoicesOut:
 def get_connection_choices(request: HttpRequest) -> ConnectionChoicesOut:
     """My choices in Settings → Connections, "Your apps on this computer": the same for the extension's panel
     and a canopy tab."""
-    return _choices_out(choices.of(request.user))
+    return _choices_out(choices.of(request.user), request.user)
 
 
 @router.patch("/choices", response=ConnectionChoicesOut, summary="Change how my apps reach outside systems")
@@ -329,7 +332,7 @@ def set_connection_choices(request: HttpRequest, payload: ConnectionChoicesIn) -
     """Change what is sent; the rest is kept. A page's `canopy.mode.set` writes `gmail_mode` here too."""
     try:
         return _choices_out(choices.update(request.user, signin_path=payload.signin_path,
-                                           gmail_mode=payload.gmail_mode))
+                                           gmail_mode=payload.gmail_mode), request.user)
     except choices.Invalid as exc:
         raise ProblemError(422, "Not a choice", detail=str(exc), members={"error": "invalid_choice"}) from None
 

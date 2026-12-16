@@ -38,6 +38,28 @@ describe('ExtensionSignins', () => {
     expect(screen.queryByText(/github/i)).toBeNull()
   })
 
+  it("a Google sign-in that is not the person's own says so, and how to change it", async () => {
+    const { c } = client(() => ({ providers: { google: { signedIn: true, account: 'Me.Personal@gmail.com' },
+      salesforce: { signedIn: true, account: 'someone-else@example.org' } } }))
+    const signins = [
+      { provider: 'salesforce', title: 'Salesforce', must_be: null, switch_account: '' },
+      { provider: 'google', title: 'Google', must_be: 'person@example.org', switch_account: 'Use a Chrome profile signed in as you.' },
+    ]
+    render(<ExtensionSignins client={c} signins={signins} />)
+    const other = await screen.findByTestId('signin-google-other-account')
+    expect(other.textContent).toContain('me.personal@gmail.com, not your account (person@example.org)')
+    expect(other.textContent).toContain('Use a Chrome profile signed in as you.')
+    // Salesforce names a username, not an address it must be: never flagged
+    expect(screen.queryByTestId('signin-salesforce-other-account')).toBeNull()
+  })
+
+  it('a Google sign-in that is the person\'s own, in any case, is not flagged', async () => {
+    const { c } = client(() => ({ providers: { google: { signedIn: true, account: 'Person@Example.org' } } }))
+    render(<ExtensionSignins client={c} signins={[{ provider: 'google', title: 'Google', must_be: 'person@example.org', switch_account: 'x' }]} />)
+    await waitFor(() => expect(screen.getByTestId('signin-google').textContent).toContain('signed in'))
+    expect(screen.queryByTestId('signin-google-other-account')).toBeNull()
+  })
+
   it('a sign-in left open keeps only its own row waiting, and can be let go', async () => {
     const { c } = client((op) => op === 'signin_status'
       ? { providers: { google: { signedIn: false }, salesforce: { signedIn: false } } }

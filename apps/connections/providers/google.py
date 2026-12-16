@@ -56,6 +56,8 @@ class GoogleProvider(Provider):
     title = "Google"
     scopes = ("openid", USERINFO_EMAIL)
     browser_signin = True
+    browser_account_switch = ("The extension signs in to Google with the account this Chrome profile is signed in to. "
+                              "Open Canopy in a Chrome profile signed in with your own account.")
     # Without both, the userinfo lookup cannot say whose account this is.
     required_scopes = ("openid", USERINFO_EMAIL)
     scope_choices = {

@@ -203,6 +203,8 @@ def test_someone_elses_google_is_refused_and_nothing_is_sent(w):
         r = _drive(w)
     assert r.status_code == 409 and r.json()["error"] == "wrong_account"
     assert drive.calls == []
+    # Chrome chose that account, not the person: the refusal says how to change it, not "sign in as yourself".
+    assert providers.get_class("google").browser_account_switch in r.json()["detail"]
 
 
 @pytest.mark.parametrize("url", [
@@ -332,8 +334,15 @@ def test_the_registry_says_which_providers_sign_in_in_the_browser(w):
     assert [p.name for p in providers.browser_signins()] == [c.name for c in providers.CLASSES.values()
                                                              if c.browser_signin]
     r = w.client.get("/api/connections/choices")
-    assert r.json()["browser_signins"] == [{"provider": p.name, "title": p.title}
+    mine = w.person.email.lower()
+    assert r.json()["browser_signins"] == [{"provider": p.name, "title": p.title,
+                                            "must_be": mine if p.browser_account_switch else None,
+                                            "switch_account": p.browser_account_switch}
                                            for p in providers.browser_signins()]
+    # Google's account is the Chrome profile's, so it must be mine; Salesforce's is whoever signs in.
+    by = {b["provider"]: b for b in r.json()["browser_signins"]}
+    assert by["google"]["must_be"] == mine and by["google"]["switch_account"]
+    assert by["salesforce"]["must_be"] is None and by["salesforce"]["switch_account"] == ""
 
 
 def test_a_provider_without_browser_signin_is_refused(w):

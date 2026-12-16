@@ -193,6 +193,10 @@ class Provider:
     # send its access token with a screen's call instead of a grant: `check_browser_token` says if one is theirs.
     # Adding a browser-held login is this flag and that check here, and one sign-in file in the extension.
     browser_signin: ClassVar[bool] = False
+    # Set when the browser signs this provider in with the BROWSER's own account (Google: the Chrome profile's),
+    # so the account it names is an address that must be the person's own: how they change it. The panel shows
+    # it beside a sign-in that is someone else's, and a call refused `wrong_account` says it.
+    browser_account_switch: ClassVar[str] = ""
     pkce: ClassVar[bool] = True
     register_url: ClassVar[str] = ""
     # Its MCP servers: the name of its catalog in `apps/connections/mcp_catalogs/` ("" for none), and the tools

@@ -17,6 +17,15 @@ import type { Mode } from '@/dynamicViews/protocol'
 
 export type SigninPath = 'extension' | 'canopy_web'
 
+/** A provider a person may sign in to in the browser. `must_be` / `switch_account`: when the browser signs it in with
+ * the browser's own account (Google: the Chrome profile's), the address it must be (theirs) and how to change it. */
+export interface BrowserSigninChoice {
+  provider: string
+  title: string
+  must_be?: string | null
+  switch_account?: string
+}
+
 export interface Choices {
   signin_path: SigninPath
   /** Only apps whose mode was chosen, keyed `<workspace>/<app key>`; any other is `DEFAULT_MODE`. */
@@ -26,7 +35,7 @@ export interface Choices {
   extension_ids?: readonly string[]
   /** The providers canopy-web lets a person sign in to in the browser (its registry's `browser_signin`), with
    * their titles: server configuration, not a choice. */
-  browser_signins?: readonly { provider: string; title: string }[]
+  browser_signins?: readonly BrowserSigninChoice[]
 }
 
 export interface ChoicesPatch {
