@@ -206,6 +206,10 @@ describe('zk v1 vectors', () => {
     expect(await verifyEndorsement(e, '43', I.user_pub_jwk)).toBe(false)
     expect(await verifyEndorsement(e, I.agent_id, I.device_pub_jwk)).toBe(false)
     expect(await verifyEndorsement({ ...e, sig: 'not-a-sig' }, I.agent_id, I.user_pub_jwk)).toBe(false)
+    // As the API serves a v1 endorsement: every v3 field present, and null.
+    const served = { ...e, v: null, kem_kt: null, key_alg: null, sig_alg: null, by_ec_public_jwk: null, by_rsa_binding: null }
+    expect(await verifyEndorsement(served, I.agent_id, I.user_pub_jwk)).toBe(true)
+    expect(await verifyEndorsement({ ...served, v: 2 }, I.agent_id, I.user_pub_jwk)).toBe(false)
     // The browser's own signature (randomized ECDSA) over the same statement.
     const ours = await endorse(hexToBytes(I.user_priv_scalar_hex), I.user_pub_jwk, I.agent_id, 'device',
       I.device_jkt, I.device_pub_jwk)

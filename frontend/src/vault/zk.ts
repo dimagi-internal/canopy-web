@@ -394,10 +394,12 @@ export async function signCharter(scalar: Uint8Array, signerPub: { x?: string; y
  *  with `v: 2` (zk-v2 §7) is checked only against the v2 statement, which also names the
  *  ML-KEM key (`kem_kt`); one without is v1 and endorses no ML-KEM key. */
 export async function verifyEndorsement(e: { kind: string; target: string; key_jkt: string; by_jkt: string; sig: string;
-                                             v?: number; kem_kt?: string },
+                                             v?: number | null; kem_kt?: string | null },
                                         agentId: string, endorserPub: { x?: string; y?: string }): Promise<boolean> {
   if (e.by_jkt !== (await jkt(endorserPub))) return false
-  if (e.v !== undefined) {
+  // A v1 endorsement comes from the API with `v: null` (the schema's None), not without `v`:
+  // only a number makes it v2, or every v1 endorsement would be refused.
+  if (e.v != null) {
     if (e.v !== 2 || !e.kem_kt) return false
     return verifySignature(endorserPub, e.sig, endorseMsgV2(agentId, e.kind, e.target, e.key_jkt, e.kem_kt))
   }
