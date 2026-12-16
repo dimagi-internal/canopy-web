@@ -1,9 +1,12 @@
-"""A person's passkeys — the WebAuthn credentials canopy-web asks for a step-up.
+"""A person's passkeys — canopy's one passkey list, for step-up and for sign-in.
 
-Canopy Vault. A passkey is never a way to SIGN IN here (that
-stays Google OAuth); it is the second factor a person presents, at a browser,
+Canopy Vault. A passkey is the second factor a person presents, at a browser,
 before the few actions that hand over or change a secret: revealing an agent
-credential, setting one from the browser, approving a runner's device key.
+credential, setting one from the browser, approving a runner's device key. The
+same passkeys are the second factor of an email + password sign-in
+(`apps/passkeys/mfa_views.py`, beside an authenticator app) — never a FIRST factor:
+no one signs in with a passkey alone. allauth.mfa's own WebAuthn registry is off,
+so there is one list, managed in Settings → Security and shown on /accounts/2fa/.
 
 One row per authenticator, several per person (a laptop's Touch ID, a phone, a
 security key). The public key is stored; nothing secret is.

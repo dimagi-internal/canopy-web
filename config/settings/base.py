@@ -356,16 +356,18 @@ ACCOUNT_RATE_LIMITS = {
     "change_password": "5/m/user",
     "reauthenticate": "10/m/user",
 }
-# The second factor (allauth.mfa): an authenticator app with recovery codes, or a security
-# key / passkey. Never an emailed code, never a passkey as the whole sign-in, and no
-# "trust this browser" skip.
-MFA_SUPPORTED_TYPES = ["totp", "recovery_codes", "webauthn"]
+# The second factor: an authenticator app with recovery codes (allauth.mfa), or a passkey —
+# canopy's one passkey list (apps/passkeys), the same passkeys that confirm sensitive
+# actions, so allauth's own WebAuthn registry is off ("webauthn" is not listed;
+# apps/passkeys/mfa_views.py). Never an emailed code, never a passkey as the whole sign-in,
+# and no "trust this browser" skip.
+MFA_SUPPORTED_TYPES = ["totp", "recovery_codes"]
 MFA_PASSKEY_LOGIN_ENABLED = False
 MFA_TRUST_ENABLED = False
 MFA_TOTP_ISSUER = "Canopy"
-# Refuses removing the last factor of a password account (apps/common/mfa_adapter.py).
-MFA_ADAPTER = "apps.common.mfa_adapter.CanopyMFAAdapter"
-MFA_WEBAUTHN_ALLOW_INSECURE_ORIGIN = DEBUG  # http://localhost only; production is https
+# Knows a passkey as a second factor, and refuses removing the last factor of a password
+# account (apps/passkeys/second_factor.py).
+MFA_ADAPTER = "apps.passkeys.second_factor.CanopyMFAAdapter"
 SOCIALACCOUNT_LOGIN_ON_GET = True
 SOCIALACCOUNT_ADAPTER = "apps.common.auth_adapter.CustomSocialAccountAdapter"
 SOCIALACCOUNT_PROVIDERS = {

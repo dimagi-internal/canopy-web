@@ -1,10 +1,12 @@
 """Email + password sign-in: the same login gate as Google, and never without a second factor.
 
 `apps/common/auth_adapter.py` (the gate), `apps/common/mfa_enforcement.py` (the second
-factor), `apps/common/password_auth.py` (invite-only accounts). Each test names one rule.
+factor), `apps/passkeys/mfa_views.py` (a passkey from canopy's one list as that factor),
+`apps/common/password_auth.py` (invite-only accounts). Each test names one rule.
 """
 from __future__ import annotations
 
+import json
 import re
 import time
 from unittest.mock import Mock
@@ -22,6 +24,8 @@ from django.test import Client, RequestFactory
 
 from apps.common.auth_adapter import CustomAccountAdapter, CustomSocialAccountAdapter
 from apps.common.mfa_enforcement import session_needs_second_factor
+from apps.passkeys.models import Passkey
+from apps.passkeys.testing import SoftAuthenticator, grant_step_up
 from apps.workspaces import invites, services
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_user, a_workspace
@@ -51,6 +55,28 @@ def password_user(email: str, *, active: bool = True, totp: bool = False):
     if totp:
         TOTP.activate(user, SECRET)
     return user
+
+
+def give_passkey(user, label: str = "MacBook Touch ID") -> SoftAuthenticator:
+    """A passkey in canopy's one list (`apps/passkeys`), held by a software authenticator."""
+    device = SoftAuthenticator()
+    Passkey.objects.create(user=user, credential_id=device.id, public_key=device._cose_public_key(),
+                           label=label)
+    return device
+
+
+def passkey_options(page) -> dict:
+    """The WebAuthn request options the challenge page hands the browser."""
+    found = re.search(r'<script id="passkey-options" type="application/json">(.*?)</script>',
+                      page.content.decode(), re.S)
+    assert found, "the challenge page offers no passkey"
+    return json.loads(found.group(1))
+
+
+def answer_with_passkey(client: Client, device: SoftAuthenticator):
+    options = passkey_options(client.get("/accounts/2fa/authenticate/"))
+    return client.post("/accounts/2fa/authenticate/",
+                       {"passkey_credential": json.dumps(device.get(options))})
 
 
 def totp_code(secret: str = SECRET) -> str:
@@ -187,7 +213,7 @@ def test_a_password_session_without_a_second_factor_reaches_only_enrolment():
     assert api.status_code == 403 and api.json()["error"] == "mfa_required"
     assert c.get("/accounts/2fa/").status_code == 200
     assert c.get("/accounts/2fa/totp/activate/").status_code == 200
-    assert c.get("/accounts/2fa/webauthn/add/").status_code == 200  # a security key or passkey
+    assert b"Add a passkey" in c.get("/accounts/2fa/").content  # canopy's one passkey list
     c.post("/accounts/logout/")
     assert not signed_in(c)
 
@@ -249,12 +275,15 @@ def test_a_google_session_is_not_asked_for_a_second_factor():
     assert c.get("/api/me/").status_code == 200
 
 
-def test_google_sign_in_skips_the_challenge_a_password_sign_in_gets():
+@pytest.mark.parametrize("factor", ["totp", "passkey"])
+def test_google_sign_in_skips_the_challenge_a_password_sign_in_gets(factor):
     from allauth.account.models import Login
 
     from apps.common.mfa_enforcement import PasswordSecondFactorStage
 
-    user = password_user("alice@dimagi.com", totp=True)
+    user = password_user("alice@dimagi.com", totp=factor == "totp")
+    if factor == "passkey":
+        give_passkey(user)
     request = RequestFactory().get("/")
     request.session = Client().session
     google = PasswordSecondFactorStage(Mock(), request, Login(user=user, signal_kwargs={"sociallogin": Mock()}))
@@ -444,15 +473,15 @@ def _signed_in_with_totp(client: Client, user) -> None:
 
 
 def test_a_password_account_cannot_deactivate_its_only_authenticator():
-    from apps.common.mfa_adapter import CanopyMFAAdapter
+    from apps.passkeys.second_factor import CanopyMFAAdapter
 
     user = password_user("pat@dimagi.com", totp=True)
     totp = Authenticator.objects.get(user=user, type=Authenticator.Type.TOTP)
     assert CanopyMFAAdapter().can_delete_authenticator(totp) is False
-    # With a second one enrolled, either may go.
-    other = Authenticator.objects.create(user=user, type=Authenticator.Type.WEBAUTHN, data={})
+    # With a passkey too, the authenticator app may go.
+    give_passkey(user)
     assert CanopyMFAAdapter().can_delete_authenticator(totp) is True
-    other.delete()
+    Passkey.objects.filter(user=user).delete()
     # Without a password (a Google-only account), the last factor may go.
     user.set_unusable_password()
     user.save()
@@ -468,12 +497,149 @@ def test_the_deactivate_page_refuses_the_last_factor_of_a_password_account():
     assert Authenticator.objects.filter(user=user, type=Authenticator.Type.TOTP).exists()
 
 
-def test_the_webauthn_remove_page_refuses_the_last_factor_of_a_password_account():
+def test_allauths_own_webauthn_registry_is_off():
+    """One passkey list: canopy's (apps/passkeys). allauth's WebAuthn pages do not exist."""
+    from django.conf import settings
+
+    assert "webauthn" not in settings.MFA_SUPPORTED_TYPES
     user = password_user("pat@dimagi.com", totp=True)
     client = Client()
     _signed_in_with_totp(client, user)
-    Authenticator.objects.filter(user=user, type=Authenticator.Type.TOTP).delete()
-    key = Authenticator.objects.create(user=user, type=Authenticator.Type.WEBAUTHN, data={})
-    response = client.post(f"/accounts/2fa/webauthn/keys/{key.pk}/remove/")
-    assert response.status_code == 302
-    assert Authenticator.objects.filter(pk=key.pk).exists()
+    assert client.get("/accounts/2fa/webauthn/").status_code == 404
+    assert client.get("/accounts/2fa/webauthn/add/").status_code == 404
+
+
+# ── a passkey (canopy's one list) is a second factor ──────────────────────
+
+
+def test_a_password_user_with_only_a_passkey_is_challenged_and_answers_with_it():
+    user = password_user("alice@dimagi.com")
+    device = give_passkey(user)
+    c = Client()
+    response = sign_in(c, user.email)
+    assert response.status_code == 302 and response["Location"] == "/accounts/2fa/authenticate/"
+    assert not signed_in(c)
+    page = c.get("/accounts/2fa/authenticate/")
+    assert page.status_code == 200 and b'name="code"' not in page.content  # no app to ask a code of
+    # Someone else's passkey, however good its signature, is not this person's factor.
+    stranger = SoftAuthenticator()
+    c.post("/accounts/2fa/authenticate/",
+           {"passkey_credential": json.dumps(stranger.get(passkey_options(c.get("/accounts/2fa/authenticate/"))))})
+    assert not signed_in(c)
+    answer_with_passkey(c, device)
+    assert signed_in(c) and not session_needs_second_factor(c.session, user)
+    assert c.get("/api/me/").status_code == 200
+    assert Passkey.objects.get(user=user).last_used_at is not None
+
+
+def test_a_user_with_an_app_and_a_passkey_may_answer_with_either():
+    user = password_user("alice@dimagi.com", totp=True)
+    device = give_passkey(user)
+    by_code, by_passkey = Client(), Client()
+    sign_in(by_code, user.email)
+    page = by_code.get("/accounts/2fa/authenticate/")
+    assert b'name="code"' in page.content and b'id="passkey-options"' in page.content
+    by_code.post("/accounts/2fa/authenticate/", {"code": totp_code()})
+    assert signed_in(by_code) and by_code.get("/api/me/").status_code == 200
+    sign_in(by_passkey, user.email)
+    answer_with_passkey(by_passkey, device)
+    assert signed_in(by_passkey) and by_passkey.get("/api/me/").status_code == 200
+
+
+def test_enrolling_a_passkey_from_an_unfinished_session_completes_it():
+    user = password_user("alice@dimagi.com")
+    c = Client()
+    sign_in(c, user.email)
+    assert session_needs_second_factor(c.session, user)
+    begin = c.post("/api/passkeys/register/begin")
+    assert begin.status_code == 200, begin.content
+    device = SoftAuthenticator()
+    finish = c.post("/api/passkeys/register/finish", content_type="application/json",
+                    data={"credential": device.create(begin.json()["options"]), "label": "MacBook"})
+    assert finish.status_code == 201, finish.content
+    assert not session_needs_second_factor(c.session, user)
+    assert c.get("/api/me/").status_code == 200
+    # And the next sign-in is challenged for it.
+    again = Client()
+    assert sign_in(again, user.email)["Location"] == "/accounts/2fa/authenticate/"
+    answer_with_passkey(again, device)
+    assert signed_in(again)
+
+
+def test_an_unfinished_session_reaches_only_the_two_passkey_registration_calls():
+    user = password_user("alice@dimagi.com")
+    keep = give_passkey(User.objects.create_user("bob", "bob@dimagi.com"))
+    c = Client()
+    sign_in(c, user.email)
+    refused = [
+        c.get("/api/passkeys/"),
+        c.get("/api/passkeys/step-up"),
+        c.post("/api/passkeys/step-up/begin"),
+        c.post("/api/passkeys/step-up/finish", content_type="application/json", data={"credential": {}}),
+        c.delete(f"/api/passkeys/{Passkey.objects.get(credential_id=keep.id).pk}"),
+        c.get("/api/vault/keyset"),
+        c.get("/api/me/"),
+    ]
+    assert [r.status_code for r in refused] == [403] * len(refused)
+    assert all(r.json()["error"] == "mfa_required" for r in refused)
+    assert c.post("/api/passkeys/register/begin").status_code == 200
+    assert c.get("/app")["Location"] == "/accounts/2fa/"
+
+
+def test_the_two_factor_page_lists_the_same_passkeys_as_settings():
+    user = password_user("alice@dimagi.com", totp=True)
+    give_passkey(user, label="Work laptop")
+    client = Client()
+    _signed_in_with_totp(client, user)
+    html = client.get("/accounts/2fa/").content.decode()
+    assert "Passkeys (Touch ID, Face ID, security key) — used to sign in and to confirm sensitive actions." in html
+    assert "Work laptop" in html and 'href="/settings#passkeys"' in html
+    assert "Security Keys" not in html  # allauth's separate list is gone
+
+
+def test_a_passkey_counts_as_the_factor_a_password_needs():
+    user = User.objects.create_user("alice", "alice@dimagi.com")  # Google only
+    c = Client()
+    google_sign_in(c, user)
+    assert c.get("/accounts/password/set/")["Location"] == "/accounts/2fa/"
+    give_passkey(user)
+    assert c.get("/accounts/password/set/").status_code == 200
+
+
+def test_a_password_account_cannot_delete_its_last_passkey():
+    user = password_user("pat@dimagi.com")
+    device = give_passkey(user)
+    client = Client()
+    sign_in(client, user.email)
+    answer_with_passkey(client, device)
+    grant_step_up(client)
+    passkey = Passkey.objects.get(user=user)
+    refused = client.delete(f"/api/passkeys/{passkey.pk}")
+    assert refused.status_code == 409 and refused.json()["error"] == "last_second_factor"
+    assert "only second factor" in refused.json()["detail"]
+    assert Passkey.objects.filter(pk=passkey.pk).exists()
+    # With an authenticator app too, the passkey may go.
+    TOTP.activate(user, SECRET)
+    assert client.delete(f"/api/passkeys/{passkey.pk}").status_code == 204
+
+
+def test_a_google_only_account_may_delete_its_last_passkey():
+    user = User.objects.create_user("alice", "alice@dimagi.com")  # no password
+    give_passkey(user)
+    c = Client()
+    google_sign_in(c, user)
+    grant_step_up(c)
+    assert c.delete(f"/api/passkeys/{Passkey.objects.get(user=user).pk}").status_code == 204
+
+
+def test_a_google_session_registering_a_passkey_records_no_second_factor():
+    """Only an unfinished password session is completed by a registration; a Google one
+    gains no fresh "mfa" record (which would count as a re-authentication)."""
+    user = User.objects.create_user("alice", "alice@dimagi.com")
+    c = Client()
+    google_sign_in(c, user)
+    begin = c.post("/api/passkeys/register/begin")
+    c.post("/api/passkeys/register/finish", content_type="application/json",
+           data={"credential": SoftAuthenticator().create(begin.json()["options"])})
+    assert Passkey.objects.filter(user=user).exists()
+    assert [r["method"] for r in c.session["account_authentication_methods"]] == ["socialaccount"]

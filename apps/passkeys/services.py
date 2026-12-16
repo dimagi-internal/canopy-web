@@ -176,14 +176,16 @@ def finish_registration(request: HttpRequest, credential: dict, label: str = "")
 
 # ---- assertion (the step-up) ------------------------------------------------
 
-def begin_assertion(request: HttpRequest, *, slot: str = "") -> dict[str, Any] | None:
+def begin_assertion(request: HttpRequest, *, slot: str = "", user=None) -> dict[str, Any] | None:
     """Options for navigator.credentials.get(), or None when the caller has no passkey.
-    `slot` keeps the challenge in the cache rather than the session (`_stash`)."""
+    `slot` keeps the challenge in the cache rather than the session (`_stash`).
+    `user` is whose passkeys to ask for, when it is not `request.user`: the person a
+    password sign-in is challenging, not yet signed in (`mfa_enforcement`)."""
     from webauthn import generate_authentication_options
     from webauthn.helpers import options_to_json_dict
     from webauthn.helpers.structs import UserVerificationRequirement
 
-    passkeys = list(Passkey.objects.filter(user=request.user))
+    passkeys = list(Passkey.objects.filter(user=user if user is not None else request.user))
     if not passkeys:
         return None
     options = generate_authentication_options(
@@ -195,15 +197,17 @@ def begin_assertion(request: HttpRequest, *, slot: str = "") -> dict[str, Any] |
     return options_to_json_dict(options)
 
 
-def finish_assertion(request: HttpRequest, credential: dict, *, slot: str = "") -> Passkey:
-    """Verify the assertion against one of the CALLER's own passkeys."""
+def finish_assertion(request: HttpRequest, credential: dict, *, slot: str = "", user=None) -> Passkey:
+    """Verify the assertion against one of the CALLER's own passkeys (or `user`'s, as
+    `begin_assertion`)."""
     from webauthn import verify_authentication_response
 
     challenge = _pop(request, _AUTH_KEY, slot)
     cred_id = credential.get("id") if isinstance(credential, dict) else None
     # Scoped to request.user: a valid assertion from SOMEONE ELSE's passkey is
     # not a step-up for this session, however good its signature.
-    passkey = Passkey.objects.filter(user=request.user, credential_id=cred_id or "").first()
+    owner = user if user is not None else request.user
+    passkey = Passkey.objects.filter(user=owner, credential_id=cred_id or "").first()
     if passkey is None:
         raise CeremonyError("that passkey is not registered to you")
     try:

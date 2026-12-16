@@ -23,7 +23,7 @@ from allauth.account.forms import SignupForm
 from allauth.account.internal.flows.login import record_authentication
 from allauth.account.views import password_set as allauth_password_set
 from allauth.core import context
-from allauth.mfa.models import Authenticator
+from allauth.mfa.adapter import get_adapter as get_mfa_adapter
 from django import forms
 from django.contrib import messages
 from django.contrib.auth import get_user_model
@@ -143,16 +143,17 @@ def on_signed_up(sender, request=None, user=None, **kwargs):
 
 
 def has_second_factor(user) -> bool:
-    return Authenticator.objects.filter(
-        user=user, type__in=[Authenticator.Type.TOTP, Authenticator.Type.WEBAUTHN]).exists()
+    """An authenticator app or a passkey: asked of the MFA adapter, which knows canopy's
+    passkeys (`apps/passkeys/second_factor.py`; this layer never imports apps.passkeys)."""
+    return get_mfa_adapter().has_second_factor(user)
 
 
 @login_required
 def set_password(request):
     """allauth's "set a password" page, behind a second factor already enrolled."""
     if not request.user.has_usable_password() and not has_second_factor(request.user):
-        messages.info(request, "Set up two-factor authentication first: a password always "
-                               "needs a second factor behind it.")
+        messages.info(request, "Add a passkey or an authenticator app first: a password "
+                               "always needs a second factor behind it.")
         return HttpResponseRedirect(reverse("mfa_index"))
     return allauth_password_set(request)
 
