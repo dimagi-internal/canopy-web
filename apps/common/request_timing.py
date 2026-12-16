@@ -13,7 +13,10 @@ CloudWatch (`SLOW_REQUEST`).
 verb, table, the columns it filtered on). A request that runs hundreds of queries is
 almost always one query per row, and this says which one without a profiler or a
 shell on prod. Identifiers only, never a value: Django keeps parameters out of the SQL
-text, and only `[a-z0-9_]` names are read from it.
+text, and only `[a-z0-9_]` names are read from it. Each named query carries `@` the
+code that ran it (`workspaces/services.py:309<agents/holding.py:40`: innermost app
+frames first, file and line only), read once when a statement reaches `SITE_AT` runs —
+so the line says not only what repeated but who asked.
 
 A request that merely WAITED behind a slow one is not slow inside Django and is
 not logged — which is the point: the lines that appear are the culprits.
@@ -23,6 +26,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import sys
 import time
 from collections import Counter
 
@@ -38,6 +42,11 @@ THRESHOLD_MS = int(os.environ.get("CANOPY_SLOW_REQUEST_MS", "1000"))
 #: How many query shapes `repeats=` names, and how often one must run to be named.
 REPEATS_SHOWN = 3
 REPEATS_MIN = 3
+#: A statement's call site is read when it has run this many times (once per statement).
+SITE_AT = 10
+#: How many app frames a call site names.
+SITE_FRAMES = 6
+_SKIP = ("/apps/common/", "/apps/events/audit.py", "/apps/brain/lineage.py")
 
 _TABLE = re.compile(r'\b(?:FROM|INTO|UPDATE) "([a-z0-9_]+)"')
 _FILTER = re.compile(r'"[a-z0-9_]+"\."([a-z0-9_]+)" (?:=|IN\b|IS\b)')
@@ -53,9 +62,23 @@ def query_shape(sql: str) -> str:
     return f"{verb} {table.group(1) if table else '?'}[{','.join(cols)}]"
 
 
-def _repeats(shapes: Counter) -> str:
+def call_site() -> str:
+    """The innermost app frames running now, `file:line` joined by `<`. Code locations
+    only: never a local, an argument or a value."""
+    out = []
+    f = sys._getframe(1)
+    while f is not None and len(out) < SITE_FRAMES:
+        fn = f.f_code.co_filename
+        if "/apps/" in fn and not any(s in fn for s in _SKIP):
+            out.append(f"{fn.rsplit('/apps/', 1)[1]}:{f.f_lineno}")
+        f = f.f_back
+    return "<".join(out)
+
+
+def _repeats(shapes: Counter, sites: dict | None = None) -> str:
     top = [(n, s) for s, n in shapes.most_common(REPEATS_SHOWN) if n >= REPEATS_MIN]
-    return ";".join(f"{n}x{s}" for n, s in top) or "-"
+    sites = sites or {}
+    return ";".join(f"{n}x{s}" + (f"@{sites[s]}" if sites.get(s) else "") for n, s in top) or "-"
 
 
 class SlowRequestLogMiddleware:
@@ -67,6 +90,7 @@ class SlowRequestLogMiddleware:
             return self.get_response(request)
         db = {"n": 0, "s": 0.0}
         shapes: Counter = Counter()
+        sites: dict = {}
 
         def count(execute, sql, params, many, context):
             t = time.perf_counter()
@@ -76,6 +100,8 @@ class SlowRequestLogMiddleware:
                 db["n"] += 1
                 db["s"] += time.perf_counter() - t
                 shapes[sql] += 1
+                if shapes[sql] == SITE_AT:
+                    sites[sql] = call_site()
 
         start = time.perf_counter()
         with connection.execute_wrapper(count):
@@ -83,12 +109,16 @@ class SlowRequestLogMiddleware:
         ms = (time.perf_counter() - start) * 1000
         if ms >= THRESHOLD_MS:
             by_shape: Counter = Counter()
-            for sql, n in shapes.items():  # shaped only for a slow request, once per distinct SQL
-                by_shape[query_shape(sql)] += n
+            site_of: dict = {}
+            for sql, n in shapes.most_common():  # shaped only for a slow request, once per distinct SQL
+                shape = query_shape(sql)
+                by_shape[shape] += n
+                if sql in sites:
+                    site_of.setdefault(shape, sites[sql])  # the most-run statement of the shape
             logger.warning(
                 "SLOW_REQUEST %s %s status=%s ms=%d db_queries=%d db_ms=%d repeats=%s",
                 request.method, path_template(request.path, request),
                 getattr(response, "status_code", "?"),
-                ms, db["n"], db["s"] * 1000, _repeats(by_shape),
+                ms, db["n"], db["s"] * 1000, _repeats(by_shape, site_of),
             )
         return response

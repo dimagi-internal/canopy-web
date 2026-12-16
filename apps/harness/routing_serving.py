@@ -15,7 +15,6 @@ from .models import (
 )
 from .routing_machine import _MACHINE_AGENT_RUNNERS, prime_machine_runners, serves_refusal
 from .routing_orders import (
-    agents_following_runner,
     agents_following_runners,
     cannot_serve,
     inherited_orders,
@@ -172,18 +171,14 @@ class ServingFacts:
 
 
 def agents_routed_to(runner: Runner):
-    """Every agent `runner_routes_agent` holds for, by slug."""
+    """Every agent `runner_routes_agent` holds for, by slug: `agents_routed_to_of` for
+    one runner, so its flags and its owner's standing with every candidate are read
+    once, not an admin check (a membership walk) and a flags read per agent."""
     if runner.status == Runner.RETIRED or not runner.owner_id or runner.directed_only():
         return Agent.objects.none()
-    tenant = runner_tenant_slugs(runner)
-    if not tenant:
-        return Agent.objects.none()
-    listed = set(RunnerAssignment.objects.filter(runner=runner, enabled=True)
-                 .values_list("agent_id", flat=True))
-    candidates = Agent.objects.filter(id__in=listed | agents_following_runner(runner),
-                                      workspace_id__in=tenant)
-    held = [a.id for a in candidates
-            if runner_may_hold_agent(runner, a) and not serves_refusal(runner, a.slug)]
+    if "declared_flags" not in getattr(runner, "_prefetched_objects_cache", {}):
+        prefetch_related_objects([runner], "declared_flags", "enrollments")
+    held = [a.id for a in agents_routed_to_of([runner])[runner.pk]]
     return Agent.objects.filter(id__in=held).select_related("owner").order_by("slug")
 
 

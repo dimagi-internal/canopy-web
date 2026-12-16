@@ -57,6 +57,29 @@ def test_names_the_query_it_repeated(monkeypatch, caplog):
     assert "secret" not in caplog.text  # a value never reaches the line
 
 
+def test_names_the_code_that_ran_the_repeated_query(monkeypatch, caplog):
+    """`@` names where the repeat came from: app file and line, innermost first."""
+    from django.contrib.auth import get_user_model
+
+    from apps.workspaces import services as wsvc
+
+    user = get_user_model().objects.create_user(username="u", email="u@example.com")
+
+    def view(request):
+        for _ in range(request_timing.SITE_AT):
+            wsvc._direct_slugs(user)
+        return HttpResponse(status=200)
+
+    mw = SlowRequestLogMiddleware(view)
+    monkeypatch.setattr(request_timing, "THRESHOLD_MS", 1)
+    times = iter([0.0] + [0.0, 0.001] * request_timing.SITE_AT + [2.5])
+    monkeypatch.setattr(request_timing.time, "perf_counter", lambda: next(times))
+    with caplog.at_level(logging.WARNING, logger="canopy.slow_requests"):
+        mw(RequestFactory().get("/api/me/"))
+    assert "workspacemembership[role,user_id]@workspaces/services.py:" in caplog.text
+    assert "u@example.com" not in caplog.text
+
+
 def test_the_shape_is_identifiers_only():
     shape = request_timing.query_shape(
         'SELECT "a"."id", "a"."x" FROM "harness_runner" "a" WHERE ("a"."id" = %s AND "a"."kind" IN (%s, %s)) LIMIT 1')

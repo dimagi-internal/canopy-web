@@ -26,7 +26,7 @@ from django.utils import timezone
 
 from apps.api.errors import ProblemError
 
-from . import links
+from . import links, request_memo
 from .models import (
     MAX_DEPTH,
     Workspace,
@@ -34,6 +34,7 @@ from .models import (
     WorkspaceMembership,
     ancestor_chains,
 )
+from .tree import current as current_tree
 
 DEFAULT_WORKSPACE_SLUG = "dimagi"
 DEFAULT_WORKSPACE_NAME = "Dimagi"
@@ -132,9 +133,12 @@ def descendant_map(slugs, *, teams: bool = False) -> dict[str, set[str]]:
     team's agents and shows nobody anything (routing, mail domains, holds).
     `tests/test_team_tree_walks.py` lists every caller that says it, and why.
 
-    Breadth-first, one query per level, bounded by `MAX_DEPTH` and a seen-set
-    so a corrupted cycle terminates."""
+    Breadth-first over the tree read once (`tree.current`), bounded by `MAX_DEPTH`
+    and a seen-set so a corrupted cycle terminates."""
     slugs = set(slugs)
+    if not slugs:
+        return {}
+    tree = current_tree()
     children: dict[str, set[str]] = {}
     seen = set(slugs)
     frontier = set(slugs)
@@ -142,13 +146,11 @@ def descendant_map(slugs, *, teams: bool = False) -> dict[str, set[str]]:
         if not frontier:
             break
         nxt: set[str] = set()
-        below_q = Workspace.objects.filter(parent_id__in=frontier)
-        if not teams:
-            below_q = below_q.exclude(kind=Workspace.TEAM)
-        for slug, parent in below_q.values_list("slug", "parent_id"):
-            children.setdefault(parent, set()).add(slug)
-            if slug not in seen:
-                nxt.add(slug)
+        for parent in frontier:
+            for slug in tree.children(parent, teams=teams):
+                children.setdefault(parent, set()).add(slug)
+                if slug not in seen:
+                    nxt.add(slug)
         seen |= nxt
         frontier = nxt
     out: dict[str, set[str]] = {}
@@ -167,13 +169,13 @@ def descendant_map(slugs, *, teams: bool = False) -> dict[str, set[str]]:
 def with_ancestors(slugs) -> set[str]:
     """`slugs` and every workspace ABOVE any of them: the workspaces whose
     grant (a share) reaches one of `slugs`, since a grant to a workspace covers
-    the ones below it. One query per tree level for all of them.
+    the ones below it. From the tree read once (`tree.current`).
 
     A TEAM has nothing above it here: a grant to the workspace it sits in does not reach
     inside it, the same closed edge `descendant_map` keeps going down."""
     slugs = set(slugs)
-    parents = dict(Workspace.objects.filter(slug__in=slugs).exclude(kind=Workspace.TEAM)
-                   .values_list("slug", "parent_id"))
+    tree = current_tree()
+    parents = {s: tree.parent[s] for s in slugs if s in tree and not tree.is_team(s)}
     out = set(slugs)
     for chain in ancestor_chains(parents).values():
         out.update(chain)
@@ -245,9 +247,10 @@ def _inherited_roles_of(direct: dict[int, dict[str, str]]) -> dict[int, dict[str
     """`inherited_roles` for many users at once, from each one's direct
     {slug: role} rows: one walk down the tree for all of them.
 
-    Breadth-first, one query per level, bounded by `MAX_DEPTH` and a seen-set
-    per user so a corrupted cycle terminates."""
+    Breadth-first over the tree read once (`tree.current`), bounded by `MAX_DEPTH`
+    and a seen-set per user so a corrupted cycle terminates."""
     inherits = WorkspaceMembership.INHERITS_DOWN
+    tree = None
     out: dict[int, dict[str, str]] = {uid: {} for uid in direct}
     # What each workspace passes to its children, per user: its own inheriting
     # role, or what it inherited, whichever ranks higher.
@@ -258,8 +261,8 @@ def _inherited_roles_of(direct: dict[int, dict[str, str]]) -> dict[int, dict[str
         if not parents:
             break
         # A team inherits nothing: it is not a step down from anywhere (`Workspace.TEAM`).
-        children = list(Workspace.objects.filter(parent_id__in=parents).exclude(kind=Workspace.TEAM)
-                        .values_list("slug", "parent_id"))
+        tree = tree or current_tree()
+        children = [(c, p) for p in parents for c in tree.children(p, teams=False)]
         nxt: dict[int, dict[str, str]] = {}
         for uid, carry in frontier.items():
             step: dict[str, str] = {}
@@ -294,8 +297,9 @@ def user_workspace_slugs(user) -> set[str]:
     """Every workspace `user` may act within: direct memberships plus the
     descendants of workspaces they own or administer. Never a workspace they are only a
     guest of."""
-    direct = dict(_rows(user=user).values_list("workspace_id", "role"))
-    return set(direct) | set(inherited_roles(user, direct))
+    if not getattr(user, "pk", None):
+        return set()
+    return set(_raw_roles_of([user.pk])[user.pk])
 
 
 def is_member(user, slug: str, *, include_guests: bool = False) -> bool:
@@ -306,11 +310,12 @@ def is_member(user, slug: str, *, include_guests: bool = False) -> bool:
 def _inherited_role(user, workspace_id: str) -> str | None:
     """The best role `user` holds on any ANCESTOR of `workspace_id` that flows
     down (`INHERITS_DOWN`), or None."""
-    ws = Workspace.objects.filter(slug=workspace_id).first()
-    if ws is None or not ws.parent_id or ws.is_team:
+    tree = current_tree()
+    parent = tree.parent.get(workspace_id)
+    if not parent or tree.is_team(workspace_id):
         return None
     roles = WorkspaceMembership.objects.filter(
-        user=user, workspace_id__in=ws.role_ancestor_slugs(),
+        user=user, workspace_id__in=ancestor_chains({workspace_id: parent})[workspace_id],
         role__in=WorkspaceMembership.INHERITS_DOWN,
     ).values_list("role", flat=True)
     best = None
@@ -402,17 +407,38 @@ def member_roles_of(users) -> dict[int, dict[str, str]]:
     from . import role_cap
 
     users = {u.pk: u for u in users if getattr(u, "pk", None)}
-    direct: dict[int, dict[str, str]] = {uid: {} for uid in users}
-    for uid, slug, role in (_rows(user_id__in=users)
-                            .values_list("user_id", "workspace_id", "role")):
-        direct[uid][slug] = role
+    raw = _raw_roles_of(users)
     out: dict[int, dict[str, str]] = {}
-    for uid, inherited in _inherited_roles_of(direct).items():
-        roles = dict(direct[uid])
-        for slug, role in inherited.items():
-            roles[slug] = _better(roles.get(slug), role)
+    for uid, roles in raw.items():
         cap = role_cap.cap_of(users[uid])
-        out[uid] = {slug: role_cap.capped_role(role, cap) for slug, role in roles.items()} if cap else roles
+        out[uid] = {slug: role_cap.capped_role(role, cap) for slug, role in roles.items()} if cap else dict(roles)
+    return out
+
+
+def _raw_roles_of(user_ids) -> dict[int, dict[str, str]]:
+    """Each user's {slug: role} BEFORE any acting cap: their direct rows, each raised to
+    the best owner or admin role held on an ancestor. Read once per request per person
+    (`request_memo`): one query for the direct rows of everyone not read yet, and the
+    tree. Read-only: callers copy before changing."""
+    out: dict[int, dict[str, str]] = {}
+    missing: list[int] = []
+    for uid in set(user_ids):
+        kept = request_memo.lookup(("roles", uid))
+        if kept is request_memo.MISSING:
+            missing.append(uid)
+        else:
+            out[uid] = kept
+    if missing:
+        direct: dict[int, dict[str, str]] = {uid: {} for uid in missing}
+        for uid, slug, role in (_rows(user_id__in=missing)
+                                .values_list("user_id", "workspace_id", "role")):
+            direct[uid][slug] = role
+        for uid, inherited in _inherited_roles_of(direct).items():
+            roles = dict(direct[uid])
+            for slug, role in inherited.items():
+                roles[slug] = _better(roles.get(slug), role)
+            out[uid] = roles
+            request_memo.store(("roles", uid), roles)
     return out
 
 
@@ -433,8 +459,14 @@ def member_role(user, workspace, *, include_guests: bool = False) -> str | None:
     authorization check is the last thing that should have two.
 
     None for a guest unless `include_guests` — see `guest_scope` for what a guest holds."""
-    m = membership(user, workspace, include_guests=include_guests)
-    return m.role if m else None
+    if include_guests or not getattr(user, "pk", None):
+        m = membership(user, workspace, include_guests=include_guests)
+        return m.role if m else None
+    # The same answer `membership` gives (`tests/test_bulk_authz_parity.py`), read from
+    # the caller's role map: kept for the request, so a gate asked per agent or per
+    # workspace costs nothing after the first.
+    slug = workspace.pk if hasattr(workspace, "pk") else workspace
+    return member_roles(user).get(slug)
 
 
 def guest_scope(user, workspace) -> dict:
@@ -499,24 +531,17 @@ def has_role_at_least(user, workspace, minimum: str) -> bool:
 def tree_roots(slugs) -> dict[str, str]:
     """`{slug: root}` — the top of each workspace's tree (its organisation).
 
-    One query per tree level, bounded by `MAX_DEPTH` like `ancestor_slugs`, so
-    a corrupted cycle degrades to a truncated walk rather than a hang. A slug
-    with no row is its own root (fails toward "a separate tenant")."""
+    From the tree read once (`tree.current`), bounded by `MAX_DEPTH` like
+    `ancestor_slugs`, so a corrupted cycle degrades to a truncated walk rather than
+    a hang. A slug with no row is its own root (fails toward "a separate tenant")."""
     slugs = set(slugs)
-    parent: dict[str, str | None] = {}
-    frontier = set(slugs)
-    for _ in range(MAX_DEPTH + 1):
-        frontier -= set(parent)
-        if not frontier:
-            break
-        rows = dict(Workspace.objects.filter(slug__in=frontier).values_list("slug", "parent_id"))
-        for slug in frontier:
-            parent[slug] = rows.get(slug)
-        frontier = {p for p in rows.values() if p}
+    if not slugs:
+        return {}
+    parent = current_tree().parent
     out: dict[str, str] = {}
     for slug in slugs:
         cur, seen = slug, {slug}
-        while parent.get(cur) and parent[cur] not in seen:
+        while parent.get(cur) and parent[cur] not in seen and len(seen) <= MAX_DEPTH + 1:
             cur = parent[cur]
             seen.add(cur)
         out[slug] = cur
@@ -529,13 +554,9 @@ def covering_pins(slugs) -> list[str]:
     dimagi, connect and marshellis → [dimagi, marshellis] — one read per
     organisation when the caller is in its root. Sorted."""
     slugs = set(slugs)
-    rows = dict(Workspace.objects.filter(slug__in=slugs).values_list("slug", "parent_id"))
-    out = []
-    for slug in slugs:
-        ws = Workspace(slug=slug, parent_id=rows.get(slug))
-        if not (set(ws.ancestor_slugs()) & slugs):
-            out.append(slug)
-    return sorted(out)
+    tree = current_tree()
+    chains = ancestor_chains({s: tree.parent.get(s) for s in slugs})
+    return sorted(s for s in slugs if not (set(chains[s]) & slugs))
 
 
 class WorkspaceRequired(ProblemError):

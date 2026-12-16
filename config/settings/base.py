@@ -167,6 +167,9 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "apps.tokens.middleware.BearerTokenAuthMiddleware",  # PAT bearer auth (after AuthenticationMiddleware, before LoginRequired)
+    # Who is in which workspace, read once per request (apps/workspaces/request_memo.py);
+    # after auth, which reads memberships of its own on a token's first use.
+    "apps.workspaces.request_memo.RequestMemoMiddleware",
     # X-Request-Id + who/what/parent of this request, read when a Turn or Session
     # is created (apps/harness/provenance.py). After the bearer middleware: it
     # records the credential that middleware resolved.
