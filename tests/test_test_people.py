@@ -236,6 +236,30 @@ def test_an_address_someone_was_invited_at_or_proved_is_refused(w):
     assert not TestPerson.objects.exists()
 
 
+def test_an_agents_mailbox_address_is_refused(w):
+    class _In:
+        slug, name, description, persona = "bob", "Bob", "", ""
+        email, avatar_url = "bob@family.example", ""
+
+    services.upsert_agent(_In(), workspace=w["ws"], owner=w["owner"])
+    assert _make(_bearer(w["login"]), email="bob@family.example").status_code == 409
+
+
+def test_renew_refuses_a_token_that_may_not_mint(w, tp):
+    from django.test import RequestFactory
+    from ninja.errors import HttpError
+
+    from apps.agents import api_test_people
+    from apps.agents.schemas.test_people import TestPersonRenewIn
+    from apps.tokens import kinds
+
+    req = RequestFactory().post("/")
+    req.user, req.auth_credential = w["login"], {"type": kinds.OAUTH, "id": 1}
+    with pytest.raises(HttpError) as exc:
+        api_test_people.renew_test_person(req, "family", tp.user_id, TestPersonRenewIn(expires_in_days=90))
+    assert exc.value.status_code == 403
+
+
 def test_an_agent_seals_only_into_its_own_vault(w):
     assert _make(_bearer(w["login"]), agent="someone-else").status_code == 403
 

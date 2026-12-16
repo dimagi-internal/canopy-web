@@ -25,7 +25,7 @@ from django.db.models import ProtectedError
 from django.utils import timezone
 
 from . import guests, login_gate, services
-from .invites import pending_invite_for_email
+from .invites import pending_invites_for
 from .models import TestPerson, Workspace, WorkspaceMembership, is_test_person
 
 #: The roles a test person may hold. Never admin, owner or superuser: a test login stands in
@@ -84,7 +84,7 @@ def check_address(workspace: Workspace, email: str) -> str:
             f"{email} is already a canopy user: a test person is always a new account, never an existing one", 409)
     # An address someone has been invited at, or has proved, may be a person's: a test person
     # holding it could accept their invite or catch their first sign-in.
-    if pending_invite_for_email(email) is not None or EmailAddress.objects.filter(email__iexact=email).exists():
+    if pending_invites_for(email) or EmailAddress.objects.filter(email__iexact=email).exists():
         raise TestPersonRefusedError(
             f"{email} has a pending invite or a sign-in on record: it may be a person's, so it cannot be a "
             "test person's", 409)

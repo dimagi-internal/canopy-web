@@ -104,9 +104,13 @@ def list_test_people(request: HttpRequest, slug: str) -> list[TestPersonOut]:
 @router.post("/{slug}/test-people/{user_id}/renew", response=TestPersonOut, summary="Renew a test person")
 @gate("members.manage", "agent-login", setting=True)  # test_people.accountable, as on create
 def renew_test_person(request: HttpRequest, slug: str, user_id: int, payload: TestPersonRenewIn) -> TestPersonOut:
-    """Push its expiry out to `expires_in_days` from now (default 30, at most 90); its token's too."""
+    """Push its expiry out to `expires_in_days` from now (default 30, at most 90); its token's too.
+    Like making one, never with a caller, act-as or OAuth token."""
     ws = _workspace(request, slug)
     _may(request, ws)
+    refused = minting_refusal(request)  # extending a login's life is minting it again
+    if refused:
+        raise HttpError(403, refused)
     return _out(test_people.renew(_one(ws, user_id), payload.expires_in_days))
 
 

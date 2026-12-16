@@ -91,6 +91,9 @@ def create(*, workspace: Workspace, caller, email: str, role: str, scope, vault_
         raise Refused(f"nobody can open {agent.slug}'s vault yet, so its token would have nowhere to go", 409)
     stored_role, vouched = wtp.check_role(workspace, role, scope, by)
     address = wtp.check_address(workspace, email)
+    if Agent.objects.filter(email__iexact=address).exists():
+        # An agent's mailbox: a login there would read as that agent's own (harness.initiator).
+        raise Refused(f"{address} is an agent's mailbox address, so it cannot be a test person's", 409)
     try:
         with transaction.atomic():
             tp = wtp.create(workspace=workspace, email=address, role=stored_role, scope=vouched, by=by,
