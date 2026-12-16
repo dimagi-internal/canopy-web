@@ -14503,7 +14503,8 @@ def _ship_backfills(runner_id: str, ct, backfills: list) -> None:
 # direction with one format. canopy-web's flow: apps/canopy_sessions/handoff.py.
 #
 # As the SOURCE: a chat session's work is its own WORK_DIR/sessions/<id>
-# worktree; pack it when asked, and once the target has restored it, set the
+# worktree — or a plain folder, for an agent that works in one (packed as its
+# files); pack it when asked, and once the target has restored it, set the
 # directory aside so a transfer BACK starts from a clean worktree rather than
 # refusing to restore over this stay's leftovers.
 #
@@ -14574,11 +14575,14 @@ def _capture_handoff(runner_id: str, hc, item: dict) -> None:
              {"ok": False, "nothing": True,
               "error": f"no worktree for this session on {socket.gethostname()}"})
         return
-    if not (wt / ".git").exists():
-        # A directory that is not a git worktree may still hold files: kept.
+    if not (wt / ".git").exists() and not any(wt.iterdir()):
+        # A plain folder with nothing in it: no work to lose either.
         _api("POST", f"/runners/{runner_id}/handoffs/{hid}/captured",
-             {"ok": False, "error": f"{wt.name} on {socket.gethostname()} is not a git worktree"})
+             {"ok": False, "nothing": True,
+              "error": f"an empty folder for this session on {socket.gethostname()}"})
         return
+    # A folder that is not a git worktree (an agent that works in a plain folder)
+    # is packed as its files (`handoff.capture_folder`).
     transcript = (_session_transcript_path(item.get("session_id") or "", item.get("session_key") or "",
                                            item.get("project") or "")
                   if item.get("transcript") else None)
@@ -14596,8 +14600,9 @@ def _capture_handoff(runner_id: str, hc, item: dict) -> None:
         if status != 200:
             raise RuntimeError(f"upload part {i} -> {status}")
     _api("POST", f"/runners/{runner_id}/handoffs/{hid}/captured", {"ok": True, "manifest": manifest})
-    _log(f"handoff {hid[:8]}: packed {wt.name} ({manifest.get('branch') or 'detached'}, "
-         f"{len(archive)} bytes)")
+    what = ("a plain folder" if manifest.get("kind") == "folder"
+            else manifest.get("branch") or "detached")
+    _log(f"handoff {hid[:8]}: packed {wt.name} ({what}, {len(archive)} bytes)")
 
 
 def _close_handoff(runner_id: str, item: dict) -> None:

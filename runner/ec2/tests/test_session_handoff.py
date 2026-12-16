@@ -139,16 +139,63 @@ def test_as_the_source_a_session_with_no_worktree_says_so(cloud_runner, box):
     assert captured["nothing"] is True
 
 
-def test_as_the_source_a_directory_that_is_not_a_worktree_is_not_nothing(cloud_runner, box):
+def test_a_plain_folder_session_packs_as_files_and_restores_on_the_target(cloud_runner, box):
+    """An agent that works in a plain folder (no git checkout): the source packs its
+    files, the target lays them down in a folder it does not have yet, and the
+    report — read by the agent's first command — says every checksum matched."""
     sid = "plain-dir"
     d = cloud_runner._session_workdir(sid)
-    d.mkdir(parents=True)
-    (d / "notes.txt").write_text("someone's work\n")
+    (d / "drafts").mkdir(parents=True)
+    (d / "drafts" / "campaign.md").write_text("someone's work\n")
+    (d / ".state.json").write_text("{}\n")
+    (d / "tool.sh").write_text("#!/bin/sh\n")
+    (d / "tool.sh").chmod(0o755)
     box.due = [{"id": "h6", "session_id": sid, "session_key": "sid", "capture": True, "close": False}]
+
+    cloud_runner._drain_handoffs("r1")
+
+    (_, _, captured), = [c for c in box.calls if c[1].endswith("/captured")]
+    assert captured["ok"] is True and captured["manifest"]["kind"] == "folder"
+    archive = b"".join(base64.b64decode(b["data"]) for m, p, b in box.calls if p.endswith("/archive"))
+    target = box.tmp / "fleet" / "sessions" / sid  # the target box: no folder yet
+    cloud_runner._api_bytes = lambda path: archive
+
+    assert cloud_runner._restore_handoff("r2", {"id": "h6", "resume": False}, target, None) == ""
+
+    assert (target / "drafts" / "campaign.md").read_text() == "someone's work\n"
+    assert (target / ".state.json").exists() and (target / "tool.sh").stat().st_mode & 0o777 == 0o755
+    marker = json.loads((target / handoff.FOLDER_MARKER).read_text())
+    assert marker["ok"] is True and marker["counts"]["files"] == 3
+    (_, path, body), = [c for c in box.calls if c[1].endswith("/restored")]
+    assert path == "/runners/r2/handoffs/h6/restored" and body["report"]["ok"] is True
+
+
+def test_as_the_source_an_empty_plain_folder_is_nothing(cloud_runner, box):
+    sid = "empty-dir"
+    cloud_runner._session_workdir(sid).mkdir(parents=True)
+    box.due = [{"id": "h7", "session_id": sid, "session_key": "sid", "capture": True, "close": False}]
     cloud_runner._drain_handoffs("r1")
     (_, _, captured), = [c for c in box.calls if c[1].endswith("/captured")]
-    assert captured["ok"] is False and not captured.get("nothing")
-    assert "not a git worktree" in captured["error"]
+    assert captured["ok"] is False and captured["nothing"] is True
+
+
+def test_a_git_snapshot_restores_into_a_plain_folder_target(cloud_runner, box, monkeypatch):
+    """The target box has no clone of the agent's repo, so the session's folder is
+    plain: the restore makes it a checkout of the snapshot's origin."""
+    laptop = _worktree(box, box.tmp / "laptop" / "task")
+    _dirty(laptop)
+    archive, _ = handoff.capture(laptop)
+    target = cloud_runner._session_workdir("chat-plain")
+    target.mkdir(parents=True)
+    cloud_runner._api_bytes = lambda path: archive
+    real = handoff.restore
+    monkeypatch.setattr(handoff, "restore",
+                        lambda wt, a, env=None: real(wt, a, env=env, origin_url=str(box.origin)))
+
+    cloud_runner._restore_handoff("r1", {"id": "h8", "resume": False}, target, None)
+
+    assert handoff.status_entries(target) == handoff.status_entries(laptop)
+    assert json.loads(handoff.marker_path(target).read_text())["ok"] is True
 
 
 def test_closing_sets_the_session_dir_aside_so_a_transfer_back_starts_clean(cloud_runner, box):

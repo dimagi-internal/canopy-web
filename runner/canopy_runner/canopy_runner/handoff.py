@@ -23,6 +23,15 @@ Restore refuses rather than clobbers: a worktree that already has changes, or on
 of a different repo, is left alone and the report says why. It then checks its
 own work — `git status`, HEAD and the diff must equal what the source had.
 
+A session whose folder is NOT a git checkout (an agent that works in a plain
+folder) is packed as a FOLDER snapshot (`"kind": "folder"`): its files, with
+their permissions and a checksum each, under the same skip rules as untracked
+files. Restore lays them down (creating the folder if it is missing, never over a
+different file already there) and checks every checksum instead of `git status`.
+A GIT snapshot whose target folder is not a checkout (the target has no clone of
+the repo) makes the folder one, from the snapshot's origin, and then restores as
+usual; if that fails the folder is left as it was found.
+
 Stdlib only, and imported by BOTH runners (the cloud box puts this package on its
 path, `_expose_repo_packages`), so the two cannot disagree about the format.
 """
@@ -33,6 +42,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -60,6 +70,19 @@ SECRET_PATTERNS = (
 #: Where the restore report lands: inside the worktree's own git dir, so it is
 #: never part of `git status`, and the agent's first command can read it.
 MARKER = "canopy-handoff.json"
+
+#: The same report beside a FOLDER snapshot's files, where there is no git dir.
+FOLDER_MARKER = ".canopy-handoff.json"
+
+#: A folder snapshot carries at most this many files; more is refused, not truncated.
+MAX_FOLDER_FILES = 5000
+#: Directories a folder snapshot never walks into: what a `.gitignore` would leave
+#: out of an untracked-file list (dependencies, caches, build output). Named as
+#: skipped, so the target knows to recreate them.
+FOLDER_SKIP_DIRS = frozenset({
+    ".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache",
+    ".pytest_cache", ".ruff_cache", ".tox", ".cache", "dist", "build", ".next",
+})
 
 #: How long the agent's first command waits for the marker before giving up.
 WAIT_SECONDS = 180
@@ -149,6 +172,10 @@ def capture(worktree: Path, *, transcript: Path | None = None,
     worktree = Path(worktree)
     if not worktree.is_dir():
         raise SnapshotError(f"no worktree at {worktree}")
+    if not (worktree / ".git").exists():
+        # Not a checkout (a folder inside some other repo is not one either: packing
+        # that repo would carry someone else's tree): its files are the work.
+        return capture_folder(worktree, transcript=transcript, max_bytes=max_bytes)
     try:
         top = _out(worktree, "rev-parse", "--show-toplevel")
     except (SnapshotError, OSError) as exc:
@@ -260,6 +287,112 @@ def capture(worktree: Path, *, transcript: Path | None = None,
     return archive, final
 
 
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _folder_files(folder: Path) -> tuple[list[str], list[dict]]:
+    """Every file a folder snapshot carries (sorted, POSIX paths relative to
+    `folder`) and what it leaves behind, with why — the untracked-file rules."""
+    files, skipped = [], []
+    for root, dirs, names in os.walk(folder, followlinks=False):
+        here = Path(root)
+        rel_dir = here.relative_to(folder)
+        keep = []
+        for d in sorted(dirs):
+            rel = (rel_dir / d).as_posix()
+            if (here / d).is_symlink():
+                skipped.append({"path": rel, "why": "not a regular file"})
+            elif d in FOLDER_SKIP_DIRS:
+                if d != ".git":
+                    skipped.append({"path": rel + "/", "why": "dependencies, caches or build "
+                                                              "output: recreate it"})
+            else:
+                keep.append(d)
+        dirs[:] = keep
+        for name in sorted(names):
+            rel = (rel_dir / name).as_posix()
+            path = here / name
+            if rel == FOLDER_MARKER:
+                continue
+            if is_secret_name(rel):
+                skipped.append({"path": rel, "why": "its name says it holds a secret"})
+            elif path.is_symlink() or not path.is_file():
+                skipped.append({"path": rel, "why": "not a regular file"})
+            elif path.stat().st_size > MAX_FILE_BYTES:
+                skipped.append({"path": rel, "why": f"over {MAX_FILE_BYTES // (1024 * 1024)} MB"})
+            else:
+                files.append(rel)
+    return sorted(files), skipped
+
+
+def capture_folder(folder: Path, *, transcript: Path | None = None,
+                   max_bytes: int = MAX_ARCHIVE_BYTES) -> tuple[bytes, dict]:
+    """Pack a session folder that is not a git checkout: its files, hidden ones
+    too, each with its permission bits and checksum. Raises SnapshotError when
+    there are too many files or they are over the cap even without the transcript."""
+    folder = Path(folder)
+    files, skipped = _folder_files(folder)
+    if len(files) > MAX_FOLDER_FILES:
+        raise SnapshotError(f"{folder} holds {len(files)} files, over the "
+                            f"{MAX_FOLDER_FILES}-file cap for a folder that is not a git checkout")
+    entries = {}
+    for rel in files:
+        st = (folder / rel).stat()
+        entries[rel] = {"sha256": _sha256_file(folder / rel), "mode": st.st_mode & 0o777,
+                        "size": st.st_size}
+    manifest = {
+        "format": FORMAT,
+        "kind": "folder",
+        "repo": "", "branch": "", "head": "", "upstream": "",
+        "local_commits": 0, "carried_commits": 0,
+        "staged_files": [], "unstaged_files": [],
+        "files": entries,
+        "skipped": skipped,
+        "transcript": None,
+        "cwd": str(folder),
+    }
+
+    def pack(with_transcript: bool) -> bytes:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            m = dict(manifest)
+            if with_transcript:
+                data = Path(transcript).read_bytes()
+                m["transcript"] = {"session_id": Path(transcript).stem,
+                                   "records": sum(1 for line in data.splitlines() if line.strip())}
+                info = tarfile.TarInfo("transcript.jsonl")
+                info.size, info.mode = len(data), 0o644
+                tar.addfile(info, io.BytesIO(data))
+            body = json.dumps(m, indent=1).encode()
+            info = tarfile.TarInfo("manifest.json")
+            info.size, info.mode = len(body), 0o644
+            tar.addfile(info, io.BytesIO(body))
+            for rel in files:
+                info = tarfile.TarInfo(f"files/{rel}")
+                info.size, info.mode = entries[rel]["size"], entries[rel]["mode"]
+                with open(folder / rel, "rb") as fh:
+                    tar.addfile(info, fh)
+        return buf.getvalue()
+
+    has_transcript = transcript is not None and Path(transcript).is_file()
+    archive = pack(has_transcript)
+    if len(archive) > max_bytes and has_transcript:
+        manifest["transcript_dropped"] = "the transcript did not fit under the size cap"
+        archive = pack(False)
+    if len(archive) > max_bytes:
+        raise SnapshotError(f"the folder is {len(archive) / 1048576:.1f} MB packed, "
+                            f"over the {max_bytes / 1048576:.1f} MB cap")
+    final = read_manifest(archive)
+    final["bytes"] = len(archive)
+    final["sha256"] = hashlib.sha256(archive).hexdigest()
+    return archive, final
+
+
 def _members(archive: bytes) -> dict[str, bytes]:
     out = {}
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
@@ -287,13 +420,16 @@ def _safe_rel(rel: str) -> bool:
     return bool(rel) and not p.is_absolute() and ".." not in p.parts and p.parts[0] != ".git"
 
 
-def restore(worktree: Path, archive: bytes, *, env: dict | None = None) -> dict:
-    """Unpack `archive` into the git worktree at `worktree` and check the result.
+def restore(worktree: Path, archive: bytes, *, env: dict | None = None,
+            origin_url: str = "") -> dict:
+    """Unpack `archive` into the session folder at `worktree` and check the result.
 
     Never raises for a refusal or a failed step: returns a report a person (and
-    the agent) can read. `ok` is True only when `git status`, HEAD and the diff
-    all equal the source's. `env` is the git environment for `fetch` (a cloud
-    turn's GitHub identity)."""
+    the agent) can read. For a git snapshot `ok` is True only when `git status`,
+    HEAD and the diff all equal the source's; for a folder snapshot, when every
+    file's checksum does. `env` is the git environment for `fetch` (a cloud turn's
+    GitHub identity). `origin_url` is where to fetch from when `worktree` is not a
+    checkout yet; by default it is derived from the snapshot's repo."""
     worktree = Path(worktree)
     report: dict = {"ok": False, "restored": False, "notes": [], "mismatch": []}
     try:
@@ -303,11 +439,107 @@ def restore(worktree: Path, archive: bytes, *, env: dict | None = None) -> dict:
         report["error"] = f"the snapshot could not be read: {exc}"
         return report
     report.update(branch=manifest.get("branch") or "", head=manifest.get("head") or "")
+    if manifest.get("kind") == "folder":
+        report["kind"] = "folder"
+        try:
+            _restore_folder(worktree, manifest, members, report)
+        except (SnapshotError, OSError) as exc:
+            report["error"] = str(exc)[:500]
+        return report
+    adopted = False
     try:
+        if not (worktree / ".git").exists():
+            _adopt(worktree, manifest, report, env, origin_url)
+            adopted = True
         _restore(worktree, manifest, members, report, env)
     except (SnapshotError, OSError, subprocess.SubprocessError) as exc:
         report["error"] = str(exc)[:500]
+        if adopted and not report["restored"]:
+            # Leave the folder as it was found: a half-made checkout is worse than none.
+            shutil.rmtree(worktree / ".git", ignore_errors=True)
+            report["notes"].append("undid making this folder a git checkout")
     return report
+
+
+def origin_url_for(repo: str) -> str:
+    """A fetchable URL for a manifest's normalized repo (`github.com/org/name`), ""
+    when there is none to guess."""
+    repo = (repo or "").strip().strip("/")
+    if repo.startswith("github.com/") and repo.count("/") == 2:
+        return f"https://{repo}.git"
+    return ""
+
+
+def _adopt(folder: Path, manifest: dict, report: dict, env, origin_url: str) -> None:
+    """Make `folder` — missing, or a plain folder with no checkout — a git checkout
+    of the snapshot's repo, so a git snapshot can be restored into it. Files already
+    there stay, as untracked files the restore leaves alone."""
+    url = origin_url or origin_url_for(manifest.get("repo") or "")
+    if not url:
+        raise SnapshotError(f"{folder} is not a git worktree, and the snapshot names no repo "
+                            "this runner could fetch to make it one")
+    folder.mkdir(parents=True, exist_ok=True)
+    _git(folder, "init", "-q")
+    _git(folder, "remote", "add", "origin", url)
+    report["notes"].append(f"this folder was not a git checkout; made it one of "
+                           f"{manifest.get('repo') or 'the snapshot repo'}")
+
+
+def _restore_folder(folder: Path, manifest: dict, members: dict, report: dict) -> None:
+    """Lay a folder snapshot's files down in `folder` (made if missing), then check
+    every file's checksum. A file already there with other content is never
+    overwritten: nothing is written and the report says which."""
+    entries = manifest.get("files") or {}
+    unsafe = sorted(rel for rel in entries if not _safe_rel(rel))
+    for rel in unsafe:
+        report["notes"].append(f"skipped an unsafe path in the snapshot: {rel!r}")
+    wanted = {rel: e for rel, e in entries.items() if rel not in unsafe}
+    missing_data = sorted(rel for rel in wanted if f"files/{rel}" not in members)
+    if missing_data:
+        raise SnapshotError(f"the snapshot lists files it does not hold: {', '.join(missing_data[:5])}")
+    if folder.exists() and not folder.is_dir():
+        raise SnapshotError(f"{folder} exists and is not a folder")
+    clash, present = [], 0
+    for rel, e in wanted.items():
+        dest = folder / rel
+        if dest.is_symlink() or (dest.exists() and not dest.is_file()):
+            clash.append(rel)
+        elif dest.exists():
+            if _sha256_file(dest) == e.get("sha256"):
+                present += 1
+            else:
+                clash.append(rel)
+    if clash:
+        raise SnapshotError(f"files here would be overwritten: {', '.join(sorted(clash)[:5])}")
+    folder.mkdir(parents=True, exist_ok=True)
+    written = 0
+    for rel, e in sorted(wanted.items()):
+        dest = folder / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if not dest.exists():
+            dest.write_bytes(members[f"files/{rel}"])
+            written += 1
+        os.chmod(dest, int(e.get("mode") or 0o644) & 0o777)
+    if present:
+        report["notes"].append(f"{present} file(s) were already here, unchanged")
+    report["restored"] = True
+    report["counts"] = {"local_commits": 0, "staged": 0, "unstaged": 0,
+                        "untracked": 0, "files": len(wanted)}
+
+    missing, changed, modes = [], [], []
+    for rel, e in sorted(wanted.items()):
+        dest = folder / rel
+        if not dest.is_file():
+            missing.append(rel)
+        elif _sha256_file(dest) != e.get("sha256"):
+            changed.append(rel)
+        elif e.get("mode") is not None and (dest.stat().st_mode & 0o777) != (int(e["mode"]) & 0o777):
+            modes.append(rel)
+    if missing or changed:
+        report["mismatch"].append({"what": "files", "missing": missing, "changed": changed})
+    if modes:
+        report["mismatch"].append({"what": "permissions", "files": modes})
+    report["ok"] = not report["mismatch"]
 
 
 def _restore(worktree: Path, manifest: dict, members: dict, report: dict, env) -> None:
@@ -425,8 +657,13 @@ def _deepen(worktree: Path, head: str, env, report: dict) -> None:
 
 
 def marker_path(worktree: Path) -> Path | None:
+    """Inside the git dir for a checkout (never part of `git status`); beside the
+    files, as FOLDER_MARKER, for a folder that is not one. None when neither."""
+    worktree = Path(worktree)
+    if not (worktree / ".git").exists():
+        return worktree / FOLDER_MARKER if worktree.is_dir() else None
     try:
-        gitdir = _out(Path(worktree), "rev-parse", "--absolute-git-dir")
+        gitdir = _out(worktree, "rev-parse", "--absolute-git-dir")
     except (SnapshotError, OSError):
         return None
     return Path(gitdir) / MARKER
@@ -434,6 +671,14 @@ def marker_path(worktree: Path) -> Path | None:
 
 def write_marker(worktree: Path, report: dict) -> Path | None:
     """Leave the restore report where the agent's first command reads it."""
+    worktree = Path(worktree)
+    if not worktree.exists():
+        # A restore that failed before the folder was made: the agent still starts
+        # here, and must find the report rather than wait out WAIT_SECONDS.
+        try:
+            worktree.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return None
     path = marker_path(worktree)
     if path is None:
         return None
@@ -448,6 +693,11 @@ def summary(report: dict) -> str:
     if report.get("error"):
         return f"restore failed: {report['error']}"
     c = report.get("counts") or {}
+    if report.get("kind") == "folder":
+        if report.get("ok"):
+            return f"restored {c.get('files', 0)} file(s) into a plain folder; every checksum matches"
+        return (f"restored {c.get('files', 0)} file(s) into a plain folder, but they do not "
+                f"match the source: {report.get('mismatch')}")
     what = (f"{c.get('local_commits', 0)} local commit(s), {c.get('staged', 0)} staged, "
             f"{c.get('unstaged', 0)} unstaged, {c.get('untracked', 0)} untracked file(s)")
     where = report.get("branch") or "detached HEAD"

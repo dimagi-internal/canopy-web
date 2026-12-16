@@ -136,6 +136,15 @@ and ignored files never travel.
   (`canopy_sessions.settle_handoffs`). An unreachable source transfers at once with
   **NO SNAPSHOT**, said in the prompt with the reason; so does a **sensitive**
   conversation, whose work canopy-web never holds in the clear.
+- **A plain folder travels as its files.** An agent that works in a folder that is not a
+  git checkout is packed as a folder snapshot (`kind: folder`, `capture_folder`): every
+  file, hidden ones included, with its permissions and checksum, under the untracked-file
+  skip rules plus dependency and cache directories. The target lays them down (making the
+  folder if it is missing, never over a different file) and checks every checksum; the
+  report sits beside the files as `.canopy-handoff.json`. An empty folder, like no folder,
+  is `nothing`. A git snapshot whose target folder is not a checkout (the target has no
+  clone of the agent's repo) makes it one from the snapshot's GitHub origin, and undoes
+  that if the restore fails.
 - **Restore before the agent acts.** The target unpacks into the new worktree, refusing
   over tracked changes or onto a different repo, then checks `git status`, HEAD and the
   diff against the source's. The prompt's first command waits for its report (emdash

@@ -264,3 +264,128 @@ def test_unsafe_paths_are_never_written(origin, tmp_path):
     report = handoff.restore(wt, buf.getvalue())
     assert not (tmp_path / "escape.txt").exists()
     assert len([n for n in report["notes"] if "unsafe path" in n]) == 2
+
+
+# ---- a session folder that is not a git checkout -------------------------
+
+@pytest.fixture
+def plain_folder(tmp_path):
+    """An agent session's folder with no git: nested, hidden and executable files,
+    plus what never travels (a secret, a dependency dir, a symlink, a huge file)."""
+    d = tmp_path / "plain-src"
+    (d / "notes").mkdir(parents=True)
+    (d / "notes" / "plan.md").write_text("the plan\n")
+    (d / ".hidden").write_text("dotfile\n")
+    (d / ".claude").mkdir()
+    (d / ".claude" / "settings.json").write_text("{}\n")
+    (d / "run.sh").write_text("#!/bin/sh\necho hi\n")
+    os.chmod(d / "run.sh", 0o750)
+    (d / "data.bin").write_bytes(bytes(range(256)) * 8)
+    (d / ".env").write_text("SECRET=1\n")
+    (d / "node_modules" / "dep").mkdir(parents=True)
+    (d / "node_modules" / "dep" / "index.js").write_text("x\n")
+    os.symlink(d / "notes" / "plan.md", d / "link.md")
+    return d
+
+
+def test_a_plain_folder_round_trips_with_hidden_files_and_permissions(plain_folder, tmp_path):
+    archive, m = handoff.capture(plain_folder)
+    assert m["kind"] == "folder"
+    assert sorted(m["files"]) == [".claude/settings.json", ".hidden", "data.bin",
+                                  "notes/plan.md", "run.sh"]
+    skipped = {s["path"] for s in m["skipped"]}
+    assert {".env", "node_modules/", "link.md"} <= skipped
+
+    target = tmp_path / "sessions" / "s1"  # missing: restore makes it
+    report = handoff.restore(target, archive)
+    assert report["ok"] is True and report["restored"] is True, report
+    assert report["counts"]["files"] == 5
+    for rel in m["files"]:
+        assert (target / rel).read_bytes() == (plain_folder / rel).read_bytes()
+    assert (target / "run.sh").stat().st_mode & 0o777 == 0o750
+    assert not (target / ".env").exists() and not (target / "node_modules").exists()
+    assert "plain folder" in handoff.summary(report) and "checksum" in handoff.summary(report)
+
+
+def test_a_plain_folder_restore_never_overwrites_a_different_file(plain_folder, tmp_path):
+    archive, _ = handoff.capture(plain_folder)
+    target = tmp_path / "t"
+    (target / "notes").mkdir(parents=True)
+    (target / "notes" / "plan.md").write_text("someone else's plan\n")
+    (target / ".hidden").write_text("dotfile\n")  # identical: fine
+    report = handoff.restore(target, archive)
+    assert report["ok"] is False and "would be overwritten" in report["error"]
+    assert "notes/plan.md" in report["error"]
+    assert (target / "notes" / "plan.md").read_text() == "someone else's plan\n"
+    assert not (target / "run.sh").exists()  # nothing written at all
+
+
+def test_a_plain_folder_restore_reports_a_checksum_mismatch(plain_folder, tmp_path):
+    import io
+    import tarfile
+
+    archive, _ = handoff.capture(plain_folder)
+    members = handoff._members(archive)
+    members["files/notes/plan.md"] = b"tampered\n"
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    report = handoff.restore(tmp_path / "t", buf.getvalue())
+    assert report["restored"] is True and report["ok"] is False
+    assert report["mismatch"] == [{"what": "files", "missing": [], "changed": ["notes/plan.md"]}]
+
+
+def test_a_plain_folder_is_capped(plain_folder):
+    with pytest.raises(handoff.SnapshotError, match="over the"):
+        handoff.capture(plain_folder, max_bytes=100)
+    old = handoff.MAX_FOLDER_FILES
+    handoff.MAX_FOLDER_FILES = 2
+    try:
+        with pytest.raises(handoff.SnapshotError, match="file cap"):
+            handoff.capture(plain_folder)
+    finally:
+        handoff.MAX_FOLDER_FILES = old
+
+
+def test_a_plain_folder_marker_sits_beside_the_files_and_is_never_packed(plain_folder, tmp_path):
+    path = handoff.write_marker(plain_folder, {"ok": True})
+    assert path == plain_folder / handoff.FOLDER_MARKER
+    _, m = handoff.capture(plain_folder)
+    assert handoff.FOLDER_MARKER not in m["files"]
+    missing = tmp_path / "not-yet"
+    assert handoff.write_marker(missing, {"ok": False}) == missing / handoff.FOLDER_MARKER
+
+
+def test_a_git_snapshot_into_a_plain_folder_makes_it_a_checkout(origin, dirty_source, tmp_path):
+    """The target has no clone of the repo, so the session's folder is plain: it
+    becomes a checkout of the snapshot's origin, and the work restores exactly."""
+    archive, _ = handoff.capture(dirty_source)
+    target = tmp_path / "sessions" / "plain"
+    target.mkdir(parents=True)
+    (target / "scratch.txt").write_text("already here\n")
+    report = handoff.restore(target, archive, origin_url=str(origin))
+    assert report["ok"] is True, report
+    assert any("made it one of" in n for n in report["notes"])
+    assert git(target, "rev-parse", "HEAD") == git(dirty_source, "rev-parse", "HEAD")
+    assert (target / "scratch.txt").read_text() == "already here\n"
+    assert handoff.marker_path(target).parent.name == ".git"
+
+
+def test_a_git_snapshot_into_a_plain_folder_that_cannot_be_made_one_is_left_alone(
+        dirty_source, tmp_path):
+    archive, _ = handoff.capture(dirty_source)
+    target = tmp_path / "plain"
+    target.mkdir()
+    report = handoff.restore(target, archive, origin_url=str(tmp_path / "no-such-origin"))
+    assert report["ok"] is False and report["error"]
+    assert not (target / ".git").exists()
+
+
+def test_origin_url_for_a_github_repo_only():
+    assert handoff.origin_url_for("github.com/hlo-rgb/campaigndesk") == \
+        "https://github.com/hlo-rgb/campaigndesk.git"
+    assert handoff.origin_url_for("") == ""
+    assert handoff.origin_url_for("canopy.example.com/git/ws/agent") == ""
