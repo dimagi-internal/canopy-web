@@ -503,7 +503,7 @@ def rotate(store: Store, *, new_kv: int, wraps: list, values: list, user, keeper
 
 def device_target(k, kem: dict | None = None) -> dict:
     """`kem`: the vault's lists (`rotation_campaigns.kem_lists`); default the policy in force."""
-    from apps.harness import canopy_release  # noqa: PLC0415 — harness imports agents
+    from apps.harness import canopy_release, machine_names  # noqa: PLC0415 — harness imports agents
 
     fleet = k.runner.fleet if k.runner.fleet_id else None
     algs = (kem or crypto_policy.policy()["kem"])[crypto_policy.device_principal(k)]
@@ -511,7 +511,7 @@ def device_target(k, kem: dict | None = None) -> dict:
             "runner_name": k.runner.name, "label": k.label, "device_kind": k.kind,
             "ecdh_jkt": k.ecdh_jkt, "public_jwk": k.ecdh_public_jwk, "ecdh_public_jwk": k.ecdh_public_jwk,
             # A fleet's machines are let in together, on the fleet's page.
-            "fleet_id": str(fleet.pk) if fleet else "", "fleet_name": fleet.name if fleet else "",
+            "fleet_id": str(fleet.pk) if fleet else "", "fleet_name": machine_names.fleet_name(k.runner),
             "fleet_workspace": fleet.workspace_id if fleet else "", **rsa_of_device(k),
             # What a writer may make for it, preferred first, and whether its CLI reads zk-v3.
             "kem_algs": algs, "blocked": blocked_reason(algs, k.rsa_ready),

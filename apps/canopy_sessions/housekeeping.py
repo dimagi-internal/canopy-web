@@ -5,7 +5,7 @@ runnable by hand with a dry run, each with a kill switch.
   reported back and done → closed; quiet without reporting back → needs judgment).
 * **The long-quiet close** — `close_quiet`, part of the reaper's run: a top-level session a
   cloud runner holds (`staleness.cloud_held_q`; its openness is never observed, so a manual-mode
-  one stays open until someone closes it) that has been quiet `SESSION_QUIET_CLOSE_AFTER` (no
+  one stays open until someone closes it) that has been quiet `SESSION_QUIET_CLOSE_AFTER` (72 h; no
   activity, no turn created or finished) is archived through the reaper's own close
   (`control.archive_session`, history kept). Never one with a turn queued, running or waiting on
   a person, a dialog up, a handoff or a `needs_judgment` decision open, a managed child (the
@@ -230,7 +230,7 @@ QUIET_CLOSED = "closed_quiet"
 
 def quiet_close_after() -> timedelta | None:
     """`SESSION_QUIET_CLOSE_AFTER`, or None when it is off (0)."""
-    seconds = int(getattr(settings, "SESSION_QUIET_CLOSE_AFTER", 14 * 24 * 3600) or 0)
+    seconds = int(getattr(settings, "SESSION_QUIET_CLOSE_AFTER", 72 * 3600) or 0)
     return timedelta(seconds=seconds) if seconds > 0 else None
 
 

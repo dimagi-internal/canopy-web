@@ -43,7 +43,16 @@ from apps.workspaces import links as wslinks
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
-from . import aws_iam_proof, credential_sets, device_key_notify, device_keys, fleet_rsa, fleets, machine_pairing
+from . import (
+    aws_iam_proof,
+    credential_sets,
+    device_key_notify,
+    device_keys,
+    fleet_rsa,
+    fleets,
+    machine_names,
+    machine_pairing,
+)
 from .api_device_keys import ECDH_STORES
 from .models import Runner, RunnerDeviceKey, RunnerFleet, RunnerInvitation
 from .runners import set_runner_machine
@@ -112,7 +121,8 @@ def fleet_tree_out(tree) -> RunnerFleetTreeOut:
     vault = (credential_sets.vault_in_tree(tree.credential_set, tree.workspace_id)
              if tree.credential_set_id else None)
     return RunnerFleetTreeOut(
-        id=tree.pk, fleet_id=fleet.pk, fleet_name=fleet.name, workspace=tree.workspace_id, status=tree.status,
+        id=tree.pk, fleet_id=fleet.pk, fleet_name=fleet.name, name=machine_names.tree_name(tree),
+        workspace=tree.workspace_id, status=tree.status,
         fleet_owner_email=fleet.owner.email or "", role_arn=fleet.role_arn, region=fleet.region,
         group_name=fleet.group_name, member_turns=fleet.member_turns, has_ecdh_key=bool(tree.ecdh_public_jwk),
         **_rsa_out(tree),

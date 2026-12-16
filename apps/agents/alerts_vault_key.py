@@ -39,6 +39,7 @@ from django.utils import timezone
 from apps.attention.alerts import DISMISS, Action, Raise
 from apps.harness.api_device_keys import approve_path
 from apps.harness.fleets import agents_page_path
+from apps.harness.machine_names import fleet_name
 from apps.harness.models import RunnerDeviceKey
 from apps.workspaces import links as wslinks
 
@@ -162,7 +163,7 @@ def raise_for(key, now, *, refusals=None) -> Raise | None:
     if len(by_person) == len(agents):
         label = row_label(key, by_person)
         if label == GIVE and runner.fleet_id:
-            title = f"Give the {runner.fleet.name} fleet access so it can run {names}"
+            title = f"Give the {fleet_name(runner)} fleet access so it can run {names}"
             fix = ("Give access is one passkey touch in the fleet's Agents section, and it covers "
                    "every machine of the fleet, now and after replacements.")
         elif label == GIVE:

@@ -39,6 +39,8 @@ More workspace trees (`RunnerFleetTree`, a multi-tree fleet; `fleets.request_tre
   runners. One tree's approval never lets another tree's work onto the machines.
 * `POST /api/harness/runner-fleets/trees/{tree_id}/retire` — the fleet's owner, the
   tree's, or any admin of its root: its runners are retired at once.
+* `PUT /api/harness/runner-fleets/trees/{tree_id}/name` — the fleet's owner: what the
+  tree's people call the fleet (`fleets.rename_tree`). Display only.
 """
 from __future__ import annotations
 
@@ -83,6 +85,7 @@ from .schemas import (
     RunnerFleetSizeIn,
     RunnerFleetTreeApproveIn,
     RunnerFleetTreeIn,
+    RunnerFleetTreeNameIn,
     RunnerFleetTreeOut,
     RunnerInvitationOut,
 )
@@ -239,6 +242,28 @@ def retire_runner_fleet_tree(request: HttpRequest, tree_id: uuid.UUID):
     if request.user.pk not in (tree.fleet.owner_id, tree.owner_id) and not fleets.is_tree_admin(request.user, tree):
         raise HttpError(403, "only the fleet's owner, the tree's owner or an admin of the tree's root retires it")
     fleets.retire_tree(tree, by=request.user)
+    return fleet_tree_out(_tree_or_404(request, tree_id))
+
+
+@router.put("/trees/{tree_id}/name", response=RunnerFleetTreeOut,
+            summary="Name a runner fleet as one more workspace tree it serves sees it")
+# the fleet's owner only (else 404/403): a display name, nothing routes on it
+@gate("self", setting=True)
+def rename_runner_fleet_tree(request: HttpRequest, tree_id: uuid.UUID, payload: RunnerFleetTreeNameIn):
+    """What the people of this tree read wherever they see the fleet or its runners (pickers,
+    runner lists, a session's header, alerts, move messages), instead of the fleet's own name,
+    which is another organisation's. Lowercase letters, digits and '-'; no fleet's or other
+    tree's name. Runner names and ids do not change, so neither does routing."""
+    tree = _tree_or_404(request, tree_id)
+    if request.user.pk != tree.fleet.owner_id:
+        raise HttpError(403, "only the fleet's owner names it for another organisation")
+    before = {"name": tree.display_name}
+    try:
+        fleets.rename_tree(tree, payload.name, request.user)
+    except fleets.FleetRefused as exc:
+        raise HttpError(422, str(exc)) from exc
+    events_audit.note_change(scope=f"runner-fleet-tree:{tree.pk}", before=before, after={"name": tree.display_name},
+                             workspace=tree.fleet.workspace)
     return fleet_tree_out(_tree_or_404(request, tree_id))
 
 

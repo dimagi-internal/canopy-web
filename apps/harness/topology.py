@@ -28,7 +28,7 @@ from django.db.models import prefetch_related_objects
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, ancestor_chains
 
-from . import runner_behind
+from . import machine_names, runner_behind
 from .models import Runner, RunnerAssignment, WorkspaceRunnerOrder
 from .routing import inherited_orders, runner_tenant_slugs_of
 
@@ -50,8 +50,8 @@ def behind_parts(runner) -> list[dict]:
 
 def machine_label(runner) -> str:
     """The machine a runner is on, as the topology groups it (`Runner.machine_name`).
-    Every runner on one machine shares it."""
-    return runner.machine_name()
+    Every runner on one machine shares it. A fleet tree's runner reads its tree's name."""
+    return machine_names.machine_of(runner)
 
 
 def serves_label(runner) -> str:
@@ -98,13 +98,13 @@ def build(root: Workspace, visible: Callable[[str], bool] = lambda _slug: True, 
     agents = agents_in_tree(tree)
     assignments = list(
         RunnerAssignment.objects.filter(agent__in=agents)
-        .select_related("runner", "runner__owner")
+        .select_related("runner", "runner__owner", "runner__fleet", "runner__fleet_tree")
         .order_by("agent_id", "source", "actor", "rank")
     )
     home_runners = list(
         Runner.objects.filter(workspace_id__in=slugs)
         .exclude(status=Runner.RETIRED).exclude(kind=Runner.COMPUTER)
-        .select_related("owner")
+        .select_related("owner", "fleet", "fleet_tree")
         .prefetch_related("declared_flags")
     )
     runners: dict = {r.pk: r for r in home_runners}
@@ -118,7 +118,7 @@ def build(root: Workspace, visible: Callable[[str], bool] = lambda _slug: True, 
             runners.setdefault(r.pk, r)
     own_orders: dict[str, list] = {}
     for row in (WorkspaceRunnerOrder.objects.filter(workspace_id__in=slugs)
-                .select_related("runner", "runner__owner").order_by("rank")):
+                .select_related("runner", "runner__owner", "runner__fleet", "runner__fleet_tree").order_by("rank")):
         own_orders.setdefault(row.workspace_id, []).append(row)
         if row.runner.status != Runner.RETIRED:
             runners.setdefault(row.runner_id, row.runner)
@@ -197,6 +197,8 @@ def build(root: Workspace, visible: Callable[[str], bool] = lambda _slug: True, 
         runner_rows.append({
             "id": r.pk,
             "name": r.name,
+            # As people read it (`machine_names.display_name`).
+            "display_name": machine_names.display_name(r),
             "kind": r.kind,
             "location": r.location,
             "status": r.live_status,

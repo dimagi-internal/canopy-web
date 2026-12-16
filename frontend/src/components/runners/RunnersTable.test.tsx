@@ -87,3 +87,20 @@ describe('RunnersTable behind what shipped', () => {
     expect(lines[1]).toBe('canopy CLI 0.2.931 → 0.2.1010, 79 releases behind')
   })
 })
+
+describe("RunnersTable names a fleet's runner as its organisation does", () => {
+  it('shows the display name, never the runner name that carries another fleet', () => {
+    render(
+      <MemoryRouter>
+        <RunnersTable workspace="marshellis" runners={[
+          row('dimagi-fleet-1-0c9d14aaaaaaaaaaa-marshellis', {
+            display_name: 'marshellis-fleet-1 · machine 0c9d14', machine: 'marshellis-fleet-1', workspace: 'marshellis',
+          }),
+        ]} />
+      </MemoryRouter>,
+    )
+    const shown = screen.getByRole('button', { expanded: false }).textContent ?? ''
+    expect(shown).toContain('marshellis-fleet-1 · machine 0c9d14')
+    expect(shown).not.toContain('dimagi')
+  })
+})

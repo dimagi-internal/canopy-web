@@ -12,6 +12,8 @@ const api = {
 }
 const closeSession = vi.fn()
 vi.mock('@/api/runnerFleets', () => api)
+const { renameRunnerFleetTree } = vi.hoisted(() => ({ renameRunnerFleetTree: vi.fn() }))
+vi.mock('@/api/runnerFleetTrees', () => ({ renameRunnerFleetTree, approveRunnerFleetTreeRsaKey: vi.fn() }))
 vi.mock('@/api/chat', () => ({ closeSession }))
 const { giveAccess } = vi.hoisted(() => ({ giveAccess: vi.fn() }))
 vi.mock('@/vault/operations', () => ({ giveAccess, unlockVaultKey: vi.fn() }))
@@ -147,6 +149,25 @@ describe("the fleet page's RSA keys", () => {
     fireEvent.click(within(keys).getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(api.approveFleetRsaKey).toHaveBeenCalledWith('f1'))
     await waitFor(() => expect(within(screen.getByTestId('fleet-rsa-keys')).queryByRole('button')).toBeNull())
+  })
+})
+
+describe("the fleet page's organisations", () => {
+  it('shows what each organisation calls the fleet, and renames it for another', async () => {
+    const tree = { id: 't1', workspace: 'marshellis', name: 'marshellis-fleet-1', status: 'active', members: [] }
+    api.getRunnerFleet.mockResolvedValue(fleet({ trees: [tree] as unknown as RunnerFleetOut['trees'] }))
+    renameRunnerFleetTree.mockResolvedValue({ ...tree, name: 'marshellis-cloud' })
+    show()
+    const orgs = await screen.findByTestId('fleet-organisations')
+    expect(orgs.textContent).toContain('dimagi')
+    expect(within(orgs).getByTestId('fleet-tree-name').textContent).toBe('marshellis-fleet-1')
+    fireEvent.click(within(orgs).getByRole('button', { name: 'Rename' }))
+    fireEvent.change(screen.getByLabelText('Name this organisation sees'), { target: { value: 'marshellis-cloud' } })
+    api.getRunnerFleet.mockResolvedValue(fleet({ trees: [{ ...tree, name: 'marshellis-cloud' }] as unknown as RunnerFleetOut['trees'] }))
+    fireEvent.click(within(orgs).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(renameRunnerFleetTree).toHaveBeenCalledWith('t1', 'marshellis-cloud'))
+    await waitFor(() => expect(within(screen.getByTestId('fleet-organisations')).getByTestId('fleet-tree-name').textContent)
+      .toBe('marshellis-cloud'))
   })
 })
 

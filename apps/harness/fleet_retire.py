@@ -37,7 +37,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
-from . import fleets, routing_audit
+from . import fleets, machine_names, routing_audit
 from . import runners as harness_runners
 from .models import Runner, RunnerAssignment, RunnerFleet, RunnerFleetTree, Turn, WorkspaceRunnerOrder
 from .routing_orders import enrolled_slugs
@@ -218,7 +218,7 @@ def apply(p: Plan) -> list[str]:
             audit.note_change(
                 scope=f"{scope} runner routing", before=before[scope], after=after[scope],
                 workspace=ws_of[scope],
-                summary=f"{runner.name}'s routing moved to fleet {p.fleet.name} ({scope})")
+                summary=f"{runner.name}'s routing moved to fleet {machine_names.holder_name(holder)} ({scope})")
     return did
 
 

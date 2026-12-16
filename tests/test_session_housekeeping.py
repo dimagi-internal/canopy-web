@@ -152,7 +152,7 @@ def cloud(w):
                                  status=Runner.ONLINE, last_heartbeat_at=timezone.now())
 
 
-def _quiet(w, cloud, *, days=15, mode="manual", status=Turn.DONE, metadata=None, **binding):
+def _quiet(w, cloud, *, days=4, mode="manual", status=Turn.DONE, metadata=None, **binding):
     """A session a cloud runner holds whose one manual-mode turn ended `days` ago — open only
     because of `manual_turn`."""
     then = timezone.now() - timedelta(days=days)
@@ -171,7 +171,7 @@ def _quiet(w, cloud, *, days=15, mode="manual", status=Turn.DONE, metadata=None,
 
 
 def test_a_long_quiet_manual_session_is_closed_and_a_fresh_one_kept(w, cloud):
-    old, fresh = _quiet(w, cloud, days=15), _quiet(w, cloud, days=13)
+    old, fresh = _quiet(w, cloud, days=4), _quiet(w, cloud, days=2)
     dry = _post(_as(w["jj"]), "reaper/run", {"dry_run": True}).json()
     assert [(r["id"], r["action"]) for r in dry["rows"]] == [(str(old.pk), "closed_quiet")]
     assert dry["counts"]["closed_quiet"] == 1
@@ -215,9 +215,13 @@ def test_what_waits_on_someone_or_is_protected_is_never_closed_quiet(w, cloud, c
     assert s.status == Session.ACTIVE
 
 
-@override_settings(SESSION_QUIET_CLOSE_AFTER=3 * 24 * 3600)
+def test_the_default_is_72_hours():
+    assert housekeeping.quiet_close_after() == timedelta(hours=72)
+
+
+@override_settings(SESSION_QUIET_CLOSE_AFTER=24 * 3600)
 def test_the_setting_moves_the_threshold(w, cloud):
-    s = _quiet(w, cloud, days=4)
+    s = _quiet(w, cloud, days=2)
     assert [r.session.pk for r in housekeeping.close_quiet(dry_run=True)] == [s.pk]
     with override_settings(SESSION_QUIET_CLOSE_AFTER=0):
         assert housekeeping.close_quiet(dry_run=False) == []

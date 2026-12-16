@@ -77,7 +77,15 @@ from apps.common import crypto_registry, ticks
 from apps.events import activity
 from apps.workspaces import permissions as perms
 
-from . import aws_iam_proof, credential_sets, device_keys, fleet_charters, fleet_replacements, fleet_rsa
+from . import (
+    aws_iam_proof,
+    credential_sets,
+    device_keys,
+    fleet_charters,
+    fleet_replacements,
+    fleet_rsa,
+    machine_names,
+)
 from .claim_reach import _assignment_rows_for_turns, _coverage
 from .models import (
     SERVES,
@@ -149,6 +157,58 @@ TREE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,27}$")
 _RUNNER_NAME_MAX, _INSTANCE_HEX = 63, 17
 #: How many trees besides its own a fleet's members can run: `ecdh-kms.cfn.yaml`'s key slots.
 MAX_TREES = 4
+
+
+#: A tree's name (`RunnerFleetTree.display_name`): as a fleet's, a slug.
+TREE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+
+
+def default_tree_name(workspace: str, *, besides: RunnerFleetTree | None = None) -> str:
+    """`<workspace>-fleet-<n>`, the first n no fleet and no other tree is named: what a tree is
+    called until the fleet's owner renames it (as migration 0164 named the trees before it)."""
+    taken = set(RunnerFleet.objects.values_list("name", flat=True))
+    others = RunnerFleetTree.objects.exclude(display_name="")
+    if besides is not None:
+        others = others.exclude(pk=besides.pk)
+    taken |= set(others.values_list("display_name", flat=True))
+    n = 1
+    while f"{workspace}-fleet-{n}" in taken:
+        n += 1
+    return f"{workspace}-fleet-{n}"
+
+
+def rename_tree(tree: RunnerFleetTree, name: str, user) -> RunnerFleetTree:
+    """The fleet's owner names what one more tree's people call the fleet. A slug, and no
+    fleet's or other tree's name: a name that is another's would read as that fleet. Only
+    the name people read changes; every runner keeps its name and id, so routing does too."""
+    name = (name or "").strip()
+    if tree.fleet.owner_id != user.pk:
+        raise FleetRefused("only the fleet's owner names it for another organisation")
+    if not TREE_NAME.fullmatch(name):
+        raise FleetRefused("a name is lowercase letters, digits and '-', at most 40 characters")
+    if RunnerFleet.objects.filter(name=name).exists() or \
+            RunnerFleetTree.objects.filter(display_name=name).exclude(pk=tree.pk).exists():
+        raise FleetRefused(f"'{name}' is already a fleet's name")
+    RunnerFleetTree.objects.filter(pk=tree.pk).update(display_name=name, updated_at=timezone.now())
+    tree.display_name = name
+    return tree
+
+
+def name_for(fleet: RunnerFleet, workspace: str) -> str:
+    """The fleet as the people of `workspace` name it: its tree's name when the workspace is
+    in a tree the fleet serves besides its own, else the fleet's (`machine_names.fleet_name`
+    for a place that has a runner rather than a workspace)."""
+    from apps.workspaces import services as wsvc  # noqa: PLC0415 — as `request_tree`
+
+    trees = [t for t in fleet.trees.all() if t.status != RunnerFleetTree.RETIRED]
+    if not trees or not workspace:
+        return fleet.name
+    roots = wsvc.tree_roots({workspace, *(t.workspace_id for t in trees)})
+    root = roots.get(workspace, workspace)
+    for t in trees:
+        if roots.get(t.workspace_id, t.workspace_id) == root:
+            return machine_names.tree_name(t)
+    return fleet.name
 
 
 def holder_of(runner: Runner):
@@ -449,7 +509,8 @@ def request_tree(fleet: RunnerFleet, *, user, workspace: str, ecdh_public_jwk: d
         if rsa_jwk is not None and crypto_registry.kid(rsa_jwk) in rsa_others:
             raise FleetRefused("that RSA key is, or was, the fleet's or another tree's; each tree needs its own")
         if tree is None:
-            tree = RunnerFleetTree(fleet=fleet, workspace_id=workspace, requested_by=user, ecdh_public_jwk=ecdh)
+            tree = RunnerFleetTree(fleet=fleet, workspace_id=workspace, requested_by=user, ecdh_public_jwk=ecdh,
+                                   display_name=default_tree_name(workspace))
             fleet_rsa.offered(tree, rsa_jwk)
             tree.save()
             return tree

@@ -442,6 +442,8 @@ class TopologyRunnerOut(StrictModel):
 
     id: uuid.UUID
     name: str
+    #: As people read it: a runner of a fleet's other tree as its tree's fleet name and machine.
+    display_name: str = ""
     kind: str
     location: str
     status: str

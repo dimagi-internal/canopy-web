@@ -35,7 +35,7 @@ const HEALTH: WorkspaceHealthOut = {
     ran_on: [{ name: 'shayoni-win-cdp', kind: 'emdash', turns: 5 }, { name: 'cloud-ec2-2', kind: 'cloud', turns: 1 }] }),
     agent('eva', { can_fix: false, left: 1 }),
     agent('ada', { left: 0, vault: { ...agent('ada').vault!, state: 'complete', missing: [] } })],
-  runners: [{ id: '00000000-0000-0000-0000-000000000001', name: 'laptop', kind: 'emdash', location: 'local', status: 'online',
+  runners: [{ id: '00000000-0000-0000-0000-000000000001', name: 'laptop', display_name: 'laptop', kind: 'emdash', location: 'local', status: 'online',
     ready: true, ready_note: '', paused: false, host: 'h', last_heartbeat_at: '2026-10-17T00:00:00Z', workspace: 'dimagi',
     in_tree: true, owner_email: 'jj@x.org', flags: [], agent_count: 2, directed: false, code_current: false, machine: '', serves: '',
     behind: [{ name: 'runner code', have: 'aaaaaaaaa', want: 'bbbbbbbbb', since: '2026-01-01T00:00:00Z', days: 2, releases: null, how_far: '2 days' }],

@@ -41,7 +41,7 @@ from django.utils import timezone
 
 from apps.harness import clis
 from apps.harness import initiator as who
-from apps.harness import runner_sync, sensitivity
+from apps.harness import machine_names, runner_sync, sensitivity
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, Turn
 
@@ -366,10 +366,10 @@ def _short(runner) -> str:
 def _where(runner, *, same_fleet: bool) -> str:
     if runner is None:
         return "another machine"
-    fleet = runner.fleet if runner.fleet_id else None
-    if fleet is not None and _short(runner):
-        return (f"a new machine in {fleet.name} ({_short(runner)})" if same_fleet
-                else f"{fleet.name} ({_short(runner)})")
+    fleet = machine_names.fleet_name(runner)
+    if fleet and _short(runner):
+        return (f"a new machine in {fleet} ({_short(runner)})" if same_fleet
+                else f"{fleet} ({_short(runner)})")
     return runner.name
 
 

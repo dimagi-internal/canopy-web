@@ -72,14 +72,16 @@ def _sessions(r: RunnerFleetReplacement) -> str:
             f"{h.close_error or 'left open: it holds the only copy of its work'}\n  {_link(h.session)}"
             for h in (SessionHandoff.objects.filter(source_runner__in=mine, close_status=SessionHandoff.KEPT)
                       .exclude(handoff.bound_task_q(same_session=True))
-                      .select_related("session__agent", "session__created_by", "source_runner__fleet")
+                      .select_related("session__agent", "session__created_by", "source_runner__fleet",
+                                      "source_runner__fleet_tree")
                       .order_by("created_at"))]
     if kept:
         here = machine_label(r.fleet.name, r.instance_id)
         parts.append("\n".join([f"Holding work that exists only on {here}:", *_listed(kept), "",
                                  KEPT_HOW]))
     refused = []
-    for leave in RunnerLeave.objects.filter(runner__in=mine).select_related("runner__fleet", "to_runner", "started_by"):
+    for leave in RunnerLeave.objects.filter(runner__in=mine).select_related(
+            "runner__fleet", "runner__fleet_tree", "to_runner", "started_by"):
         whys = {s["session_id"]: s["why"] for s in runner_leave.report(leave)["sessions"]
                 if s["state"] == RunnerLeave.REFUSED}
         for s in (Session.objects.filter(pk__in=list(whys)).select_related("agent", "created_by")

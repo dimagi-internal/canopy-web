@@ -110,7 +110,7 @@ export function RunnerPage(): JSX.Element {
   }
   return (
     <ObjectPage
-      title={<span className="font-mono">{runner.name}</span>}
+      title={<span className="font-mono">{runner.display_name || runner.name}</span>}
       context="Runner"
       status={<span className={`rounded px-1.5 py-0.5 text-[11px] ${badge.cls}`} data-testid="runner-page-status">{badge.text}</span>}
       subtitle={`A runner on ${runner.machine ? `the machine ${runner.machine}` : runner.kind === 'cloud' ? 'a cloud machine' : 'a computer'}, owned by ${runner.owner_email ?? 'no one'}, in ${runner.workspace ?? 'no workspace'}.`}

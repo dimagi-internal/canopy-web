@@ -5,7 +5,7 @@ from __future__ import annotations
 from apps.agents.models import Agent
 from apps.passkeys.models import UserVaultKeyset
 
-from . import device_keys
+from . import device_keys, machine_names
 from .models import Runner, RunnerDeviceKey
 from .schemas import (
     DeviceKeyAgentOut,
@@ -21,18 +21,20 @@ def fleet_of(runner: Runner, seen: dict | None = None) -> RunnerDeviceKeyFleetOu
     fleet for a list of many keys."""
     if not runner.fleet_id:
         return None
-    if seen is not None and runner.fleet_id in seen:
-        return seen[runner.fleet_id]
+    # Per tree: each organisation a fleet serves names it its own way (`machine_names.fleet_name`).
+    seen_key = (runner.fleet_id, runner.fleet_tree_id)
+    if seen is not None and seen_key in seen:
+        return seen[seen_key]
     powers: dict[str, set] = {}
     for iid, power in (Runner.objects.filter(fleet_id=runner.fleet_id).exclude(status=Runner.RETIRED)
                        .values_list("instance_id", "power")):
         powers.setdefault(iid, set()).add(power)
     fleet = runner.fleet
     out = RunnerDeviceKeyFleetOut(
-        id=fleet.pk, name=fleet.name, workspace=fleet.workspace_id, machines=len(powers),
+        id=fleet.pk, name=machine_names.fleet_name(runner), workspace=fleet.workspace_id, machines=len(powers),
         standby=sum(1 for p in powers.values() if not p & {Runner.POWER_ON, Runner.POWER_WAKING, Runner.POWER_HELD}))
     if seen is not None:
-        seen[runner.fleet_id] = out
+        seen[seen_key] = out
     return out
 
 

@@ -1,12 +1,13 @@
 import { useState, type JSX } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Button, StatusBadge } from 'canopy-ui/ui'
+import { Button, Input, StatusBadge } from 'canopy-ui/ui'
 
 import { ApiError } from '@/api/problem'
 import {
   getRunnerFleet, listFleetMachines, listFleetReplacements, replaceFleetMachine,
   type RunnerFleetMachineOut, type RunnerFleetOut, type RunnerFleetReplacementOut,
 } from '@/api/runnerFleets'
+import { renameRunnerFleetTree } from '@/api/runnerFleetTrees'
 import { Td, Th, Tr } from '@/components/DataTable'
 import { EmptyValue } from '@/components/EmptyState'
 import { PageHeader } from '@/components/PageHeader'
@@ -131,7 +132,7 @@ function Fleet({ fleet, machines, replacements, workspace, refresh, onSaved }: R
 
       <section><FleetSettings fleet={fleet} onSaved={onSaved} /></section>
 
-      <Organisations fleet={fleet} />
+      <Organisations fleet={fleet} refresh={refresh} />
       <FleetRsaKeys fleet={fleet} onSaved={onSaved} />
       <History replacements={replacements.filter((r) => !isOpen(r))} />
     </div>
@@ -210,12 +211,51 @@ function MachinesTable({ machines, open, workspace, action }: {
   )
 }
 
-function Organisations({ fleet }: { fleet: RunnerFleetOut }): JSX.Element {
+/** What one organisation calls the fleet: its tree's own name, which the fleet's owner may
+ *  change. Only the name people read changes; runner names and routing stay as they are. */
+function TreeName({ treeId, name, refresh }: { treeId: string; name: string; refresh: () => Promise<void> }): JSX.Element {
+  const [draft, setDraft] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  if (draft === null) {
+    return (
+      <span className="inline-flex items-center gap-2">
+        <span className="font-mono" data-testid="fleet-tree-name">{name}</span>
+        <Button type="button" size="sm" variant="ghost" onClick={() => { setError(''); setDraft(name) }}>Rename</Button>
+      </span>
+    )
+  }
+  async function save() {
+    setBusy(true)
+    setError('')
+    try {
+      await renameRunnerFleetTree(treeId, (draft ?? '').trim())
+      await refresh()
+      setDraft(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not rename')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form className="inline-flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void save() }}>
+      <Input aria-label="Name this organisation sees" className="w-48 font-mono" value={draft}
+             onChange={(e) => setDraft(e.target.value)} />
+      <Button type="submit" size="sm" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>
+      <Button type="button" size="sm" variant="ghost" onClick={() => setDraft(null)}>Cancel</Button>
+      {error && <span role="alert" className="text-[12px] text-destructive">{error}</span>}
+    </form>
+  )
+}
+
+function Organisations({ fleet, refresh }: { fleet: RunnerFleetOut; refresh: () => Promise<void> }): JSX.Element {
   const rows = [
-    { key: 'own', workspace: fleet.workspace, label: fleet.status === 'pending' ? 'Needs approval' : 'Approved',
+    { key: 'own', workspace: fleet.workspace, name: fleet.name, treeId: '',
+      label: fleet.status === 'pending' ? 'Needs approval' : 'Approved',
       tone: fleet.status === 'pending' ? 'warning' as const : 'success' as const, note: '', member: fleet.members?.[0] },
     ...(fleet.trees ?? []).filter((t) => t.status !== 'retired').map((t) => ({
-      key: t.id, workspace: t.workspace,
+      key: t.id, workspace: t.workspace, name: t.name ?? '', treeId: t.id,
       label: t.held_since ? 'On hold' : t.status === 'pending' ? 'Needs approval' : 'Approved',
       tone: t.held_since || t.status === 'pending' ? 'warning' as const : 'success' as const,
       note: t.held_since ? t.held_reason ?? '' : '', member: t.members?.[0],
@@ -225,19 +265,25 @@ function Organisations({ fleet }: { fleet: RunnerFleetOut }): JSX.Element {
     <section>
       <h3 className="text-[15px] font-semibold text-foreground">Organisations</h3>
       <p className="mb-2 mt-0.5 text-[12px] text-muted-foreground">
-        Each has its own runner, credentials and routing on every machine. Another is added
+        Each has its own runner, credentials and routing on every machine, and its own name for
+        the fleet: its people never see another organisation's. Another is added
         with <code>fleet.sh up --runners</code>, and an admin there approves it.
       </p>
       <table className="w-full text-[13px]" data-testid="fleet-organisations">
         <thead className="text-left text-[12px] text-muted-foreground">
           <Tr rule="bottom">
-            <Th density="roomy-gap">Workspace</Th><Th density="roomy-gap">Access</Th><Th density="roomy-gap">Claude credentials</Th>
+            <Th density="roomy-gap">Workspace</Th><Th density="roomy-gap">Fleet name there</Th><Th density="roomy-gap">Access</Th><Th density="roomy-gap">Claude credentials</Th>
           </Tr>
         </thead>
         <tbody>
           {rows.map((r) => (
             <Tr rule="bottom" key={r.key}>
               <Td density="roomy-gap" tone="foreground">{r.workspace}</Td>
+              <Td density="roomy-gap">
+                {r.treeId
+                  ? <TreeName treeId={r.treeId} name={r.name} refresh={refresh} />
+                  : <span className="font-mono">{r.name}</span>}
+              </Td>
               <Td density="roomy-gap">
                 <StatusBadge tone={r.tone}>{r.label}</StatusBadge>
                 {r.note && <span className="ml-2 text-[12px] text-muted-foreground">{r.note}</span>}

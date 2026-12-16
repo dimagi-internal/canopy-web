@@ -54,7 +54,7 @@ function runner(overrides: Partial<RunnerOut> = {}): RunnerOut {
     egress_locked: false,
     egress_allow: [],
     egress_forced: false,
-    fleet_name: '',
+    fleet_name: '', display_name: '',
     fleet_id: null,
     fleet_workspace: '',
     fleet_tree: '',

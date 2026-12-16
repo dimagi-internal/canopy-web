@@ -55,6 +55,7 @@ from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
+from apps.harness import machine_names
 from apps.harness.models import RunnerDeviceKey
 from apps.workspaces import links as wslinks
 
@@ -208,8 +209,9 @@ def _person_of(device_pk: str) -> tuple[int | None, str]:
 
 def _fleet_name(device_pk: str) -> str:
     """The runner fleet a waiting machine belongs to, or ""."""
-    return (RunnerDeviceKey.objects.filter(pk=device_pk, runner__fleet__isnull=False)
-            .values_list("runner__fleet__name", flat=True).first() or "")
+    k = (RunnerDeviceKey.objects.filter(pk=device_pk, runner__fleet__isnull=False)
+         .select_related("runner__fleet", "runner__fleet_tree").first())
+    return machine_names.fleet_name(k.runner) if k is not None else ""
 
 
 def workspace_holders(vault) -> list:
