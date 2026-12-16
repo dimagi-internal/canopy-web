@@ -65,4 +65,11 @@ describe('ChoicesStore', () => {
     await s.setGmailMode('dimagi/sales', 'server')
     expect(srv.saves).toEqual([{ gmail_mode: { 'dimagi/sales': null } }])
   })
+
+  it('ready() answers the choice as it stands now, not as first read', async () => {
+    const s = new ChoicesStore(server({ signin_path: 'extension', gmail_mode: {} }).backend)
+    expect((await s.ready()).signin_path).toBe('extension')
+    await s.setSigninPath('canopy_web')
+    expect((await s.ready()).signin_path).toBe('canopy_web')
+  })
 })

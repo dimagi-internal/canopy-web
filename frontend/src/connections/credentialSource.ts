@@ -29,12 +29,15 @@ export type Credential =
 
 export interface CredentialSource {
   credentialFor(provider: string, opts?: { fresh?: boolean; as?: string }): Promise<Credential>
+  /** Read the person's choice again: canopy-web said this page is behind it (`browser_not_chosen`). */
+  refresh?(): Promise<unknown>
 }
 
 const CANOPY_WEB: Credential = { kind: 'canopy_web' }
 
 export function credentialSource(choices: ChoicesStore, extension: ExtensionClient): CredentialSource {
   return {
+    refresh: () => choices.refresh(),
     async credentialFor(provider, { fresh = false, as = 'viewer' } = {}) {
       if (as !== 'viewer') return CANOPY_WEB
       const chosen = await choices.ready()

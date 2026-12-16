@@ -101,4 +101,22 @@ describe('ConnectionCalls on a browser token', () => {
     await expect(once.calls.handle(READ)).rejects.toThrow('ended')
     expect(once.client.request).toHaveBeenCalledTimes(1)
   })
+
+  it('a page behind the choice (browser_not_chosen) reads it again and calls once more on canopy-web\'s way', async () => {
+    let chosen: 'extension' | 'canopy_web' = 'extension'
+    const creds = {
+      refresh: vi.fn(async () => { chosen = 'canopy_web' }),
+      credentialFor: vi.fn(async () => (chosen === 'extension'
+        ? { kind: 'browser' as const, signin: 'signed_out' as const }
+        : { kind: 'canopy_web' as const })),
+    }
+    const notChosen = new ApiError(409, 'no', { error: 'browser_not_chosen', detail: 'no' })
+    const request = vi.fn<ConnectionClient['request']>().mockRejectedValueOnce(notChosen).mockResolvedValueOnce({ status: 200 })
+    const { calls, client } = setup(creds, request)
+    await expect(calls.handle(READ)).resolves.toEqual({ status: 200 })
+    expect(creds.refresh).toHaveBeenCalledTimes(1)
+    const second = (client.request as ReturnType<typeof vi.fn>).mock.calls[1][1]
+    expect(second).not.toHaveProperty('browser_signin')
+    expect(second).not.toHaveProperty('browser_token')
+  })
 })

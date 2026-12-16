@@ -465,7 +465,9 @@ export class ConnectionCalls {
   }
 
   /** The call, on the viewer's credential (`credentialSource.ts`). A browser token the provider no longer takes
-   * (`session_ended`) is asked for fresh, once, and the call made again: only the extension can renew it. */
+   * (`session_ended`) is asked for fresh, once, and the call made again: only the extension can renew it. A page
+   * behind the person's choice (`browser_not_chosen`: they switched to canopy-web elsewhere) reads it again and
+   * makes the call once more on the way now chosen. */
   private async withCredential(provider: string, body: CallBody, signal: AbortSignal): Promise<CallResult> {
     if (!this.credentials) return this.client.request(provider, body, signal)
     const opts = { as: body.as }
@@ -473,6 +475,12 @@ export class ConnectionCalls {
     try {
       return await this.client.request(provider, withCredential(body, cred), signal)
     } catch (e) {
+      if (cred.kind === 'browser' && e instanceof ApiError && e.code === 'browser_not_chosen' && this.credentials.refresh) {
+        await this.credentials.refresh()
+        const now = await this.credentials.credentialFor(provider, opts)
+        if (now.kind === 'browser') throw e
+        return this.client.request(provider, withCredential(body, now), signal)
+      }
       if (!(cred.kind === 'browser' && cred.token && e instanceof ApiError && e.code === 'session_ended')) throw e
       const fresh = await this.credentials.credentialFor(provider, { ...opts, fresh: true })
       if (fresh.kind !== 'browser' || !fresh.token) throw e

@@ -13,7 +13,7 @@ export const SIGNIN_PATHS: Record<SigninPath, { label: string; hint: string }> =
   },
   extension: {
     label: 'Through the Dimagi Canopy extension',
-    hint: "Sign in once per computer, in the extension. canopy-web holds no sign-in of yours; a computer without the extension uses canopy-web's way.",
+    hint: 'Sign in once on each computer, here in the extension. canopy-web keeps no sign-in of yours. Phones, and computers without the extension, use canopy-web.',
   },
 }
 
@@ -40,7 +40,7 @@ export function SigninPathChoice({ editable, apps = [], client = myExtension, ex
   useEffect(() => {
     const off = myChoices.subscribe(setChoices)
     // Whatever is current once read: a pick made before the read answered stands.
-    void myChoices.ready().then(() => setChoices(myChoices.snapshot()))
+    void myChoices.ready().then(setChoices)
     return off
   }, [])
   const path = choices.signin_path
@@ -71,7 +71,7 @@ export function SigninPathChoice({ editable, apps = [], client = myExtension, ex
         <div className="text-sm" data-testid="signin-path-chosen">
           <span className="text-foreground">{SIGNIN_PATHS[path].label}</span>
           <span className="block text-[12px] text-muted-foreground">{SIGNIN_PATHS[path].hint}</span>
-          <span className="block text-[12px] text-muted-foreground" data-testid="change-in-extension">
+          <span className="mt-1.5 block text-[12px] text-muted-foreground" data-testid="change-in-extension">
             {CHANGE_IN_EXTENSION}{' '}
             {path === 'canopy_web' && <InstallLinkIfAbsent client={client} ids={choices.extension_ids ?? []} />}
           </span>

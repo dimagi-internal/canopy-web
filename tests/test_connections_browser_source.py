@@ -253,6 +253,18 @@ def test_a_token_is_refused_unless_the_person_chose_the_extension(w):
     assert who.calls == [] and sf.calls == []
 
 
+def test_a_page_behind_the_choice_is_told_so_not_to_sign_in(w):
+    """The person switched to canopy-web while a page still thought the extension was chosen: the stored choice
+    counts. The page hears `browser_not_chosen` (it reads the choice again and calls on canopy-web's way), never
+    "sign in in the extension"."""
+    choices.update(w.person, signin_path="canopy_web")
+    with Identity() as who, Salesforce() as sf:
+        r = _call(w, browser_token=None, browser_extra=None, browser_signin="signed_out")
+    assert r.status_code == 409 and r.json()["error"] == "browser_not_chosen"
+    assert "side panel" in r.json()["detail"]
+    assert who.calls == [] and sf.calls == []
+
+
 def test_a_token_is_only_for_the_viewers_own_account(w):
     with Identity() as who, Salesforce() as sf:
         r = _call(w, **{"as": "shared", "agent": "eva"})

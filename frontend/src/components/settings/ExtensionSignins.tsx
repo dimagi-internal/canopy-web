@@ -18,36 +18,13 @@ export function titlesOf(providers: readonly string[], signins: readonly Browser
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
-/** One provider's state, said the same way everywhere. */
-export function stateOf(provider: string, status: SigninStatus | null, notSetUp: ReadonlySet<string> = new Set()): string {
-  if (!status) return 'extension not on this computer'
-  const row = status[provider]
-  if (!row) return 'not in the extension yet'
-  if (notSetUp.has(provider)) return "not set up in the extension yet"
-  return row.signedIn ? `signed in${row.account ? ` as ${row.account}` : ''}` : 'not signed in'
-}
-
-/** "Sales uses Google and Salesforce: Google signed in as …, Salesforce not signed in." The logins an app needs
- * are the providers it calls (`declarations.providers_for` on canopy-web, `providers` on the app's listing). */
-export function AppUses({ name, providers, signins, status }: {
-  name: string; providers: readonly string[]; signins: readonly BrowserSignin[]; status: SigninStatus | null
-}) {
-  const held = providers.filter((p) => signins.some((s) => s.provider === p))
-  if (!held.length) return null
-  return (
-    <p className="text-[12px] text-muted-foreground" data-testid="app-uses">
-      <span className="text-foreground">{name}</span> uses {titlesOf(held, signins)}:{' '}
-      {held.map((p) => `${titlesOf([p], signins)} ${stateOf(p, status)}`).join(', ')}.
-    </p>
-  )
-}
-
 type State = { kind: 'loading' } | { kind: 'absent' } | { kind: 'ready'; status: SigninStatus }
 
 /**
  * "Your apps on this computer" with the extension chosen: one row per provider that canopy-web lets a person sign
  * in to in the browser AND the Dimagi Canopy extension on THIS computer announces (`ext/extensionClient.ts`), with
- * Sign in / Sign out, then which of the person's apps use which. canopy-web holds none of it. A provider the
+ * Sign in / Sign out and which of the person's apps use it ("Used by Sales"). canopy-web holds none of it. A sign-in
+ * left open in its window keeps only its own row waiting ("Stop waiting" gives the button back). A provider the
  * extension answers `not_configured` for shows as not signed in, and says so. No row is particular to a provider.
  * `readOnly` (Settings, where the choice is only shown): the same rows without the buttons.
  */
@@ -59,7 +36,8 @@ export function ExtensionSignins({ client = myExtension, readOnly = false, exten
   apps?: readonly BrowserHomeApp[]
 }) {
   const [state, setState] = useState<State>({ kind: 'loading' })
-  const [busy, setBusy] = useState<string | null>(null)
+  // Rows waiting on the extension. Per row: a sign-in left open in another window never locks the others.
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
   const [notSetUp, setNotSetUp] = useState<ReadonlySet<string>>(new Set())
   const [error, setError] = useState('')
 
@@ -68,8 +46,9 @@ export function ExtensionSignins({ client = myExtension, readOnly = false, exten
   }, [client])
   useEffect(load, [load])
 
+  const settle = (provider: string) => setBusy((b) => { const n = new Set(b); n.delete(provider); return n })
   const act = (s: BrowserSignin, row: ProviderStatus) => {
-    setBusy(s.provider)
+    setBusy((b) => new Set([...b, s.provider]))
     setError('')
     const done = row.signedIn ? client.signOut(s.provider) : client.signIn(s.provider)
     done.then(
@@ -79,19 +58,12 @@ export function ExtensionSignins({ client = myExtension, readOnly = false, exten
         if (code === 'not_configured') setNotSetUp((n) => new Set([...n, s.provider]))
         else if (code !== 'cancelled') setError(`${s.title}: ${e instanceof Error ? e.message : 'that did not work.'}`)
       },
-    ).finally(() => setBusy(null))
+    ).finally(() => settle(s.provider))
   }
 
-  const status = state.kind === 'ready' ? state.status : null
-  const uses = apps.filter((a) => (a.providers ?? []).length)
-  const usesList = uses.length > 0 && (
-    <div className="space-y-0.5 pt-1">
-      {uses.map((a) => (
-        <AppUses key={`${a.workspace}/${a.app_key}`} name={a.app_name} providers={a.providers ?? []} signins={signins}
-          status={status} />
-      ))}
-    </div>
-  )
+  /** "Used by Sales": the apps that call this provider (`providers` on each app's listing). */
+  const usedBy = (provider: string) =>
+    apps.filter((a) => (a.providers ?? []).includes(provider)).map((a) => a.app_name)
 
   if (state.kind === 'loading') {
     return <p className="ml-6 text-[12px] text-muted-foreground">Asking the extension on this computer…</p>
@@ -105,7 +77,6 @@ export function ExtensionSignins({ client = myExtension, readOnly = false, exten
         {url && <a href={url} target="_blank" rel="noreferrer" className="underline">Install the extension</a>}
         {url && ', then '}
         <button type="button" onClick={load} className="underline">check again</button>.
-        {usesList}
       </div>
     )
   }
@@ -119,25 +90,47 @@ export function ExtensionSignins({ client = myExtension, readOnly = false, exten
       {rows.map((s) => {
         const row = state.status[s.provider]
         const unset = notSetUp.has(s.provider)
+        const waiting = busy.has(s.provider)
+        const users = usedBy(s.provider)
         return (
-          <div key={s.provider} className="flex items-center justify-between gap-2 text-[13px]">
-            <span className="text-foreground">
-              {s.title}:{' '}
-              {unset
-                ? <span className="text-muted-foreground">not signed in. {s.title} sign-in isn't set up in the extension yet, so {s.title} calls from here fail until it is; choose Through canopy-web meanwhile.</span>
-                : row.signedIn ? <>signed in as {row.account || 'your account'}</>
-                  : <span className="text-muted-foreground">not signed in</span>}
-            </span>
+          <div key={s.provider} className="flex items-start justify-between gap-3 text-[13px]" data-testid={`signin-${s.provider}`}>
+            <div className="min-w-0 flex-1">
+              <div className="text-foreground">
+                {s.title}{' '}
+                {unset
+                  ? <span className="text-muted-foreground">· not set up in the extension yet</span>
+                  : row.signedIn
+                    ? <span className="text-muted-foreground">· signed in</span>
+                    : <span className="text-muted-foreground">· not signed in</span>}
+              </div>
+              {row.signedIn && !unset && (
+                <div className="truncate text-[12px] text-muted-foreground" title={row.account}>{row.account || 'your account'}</div>
+              )}
+              {unset && (
+                <div className="text-[12px] text-muted-foreground">
+                  Until it is, {s.title} calls from here fail; choose Through canopy-web meanwhile.
+                </div>
+              )}
+              {users.length > 0 && (
+                <div className="text-[12px] text-muted-foreground">Used by {titlesOf(users, [])}</div>
+              )}
+              {waiting && !row.signedIn && (
+                <div className="text-[12px] text-muted-foreground">
+                  Finish signing in to {s.title} in the window that opened.{' '}
+                  <button type="button" onClick={() => settle(s.provider)} className="underline">Stop waiting</button>
+                </div>
+              )}
+            </div>
             {!unset && !readOnly && (
-              <button type="button" disabled={busy !== null} onClick={() => act(s, row)}
-                className="rounded-md border border-border px-2 py-0.5 text-[12px] text-foreground hover:bg-muted disabled:opacity-50">
-                {busy === s.provider ? (row.signedIn ? 'Signing out…' : 'Waiting for sign-in…') : row.signedIn ? 'Sign out' : 'Sign in'}
+              <button type="button" disabled={waiting} onClick={() => act(s, row)}
+                aria-label={`${row.signedIn ? 'Sign out of' : 'Sign in to'} ${s.title}`}
+                className="shrink-0 whitespace-nowrap rounded-md border border-border px-2 py-0.5 text-[12px] text-foreground hover:bg-muted disabled:opacity-50">
+                {waiting ? (row.signedIn ? 'Signing out…' : 'Signing in…') : row.signedIn ? 'Sign out' : 'Sign in'}
               </button>
             )}
           </div>
         )
       })}
-      {usesList}
     </div>
   )
 }

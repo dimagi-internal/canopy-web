@@ -35,7 +35,7 @@ import { scopedPath } from '@/lib/scopedLinks'
 import { ModeStore } from './modeStore'
 import { myChoices } from '@/connections/choices'
 import { setPanelLink, type SigninStatus } from './extensionClient'
-import { AppUses } from '@/components/settings/ExtensionSignins'
+import { titlesOf } from '@/components/settings/ExtensionSignins'
 import { SigninPathChoice } from '@/components/settings/SigninPathChoice'
 import { myExtension } from '@/connections/credentialSource'
 import type { Mode } from '@/dynamicViews/protocol'
@@ -293,7 +293,8 @@ export function SignedInPanel({ link, context, listeners, me }: SignedInProps) {
           <span className="truncate">{t.app_name} · {t.page_title}</span>
         </PanelBar>
         {/* Opened from the list, not by the tab: no declarations, so no canopy.browser at all. */}
-        <PanelApp key={`home:${appId(t)}`} target={t} decls={[]} link={link} context={context} listeners={listeners} me={me} />
+        <PanelApp key={`home:${appId(t)}`} target={t} decls={[]} link={link} context={context} listeners={listeners} me={me}
+          onSignIns={() => setView({ kind: 'picker', from: view })} />
       </div>
     )
   }
@@ -315,7 +316,8 @@ export function SignedInPanel({ link, context, listeners, me }: SignedInProps) {
           <span className="truncate">{current.app_name} · {current.page_title}</span>
         )}
       </PanelBar>
-      <PanelApp key={appId(current)} target={{ ...current }} decls={apps ?? []} link={link} context={context} listeners={listeners} me={me} />
+      <PanelApp key={appId(current)} target={{ ...current }} decls={apps ?? []} link={link} context={context} listeners={listeners} me={me}
+        onSignIns={() => setView({ kind: 'picker', from: { kind: 'tab' } })} />
     </div>
   )
 }
@@ -340,11 +342,13 @@ export function PanelBar({ onApps, children }: { onApps: () => void; children: R
 
 interface PanelAppProps extends SignedInProps {
   target: Target
+  /** To the list's Sign-ins, from the line saying a sign-in this app uses is missing. */
+  onSignIns?: () => void
   /** The declarations the server listed for the tab in front; empty for a page opened from the list. */
   decls: BrowserApp[]
 }
 
-function PanelApp({ target: entry, decls: apps, link, context, listeners, me }: PanelAppProps) {
+function PanelApp({ target: entry, decls: apps, link, context, listeners, me, onSignIns }: PanelAppProps) {
   const [app, setApp] = useState<InstalledApp | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pageSlug, setPageSlug] = useState(entry.page_slug)
@@ -413,7 +417,7 @@ function PanelApp({ target: entry, decls: apps, link, context, listeners, me }: 
   return (
     <>
     {decl && <ModeLabel mode={mode} onChange={() => openInTab(link, canopyUrl(SETTINGS_PATH))} />}
-    <PanelSignins workspace={entry.workspace} appKey={entry.app_key} appName={app.name} />
+    <PanelSignins workspace={entry.workspace} appKey={entry.app_key} appName={app.name} onSignIns={onSignIns} />
     <div className={full ? 'relative min-h-0 flex-1 overflow-hidden' : 'min-h-0 flex-1 overflow-auto p-2'}>
       <AppFrame
         fill={full}
@@ -449,10 +453,13 @@ function PanelApp({ target: entry, decls: apps, link, context, listeners, me }: 
 }
 
 /**
- * With the extension chosen: which sign-ins this app uses and each one's state in the extension, from the app's
- * listing (`providers`, canopy-web's `declarations.providers_for`). Nothing when canopy-web's path is chosen.
+ * With the extension chosen and a sign-in this app uses missing on this computer: says which, with the way to the
+ * panel's Sign-ins (`onSignIns`). Which sign-ins an app uses is its listing's `providers` (canopy-web's
+ * `declarations.providers_for`). Nothing when all are signed in, or when canopy-web's path is chosen.
  */
-export function PanelSignins({ workspace, appKey, appName }: { workspace: string; appKey: string; appName: string }) {
+export function PanelSignins({ workspace, appKey, appName, onSignIns }: {
+  workspace: string; appKey: string; appName: string; onSignIns?: () => void
+}) {
   const [choices, setChoices] = useState(() => myChoices.snapshot())
   const [providers, setProviders] = useState<readonly string[]>([])
   const [status, setStatus] = useState<SigninStatus | null>(null)
@@ -471,10 +478,20 @@ export function PanelSignins({ workspace, appKey, appName }: { workspace: string
     myExtension.signinStatus().then((s) => live && setStatus(s), () => live && setStatus(null))
     return () => { live = false }
   }, [chosen, workspace, appKey])
-  if (!chosen) return null
+  const signins = choices.browser_signins ?? []
+  const missing = providers.filter((p) => signins.some((s) => s.provider === p) && status && !status[p]?.signedIn)
+  if (!chosen || !status || !missing.length) return null
   return (
-    <div className="border-b px-2 py-1" data-testid="panel-signins">
-      <AppUses name={appName} providers={providers} signins={choices.browser_signins ?? []} status={status} />
+    <div className="flex items-center justify-between gap-2 border-b px-2 py-1 text-[12px] text-muted-foreground" data-testid="panel-signins">
+      <span className="min-w-0">
+        <span className="text-foreground">{appName}</span> needs you signed in to {titlesOf(missing, signins)} here.
+      </span>
+      {onSignIns && (
+        <button type="button" onClick={onSignIns}
+          className="shrink-0 whitespace-nowrap rounded-md border border-border px-2 py-0.5 text-foreground hover:bg-muted">
+          Sign in
+        </button>
+      )}
     </div>
   )
 }

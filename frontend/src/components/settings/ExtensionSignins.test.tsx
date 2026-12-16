@@ -21,28 +21,44 @@ function client(answer: (op: string, fields: Record<string, unknown>) => unknown
 describe('ExtensionSignins', () => {
   afterEach(cleanup)
 
-  it("shows each provider's sign-in and signs in on a click", async () => {
+  it("shows each provider's sign-in, who uses it, and signs in on a click", async () => {
     const { c, ask } = client((op) => op === 'signin_status'
-      ? { providers: { google: { signedIn: true, account: 'jj@dimagi.com' }, salesforce: { signedIn: false }, github: { signedIn: false } } }
-      : { signedIn: true, account: 'jj@x.org' })
+      ? { providers: { google: { signedIn: true, account: 'person@example.org' }, salesforce: { signedIn: false }, github: { signedIn: false } } }
+      : { signedIn: true, account: 'other@example.org' })
     render(<ExtensionSignins client={c} signins={SIGNINS} apps={[APP]} />)
-    await waitFor(() => expect(screen.getByTestId('extension-signins').textContent).toContain('Google: signed in as jj@dimagi.com'))
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
-    await waitFor(() => expect(screen.getByTestId('extension-signins').textContent).toContain('Salesforce: signed in as jj@x.org'))
+    await waitFor(() => expect(screen.getByTestId('signin-google').textContent).toContain('Google · signed in'))
+    expect(screen.getByTestId('signin-google').textContent).toContain('person@example.org')
+    expect(screen.getByTestId('signin-salesforce').textContent).toContain('Used by Sales')
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Salesforce' }))
+    await waitFor(() => expect(screen.getByTestId('signin-salesforce').textContent).toContain('Salesforce · signed in'))
+    expect(screen.getByTestId('signin-salesforce').textContent).toContain('other@example.org')
     expect(ask).toHaveBeenCalledWith('sign_in', { provider: 'salesforce', click: true }, expect.any(Number))
+    expect(screen.getByRole('button', { name: 'Sign out of Google' })).toBeTruthy()
     // one row per provider both canopy-web takes and the extension announces: not github
     expect(screen.queryByText(/github/i)).toBeNull()
-    expect(screen.getByTestId('app-uses').textContent).toBe(
-      'Sales uses Salesforce and Google: Salesforce signed in as jj@x.org, Google signed in as jj@dimagi.com.')
   })
 
-  it("not set up in the extension reads as not signed in, and says why", async () => {
+  it('a sign-in left open keeps only its own row waiting, and can be let go', async () => {
+    const { c } = client((op) => op === 'signin_status'
+      ? { providers: { google: { signedIn: false }, salesforce: { signedIn: false } } }
+      : new Promise(() => undefined)) // the window stays open
+    render(<ExtensionSignins client={c} signins={SIGNINS} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Google' }))
+    expect(await screen.findByText(/Finish signing in to Google in the window that opened/)).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Sign in to Google' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Sign in to Salesforce' }) as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Stop waiting' }))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Sign in to Google' }) as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  it("not set up in the extension says so, and what to do meanwhile", async () => {
     const { c } = client((op) => op === 'signin_status'
       ? { providers: { google: { signedIn: false }, salesforce: { signedIn: false } } }
       : new BrowserError('not_configured', 'no client'))
     render(<ExtensionSignins client={c} signins={[{ provider: 'google', title: 'Google' }]} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
-    expect(await screen.findByText(/Google sign-in isn't set up in the extension yet/)).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Google' }))
+    expect(await screen.findByText(/not set up in the extension yet/)).toBeTruthy()
+    expect(screen.getByText(/choose Through canopy-web meanwhile/)).toBeTruthy()
   })
 
   it('without the extension, says so and links to the install', async () => {

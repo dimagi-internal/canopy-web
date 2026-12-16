@@ -62,16 +62,20 @@ export class ChoicesStore {
     return this.now
   }
 
-  /** The person's choices, read from canopy-web once per page (`refresh` reads again). */
+  /**
+   * The person's choices as they stand now, once canopy-web's answer is in: read once per page (`refresh` reads
+   * again). Always the CURRENT value, not the first read's: a change made on this page since (the panel's
+   * Sign-ins, a page's `canopy.mode.set`) shows in every later call.
+   */
   ready(): Promise<Choices> {
     if (!this.loading) this.loading = this.read()
-    return this.loading
+    return this.loading.then(() => this.now)
   }
 
   /** Read again (the panel regains focus after the person changed Settings in a tab). */
   refresh(): Promise<Choices> {
     this.loading = this.read()
-    return this.loading
+    return this.loading.then(() => this.now)
   }
 
   modeFor(ref: string): Mode {
