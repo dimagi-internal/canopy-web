@@ -577,7 +577,7 @@ def share_connection(request: HttpRequest, connection_id: uuid.UUID, payload: Sh
 def set_grant_tools(request: HttpRequest, connection_id: uuid.UUID, agent: str,
                     payload: ToolClassesIn) -> ConnectionOut:
     """Set the classes of the connection's MCP tools that `agent`, which it is lent to, is given in its turns
-    (`read`, `change`, `delete`, `reach`; docs/architecture/vault-connections.md). Needs a viewer who may see the
+    (`read`, `change`, `delete`, `reach`). Needs a viewer who may see the
     connection and administers that agent; no passkey, because the classes are a guardrail the agent's harness
     enforces, not the limit (the connection's scopes are). 404 when it is not lent to `agent` or the viewer
     may not see it or does not administer `agent`, 422 `bad_tool_classes`. Recorded `grant_tools_changed`."""

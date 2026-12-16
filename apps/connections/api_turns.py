@@ -76,7 +76,7 @@ def turn_connections(request: HttpRequest, runner_id: uuid.UUID, turn_id: uuid.U
 def turn_connection_mcp(request: HttpRequest, runner_id: uuid.UUID, turn_id: uuid.UUID) -> TurnMcpOut:
     """What the box tells the turn's harness: each provider MCP server the agent may use with the connection it
     uses for that provider, and which of the server's tools it is given (`mcp_manifest.for_turn`, the one
-    generator; docs/architecture/vault-connections.md). No token. 404 unless this runner holds the turn; 409
+    generator). No token. 404 unless this runner holds the turn; 409
     `no_agent` for a turn that runs as no agent. Each answer that names a server is one
     `connections.mcp_manifest` log line (server names and classes, never a token)."""
     _, turn, agent = _turn_agent(request, runner_id, turn_id)

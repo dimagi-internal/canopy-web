@@ -680,7 +680,7 @@ export interface paths {
         /**
          * Which MCP tools an agent a connection is lent to is given
          * @description Set the classes of the connection's MCP tools that `agent`, which it is lent to, is given in its turns
-         *     (`read`, `change`, `delete`, `reach`; docs/architecture/vault-connections.md). Needs a viewer who may see the
+         *     (`read`, `change`, `delete`, `reach`). Needs a viewer who may see the
          *     connection and administers that agent; no passkey, because the classes are a guardrail the agent's harness
          *     enforces, not the limit (the connection's scopes are). 404 when it is not lent to `agent` or the viewer
          *     may not see it or does not administer `agent`, 422 `bad_tool_classes`. Recorded `grant_tools_changed`.
@@ -6556,7 +6556,7 @@ export interface paths {
         /**
          * Set an agent's turn mode (manual | auto)
          * @description Flip the agent's runtime autonomy posture — the board-side switch the
-         *     fleet turn procedure reads at preflight (agent-core/turn.md § Turn mode).
+         *     fleet turn procedure reads at preflight (its turn-mode step).
          *     A human decision made from the board; the agent-repo upsert (POST /) cannot
          *     touch this field. `manual` from any editor; `auto` from the agent's owner or
          *     an admin. It is the last rung: per-channel and per-person turn-mode rules
@@ -10823,8 +10823,7 @@ export interface paths {
          * Turn my agent test vault key on or off (agent login)
          * @description `{enabled}`. An agent's own login turns its own test vault key on or off, with no
          *     passkey: the key only ever receives copies of conversations the agent is already in,
-         *     and its own connections are for logins its harness already holds (docs/architecture/
-         *     vault.md § An agent login's test vault key). Turning it off deletes the key and
+         *     and its own connections are for logins its harness already holds. Turning it off deletes the key and
          *     everything it held. An admin of the agent can do the same from the agent page.
          */
         readonly put: operations["put_own_test_key"];
@@ -15553,7 +15552,7 @@ export interface paths {
          * The MCP servers one claimed turn's agent is given with its connections
          * @description What the box tells the turn's harness: each provider MCP server the agent may use with the connection it
          *     uses for that provider, and which of the server's tools it is given (`mcp_manifest.for_turn`, the one
-         *     generator; docs/architecture/vault-connections.md). No token. 404 unless this runner holds the turn; 409
+         *     generator). No token. 404 unless this runner holds the turn; 409
          *     `no_agent` for a turn that runs as no agent. Each answer that names a server is one
          *     `connections.mcp_manifest` log line (server names and classes, never a token).
          */
@@ -18533,8 +18532,8 @@ export interface paths {
          *     turns; the box still claims and runs them as itself, so administering it is
          *     enough. Agent side: someone other than the owner must also be an ADMIN of
          *     every agent drilled (`Agent.is_admin`) — a drill turn runs as `system`, in
-         *     the agent's routing mode, so an editor-tier caller (always `manual`,
-         *     docs/architecture/access.md row 4) must not get one started on their behalf.
+         *     the agent's routing mode, so an editor-tier caller (always `manual`
+         *     for an editor) must not get one started on their behalf.
          *
          *     Default: every assigned agent the caller may drill; body.agents narrows by
          *     slug, and naming one the caller may not drill is a 403 saying which.
@@ -24649,8 +24648,7 @@ export interface components {
         };
         /**
          * UiAnalyticsOut
-         * @description Where this browser sends its page views and app events (docs/architecture/analytics.md
-         *     § UI analytics). Neither value is a secret.
+         * @description Where this browser sends its page views and app events. Neither value is a secret.
          */
         readonly UiAnalyticsOut: {
             /**
@@ -25184,7 +25182,7 @@ export interface components {
             readonly agent: string;
             /**
              * Tool Classes
-             * @description The classes of the connection's MCP tools that agent is given: `read`, `change`, `delete`, `reach` (sends something to another person). A guardrail its harness enforces; the connection's scopes are the limit the provider enforces. docs/architecture/vault-connections.md.
+             * @description The classes of the connection's MCP tools that agent is given: `read`, `change`, `delete`, `reach` (sends something to another person). A guardrail its harness enforces; the connection's scopes are the limit the provider enforces.
              */
             readonly tool_classes: readonly string[];
         };
@@ -25262,7 +25260,7 @@ export interface components {
             readonly my_machines?: readonly components["schemas"]["MyMachineOut"][];
             /**
              * Statement V
-             * @description The stored statement's format: 0 never shared; 1 connections v1, sealed and signed with P-256 (classical); 3 connections v3, RSA-4096 (docs/vault/connections-v3/).
+             * @description The stored statement's format: 0 never shared; 1 connections v1, sealed and signed with P-256 (classical); 3 connections v3, RSA-4096.
              * @default 0
              * @enum {integer}
              */
@@ -26020,7 +26018,7 @@ export interface components {
              * @description The stored envelope is sealed to canopy-web's key now, so it can use the connection. False when the switch is off, or on but the key could not be used at sign-in. Null when the switch is on and the key can't be read right now.
              */
             readonly reachable: boolean | null;
-            /** @description canopy-web's RSA-4096 keys for connections v3 (docs/vault/connections-v3/), when this deployment has them and they could be read just now; null otherwise, and a share stays v1. */
+            /** @description canopy-web's RSA-4096 keys for connections v3, when this deployment has them and they could be read just now; null otherwise, and a share stays v1. */
             readonly rsa?: components["schemas"]["ShareServerRsaOut"] | null;
         };
         /** ShareServerRsaOut */
@@ -26218,7 +26216,7 @@ export interface components {
         readonly ShareIn: {
             /**
              * Statement
-             * @description The grant statement (contract §0.3), signed. `v: 1` or `v: 3` (docs/vault/connections-v3/).
+             * @description The grant statement (contract §0.3), signed. `v: 1` or `v: 3`.
              */
             readonly statement: {
                 readonly [key: string]: unknown;
@@ -26388,7 +26386,7 @@ export interface components {
              * @default
              */
             readonly agent_slug: string;
-            /** @description Present only for a connection shared as v3 (`statement.v` 3: `zks3` envelopes, v3 writer signatures; docs/vault/connections-v3/). Absent, never null, for v1, so a v1 answer is what it always was. */
+            /** @description Present only for a connection shared as v3 (`statement.v` 3: `zks3` envelopes, v3 writer signatures). Absent, never null, for v1, so a v1 answer is what it always was. */
             readonly v3?: components["schemas"]["ConnectionV3MaterialOut"] | null;
         };
         /** ConnectionV3MaterialOut */
@@ -32008,8 +32006,7 @@ export interface components {
         };
         /**
          * AppAgentOut
-         * @description An agent this app offers: an agent of the app's workspace with an entry bound to it
-         *     (docs/architecture/host-sites.md § App entries).
+         * @description An agent this app offers: an agent of the app's workspace with an entry bound to it.
          */
         readonly AppAgentOut: {
             /** Slug */
@@ -36232,7 +36229,7 @@ export interface components {
         /**
          * AgentSourceOut
          * @description Where a runner gets the agent's definition: its repo (`repo`), or the stored
-         *     revision `revision` named by `root_sha256` (`stored`, docs/architecture/stored-agents.md).
+         *     revision `revision` named by `root_sha256` (`stored`).
          */
         readonly AgentSourceOut: {
             /**
@@ -39851,8 +39848,8 @@ export interface components {
         /**
          * ZkWrapIn
          * @description One wrap of the vault key. `target` is a device key id (`device`), a user
-         *     id (`member`), or null (`recovery`). `wrap` is the JSON object of
-         *     docs/vault/zk-v1/zk_v1_reference.py §3 / §5 — shape-checked, never opened.
+         *     id (`member`), or null (`recovery`). `wrap` is the zk-v1 wrap JSON object
+         *     (§3 / §5 of the zk-v1 reference) — shape-checked, never opened.
          */
         readonly ZkWrapIn: {
             /**
@@ -47804,7 +47801,7 @@ export interface components {
          *     `access`: full | confined (to read mode or the host sites named in `profiles`) | none.
          *     `basis`: owner | workspace-owner | admin | editor (full; manual only when its line says so) |
          *     no-interface (refused: nothing published) | profiles (confined) | nothing-offered |
-         *     not-member | no-login. Terms: docs/architecture/access.md. `can_grant` / `can_revoke`: whether
+         *     not-member | no-login. `can_grant` / `can_revoke`: whether
          *     THIS caller may make (or unmake) the source's login an admin of the target.
          */
         readonly AgentEdgeOut: {
@@ -51449,7 +51446,7 @@ export interface components {
         readonly TurnMcpOut: {
             /**
              * Servers
-             * @description The MCP servers this turn's agent is given with the connections it can use, generated from the providers' catalogs and the lends (docs/architecture/vault-connections.md). No token: the box holds it, and the harness reads it with `canopy cred connection-token <provider> --agent <slug> --mcp-headers`. Empty for most agents.
+             * @description The MCP servers this turn's agent is given with the connections it can use, generated from the providers' catalogs and the lends. No token: the box holds it, and the harness reads it with `canopy cred connection-token <provider> --agent <slug> --mcp-headers`. Empty for most agents.
              */
             readonly servers: readonly components["schemas"]["TurnMcpServerOut"][];
         };
@@ -51607,7 +51604,7 @@ export interface components {
              * @default
              */
             readonly agent_slug: string;
-            /** @description Present only for a connection shared as v3 (`statement.v` 3: `zks3` envelopes, v3 writer signatures; docs/vault/connections-v3/). Absent, never null, for v1, so a v1 answer is what it always was. */
+            /** @description Present only for a connection shared as v3 (`statement.v` 3: `zks3` envelopes, v3 writer signatures). Absent, never null, for v1, so a v1 answer is what it always was. */
             readonly v3?: components["schemas"]["ConnectionV3MaterialOut"] | null;
             /**
              * Waiting

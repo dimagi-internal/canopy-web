@@ -1,3 +1,4 @@
+"""Vault schemas. Wrap formats: docs/vault/zk-v1/zk_v1_reference.py §3 / §5."""
 from __future__ import annotations
 
 import datetime as dt
@@ -13,8 +14,8 @@ ZkWrapKind = Literal["device", "member", "recovery"]
 
 class ZkWrapIn(StrictModel):
     """One wrap of the vault key. `target` is a device key id (`device`), a user
-    id (`member`), or null (`recovery`). `wrap` is the JSON object of
-    docs/vault/zk-v1/zk_v1_reference.py §3 / §5 — shape-checked, never opened."""
+    id (`member`), or null (`recovery`). `wrap` is the zk-v1 wrap JSON object
+    (§3 / §5 of the zk-v1 reference) — shape-checked, never opened."""
 
     kind: ZkWrapKind
     target: str | None = None

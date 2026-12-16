@@ -1,3 +1,4 @@
+"""Agent schemas. Stored agents' definitions: docs/architecture/stored-agents.md."""
 from __future__ import annotations
 
 import datetime as dt
@@ -521,7 +522,7 @@ class TurnModeRuleIn(StrictModel):
 
 class AgentSourceOut(StrictModel):
     """Where a runner gets the agent's definition: its repo (`repo`), or the stored
-    revision `revision` named by `root_sha256` (`stored`, docs/architecture/stored-agents.md)."""
+    revision `revision` named by `root_sha256` (`stored`)."""
 
     source: Literal["repo", "stored"] = "repo"
     revision: int | None = None
