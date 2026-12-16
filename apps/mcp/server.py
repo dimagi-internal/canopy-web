@@ -23,10 +23,12 @@ from __future__ import annotations
 
 import logging
 
-from apps.common import thread_context as _thread_context
 from fastmcp import FastMCP
 
+from apps.common import thread_context as _thread_context
+
 from .auth import CanopyPATVerifier
+from .schema_cache import CachedDereferenceRefsMiddleware
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +43,11 @@ def _verifier() -> CanopyPATVerifier:
     return CanopyPATVerifier(resource_base_url=f"{base}/api/mcp" if base else None)
 
 
-mcp = FastMCP("canopy-web", auth=_verifier())
+# FastMCP's own `$ref` inlining re-does every tool's schema on every tools/list, on
+# the event loop; this one does each schema once (`apps/mcp/schema_cache.py`). Same
+# place in the chain as the built-in it replaces: just inside the thread context.
+mcp = FastMCP("canopy-web", auth=_verifier(), dereference_schemas=False)
+mcp.middleware.append(CachedDereferenceRefsMiddleware())
 mcp.middleware.insert(0, _thread_context.mcp_middleware())  # outermost: apps/common/thread_context.py
 
 # A confined session's caller token sees only its profile's canopy tools.

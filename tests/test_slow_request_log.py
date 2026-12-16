@@ -33,3 +33,33 @@ def test_logs_a_slow_request_and_not_a_fast_one(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger="canopy.slow_requests"):
         mw(rf.get("/api/me/"))
     assert "SLOW_REQUEST GET /api/me/ status=200 ms=2500" in caplog.text
+
+
+def test_names_the_query_it_repeated(monkeypatch, caplog):
+    from django.contrib.auth import get_user_model
+
+    users = get_user_model().objects
+
+    def view(request):
+        for i in range(5):
+            users.filter(pk=i).first()
+        users.filter(email="secret@example.com").exists()
+        return HttpResponse(status=200)
+
+    mw = SlowRequestLogMiddleware(view)
+    monkeypatch.setattr(request_timing, "THRESHOLD_MS", 1)
+    times = iter([0.0] + [0.0, 0.001] * 6 + [2.5])
+    monkeypatch.setattr(request_timing.time, "perf_counter", lambda: next(times))
+    with caplog.at_level(logging.WARNING, logger="canopy.slow_requests"):
+        mw(RequestFactory().get("/api/me/"))
+    assert "db_queries=6" in caplog.text
+    assert "repeats=5xSELECT auth_user[id]" in caplog.text
+    assert "secret" not in caplog.text  # a value never reaches the line
+
+
+def test_the_shape_is_identifiers_only():
+    shape = request_timing.query_shape(
+        'SELECT "a"."id", "a"."x" FROM "harness_runner" "a" WHERE ("a"."id" = %s AND "a"."kind" IN (%s, %s)) LIMIT 1')
+    assert shape == "SELECT harness_runner[id,kind]"
+    update = 'UPDATE "django_session" SET "expire_date" = %s WHERE "django_session"."session_key" = %s'
+    assert request_timing.query_shape(update) == "UPDATE django_session[session_key]"
