@@ -394,6 +394,15 @@ def test_coverage_reports_campaigns_and_the_downgrade_guards_condition(v):
     assert guard["ready"] is False and guard["behind"][0]["canopy_version"] == "0.2.988"
     Runner.objects.filter(pk=v.runner.pk).update(health={"canopy_version": "0.2.990"})
     assert rc.downgrade_readiness()["ready"] is True
+    # A box that beats today but last REPORTED its version weeks ago is "version unknown", not
+    # "behind": the number shown is a stale snapshot (acedimagi, 2026-12-16).
+    old = (timezone.now() - dt.timedelta(days=15)).isoformat()
+    Runner.objects.filter(pk=v.runner.pk).update(health={"canopy_version": "0.2.931", "received_at": old})
+    row = rc.downgrade_readiness()["behind"][0]
+    assert row["reported_at"] == old and row["note"].startswith("version unknown: its health report is 15 days old")
+    Runner.objects.filter(pk=v.runner.pk).update(
+        health={"canopy_version": "0.2.931", "received_at": timezone.now().isoformat()})
+    assert rc.downgrade_readiness()["behind"][0]["note"].startswith("runs canopy 0.2.931, needs")
     # A runner gone for weeks is not an active one.
     Runner.objects.filter(pk=v.runner.pk).update(health={}, last_heartbeat_at=timezone.now() - dt.timedelta(days=30))
     assert rc.downgrade_readiness() == {**rc.downgrade_readiness(), "runners": 0, "ready": True}

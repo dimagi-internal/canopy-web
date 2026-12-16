@@ -78,6 +78,8 @@ RSA_WRITER_MIN_CLI = "0.2.989"
 #: A runner that has not reported in this long is not "active" for the guard's condition:
 #: when it comes back it updates its CLI before it keeps anything (the bundled updater).
 ACTIVE_RUNNER_DAYS = 14
+# A health report older than this is a stale snapshot (laptops re-report on every beat).
+STALE_REPORT_DAYS = 2
 
 #: How a dropped holder gets back in, by why they were dropped.
 RESTORE = {
@@ -875,6 +877,23 @@ def coverage() -> dict:
 
 # ---- the downgrade guard's turn-on condition ------------------------------------------------
 
+def _behind_note(have: str, reported_at: str, now) -> str:
+    """Why a runner counts as behind, in words. The version comes from the box's health report,
+    which is NOT its heartbeat: a box can beat every minute while its report is weeks old (its
+    updater stopped), and then the version shown is a stale snapshot, not what it runs now."""
+    try:
+        age = (now - timezone.datetime.fromisoformat(reported_at)).days if reported_at else None
+    except ValueError:
+        age = None
+    if age is not None and age >= STALE_REPORT_DAYS:
+        return (f"version unknown: its health report is {age} days old (last said {have or 'nothing'}). "
+                "The box still checks in, but has not re-reported its canopy version since, so it may "
+                "already be current. Run `canopy update` on it to refresh the report.")
+    if not have:
+        return "reports no canopy version: update canopy on it"
+    return f"runs canopy {have}, needs {RSA_WRITER_MIN_CLI}: update canopy on it"
+
+
 def downgrade_readiness() -> dict:
     """Whether `CRYPTO_REFUSE_DOWNGRADE` is safe to turn on: every active runner reports a canopy
     CLI that writes RSA (`RSA_WRITER_MIN_CLI`). A box that reports none counts as behind: with
@@ -885,12 +904,15 @@ def downgrade_readiness() -> dict:
     since = timezone.now() - timezone.timedelta(days=ACTIVE_RUNNER_DAYS)
     behind = []
     total = 0
+    now = timezone.now()
     for r in (Runner.objects.exclude(status=Runner.RETIRED).filter(last_heartbeat_at__gte=since)
               .only("pk", "name", "status", "health").iterator()):
         total += 1
         have = canopy_release.reported(r.health)
         if not have or canopy_release.parse(have) < want:
-            behind.append({"runner": str(r.pk), "name": r.name, "status": r.status, "canopy_version": have or ""})
+            reported_at = str((r.health or {}).get("received_at") or "")
+            behind.append({"runner": str(r.pk), "name": r.name, "status": r.status, "canopy_version": have or "",
+                           "reported_at": reported_at, "note": _behind_note(have, reported_at, now)})
     return {"min_cli": RSA_WRITER_MIN_CLI, "on": bool(getattr(settings, "CRYPTO_REFUSE_DOWNGRADE", False)),
             "runners": total, "behind": behind, "ready": not behind}
 

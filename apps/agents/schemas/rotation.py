@@ -113,6 +113,10 @@ class DowngradeReadinessRunnerOut(StrictModel):
     name: str
     status: str
     canopy_version: str = ""
+    # When the box last reported its version (ISO), and why it counts as behind, in words —
+    # a weeks-old report reads "version unknown", not "behind".
+    reported_at: str = ""
+    note: str = ""
 
 
 class DowngradeReadinessOut(StrictModel):
