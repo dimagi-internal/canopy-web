@@ -48671,6 +48671,16 @@ export interface components {
              * @default
              */
             readonly canopy_version: string;
+            /**
+             * Reported At
+             * @default
+             */
+            readonly reported_at: string;
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
         };
         /** RotationReportIn */
         readonly RotationReportIn: {
