@@ -81,6 +81,11 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   event (`device_key_notify`, which mails only a new runner's invitation) and re-confirmed
   while true. A runner with no workspace has its alerts in its owner's
   (`apps/harness/alerts/home.py`).
+- **`vault_grant_waiting` is one alert per wait for a vault's key** (`apps/agents/alerts_vault_grant.py`, the
+  person-side twin of `vault_key_missing`): `zk_notify`'s sweep decides when a wait is due and what to
+  say, raises it at once and keeps what it said on the `ZkGrantNotice` row; holders get grant (a link)
+  or dismiss, a machine its own person can grant is handed to them alone, and it resolves when the
+  row closes. Rows zk_notify mailed itself before are never raised.
 - **`vault_read_anomaly` is one alert per (agent, anomaly kind)** (`apps/agents/alerts_vault_read.py`
   docstring: the kinds, who is told, the closing actions): raised at once by the vault path, no
   email of its own; a repeat tells no one again, a dismiss holds only while the same boxes do it,

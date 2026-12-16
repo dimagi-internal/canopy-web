@@ -7,9 +7,11 @@ when a pending wrap target appears (`zk.pending_targets`: an ACTIVE device key
 on a runner the agent routes to, or an admin with a vault keyset, with no wrap
 at the current kv), every current holder who may grant it — an owner or admin
 of the vault with a member wrap at that kv (a member's copy opens the vault but
-grants nothing) — gets an email and a Web Push, the same channel as the vault's
-read alerts (`vault_alerts`), deep-linking to the agent's Zero-knowledge section,
-where granting is one passkey touch.
+grants nothing) — is told through ONE unified alert per wait, `vault_grant_waiting`
+(`apps/agents/alerts_vault_grant.py`, the person-side twin of `vault_key_missing`),
+deep-linking to the agent's Zero-knowledge section, where granting is one passkey
+touch. This module decides when a wait is due and what to say (`_message`); it sends
+no email of its own (`_tell` raises the alert and keeps what it said on the row).
 
 * It is about a PERSON, never a bare machine: the admin is asked whether they
   would let this person in, which they can answer. Three cases — someone joining
@@ -29,12 +31,12 @@ where granting is one passkey touch.
 * After a grace period (GRACE): approving a device usually grants it in the
   same click (`approveAndGrant`), and a keeper (a canopy runner that holds the
   key, `canopy vault zk keep`) grants every endorsed target within a minute or
-  two — neither may mail anyone. The email is the fallback for what no machine
+  two — neither may tell anyone. The alert is the fallback for what no machine
   could pass on.
 * Agent vaults and workspace vaults alike (a workspace vault's link goes to its own
   page, `/w/<ws>/vaults/<id>`).
 * Once per target (`ZkGrantNotice`, unique per vault/kind/target/kv); the row
-  is closed when the target is wrapped or stops qualifying.
+  is closed when the target is wrapped or stops qualifying, which resolves its alert.
 * Swept on the off-request clock (apps/common/ticks.py), at most once a minute.
 
 BEST-EFFORT: nothing here may cost a runner its heartbeat; every entry point
@@ -47,7 +49,6 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
-from html import escape
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -55,7 +56,6 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.harness.models import RunnerDeviceKey
-from apps.push.services import send_to_user
 from apps.workspaces import links as wslinks
 
 from ..models import Agent, AgentVaultWrap, Vault, VaultKeyWrap, ZkGrantNotice
@@ -169,15 +169,15 @@ def sweep(now=None) -> int:
                 if person_id is not None and w.self_grant(person_id):
                     # They can finish it themselves: tell them, and nobody else.
                     why = _OWN_MACHINE
-                    notice.notified = _notify(w, notice, why=why, person=person, machine=machine,
-                                              to=[_user(person_id)], fleet=_fleet_name(target))
+                    notice.notified = _tell(w, notice, why=why, person=person, machine=machine,
+                                            to=[_user(person_id)], fleet=_fleet_name(target))
                     notice.notified_at = now
                     notice.save(update_fields=["notified", "notified_at"])
                     told += 1
                     continue
-            notice.notified = _notify(w, notice, why=why, person=person, machine=machine, new_key=new_key,
-                                      fleet=_fleet_name(target) if kind == "device" else "",
-                                      person_id=int(target) if kind == "member" and target.isdecimal() else None)
+            notice.notified = _tell(w, notice, why=why, person=person, machine=machine, new_key=new_key,
+                                    fleet=_fleet_name(target) if kind == "device" else "",
+                                    person_id=int(target) if kind == "member" and target.isdecimal() else None)
             notice.notified_at = now
             notice.save(update_fields=["notified", "notified_at"])
             told += 1
@@ -296,53 +296,46 @@ def _message(w: _Waiting, why: str, person: str, machine: str, new_key, fleet: s
             f"passkey touch.")
 
 
-def _notify(w: _Waiting, notice, *, why: str, person: str = "", machine: str = "", new_key=None,
-            to: list | None = None, person_id: int | None = None, fleet: str = "") -> dict:
-    """Email + Web Push to each admin of the vault who holds its key. Never raises.
-    `new_key`: when the person started over with a new vault key — the grant is then
-    also the confirmation that the new key is theirs. `to`: just these people, in place
-    of every admin (a machine its own person can grant). A new key links to the person's
-    confirm page (every vault they wait in, `keeper_refusals.confirm_path`), not the vault."""
-    from django.core.mail import EmailMultiAlternatives
+def _tell(w: _Waiting, notice, *, why: str, person: str = "", machine: str = "", new_key=None,
+          to: list | None = None, person_id: int | None = None, fleet: str = "") -> dict:
+    """Tell the people this wait needs through the unified alert `vault_grant_waiting`
+    (`apps/agents/alerts_vault_grant.py`), raised now, never an email of this module's
+    own. Returns what to keep as `notice.notified`: what the alert says (its source
+    reads it back on every tick) and `unified`, its kind. Never raises.
 
-    result: dict = {"emailed": [], "failed": [], "not_configured": False, "pushed": 0, "why": why}
+    `new_key`: when the person started over with a new vault key — the grant is then
+    also the confirmation that the new key is theirs, so it links to the person's
+    confirm page (every vault they wait in, `keeper_refusals.confirm_path`), not the
+    vault. `to`: just these people, in place of every admin who holds the key (a machine
+    its own person can grant)."""
+    told: dict = {"unified": "", "why": why}
     try:
+        from apps.attention.alerts import raise_now  # noqa: PLC0415 — this app loads before the alert framework
+
+        from .. import alerts_vault_grant as source  # noqa: PLC0415 — the source imports this module
+
         setup = ""
         if why == _NEW_KEY and person_id is not None:
             setup = keeper_refusals.setup_of(person_id)
         subject, detail = _message(w, why, person, machine, new_key, fleet, setup)
-        footer = ("You're getting this because the machine is yours and you hold the key. One notice "
-                  "per machine." if why == _OWN_MACHINE else
-                  f"You're getting this as an admin of {w.what}'s vault who holds its key — only an "
-                  f"admin can let someone in. One notice per person or machine.")
         link = w.link
         if why == _NEW_KEY and person_id is not None and w.workspace is not None:
             link = wslinks.scoped_url_or_none(w.workspace, keeper_refusals.confirm_path(person_id)) or w.link
-        text = f"{detail}\n\n{link}\n\n{footer}\n"
-        action = "Confirm their new key" if link != w.link else "Review and grant"
-        html = (f"<p>{escape(detail)}</p><p><a href=\"{escape(link)}\">{action}</a></p>"
-                f"<p style=\"color:#78716c;font-size:13px\">{escape(footer)}</p>")
         rel = link.split("://", 1)[-1]
         rel = rel[rel.find("/"):] if "/" in rel else "/"
-        for admin in (to if to is not None else w.holders()):
-            if admin is None:
-                continue
-            if admin.email:
-                message = EmailMultiAlternatives(subject=subject, body=text, to=[admin.email])
-                message.attach_alternative(html, "text/html")
-                try:
-                    if message.send():
-                        result["emailed"].append(admin.email)
-                    else:
-                        result["not_configured"] = True
-                except Exception:  # noqa: BLE001
-                    logger.exception("zk grant notice email failed: user=%s", admin.pk)
-                    result["failed"].append(admin.email)
-            try:
-                result["pushed"] += send_to_user(admin, subject.removeprefix("Canopy vault · "), detail[:180], rel)
-            except Exception:  # noqa: BLE001
-                logger.exception("zk grant notice push failed: user=%s", admin.pk)
+        workspace = getattr(w.workspace, "pk", None)
+        if workspace is None:
+            logger.warning("zk grant notice %s: its vault has no workspace, so no alert", notice.pk)
+            return {**told, "error": "no workspace"}
+        agent = w.where.get("agent")
+        told.update(unified=source.KIND, title=subject.removeprefix("Canopy vault · "), body=detail, url=rel,
+                    workspace=workspace, agent=getattr(agent, "slug", ""),
+                    to=[u.pk for u in to if u is not None] if to is not None else None)
+        notice.notified = told
+        raised = source.raise_for(notice)
+        if raised is not None:
+            raise_now(source.KIND, raised)
     except Exception:  # noqa: BLE001
         logger.exception("zk grant notice failed for %s", w.what)
-        result["error"] = True
-    return result
+        told["error"] = True
+    return told
