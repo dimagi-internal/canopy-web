@@ -233,6 +233,95 @@ def test_a_new_machine_without_the_vault_key_is_not_ready(w):
     assert fleet_replacements.not_ready(old, list(Runner.objects.filter(instance_id=NEW))) == ""
 
 
+CURRENT, STALE = "27f42ba53" + "0" * 31, "2ac4a0018" + "0" * 31
+
+
+@pytest.fixture
+def doorbells(monkeypatch):
+    from apps.realtime import groups
+    rung = []
+    monkeypatch.setattr(groups, "publish", lambda group, msg: rung.append((group, msg)))
+    return rung
+
+
+def test_a_new_machine_behind_the_deployed_code_is_not_ready_and_takes_no_sessions(w, aws, settings, doorbells):
+    """A spare wakes on the code it was stopped with. Until each of its runners reports the
+    deployed code it takes over nothing and no new chat is placed on it; then it does."""
+    settings.RUNNER_CLOUD_CODE_SHA = CURRENT
+    Runner.objects.filter(instance_id=OLD).update(code_sha=CURRENT)
+    s, _run = w.session(w.old[0], running=True)
+    w.starting()
+    new = w.machine(NEW)
+    Runner.objects.filter(instance_id=NEW).update(code_sha=STALE)
+    w.tick()
+    row = w.row()
+    assert row.status == Row.STARTING and not row.ready_at and not RunnerLeave.objects.exists()
+    assert "updating to current code" in row.note and "runner code 2ac4a0018, expected 27f42ba53" in row.note
+    assert row.problem == ""
+    # It was asked to update now, not on its own clock.
+    from apps.realtime import groups
+    assert {g for g, m in doorbells if m == {"type": "runner.update_available", "expected_sha": CURRENT}} == {
+        groups.runner_group(r.pk) for r in new}
+    # A new chat goes to the current machine of its tree, never to the behind one.
+    members = list(Runner.objects.filter(fleet=w.fleet))
+    assert set(fleets.in_service(members)) == set(w.old)
+    assert RunnerBinding.objects.get(session=s).runner_id == w.old[0].pk
+
+    # Updated: ready, and it takes over.
+    Runner.objects.filter(instance_id=NEW).update(code_sha=CURRENT)
+    w.tick()
+    row = w.row()
+    assert row.status == Row.DRAINING and row.replacement_instance_id == NEW and row.ready_at
+    assert RunnerLeave.objects.get(runner=w.old[0]).to_runner_id == new[0].pk
+
+
+def test_a_machine_that_does_not_update_is_a_problem_after_the_update_limit(w, aws, settings, doorbells):
+    settings.RUNNER_CLOUD_CODE_SHA = CURRENT
+    Runner.objects.filter(instance_id=OLD).update(code_sha=CURRENT)
+    w.starting()
+    w.machine(NEW)
+    Runner.objects.filter(instance_id=NEW).update(code_sha=STALE)
+    w.tick(fleet_replacements.UPDATE_WITHIN - dt.timedelta(minutes=1))
+    assert w.row().problem == ""
+    w.tick(fleet_replacements.UPDATE_WITHIN)
+    row = w.row()
+    assert row.status == Row.STARTING and not RunnerLeave.objects.exists()
+    assert "updating to current code" in row.problem and f"{OLD} works on" in row.problem
+    assert fleet_replacements.UPDATE_WITHIN < fleet_replacements.READY_WITHIN
+
+
+def test_a_machine_ahead_of_the_deploy_or_of_unknown_code_is_not_held_back(w, settings):
+    settings.RUNNER_CLOUD_CODE_SHA = CURRENT
+    settings.RUNNER_CLOUD_CODE_COMMITTED_AT = 1000
+    new = w.machine(NEW)
+    old = list(Runner.objects.filter(instance_id=OLD))
+    Runner.objects.filter(instance_id=NEW).update(code_sha=STALE, code_committed_at=2000)
+    assert fleet_replacements.not_ready(old, list(Runner.objects.filter(instance_id=NEW))) == ""
+    Runner.objects.filter(instance_id=NEW).update(code_sha="", code_committed_at=0)
+    assert fleet_replacements.not_ready(old, list(Runner.objects.filter(instance_id=NEW))) == ""
+    assert new
+
+
+def test_a_new_machine_behind_the_canopy_release_is_asked_to_refresh(w, aws, monkeypatch, doorbells):
+    from apps.harness import canopy_release
+    monkeypatch.setattr(canopy_release, "expected", lambda: "0.2.900")
+    w.starting()
+    new = w.machine(NEW)
+    # It bootstrapped after the release appeared and is still behind, so canopy's own
+    # CLI-behind ask (`refresh_owed`) is spent: the replacement asks for a Refresh itself.
+    from django.core.cache import cache
+    cache.set(f"{canopy_release.CACHE_KEY}:seen:0.2.900", timezone.now().timestamp() - 3600)
+    booted = {"canopy_version": "0.2.800", "bootstrapped_at": timezone.now().timestamp() - 60}
+    Runner.objects.filter(instance_id=NEW).update(health=booted)
+    w.tick()
+    row = w.row()
+    assert row.status == Row.STARTING and "canopy 0.2.800, expected 0.2.900" in row.note
+    assert all(Runner.objects.get(pk=r.pk).refresh_requested() for r in new)
+    Runner.objects.filter(instance_id=NEW).update(health={"canopy_version": "0.2.900"})
+    w.tick()
+    assert w.row().status == Row.DRAINING
+
+
 def test_when_the_new_machine_goes_away_the_old_one_takes_work_again_until_another_is_ready(w, aws):
     s, _run = w.session(w.old[0], running=True)
     w.starting()
