@@ -25,6 +25,16 @@ export async function approveRunnerFleetTree(id: string): Promise<RunnerFleetTre
   return unwrap(res, 'approveRunnerFleetTree') as RunnerFleetTreeOut
 }
 
+/** What this tree's people call the fleet (the fleet's owner only). Display only: runner names
+ *  and ids, and so routing, do not change. */
+export async function renameRunnerFleetTree(id: string, name: string): Promise<RunnerFleetTreeOut> {
+  const res = await apiV2.PUT('/api/harness/runner-fleets/trees/{tree_id}/name', {
+    params: { path: { tree_id: id } },
+    body: { name },
+  })
+  return unwrap(res, 'renameRunnerFleetTree') as RunnerFleetTreeOut
+}
+
 /** Approve the RSA-4096 key a tree's stack made after the tree was approved (an admin of the
  *  tree's root, behind a passkey step-up, as for approving the tree). */
 export async function approveRunnerFleetTreeRsaKey(id: string): Promise<RunnerFleetTreeOut> {

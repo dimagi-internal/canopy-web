@@ -93,8 +93,8 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
 * **The reaper also closes what has been quiet a long time** (`housekeeping.close_quiet`, the same
   run and kill switch): a top-level session a cloud runner holds (`staleness.cloud_held_q`, whose
   openness is never observed, so a manual-mode one stays open until closed) quiet for
-  `SESSION_QUIET_CLOSE_AFTER` — no activity, no turn created or finished — is archived through
-  `control.archive_session`, history kept. Never one with a turn queued, running or waiting on a
+  `SESSION_QUIET_CLOSE_AFTER` (default 72 hours: a weekend's quiet) — no activity, no turn created
+  or finished — is archived through `control.archive_session`, history kept. Never one with a turn queued, running or waiting on a
   person, a dialog up, a handoff or `needs_judgment` open, a managed child, a Slack thread, a
   learning run's conversation, or a sensitive one (`housekeeping.quiet_candidates_q`).
 * **Housekeeping is testable by hand, through the clock's own function**

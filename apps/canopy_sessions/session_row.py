@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 
 from apps.common import redact
-from apps.harness import claim_payload, clis, provenance, sensitivity, whose_machine
+from apps.harness import claim_payload, clis, machine_names, provenance, sensitivity, whose_machine
 from apps.harness import runner_requirements as rr
 from apps.harness.models import Runner, RunnerFleet
 
@@ -138,7 +138,7 @@ def _runner_fleet(runner) -> dict | None:
     if runner is None or not runner.fleet_id:
         return None
     fleet = runner.fleet
-    return {"id": fleet.pk, "name": fleet.name, "workspace": fleet.workspace_id,
+    return {"id": fleet.pk, "name": machine_names.fleet_name(runner), "workspace": fleet.workspace_id,
             "instance_id": runner.instance_id,
             "tree": runner.fleet_tree.workspace_id if runner.fleet_tree_id else fleet.workspace_id}
 

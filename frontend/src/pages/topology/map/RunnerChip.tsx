@@ -32,7 +32,7 @@ export function RunnerChip({
       type="button"
       onClick={() => onSelect(isSelected ? null : { kind: 'runner', id: runner.id })}
       aria-pressed={isSelected}
-      title={`${runner.name} · ${runner.kind} · ${runner.status}${runner.host ? ` · ${runner.host}` : ''}`}
+      title={`${runner.display_name || runner.name} · ${runner.kind} · ${runner.status}${runner.host ? ` · ${runner.host}` : ''}`}
       className={clsx(
         'inline-flex min-h-8 items-center gap-1.5 rounded-md border px-2 py-1 text-[12px] transition-opacity',
         isSelected || rank >= 0 || ruled ? 'border-primary bg-primary/10' : 'border-border bg-card hover:bg-muted',
@@ -43,7 +43,7 @@ export function RunnerChip({
     >
       {rank >= 0 && <span className="font-semibold text-primary">{rank + 1}</span>}
       <span className={statusTone(runner.status)} aria-hidden="true">●</span>
-      <span className="font-mono text-foreground">{shortRunner(runner.name)}</span>
+      <span className="font-mono text-foreground">{runner.display_name || shortRunner(runner.name)}</span>
       <span className="text-muted-foreground">
         {runner.status === 'online' ? runner.kind : runner.status}
         {runner.agent_count === 0 ? ' · idle' : ''}

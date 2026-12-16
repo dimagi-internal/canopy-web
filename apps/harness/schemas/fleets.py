@@ -216,6 +216,9 @@ class RunnerFleetTreeOut(Schema):
     id: uuid.UUID
     fleet_id: uuid.UUID
     fleet_name: str
+    #: What this tree's people call the fleet, everywhere they see it or its runners
+    #: (`machine_names.fleet_name`): `<workspace>-fleet-<n>` until the fleet's owner renames it.
+    name: str = ""
     #: The workspace its runners are paired into (and their id on a member).
     workspace: str
     #: pending (waiting for an admin of the tree) / active / retired.
@@ -265,6 +268,12 @@ class RunnerFleetRsaKeyIn(Schema):
     rsa_public_jwk: dict
     #: The tree it is the key of, by its workspace; empty for the fleet's own tree.
     workspace: str = Field("", max_length=64)
+
+
+class RunnerFleetTreeNameIn(Schema):
+    """What the tree's people will call the fleet: a slug, no fleet's or other tree's name."""
+
+    name: str = Field(..., max_length=40)
 
 
 class RunnerFleetTreeApproveIn(Schema):

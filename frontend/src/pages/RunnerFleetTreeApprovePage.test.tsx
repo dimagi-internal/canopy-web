@@ -19,7 +19,7 @@ function tree(over: Partial<RunnerFleetTreeOut> = {}): RunnerFleetTreeOut {
   return {
     id: ID,
     fleet_id: '0b4f7f8e-1c2d-4e5f-8a9b-0c1d2e3f4a5b',
-    fleet_name: 'shared',
+    fleet_name: 'shared', name: 'org-fleet-1',
     workspace: 'marshellis',
     status: 'pending',
     fleet_owner_email: 'jj@dimagi.com',

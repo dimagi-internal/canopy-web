@@ -10,7 +10,7 @@ from canopy_sdk import contract
 from ninja import Schema
 from pydantic import Field
 
-from .. import canopy_release, runner_behind, runner_refresh
+from .. import canopy_release, machine_names, runner_behind, runner_refresh
 from .. import clis as cli_vocab
 from ..runner_requirements import is_sensitive_data_box
 
@@ -541,6 +541,10 @@ class RunnerOut(Schema):
     # instance ("" for any other runner), and where the scaler has it — on /
     # stopped (a spare in the warm pool, or being deleted) / waking / held.
     fleet_name: str = ""
+    # The runner as people read it (`machine_names.display_name`): a runner of a fleet's other
+    # tree as "<fleet_name> · machine 0c9d14", any other runner by its name. `name` stays the
+    # runner's own name, which the box and routing key on.
+    display_name: str = ""
     # The fleet's id and its own workspace (where its page is), and the workspace tree
     # this member serves: a machine runs one runner per tree, so two runners of one
     # machine differ only here. None / "" for any other runner.
@@ -610,8 +614,13 @@ class RunnerOut(Schema):
 
     @staticmethod
     def resolve_fleet_name(obj) -> str:
-        # Only a member reads its fleet (one query each); every other runner is "".
-        return obj.fleet.name if getattr(obj, "fleet_id", None) else ""
+        # Only a member reads its fleet (one query each); every other runner is "". A runner
+        # of another organisation's tree names the fleet as that tree does.
+        return machine_names.fleet_name(obj) if getattr(obj, "fleet_id", None) else ""
+
+    @staticmethod
+    def resolve_display_name(obj) -> str:
+        return machine_names.display_name(obj) if hasattr(obj, "fleet_tree_id") else obj.name
 
     @staticmethod
     def resolve_fleet_workspace(obj) -> str:
@@ -651,7 +660,7 @@ class RunnerOut(Schema):
 
     @staticmethod
     def resolve_machine(obj) -> str:
-        return obj.machine_name() if hasattr(obj, "machine_id") else ""
+        return machine_names.machine_of(obj) if hasattr(obj, "machine_id") else ""
 
     @staticmethod
     def resolve_spans_trees(obj) -> bool:

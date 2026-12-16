@@ -24,7 +24,7 @@ from ninja.errors import HttpError
 from apps.api.auth import session_auth
 from apps.api.errors import refusals
 from apps.api.route_gates import gate
-from apps.harness import clis, fleets, routing, routing_audit, turn_asker
+from apps.harness import clis, fleets, machine_names, routing, routing_audit, turn_asker
 from apps.harness import runners as harness_runners
 from apps.harness.actors import ACTORLESS_ORIGINS, actor_of, normalize_actor
 from apps.harness.models import Runner, RunnerAssignment, Turn, WorkspaceRunnerOrder, agent_turns_q
@@ -299,7 +299,7 @@ def list_agent_pinnable_runners(request: HttpRequest, slug: str) -> list[AgentPi
     return [
         AgentPinnableRunnerOut(runner_id=r.pk, runner_name=r.name, kind=r.kind,
                                online=r.live_status == r.ONLINE, ready=r.ready, rank=rank.get(r.pk),
-                               fleet_id=r.fleet_id, fleet_name=r.fleet.name if r.fleet_id else "",
+                               fleet_id=r.fleet_id, fleet_name=machine_names.fleet_name(r),
                                instance_id=r.instance_id,
                                in_service=not r.fleet_id or r.pk in serving)
         for r in runners

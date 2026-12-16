@@ -33,7 +33,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.common import crypto_registry, ecdh_es
-from apps.harness import device_keys
+from apps.harness import device_keys, machine_names
 from apps.harness.models import RunnerDeviceKey
 from apps.passkeys.models import Passkey, UserVaultKeyset
 
@@ -740,7 +740,8 @@ def device_wrap_missing(agent, request, device_key) -> str:
     fleet_page = _fleet_page(device_key)
     if fleet_page:
         # A fleet's machines are let in together, once, on the fleet's page — never one by one.
-        return (f"this machine ({machine}) is one of the {device_key.runner.fleet.name} fleet, which has not "
+        fleet = machine_names.fleet_name(device_key.runner)
+        return (f"this machine ({machine}) is one of the {fleet} fleet, which has not "
                 f"been given {agent.slug}'s vault key yet (kv {agent.zk_kv}). A manager of {agent.slug}'s vault "
                 f"gives the whole fleet access once, with a passkey: {fleet_page} (Agents → Give access)")
     if route == "person":

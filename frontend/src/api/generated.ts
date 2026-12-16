@@ -14023,6 +14023,29 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runner-fleets/trees/{tree_id}/name": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Name a runner fleet as one more workspace tree it serves sees it
+         * @description What the people of this tree read wherever they see the fleet or its runners (pickers,
+         *     runner lists, a session's header, alerts, move messages), instead of the fleet's own name,
+         *     which is another organisation's. Lowercase letters, digits and '-'; no fleet's or other
+         *     tree's name. Runner names and ids do not change, so neither does routing.
+         */
+        readonly put: operations["rename_runner_fleet_tree"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runner-fleets/trees/{tree_id}/rsa-key/approve": {
         readonly parameters: {
             readonly query?: never;
@@ -47338,6 +47361,11 @@ export interface components {
             readonly id: string;
             /** Name */
             readonly name: string;
+            /**
+             * Display Name
+             * @default
+             */
+            readonly display_name: string;
             /** Kind */
             readonly kind: string;
             /** Location */
@@ -49227,6 +49255,11 @@ export interface components {
             readonly fleet_id: string;
             /** Fleet Name */
             readonly fleet_name: string;
+            /**
+             * Name
+             * @default
+             */
+            readonly name: string;
             /** Workspace */
             readonly workspace: string;
             /** Status */
@@ -49503,6 +49536,14 @@ export interface components {
         readonly RunnerFleetTreeApproveIn: {
             /** Credential Set */
             readonly credential_set?: string | null;
+        };
+        /**
+         * RunnerFleetTreeNameIn
+         * @description What the tree's people will call the fleet: a slug, no fleet's or other tree's name.
+         */
+        readonly RunnerFleetTreeNameIn: {
+            /** Name */
+            readonly name: string;
         };
         /**
          * RunnerFleetTreeIn
@@ -52009,6 +52050,11 @@ export interface components {
              * @default
              */
             readonly fleet_name: string;
+            /**
+             * Display Name
+             * @default
+             */
+            readonly display_name: string;
             /** Fleet Id */
             readonly fleet_id?: string | null;
             /**
@@ -84953,6 +84999,32 @@ export interface operations {
             readonly cookie?: never;
         };
         readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerFleetTreeOut"];
+                };
+            };
+        };
+    };
+    readonly rename_runner_fleet_tree: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly tree_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RunnerFleetTreeNameIn"];
+            };
+        };
         readonly responses: {
             /** @description OK */
             readonly 200: {

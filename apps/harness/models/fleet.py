@@ -322,6 +322,12 @@ class RunnerFleetTree(models.Model):
     #: `cu-<slug>`, KMS key slot) and the suffix of its runner's name
     #: (`<fleet>-<instance id>-<slug>`).
     workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="+")
+    #: What the people of this tree call the fleet (`machine_names.fleet_name`): every place
+    #: one of them sees the fleet or its runners uses it, never the fleet's own name, which is
+    #: another organisation's. Set when the tree is first offered (`fleets.default_tree_name`,
+    #: `<workspace>-fleet-<n>`); the fleet's owner may rename it. Display only: runner names
+    #: and ids, and so routing, are unchanged.
+    display_name = models.CharField(max_length=40, blank=True, default="", db_default="")
     #: The fleet's owner, who offered its machines to this tree.
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
     #: The tree's OWN ECDH public key: a KMS key of the fleet's `-ecdh` stack that the

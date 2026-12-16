@@ -67,7 +67,7 @@ export function RunnersTable({ runners, workspace, open: openProp, onOpen }: Pro
                     {open === r.id
                       ? <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                       : <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />}
-                    {r.name}
+                    {r.display_name || r.name}
                   </button>
                   <span className="ml-1 text-muted-foreground">{r.kind}{!r.in_tree && ' · elsewhere'}</span>
                   {r.directed && (

@@ -37,7 +37,7 @@ from django.utils import timezone
 
 from apps.workspaces import permissions as perms
 
-from . import device_keys
+from . import device_keys, machine_names
 from .models import FleetCharter, RunnerFleet, RunnerFleetTree
 
 #: Why a charter is replaced when its signer signs again: the same approval, so not an end.
@@ -315,7 +315,7 @@ def offers_for(fleet: RunnerFleet, user) -> list[dict]:
         o = offer(holder)
         live_rows = list(of_holder(holder).select_related("signer"))
         rows.append({**o, "tree": None if isinstance(holder, RunnerFleet) else str(holder.pk),
-                     "fleet_name": fleet.name, "can_sign": may_sign(user, o["tree_root"]),
+                     "fleet_name": machine_names.holder_name(holder), "can_sign": may_sign(user, o["tree_root"]),
                      "mine": next((out(c) for c in live_rows if c.signer_id == user.pk), None),
                      "charters": [out(c) for c in live_rows]})
     return rows
