@@ -25,7 +25,7 @@ from apps.canopy_sessions.models import Message, Session
 from apps.agents.models import AgentTask
 from apps.harness import sensitivity
 from apps.harness.models import Turn
-from apps.workspaces import test_people
+from apps.workspaces import testpeople
 
 from .models import AgentWaitingSnapshot, PushSubscription, session_idle_minutes_for
 
@@ -118,8 +118,8 @@ def send_to_user(user, title: str, body: str, url: str, count: int | None = None
     """
     if not settings.VAPID_PRIVATE_KEY:
         return 0  # push not configured — stay silent rather than raise
-    if test_people.is_test(user):
-        return 0  # a test person is never notified (apps/workspaces/test_people.py)
+    if testpeople.is_test(user):
+        return 0  # a test person is never notified (apps/workspaces/testpeople.py)
     if urgency not in URGENCIES:
         raise ValueError(f"urgency must be one of {URGENCIES}, not {urgency!r}")
     payload = {"title": title, "body": body, "url": url}

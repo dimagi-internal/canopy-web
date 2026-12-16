@@ -1,4 +1,4 @@
-"""Test people over HTTP: `/api/workspaces/{slug}/test-people/` (`apps/agents/test_people.py`).
+"""Test people over HTTP: `/api/workspaces/{slug}/test-people/` (`apps/agents/testpeople.py`).
 
 A workspace admin, or an agent acting for one, makes a login to test the workspace with, in one
 call and with no human: no Google step, no invite to accept, its token sealed straight into the
@@ -17,8 +17,8 @@ from apps.workspaces import guests
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import TestPerson, Workspace, WorkspaceMembership
 
-from . import test_people
-from .schemas.test_people import TestPersonIn, TestPersonOut, TestPersonRenewIn
+from . import testpeople
+from .schemas.testpeople import TestPersonIn, TestPersonOut, TestPersonRenewIn
 
 router = Router(tags=["workspaces"])
 
@@ -33,8 +33,8 @@ def _workspace(request: HttpRequest, slug: str) -> Workspace:
 
 def _may(request: HttpRequest, ws: Workspace) -> None:
     try:
-        test_people.accountable(request.user, ws)
-    except test_people.Refused as exc:
+        testpeople.accountable(request.user, ws)
+    except testpeople.Refused as exc:
         raise HttpError(exc.status, str(exc)) from exc
 
 
@@ -58,7 +58,7 @@ def _one(ws: Workspace, user_id: int) -> TestPerson:
 @router.post("/{slug}/test-people/", response={201: TestPersonOut},
              summary="Make a test person (its token goes to the requesting agent's vault)")
 # members.manage held by the caller itself (a person, or an agent's login made an admin):
-# test_people.accountable; never a caller/act-as/OAuth token (minting_refusal).
+# testpeople.accountable; never a caller/act-as/OAuth token (minting_refusal).
 # Browser: + passkey step-up (it writes a secret into a vault).
 @gate("members.manage", "agent-login", setting=True, step_up=True)
 def create_test_person(request: HttpRequest, slug: str, payload: TestPersonIn) -> Status:
@@ -83,16 +83,16 @@ def create_test_person(request: HttpRequest, slug: str, payload: TestPersonIn) -
     if stepup.is_browser(request):
         stepup.require_recent_step_up(request)
     try:
-        tp = test_people.create(workspace=ws, caller=request.user, email=payload.email, role=payload.role,
+        tp = testpeople.create(workspace=ws, caller=request.user, email=payload.email, role=payload.role,
                                 scope=payload.scope or None, vault_name=payload.vault_name,
                                 agent_slug=payload.agent, expires_in_days=payload.expires_in_days)
-    except test_people.Refused as exc:
+    except testpeople.Refused as exc:
         raise HttpError(exc.status, str(exc)) from exc
     return Status(201, _out(tp))
 
 
 @router.get("/{slug}/test-people/", response=list[TestPersonOut], summary="List test people")
-@gate("members.manage", "agent-login")  # test_people.accountable, as on create
+@gate("members.manage", "agent-login")  # testpeople.accountable, as on create
 def list_test_people(request: HttpRequest, slug: str) -> list[TestPersonOut]:
     """The workspace's test people, soonest to expire first. Who may make one may list them."""
     ws = _workspace(request, slug)
@@ -102,7 +102,7 @@ def list_test_people(request: HttpRequest, slug: str) -> list[TestPersonOut]:
 
 
 @router.post("/{slug}/test-people/{user_id}/renew", response=TestPersonOut, summary="Renew a test person")
-@gate("members.manage", "agent-login", setting=True)  # test_people.accountable, as on create
+@gate("members.manage", "agent-login", setting=True)  # testpeople.accountable, as on create
 def renew_test_person(request: HttpRequest, slug: str, user_id: int, payload: TestPersonRenewIn) -> TestPersonOut:
     """Push its expiry out to `expires_in_days` from now (default 30, at most 90); its token's too.
     Like making one, never with a caller, act-as or OAuth token."""
@@ -111,15 +111,15 @@ def renew_test_person(request: HttpRequest, slug: str, user_id: int, payload: Te
     refused = minting_refusal(request)  # extending a login's life is minting it again
     if refused:
         raise HttpError(403, refused)
-    return _out(test_people.renew(_one(ws, user_id), payload.expires_in_days))
+    return _out(testpeople.renew(_one(ws, user_id), payload.expires_in_days))
 
 
 @router.delete("/{slug}/test-people/{user_id}", response={204: None}, summary="Delete a test person")
-@gate("members.manage", "agent-login", setting=True)  # test_people.accountable, as on create
+@gate("members.manage", "agent-login", setting=True)  # testpeople.accountable, as on create
 def delete_test_person(request: HttpRequest, slug: str, user_id: int) -> Status:
     """Revokes its tokens, takes its token out of the agent's vault, removes it from the workspace
     and ends the account."""
     ws = _workspace(request, slug)
     _may(request, ws)
-    test_people.remove(_one(ws, user_id), by=request.user)
+    testpeople.remove(_one(ws, user_id), by=request.user)
     return Status(204, None)

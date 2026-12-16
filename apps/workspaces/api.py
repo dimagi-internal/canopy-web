@@ -22,7 +22,7 @@ from apps.api.auth import session_auth
 from apps.api.route_gates import gate
 from apps.workspaces import permissions as perms
 
-from . import access_requests, guests, invites, login_gate, notifications, services, test_people
+from . import access_requests, guests, invites, login_gate, notifications, services, testpeople
 from .gates import membership_or_404 as _membership_or_404
 from .gates import require as _require
 from .gates import tree_reader as _tree_reader
@@ -149,7 +149,7 @@ def _member_out(m: WorkspaceMembership, agent_slug: str = "", is_test: bool | No
                      scope=(m.scope or {}) if guest else {},
                      label=guests.describe(m.workspace_id, m.scope) if guest else "",
                      agent_slug=agent_slug,
-                     is_test=test_people.is_test(m.user) if is_test is None else is_test)
+                     is_test=testpeople.is_test(m.user) if is_test is None else is_test)
 
 
 def _invite_out(inv: WorkspaceInvite, email_status: str | None = None, *,
@@ -540,7 +540,7 @@ def list_members(request: HttpRequest, slug: str) -> list[MemberOut]:
     m = _membership_or_404(request.user, slug)
     rows = list(services.effective_memberships(m.workspace, include_guests=True))
     agents = services.agent_slugs_of([row.user_id for row in rows])
-    tests = test_people.test_user_ids([row.user_id for row in rows])
+    tests = testpeople.test_user_ids([row.user_id for row in rows])
     return [_member_out(row, agents.get(row.user_id, ""), row.user_id in tests) for row in rows]
 
 

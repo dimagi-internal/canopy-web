@@ -2,7 +2,7 @@
 
 A test person is a login made for testing a workspace as one of its people would use it (an
 app member of one app, say), made in one call with no human and no Google step. The account,
-its membership and its marker are `apps/workspaces/test_people.py`; this module adds:
+its membership and its marker are `apps/workspaces/testpeople.py`; this module adds:
 
 * **Who may.** Whoever holds `members.manage` in the workspace themselves: a workspace admin
   or owner, or an agent whose own login one of them made a workspace admin (an agent acting for
@@ -14,7 +14,7 @@ its membership and its marker are `apps/workspaces/test_people.py`; this module 
   own vault; a person names an agent they administer in the same organisation. The raw value
   never leaves `create`. The token lapses with the test person.
 * **Delete** revokes its tokens, takes the vault entry out, and removes the account
-  (`workspaces.test_people.remove`). Expiry does the same, from a tick.
+  (`workspaces.testpeople.remove`). Expiry does the same, from a tick.
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from django.utils import timezone
 from apps.tokens.models import PersonalToken
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
-from apps.workspaces import test_people as wtp
+from apps.workspaces import testpeople as wtp
 from apps.workspaces.models import TestPerson, Workspace
 
 from .credentials import zk_seal

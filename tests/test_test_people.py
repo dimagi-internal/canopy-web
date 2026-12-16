@@ -1,6 +1,6 @@
 """Test people: a login to test a workspace with, made in one call with no human.
 
-`POST /api/workspaces/{slug}/test-people/` (apps/agents/test_people.py, apps/workspaces/test_people.py).
+`POST /api/workspaces/{slug}/test-people/` (apps/agents/testpeople.py, apps/workspaces/testpeople.py).
 Security-sensitive: each refusal is pinned here — an address off the workspace's verified
 canopy-hosted mail domains, an existing account, an admin or owner role, a caller who is neither
 a workspace admin nor an agent acting for one, an agent reaching another agent's vault — and so is
@@ -22,14 +22,14 @@ from django.test import Client, override_settings
 from django.utils import timezone
 
 from apps.agents import services
-from apps.agents import test_people as atp
+from apps.agents import testpeople as atp
 from apps.agents.models import AgentCredential
 from apps.brain import consent
 from apps.events import activity
 from apps.mail.models import MailDomain
 from apps.passkeys.models import Passkey, UserVaultKeyset
 from apps.tokens.models import PersonalToken
-from apps.workspaces import test_people as wtp
+from apps.workspaces import testpeople as wtp
 from apps.workspaces.models import TestPerson, WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
 

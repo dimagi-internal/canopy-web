@@ -151,7 +151,7 @@ def accept_invite(*, token: str, user) -> tuple[Workspace, str]:
     if inv.email and mailbox_key(getattr(user, "email", "")) != mailbox_key(inv.email):
         raise InviteError("email_mismatch")
     if is_test_person(user):
-        # A test person never joins anything by invite: it is made where it is (test_people.py).
+        # A test person never joins anything by invite: it is made where it is (testpeople.py).
         raise InviteError("email_mismatch")
     m = _grant(inv.workspace, user, inv.role, invited_by=inv.invited_by,
                scope=inv.scope if inv.role == WorkspaceMembership.GUEST else None)

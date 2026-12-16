@@ -91,7 +91,7 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
     def pre_social_login(self, request, sociallogin):
         email = (sociallogin.account.extra_data.get("email") or "").strip().lower()
         if email and is_test_person(get_user_model().objects.filter(email__iexact=email).first()):
-            # A test person (apps/workspaces/test_people.py) is signed in to only by its token: a
+            # A test person (apps/workspaces/testpeople.py) is signed in to only by its token: a
             # Google account at its address is never let in as it.
             self._refuse(request, sociallogin, email)
         admitted_outside_domain = False

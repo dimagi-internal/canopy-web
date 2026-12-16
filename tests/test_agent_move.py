@@ -277,6 +277,8 @@ _NOT_THE_AGENTS = {
     "agents.EngagementEvent": "what people did, recorded in the workspace they did it in; telemetry stays there",
     "events.Activity": "an analytics fact, counted in the workspace it happened in; telemetry stays there",
     "events.SessionUsage": "what a Claude session spent, counted in the workspace it ran in; telemetry stays there",
+    "workspaces.TestPerson": "a workspace's test account; `agent_slug` only names whose vault holds its token, "
+                             "which moves with the vault",
     "mail.MailDomain": "`agent_addresses` is a domain switch, not an agent; its routes move (mail.MailRoute)",
     "dynamic_views.DynamicView": "a workspace's screen; `agent_tasks` names agents it may ask, refused by "
                                  "the agent-task gate once one moves away",

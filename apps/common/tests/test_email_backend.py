@@ -2,6 +2,7 @@
 set, and the not-configured backend reports nothing sent (never a false yes)."""
 from __future__ import annotations
 
+import pytest
 from django.core.mail import EmailMessage
 from django.test import override_settings
 
@@ -17,6 +18,7 @@ class _FakeSes:
         return {"MessageId": "m-1"}
 
 
+@pytest.mark.django_db  # the backend asks whether a recipient is a test person (email.register_suppressor)
 @override_settings(CANOPY_SES_CONFIGURATION_SET="labs-jj-email")
 def test_ses_backend_sends_raw_mime_with_the_configuration_set():
     backend = SesEmailBackend()

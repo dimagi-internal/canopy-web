@@ -105,7 +105,7 @@ def request_access(user, slug: str, note: str = "") -> tuple[WorkspaceAccessRequ
     """
     ws = Workspace.objects.filter(slug=slug).first()
     if ws is None or ws.is_team or not _domain_matches(ws, user) or is_test_person(user):
-        # A test person never asks its way in (test_people.py): the same 404 as no match.
+        # A test person never asks its way in (testpeople.py): the same 404 as no match.
         raise AccessRequestError("not_found")
     if is_member(user, ws.slug):
         raise AccessRequestError("already_member")

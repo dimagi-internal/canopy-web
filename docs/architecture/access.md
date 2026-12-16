@@ -212,8 +212,8 @@ fails on any other path and `tests/test_no_implicit_enrolment.py` pins `ensure_m
   adopted. Moving the agent brings its login into the destination on the same bar (`follow_agent`).
 
 * **A test person** (not a person): a login made to TEST the workspace as one of its people would use it
-  (`POST /api/workspaces/{slug}/test-people/`, `apps/agents/test_people.py`, the account and its marker
-  `apps/workspaces/test_people.py`). Made in one call with no human: no Google step, no invite to accept, the
+  (`POST /api/workspaces/{slug}/test-people/`, `apps/agents/testpeople.py`, the account and its marker
+  `apps/workspaces/testpeople.py`). Made in one call with no human: no Google step, no invite to accept, the
   membership granted through `services._grant`. The rails, each a pinned refusal (`tests/test_test_people.py`):
   the caller ITSELF holds `members.manage` here (a person, or an agent whose own login was made a workspace admin),
   with a session or a personal access token, never a caller, act-as or OAuth token (`minting_refusal`,
@@ -225,7 +225,7 @@ fails on any other path and `tests/test_no_implicit_enrolment.py` pins `ensure_m
   organisation) and is never returned. It is marked everywhere (`TestPerson`): "Test" on the members list
   (`MemberOut.is_test`), no email (`apps/common/email.py::register_suppressor`) and no push, no coaching or learning consent
   (`brain.consent.refuse_test_person`), no analytics facts (`events.activity.emit`). It lapses at `expires_at`
-  (default 30 days, at most 90) unless renewed, and deleting it, or its lapse (`agents.test_people.sweep_expired`,
+  (default 30 days, at most 90) unless renewed, and deleting it, or its lapse (`agents.testpeople.sweep_expired`,
   a tick), revokes its tokens, takes the vault entry out (only while it still holds this token) and removes it from
   every workspace. A test person never joins anything else: accepting an invite, listing its invites, asking for
   access, creating a workspace and a Google sign-in at its address are all refused (`models.is_test_person`).

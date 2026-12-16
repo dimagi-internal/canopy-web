@@ -447,18 +447,18 @@ def ancestor_chains(parents: dict[str, str | None]) -> dict[str, list[str]]:
 class TestPerson(models.Model):
     """A login made for TESTING a workspace as one of its people would use it: never a person.
 
-    Made only by `apps/agents/test_people.py::create` (a workspace admin, or an agent acting for
+    Made only by `apps/agents/testpeople.py::create` (a workspace admin, or an agent acting for
     one), at an address on a verified canopy-hosted mail domain of the workspace, as a brand-new
     account that is never an existing one. Marked here so every reader can leave it out: no
     notifications, coaching or learning, no analytics facts, labelled "Test" on the members list.
-    It lapses at `expires_at` unless renewed (the `workspaces.test_people` tick deletes it).
+    It lapses at `expires_at` unless renewed (the `workspaces.testpeople` tick deletes it).
     See docs/architecture/access.md § Getting into a workspace."""
 
     __test__ = False  # not a pytest class, whatever its name
 
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True,
                                 related_name="test_person")
-    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="test_people")
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="testpeople")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
                                    related_name="+")
     #: The agent whose vault holds its token, and the name it is under (a record; never the value).
@@ -474,7 +474,7 @@ class TestPerson(models.Model):
 
 
 def is_test_person(user) -> bool:
-    """Is `user` a test person (`TestPerson`)? For readers that cannot import `test_people`
-    (invites, the sign-in gates); everyone else asks `test_people.is_test`."""
+    """Is `user` a test person (`TestPerson`)? For readers that cannot import `testpeople`
+    (invites, the sign-in gates); everyone else asks `testpeople.is_test`."""
     pk = getattr(user, "pk", None)
     return bool(pk) and TestPerson.objects.filter(user_id=pk).exists()

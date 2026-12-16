@@ -58,7 +58,7 @@ def sign_in_domain_workspace(email: str):
 
 def verified_domain_workspace(domain: str):
     """The workspace that has PROVED control of `domain` (a verified canopy-hosted mail domain),
-    or None. Whatever its access-request list says: a test person's address (`test_people`)
+    or None. Whatever its access-request list says: a test person's address (`testpeople`)
     needs only the proof of control, never the domain's sign-in."""
     domain = (domain or "").strip().lower()
     for owner_of in _VERIFIED_DOMAIN_OWNERS if domain else ():
@@ -97,7 +97,7 @@ def can_create_workspace(user) -> bool:
     from apps.common.auth_domains import email_in_allowlist
 
     if is_test_person(user):
-        return False  # a test person owns nothing and invites nobody (test_people.py)
+        return False  # a test person owns nothing and invites nobody (testpeople.py)
     email = getattr(user, "email", "") or ""
     if email_in_allowlist(email):
         return True

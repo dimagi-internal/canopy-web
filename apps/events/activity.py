@@ -16,7 +16,7 @@ import logging
 from django.db import transaction
 from django.utils import timezone
 
-from apps.workspaces import test_people
+from apps.workspaces import testpeople
 
 from .models import Activity
 
@@ -128,8 +128,8 @@ def emit(kind: str, *, workspace, actor=None, actor_kind: str = "", agent=None,
         logger.warning("activity %s dropped: no workspace (ref=%s)", kind, ref)
         return None
     actor = actor if getattr(actor, "is_authenticated", False) else None
-    if actor is not None and test_people.is_test(actor):
-        return None  # a test person is out of analytics (apps/workspaces/test_people.py)
+    if actor is not None and testpeople.is_test(actor):
+        return None  # a test person is out of analytics (apps/workspaces/testpeople.py)
     try:
         with transaction.atomic():
             if dedupe and ref and Activity.objects.filter(kind=kind, ref=ref).exists():

@@ -1,7 +1,7 @@
 """Test people: logins made for testing a workspace as one of its people would use it.
 
 The workspace half (the account, its membership, the marker every reader asks). Who may make
-one, its token and the agent vault it is sealed into are `apps/agents/test_people.py`.
+one, its token and the agent vault it is sealed into are `apps/agents/testpeople.py`.
 See docs/architecture/access.md § Getting into a workspace.
 
 The rails, each a refusal here (`TestPersonRefusedError`, with its HTTP status):
@@ -111,7 +111,7 @@ def check_role(workspace: Workspace, role: str, scope, by) -> tuple[str, dict | 
 def create(*, workspace: Workspace, email: str, role: str, scope: dict | None, by, days: int | None = None,
            agent_slug: str = "", vault_name: str = "") -> TestPerson:
     """The new account, its membership (no invite to accept) and its marker, in one transaction.
-    The caller has checked who may (`apps/agents/test_people.py`) and validated `role`/`scope`
+    The caller has checked who may (`apps/agents/testpeople.py`) and validated `role`/`scope`
     with `check_role` and the address with `check_address`."""
     User = get_user_model()  # noqa: N806
     with transaction.atomic():

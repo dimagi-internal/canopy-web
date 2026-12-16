@@ -24,7 +24,7 @@ from apps.contacts import hcp
 from apps.contacts import services as contact_services
 from apps.events import services as events
 from apps.workspaces import services as wsvc
-from apps.workspaces import test_people
+from apps.workspaces import testpeople
 from apps.workspaces.models import Workspace
 
 from . import cascade
@@ -63,15 +63,15 @@ class RefusedError(ValueError):
 
 
 def live(user) -> LearningConsent | None:
-    # A test person is never learned from (workspaces/test_people.py): no consent reads as live.
-    if test_people.is_test(user):
+    # A test person is never learned from (workspaces/testpeople.py): no consent reads as live.
+    if testpeople.is_test(user):
         return None
     return LearningConsent.objects.filter(user=user, revoked_at__isnull=True).first()
 
 
 def refuse_test_person(user, error=None) -> None:
     """A test person never agrees to learning or coaching: it is not a person."""
-    if test_people.is_test(user):
+    if testpeople.is_test(user):
         raise (error or RefusedError)("a test person is never coached or learned from")
 
 

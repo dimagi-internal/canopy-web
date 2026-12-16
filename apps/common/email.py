@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 #: Callables `addresses -> set of lowercased addresses never to notify` (a test person's,
-#: `apps/workspaces/test_people.py`), registered from an AppConfig.ready: this kit module
+#: `apps/workspaces/testpeople.py`), registered from an AppConfig.ready: this kit module
 #: imports no app.
 _SUPPRESSORS: list = []
 
