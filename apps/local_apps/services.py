@@ -367,51 +367,18 @@ def resolve(inst: LocalAppInstallation) -> dict:
     return {"version": version, "needs_acceptance": needs_acceptance, "changes": changes, "refusal": refusal}
 
 
-def menu_offers(user) -> list[tuple[LocalAppInstallation, dict, bool]]:
-    """Every account-menu item this person's apps offer, each once however many computers have the app, and
-    whether it is on: an item with an on/off setting (`shown_when`) is on while that setting is, one without is
-    always offered on. An app with no released version left offers nothing. Read from the newest release, since an
-    item is not part of what they accepted."""
-    seen: set[tuple[str, str]] = set()
-    out: list[tuple[LocalAppInstallation, dict, bool]] = []
-    newest: dict[str, LocalAppSubmission | None] = {}
-    rows = LocalAppInstallation.objects.filter(user=user).select_related("template").order_by("template__name", "id")
-    for inst in rows:
-        key = inst.template.key
-        if key not in newest:
-            newest[key] = latest(key)
-        top = newest[key]
-        if top is None:
-            continue
-        spec = top.manifest.get("settings") or {}
-        for item in top.manifest.get("menu") or []:
-            if (key, item["key"]) in seen:
-                continue
-            seen.add((key, item["key"]))
-            switch = item.get("shown_when") or ""
-            on = not switch or inst.settings.get(switch, (spec.get(switch) or {}).get("default")) is True
-            out.append((inst, item, on))
-    return out
+def menu_offers() -> list[tuple[str, str, dict]]:
+    """What the apps in the store offer a person's account menu: each listed app's published version's `menu` items,
+    as (app key, app name, item). The same for everyone; whether an item's agents are theirs to use is the menu's
+    question (`account_menu.providers.store_offers`), and whether the app runs anywhere is the page's."""
+    return [(sub.key, sub.manifest["name"], item) for sub in catalog() for item in sub.manifest.get("menu") or []]
 
 
-def menu_items(user) -> list[tuple[LocalAppInstallation, dict]]:
-    """The account-menu items this person's apps add: the ones that are on (`menu_offers`)."""
-    return [(inst, item) for inst, item, on in menu_offers(user) if on]
-
-
-def set_menu_item(user, app: str, item_key: str, on: bool) -> bool:
-    """Turn an item's on/off setting on or off, on every computer that has the app. False when the item has no
-    such setting (its app always offers it), so the caller keeps it in or out of the menu itself."""
-    offer = next(((inst, item) for inst, item, _ in menu_offers(user)
-                  if (inst.template.key, item["key"]) == (app, item_key)), None)
-    if offer is None:
-        raise Refused("that item isn't one your apps offer", 404)
-    switch = offer[1].get("shown_when") or ""
-    if not switch:
-        return False
-    for inst in LocalAppInstallation.objects.filter(user=user, template__key=app):
-        configure(inst, {switch: on}, user)
-    return True
+def person_settings(manifest: dict) -> dict:
+    """The settings a person sets for this app: all of them, less an older version's "in my account menu" switch
+    (a menu item's `shown_when`), which the person's own menu replaced."""
+    legacy = {i.get("shown_when") for i in manifest.get("menu") or [] if i.get("shown_when")}
+    return {k: v for k, v in (manifest.get("settings") or {}).items() if k not in legacy}
 
 
 def agent_slug(inst: LocalAppInstallation, version: LocalAppSubmission) -> str:

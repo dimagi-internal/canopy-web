@@ -89,7 +89,7 @@ export default function WorkspaceAppPage() {
   // every app adds to (Voice assistant and the rest).
   const menu = useAccountMenu()
   useEffect(() => { if (menu === null) void refreshAccountMenu() }, [menu])
-  const pinned = inMenu(menu, workspace, appKey)
+  const pinned = inMenu(menu, workspaceAppEntryId(workspace, appKey))
   const [pinBusy, setPinBusy] = useState(false)
   const togglePin = useCallback(() => {
     setPinBusy(true)

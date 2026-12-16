@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { Button } from 'canopy-ui/ui'
 
@@ -7,7 +6,7 @@ import {
   listMenuAvailable, putInMenu, setAccountMenuOrder, takeOutOfMenu,
   type AccountMenu, type AccountMenuEntry, type MenuAvailable,
 } from '@/api/accountMenu'
-import { ChooseAgents } from '@/components/accountMenu/ChooseAgents'
+import { ChooseChildren } from '@/components/accountMenu/ChooseChildren'
 import { refreshAccountMenu, setAccountMenu, useAccountMenu } from '@/components/AppLayout/accountMenuStore'
 
 const ICON = 'inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30'
@@ -15,22 +14,18 @@ const CARD = 'rounded-xl border border-border bg-card p-5'
 const HEAD = 'text-sm font-semibold text-foreground'
 const NOTE = 'text-[12px] text-muted-foreground'
 
-/** What an entry is, in a few words, under its name. */
+/** What an entry is, in a few words, under its name: where it comes from, and what shows under it. */
 function describe(e: AccountMenuEntry): string {
-  if (e.kind === 'workspace') {
-    return e.pages.length ? `${e.workspace_name} · ${e.pages.length} pages` : e.workspace_name
-  }
-  if (e.pick === 'agent') {
-    return `${e.source} · ${e.chosen ? `${e.agents.length} chosen agents` : 'every agent you can use'}`
-  }
-  return e.source
+  const from = e.source === e.label ? e.group : `${e.source} · ${e.group}`
+  if (!e.choosable) return from
+  return `${from} · ${e.chosen ? `${e.children.length} chosen` : `all ${e.children.length}`} under it`
 }
 
 /**
  * Settings → Personal menu (`docs/architecture/account-menu.md`): the menu behind your picture. Above, what is in it,
- * in order, each entry with its own settings beside it (the agents Voice assistant lists; a local app's page for the
- * rest of its settings). Below, everything you could add, whichever app it comes from: your local apps' items and
- * every workspace app you can open, grouped by where it comes from.
+ * in order; every entry has the same controls, whatever app offered it: choose what shows under it, move it, take it
+ * out. Below, everything you could add (canopy's apps, and every workspace app you can open), grouped by where it
+ * comes from.
  */
 export function PersonalMenuPanel() {
   const menu = useAccountMenu()
@@ -83,14 +78,11 @@ export function PersonalMenuPanel() {
                   <div className="truncate text-sm font-medium text-foreground">{e.label}</div>
                   <div className="truncate text-[12px] text-muted-foreground">{describe(e)}</div>
                 </div>
-                {e.pick === 'agent' && (
+                {e.choosable && (
                   <Button size="sm" variant="ghost" disabled={busy} aria-expanded={choosing === e.id}
                           onClick={() => setChoosing(choosing === e.id ? null : e.id)}>
-                    Agents
+                    Choose…
                   </Button>
-                )}
-                {e.kind === 'local' && e.settings_path && (
-                  <Button size="sm" variant="ghost" render={<Link to={e.settings_path} />}>App settings</Button>
                 )}
                 <button type="button" className={ICON} disabled={busy || i === 0} onClick={() => move(i, i - 1)}
                         aria-label={`Move ${e.label} up`}>
@@ -107,7 +99,7 @@ export function PersonalMenuPanel() {
               </div>
               {choosing === e.id && (
                 <div className="mt-2 rounded-md border border-border">
-                  <ChooseAgents entry={e} onDone={() => setChoosing(null)} />
+                  <ChooseChildren entry={e} onDone={() => setChoosing(null)} />
                 </div>
               )}
             </li>
@@ -118,8 +110,8 @@ export function PersonalMenuPanel() {
       <section className={CARD} aria-labelledby="personal-menu-add">
         <h2 id="personal-menu-add" className={HEAD}>Add to your menu</h2>
         <p className={`${NOTE} mb-3`}>
-          Anything your apps offer, from your computers and every workspace you are in. An app with several pages
-          opens in the menu to list them, grouped as the app groups them.
+          Anything canopy&apos;s apps offer, and every app in every workspace you are in. Whatever shows under an
+          entry (an app&apos;s pages, an assistant&apos;s agents) is yours to choose once it is in your menu.
         </p>
         {available === null && !error && <div className="h-10 animate-pulse rounded-lg bg-muted" />}
         {available !== null && addable.length === 0 && (

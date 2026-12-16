@@ -325,19 +325,3 @@ class AppAiCall(models.Model):
     class Meta:
         indexes = [models.Index(fields=["user", "-created_at"]),
                    models.Index(fields=["installation", "-created_at"])]
-
-
-class AppMenuPin(models.Model):
-    """A person put this app in their own account menu ("Add to my menu" on the app's header), so it is
-    one tap from any page. Theirs alone: it changes nothing anyone else sees and grants nothing. The menu
-    lists a pin only while they can still open the app (`menu.pinned`), so losing access hides it."""
-
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
-    installation = models.ForeignKey(AppInstallation, on_delete=models.CASCADE, related_name="menu_pins")
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ["created_at", "id"]
-        constraints = [
-            models.UniqueConstraint(fields=["user", "installation"], name="workspace_app_menu_pin_once"),
-        ]

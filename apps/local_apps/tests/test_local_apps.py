@@ -812,14 +812,12 @@ def test_a_run_without_the_op_cannot_save_a_meeting(world):
 # --- account-menu items ------------------------------------------------------------------
 
 MEETING = {"label": "Meeting", "path": "/listen"}
-VOICE = {"key": "voice-session", "label": "Voice session", "path": "/listen/voice", "pick": "agent",
-         "shown_when": "voice_session", "links": [MEETING]}
+VOICE = {"key": "voice-session", "label": "Voice session", "path": "/listen/voice", "pick": "agent", "links": [MEETING]}
+ENTRY = "store:meeting-assistant:voice-session"
 
 
 def with_menu(**over) -> dict:
-    m = manifest(**over)
-    m["settings"] = {**m["settings"], "voice_session": {"type": "bool", "label": "Voice session in my menu"}}
-    return {**m, "menu": [VOICE]}
+    return {**manifest(**over), "menu": [VOICE]}
 
 
 def test_a_menu_item_is_checked_for_shape_and_left_out_of_what_people_accept():
@@ -829,8 +827,9 @@ def test_a_menu_item_is_checked_for_shape_and_left_out_of_what_people_accept():
     # Adding or rewording an item mustn't make everyone accept again: it links to canopy-web's own page.
     assert trust.digest(m) == trust.digest({**m, "menu": []})
     for bad in ({"path": "https://evil.example/x"}, {"path": "//evil.example"}, {"path": "/listen/../admin"},
-                {"pick": "person"}, {"shown_when": "brief"}, {"shown_when": "nope"}, {"label": ""},
-                {"key": "Not A Key"}, {"colour": "red"},
+                {"pick": "person"}, {"label": ""}, {"key": "Not A Key"}, {"colour": "red"},
+                # Whether an item is in someone's menu is theirs to decide: no setting turns it on.
+                {"shown_when": "brief"},
                 # Links sit beside an item's agents, so only an agent-picking item has them.
                 {"pick": ""}, {"links": [{"label": "Meeting", "path": "https://evil.example"}]},
                 {"links": [{"label": "", "path": "/listen"}]}, {"links": [{**MEETING, "colour": "red"}]},
@@ -841,125 +840,86 @@ def test_a_menu_item_is_checked_for_shape_and_left_out_of_what_people_accept():
         pkg.read(package({**with_menu(), "menu": [VOICE, VOICE]}))
 
 
+def test_an_older_versions_menu_switch_is_no_setting_of_the_persons():
+    m = {"settings": {"agent": {"type": "agent"}, "voice_session": {"type": "bool"}},
+         "menu": [{**VOICE, "shown_when": "voice_session"}]}
+    assert set(services.person_settings(m)) == {"agent"}
+
+
 def _menu(world, user=None) -> dict:
     r = client(user or world["person"]).get("/api/account-menu/")
     assert r.status_code == 200, r.content
     return r.json()
 
 
-def test_a_menu_item_shows_only_once_its_person_turns_it_on(world):
-    install(world, released(world, with_menu()))
-    assert _menu(world) == {"items": []}
-    inst = LocalAppInstallation.objects.get(user=world["person"])
-    r = client(world["person"]).patch(
-        f"/api/local-apps/installations/{inst.pk}", {"settings": {"voice_session": True}}, content_type=J
-    )
-    assert r.status_code == 200, r.content
-    menu = _menu(world)
-    assert menu["items"] == [{"id": "local:meeting-assistant:voice-session", "kind": "local",
-                              "label": "Voice session", "path": "/listen/voice", "source": "Meeting assistant",
-                              "workspace": "", "workspace_name": "", "pick": "agent",
-                              "agents": [{"slug": "helper", "name": "Helper", "workspace": "dimagi"}],
-                              "chosen": False, "links": [MEETING], "pages": [], "page_menu": None,
-                              "local_app": "meeting-assistant", "local_item": "voice-session", "app_key": "",
-                              "settings_path": "/w/dimagi/apps/personal/meeting-assistant"}]
-    # Someone else's apps add nothing to your menu.
-    assert _menu(world, world["other"])["items"] == []
-
-
 def _available(world, user=None) -> list[tuple[str, str, bool]]:
     r = client(user or world["person"]).get("/api/account-menu/available/")
     assert r.status_code == 200, r.content
-    return [(a["group"], a["id"], a["in_menu"]) for a in r.json() if a["kind"] == "local"]
+    return [(a["group"], a["id"], a["in_menu"]) for a in r.json() if a["id"].startswith("store:")]
 
 
-def test_a_local_apps_item_is_offered_off_and_turned_on_or_off_from_the_menu(world):
-    """Voice assistant and the like are in the same list as workspace apps: offered while off, and putting one in
-    the menu switches its setting on, on every computer that has the app."""
+def test_a_store_apps_item_is_offered_to_everyone_whether_or_not_they_installed_it(world):
+    released(world, with_menu())
+    assert _available(world) == [("Canopy", ENTRY, False)]
+    assert _available(world, world["other"]) == [("Canopy", ENTRY, False)]
+    r = client(world["person"]).put(f"/api/account-menu/entries/{ENTRY}")
+    assert r.status_code == 200, r.content
+    (item,) = r.json()["items"]
+    assert (item["label"], item["path"], item["source"], item["choosable"], item["chosen"]) == (
+        "Voice session", "/listen/voice", "Meeting assistant", True, False)
+    assert [(c["id"], c["path"]) for c in item["children"]] == [
+        ("link:/listen", "/listen"), ("agent:dimagi/helper", "/listen/voice?agent=helper&workspace=dimagi")]
+    assert _available(world)[0][2] is True and _menu(world, world["other"])["items"] == []
+
+
+def test_a_withdrawn_app_leaves_every_menu(world):
     sub = released(world, with_menu())
-    install(world, sub)
-    world["laptop"] = Runner.objects.create(name="desk", kind=Runner.EMDASH, owner=world["person"])
-    install(world, sub)
-    assert _available(world) == [("On your computers", "local:meeting-assistant:voice-session", False)]
-    r = client(world["person"]).put("/api/account-menu/entries/local:meeting-assistant:voice-session")
-    assert r.status_code == 200 and [i["local_item"] for i in r.json()["items"]] == ["voice-session"]
-    assert all(i.settings.get("voice_session") is True
-               for i in LocalAppInstallation.objects.filter(user=world["person"]))
-    r = client(world["person"]).delete("/api/account-menu/entries/local:meeting-assistant:voice-session")
-    assert r.json()["items"] == [] and _available(world)[0][2] is False
-    assert client(world["person"]).put("/api/account-menu/entries/local:meeting-assistant:nope").status_code == 404
-    assert _available(world, world["other"]) == []
-
-
-def test_an_item_its_app_has_no_switch_for_is_taken_out_by_the_menu(world):
-    install(world, released(world, {**with_menu(), "menu": [{k: v for k, v in VOICE.items() if k != "shown_when"}]}))
-    assert _available(world)[0][2] is True
-    client(world["person"]).delete("/api/account-menu/entries/local:meeting-assistant:voice-session")
-    assert _menu(world)["items"] == [] and _available(world)[0][2] is False
-    client(world["person"]).put("/api/account-menu/entries/local:meeting-assistant:voice-session")
-    assert len(_menu(world)["items"]) == 1
-
-
-def test_a_menu_item_shows_once_however_many_computers_have_the_app(world):
-    sub = released(world, with_menu())
-    install(world, sub, {"agent": "helper", "voice_session": True})
-    world["laptop"] = Runner.objects.create(name="desk", kind=Runner.EMDASH, owner=world["person"])
-    install(world, sub, {"agent": "helper", "voice_session": True})
-    assert LocalAppInstallation.objects.filter(user=world["person"]).count() == 2
-    assert [i["local_item"] for i in _menu(world)["items"]] == ["voice-session"]
-
-
-def test_a_withdrawn_app_adds_nothing_to_the_menu(world):
-    sub = released(world, with_menu())
-    install(world, sub, {"agent": "helper", "voice_session": True})
+    client(world["person"]).put(f"/api/account-menu/entries/{ENTRY}")
     services.revoke(sub, reason="bad", user=world["root"])
-    assert _menu(world)["items"] == []
+    assert _menu(world)["items"] == [] and _available(world) == []
 
 
 def test_the_menu_is_only_for_the_person():
     assert Client().get("/api/account-menu/").status_code in (401, 403)
-    assert Client().get("/api/account-menu/agents/").status_code in (401, 403)
+    assert Client().get("/api/account-menu/available/").status_code in (401, 403)
 
 
-def _choose(world, agents, user=None, item="voice-session"):
+def _choose(world, ids, user=None, entry=ENTRY):
     return client(user or world["person"]).put(
-        f"/api/account-menu/local/meeting-assistant/{item}/agents", {"agents": agents}, content_type=J
-    )
+        f"/api/account-menu/entries/{entry}/children", {"ids": ids}, content_type=J)
 
 
-def test_a_person_chooses_which_agents_a_menu_item_lists(world):
-    install(world, released(world, with_menu()), {"agent": "helper", "voice_session": True})
+def test_a_person_chooses_what_shows_under_an_entry(world):
+    released(world, with_menu())
+    client(world["person"]).put(f"/api/account-menu/entries/{ENTRY}")
     scribe = Agent.objects.create(slug="scribe", name="Scribe", workspace=world["ws"], owner=world["person"],
                                   user=User.objects.create_user("scribe-bot", "scribe@dimagi-ai.com", "pw"))
-    r = client(world["person"]).get("/api/account-menu/agents/")
-    assert [a["slug"] for a in r.json()["agents"]] == ["helper", "scribe"]
-    assert [a["slug"] for a in _menu(world)["items"][0]["agents"]] == ["helper", "scribe"]
+    r = client(world["person"]).get(f"/api/account-menu/entries/{ENTRY}/children")
+    assert [(c["id"], c["shown"]) for c in r.json()["children"]] == [
+        ("link:/listen", True), ("agent:dimagi/helper", True), ("agent:dimagi/scribe", True)]
 
     # Their order, not the directory's; a repeat counts once.
-    r = _choose(world, [{"workspace": "dimagi", "slug": "scribe"}, {"workspace": "dimagi", "slug": "helper"},
-                        {"workspace": "dimagi", "slug": "scribe"}])
+    r = _choose(world, ["agent:dimagi/scribe", "link:/listen", "agent:dimagi/scribe"])
     assert r.status_code == 200, r.content
     item = r.json()["items"][0]
-    assert ([a["slug"] for a in item["agents"]], item["chosen"]) == (["scribe", "helper"], True)
+    assert ([c["id"] for c in item["children"]], item["chosen"]) == (["agent:dimagi/scribe", "link:/listen"], True)
 
-    # An agent they lose drops out of the list, without undoing the choice.
+    # An agent they lose drops out, without undoing the choice.
     scribe.delete()
-    assert [a["slug"] for a in _menu(world)["items"][0]["agents"]] == ["helper"]
+    assert [c["id"] for c in _menu(world)["items"][0]["children"]] == ["link:/listen"]
 
-    # Empty goes back to every agent they may use.
-    item = _choose(world, []).json()["items"][0]
-    assert ([a["slug"] for a in item["agents"]], item["chosen"]) == (["helper"], False)
+    # Null goes back to everything it offers.
+    item = _choose(world, None).json()["items"][0]
+    assert ([c["id"] for c in item["children"]], item["chosen"]) == (["link:/listen", "agent:dimagi/helper"], False)
 
 
-def test_a_menu_choice_is_only_of_agents_you_may_use_and_items_in_your_menu(world):
-    install(world, released(world, with_menu()), {"agent": "helper", "voice_session": True})
+def test_a_choice_is_only_of_what_the_entry_offers_and_only_in_your_own_menu(world):
+    released(world, with_menu())
+    client(world["person"]).put(f"/api/account-menu/entries/{ENTRY}")
     outside = Workspace.objects.create(slug="elsewhere", display_name="Elsewhere", created_by=world["root"])
     Agent.objects.create(slug="secret", name="Secret", workspace=outside, owner=world["root"],
                          user=User.objects.create_user("secret-bot", "secret@dimagi-ai.com", "pw"))
-    r = _choose(world, [{"workspace": "elsewhere", "slug": "secret"}])
-    assert r.status_code == 403 and "elsewhere/secret" in r.json()["detail"]
-    assert _choose(world, [{"workspace": "dimagi", "slug": "helper"}], item="nope").status_code == 404
-    # Someone without the app has no such item.
-    assert _choose(world, [{"workspace": "dimagi", "slug": "helper"}], user=world["other"]).status_code == 404
-    too_many = [{"workspace": "dimagi", "slug": f"a{i}"} for i in range(13)]
-    assert _choose(world, too_many).status_code == 422
+    r = _choose(world, ["agent:elsewhere/secret"])                    # an agent you can't use is never offered
+    assert r.status_code == 422 and "agent:elsewhere/secret" in r.json()["detail"]
+    assert _choose(world, ["link:/listen"], entry="store:meeting-assistant:nope").status_code == 404
+    assert _choose(world, ["link:/listen"], user=world["other"]).status_code == 404     # not in their menu

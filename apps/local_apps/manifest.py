@@ -147,12 +147,12 @@ def _presentation(raw) -> dict:
     }
 
 
-def _menu(raw, settings: dict) -> list[dict]:
-    """Items the app adds to its person's account menu. Each opens a canopy-web page,
-    after asking for one of their agents if `pick` says so, and shows only while the
-    on/off setting `shown_when` is on: the person turns it on from the app's settings.
-    Not part of the trust surface: an item links to canopy-web's own pages, which say
-    what they do."""
+def _menu(raw) -> list[dict]:
+    """What the app offers a person's account menu (`account_menu.providers.store_offers`). Each item opens a
+    canopy-web page, after the person picks one of their agents if `pick` says so; `links` are other pages under it.
+    Offering is all an app does: whether an item is in someone's menu is theirs to decide in their menu, so an item
+    names no setting that turns it on. Not part of the trust surface: an item links to canopy-web's own pages, which
+    say what they do."""
     if raw in (None, ""):
         return []
     if not isinstance(raw, list) or len(raw) > 5:
@@ -160,8 +160,10 @@ def _menu(raw, settings: dict) -> list[dict]:
     out: list[dict] = []
     for i, item in enumerate(raw):
         where = f"menu[{i}]"
-        if not isinstance(item, dict) or set(item) - {"key", "label", "path", "pick", "shown_when", "links"}:
-            _fail(where, "must be {key, label, path, pick, shown_when, links}")
+        if isinstance(item, dict) and "shown_when" in item:
+            _fail(f"{where}.shown_when", "is gone: the person adds an item to their menu themselves")
+        if not isinstance(item, dict) or set(item) - {"key", "label", "path", "pick", "links"}:
+            _fail(where, "must be {key, label, path, pick, links}")
         key = item.get("key")
         if not isinstance(key, str) or not KEY.match(key) or any(o["key"] == key for o in out):
             _fail(f"{where}.key", "must be a unique key: lowercase letters, numbers and hyphens")
@@ -171,16 +173,13 @@ def _menu(raw, settings: dict) -> list[dict]:
         pick = item.get("pick", "")
         if pick not in MENU_PICKS:
             _fail(f"{where}.pick", "must be empty or 'agent'")
-        shown_when = item.get("shown_when", "")
-        if shown_when and (settings.get(shown_when) or {}).get("type") != "bool":
-            _fail(f"{where}.shown_when", "must name one of the app's on/off settings")
         label = item.get("label")
         if not isinstance(label, str) or not label.strip() or len(label) > 40:
             _fail(f"{where}.label", "must be non-empty text of at most 40 characters")
         label = label.strip()
         links = _menu_links(where, item.get("links"), pick)
         out.append(
-            {"key": key, "label": label, "path": path, "pick": pick, "shown_when": shown_when or "", "links": links}
+            {"key": key, "label": label, "path": path, "pick": pick, "links": links}
         )
     return out
 
@@ -270,5 +269,5 @@ def validate(raw: dict) -> dict:
         "checks": _checks(raw.get("checks")),
         "canopy": canopy,
         "presentation": _presentation(raw.get("presentation")),
-        "menu": _menu(raw.get("menu"), settings),
+        "menu": _menu(raw.get("menu")),
     }

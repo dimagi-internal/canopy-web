@@ -180,7 +180,7 @@ describe('switchWorkspacePath', () => {
       const target = switchWorkspacePath(p.replace(/:workspace/, 'x').replace(/:[a-zA-Z]+/g, 'v'), 'y')
       expect(routed.has(target.replace('/w/y/', '')), `${p} -> ${target}`).toBe(true)
     }
-  })
+  }, 60_000) // it imports the whole route table (every lazy page's module graph): slow on a busy machine
 })
 
 describe('guestNav', () => {

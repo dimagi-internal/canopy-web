@@ -16,8 +16,7 @@ import { useAuth } from '@/auth/AuthProvider'
 import { useTheme } from '@/theme/ThemeProvider'
 import { WorkspaceProvider, useGuestWorkspace, useWorkspace, useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { guestAppKeys } from '@/api/guests'
-import { menuEntryHref } from '@/api/accountMenu'
-import { ChooseAgents } from '@/components/accountMenu/ChooseAgents'
+import { ChooseChildren } from '@/components/accountMenu/ChooseChildren'
 import { buildMenu, MORE, type MenuDecl } from '@/workspaceApps/appNav'
 import { refreshAccountMenu, useAccountMenu } from './accountMenuStore'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -32,16 +31,12 @@ import { CanopyWordmark } from '@/brand/CanopyWordmark'
 import { useAppBarHidden } from './appBarStore'
 import { isAppPagePath, useAppChrome } from '@/workspaceApps/appChrome'
 
-const agentRef = (a: { workspace: string; slug: string }) => `${a.workspace}/${a.slug}`
-
 /**
- * The account menu's entries (`docs/architecture/account-menu.md`): one list, whatever the app, in the
- * person's order. A local app adds the items they turned on in its settings; a workspace app, from any of
- * their workspaces, is there because they added it (the star on its header, or Settings → Your menu). An
- * entry with a sub-menu opens to show it (a second tap, not a hover, so it works on a phone): an agent item
- * lists its agents beside any links (Meeting, under Voice assistant), and "Choose agents…" picks which; a
- * workspace app lists its pages grouped as its own header groups them (`buildMenu`). The entries come from a
- * store loaded with the page, so they're there at once.
+ * The account menu's entries (`docs/architecture/account-menu.md`): the person's own ordered list of what apps
+ * offer, every entry drawn the same way whatever app offered it. An entry with nothing under it is a link; one with
+ * items under it (an app's pages, an assistant's agents) opens to list them on a tap (a phone has no hover), grouped
+ * as the app groups them (`buildMenu`, the header's own rule), with "Choose…" to keep fewer when it offers more than
+ * one. The entries come from a store loaded with the page, so they're there at once.
  */
 export function AccountMenuItems({ onNavigate }: { onNavigate: () => void }) {
   const menu = useAccountMenu()
@@ -52,28 +47,26 @@ export function AccountMenuItems({ onNavigate }: { onNavigate: () => void }) {
   useEffect(() => { void refreshAccountMenu() }, [])
 
   if (!menu?.items.length) return null
-  const manyWorkspaces = new Set(menu.items.filter((e) => e.workspace).map((e) => e.workspace)).size > 1
+  const manyGroups = new Set(menu.items.map((e) => e.group)).size > 1
   const row = 'block w-full px-3 py-2 text-left text-sm text-foreground-secondary hover:bg-muted'
   const sub = 'block w-full py-1.5 pl-6 pr-3 text-left text-sm text-foreground-secondary hover:bg-muted'
   const heading = 'pb-0.5 pl-6 pr-3 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground'
   return (
     <div className="border-t border-border" data-testid="app-menu-items">
       {menu.items.map((entry) => {
-        const where = manyWorkspaces && entry.workspace_name
-          ? <span className="ml-1.5 text-xs text-muted-foreground">{entry.workspace_name}</span>
-          : null
-        const agents = entry.pick === 'agent'
-        if (!agents && !entry.links.length && !entry.pages.length) {
+        const where = manyGroups ? <span className="ml-1.5 text-xs text-muted-foreground">{entry.group}</span> : null
+        if (!entry.children.length && !entry.choosable) {
           return (
-            <Link key={entry.id} to={menuEntryHref(entry)} onClick={onNavigate} className={row}>
+            <Link key={entry.id} to={entry.path} onClick={onNavigate} className={row}>
               {entry.label}{where}
             </Link>
           )
         }
         const expanded = openId === entry.id
-        const grouped = entry.pages.length ? buildMenu(entry.pages, entry.page_menu as MenuDecl | null) : null
-        const page = (p: { slug: string; title: string; path: string }) => (
-          <Link key={p.slug} to={p.path} onClick={onNavigate} className={sub}>{p.title}</Link>
+        const grouped = buildMenu(entry.children.map((c) => ({ slug: c.id, title: c.label, path: c.path })),
+                                  entry.child_menu as MenuDecl | null)
+        const item = (c: { slug: string; title: string; path: string }) => (
+          <Link key={c.slug} to={c.path} onClick={onNavigate} className={sub}>{c.title}</Link>
         )
         return (
           <div key={entry.id}>
@@ -87,43 +80,29 @@ export function AccountMenuItems({ onNavigate }: { onNavigate: () => void }) {
               <ChevronDown className={clsx('h-3.5 w-3.5 transition-transform', expanded && 'rotate-180')} aria-hidden />
             </button>
             {expanded && choosing === entry.id && (
-              <ChooseAgents entry={entry} onDone={() => setChoosing(null)} />
+              <ChooseChildren entry={entry} onDone={() => setChoosing(null)} />
             )}
             {expanded && choosing !== entry.id && (
               <div className="pb-1">
-                {entry.links.map((link) => (
-                  <Link key={link.path} to={link.path} onClick={onNavigate} className={sub}>
-                    {link.label}
-                  </Link>
+                {grouped.primary.map(item)}
+                {grouped.groups.map((g) => (
+                  <div key={g.label} role="group" aria-label={g.label}>
+                    <div className={heading}>{g.label}</div>
+                    {g.pages.map(item)}
+                  </div>
                 ))}
-                {grouped && (
-                  <>
-                    {grouped.primary.map(page)}
-                    {grouped.groups.map((g) => (
-                      <div key={g.label} role="group" aria-label={g.label}>
-                        <div className={heading}>{g.label}</div>
-                        {g.pages.map(page)}
-                      </div>
-                    ))}
-                    {grouped.more.length > 0 && (
-                      <div role="group" aria-label={MORE}>
-                        {(grouped.primary.length > 0 || grouped.groups.length > 0) && <div className={heading}>{MORE}</div>}
-                        {grouped.more.map(page)}
-                      </div>
-                    )}
-                  </>
+                {grouped.more.length > 0 && (
+                  <div role="group" aria-label={MORE}>
+                    {(grouped.primary.length > 0 || grouped.groups.length > 0) && <div className={heading}>{MORE}</div>}
+                    {grouped.more.map(item)}
+                  </div>
                 )}
-                {agents && entry.agents.length === 0 && (
-                  <div className="py-1.5 pl-6 pr-3 text-xs text-muted-foreground">No agents you can use yet</div>
+                {entry.children.length === 0 && (
+                  <div className="py-1.5 pl-6 pr-3 text-xs text-muted-foreground">Nothing to show here yet</div>
                 )}
-                {agents && entry.agents.map((agent) => (
-                  <Link key={agentRef(agent)} to={menuEntryHref(entry, agent)} onClick={onNavigate} className={sub}>
-                    {agent.name}
-                  </Link>
-                ))}
-                {agents && (
+                {entry.choosable && (
                   <button type="button" onClick={() => setChoosing(entry.id)} className={clsx(sub, 'text-xs text-muted-foreground')}>
-                    Choose agents…
+                    Choose…
                   </button>
                 )}
               </div>
