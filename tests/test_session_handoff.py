@@ -591,3 +591,91 @@ def test_a_short_conversation_is_recapped_whole(ctx):
     empty = Session.objects.create(workspace=ctx.ws, project="canopy-web", title="empty",
                                    created_by=ctx.user)
     assert "No conversation came with you" in handoff.conversation_recap(empty)
+
+
+# --- a session that comes back into the task it left ------------------------
+
+def _kept(ctx, s):
+    """Move `s` off the source and leave its task KEPT (the restore did not match)."""
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = _upload(ctx, s.handoffs.get())
+    handoff.record_restore(h, {"ok": False, "restored": True, "mismatch": [{"what": "git status"}]})
+    h.refresh_from_db()
+    assert h.close_status == SessionHandoff.KEPT
+    return h
+
+
+def _back_into(ctx, s, task="export-audit"):
+    """The session moves back to the source and is restored into the SAME task."""
+    RunnerBinding.objects.filter(session=s).update(session_key="laptop-task")
+    session_placement.transfer_session(session=s, placement=str(ctx.source.id), user=ctx.user)
+    RunnerBinding.objects.filter(session=s).update(runner=ctx.source, session_key=task,
+                                                   emdash_project="canopy-web")
+
+
+def test_moving_away_and_back_settles_the_earlier_kept_task(ctx):
+    from apps.canopy_sessions import alerts_handoff, runner_leave
+
+    s = _session(ctx)
+    h = _kept(ctx, s)
+    assert runner_leave.owes(ctx.source)[1], "a kept task holds the box"
+    _back_into(ctx, s)
+
+    # Nothing is owed for the live conversation's own task, at once and once settled.
+    assert runner_leave.owes(ctx.source) == (0, [])
+    assert [r for r in alerts_handoff.reconcile(timezone.now())
+            if r.subject_key == f"handoff:{h.id}"] == []
+    h.refresh_from_db()
+    assert h.close_status == SessionHandoff.SUPERSEDED and not h.close_forced
+    assert all(d["id"] != str(h.id) for d in _due(ctx)), "the runner is never asked to close it"
+
+
+def test_close_it_anyway_is_refused_for_a_live_task(ctx):
+    from apps.canopy_sessions import alerts_handoff
+
+    s = _session(ctx)
+    h = _kept(ctx, s)
+    (raised,) = alerts_handoff.reconcile(timezone.now())
+    alert = SimpleNamespace(subject_key=raised.subject_key)
+    _back_into(ctx, s)
+    with pytest.raises(ValueError, match="live session"):
+        alerts_handoff.perform(alert, ctx.user, "close")
+    h.refresh_from_db()
+    assert h.close_status == SessionHandoff.SUPERSEDED and not h.close_forced
+    assert all(d["id"] != str(h.id) for d in _due(ctx))
+
+
+def test_a_forced_close_is_never_sent_while_a_binding_points_at_the_task(ctx):
+    s = _session(ctx)
+    h = _kept(ctx, s)
+    # Forced before anything settled it, then another session is filed on that task.
+    SessionHandoff.objects.filter(pk=h.pk).update(close_status=SessionHandoff.PENDING,
+                                                  close_forced=True)
+    other = Session.objects.create(workspace=ctx.ws, project="canopy-web", title="other",
+                                   created_by=ctx.user)
+    RunnerBinding.objects.create(session=other, runner=ctx.source, session_key="export-audit",
+                                 emdash_project="canopy-web", thread_key=str(other.id))
+    assert _due(ctx) == []
+
+
+def test_a_later_move_out_of_the_same_task_carries_its_close(ctx):
+    s = _session(ctx)
+    h = _kept(ctx, s)
+    _back_into(ctx, s)
+    session_placement.transfer_session(session=s, placement=str(ctx.cloud.id), user=ctx.user)
+    h.refresh_from_db()
+    assert h.close_status == SessionHandoff.SUPERSEDED
+    later = s.handoffs.filter(source_runner=ctx.source).exclude(pk=h.pk).get()
+    assert later.close_status == SessionHandoff.PENDING and later.source_session_key == "export-audit"
+
+
+def test_a_kept_task_the_session_did_not_come_back_into_still_holds_the_box(ctx):
+    from apps.canopy_sessions import alerts_handoff, runner_leave
+
+    s = _session(ctx)
+    h = _kept(ctx, s)
+    _back_into(ctx, s, task="a-new-task")
+    assert len(runner_leave.owes(ctx.source)[1]) == 1
+    assert [r.subject_key for r in alerts_handoff.reconcile(timezone.now())] == [f"handoff:{h.id}"]
+    h.refresh_from_db()
+    assert h.close_status == SessionHandoff.KEPT

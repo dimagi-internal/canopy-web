@@ -79,6 +79,7 @@ from . import (
     access,
     carry_on,
     control,
+    handoff,
     housekeeping,
     ownership,
     placement,
@@ -644,7 +645,9 @@ def owes(runner) -> tuple[int, list[dict]]:
     """What `runner` still owes as a transfer's source, whenever that transfer began:
     (handoffs it has yet to pack or close, tasks that hold work no move carried).
     Either keeps the box from being done: terminating it would lose the only copy."""
-    rows = SessionHandoff.objects.filter(source_runner=runner)
+    # A task the same session came back into is its live conversation, not work left
+    # behind: nothing is owed for it (`handoff.settle_superseded`).
+    rows = SessionHandoff.objects.filter(source_runner=runner).exclude(handoff.bound_task_q(same_session=True))
     owed = rows.filter(Q(settled_at__isnull=True) | Q(close_status=SessionHandoff.PENDING)).count()
     left = [{"session_id": str(h.session_id), "why": h.close_error}
             for h in rows.filter(close_status=SessionHandoff.KEPT)]

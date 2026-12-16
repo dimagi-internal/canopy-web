@@ -1169,6 +1169,10 @@ class SessionHandoff(models.Model):
     NOTHING = "nothing"
     RESTORED, MISMATCH = "restored", "mismatch"
     CLOSED, KEPT = "closed", "kept"
+    #: The task is not ours to close any more: the session came back into it (it is
+    #: the live task again), or a later move from the same task took over its close
+    #: (`handoff.settle_superseded`). Nothing was closed and nothing is owed.
+    SUPERSEDED = "superseded"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="handoffs")

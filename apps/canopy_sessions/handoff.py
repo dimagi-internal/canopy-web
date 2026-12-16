@@ -36,6 +36,7 @@ import logging
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.harness import clis
@@ -141,7 +142,51 @@ def begin(*, session: Session, binding: RunnerBinding, source, target, brief: st
         # unreachable source that comes back packs late, THEN closes (`due_for`).
         close_status=close_status, close_error=close_error,
     )
+    if holds_task:
+        # This move now carries the task's close: an earlier move out of the SAME
+        # task (the session came back into it, then left again) is settled by it.
+        (SessionHandoff.objects.filter(session=session, source_runner=source,
+                                       source_session_key=binding.session_key,
+                                       close_status__in=OPEN_CLOSES)
+         .exclude(pk=h.pk)
+         .update(close_status=SessionHandoff.SUPERSEDED, close_forced=False,
+                 close_error=f"superseded: a later move ({h.pk}) carries this task's close"))
     return h
+
+
+#: A close still to happen: the runner closes it, or a person decides.
+OPEN_CLOSES = (SessionHandoff.PENDING, SessionHandoff.KEPT)
+SUPERSEDED_BACK = ("superseded: the session came back into this task, so it is the live one "
+                   "again — nothing was closed")
+
+
+def bound_task_q(*, same_session: bool) -> Q:
+    """Rows whose source task is one a live binding points at now: that runner, that
+    task (and project). `same_session` asks whether it is the SAME session's — the
+    session moved away and came back into its old task, which is then not left-over
+    work but the live conversation. Either way the task must never be closed."""
+    b = RunnerBinding.objects.filter(runner_id=OuterRef("source_runner_id"),
+                                     session_key=OuterRef("source_session_key"))
+    if same_session:
+        b = b.filter(session_id=OuterRef("session_id"))
+    return (~Q(source_session_key="") & Q(source_runner__isnull=False)
+            & (Exists(b.filter(Q(emdash_project=OuterRef("source_project")) | Q(emdash_project="")))
+               | (Q(source_project="") & Exists(b))))
+
+
+def task_is_live(h: SessionHandoff, *, same_session: bool = False) -> bool:
+    return SessionHandoff.objects.filter(pk=h.pk).filter(
+        bound_task_q(same_session=same_session)).exists()
+
+
+def settle_superseded(rows=None) -> int:
+    """Settle every open close whose task the same session is bound to again: it moved
+    away and came back into it. Closing it would close the live conversation, and
+    keeping it "kept" would hold its box forever. Returns how many were settled."""
+    rows = SessionHandoff.objects.all() if rows is None else rows
+    return (rows.filter(close_status__in=OPEN_CLOSES).filter(bound_task_q(same_session=True))
+            .update(close_status=SessionHandoff.SUPERSEDED, close_forced=False,
+                    close_error=SUPERSEDED_BACK))
 
 
 def suppressed_tasks(runner) -> set[tuple[str, str]]:
@@ -153,7 +198,7 @@ def suppressed_tasks(runner) -> set[tuple[str, str]]:
     rows = (SessionHandoff.objects.filter(source_runner=runner,
                                           created_at__gte=timezone.now() - SUPPRESS_FOR)
             .exclude(source_session_key="")
-            .exclude(close_status__in=["", SessionHandoff.CLOSED])
+            .exclude(close_status__in=["", SessionHandoff.CLOSED, SessionHandoff.SUPERSEDED])
             .values_list("source_session_key", "source_project"))
     return {(k, p) for k, p in rows}
 
@@ -499,6 +544,7 @@ def settle_overdue(now=None) -> int:
             n += 1
         except Exception:  # noqa: BLE001 — one bad row must not stop the rest
             logger.exception("could not settle handoff %s", h.pk)
+    settle_superseded()
     HandoffArchive.objects.filter(created_at__lt=now - ARCHIVE_KEEP).delete()
     return n
 
@@ -511,6 +557,7 @@ def due_for(runner) -> list[dict]:
     #: Still worth packing: never answered, or answered too late to ride the transfer.
     unpacked = (SessionHandoff.PENDING, SessionHandoff.UNREACHABLE, SessionHandoff.TIMED_OUT)
     out = []
+    settle_superseded(SessionHandoff.objects.filter(source_runner=runner))
     rows = (SessionHandoff.objects.filter(source_runner=runner, close_status=SessionHandoff.PENDING)
             .exclude(source_session_key="").order_by("created_at")[:20])
     for h in rows:
@@ -528,6 +575,10 @@ def due_for(runner) -> list[dict]:
 def close_due(h: SessionHandoff) -> bool:
     """Whether the source may close its task now: the work is somewhere else."""
     if h.close_status != SessionHandoff.PENDING:
+        return False
+    if task_is_live(h):
+        # Some session is bound to this very task now: closing it would close a live
+        # conversation, forced or not.
         return False
     if h.close_forced or h.restore_status == SessionHandoff.RESTORED:
         return True
