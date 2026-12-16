@@ -141,7 +141,8 @@ def reap_orphan_sessions() -> None:
     """The managed-child reaper (apps/canopy_sessions/ownership.py::reap), judging by
     progress: a child that reported back and is clearly inert is archived; one quiet for
     `SESSION_ORPHAN_TTL` without reporting back is marked `needs_judgment`; one still working
-    is left alone. Never closes on doubt. Nothing while its kill switch is off
+    is left alone. Never closes on doubt. With it, the long-quiet close
+    (`housekeeping.close_quiet`). Nothing while its kill switch is off
     (`housekeeping.reaper_tick`)."""
     from apps.canopy_sessions import housekeeping, ownership  # noqa: PLC0415 — canopy_sessions imports harness
 

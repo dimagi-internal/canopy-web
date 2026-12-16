@@ -90,6 +90,13 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   window measures silence only (a turn in flight is never timed out here), and its default is long
   enough for a parent on a daily cadence to pick a quiet child up on its next turn before a person
   is asked.
+* **The reaper also closes what has been quiet a long time** (`housekeeping.close_quiet`, the same
+  run and kill switch): a top-level session a cloud runner holds (`staleness.cloud_held_q`, whose
+  openness is never observed, so a manual-mode one stays open until closed) quiet for
+  `SESSION_QUIET_CLOSE_AFTER` — no activity, no turn created or finished — is archived through
+  `control.archive_session`, history kept. Never one with a turn queued, running or waiting on a
+  person, a dialog up, a handoff or `needs_judgment` open, a managed child, a Slack thread, a
+  learning run's conversation, or a sensitive one (`housekeeping.quiet_candidates_q`).
 * **Housekeeping is testable by hand, through the clock's own function**
   (`apps/canopy_sessions/housekeeping.py`, module docstring). The reaper
   (`POST /api/canopy-sessions/reaper/run`), the turn-end settle (`POST /api/canopy-sessions/settle/run`,

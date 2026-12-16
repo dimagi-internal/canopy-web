@@ -902,6 +902,10 @@ SESSION_SPAWN_CAP_DEPTH = env.int("SESSION_SPAWN_CAP_DEPTH", default=3)
 # A handoff nobody has closed or touched this long (seconds) is stale: counted in lineage-stats,
 # and nudged once (apps/canopy_sessions/housekeeping.py::nudge_stale_handoffs).
 SESSION_HANDOFF_STALE = env.int("SESSION_HANDOFF_STALE", default=48 * 3600)
+# The reaper's long-quiet close (apps/canopy_sessions/housekeeping.py::close_quiet): a session a
+# cloud runner holds that nothing has touched this long (seconds), with nothing queued or running
+# on it and nothing waiting on a person, is archived (history kept). 0 turns it off.
+SESSION_QUIET_CLOSE_AFTER = env.int("SESSION_QUIET_CLOSE_AFTER", default=14 * 24 * 3600)
 SESSION_HANDOFF_NUDGE_TICK_S = env.int("SESSION_HANDOFF_NUDGE_TICK_S", default=1800)
 # The turn-end settle (apps/canopy_sessions/housekeeping.py::settle): a top-level session whose
 # turn ran unattended is archived when done, handed to its person when it asks something. Its
