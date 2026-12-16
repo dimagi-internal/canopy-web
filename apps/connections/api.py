@@ -577,15 +577,13 @@ def set_grant_tools(request: HttpRequest, connection_id: uuid.UUID, agent: str,
     (`read`, `change`, `delete`, `reach`; docs/design/connection-mcp.md). Needs a viewer who may see the
     connection and administers that agent; no passkey, because the classes are a guardrail the agent's harness
     enforces, not the limit (the connection's scopes are). 404 when it is not lent to `agent` or the viewer
-    may not see it, 403 `not_an_admin`, 422 `bad_tool_classes`. Recorded `grant_tools_changed`."""
+    may not see it or does not administer `agent`, 422 `bad_tool_classes`. Recorded `grant_tools_changed`."""
     conn = _visible(request, connection_id)
     grant = (ConnectionGrant.objects.select_related("agent__workspace")
              .filter(connection=conn, agent__slug=agent).exclude(agent_id=conn.agent_id).first())
-    if grant is None:
+    if grant is None or not rcpt.administered(request.user, [grant.agent]):
+        # One answer for "not lent to it" and "not yours to change", so a hidden team agent's slug is not confirmed.
         raise HttpError(404, "Not Found")
-    if not rcpt.administered(request.user, [grant.agent]):
-        raise ProblemError(403, "Not an admin of that agent", detail=f"Only an admin of {agent} can change this.",
-                           members={"error": "not_an_admin"})
     try:
         classes = mcp_catalog.clean_classes(payload.tool_classes)
     except ValueError as exc:
@@ -593,8 +591,8 @@ def set_grant_tools(request: HttpRequest, connection_id: uuid.UUID, agent: str,
     if classes != list(grant.tool_classes or []):
         grant.tool_classes = classes
         grant.save(update_fields=["tool_classes"])
-        services.record(services.Subject.of(conn), "grant_tools_changed", agent=grant.agent.slug,
-                        classes=",".join(classes) or "none", by=request.user)
+        services.record_grant_tools_changed(services.Subject.of(conn), grant.agent, by=request.user,
+                                            classes=",".join(classes) or "none")
     conn = (Connection.objects.select_related("connected_by", "app__workspace", "agent")
             .prefetch_related(_GRANTS).get(pk=conn.pk))
     usable = (conn.app.workspace_id in services.readable_workspaces(request.user) if conn.user_id

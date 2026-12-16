@@ -2777,7 +2777,10 @@ def _stage_temporary_token(runner_id: str, turn_id: str, slug: str, provider: st
         os.chmod(target.parent, 0o700)
         _write_private_text(target, json.dumps({"access_token": body["access_token"], "instance_url": "",
                                                 "expires_at": expires,
-                                                "account_label": body.get("account_label") or ""}))
+                                                "account_label": body.get("account_label") or "",
+                                                # MCP servers never use a turn's temporary token
+                                                # (`canopy cred connection-token --mcp-headers` refuses it).
+                                                "temporary": True}))
         return True
     except Exception as exc:  # noqa: BLE001 — never cost the turn its start
         _stage_failed_line(slug, provider, turn_id, f"temporary: {type(exc).__name__}: {exc}"[:200])

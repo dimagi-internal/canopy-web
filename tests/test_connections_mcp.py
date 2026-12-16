@@ -168,5 +168,25 @@ def test_only_an_admin_of_the_agent_sets_its_classes(world):
     c.force_login(world.ada)  # an admin of eva (so she sees the connection), not of echo
     r = c.put(f"/api/connections/{conn.pk}/grants/echo/tools", data={"tool_classes": ["read"]},
               content_type="application/json")
-    assert r.status_code in (403, 404)
+    # The same 404 as "not lent to it", so a hidden team agent's slug is never confirmed by a 403.
+    assert r.status_code == 404
     assert ConnectionGrant.objects.get(agent=world.echo).tool_classes == ["read"]
+
+
+def test_a_turns_temporary_lend_gets_no_mcp_server(world):
+    google_conn(world)
+    with mock.patch("apps.connections.temporary.for_turn", return_value=object()):
+        assert mcp_manifest.for_turn(world.echo, None) == []
+        assert mcp_manifest.for_turn(world.eva, None) == []
+
+
+def test_changing_a_lends_tools_is_recorded_for_the_borrower_as_a_grant_is(world):
+    conn = google_conn(world)
+    c = Client()
+    c.force_login(world.person)
+    with mock.patch("apps.connections.services._record_for_grantee") as rec:
+        r = c.put(f"/api/connections/{conn.pk}/grants/echo/tools", data={"tool_classes": ["read", "reach"]},
+                  content_type="application/json")
+    assert r.status_code == 200, r.content
+    (call,) = rec.call_args_list
+    assert call.args[1:] == ("grant_tools_changed", world.echo) and call.kwargs["classes"] == "read,reach"

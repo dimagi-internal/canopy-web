@@ -78,15 +78,19 @@ Every catalog tool has exactly one class, derived, never typed:
 - Each lend carries the classes its agent may use, a subset of `read`, `change`, `delete`, `reach`.
 - **A new lend allows `read` only.** The lender widens it on the connection page. Existing lends keep everything (the
   migration sets all four), so nothing an agent does today changes.
-- An agent's **own** connection allows every class. So does a person's one-hour lend for a turn they started
-  (`temporary`): they are the one asking.
-- Changing it needs whoever may change the connection's lends. It takes no passkey, because it is a guardrail, not the
-  wall (§ What holds).
+- An agent's **own** connection allows every class.
+- A person's one-hour lend for a turn they started (`temporary`) is offered **no** MCP server yet: the box stages it in
+  the same per-agent file as the agent's connection, so another turn of the agent could pair its token with this
+  turn's classes. It keeps its token path. (Later: per-turn bearer files.)
+- Changing it needs whoever may see the connection AND administers the borrowing agent; anyone else gets the same 404
+  as "not lent to it", so a hidden team agent is never confirmed. It takes no passkey, because it is a guardrail, not
+  the wall (§ What holds). Recorded `grant_tools_changed` like a grant: in the borrower's workspace too, and naming a
+  team's agent only inside the team.
 
 ### Which servers a turn gets
 
 For each provider the turn's agent can use (the same rule as staging: `services.providers_for_agent`, then the one
-connection `connection_for_agent` picks, or the turn's temporary lend):
+connection `connection_for_agent` picks; none while the turn has a temporary lend for the provider):
 
 - a server is offered when the connection's **granted scopes** include at least one of the server's
   `scopes_supported` (a Drive-only connection offers Drive, Docs, Sheets and Slides read; never Gmail);
@@ -113,15 +117,19 @@ Same gate as the listing route (`runner`, `runner-holds-agent`); no token, no en
 
 1. The runner stages connection tokens as now.
 2. It then runs `canopy cred mcp-config --runner --agent <slug> --runner-id R --turn T --out <file>`: the CLI reads
-   the manifest, keeps only servers whose provider token was staged, and writes Claude Code's config. Each server is
-   `{"type": "http", "url": …, "headersHelper": "canopy cred connection-token <provider> --agent <slug>
-   --mcp-headers"}`. It prints `{"config": <file>, "disallowed": ["mcp__google-drive__share_file", …]}`.
+   the manifest, keeps only servers whose provider token was staged for the manifest's `account_label` (never a
+   temporary token: the runner marks those), and writes Claude Code's config. Each server is `{"type": "http", "url":
+   …, "headersHelper": "canopy cred connection-token <provider> --agent <slug> --mcp-headers --expect-account
+   <label>"}`. **It fails closed:** it lists each server's tools live (`tools/list` needs no credential) and refuses
+   every one not in `allowed_tools`, so a tool Google adds after the catalog snapshot is refused; a server it cannot
+   list, or whose names are not plain tool names, is left out. It prints `{"config": <file>, "disallowed": […]}`.
 3. The runner adds `--mcp-config <file>` (merged with the plugin's servers, so no `--strict-mcp-config`) and
    `--disallowedTools …` to the turn's `claude` command. No manifest, no servers, nothing added: a CLI or canopy-web
    without this is a turn exactly as today.
-4. `--mcp-headers` reads the staged file (no network) and prints `{"Authorization": "Bearer <token>"}`. It is the one
-   command, beside `cred env --print-json`, that prints a secret, and only to the harness that runs it: it refuses a
-   terminal on stdout.
+4. `--mcp-headers` reads the staged file (no network) and prints `{"Authorization": "Bearer <token>"}`, only while the
+   file is still `--expect-account`'s and not a temporary token (another turn of the agent may have restaged it). It
+   is the one command, beside `cred env --print-json`, that prints a secret, and only to the harness that runs it: it
+   refuses a terminal on stdout.
 
 Server names are `<provider>-<server>` (`google-drive`), so the agent's tools are `mcp__google-drive__read_file_content`.
 Renderers for other harnesses are other functions over the same manifest (`orchestrator/connections/mcp_config.py`).

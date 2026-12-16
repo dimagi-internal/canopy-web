@@ -42,10 +42,12 @@ def _client_takes_mcp(cls, app) -> bool:
 
 
 def _source(agent, provider: str, turn) -> tuple[object, list[str], tuple[str, ...], str] | None:
-    """(app, granted scopes, classes, account label) of what the turn uses for `provider`, else None."""
-    row = temporary.for_turn(agent, provider, turn)
-    if row is not None:
-        return row.app, row.scopes.split(), mcp_catalog.CLASSES, row.account_label
+    """(app, granted scopes, classes, account label) of the agent's own or lent connection for `provider`, else
+    None. A turn's temporary lend is offered no MCP server: the box stages it in the same per-agent file as the
+    agent's connection, so its classes could be paired with another turn's token (the headers helper also
+    refuses a temporary token); it keeps its token path (`canopy cred connection-token`)."""
+    if temporary.for_turn(agent, provider, turn) is not None:
+        return None
     try:
         conn = services.connection_for_agent(agent, provider, turn=turn)
     except services.ConnectionError:
@@ -59,7 +61,7 @@ def _source(agent, provider: str, turn) -> tuple[object, list[str], tuple[str, .
 
 
 def for_turn(agent, turn) -> list[ServerEntry]:
-    names = set(services.providers_for_agent(agent, turn=turn)) | set(temporary.providers_for_turn(agent, turn))
+    names = set(services.providers_for_agent(agent, turn=turn))
     out: list[ServerEntry] = []
     for provider in sorted(names):
         cls = providers.CLASSES.get(provider)

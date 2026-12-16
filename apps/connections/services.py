@@ -1072,6 +1072,13 @@ def record_granted(subject: Subject, grantee, *, by, **context) -> None:
                         summary=f"{subject.owner}'s {subject.provider} granted to {grantee.slug}")
 
 
+def record_grant_tools_changed(subject: Subject, grantee, *, by, classes: str) -> None:
+    """A lend's MCP tool classes changed: recorded like a grant, so a team's agent is not named outside it and a
+    person's connection still leaves an Event in the borrowing agent's workspace."""
+    _record_for_grantee(subject, "grant_tools_changed", grantee, by=by, classes=classes,
+                        summary=f"{subject.owner}'s {subject.provider} tools for {grantee.slug}: {classes}")
+
+
 def record_grant_revoked(subject: Subject, grantee, *, by, **context) -> None:
     _record_for_grantee(subject, "grant_revoked", grantee, by=by, **context,
                         summary=f"{subject.owner}'s {subject.provider} no longer granted to {grantee.slug}")

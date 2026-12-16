@@ -683,7 +683,7 @@ export interface paths {
          *     (`read`, `change`, `delete`, `reach`; docs/design/connection-mcp.md). Needs a viewer who may see the
          *     connection and administers that agent; no passkey, because the classes are a guardrail the agent's harness
          *     enforces, not the limit (the connection's scopes are). 404 when it is not lent to `agent` or the viewer
-         *     may not see it, 403 `not_an_admin`, 422 `bad_tool_classes`. Recorded `grant_tools_changed`.
+         *     may not see it or does not administer `agent`, 422 `bad_tool_classes`. Recorded `grant_tools_changed`.
          */
         readonly put: operations["set_grant_tools"];
         readonly post?: never;
