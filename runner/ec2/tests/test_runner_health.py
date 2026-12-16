@@ -378,6 +378,8 @@ def test_a_runner_sharing_its_machine_exits_for_its_unit_to_restart_it(refresh, 
     assert calls == []
     assert cr._stop and cr._EXIT_FOR_REFRESH and cr.REFRESH_EXIT_CODE != 0
     assert cr._refresh_floor_until() == 2000.0 + cr.REFRESH_MIN_INTERVAL_SECONDS
+    # A bootstrap does not move the runner code: it asks root's updater to (the path unit).
+    assert (tmp_path / "home" / ".canopy-runner" / "update-requested").exists()
 
 
 def test_a_refresh_it_cannot_start_says_so_in_the_refresh_check(refresh, monkeypatch, tmp_path):
