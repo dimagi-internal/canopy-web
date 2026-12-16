@@ -403,6 +403,29 @@ def _authority(leave: RunnerLeave, session: Session) -> tuple[str, str]:
     return EMPTYING, ""
 
 
+def may_retry_restore(user, h: SessionHandoff) -> str:
+    """Why `user`, who may not write in `h`'s session, may still put its snapshot in
+    again (`handoff.restore_late`) — "" when they may not.
+
+    A late restore is the rest of a move, so it follows the move's rule (**moving is
+    not reading**, `_authority`): the administrator of a box being emptied may retry
+    the restore of a handoff the leave made off that box. Only such a handoff: a
+    non-reader's retry of any other transfer is refused, as is a sensitive
+    conversation's or one whose content was deleted."""
+    source = h.source_runner
+    if user is None or source is None:
+        return ""
+    leave = RunnerLeave.objects.filter(runner=source).first()
+    if leave is None or (leave.outcomes or {}).get(str(h.session_id), {}).get("outcome") != MOVED:
+        return ""
+    session = h.session
+    if access.is_content_deleted(session) or sensitivity.is_sensitive(session):
+        return ""
+    if not harness_runners.can_administer_runner(user, source):
+        return ""
+    return f"emptying {source.name}: restore retried by its administrator, who cannot read it"
+
+
 def _owner(session: Session):
     """The person a session moved by someone who cannot read it runs as on the
     target, and who is told it moved: whoever started it (None: nobody)."""
@@ -718,7 +741,8 @@ def owes(runner) -> tuple[int, list[dict]]:
     # behind: nothing is owed for it (`handoff.settle_superseded`).
     rows = SessionHandoff.objects.filter(source_runner=runner).exclude(handoff.bound_task_q(same_session=True))
     owed = rows.filter(Q(settled_at__isnull=True) | Q(close_status=SessionHandoff.PENDING)).count()
-    left = [{"session_id": str(h.session_id), "why": h.close_error}
+    # The handoff's id (no content) is what its retry takes (`may_retry_restore`).
+    left = [{"session_id": str(h.session_id), "handoff_id": str(h.pk), "why": h.close_error}
             for h in rows.filter(close_status=SessionHandoff.KEPT)]
     return owed, left
 

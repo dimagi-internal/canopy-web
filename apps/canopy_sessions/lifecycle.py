@@ -83,11 +83,13 @@ RESET = "session.reset"
 CONTENT_DELETED = "session.content_deleted"
 FORKED = "session.forked"
 TRANSFERRED = "session.transferred"
+#: A handoff's snapshot put into the session again (`handoff.restore_late`), by whom.
+RESTORE_RETRIED = "session.restore_retried"
 
 KINDS = (CREATED, CLOSED, CLOSE_REQUESTED, STOP_REQUESTED, ARCHIVED, UNARCHIVED, DELETED, MOVED, SLACK_BOUND,
          SLACK_DETACHED, SLACK_REBOUND, PARTICIPANT_ADDED, PARTICIPANT_REMOVED,
          PARTICIPANT_ROLE_CHANGED, SHARING_CHANGED, SENSITIVITY_CHANGED, RESET, CONTENT_DELETED, FORKED,
-         TRANSFERRED)
+         TRANSFERRED, RESTORE_RETRIED)
 
 #: Where a session keeps its Slack thread (`apps.slack.services.SLACK_THREAD_KEY`;
 #: this app knows no Slack, so the key is repeated, as `audience.py` does).

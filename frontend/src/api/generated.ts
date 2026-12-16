@@ -53330,6 +53330,11 @@ export interface components {
             /** Session Id */
             readonly session_id: string;
             /**
+             * Handoff Id
+             * @default
+             */
+            readonly handoff_id: string;
+            /**
              * Why
              * @default
              */
