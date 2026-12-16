@@ -8,6 +8,10 @@ Nothing else creates an `Activity` row (`apps/workspaces/tests/test_workspace_he
 metric means: add a kind to `activity.KINDS`, emit it where the thing happens, read
 it in `apps/events/analytics.py`.
 
+The one other stream is the browser's UI analytics (pages and app opens, § UI
+analytics below). It goes to Umami, never to `Activity`, and nothing in
+`apps/events` reads it.
+
 ## The pieces
 
 - `Activity` (`apps/events/models.py`): an append-only fact with the workspace
@@ -143,3 +147,70 @@ counted from them null), then `/health/setup?agents=…` (`health.setup_of`, at 
 `HEALTH_SETUP_MAX` slugs, in `api_workspace_health.py`) in batches
 (`pages/health/useAgentSetup.ts`), each row filling as its read lands. A plain
 `/health` still answers everything in one read, for MCP callers.
+
+## UI analytics (Umami)
+
+The fact log above covers turns, chats and settings, and `EngagementEvent` "viewed"
+covers only projects and huddles. Neither shows how people move through the web
+app: which pages they open, which workspace apps they use, and where they stop.
+For that, the browser sends page views and two app events to **canopy-web's own
+website on the self-hosted Umami** (`labs.connect.dimagi.com/umami`). Umami is
+run by connect-labs, as the stack in its infra/labs-audit-analytics.yml, with
+the upgrade runbook in its infra README under "Upgrading Umami". This is a
+separate store from `Activity`, and canopy never reads it back.
+
+**Code:** `frontend/src/lib/uiAnalytics.ts` (the only place that decides what leaves
+the browser). `main.tsx` passes it the router (`trackRouter`), `AuthProvider`
+switches it on (`configureUiAnalytics`), and `workspaceApps/AppFrame.tsx` sends the
+app events. Tests: `lib/uiAnalytics.test.ts` and `tests/test_ui_analytics.py`.
+
+**What is sent**, as an Umami `event` beacon `POST`ed to `<host>/api/send`:
+- **Page view, for each navigation.** `url` is the matched route **template**,
+  e.g. `/w/{workspace}/sessions/{id}` or `/w/{workspace}/apps/{appKey}/{page}`.
+  Every route parameter is templated, including the workspace. An optional
+  segment that is absent is dropped. A page the router does not match is sent
+  as `/{unmatched}`. A change to the query string alone, such as an app writing
+  its params into the URL, does not count as a page view.
+- **`app-open`** `{workspace, app, surface}`: the first page of an app that a
+  given frame shows.
+- **`app-page`** `{workspace, app, page, surface}`: every app page the frame
+  shows. `surface` is `member`, `preview`, `public`, `link`, `extension` (the
+  browser extension's panel) or `embed` (a host site).
+- **Who:** `id` is the canopy user id (`/api/me/`'s `user_id`). Umami stores it as
+  the session's distinct id.
+- **Referrer:** for the first page view, another site's origin only
+  (`https://mail.google.com/`). A canopy referrer is never sent. Each later page
+  view carries the previous page's template.
+- Also the hostname, browser language and screen size. Umami derives the browser,
+  OS, device and country from the request.
+
+**What is never sent:** the raw path, the query string, the hash, the page title,
+an email or a name, an app's page params or data, or anything a person typed.
+No Umami script runs on canopy's origin. The module `fetch`es the beacon itself
+with `credentials: 'omit'`, so the analytics host can never run code inside
+canopy. No session replay and no heatmaps (no Umami recorder).
+
+**Apps are reported by the parent.** A workspace app runs in the opaque-origin
+sandbox (`connect-src 'none'`; see workspace-apps.md), and there is no tracker
+inside it. `AppFrame` is the one component that draws an app page on every
+surface, the extension panel included. It reports the page it shows.
+
+**Signed-out visitors are not tracked.** Analytics switches on only from
+`/api/me/`. A public app page or a share link opened without a session sends
+nothing.
+
+**CSP:** canopy's SPA sends no `Content-Security-Policy` beyond `frame-ancestors`
+on the extension panel. There is no `script-src`/`connect-src` to widen, and no
+script is loaded from Umami. If a CSP is added to the shell, its `connect-src`
+must name the Umami origin. The dynamic-view frame's `connect-src 'none'` stays
+as it is.
+
+**Turning it off:** set `UMAMI_HOST_URL` or `UMAMI_WEBSITE_ID` to empty (prod:
+the `Environment` block in `deploy/aws/canopy-web.cfn.yaml`) and deploy.
+`/api/me/` then returns `ui_analytics: null`, and the browser drops its queue
+and sends nothing.
+
+**Reading it:** sign in to Umami through labs (`/labs/admin/analytics/umami/`) and
+open the `canopy-web` website. The Pages report lists templates. Events lists
+`app-open`/`app-page`, broken down by their properties. Sessions are keyed by
+canopy user id. A user id maps to a person in canopy's admin.

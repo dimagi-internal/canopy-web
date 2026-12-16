@@ -24644,6 +24644,25 @@ export interface components {
              * @default true
              */
             readonly passkeys_here: boolean;
+            /** @description Where the browser sends page views and app events, as route templates with your user id and nothing else about you. Null when UI analytics is off (UMAMI_HOST_URL or UMAMI_WEBSITE_ID empty): the browser sends nothing. */
+            readonly ui_analytics?: components["schemas"]["UiAnalyticsOut"] | null;
+        };
+        /**
+         * UiAnalyticsOut
+         * @description Where this browser sends its page views and app events (docs/architecture/analytics.md
+         *     § UI analytics). Neither value is a secret.
+         */
+        readonly UiAnalyticsOut: {
+            /**
+             * Host Url
+             * @description The Umami server, e.g. https://labs.connect.dimagi.com/umami.
+             */
+            readonly host_url: string;
+            /**
+             * Website Id
+             * @description canopy-web's website on that server.
+             */
+            readonly website_id: string;
         };
         /**
          * PresencePreferenceOut

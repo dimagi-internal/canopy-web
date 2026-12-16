@@ -61,6 +61,14 @@ class UserRefOut(StrictModel):
     display_name: str | None = None
 
 
+class UiAnalyticsOut(StrictModel):
+    """Where this browser sends its page views and app events (docs/architecture/analytics.md
+    § UI analytics). Neither value is a secret."""
+
+    host_url: str = Field(description="The Umami server, e.g. https://labs.connect.dimagi.com/umami.")
+    website_id: str = Field(description="canopy-web's website on that server.")
+
+
 class MeOut(StrictModel):
     """Response for /api/me/."""
 
@@ -109,6 +117,14 @@ class MeOut(StrictModel):
             "token (the Canopy Runner desktop app signs in that way): a step-up or an "
             "approval is refused on one, so the app hands the passkey to the person's "
             "browser instead of asking for it."
+        ),
+    )
+    ui_analytics: UiAnalyticsOut | None = Field(
+        default=None,
+        description=(
+            "Where the browser sends page views and app events, as route templates "
+            "with your user id and nothing else about you. Null when UI analytics is "
+            "off (UMAMI_HOST_URL or UMAMI_WEBSITE_ID empty): the browser sends nothing."
         ),
     )
 

@@ -4,6 +4,7 @@ sessions are filed. Served under `/api/me/…`; it reads the contacts, realtime,
 sessions apps, so it sits with the tokens (the person's own credentials), above `common`."""
 from __future__ import annotations
 
+from django.conf import settings
 from django.http import HttpRequest
 from ninja import Router
 from ninja.errors import HttpError
@@ -13,6 +14,7 @@ from apps.api.route_gates import gate
 from apps.canopy_sessions import filing
 from apps.common.schemas import (
     MeOut,
+    UiAnalyticsOut,
     PresencePreferenceIn,
     PresencePreferenceOut,
     RunnerAppChoice,
@@ -63,7 +65,15 @@ def me(request: HttpRequest) -> MeOut:
         memory_paused=memory_paused,
         passkeys_here=not is_machine(request),
         landing=wsvc.app_landing(user),
+        ui_analytics=ui_analytics(),
     )
+
+
+def ui_analytics() -> UiAnalyticsOut | None:
+    """canopy-web's Umami website, or None when either setting is empty (off)."""
+    if not (settings.UMAMI_HOST_URL and settings.UMAMI_WEBSITE_ID):
+        return None
+    return UiAnalyticsOut(host_url=settings.UMAMI_HOST_URL, website_id=settings.UMAMI_WEBSITE_ID)
 
 
 # --- /me/presence-preference/ (auth) ----------------------------

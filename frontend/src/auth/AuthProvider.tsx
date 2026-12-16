@@ -4,6 +4,7 @@ import { isLoginBounceInFlight, noteAuthSucceeded } from '@/api/client.v2'
 import { getMe, type MeOut as MeResponse } from '@/api/me'
 import { currentNext, loginHref } from './loginHref'
 import { setSessionPasskeys } from './passkeyHere'
+import { configureUiAnalytics } from '@/lib/uiAnalytics'
 import { CanopyWordmark } from '@/brand/CanopyWordmark'
 import { isScopedViewerPath } from '@/lib/scopedLinks'
 import { VaultSetupGate } from '@/vault/VaultSetupGate'
@@ -67,9 +68,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // A token-minted session (the Runner app's) can never use a passkey:
           // every passkey moment on it is handed to the browser (passkeyHere.ts).
           setSessionPasskeys(me.passkeys_here !== false)
+          // UI analytics (lib/uiAnalytics.ts): on when the server names a website, keyed by user id.
+          configureUiAnalytics(me.ui_analytics, me.user_id)
           setState({ status: 'authenticated', user: me })
-        } else setState({ status: 'anonymous', user: null })
+        } else {
+          configureUiAnalytics(null, null) // signed out: nothing is sent
+          setState({ status: 'anonymous', user: null })
+        }
       } catch {
+        configureUiAnalytics(null, null)
         if (!cancelled) setState({ status: 'anonymous', user: null })
       }
     }
