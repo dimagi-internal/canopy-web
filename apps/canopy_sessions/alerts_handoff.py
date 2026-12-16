@@ -36,8 +36,12 @@ WINDOW = dt.timedelta(days=14)
 
 
 def _left_open(now):
+    # Past `WINDOW` a left-open task is history — unless its box is leaving: `runner_leave.owes`
+    # counts a kept task however old, so it holds that machine, and this alert's "Close it
+    # anyway" is the only way to let it go (the fleet's alert sends the person here).
     return (SessionHandoff.objects
-            .filter(created_at__gte=now - WINDOW)
+            .filter(Q(created_at__gte=now - WINDOW)
+                    | Q(close_status=SessionHandoff.KEPT, source_runner__leave__isnull=False))
             .filter(Q(close_status=SessionHandoff.KEPT)
                     | (Q(close_status=SessionHandoff.PENDING) & ~Q(close_error="")))
             .select_related("session", "source_runner", "target_runner"))

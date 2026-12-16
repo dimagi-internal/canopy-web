@@ -459,7 +459,8 @@ def notify_users(alert: Alert, users, *, by=None, ask: str = "") -> int:
     html = ((f"<p>{escape(_who(by))} asked you to look at this.</p>" if by is not None else "")
             + (f"<p>{escape(ask)}</p>" if ask else "")
             + f"<p><strong>{escape(alert.title)}</strong></p>"
-            + (f"<p>{escape(alert.body)}</p>" if alert.body else "")
+            # A body may be several lines (a list of sessions): keep its breaks.
+            + (f"<p>{escape(alert.body).replace(chr(10), '<br>')}</p>" if alert.body else "")
             + _button(link, "Open in Canopy"))
 
     reached: list[int] = []

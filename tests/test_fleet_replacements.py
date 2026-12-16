@@ -534,3 +534,30 @@ def test_a_leave_names_only_the_sessions_its_reader_may_read(w):
     rows = {s["session_id"]: s for s in w.c.get(f"/api/harness/runners/{w.old[0].pk}/leave").json()["sessions"]}
     assert (rows[str(mine.pk)]["title"], rows[str(mine.pk)]["workspace"]) == ("mine", "dimagi")
     assert (rows[str(theirs.pk)]["title"], rows[str(theirs.pk)]["workspace"]) == ("", "")
+
+
+def test_the_alert_names_each_session_holding_work_and_how_to_settle_it(w, aws):
+    """The email said only "4 moved sessions left work here": the owner could not tell which,
+    or what to do. The alert names each, with why and a link, and the task's own alert stays
+    up however old it is while it holds the machine (its "Close it anyway" settles it)."""
+    from apps.canopy_sessions import alerts_handoff
+
+    s, _ = w.session(w.old[0], "export-audit")
+    w.starting()
+    w.machine(NEW)
+    w.tick()
+    w.tick()
+    assert RunnerBinding.objects.get(session=s).runner_id != w.old[0].pk
+    why = "left open: a sensitive conversation's work is never packed, so this task holds the only copy"
+    SessionHandoff.objects.update(settled_at=timezone.now(), close_status=SessionHandoff.KEPT, close_error=why,
+                                  created_at=timezone.now() - alerts_handoff.WINDOW * 2)
+    w.tick()
+    assert "1 moved session left work here" in w.row().problem
+    (raised,) = alert.reconcile(timezone.now() + alert.STUCK_AFTER + dt.timedelta(minutes=1))
+    assert raised.body.startswith(w.row().problem)
+    assert '"export-audit"' in raised.body and why in raised.body
+    assert f"/sessions/{s.pk}" in raised.body and "Close it anyway" in raised.body
+    (left_open,) = alerts_handoff.reconcile(timezone.now())
+    assert "export-audit" in left_open.title, "past its window, it still holds a leaving machine"
+    RunnerLeave.objects.all().delete()
+    assert alerts_handoff.reconcile(timezone.now()) == [], "with no leave, an old one is history"
