@@ -341,7 +341,7 @@ class TurnConnectionsOut(StrictModel):
                     "from `connections/{provider}/temporary`, not through the sealed route.")
 
 
-class McpServerOut(StrictModel):
+class TurnMcpServerOut(StrictModel):
     name: str = Field(description="`<provider>-<server>`, e.g. `google-drive`: the harness's server name, so its "
                                   "tools are `mcp__<name>__<tool>`.")
     provider: str
@@ -354,7 +354,7 @@ class McpServerOut(StrictModel):
 
 
 class TurnMcpOut(StrictModel):
-    servers: list[McpServerOut] = Field(
+    servers: list[TurnMcpServerOut] = Field(
         description="The MCP servers this turn's agent is given with the connections it can use, generated from "
                     "the providers' catalogs and the lends (docs/design/connection-mcp.md). No token: the box "
                     "holds it, and the harness reads it with `canopy cred connection-token <provider> --agent "

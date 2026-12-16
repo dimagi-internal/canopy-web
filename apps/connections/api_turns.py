@@ -24,7 +24,7 @@ from apps.harness.runner_queries import runner_or_404
 
 from . import mcp_manifest, proofs, providers, services, temporary, tokens
 from .problems import problem_for, problem_for_wire
-from .schemas import ConnectionMaterialOut, McpServerOut, TemporaryTokenOut, TurnConnectionsOut, TurnMcpOut
+from .schemas import ConnectionMaterialOut, TurnMcpServerOut, TemporaryTokenOut, TurnConnectionsOut, TurnMcpOut
 from .wire import WireError
 
 router = Router(tags=["connections"])
@@ -86,7 +86,7 @@ def turn_connection_mcp(request: HttpRequest, runner_id: uuid.UUID, turn_id: uui
                                          owner=f"agent:{agent.slug}", account_label="", workspace=None),
                         "mcp_manifest", turn=str(turn.pk), servers=",".join(e.name for e in entries),
                         classes=";".join(f"{e.name}={','.join(e.tool_classes)}" for e in entries))
-    return TurnMcpOut(servers=[McpServerOut(name=e.name, provider=e.provider, server=e.server, url=e.url,
+    return TurnMcpOut(servers=[TurnMcpServerOut(name=e.name, provider=e.provider, server=e.server, url=e.url,
                                             allowed_tools=list(e.allowed_tools), denied_tools=list(e.denied_tools),
                                             tool_classes=list(e.tool_classes), account_label=e.account_label)
                                for e in entries])

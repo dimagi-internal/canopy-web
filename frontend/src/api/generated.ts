@@ -44629,45 +44629,38 @@ export interface components {
              */
             readonly visibility: "workspace" | "personal";
         };
-        /** McpServerOut */
+        /**
+         * McpServerOut
+         * @description One MCP server in the directory: a workspace project serving its own tools.
+         *     Listed so a person or agent can decide to add it; nothing adds it for them.
+         */
         readonly McpServerOut: {
-            /**
-             * Name
-             * @description `<provider>-<server>`, e.g. `google-drive`: the harness's server name, so its tools are `mcp__<name>__<tool>`.
-             */
+            /** Name */
             readonly name: string;
-            /** Provider */
-            readonly provider: string;
-            /**
-             * Server
-             * @description The server's key in the provider's catalog (`gmail`, `drive`, …).
-             */
-            readonly server: string;
-            /**
-             * Url
-             * @description The server to connect to (its no-confirmation variant when it has one).
-             */
+            /** Address */
+            readonly address: string;
+            /** Workspace */
+            readonly workspace: string;
+            /** Workspace Name */
+            readonly workspace_name: string;
+            /** Title */
+            readonly title: string;
+            /** Description */
+            readonly description: string;
+            /** Kind */
+            readonly kind: string;
+            /** Steward Slug */
+            readonly steward_slug: string;
+            /** Url */
             readonly url: string;
-            /**
-             * Allowed Tools
-             * @description Tools the agent is given.
-             */
-            readonly allowed_tools: readonly string[];
-            /**
-             * Denied Tools
-             * @description The server's other tools, for the harness to refuse.
-             */
-            readonly denied_tools: readonly string[];
-            /**
-             * Tool Classes
-             * @description The classes the agent is given (`read`, `change`, `delete`, `reach`).
-             */
-            readonly tool_classes: readonly string[];
-            /**
-             * Account Label
-             * @description Whose account it is, for display.
-             */
-            readonly account_label: string;
+            /** Add Command */
+            readonly add_command: string;
+            /** Project Url */
+            readonly project_url: string;
+            /** Published At */
+            readonly published_at?: string | null;
+            /** Bytes */
+            readonly bytes?: number | null;
         };
         /**
          * ProjectBoxOwnerOut
@@ -51122,7 +51115,47 @@ export interface components {
              * Servers
              * @description The MCP servers this turn's agent is given with the connections it can use, generated from the providers' catalogs and the lends (docs/design/connection-mcp.md). No token: the box holds it, and the harness reads it with `canopy cred connection-token <provider> --agent <slug> --mcp-headers`. Empty for most agents.
              */
-            readonly servers: readonly components["schemas"]["McpServerOut"][];
+            readonly servers: readonly components["schemas"]["TurnMcpServerOut"][];
+        };
+        /** TurnMcpServerOut */
+        readonly TurnMcpServerOut: {
+            /**
+             * Name
+             * @description `<provider>-<server>`, e.g. `google-drive`: the harness's server name, so its tools are `mcp__<name>__<tool>`.
+             */
+            readonly name: string;
+            /** Provider */
+            readonly provider: string;
+            /**
+             * Server
+             * @description The server's key in the provider's catalog (`gmail`, `drive`, …).
+             */
+            readonly server: string;
+            /**
+             * Url
+             * @description The server to connect to (its no-confirmation variant when it has one).
+             */
+            readonly url: string;
+            /**
+             * Allowed Tools
+             * @description Tools the agent is given.
+             */
+            readonly allowed_tools: readonly string[];
+            /**
+             * Denied Tools
+             * @description The server's other tools, for the harness to refuse.
+             */
+            readonly denied_tools: readonly string[];
+            /**
+             * Tool Classes
+             * @description The classes the agent is given (`read`, `change`, `delete`, `reach`).
+             */
+            readonly tool_classes: readonly string[];
+            /**
+             * Account Label
+             * @description Whose account it is, for display.
+             */
+            readonly account_label: string;
         };
         /** TemporaryTokenOut */
         readonly TemporaryTokenOut: {
