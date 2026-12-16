@@ -7353,6 +7353,7 @@ export interface paths {
         /**
          * Renew a test person
          * @description Push its expiry out to `expires_in_days` from now (default 30, at most 90); its token's too.
+         *     Like making one, never with a caller, act-as or OAuth token.
          */
         readonly post: operations["renew_test_person"];
         readonly delete?: never;
