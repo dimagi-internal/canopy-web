@@ -195,11 +195,9 @@ def jwks_url() -> str:
 
 
 def _signing_key():
-    from cryptography.hazmat.primitives import serialization
-
     pem = (getattr(settings, "CANOPY_HOST_SIGNING_KEY", "") or "").strip()
     if pem and pem != "PLACEHOLDER":
-        return serialization.load_pem_private_key(pem.encode(), password=None)
+        return client_identity.parse_pem(pem)  # cached: an RSA-4096 parse is ~200 ms
     if not getattr(settings, "CANOPY_OAUTH_EPHEMERAL_KEYS", False):
         return None
     with _lock:
