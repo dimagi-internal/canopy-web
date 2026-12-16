@@ -38,6 +38,41 @@ def test_claude_md_holds_no_history():
     )
 
 
+ENTRY_CEILING = 450
+
+
+def _entries(text: str) -> list[tuple[int, str]]:
+    """Each top-level bullet or paragraph with its first line number; fenced code is skipped."""
+    out, cur, start, fenced = [], [], 0, False
+    for n, line in enumerate(text.splitlines(), 1):
+        if line.startswith("```"):
+            fenced = not fenced
+            continue
+        new = not line.strip() or line.startswith(("- ", "* ", "#", "> ")) or fenced
+        if new and cur:
+            out.append((start, " ".join(cur)))
+            cur = []
+        if line.strip() and not fenced and not line.startswith("#"):
+            if not cur:
+                start = n
+            cur.append(line.strip())
+    if cur:
+        out.append((start, " ".join(cur)))
+    return out
+
+
+def test_every_claude_md_entry_is_one_rule_and_a_pointer():
+    long = [
+        f"  line {n}: {len(entry):,} chars: {entry[:80]}…"
+        for n, entry in _entries(CLAUDE_MD.read_text(encoding="utf-8"))
+        if len(entry) > ENTRY_CEILING
+    ]
+    assert not long, (
+        f"A CLAUDE.md entry over {ENTRY_CEILING} chars:\n" + "\n".join(long)
+        + "\nKeep one rule + its pointer in ≤ 2 lines; detail goes in docs/architecture/<topic>.md."
+    )
+
+
 ARCH = CLAUDE_MD.parent / "docs" / "architecture"
 TOPIC_DOC_CEILING = 50_000
 # A topic doc that genuinely must stay whole: {"name.md": "why it cannot be split"}. Empty on purpose;
