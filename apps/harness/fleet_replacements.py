@@ -502,14 +502,22 @@ def _scaled(fleet: RunnerFleet, was: int, to: int, **meta) -> None:
 
 def _remove_idle(view: View) -> tuple[list[str], bool]:
     """Start emptying one machine that has had nothing to do for a while, above
-    `min_members`: one with the fewest open chats to move, then the one idle longest."""
+    `min_members`: one with the fewest open chats to move, then the one idle longest.
+    Not age: the oldest goes first only by `rotate_after_hours` (`_note_due`).
+
+    Never while a machine of the fleet holds work a move left behind (`_kept_work`):
+    that machine cannot be emptied until a person settles it, and emptying ANOTHER
+    one instead only moves every session onto it and back again. Nor one that still
+    owes a transfer (`_owes`): its drain could not finish either."""
     from .fleets import idle_stop_after  # noqa: PLC0415 — fleets imports this module
 
     fleet = view.fleet
     if (view.starving or fleet.group_problem or not view.settled() or FleetHold.is_held()
             or view.group["desired"] <= fleet.min_members):
         return [], False
-    idle = [i for i in view.in_service if _idle_target(view, i)]
+    if any(_kept_work(view.machines.get(i, [])) for i in view.in_service):
+        return [], False
+    idle = [i for i in view.in_service if not _owes(view.machines.get(i, [])) and _idle_target(view, i)]
     if not idle:
         return [], False
 
@@ -597,6 +605,20 @@ def _held_work(runners: list[Runner]) -> str:
                 claimed_by=r, status__in=list(EXECUTING)).exists()):
             return f"{r.workspace_id} is on hold, and its sessions here cannot move until it is settled"
     return ""
+
+
+def _kept_work(runners: list[Runner]) -> bool:
+    """A moved session left work on one of these runners that exists nowhere else."""
+    from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
+
+    return any(runner_leave.owes(r)[1] for r in runners)
+
+
+def _owes(runners: list[Runner]) -> bool:
+    """One of these runners still has a transfer to pack or close, or work kept."""
+    from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
+
+    return any(owed or left for owed, left in map(runner_leave.owes, runners))
 
 
 def _open(r: Runner) -> int:

@@ -11,7 +11,8 @@ working runner), canopy-web holds it, and the TARGET runner unpacks it before th
 agent looks:
 
 * the branch and HEAD sha;
-* local-only commits (`git bundle`, HEAD not on any remote-tracking ref);
+* local-only commits (`git bundle` of HEAD against origin's default branch, so a
+  commit whose remote branch was deleted after a squash merge still travels);
 * the staged and the unstaged diff, separately, so the index comes back too;
 * untracked, non-ignored files — never an ignored one, and never one whose name
   says it is a secret (`.env`, keys), which is skipped and NAMED;
@@ -126,6 +127,17 @@ def normalize_remote(url: str) -> str:
     return u.lower()
 
 
+def _default_branch_ref(worktree: Path) -> str:
+    """origin's default branch as this clone knows it (`origin/HEAD`, else main or
+    master), "" when it has none. The one remote ref a merge never deletes."""
+    ref = _out(worktree, "symbolic-ref", "-q", "refs/remotes/origin/HEAD", check=False)
+    for cand in (ref, "refs/remotes/origin/main", "refs/remotes/origin/master"):
+        if cand and _git(worktree, "rev-parse", "-q", "--verify", f"{cand}^{{commit}}",
+                         check=False).returncode == 0:
+            return cand
+    return ""
+
+
 def capture(worktree: Path, *, transcript: Path | None = None,
             max_bytes: int = MAX_ARCHIVE_BYTES) -> tuple[bytes, dict]:
     """Pack `worktree`'s work. Returns (archive bytes, manifest).
@@ -148,6 +160,12 @@ def capture(worktree: Path, *, transcript: Path | None = None,
     upstream = _out(worktree, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}",
                     check=False) if branch else ""
     local = int(_out(worktree, "rev-list", "--count", "HEAD", "--not", "--remotes") or 0)
+    # What the bundle carries: every commit not on origin's DEFAULT branch, not just
+    # the ones on no remote-tracking ref. A branch pushed, merged by squash and then
+    # deleted on origin leaves a stale `origin/<branch>` here: its commits look
+    # pushed, are on origin no more, and the target could not get them.
+    base = _default_branch_ref(worktree)
+    carried = int(_out(worktree, "rev-list", "--count", "HEAD", "--not", base) or 0) if base else local
 
     staged = _git(worktree, "diff", "--cached", "--binary", text=False).stdout
     unstaged = _git(worktree, "diff", "--binary", text=False).stdout
@@ -176,6 +194,7 @@ def capture(worktree: Path, *, transcript: Path | None = None,
         "head": head,
         "upstream": upstream,
         "local_commits": local,
+        "carried_commits": carried,
         "staged_files": staged_files,
         "unstaged_files": unstaged_files,
         "untracked_files": untracked,
@@ -189,8 +208,9 @@ def capture(worktree: Path, *, transcript: Path | None = None,
 
     with tempfile.TemporaryDirectory(prefix="canopy-handoff-") as tmp:
         bundle = Path(tmp) / "local.bundle"
-        if local:
-            _git(worktree, "bundle", "create", str(bundle), "HEAD", "--not", "--remotes")
+        if carried:
+            _git(worktree, "bundle", "create", str(bundle), "HEAD", "--not",
+                 *([base] if base else ["--remotes"]))
 
         def pack(with_transcript: bool) -> bytes:
             buf = io.BytesIO()
@@ -221,6 +241,13 @@ def capture(worktree: Path, *, transcript: Path | None = None,
 
         has_transcript = transcript is not None and Path(transcript).is_file()
         archive = pack(has_transcript)
+        if len(archive) > max_bytes and base and carried > local:
+            # Too big carrying the whole branch: carry only what is on no remote ref.
+            bundle.unlink(missing_ok=True)
+            if local:
+                _git(worktree, "bundle", "create", str(bundle), "HEAD", "--not", "--remotes")
+            manifest["carried_commits"] = local
+            archive = pack(has_transcript)
         if len(archive) > max_bytes and has_transcript:
             manifest["transcript_dropped"] = "the transcript did not fit under the size cap"
             archive, has_transcript = pack(False), False
@@ -313,10 +340,16 @@ def _restore(worktree: Path, manifest: dict, members: dict, report: dict, env) -
         with tempfile.NamedTemporaryFile(suffix=".bundle", delete=False) as fh:
             fh.write(bundle)
         try:
-            _git(worktree, "fetch", "--quiet", fh.name, "HEAD")
+            if _git(worktree, "fetch", "--quiet", fh.name, "HEAD", check=False).returncode != 0:
+                # The bundle's base (a commit on origin) is not in a shallow clone:
+                # deepen it, then the bundle applies.
+                _deepen(worktree, head, env, report)
+                _git(worktree, "fetch", "--quiet", fh.name, "HEAD")
         finally:
             os.unlink(fh.name)
-    if _git(worktree, "cat-file", "-e", f"{head}^{{commit}}", check=False).returncode != 0:
+    if not _has_commit(worktree, head):
+        _deepen(worktree, head, env, report)
+    if not _has_commit(worktree, head):
         raise SnapshotError(f"commit {head[:12]} is neither on origin nor in the snapshot")
 
     if branch:
@@ -367,6 +400,28 @@ def _restore(worktree: Path, manifest: dict, members: dict, report: dict, env) -
     if _diff_sha(worktree) != manifest.get("diff_sha256"):
         report["mismatch"].append({"what": "diff"})
     report["ok"] = not report["mismatch"]
+
+
+def _has_commit(worktree: Path, sha: str) -> bool:
+    return _git(worktree, "cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode == 0
+
+
+def _deepen(worktree: Path, head: str, env, report: dict) -> None:
+    """Get `head` from origin into a clone that does not have it yet. A plain `fetch`
+    does not: a SHALLOW clone (a cloud box clones with little history) never reaches
+    a commit older than its cut, even one that is on origin's main. So ask origin for
+    the commit itself, and failing that, for the whole history."""
+    if _has_commit(worktree, head):
+        return
+    if _git(worktree, "fetch", "--quiet", "origin", head, env=env, check=False).returncode == 0 \
+            and _has_commit(worktree, head):
+        report["notes"].append(f"fetched {head[:12]} from origin by its sha (this clone is shallow)")
+        return
+    if _out(worktree, "rev-parse", "--is-shallow-repository", check=False) == "true":
+        if _git(worktree, "fetch", "--quiet", "--unshallow", "origin", env=env, timeout=600,
+                check=False).returncode == 0:
+            report["notes"].append("fetched this clone's full history from origin to reach "
+                                   f"{head[:12]}")
 
 
 def marker_path(worktree: Path) -> Path | None:

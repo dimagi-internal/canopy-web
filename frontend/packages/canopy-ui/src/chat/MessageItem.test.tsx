@@ -68,6 +68,34 @@ describe("MessageItem — a line no person typed", () => {
     expect(row.hasAttribute("open")).toBe(false);
   });
 
+  it("shows a move as one line, with the agent's brief folded behind it", () => {
+    render(<MessageItem message={automatic(
+      "<!-- canopy:moved -->\nMoved to a new machine in dimagi-fleet-1 (0ae8ed) while the old one is replaced. Your work came with it.\n\n**This conversation has moved from dimagi-fleet-1-045459acadd351330 to dimagi-fleet-1-0ae8edb64bda2e39b.**\n\nVerify the state below yourself.",
+      { record: { turn_origin: "human", prompt_source: "sdk" } },
+    )} />);
+    expect(screen.getByTestId("moved-notice").textContent).toBe(
+      "Moved to a new machine in dimagi-fleet-1 (0ae8ed) while the old one is replaced. Your work came with it.");
+    const brief = screen.getByTestId("moved-brief");
+    expect(brief.tagName).toBe("DETAILS");
+    expect(brief.hasAttribute("open")).toBe(false);
+    expect(brief.textContent).toContain("What the agent was told");
+    expect(brief.textContent).toContain("dimagi-fleet-1-045459acadd351330");
+    expect(screen.queryByTestId("automatic-row")).toBeNull();
+    expect(screen.queryByTestId("message-row")).toBeNull();
+    expect(screen.getByTestId("moved-row").textContent).not.toContain("canopy:moved");
+  });
+
+  it("folds an older move's whole prompt behind a short line", () => {
+    render(<MessageItem message={automatic("**This conversation has moved from a to b.**\n\nThe conversation above was carried over.")} />);
+    expect(screen.getByTestId("moved-notice").textContent).toBe("Moved to another machine.");
+    expect(screen.getByTestId("moved-brief").textContent).toContain("carried over");
+  });
+
+  it("never draws a person's own line as a move", () => {
+    render(<MessageItem message={{ ...userRow({}), plaintext: "<!-- canopy:moved -->\nhi" }} />);
+    expect(screen.queryByTestId("moved-row")).toBeNull();
+  });
+
   it("leaves a line without the server's flag as the person's own bubble", () => {
     render(<MessageItem message={{ ...userRow({ record: { meta: true } }), plaintext: "hello" }} />);
     expect(screen.queryByTestId("automatic-row")).toBeNull();

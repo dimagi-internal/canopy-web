@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { AlertTriangle, Bot, ChevronRight, OctagonX } from "lucide-react";
+import { AlertTriangle, ArrowRightLeft, Bot, ChevronRight, OctagonX } from "lucide-react";
 
 import type { Message, MessageAuthor } from "./protocol";
 import { isMine } from "./identity";
@@ -191,6 +191,8 @@ export function MessageItem({
   // Kept on the right — it IS input to the agent — but never in the person's
   // own bubble, which read as them having said it.
   if (message.role === "user" && message.automatic) {
+    const moved = describeMove(message.plaintext);
+    if (moved) return <MovedRow message={message} moved={moved} renderMarkdown={renderMarkdown} />;
     return <AutomaticRow message={message} forceOpen={forceToolOpen} renderMarkdown={renderMarkdown} />;
   }
 
@@ -362,6 +364,69 @@ export function describeAutomatic(message: Message): { label: string; text: stri
     return { label: "Skill instructions", text, collapsed: true };
   }
   return { label: "Sent automatically", text, collapsed: countLines(text) > AUTOMATIC_OPEN_LINES };
+}
+
+/** How a move's prompt starts (`apps/canopy_sessions/handoff.py::MOVE_MARK`); the
+ *  line after it is the one the person reads. Keep the two in step. */
+export const MOVE_MARK = "<!-- canopy:moved -->";
+/** How a move's prompt started before it carried a line for the person. */
+const OLDER_MOVE_OPENINGS = ["**This conversation has moved from ", "**This session has been transferred from "];
+
+/** A move's prompt, split into the one line the person reads and the brief the
+ *  agent was given; null for any other line. */
+export function describeMove(text: string): { notice: string; brief: string } | null {
+  if (text.startsWith(MOVE_MARK)) {
+    const rest = text.slice(MOVE_MARK.length).replace(/^\s*\n/, "");
+    const cut = rest.indexOf("\n\n");
+    const notice = (cut === -1 ? rest : rest.slice(0, cut)).trim();
+    const brief = cut === -1 ? "" : rest.slice(cut + 2).trim();
+    return { notice: notice || "Moved to another machine.", brief };
+  }
+  if (OLDER_MOVE_OPENINGS.some((o) => text.startsWith(o))) {
+    return { notice: "Moved to another machine.", brief: text };
+  }
+  return null;
+}
+
+/**
+ * The conversation moved to another machine. The person reads one line; the
+ * brief the agent was given (machine names, the restore check, a recap) is
+ * folded behind "What the agent was told", never drawn as if they had typed it.
+ */
+function MovedRow({
+  message,
+  moved,
+  renderMarkdown,
+}: {
+  message: Message;
+  moved: { notice: string; brief: string };
+  renderMarkdown: RenderMarkdown;
+}) {
+  return (
+    <div
+      className="my-2 flex min-w-0 flex-col items-center gap-0.5 text-center text-xs text-muted-foreground [overflow-wrap:anywhere]"
+      data-testid="moved-row"
+      data-turn-index={message.turn_index}
+      data-role={message.role}
+      role="status"
+    >
+      <span className="inline-flex items-center gap-1.5">
+        <ArrowRightLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span data-testid="moved-notice">{moved.notice}</span>
+      </span>
+      {moved.brief && (
+        <details className="group w-full max-w-[80%] text-left" data-testid="moved-brief">
+          <summary className="mx-auto flex w-fit cursor-pointer items-center gap-1 hover:text-foreground select-none list-none [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="h-3 w-3 transition-transform group-open:rotate-90" aria-hidden="true" />
+            What the agent was told
+          </summary>
+          <div className="mt-1.5 rounded-xl border border-dashed border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+            {renderMarkdown(moved.brief)}
+          </div>
+        </details>
+      )}
+    </div>
+  );
 }
 
 /**

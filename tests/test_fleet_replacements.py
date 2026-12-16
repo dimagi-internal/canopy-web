@@ -473,6 +473,39 @@ def test_a_machine_the_fleet_no_longer_needs_hands_its_open_chats_over_before_it
     assert {RunnerBinding.objects.get(session=s).runner_id for s in chats} == {w.old[0].pk}
 
 
+def test_idle_removal_does_not_empty_one_machine_onto_another_that_holds_kept_work(w, aws):
+    """Kept work pins its machine until a person settles it. Emptying the OTHER machine
+    onto it would move every session there and back for nothing."""
+    new = w.machine(NEW)
+    aws.desired = 2
+    moved, _ = w.session(new[0], "moved")
+    SessionHandoff.objects.create(session=moved, source_runner=w.old[0], target_runner=new[0],
+                                  source_session_key="moved", capture_status=SessionHandoff.CAPTURED,
+                                  restore_status=SessionHandoff.FAILED, close_status=SessionHandoff.KEPT,
+                                  settled_at=timezone.now())
+    late = dt.timedelta(minutes=31)
+    w.tick(late)
+    assert not Row.objects.filter(fleet=w.fleet, reason=Row.IDLE).exists()
+    assert RunnerBinding.objects.get(session=moved).runner_id == new[0].pk
+    # Settled (closed anyway): the fleet may shrink again.
+    SessionHandoff.objects.update(close_status=SessionHandoff.CLOSED)
+    w.tick(late)
+    assert Row.objects.filter(fleet=w.fleet, reason=Row.IDLE).exists()
+
+
+def test_idle_removal_skips_a_machine_still_owing_a_transfer(w, aws):
+    new = w.machine(NEW)
+    aws.desired = 2
+    moved, _ = w.session(new[0], "moved")
+    SessionHandoff.objects.create(session=moved, source_runner=w.old[0], target_runner=new[0],
+                                  source_session_key="moved", close_status=SessionHandoff.PENDING,
+                                  settled_at=timezone.now())
+    w.tick(dt.timedelta(minutes=31))
+    # OLD has fewer open chats, but its drain could not finish: NEW goes instead.
+    assert w.row(NEW).reason == Row.IDLE
+    assert not Row.objects.filter(fleet=w.fleet, instance_id=OLD).exists()
+
+
 # ---- who may, and what they see ------------------------------------------------------------------------
 
 def test_only_the_fleets_owner_replaces_or_reads(w):

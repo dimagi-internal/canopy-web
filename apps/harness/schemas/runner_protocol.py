@@ -212,6 +212,9 @@ class HandoffCapturedIn(Schema):
     #: What was packed (`runner/canopy_runner/canopy_runner/handoff.py::capture`).
     manifest: dict | None = None
     error: str = Field(default="", max_length=1000)
+    #: Not packed because there was nothing to pack: the source has no worktree for
+    #: the session at all. Its task then closes instead of being kept as the only copy.
+    nothing: bool = False
 
 
 class HandoffCloseIn(Schema):

@@ -1125,7 +1125,8 @@ class SessionHandoff(models.Model):
     three steps can fail on its own and each says so:
 
     * `capture_status` — did the SOURCE pack it? `unreachable` and `not_asked`
-      transfer with NO SNAPSHOT; `timed_out` means it never answered in time.
+      transfer with NO SNAPSHOT; `timed_out` means it never answered in time;
+      `nothing` means it had no worktree for the session, so there was nothing to pack.
     * `restore_status` — did the TARGET unpack it, and does `git status` match?
     * `close_status` — did the source's task go away? Closed only after a verified
       restore (or once a late snapshot is safely held); `kept` when closing it
@@ -1139,6 +1140,9 @@ class SessionHandoff(models.Model):
 
     PENDING, CAPTURED, FAILED, UNREACHABLE, TIMED_OUT, NOT_ASKED = (
         "pending", "captured", "failed", "unreachable", "timed_out", "not_asked")
+    #: The source had no worktree for the session at all: no work could be lost, so
+    #: its task closes at once instead of being kept as "the only copy".
+    NOTHING = "nothing"
     RESTORED, MISMATCH = "restored", "mismatch"
     CLOSED, KEPT = "closed", "kept"
 

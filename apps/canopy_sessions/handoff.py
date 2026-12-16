@@ -200,7 +200,22 @@ RECAP_REPLY_MAX = 1_500
 #: How an earlier move's own prompt starts (`TRANSFER_PREAMBLE`, `CARRY_ON_PREAMBLE`,
 #: the resumed head, `restore_late`): a recap of a recap is noise.
 _HANDOFF_PROMPT_OPENINGS = ("**This session has been transferred from ",
-                            "**This conversation has moved from ")
+                            "**This conversation has moved from ", "<!-- canopy:moved -->")
+
+#: The first line of a move's prompt. What follows it, up to the first blank line,
+#: is the one line the PERSON reads (`move_notice`); the chat draws the rest folded,
+#: as what the agent was told (`frontend/packages/canopy-ui/src/chat/MessageItem.tsx::describeMove`). Keep the two in
+#: step.
+MOVE_MARK = "<!-- canopy:moved -->"
+
+#: What an idle session's agent is told about its reply. The person did not ask for a
+#: report: they see one line saying the conversation moved, so a clean move needs no
+#: more than one line back.
+REPLY_RULE = (
+    "The person sees only a one-line note that this conversation moved. If the restore "
+    "report is `\"ok\": true` (or there was nothing to restore) and nothing was in flight, "
+    "your whole reply is ONE short line, for example: \"Picked up on the new machine; "
+    "nothing changed.\" Only when something is wrong or unfinished, say what, briefly.\n")
 _HANDOFF_TURN_KEYS = ("transfer:", "handoff-restore:")
 
 
@@ -289,6 +304,43 @@ def conversation_recap(session: Session) -> str:
     return "\n".join(lines)
 
 
+def _short(runner) -> str:
+    """A fleet machine as people read it, `i-0ae8edb64bda2e39b` -> `0ae8ed`."""
+    return (runner.instance_id or "").removeprefix("i-")[:6]
+
+
+def _where(runner, *, same_fleet: bool) -> str:
+    if runner is None:
+        return "another machine"
+    fleet = runner.fleet if runner.fleet_id else None
+    if fleet is not None and _short(runner):
+        return (f"a new machine in {fleet.name} ({_short(runner)})" if same_fleet
+                else f"{fleet.name} ({_short(runner)})")
+    return runner.name
+
+
+def move_notice(h: SessionHandoff) -> str:
+    """The one line the person reads when their conversation moves: where to, why when
+    it is a machine being replaced, and whether the unsaved work came with it. Fleet
+    names, never a runner's full name."""
+    from apps.harness.models import RunnerLeave  # noqa: PLC0415 — only a move's prompt needs it
+
+    source, target = h.source_runner, h.target_runner
+    same = bool(source and target and source.fleet_id and source.fleet_id == target.fleet_id)
+    why = (" while the old one is replaced"
+           if same and RunnerLeave.objects.filter(runner=source).exists() else "")
+    if h.capture_status == SessionHandoff.CAPTURED:
+        work = "Your work came with it."
+    elif h.capture_status == SessionHandoff.NOTHING or (
+            h.capture_status == SessionHandoff.NOT_ASKED and not h.source_session_key):
+        work = "There was no unsaved work to bring."
+    elif sensitivity.is_sensitive(h.session):
+        work = "Its unsaved work stays on the old machine: a private conversation's work is never copied."
+    else:
+        work = "Some unsaved work could not come with it — see what the agent was told."
+    return f"Moved to {_where(target, same_fleet=same)}{why}. {work}"
+
+
 def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resumed: bool) -> str:
     """What the agent is told on the target. A session that was idle reports and waits;
     one that was cut off to be moved (`h.carry_on`) does what its brief says."""
@@ -305,12 +357,18 @@ def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resum
     else:
         head = (CARRY_ON_PREAMBLE if h.carry_on else TRANSFER_PREAMBLE).format(
             source=source_name, target=target_name)
+    if not h.carry_on:
+        head += "\n" + REPLY_RULE
+    head = f"{MOVE_MARK}\n{move_notice(h)}\n\n{head}"
     if h.to_cli:
         head += (f"\nIt also moved to {clis.label(h.to_cli)}"
                  + (f" from {clis.label(src)}" if (src := getattr(h, "from_cli", "")) else "")
                  + ": you are running in a different agent CLI from the one that held "
                  "this conversation.\n")
-    if h.capture_status == SessionHandoff.CAPTURED and h.manifest:
+    if h.capture_status == SessionHandoff.NOTHING:
+        work = (f"\n**Nothing to restore.** {h.capture_note}. This checkout starts from what was "
+                "pushed; the conversation is context, not a record of the files.\n")
+    elif h.capture_status == SessionHandoff.CAPTURED and h.manifest:
         work = (
             f"\n**The work came with you.** The runner restores {source_name}'s snapshot "
             "into this worktree before you act. Your FIRST command, before anything else, "
@@ -500,10 +558,13 @@ def receive_part(h: SessionHandoff, *, part: int, parts: int, data: bytes) -> in
         return h.parts_received
 
 
-def record_capture(h: SessionHandoff, *, ok: bool, manifest: dict | None, error: str) -> SessionHandoff:
+def record_capture(h: SessionHandoff, *, ok: bool, manifest: dict | None, error: str,
+                   nothing: bool = False) -> SessionHandoff:
     """The source's answer. On success the archive must be complete and match the
     manifest's hash; a failure keeps the source's task OPEN (it holds the only
-    copy) and says why."""
+    copy) and says why. `nothing`: the source has no worktree for the session at
+    all, so there is no work to lose — the task closes, and the machine is not held
+    for it (`runner_leave.owes`)."""
     with transaction.atomic():
         h = SessionHandoff.objects.select_for_update().get(pk=h.pk)
         if h.capture_status == SessionHandoff.CAPTURED:
@@ -516,7 +577,15 @@ def record_capture(h: SessionHandoff, *, ok: bool, manifest: dict | None, error:
             if not data or hashlib.sha256(data).hexdigest() != want:
                 ok, error = False, "the uploaded snapshot did not match its checksum"
         late = h.settled_at is not None
-        if ok:
+        if not ok and nothing:
+            source = h.source_runner.name if h.source_runner else "the source"
+            if not late:
+                h.capture_status = SessionHandoff.NOTHING
+                h.capture_note = (f"{source} had no worktree for this session, so there was no "
+                                  "unsaved work to carry")[:500]
+            if h.close_status == SessionHandoff.PENDING:
+                h.close_status, h.close_error, h.closed_at = SessionHandoff.CLOSED, "", now
+        elif ok:
             h.capture_status, h.manifest, h.captured_at = SessionHandoff.CAPTURED, manifest, now
             h.capture_note = ("packed after the transfer had already gone without it"
                               if late else "")

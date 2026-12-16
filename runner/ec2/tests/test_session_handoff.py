@@ -135,6 +135,20 @@ def test_as_the_source_a_session_with_no_worktree_says_so(cloud_runner, box):
     cloud_runner._drain_handoffs("r1")
     (_, _, captured), = [c for c in box.calls if c[1].endswith("/captured")]
     assert captured["ok"] is False and "no worktree" in captured["error"]
+    # Nothing here could be lost, so canopy-web need not keep the task as the only copy.
+    assert captured["nothing"] is True
+
+
+def test_as_the_source_a_directory_that_is_not_a_worktree_is_not_nothing(cloud_runner, box):
+    sid = "plain-dir"
+    d = cloud_runner._session_workdir(sid)
+    d.mkdir(parents=True)
+    (d / "notes.txt").write_text("someone's work\n")
+    box.due = [{"id": "h6", "session_id": sid, "session_key": "sid", "capture": True, "close": False}]
+    cloud_runner._drain_handoffs("r1")
+    (_, _, captured), = [c for c in box.calls if c[1].endswith("/captured")]
+    assert captured["ok"] is False and not captured.get("nothing")
+    assert "not a git worktree" in captured["error"]
 
 
 def test_closing_sets_the_session_dir_aside_so_a_transfer_back_starts_clean(cloud_runner, box):

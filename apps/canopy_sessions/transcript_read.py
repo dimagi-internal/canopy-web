@@ -124,10 +124,20 @@ def program_prompts(session: Session) -> set[str]:
         match |= Q(agent_id=session.agent_id, session_key=binding.session_key)
     turns = Turn.objects.filter(match).only(
         "prompt", "origin", "idempotency_key", "chat_session_id",
-        "initiator_user_id", "initiator_contact_id",
+        "initiator_user_id", "initiator_contact_id", "origin_ref",
     )
-    return {_normalized_prompt(t.prompt) for t in turns
-            if t.prompt and not authorship.is_chat_send(t)}
+    out = set()
+    for t in turns:
+        if not t.prompt or authorship.is_chat_send(t):
+            continue
+        out.add(_normalized_prompt(t.prompt))
+        # A move that planned to resume carries the prompt for a box that could not
+        # (`handoff.settle`): the runner sends that one instead, and it is a program's too.
+        cold = ((t.origin_ref or {}).get("handoff") or {}).get("cold_prompt") \
+            if isinstance(t.origin_ref, dict) else None
+        if isinstance(cold, str) and cold:
+            out.add(_normalized_prompt(cold))
+    return out
 
 
 #: A user record's `promptSource` when a PROGRAM put it there: an agent's own
