@@ -977,6 +977,15 @@ class RunnerLeave(models.Model):
     to_runner = models.ForeignKey(Runner, on_delete=models.SET_NULL, null=True, blank=True,
                                   related_name="+")
     to_any = models.BooleanField(default=False)
+    #: With `to_any`: only this fleet's runners of the leaving runner's tree take its
+    #: sessions, whichever machine is in service when each moves
+    #: (`harness.fleet_retire`), so a machine replaced meanwhile is never a dead target.
+    to_fleet = models.ForeignKey("RunnerFleet", on_delete=models.SET_NULL, null=True, blank=True,
+                                 related_name="+")
+    #: A session nothing drives and quiet for longer than this many days is closed (as
+    #: the session reaper closes one, history kept) instead of moved. NULL: every open
+    #: session moves.
+    close_quiet_after_days = models.PositiveIntegerField(null=True, blank=True)
     #: Whose authority the moves run under: a runner they administer, onto ones they do.
     started_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
                                    null=True, blank=True, related_name="+")
