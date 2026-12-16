@@ -1659,7 +1659,6 @@ def test_the_vault_page_says_who_is_waiting_and_who_can_pass_the_key_on(fleet):
 # ---- a person who started over with a new key: the browser grant confirms it ---------------
 
 def test_a_person_with_a_new_key_is_emailed_at_once_as_a_new_key(fleet, mailoutbox, django_capture_on_commit_callbacks):
-    from apps.agents.credentials import zk_notify
 
     assert _enable(fleet).status_code == 200
     ed, _ = _editor_with_a_key(fleet, name="ed7")
@@ -2497,7 +2496,6 @@ def test_the_confirm_read_shows_nothing_to_someone_who_manages_none_and_404s_out
 # ---- the holders' email --------------------------------------------------------------------------
 
 def test_a_keeper_reported_key_change_mails_the_holders_at_once_with_the_confirm_page(fleet, mailoutbox, django_capture_on_commit_callbacks):
-    from apps.agents.credentials import zk_notify
 
     assert _enable(fleet).status_code == 200
     ed, priv = _editor_with_a_key(fleet, name="ed11")
