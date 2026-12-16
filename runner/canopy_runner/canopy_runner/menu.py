@@ -46,8 +46,12 @@ _QUESTION = re.compile(r"^\s*(.*\?)\s*$")
 # answer was refused as unmodelled and pressed nothing.
 _GUTTER = re.compile(r"^\s*│\s?")
 
-# Footer hints, never options or subject.
-_FOOTER = re.compile(r"(Esc to cancel|Enter to confirm|Tab to amend|ctrl\+e to explain)")
+# Footer hints, never options or subject. Case-insensitive: Claude Code 2.1.349+
+# draws them lowercase ("↑/↓ to navigate · … · esc to cancel", "enter to confirm
+# · esc to cancel"), and a case-sensitive match read every such dialog as prose,
+# so a tapped answer was dropped as "no dialog on screen".
+_FOOTER = re.compile(r"(esc to cancel|enter to confirm|tab to amend|ctrl\+e to explain)",
+                     re.IGNORECASE)
 
 # The rule drawn above a dialog. Marks where the subject block starts.
 _RULE = re.compile(r"^[─━-]{10,}$")
@@ -272,6 +276,17 @@ def _unwrap_question(lines: list[str], question: str, question_line: int):
     different things; swallowing one into the other would misreport what is being
     asked, which is worse than a truncated question.
     """
+    # A question drawn in the "│" gutter is one paragraph by construction: the bar
+    # marks exactly the question's own lines, so every contiguous gutter line above
+    # belongs to it however short of the frame its wrap stopped. (The gutter sits
+    # inside the dialog's box, so its lines never reach the frame width the rule
+    # below measures, and the hard-wrap test kept only the last line.)
+    if _GUTTER.match(lines[question_line]):
+        start = question_line
+        while start > 0 and _GUTTER.match(lines[start - 1]):
+            start -= 1
+        joined = " ".join(_GUTTER.sub("", l).strip() for l in lines[start:question_line + 1])
+        return " ".join(joined.split()), start
     width = max((len(l) for l in lines), default=0)
     if width <= 0:
         return _GUTTER.sub("", question).strip(), question_line

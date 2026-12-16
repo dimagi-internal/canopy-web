@@ -1053,7 +1053,11 @@ try {
       // is the only time this command is ever called, and every web answer to one
       // was refused as NOT_A_CLAUDE_PANE (observed live 2026-08-12). These
       // footers are drawn by Claude Code alone; a shell renders none of them.
-      if (/Enter to select|Enter to confirm|Tab to amend|ctrl\\+e to explain|to navigate · Esc to cancel/i.test(text)) return true;
+      // Claude Code 2.1.349+ puts its own hints between "to navigate" and "esc to
+      // cancel" on a multi-select ("↑/↓ to navigate · ←/→ to switch · space to
+      // toggle · esc to cancel"), so the contiguous phrase stopped matching and
+      // every multi-select answer was refused here; its middle hints are Claude's.
+      if (/Enter to select|Enter to confirm|Tab to amend|ctrl\\+e to explain|to navigate · Esc to cancel|space to toggle|←\/→ to switch/i.test(text)) return true;
       // The dialog's STRUCTURE, for the states that draw no footer at all.
       // The review tab is one: it shows the tab strip, the answers so far and
       // "1. Submit answers", and nothing else — so footer matching alone still
