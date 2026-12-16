@@ -428,7 +428,21 @@ def assignment_allows_for_agent(runner: Runner, agent_id, turn: Turn,
         return False
     if (now - turn.created_at) >= dt.timedelta(seconds=CASCADE_GRACE_SECONDS):
         return True
-    return not any(r.is_available for rank, r in rows if rank < mine)
+    return not any(r.is_available and not _yields_to(r, runner) for rank, r in rows if rank < mine)
+
+
+def _yields_to(better, runner: Runner) -> bool:
+    """A better-ranked fleet member behind the deployed code does not block a CURRENT member
+    of its own tree and owner: it leaves routed work to it (`fleets.yields_to_current`), so
+    counting it as available would hold the turn for the cascade's grace on a box that will
+    not take it. Read off the rows already loaded, no query."""
+    if runner.fleet_id is None or better.fleet_id != runner.fleet_id or better.pk == runner.pk:
+        return False
+    if (better.fleet_tree_id, better.owner_id) != (runner.fleet_tree_id, runner.owner_id):
+        return False
+    from .fleet_replacements import behind  # noqa: PLC0415 — fleet_replacements reaches the fleet stack
+
+    return bool(behind(better)) and not behind(runner)
 
 
 def routed_agent(turn: Turn, agent_id):

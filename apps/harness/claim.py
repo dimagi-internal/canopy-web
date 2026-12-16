@@ -406,6 +406,8 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
     # turn is among the candidates.
     job_busy = None
     trusted: dict[int, bool] = {}
+    # Asked on first need: is this box a fleet member that leaves routed work to a current one.
+    yields: bool | None = None
     # Why each candidate this box passed over was passed over, said on the turn
     # (`_note_skips`) so "queued, no runner has claimed it" never has to be
     # debugged from outside.
@@ -468,6 +470,19 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
             continue
         pinned_here = turn.pinned_runner_id == runner.id
         if not pinned_here:
+            # A fleet member behind the deployed code leaves routed work to a current member
+            # of its tree (`fleets.yields_to_current`), as placement does a new chat; never a
+            # session it already holds, and never when no current member is there to take it.
+            held_here = (turn.chat_session_id is not None and getattr(
+                getattr(turn.chat_session, "runner_binding", None), "runner_id", None) == runner.id)
+            if runner.fleet_id is not None and not held_here:
+                if yields is None:
+                    from . import fleets  # noqa: PLC0415 — fleets reaches AWS and placement; only a member asks
+                    yields = fleets.yields_to_current(runner)
+                if yields:
+                    skips[turn.pk] = ("this fleet machine is behind the deployed code, and a current machine "
+                                      "of its tree is in service to take it")
+                    continue
             if not kind_allows(runner, turn.routing):
                 skips[turn.pk] = f"its routing ({turn.routing}) does not allow a {runner.kind} runner"
                 continue

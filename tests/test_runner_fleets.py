@@ -728,3 +728,70 @@ def test_a_key_rotated_onto_a_member_that_then_left_is_kept_for_the_next(org, st
     cache.clear()
     two = Runner.objects.get(pk=_join(sts, I2).json()["runner_id"])
     assert VaultKeyWrap.objects.get(vault=vault, device_key__runner=two).wrap == {"ct": "v2"}
+
+
+# ---- a member behind the deployed code leaves routed work to a current one -----------
+
+CURRENT_SHA, STALE_SHA = "27f42ba53" + "0" * 31, "2ac4a0018" + "0" * 31
+
+
+@pytest.fixture
+def two_members(world, settings):
+    """`one` behind the deployed runner code, `two` on it; both in the agent's order."""
+    settings.RUNNER_CLOUD_CODE_SHA = CURRENT_SHA
+    Runner.objects.filter(pk=world["one"].pk).update(code_sha=STALE_SHA)
+    two = _member(world["fleet"], I2, code_sha=CURRENT_SHA)
+    RunnerAssignment.objects.create(agent=world["agent"], runner=two, rank=0)
+    return Runner.objects.get(pk=world["one"].pk), two
+
+
+def test_a_behind_member_leaves_a_routed_turn_to_a_current_one_of_its_tree(world, two_members):
+    behind, current = two_members
+    turn = _turn(world["agent"], "routed")
+    assert claim.claim_next_turn(behind) is None
+    turn.refresh_from_db()
+    assert turn.status == Turn.QUEUED
+    # And the current one takes it at once: the behind one, though better ranked, does not
+    # block it for the cascade's grace.
+    assert claim.claim_next_turn(current).pk == turn.pk
+
+
+def test_a_behind_member_still_claims_when_no_current_one_is_in_service(world, two_members):
+    behind, current = two_members
+    for change in ({"power": Runner.POWER_STOPPED}, {"code_sha": STALE_SHA}):
+        Runner.objects.filter(pk=current.pk).update(**{"power": Runner.POWER_ON, "code_sha": CURRENT_SHA, **change})
+        turn = _turn(world["agent"], f"k-{len(change)}-{next(iter(change))}")
+        claimed = claim.claim_next_turn(behind)
+        assert claimed is not None and claimed.pk == turn.pk
+        Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
+
+
+def test_a_current_runner_of_another_tree_or_owner_does_not_make_it_yield(world, two_members, org):
+    behind, current = two_members
+    from django.contrib.auth import get_user_model  # noqa: PLC0415
+    Runner.objects.filter(pk=current.pk).update(owner=get_user_model().objects.create(username="someone-else"))
+    turn = _turn(world["agent"], "other-owner")
+    assert claim.claim_next_turn(behind).pk == turn.pk
+    # Another tree's runner on the same machines is not this tree's to yield to either.
+    from apps.harness.models import RunnerFleetTree  # noqa: PLC0415
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
+    tree = RunnerFleetTree.objects.create(fleet=world["fleet"], workspace=org["ws"], requested_by=org["user"],
+                                          status=RunnerFleetTree.ACTIVE, owner=org["user"])
+    Runner.objects.filter(pk=current.pk).update(owner=org["user"], fleet_tree=tree)
+    turn = _turn(world["agent"], "other-tree")
+    assert claim.claim_next_turn(behind).pk == turn.pk
+
+
+def test_a_behind_member_keeps_running_its_own_sessions_and_pins(world, two_members):
+    behind, _current = two_members
+    pinned = _turn(world["agent"], "pinned", pinned_runner=behind)
+    assert claim.claim_next_turn(behind).pk == pinned.pk
+
+
+def test_a_laptop_or_standalone_box_behind_its_code_is_unchanged(world, settings, org):
+    settings.RUNNER_CODE_SHA = CURRENT_SHA
+    laptop = Runner.objects.create(name="jj-mbp", kind=Runner.EMDASH, owner=org["user"], workspace=org["ws"],
+                                   status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
+                                   code_sha=STALE_SHA, capabilities={"sessions": True})
+    assert not fleets.yields_to_current(laptop)
+    assert not fleets.yields_to_current(Runner.objects.get(pk=world["one"].pk))
