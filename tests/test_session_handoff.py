@@ -728,3 +728,14 @@ def test_a_cloud_box_closes_by_session_so_coming_back_under_a_new_key_is_live(ct
     assert h.close_status == SessionHandoff.SUPERSEDED
     assert runner_leave.owes(ctx.cloud) == (0, [])
     assert _due(ctx, ctx.cloud) == []
+
+
+def test_a_plain_folder_snapshot_is_described_as_files_not_a_branch():
+    text = handoff.describe_work({
+        "kind": "folder", "files": {"drafts/a.md": {}, ".state.json": {}},
+        "skipped": [{"path": ".env", "why": "its name says it holds a secret"}]})
+    assert "plain folder" in text and "`drafts/a.md`" in text and "`.state.json`" in text
+    assert "Branch" not in text and "`.env`" in text
+    # The agent's first command finds the report beside the files, or in the git dir.
+    assert ".canopy-handoff.json" in handoff.WAIT_COMMAND
+    assert "--absolute-git-dir" in handoff.WAIT_COMMAND

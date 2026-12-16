@@ -62,8 +62,11 @@ MAX_PARTS = 32
 
 #: The agent's first command on the target: wait for the runner's restore report.
 WAIT_COMMAND = (
-    'm="$(git rev-parse --absolute-git-dir)/canopy-handoff.json"; '
-    'for i in $(seq 180); do [ -s "$m" ] && break; sleep 1; done; '
+    # In the git dir for a checkout, beside the files (`.canopy-handoff.json`) for a
+    # folder that is not one (runner/canopy_runner/canopy_runner/handoff.py::marker_path).
+    'for i in $(seq 180); do for m in "$PWD/.canopy-handoff.json" '
+    '"$(git rev-parse --absolute-git-dir 2>/dev/null)/canopy-handoff.json"; do '
+    '[ -s "$m" ] && break 2; done; sleep 1; done; '
     'cat "$m" 2>/dev/null || echo "NO RESTORE REPORT after 3 minutes"'
 )
 
@@ -222,6 +225,13 @@ def _names(paths, limit: int = 12) -> str:
 
 def describe_work(manifest: dict) -> str:
     """What the snapshot holds, in sentences — the target agent reads this."""
+    if manifest.get("kind") == "folder":
+        files = sorted(manifest.get("files") or {})
+        lines = ["- A plain folder (not a git checkout)"
+                 + (f" of {len(files)} file(s): {_names(files)}." if files else ", with no files.")]
+        for s in manifest.get("skipped") or []:
+            lines.append(f"- Left behind on purpose: `{s.get('path')}` ({s.get('why')}).")
+        return "\n".join(lines)
     branch = manifest.get("branch") or "a detached HEAD"
     head = str(manifest.get("head") or "")[:12]
     lines = [f"- Branch `{branch}` at `{head}`"
@@ -429,7 +439,8 @@ def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resum
             f"reads its report (it waits for it if the restore is still running):\n\n"
             f"```\n{WAIT_COMMAND}\n```\n\n"
             f"What {source_name} had:\n{describe_work(h.manifest)}\n\n"
-            '`"ok": true` in the report means `git status` here is exactly what it was on '
+            '`"ok": true` in the report means the work here (`git status`, or every file\'s '
+            f"checksum for a plain folder) is exactly what it was on "
             f"{source_name}. Anything else — an error, a mismatch, no report — STOP and say "
             "what it says. Do not rebuild the work from the conversation: the conversation "
             "is not a record of the files.\n")
@@ -726,8 +737,9 @@ def restore_late(h: SessionHandoff, *, user, initiator=None):
         raise RuntimeError("a turn is still queued or running in this session — let it finish")
     source_name = h.source_runner.name if h.source_runner else "the old runner"
     prompt = (f"**{source_name}'s work has arrived.** It was packed after this session "
-              f"moved, so the runner now restores it into this worktree — if this worktree "
-              f"has no uncommitted changes. Read its report first:\n\n```\n{WAIT_COMMAND}\n```\n\n"
+              f"moved, so the runner now restores it into this session's folder — never over "
+              "uncommitted changes or a different file already there. Read its report "
+              f"first:\n\n```\n{WAIT_COMMAND}\n```\n\n"
               f"What {source_name} had:\n{describe_work(h.manifest or {})}\n\n"
               "If the report is not `\"ok\": true`, say what it says and wait.\n")
     h.restore_status, h.restore_report = SessionHandoff.PENDING, None
