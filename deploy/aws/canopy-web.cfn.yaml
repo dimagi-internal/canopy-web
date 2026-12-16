@@ -578,6 +578,12 @@ Resources:
             # Slack app (apps/slack): the client id is public — it is in every
             # install URL. The client + signing secrets are in Secrets Manager.
             - { Name: SLACK_CLIENT_ID, Value: "2832206080.12127904051216" }
+            # UI analytics: page views and app events, as route templates keyed by
+            # user id, to canopy-web's own website on the labs Umami
+            # (docs/architecture/analytics.md § UI analytics). Not secrets. Either
+            # one empty = off: the browser sends nothing.
+            - { Name: UMAMI_HOST_URL, Value: "https://labs.connect.dimagi.com/umami" }
+            - { Name: UMAMI_WEBSITE_ID, Value: "" }
             # Canopy offering its own agent on its own pages. This is an
             # AppCredential NAME, not a secret — the credential is never
             # exchanged here, because the host and canopy are one process (see

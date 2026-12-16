@@ -10,13 +10,14 @@
  * instead of compiling code; its page params ride in the file's query string too,
  * for code that reads `location.search`. Design: docs/architecture/workspace-apps.md.
  */
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { callApp, type AppPage, type CollectionSource } from '@/api/workspaceApps'
 import { getDynamicViewGuide, type DynamicViewSource } from '@/api/dynamicViews'
 import { DynamicViewFrame, readSources, type BrowserHost } from '@/dynamicViews/DynamicViewFrame'
 import type { DeclaredConnection } from '@/dynamicViews/connectionCalls'
 import type { AppHost } from '@/dynamicViews/hostEvents'
 import type { AppContext, AppOp, ViewScope } from '@/dynamicViews/protocol'
+import { trackAppView } from '@/lib/uiAnalytics'
 
 export type Surface = 'member' | 'preview' | 'public' | 'link'
 
@@ -74,6 +75,17 @@ export function AppFrame({ workspace, app, page, roles, params, surface, draft, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [app.key, app.name, page.slug, paramsKey, rolesKey, surface, modelKey, draft],
   )
+
+  // UI analytics (lib/uiAnalytics.ts): the frame is sandboxed with an opaque origin, so nothing
+  // inside it is tracked — the page it shows is reported from here. Names and keys only, never
+  // the page's params or data.
+  const shownApp = useRef<string | null>(null)
+  const shownSurface = embed ? 'embed' : browser ? 'extension' : surface
+  useEffect(() => {
+    shownApp.current = trackAppView(shownApp.current, {
+      workspace: workspace.slug, app: app.key, page: page.slug, surface: shownSurface,
+    })
+  }, [workspace.slug, app.key, page.slug, shownSurface])
 
   const hosted = useMemo(() => {
     const call = async (op: AppOp) => {

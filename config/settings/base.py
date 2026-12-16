@@ -632,6 +632,14 @@ VAPID_PRIVATE_KEY = env("VAPID_PRIVATE_KEY", default="")
 # Contact for the push service if our sends misbehave. Must be a mailto: URL.
 VAPID_SUBJECT = env("VAPID_SUBJECT", default="mailto:jjackson@dimagi.com")
 
+# --- UI analytics (Umami) ---
+# Page views and app-open/app-page events go to canopy-web's own website on the
+# self-hosted Umami (docs/architecture/analytics.md § UI analytics). Neither value
+# is a secret: the website id is what any tracker sends. Either one empty turns it
+# off: `/api/me/` returns no `ui_analytics`, so the browser sends nothing.
+UMAMI_HOST_URL = env("UMAMI_HOST_URL", default="").rstrip("/")
+UMAMI_WEBSITE_ID = env("UMAMI_WEBSITE_ID", default="")
+
 # No AI backend: canopy-web makes no model calls of its own. Every agent turn,
 # chat reply and review runs on a RUNNER, under that box's Claude login
 # (Supervisor → Runners → the box). The in-process Anthropic SDK / `claude -p`
