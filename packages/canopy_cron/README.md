@@ -1,7 +1,7 @@
 # canopy-cron
 
-The Django-free **cron slot math** for canopy-web's scheduled agent turns,
-extracted from `apps/harness/cron.py`.
+The Django-free **cron slot math** for canopy-web's scheduled agent turns
+(imported by `apps/harness/schedule_services.py` and `apps/harness/schedule_clock.py`).
 
 ## Why this is a package
 

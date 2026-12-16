@@ -13,3 +13,10 @@ merge_queue  # GitHub's ruleset rule type
 page_scrollToRow  # an example page action a host defines in its own code
 tier2_securing  # an HCP spec field canopy-web deliberately omits (hcp-conformance.md says so)
 CANOPY_MCP_BEARER  # named as the shared-bearer pattern mcp-surface.md forbids; it must not exist
+orchestrator/*  # the canopy repository's orchestrator package (src/orchestrator/), cited by runner/device-key/README.md
+docs/architecture/agent-setup-lifecycle.md  # a doc in the canopy repository (cited as "canopy `docs/...`")
+docs/knowledge-bases.md  # a doc in the canopy repository (cited as "canopy `docs/knowledge-bases.md`")
+capability.yml  # the misspelled manifest name the publish CLI refuses: named as the mistake, never a file
+current_subject()  # a function sdk/python/README.md's example asks the reader's own site to define
+NewWindowRequested  # WebView2's CoreWebView2 event, for a Windows host of canopy's pages
+secrets.AWS_ROLE_ARN  # the GitHub Actions `secrets` context in runner-release.yml, not a Python module

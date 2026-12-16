@@ -1,6 +1,7 @@
 """A doc cannot cite what is not in the code.
 
-CLAUDE.md and every `docs/architecture/*.md` name paths, `path::symbol` pointers,
+CLAUDE.md, every `docs/architecture/*.md` and the READMEs and notes under the code trees
+(`runner/`, `local_apps/`, `sdk/`, `packages/`, `frontend/`; see `_code_tree_docs`) name paths, `path::symbol` pointers,
 `module.function` pairs, tests, routes, settings and identifiers in backticks. A rename
 that leaves one behind turns the doc into a confident wrong answer for the agent reading
 it. This resolves every such token against the tracked files, so the rename fails here,
@@ -11,6 +12,8 @@ How a token is judged (see `check`, by its shape; an unrecognised shape passes):
 * `a/b.py`, `a/b.py::symbol`, `a/dir/`, `a/*/c.py`: a tracked file or directory (glob and
   `<x>`/`{x}` placeholders allowed); the symbol must still occur in that file;
 * `name.ext` alone: some tracked file has that basename;
+* in a doc under a code tree, a path also resolves against the doc's own directory and each
+  directory above it (a package README cites `tests/test_x.py` meaning its own tests);
 * `module.name`: `apps/**/module.py` (or package) still mentions `name`; `Model.name` the
   file that defines the class;
 * `test_x`: a `def` in a test file;
@@ -36,7 +39,35 @@ pytestmark = pytest.mark.guard
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ARCH = ROOT / "docs" / "architecture"
-DOCS = [ROOT / "CLAUDE.md", *sorted(ARCH.glob("*.md"))]
+CODE_TREES = ("runner", "local_apps", "sdk", "packages", "frontend")
+
+
+def _code_tree_docs() -> list[pathlib.Path]:
+    """Every tracked `*.md` under the code trees, less what is not a current-state doc.
+
+    Excluded, by rule:
+    * `node_modules/`, `.venv/`, `vendor/`, `third_party/`, `dist/`, `build/`: other people's
+      code or build output (normally untracked; excluded in case one is committed);
+    * `CHANGELOG.md`: release notes are history by design; an old entry names what a past
+      version had, which is right for it to keep;
+    * `tests/fixtures/**`: fixture provenance notes describe the system the fixture was captured
+      from (another repository), not this code.
+    """
+    out = subprocess.run(
+        ["git", "ls-files", "--", *(f"{d}/*.md" for d in CODE_TREES)],
+        cwd=ROOT, capture_output=True, text=True, check=True,
+    ).stdout.splitlines()
+    skip_dirs = {"node_modules", ".venv", "vendor", "third_party", "dist", "build"}
+    keep = []
+    for f in out:
+        p = pathlib.PurePosixPath(f)
+        if skip_dirs & set(p.parts) or p.name == "CHANGELOG.md" or "tests/fixtures/" in f:
+            continue
+        keep.append(ROOT / f)
+    return sorted(keep)
+
+
+DOCS = [ROOT / "CLAUDE.md", *sorted(ARCH.glob("*.md")), *_code_tree_docs()]
 IGNORE_FILE = ROOT / ".docs-ignore"
 TOP_DIRS = {
     "apps",
@@ -77,6 +108,8 @@ CORPUS_SUFFIXES = {
     ".iss",
     ".ps1",
     ".plist",
+    ".swift",
+    ".cjs",
 }
 
 _TOKEN = re.compile(r"`([^`\n]+)`")
@@ -393,6 +426,22 @@ def _ignored(tok: str, entries: list[tuple[str, str]]) -> str | None:
     return None
 
 
+def check_in(doc: str, tok: str, c: dict) -> str | None:
+    """`check`, plus: in a doc under a code tree, a path resolves against the doc's own
+    directory or any directory above it (`tests/test_x.py` in a package README)."""
+    why = check(tok, c)
+    parents = pathlib.PurePosixPath(doc).parents
+    if not why or len(parents) < 2:
+        return why
+    path = tok.strip().rstrip(".,;:").partition("::")[0]
+    if "/" not in path and not re.fullmatch(rf"[\w.\-*]+\.{FILE_EXT}", path):
+        return why
+    for base in list(parents)[:-1]:
+        if check(f"{base}/{tok.strip().lstrip('./')}", c) is None:
+            return None
+    return why
+
+
 def test_every_token_the_docs_cite_resolves(corpus):
     entries = _load_ignore()
     bad, seen = [], 0
@@ -400,7 +449,7 @@ def test_every_token_the_docs_cite_resolves(corpus):
         seen += 1
         if _ignored(tok, entries):
             continue
-        why = check(tok, corpus)
+        why = check_in(doc, tok, corpus)
         if why:
             bad.append(f"  {doc}:{n}: `{tok}` — {why}")
     assert seen > 1000, "the docs lost their citations, or the token pattern broke"
@@ -415,8 +464,8 @@ def test_ignore_file_has_no_stale_entries(corpus):
     for pat, _ in entries:
         needed = any(
             _matches(pat, tok.strip().rstrip(".,;:")) or _matches(pat, tok)
-            for _, _, tok in tokens
-            if check(tok, corpus)
+            for doc, _, tok in tokens
+            if check_in(doc, tok, corpus)
         )
         if not needed:
             stale.append(f"  `{pat}`")
@@ -447,3 +496,7 @@ def test_the_checker_catches_rot(corpus):
         "manage.py retention_sweep",
     ):
         assert check(tok, corpus) is None, tok
+    # A code-tree README's own relative paths resolve from its directory, and only there.
+    assert check_in("runner/canopy_acp/README.md", "tests/test_updates.py", corpus) is None
+    assert check_in("CLAUDE.md", "tests/test_updates.py", corpus)
+    assert check_in("runner/canopy_acp/README.md", "tests/no_such_test_file.py", corpus)

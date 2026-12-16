@@ -382,7 +382,7 @@ project directory (`~/.claude/projects/<cwd with '/','.' -> '-'>/<session-id>.js
 so a session id captured under one cwd is invisible under a different one. Before
 ever invoking `--resume`, `_resume_target_exists` checks that file actually exists
 under the turn's cwd — the cheap local equivalent of
-`runner/canopy_runner/execute.py`'s verify-before-reuse (it reads emdash's DB
+`runner/canopy_runner/canopy_runner/execute.py`'s verify-before-reuse (it reads emdash's DB
 before driving a task; this reads the filesystem before resuming a transcript) — and
 drops straight to a fresh spawn if it doesn't, rather than ever invoking a doomed
 `--resume`. As a second-layer safety net, if the file existed but the CLI still
