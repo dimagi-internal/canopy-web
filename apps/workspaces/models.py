@@ -458,7 +458,7 @@ class TestPerson(models.Model):
 
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True,
                                 related_name="test_person")
-    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="testpeople")
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="test_people")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
                                    related_name="+")
     #: The agent whose vault holds its token, and the name it is under (a record; never the value).
