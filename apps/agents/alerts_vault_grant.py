@@ -6,7 +6,7 @@ new admin, or a person whose key changed: a holder grants it in their browser, o
 passkey touch. `credentials/zk_notify.py` decides WHEN a wait is worth a person (its
 sweep: after `GRACE`, when no keeper passed the key on; at once for a changed key) and
 WHO is asked (`_message`: the case, and what to check before granting). This source is
-how they are told — it used to be an email of zk_notify's own.
+how they are told; zk_notify sends no email of its own.
 
 ONE alert per wait: a `ZkGrantNotice` row, which is one per (vault, kind, target, kv).
 The sweep raises it the moment it is due (`alerts.raise_now`) and writes what it said
