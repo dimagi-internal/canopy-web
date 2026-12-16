@@ -362,6 +362,32 @@ def test_a_failed_restore_keeps_the_source_open_and_raises_an_alert(ctx):
     assert due["close"], "a person said close it anyway"
 
 
+def test_a_late_restore_that_succeeds_lets_the_source_close_its_kept_task(ctx):
+    """A restore that failed KEPT the source's task (it held the only copy). Restored again
+    and verified, the work is in the target: the source closes it, and stops holding its
+    machine."""
+    from apps.canopy_sessions import alerts_handoff
+
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = _upload(ctx, s.handoffs.get())
+    handoff.record_restore(h, {"ok": False, "error": "commit dc05dcf75b41 is not on origin"})
+    h.refresh_from_db()
+    assert h.close_status == SessionHandoff.KEPT and _due(ctx) == []
+
+    Turn.objects.filter(chat_session=s).update(status=Turn.DONE)  # the transfer's turn ended
+    handoff.restore_late(h, user=ctx.user)
+    r = ctx.c.post(f"/api/harness/runners/{ctx.laptop.id}/handoffs/{h.id}/restored",
+                   data={"report": {"ok": True, "restored": True}}, content_type="application/json")
+    assert r.status_code == 200, r.content
+    h.refresh_from_db()
+    assert h.restore_status == SessionHandoff.RESTORED
+    assert (h.close_status, h.close_error) == (SessionHandoff.PENDING, "")
+    (due,) = _due(ctx)
+    assert due["close"], "the source closes its task now"
+    assert alerts_handoff.reconcile(timezone.now()) == []
+
+
 def test_a_close_that_keeps_failing_is_an_alert_not_a_silent_column(ctx):
     from apps.canopy_sessions import alerts_handoff
 
