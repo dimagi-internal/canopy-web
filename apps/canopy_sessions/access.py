@@ -83,7 +83,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from django.db.models import Exists, Q
+from django.db.models import Exists, F, Q
 from django.utils import timezone
 
 from apps.harness import runner_requirements as rr
@@ -689,6 +689,33 @@ def direct_turn_is_sensitive(turn) -> bool:
     return sensitivity.is_sensitive(turn) or sensitivity.claude_session_is_sensitive(turn.session_key)
 
 
+def included_direct_turn_ids(turns) -> set:
+    """The pks among `turns` (direct turns) whose person included them in coaching: a live `CoachingInclusion`
+    held by the turn's own initiator on the turn itself, or on any turn of the same SESSION, which is one Claude
+    session (`session_key`, non-empty) with one agent, started by that same person. So a session the person
+    switched on covers every part of it, including one resumed after they switched it on; another person's turn
+    with a colliding `session_key`, or another agent's, never is. Grants nothing by itself."""
+    from .models import CoachingInclusion  # noqa: PLC0415 — beside the other coaching models
+
+    turns = [t for t in turns if t.initiator_user_id]
+    if not turns:
+        return set()
+    keys = {t.session_key for t in turns if t.session_key}
+    rows = (CoachingInclusion.objects
+            .filter(revoked_at__isnull=True, user_id__in={t.initiator_user_id for t in turns},
+                    turn__initiator_user_id=F("user_id"), turn__origin=Turn.ORIGIN_LOCAL)
+            .filter(Q(turn_id__in=[t.pk for t in turns]) | Q(turn__session_key__in=keys))
+            .values_list("user_id", "turn_id", "turn__agent_id", "turn__session_key"))
+    own, sessions = set(), set()
+    for uid, tid, agent_id, key in rows:
+        own.add((uid, tid))
+        if key:
+            sessions.add((uid, agent_id, key))
+    return {t.pk for t in turns
+            if (t.initiator_user_id, t.pk) in own
+            or (t.session_key and (t.initiator_user_id, t.agent_id, t.session_key) in sessions)}
+
+
 def coach_readable_direct_turns(user, turns) -> list:
     """The coaching leg for DIRECT turns, kept apart from every session leg: which of `turns` the coach
     `user` may read now. A direct turn (`Turn.ORIGIN_LOCAL`, a person's own Claude Code session that used an
@@ -697,7 +724,9 @@ def coach_readable_direct_turns(user, turns) -> list:
 
     * it is a direct turn (`ORIGIN_LOCAL`) of an agent, with a person as initiator, in no chat and raised
       from no task;
-    * that person has a live `CoachingInclusion` for it (their own act; nothing is included by default);
+    * that person included its SESSION (`included_direct_turn_ids`: a live `CoachingInclusion` of theirs on it
+      or on any turn of the same Claude session with the same agent, so a part resumed later is covered;
+      their own act, and nothing is included by default);
     * `user` is a coach (`coach_scope`) and the agent's workspace is in that scope;
     * that person is among `review_grantors(user)`, so every asker rule there holds unchanged (inside a
       running turn of the coach, answering to that person, or dispatched for them with `reads_for`; an
@@ -718,8 +747,6 @@ def coach_readable_direct_turns(user, turns) -> list:
     from apps.brain.models import LearningConsent  # noqa: PLC0415 — brain imports this module
     from apps.harness import turn_asker  # noqa: PLC0415 — harness imports this module
 
-    from .models import CoachingInclusion  # noqa: PLC0415 — beside the other coaching models
-
     if not Agent.objects.filter(user=user).exists():
         return []
     stand = turn_asker.standing(user)
@@ -732,9 +759,8 @@ def coach_readable_direct_turns(user, turns) -> list:
     turns = [t for t in turns if t.initiator_user_id in grantors and t.agent.workspace_id in scope]
     if not turns:
         return []
-    included = set(CoachingInclusion.objects.filter(revoked_at__isnull=True, turn_id__in=[t.pk for t in turns])
-                   .values_list("turn_id", "user_id"))
-    turns = [t for t in turns if (t.pk, t.initiator_user_id) in included]
+    included = included_direct_turn_ids(turns)
+    turns = [t for t in turns if t.pk in included]
     if not turns:
         return []
     consents = {c.user_id: c for c in LearningConsent.objects.filter(

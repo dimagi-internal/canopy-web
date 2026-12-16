@@ -1221,9 +1221,10 @@ def list_my_direct_sessions(request: HttpRequest) -> dict:
             summary="Include one of your direct sessions in coaching")
 @gate("self", setting=True)  # who may read this session
 def include_my_direct_session(request: HttpRequest, turn_id: uuid.UUID) -> dict:
-    """Your act: your coaches may read this one session, read-only, while you are in learning mode and
-    your learning consent allows coaching in its agent's workspace. It contains what the agent read in it.
-    Never a sensitive one. On your audit. Not found for anything that is not one of your direct sessions."""
+    """Your act: your coaches may read this one session (every part of it, and any part resumed later),
+    read-only, while you are in learning mode and your learning consent allows coaching in its agent's
+    workspace. It contains what the agent read in it. Never a sensitive one. Name it by any of its turns.
+    On your audit. Not found for anything that is not one of your direct sessions."""
     person = _the_person_themself(request)
     coaching_inclusions.include(person, turn_id, user=request.user)
     return coaching_inclusions.state(request.user)
@@ -1233,8 +1234,8 @@ def include_my_direct_session(request: HttpRequest, turn_id: uuid.UUID) -> dict:
                summary="Take one of your direct sessions out of coaching")
 @gate("self", setting=True)  # who may read this session
 def exclude_my_direct_session(request: HttpRequest, turn_id: uuid.UUID) -> dict:
-    """At once: a coach's next read of this session is refused. It cannot take back what was already read.
-    On your audit. Only you can do this."""
+    """At once: a coach's next read of any part of this session is refused. It cannot take back what was
+    already read. On your audit. Only you can do this."""
     person = _the_person_themself(request)
     coaching_inclusions.exclude(person, turn_id, user=request.user)
     return coaching_inclusions.state(request.user)
