@@ -645,27 +645,30 @@ class MemberLearningModeChangeOut(StrictModel):
 # ---- direct sessions included in coaching (apps/contacts/coaching_inclusions.py) --------------------------
 
 class DirectSessionOut(StrictModel):
-    turn_id: uuid.UUID = Field(description="The direct turn: read its transcript with "
-                                           "`GET /api/harness/turns/{turn_id}/messages`.")
+    turn_id: uuid.UUID = Field(description="A direct turn: in your list, the newest turn of the session (include "
+                                           "or exclude the session by it); in a coach's list, one part, whose "
+                                           "transcript `GET /api/harness/turns/{turn_id}/messages` reads.")
     agent: str = Field(description="The agent's slug.")
     agent_name: str
     workspace: str = Field(description="The agent's workspace.")
-    started_at: dt.datetime
+    started_at: dt.datetime = Field(description="When the session (its first part) started.")
     last_activity_at: dt.datetime = Field(description="Its finish, its transcript's last upload or its last "
                                                       "renewal, whichever is latest.")
-    status: str = Field(description="The turn's status (`running` while the session is open).")
+    status: str = Field(description="The newest turn's status (`running` while the session is open).")
     title: str = Field(description="The title the agent reported for it, when it did.")
     folder: str = Field(description="The folder the session was opened in (its last part).")
-    part: int = Field(description="Which turn of its Claude session this is, oldest first: a session resumed "
-                                  "after its turn ended has several.")
-    parts: int = Field(description="How many turns its Claude session has.")
-    included: bool = Field(description="Whether you included it in coaching.")
+    part: int = Field(description="In a coach's list, which turn of its session this is, oldest first; 1 in "
+                                  "your own list, where an item is the whole session.")
+    parts: int = Field(description="How many turns the session has: one more each time it was resumed.")
+    included: bool = Field(description="Whether the session is included in coaching (every part of it, and any "
+                                       "part resumed later).")
 
 
 class DirectSessionsOut(StrictModel):
     learning_mode: bool = Field(description="Whether you are in learning mode: a coach reads the sessions you "
                                             "included only while it is on.")
-    sessions: list[DirectSessionOut] = Field(description="Your direct sessions with agents, newest first. "
+    sessions: list[DirectSessionOut] = Field(description="Your direct sessions with agents, one per Claude "
+                                                         "session, newest activity first. "
                                                          "None is included unless you include it.")
 
 

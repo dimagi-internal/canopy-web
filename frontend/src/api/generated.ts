@@ -22654,16 +22654,17 @@ export interface paths {
         readonly get?: never;
         /**
          * Include one of your direct sessions in coaching
-         * @description Your act: your coaches may read this one session, read-only, while you are in learning mode and
-         *     your learning consent allows coaching in its agent's workspace. It contains what the agent read in it.
-         *     Never a sensitive one. On your audit. Not found for anything that is not one of your direct sessions.
+         * @description Your act: your coaches may read this one session (every part of it, and any part resumed later),
+         *     read-only, while you are in learning mode and your learning consent allows coaching in its agent's
+         *     workspace. It contains what the agent read in it. Never a sensitive one. Name it by any of its turns.
+         *     On your audit. Not found for anything that is not one of your direct sessions.
          */
         readonly put: operations["include_my_direct_session"];
         readonly post?: never;
         /**
          * Take one of your direct sessions out of coaching
-         * @description At once: a coach's next read of this session is refused. It cannot take back what was already read.
-         *     On your audit. Only you can do this.
+         * @description At once: a coach's next read of any part of this session is refused. It cannot take back what was
+         *     already read. On your audit. Only you can do this.
          */
         readonly delete: operations["exclude_my_direct_session"];
         readonly options?: never;
@@ -61731,7 +61732,7 @@ export interface components {
             /**
              * Turn Id
              * Format: uuid
-             * @description The direct turn: read its transcript with `GET /api/harness/turns/{turn_id}/messages`.
+             * @description A direct turn: in your list, the newest turn of the session (include or exclude the session by it); in a coach's list, one part, whose transcript `GET /api/harness/turns/{turn_id}/messages` reads.
              */
             readonly turn_id: string;
             /**
@@ -61749,6 +61750,7 @@ export interface components {
             /**
              * Started At
              * Format: date-time
+             * @description When the session (its first part) started.
              */
             readonly started_at: string;
             /**
@@ -61759,7 +61761,7 @@ export interface components {
             readonly last_activity_at: string;
             /**
              * Status
-             * @description The turn's status (`running` while the session is open).
+             * @description The newest turn's status (`running` while the session is open).
              */
             readonly status: string;
             /**
@@ -61774,17 +61776,17 @@ export interface components {
             readonly folder: string;
             /**
              * Part
-             * @description Which turn of its Claude session this is, oldest first: a session resumed after its turn ended has several.
+             * @description In a coach's list, which turn of its session this is, oldest first; 1 in your own list, where an item is the whole session.
              */
             readonly part: number;
             /**
              * Parts
-             * @description How many turns its Claude session has.
+             * @description How many turns the session has: one more each time it was resumed.
              */
             readonly parts: number;
             /**
              * Included
-             * @description Whether you included it in coaching.
+             * @description Whether the session is included in coaching (every part of it, and any part resumed later).
              */
             readonly included: boolean;
         };
@@ -61797,7 +61799,7 @@ export interface components {
             readonly learning_mode: boolean;
             /**
              * Sessions
-             * @description Your direct sessions with agents, newest first. None is included unless you include it.
+             * @description Your direct sessions with agents, one per Claude session, newest activity first. None is included unless you include it.
              */
             readonly sessions: readonly components["schemas"]["DirectSessionOut"][];
         };

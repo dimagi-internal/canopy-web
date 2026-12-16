@@ -115,10 +115,65 @@ def test_the_person_sees_their_own_direct_sessions_none_included(w):
     body = r.json()
     assert body["learning_mode"] is True
     rows = body["sessions"]
-    assert [x["turn_id"] for x in rows] == [str(resumed.pk), str(w["lilis"].pk)]
-    assert all(not x["included"] for x in rows)
-    assert {(x["part"], x["parts"]) for x in rows} == {(1, 2), (2, 2)}
-    assert rows[0]["agent"] == "hal" and rows[0]["agent_name"] == "Hal" and rows[0]["folder"] == "repo"
+    assert [x["turn_id"] for x in rows] == [str(resumed.pk)]           # one row per session, named by its newest
+    row = rows[0]
+    assert row["included"] is False and row["parts"] == 2
+    assert row["agent"] == "hal" and row["agent_name"] == "Hal" and row["folder"] == "repo"
+    assert row["started_at"] <= row["last_activity_at"]
+
+
+# ---- one switch per session -------------------------------------------------------------------------------
+
+def _coach_ids(w, who="lili"):
+    return _listed(coach_in_turn(w["trellis"], asked_by=w[who]), w[who])
+
+
+def test_including_a_session_covers_every_part_even_one_resumed_later(w):
+    key = w["lilis"].session_key
+    second = _direct(w["hal"], w["lili"], key=key)
+    assert _include(w["lili"], w["lilis"]).status_code == 200            # by any of its turns
+    later = _direct(w["hal"], w["lili"], key=key)                        # resumed after it was switched on
+    coach = coach_in_turn(w["trellis"], asked_by=w["lili"])
+    assert all(_reads(coach, t) for t in (w["lilis"], second, later))
+    r = coach.get(f"/api/people/session-reviewers/granted-to-me/{w['lili'].pk}/direct-sessions/").json()
+    parts = {s["turn_id"]: (s["part"], s["parts"]) for s in r["sessions"]}
+    assert parts == {str(w["lilis"].pk): (1, 3), str(second.pk): (2, 3), str(later.pk): (3, 3)}
+    mine = _c(w["lili"]).get(ME).json()["sessions"]
+    assert len(mine) == 1 and mine[0]["included"] is True and mine[0]["parts"] == 3
+    events = PersonAuditEvent.objects.filter(person=person_for(user=w["lili"]),
+                                             event_type="coachingInclusion.included")
+    assert events.count() == 1                                            # one act, audited once
+
+
+def test_excluding_a_session_removes_every_part(w):
+    key = w["lilis"].session_key
+    second = _direct(w["hal"], w["lili"], key=key)
+    _include(w["lili"], second)
+    later = _direct(w["hal"], w["lili"], key=key)
+    assert _exclude(w["lili"], later).status_code == 200                 # by a part made after the include
+    assert not CoachingInclusion.objects.filter(revoked_at__isnull=True).exists()
+    coach = coach_in_turn(w["trellis"], asked_by=w["lili"])
+    assert not any(_reads(coach, t) for t in (w["lilis"], second, later))
+    assert _coach_ids(w) == set()
+
+
+def test_another_session_stays_out(w):
+    _include(w["lili"], w["lilis"])
+    other_key = _direct(w["hal"], w["lili"])                              # another Claude session
+    other_agent = _direct(w["trellis"], w["lili"], key=w["lilis"].session_key)  # same key, another agent
+    coach = coach_in_turn(w["trellis"], asked_by=w["lili"])
+    assert not _reads(coach, other_key)
+    assert _coach_ids(w) == {str(w["lilis"].pk)}
+    assert str(other_agent.pk) not in _coach_ids(w)
+
+
+def test_another_persons_colliding_session_key_is_never_covered(w):
+    bos = _direct(w["hal"], w["bo"], key=w["lilis"].session_key)
+    _include(w["lili"], w["lilis"])
+    for_bo = coach_in_turn(w["trellis"], reads_for=w["bo"])
+    assert not _reads(for_bo, bos)
+    assert _coach_ids(w, "bo") == set()
+    assert _exclude(w["lili"], bos).status_code == 404
 
 
 def test_including_and_excluding_is_audited(w):

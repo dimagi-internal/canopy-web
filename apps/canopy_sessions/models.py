@@ -454,8 +454,10 @@ class CoachingInclusion(models.Model):
     Only the person makes or ends it (`apps/contacts/coaching_inclusions.py`), and it opens nothing by
     itself: a coach reads the turn only while every condition of `access.coach_reads_direct_turn` holds
     (the person in learning mode and among `review_grantors`, the agent's workspace in `coach_scope`,
-    their consent allowing coaching there, never sensitive). One live row per (person, turn); ending it
-    sets `revoked_at`, and the coach's next read is refused."""
+    their consent allowing coaching there, never sensitive). One live row per (person, turn); the person
+    switches a whole SESSION (one Claude session with one agent) on or off, and a live row on any turn of it
+    covers every part, a part resumed later included (`access.included_direct_turn_ids`). Ending it sets
+    `revoked_at`, and the coach's next read is refused."""
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
                              related_name="coaching_inclusions")

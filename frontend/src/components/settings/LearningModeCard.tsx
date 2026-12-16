@@ -33,7 +33,7 @@ export function LearningModeCard() {
   const { readers } = data
   const by = data.set_by
   return (
-    <section className="rounded-xl border border-border bg-card p-5 space-y-3" aria-label="Learning mode">
+    <section id="learning-mode" className="rounded-xl border border-border bg-card p-5 space-y-3" aria-label="Learning mode">
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-sm font-semibold text-foreground">Learning mode</h2>
         <label className="flex items-center gap-2 text-sm">
