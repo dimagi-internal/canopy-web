@@ -81,9 +81,29 @@ def turn_in_flight(session, binding=_UNSET) -> bool:
         return False
     if binding is not None and binding.runner_id == rid:
         runner = binding.runner
+    elif hasattr(session, "_working_runner"):
+        runner = session._working_runner
     else:
         runner = Runner.objects.filter(pk=rid).first()
     return runner is not None and runner.is_reachable
+
+
+def prime_working_runners(rows) -> list:
+    """`rows`, each carrying the runner its in-flight turn is on (`_working_runner`),
+    read in ONE query for the page. `turn_in_flight` otherwise reads it row by row,
+    and the session list (up to 500 rows, once per organisation) is canopy-web's
+    most-called slow request."""
+    rows = list(rows)
+    # The annotation is a raw subquery value (a UUID's text on SQLite), so key both
+    # sides by the pk field's own Python value.
+    pk = Runner._meta.pk.to_python
+    ids = {pk(s._working_runner_id) for s in rows if getattr(s, "_working_runner_id", None) is not None}
+    found = Runner.objects.in_bulk(ids) if ids else {}
+    for s in rows:
+        rid = getattr(s, "_working_runner_id", None)
+        if rid is not None:
+            s._working_runner = found.get(pk(rid))
+    return rows
 
 
 def engine_running(binding) -> bool:
