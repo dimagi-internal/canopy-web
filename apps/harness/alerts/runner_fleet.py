@@ -20,6 +20,7 @@ from django.db.models import Q
 from apps.attention.alerts import DISMISS, Action, Raise
 from apps.workspaces.links import base_url, scoped_path
 
+from ..machine_names import machine_label, runner_label
 from ..models import Runner, RunnerFleet, RunnerFleetReplacement, RunnerLeave
 
 KIND = "runner_fleet"
@@ -58,28 +59,32 @@ def _sessions(r: RunnerFleetReplacement) -> str:
     settles it; "" when the problem is not about sessions."""
     from apps.canopy_sessions import handoff, runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
     from apps.canopy_sessions.models import Session, SessionHandoff  # noqa: PLC0415 — same cycle
+    from apps.canopy_sessions.session_names import session_label  # noqa: PLC0415 — same cycle
 
     if r.status != RunnerFleetReplacement.DRAINING:
         return ""
     mine = list(Runner.objects.filter(fleet=r.fleet, instance_id=r.instance_id, owner_id=r.fleet.owner_id)
-                .exclude(status=Runner.RETIRED))
+                .exclude(status=Runner.RETIRED).select_related("fleet"))
     if not mine:
         return ""
     parts = []
-    kept = [f'- "{h.source_session_key or h.session.title or "a session"}" ({h.source_runner.name}): '
+    kept = [f"- {session_label(h.session)} ({runner_label(h.source_runner)}): "
             f"{h.close_error or 'left open: it holds the only copy of its work'}\n  {_link(h.session)}"
             for h in (SessionHandoff.objects.filter(source_runner__in=mine, close_status=SessionHandoff.KEPT)
                       .exclude(handoff.bound_task_q(same_session=True))
-                      .select_related("session", "source_runner").order_by("created_at"))]
+                      .select_related("session__agent", "session__created_by", "source_runner__fleet")
+                      .order_by("created_at"))]
     if kept:
-        parts.append("\n".join([f"Holding work that exists only on {r.instance_id}:", *_listed(kept), "",
+        here = machine_label(r.fleet.name, r.instance_id)
+        parts.append("\n".join([f"Holding work that exists only on {here}:", *_listed(kept), "",
                                  KEPT_HOW]))
     refused = []
-    for leave in RunnerLeave.objects.filter(runner__in=mine).select_related("runner", "to_runner", "started_by"):
+    for leave in RunnerLeave.objects.filter(runner__in=mine).select_related("runner__fleet", "to_runner", "started_by"):
         whys = {s["session_id"]: s["why"] for s in runner_leave.report(leave)["sessions"]
                 if s["state"] == RunnerLeave.REFUSED}
-        for s in Session.objects.filter(pk__in=list(whys)).order_by("created_at"):
-            refused.append(f'- "{s.title or "a session"}" ({leave.runner.name}): '
+        for s in (Session.objects.filter(pk__in=list(whys)).select_related("agent", "created_by")
+                  .order_by("created_at")):
+            refused.append(f"- {session_label(s)} ({runner_label(leave.runner)}): "
                            f"{whys.get(str(s.pk)) or 'it cannot move'}\n  {_link(s)}")
     if refused:
         parts.append("\n".join(["Cannot move:", *_listed(refused), "", REFUSED_HOW]))
@@ -98,7 +103,7 @@ def reconcile(now) -> list[Raise]:
             .select_related("fleet"))
     return [Raise(
         subject_key=f"{KIND}:{r.pk}", workspace=r.fleet.workspace_id,
-        title=f"Fleet {r.fleet.name} cannot replace {r.instance_id}",
+        title=f"The fleet cannot replace {machine_label(r.fleet.name, r.instance_id)}",
         url=_path(r.fleet), scopes=(f"workspace:{r.fleet.workspace_id}",), body=_body(r),
         # The wording may carry a count that moves: what started it is the fact.
         fingerprint=f"{r.status}:{r.problem_since.isoformat()}",

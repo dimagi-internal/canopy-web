@@ -21,11 +21,13 @@ import uuid
 from django.db.models import Q
 
 from apps.attention.alerts import DISMISS, Action, Raise
+from apps.harness.machine_names import runner_label
 from apps.harness.runners import can_administer_runner
 from apps.workspaces.links import scoped_path
 
 from . import access, handoff
 from .models import SessionHandoff
+from .session_names import session_label
 
 KIND = "transfer_left_open"
 SEVERITY = "action"
@@ -44,7 +46,7 @@ def _left_open(now):
                     | Q(close_status=SessionHandoff.KEPT, source_runner__leave__isnull=False))
             .filter(Q(close_status=SessionHandoff.KEPT)
                     | (Q(close_status=SessionHandoff.PENDING) & ~Q(close_error="")))
-            .select_related("session", "source_runner", "target_runner"))
+            .select_related("session__agent", "session__created_by", "source_runner__fleet", "target_runner"))
 
 
 def reconcile(now) -> list[Raise]:
@@ -52,19 +54,24 @@ def reconcile(now) -> list[Raise]:
     handoff.settle_superseded()
     out = []
     for h in _left_open(now):
-        source = h.source_runner.name if h.source_runner_id else "the old runner"
-        task = h.source_session_key or (h.session.title or "a session")
+        # Named for the person who acts: the session's agent and who started it, and a fleet
+        # machine as "fleet · machine 045459" (the task key and the runner's full name are
+        # exact but say nothing; the key stays in the body).
+        source = runner_label(h.source_runner) if h.source_runner_id else "the old runner"
+        what = session_label(h.session)
         failed = h.close_status == SessionHandoff.PENDING
         out.append(Raise(
             subject_key=f"handoff:{h.pk}",
             workspace=h.session.workspace_id,
-            title=(f'Closing "{task}" on {source} after its transfer keeps failing' if failed
-                   else f'"{task}" was left open on {source} after its transfer'),
+            title=(f"Closing the task of {what} on {source} after its transfer keeps failing" if failed
+                   else f"{what} was left open on {source} after its transfer"),
             url=scoped_path(h.session.workspace_id, f"/sessions/{h.session_id}"),
             scopes=(f"workspace:{h.session.workspace_id}",
                     *([f"runner:{h.source_runner_id}"] if h.source_runner_id else []),
                     *([f"agent:{h.session.agent.slug}"] if h.session.agent_id else [])),
-            body=h.close_error,
+            body="\n".join(x for x in (h.close_error,
+                                        f"Its task there: {h.source_session_key}" if h.source_session_key else "")
+                            if x),
             fingerprint=f"{h.close_status}:{h.close_error}",
         ))
     return out

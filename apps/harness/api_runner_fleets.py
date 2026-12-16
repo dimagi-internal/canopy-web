@@ -493,8 +493,27 @@ def list_runner_fleet_replacements(request: HttpRequest, fleet_id: uuid.UUID, li
     """Newest first, the open ones included: why each went, how long its replacement took
     to be ready, what became of its sessions, and every problem it had."""
     fleet = _own_fleet_or_404(request, fleet_id)
-    rows = fleet.replacements.select_related("fleet", "asked_by")[:max(1, min(limit, 200))]
-    return [fleet_replacements.out(r) for r in rows]
+    rows = list(fleet.replacements.select_related("fleet", "asked_by")[:max(1, min(limit, 200))])
+    records = fleet_replacements.session_records(rows)
+    _name_sessions(request, [s for recs in records.values() for s in recs])
+    return [fleet_replacements.out(r, sessions=records[r.pk]) for r in rows]
+
+
+def _name_sessions(request: HttpRequest, sessions: list[dict]) -> None:
+    """Each session's agent, who started it and its title, for those the asker may read
+    (as a runner's leave names them): the fleet's owner empties machines that run other
+    people's sessions without reading them. One query."""
+    from apps.canopy_sessions import access  # noqa: PLC0415 — canopy_sessions imports harness
+    from apps.canopy_sessions.session_names import person_name  # noqa: PLC0415 — same cycle
+
+    readable = {str(s.pk): s for s in access.readable_sessions(request.user)
+                .filter(pk__in=list({s["session_id"] for s in sessions}))
+                .select_related("agent", "created_by")}
+    for rec in sessions:
+        if s := readable.get(rec["session_id"]):
+            rec["agent"] = s.agent.display_name if s.agent_id else ""
+            rec["person"] = person_name(s.created_by) if s.created_by_id else ""
+            rec["title"] = s.title or ''
 
 
 @router.post("/{fleet_id}/machines/{instance_id}/replace", response=RunnerFleetReplacementOut,
