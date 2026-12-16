@@ -1,6 +1,6 @@
 /**
  * A person's keyset, v3 (zk-v3 §4, docs/vault/zk-v3/zk_v3_reference.py; design:
- * docs/design/crypto-agility.md § A person's keys): the RSA-4096 key beside the P-256 one.
+ * docs/architecture/vault-crypto.md § A person's keys): the RSA-4096 key beside the P-256 one.
  *
  * - The RSA key is made here, once (WebCrypto RSA-OAEP 4096, exported as PKCS#8). The same
  *   PKCS#8 is imported as RSA-PSS to sign: one key for both (zk-v3 §0).

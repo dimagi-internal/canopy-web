@@ -1,6 +1,6 @@
 """Crypto agility, phase 2 (keys): a person's RSA-4096 key beside their P-256 one, a
-machine's RSA key and its approval, and endorsements v3 stored (docs/design/crypto-agility.md
-§ A person's keys, § A machine's keys, § Who a writer seals RSA to).
+machine's RSA key and its approval, and endorsements v3 stored (docs/architecture/vault-crypto.md
+§ A person's keys, § A machine's keys, § Writers).
 
 Every key and signature here is made with the normative reference
 (docs/vault/zk-v3/zk_v3_reference.py §4, §7), so what the server accepts is the protocol.

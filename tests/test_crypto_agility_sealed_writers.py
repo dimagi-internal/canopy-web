@@ -4,7 +4,7 @@ sessions (sealed in a person's browser) and chat secrets (sealed in the sharer's
 Each is `zks3` with an alg per recipient when one has an RSA key and every machine reads zk-v3,
 else `zks1`; a machine is named by the key its entry is sealed to (its ECDH thumbprint or its
 RSA kid); and every write passes the same gates (`check_sealed_value`, the downgrade guard)
-(docs/design/crypto-agility.md § Writers).
+(docs/architecture/vault-crypto.md § Writers).
 
 The RSA keys are the zk-v3 vectors' (fixed): nothing here generates one.
 """

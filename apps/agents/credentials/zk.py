@@ -134,7 +134,7 @@ def check_recovery_wrap(wrap, what: str = "wrap") -> dict:
 PBKDF2_ITERATIONS = 650000
 MAX_SEALS = 20
 #: A v3 seal's plaintext is the 32-byte P-256 scalar followed by the person's RSA-4096 key as
-#: PKCS#8 DER (about 2.37 KB; docs/design/crypto-agility.md § A person's keys).
+#: PKCS#8 DER (about 2.37 KB; docs/architecture/vault-crypto.md § A person's keys).
 SEAL_V3_PKCS8 = range(2200, 2600)
 
 
@@ -151,7 +151,7 @@ def check_seal(seal, what: str = "seal") -> dict:
     canopy-web never receives a passphrase, a Secret Key or a PRF output.
 
     A v3 seal is the same object plus `"v": 3`, its `ct` the scalar AND the person's RSA
-    PKCS#8 (`SEAL_V3_PKCS8`), under the same KEK and with the v3 aad (crypto-agility.md
+    PKCS#8 (`SEAL_V3_PKCS8`), under the same KEK and with the v3 aad (vault-crypto.md
     § A person's keys)."""
     v3 = seal_version(seal) == 3
     if v3:

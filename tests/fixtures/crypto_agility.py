@@ -1,6 +1,6 @@
 """The crypto-agility world, shared by its suites: the zk-v3 reference and vectors
 (docs/vault/zk-v3/), the vectors' RSA keys, and a zero-knowledge agent with one approved
-machine and one person who holds a vault key (docs/design/crypto-agility.md)."""
+machine and one person who holds a vault key (docs/architecture/vault-crypto.md)."""
 from __future__ import annotations
 
 import importlib.util

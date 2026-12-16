@@ -1,6 +1,6 @@
 /**
  * A rotation campaign asks the holders of a vault's key to give it a fresh one
- * (docs/design/crypto-agility.md § Rotation campaigns). canopy-web cannot: only a holder can
+ * (docs/architecture/vault-crypto.md § Rotation campaigns). canopy-web cannot: only a holder can
  * make the next key. So when a holder opens the vault here and the campaign says it is due
  * (`ZkStateOut.rotation.due`), this browser rotates it, with nothing asked of the person
  * beyond the unlock the rotation needs anyway.

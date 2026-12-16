@@ -1,6 +1,6 @@
 """chat-v3 writers: a conversation's key is RSA-4096, its words are sealed `cc3`, and a
 copy of it goes RSA to a person who has an RSA key (`apps/canopy_sessions/conversation_keys.py`,
-docs/design/crypto-agility.md § Conversations: chat-v3).
+docs/architecture/vault-crypto.md § Writers).
 
 The test stands in for the people's browsers (`tests/fixtures/conversation_rsa.py`); the
 RSA keys are the vectors', never generated, but for the one test that checks canopy-web's

@@ -140,5 +140,8 @@ which has the wire). The panel talks to it over its `ExtensionLink`; a canopy ta
 `chrome.runtime.sendMessage` to the ids canopy-web names. Both go through one client,
 `frontend/src/ext/extensionClient.ts::ExtensionClient`. Which providers there are is the extension's
 `signin_status` and canopy-web's provider registry (`browser_signin`); neither side lists them anywhere else.
+What canopy-web relies on the extension for: it answers a token request only from the canopy server's own
+page (the panel's bridge, or a message from the server's origin in a canopy tab), never from a sandboxed
+app frame or any other site; it hands out short-lived access tokens only, and a refresh token never leaves it.
 The panel shows, above an app's page, which sign-ins that app uses and each one's state
 (`ExtPanelPage.tsx::PanelSignins`).

@@ -1,4 +1,4 @@
-"""A fleet's RSA-4096 key (crypto agility, `docs/design/crypto-agility.md` § A machine's keys).
+"""A fleet's RSA-4096 key (crypto agility, `docs/architecture/vault-crypto.md` § A machine's keys).
 
 A fleet's machines share its KMS ECDH key; its `-ecdh` stack also makes a KMS `RSA_4096`
 `ENCRYPT_DECRYPT` key beside it (and one per other tree, beside that tree's ECDH key), so

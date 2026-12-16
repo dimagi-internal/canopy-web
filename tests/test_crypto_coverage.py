@@ -1,5 +1,5 @@
 """The crypto coverage report (`apps/system/crypto_coverage.py`): counts per alg, per vault,
-and what the policy in force would no longer let anyone write (docs/design/crypto-agility.md)."""
+and what the policy in force would no longer let anyone write (docs/architecture/vault-crypto.md)."""
 from __future__ import annotations
 
 import json

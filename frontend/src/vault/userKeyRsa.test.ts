@@ -1,4 +1,4 @@
-// The person's RSA key at an unlock (docs/design/crypto-agility.md § A person's keys): a v3 seal
+// The person's RSA key at an unlock (docs/architecture/vault-crypto.md § A person's keys): a v3 seal
 // or the stash gives it to the flow; a keyset without one makes it in the background, binds it
 // and registers it with no touch; the opened v1 seal is re-sealed as v3 only while a step-up is
 // in force (never by asking for one).

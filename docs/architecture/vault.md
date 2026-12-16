@@ -24,6 +24,7 @@ Everyone sets up a vault key of their own at sign-in, because a person can be gi
 ## The rest of vaults, by subject
 
 - [vault-connections.md](vault-connections.md) — How a person's OAuth connection is sealed to them, the connection audit and calls from screens.
+- [vault-crypto.md](vault-crypto.md) — Algorithms (the registry, `CRYPTO_POLICY`), people's and machines' RSA-4096 keys, writers and the downgrade guard, rotation campaigns, connections v3.
 
 ## An agent login's test vault key
 
@@ -72,7 +73,7 @@ The vault key is **not** changed on removal: the server simply stops serving the
 
 ## Rotating many vaults: rotation campaigns
 
-A superuser changes the key of many vaults (and sensitive conversations) at once with a rotation campaign (`credentials/rotation_campaigns.py`, `/api/crypto/rotation-campaigns`): to move them to a new algorithm, or after a compromise. canopy-web only decides and refuses; each vault is rotated by a holder's client — a keeper on its pass, or the next holder to open it in a browser. `when_ready` waits until every holder has a key of an allowed algorithm; `immediate` refuses new values and copies at the old key until it is rotated and leaves out whoever cannot follow (recorded, with the way back, and announced to the vault's owners and admins). A rotated vault keeps the campaign's algorithms as its floor (`Vault.kem_floor`), and every secret it held goes on a reissue list (the agent's PAT rotated, the rest as tasks). Design: `docs/design/crypto-agility.md` § Rotation campaigns.
+A superuser changes the key of many vaults (and sensitive conversations) at once with a rotation campaign (`credentials/rotation_campaigns.py`, `/api/crypto/rotation-campaigns`): canopy-web only decides and refuses, and each vault is rotated by a holder's client. Modes, the floor (`Vault.kem_floor`), reissue and the rest: [vault-crypto.md](vault-crypto.md) § Rotation campaigns.
 
 ## Connect Google mailbox: the token is made on a runner
 

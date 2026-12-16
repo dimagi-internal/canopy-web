@@ -411,7 +411,7 @@ Resources:
         - RoleName: !Select [1, !Split ['/', !Ref RunnerRoleArn]]
       TargetKeyId: !Ref Unit4Key
 
-  # ── RSA-4096 keys (crypto agility: docs/design/crypto-agility.md § A machine's keys) ──
+  # ── RSA-4096 keys (crypto agility: docs/architecture/vault-crypto.md § A machine's keys) ──
   # Every stored wrap ends up RSA-4096, so each ECDH key above gets an RSA_4096
   # ENCRYPT_DECRYPT key beside it, made the same way: only this runner's instance role
   # may kms:Decrypt (RSAES_OAEP_SHA_256) with it, the account administers it but cannot

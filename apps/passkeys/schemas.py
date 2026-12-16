@@ -114,7 +114,7 @@ class VaultKeysetOut(StrictModel):
     #: The key's successions, oldest first (each signed by the key it replaced).
     successions: list[dict[str, Any]] = Field(default_factory=list)
     #: The person's RSA-4096 key ({} / "" until made), its binding by `public_jwk`, and the
-    #: transitional stash of its private half (docs/design/crypto-agility.md § A person's keys).
+    #: transitional stash of its private half (docs/architecture/vault-crypto.md § A person's keys).
     rsa_public_jwk: dict[str, Any] = Field(default_factory=dict)
     rsa_kid: str = ""
     rsa_binding: dict[str, Any] = Field(default_factory=dict)

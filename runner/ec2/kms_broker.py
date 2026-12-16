@@ -24,7 +24,7 @@ This root-owned daemon does the derivation for a runner, and only with THAT runn
 
   The two RSA ops use the runner's RSA-4096 key (`rsa_kms_key` in runners.json, an
   `RSA_4096` `ENCRYPT_DECRYPT` key of the `<stack>-ecdh` stack; crypto agility,
-  docs/design/crypto-agility.md § A machine's keys): `decrypt` is one KMS `Decrypt` with
+  docs/architecture/vault-crypto.md § A machine's keys): `decrypt` is one KMS `Decrypt` with
   `RSAES_OAEP_SHA_256` of a 512-byte `wk`, answered only when it opens to a 32-byte secret
   (what an `rsa-oaep-4096` wrap or sealed entry holds). A runner whose stack has made no
   RSA key yet gets `{"error": "… no RSA key …"}` and no KMS call, so it enrolls without one.

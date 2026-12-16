@@ -6,7 +6,7 @@ signatures carry. Every implementation (canopy-web's checks and reader in
 apps/connections/wire_v3.py and server_tokens.py, the canopy CLI, the browser) must agree with
 `connections_v3_vectors.json`. It is connections v1 (docs/vault/zk-v1/connections_v1_reference.py)
 with zk-v3's registry (docs/vault/zk-v3/zk_v3_reference.py, imported by path below) in place of
-fixed P-256. What this file does not mention is v1's. Design: docs/design/crypto-agility.md
+fixed P-256. What this file does not mention is v1's. Design: docs/architecture/vault-crypto.md
 § Connections.
 
 1. BINDING, as v1: "connection:{uuid}", the agent-id slot of every derivation.

@@ -5,7 +5,7 @@
  *
  * The NORMATIVE definition of every byte is `docs/vault/connections-v3/connections_v3_reference.py`
  * (vectors beside it), checked by `connectionShareV3.test.ts`; design:
- * docs/design/crypto-agility.md § Connections v3. What is not here is v1's: the plaintexts, the
+ * docs/architecture/vault-crypto.md § Connections v3. What is not here is v1's: the plaintexts, the
  * binding, the floor, who may vouch (now by endorsement v3).
  *
  * Nothing here is new crypto: RSA-OAEP / RSA-PSS go through `registry.ts`, the per-entry seal

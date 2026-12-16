@@ -1,13 +1,12 @@
 """Hybrid post-quantum vault formats: canopy-web READS them and writes none, and its write
 gates refuse them by policy (dormant by the decision in
-docs/design/crypto-agility.md: the registry entry "ecdh-es+mlkem1024" stays, disabled).
+docs/architecture/vault-crypto.md: the registry entry "ecdh-es+mlkem1024" stays, disabled).
 
 The NORMATIVE definition is docs/vault/zk-v2/zk_v2_reference.py (wraps, `zks2`,
 endorsement v2) and docs/vault/chat-v2/chat_v2_reference.py (`cc2`, `cf2`, `cfb2`);
 their vectors are checked here byte for byte, the hybrid property and the bindings
 are checked through the reference, and every server shape check is shown to take
-the v2 forms and still refuse what it refused before. Design:
-docs/design/pq-hybrid-vault-wraps.md.
+the v2 forms and still refuse what it refused before.
 """
 from __future__ import annotations
 

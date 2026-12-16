@@ -5,7 +5,7 @@ to sign JWS to each other (canopy's OAuth client and DPoP keys, canopy-web's own
 host site's signing key) move to RSA-4096, signing `PS256` (RSASSA-PSS, SHA-256, MGF1-SHA-256,
 32-byte salt). The algorithm follows the key (`canopy_sdk.keys.alg_for`), so a move is a key swap,
 with the old public key kept verifiable for one rotation window. The design is
-`docs/design/crypto-agility.md` § Service signing keys.
+`docs/architecture/vault-crypto.md` § Service signing keys.
 
 Hardware DPoP keys (Secure Enclave, TPM device keys, `apps/harness/device_keys.py`) stay `ES256`:
 the hardware cannot sign anything else. Nothing here touches them.

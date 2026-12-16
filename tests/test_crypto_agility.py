@@ -1,4 +1,4 @@
-"""Crypto agility: one algorithm registry, RSA-4096, and a policy (docs/design/crypto-agility.md).
+"""Crypto agility: one algorithm registry, RSA-4096, and a policy (docs/architecture/vault-crypto.md).
 
 The NORMATIVE definitions are docs/vault/zk-v3/zk_v3_reference.py (the registry envelope,
 `rsa-oaep-4096` wraps, `zks3` with an alg per recipient, endorsement v3 with

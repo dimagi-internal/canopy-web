@@ -8,7 +8,7 @@ sealedFiles.ts, canopy-web's shape checks, the canopy CLI) must agree with
 `apps/canopy_sessions/private_attachments.py`, pinned by docs/vault/chat-v1/) with
 the hybrid KEM of zk-v2 §1 (docs/vault/zk-v2/zk_v2_reference.py) in place of
 "ecdh-es", and every info string's "canopy-chat/v1/" replaced by "canopy-chat/v2/".
-Design: docs/design/pq-hybrid-vault-wraps.md.
+Dormant: no policy allows it (docs/architecture/vault-crypto.md § The registry).
 
 1. THE CONVERSATION KEY is a hybrid pair: a P-256 key (`SessionKey.public_jwk`, as v1)
    and an ML-KEM-1024 key (its `ek`, named by kem_kt; the private half kept as the

@@ -126,7 +126,7 @@ def check_wrap_for(wrap: dict, recipient_jwk: dict, principal: str, what: str, *
 def downgrade_refused() -> bool:
     """Is the downgrade guard on? `CRYPTO_REFUSE_DOWNGRADE` (default off): the canopy CLI —
     keepers, machines granting themselves — writes only ecdh-es until it writes RSA, so the
-    guard is turned on with that CLI (docs/design/crypto-agility.md § Rollout). The browser
+    guard is turned on with that CLI (docs/architecture/vault-crypto.md § Policy). The browser
     never downgrades (`writers.ts`), guard or not."""
     return bool(getattr(settings, "CRYPTO_REFUSE_DOWNGRADE", False))
 
@@ -519,7 +519,7 @@ def device_target(k, kem: dict | None = None) -> dict:
 
 
 def rsa_of_device(k) -> dict:
-    """A machine's APPROVED RSA key, for a client to wrap to and endorse (crypto-agility.md
+    """A machine's APPROVED RSA key, for a client to wrap to and endorse (vault-crypto.md
     § A machine's keys); {} when it has none approved."""
     return {"rsa_public_jwk": k.rsa_public_jwk, "rsa_kid": k.rsa_kid} if k.rsa_ready else {}
 

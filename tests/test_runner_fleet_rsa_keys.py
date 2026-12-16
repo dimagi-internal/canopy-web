@@ -1,4 +1,4 @@
-"""A fleet's RSA-4096 key (`apps/harness/fleet_rsa.py`; crypto agility, docs/design/crypto-agility.md
+"""A fleet's RSA-4096 key (`apps/harness/fleet_rsa.py`; crypto agility, docs/architecture/vault-crypto.md
 § A machine's keys; operator steps: docs/runbooks/runner-rsa-keys.md).
 
 The rules these hold:

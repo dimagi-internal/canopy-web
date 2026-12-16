@@ -4,9 +4,8 @@ opens the conversation (`conversation_keys`).
 
 Why: a conversation's key otherwise never changes, so a person who left still holds a copy
 that opens everything sealed before they left, and a P-256 key stays P-256 (the crypto
-policy's end state allows RSA-4096 only; docs/design/crypto-agility.md § Rotation, per key
-type). Design: docs/design/pq-hybrid-vault-wraps.md § Conversation-key rotation, with
-RSA-4096 in place of the hybrid.
+policy's end state allows RSA-4096 only). The rules: docs/architecture/vault-crypto.md
+§ Conversation-key rotation.
 
 1. **Start** (`rotate`). A person in the conversation who holds a copy of its current key,
    from their browser, makes a new RSA-4096 key pair, wraps its private half (PKCS#8) to

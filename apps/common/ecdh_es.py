@@ -21,7 +21,7 @@ Readers also accept the hybrid post-quantum wrap, `alg` "ecdh-es+mlkem1024"
 ML-KEM-1024 ciphertext. `check_wrap` takes either; nothing here writes one yet. Both are
 entries of the algorithm registry (`apps/common/crypto_registry.py`), which `check_wrap`
 dispatches through; by policy (`crypto_policy`) the hybrid is dormant and ecdh-es is, in the
-end state, for keys held in a Secure Enclave or TPM (docs/design/crypto-agility.md).
+end state, for keys held in a Secure Enclave or TPM (docs/architecture/vault-crypto.md).
 """
 from __future__ import annotations
 

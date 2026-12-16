@@ -1,5 +1,5 @@
 """Rotation campaigns: one engine that gives many vaults (and sensitive conversations) a
-fresh key, in one of two modes (docs/design/crypto-agility.md § Rotation campaigns).
+fresh key, in one of two modes (docs/architecture/vault-crypto.md § Rotation campaigns).
 
 canopy-web cannot rotate a zero-knowledge vault itself: only a holder of its current key
 can make the next one, and the new key can only be wrapped to a holder with an endorsed

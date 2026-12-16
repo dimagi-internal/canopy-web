@@ -79,7 +79,7 @@ class ZkWrapOut(StrictModel):
     #: Device wraps: the same key under the name the device-key rows use.
     ecdh_public_jwk: dict[str, Any] | None = None
     #: The holder's RSA-4096 key, when it has one (a machine's once approved); a person's
-    #: with their P-256 key's binding of it (docs/design/crypto-agility.md § A person's keys).
+    #: with their P-256 key's binding of it (docs/architecture/vault-crypto.md § A person's keys).
     rsa_public_jwk: dict[str, Any] | None = None
     rsa_kid: str | None = None
     rsa_binding: dict[str, Any] | None = None

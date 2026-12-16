@@ -2,7 +2,7 @@
 test-vector generator.
 
 Normative definition of every byte format that changes in the hybrid rollout
-(design: docs/design/pq-hybrid-vault-wraps.md). Every
+(dormant: no policy allows it; docs/architecture/vault-crypto.md § The registry). Every
 implementation (browser, the canopy CLI, canopy-web's shape checks) must reproduce
 `zk_v2_vectors.json` byte for byte. Everything zk-v1 defines and this file does not
 mention is unchanged (docs/vault/zk-v1/zk_v1_reference.py): `zk1:` values (§2), the
