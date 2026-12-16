@@ -265,6 +265,11 @@ class Connection(models.Model):
         return wire.binding_id(self.id)
 
 
+def default_tool_classes() -> list[str]:
+    """What a new lend lets its agent do with the connection's MCP tools (`mcp_catalog.DEFAULT_LEND_CLASSES`)."""
+    return ["read"]
+
+
 class ConnectionGrant(models.Model):
     """A connection lent to an agent other than its owner: a person's to an agent
     they administer, or one agent's to another. Who may lend is checked where a
@@ -280,6 +285,9 @@ class ConnectionGrant(models.Model):
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    # The classes of the connection's MCP tools this agent is given (`mcp_catalog.CLASSES`): a guardrail the
+    # harness enforces, not a wall (the token's scopes are that). docs/design/connection-mcp.md.
+    tool_classes = models.JSONField(default=default_tool_classes, blank=True)
 
     class Meta:
         constraints = [

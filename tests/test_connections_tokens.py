@@ -528,3 +528,14 @@ def test_time_running_out_stops_the_box_at_once(world):
     Connection.objects.filter(pk=world.conn.pk).update(expires_at=timezone.now() - timedelta(seconds=1))
     refused = material_for(world, world.box_a)
     assert refused.status_code == 409 and refused.json()["error"] == "not_connected"
+
+
+def test_the_box_asks_which_mcp_servers_its_turn_is_given(world):
+    """The manifest route (`mcp_manifest.for_turn`): the same turn rule as the listing. A provider with no MCP
+    catalog (Salesforce) gives no server; a turn this box does not hold is a 404."""
+    runner, turn = _owner_turn_world(world)
+    turn.initiator_user_id, turn.initiator_kind, turn.initiator_assurance = world.conn.user_id, "user", "session"
+    turn.save(update_fields=["initiator_user", "initiator_kind", "initiator_assurance"])
+    got = runner_call(world, world.box_a, "GET", f"/turns/{turn.pk}/connections/mcp")
+    assert got.status_code == 200 and got.json() == {"servers": []}
+    assert runner_call(world, world.box_b, "GET", f"/turns/{turn.pk}/connections/mcp").status_code == 404

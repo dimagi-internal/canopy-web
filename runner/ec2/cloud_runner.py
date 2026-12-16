@@ -2179,6 +2179,13 @@ def _claude_cmd(prompt: str, resume_session_id: str | None = None) -> list[str]:
     settings = getattr(_TURN_ENV, "settings", None)
     if settings:
         cmd += ["--settings", str(settings)]
+    connection_mcp = getattr(_TURN_ENV, "connection_mcp", None)
+    if connection_mcp and not SENSITIVE_DATA_MODE:
+        # The provider MCP servers this turn's agent is given with its connections
+        # (`_connection_mcp`), beside the plugins' own; their refused tools by name.
+        cmd += ["--mcp-config", connection_mcp[0]]
+        if connection_mcp[1]:
+            cmd += ["--disallowedTools", ",".join(connection_mcp[1])]
     if SENSITIVE_DATA_MODE:
         # canopy-web's MCP and nothing else (`_sensitive_data_mcp_config`): no
         # plugin's, project's or user's server is loaded. With no config written,
@@ -2770,7 +2777,10 @@ def _stage_temporary_token(runner_id: str, turn_id: str, slug: str, provider: st
         os.chmod(target.parent, 0o700)
         _write_private_text(target, json.dumps({"access_token": body["access_token"], "instance_url": "",
                                                 "expires_at": expires,
-                                                "account_label": body.get("account_label") or ""}))
+                                                "account_label": body.get("account_label") or "",
+                                                # MCP servers never use a turn's temporary token
+                                                # (`canopy cred connection-token --mcp-headers` refuses it).
+                                                "temporary": True}))
         return True
     except Exception as exc:  # noqa: BLE001 — never cost the turn its start
         _stage_failed_line(slug, provider, turn_id, f"temporary: {type(exc).__name__}: {exc}"[:200])
@@ -2924,6 +2934,67 @@ def _restage_connections(turn_id: str, *, now: float | None = None) -> None:
             _stage_connection_token(runner_id, turn_id, slug, provider, now=now, refresh=True)
         except Exception as exc:  # noqa: BLE001 — never cost the lease its heartbeat
             _stage_failed_line(slug, provider, turn_id, f"re-stage: {exc}")
+
+
+# ── connections as MCP servers (docs/design/connection-mcp.md) ──
+#
+# After staging, the turn's harness is told which provider MCP servers its agent is given:
+# canopy-web generates the list from its one model, the CLI renders it into Claude Code's
+# `--mcp-config` (each server's bearer read from the staged token by a headers helper), and
+# `_claude_cmd` passes it with the tools to refuse. No server, nothing added.
+
+#: The CLI that renders a turn's connection MCP servers (`cred mcp-config`).
+MCP_CONFIG_MIN_CLI = (0, 2, 1009)
+CONNECTION_MCP_TIMEOUT_SECONDS = 60
+#: An MCP tool name the runner passes to `--disallowedTools`: `mcp__<server>__<tool>`.
+_MCP_TOOL_NAME = re.compile(r"mcp__[a-z][a-z0-9_-]{0,63}__[A-Za-z][A-Za-z0-9_-]{0,127}")
+#: A server name the CLI reports: `<provider>-<server>`.
+_MCP_SERVER_NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")
+
+
+def _connection_mcp(runner_id: str, turn_id: str, slug: str, staged) -> tuple[str, list[str]] | None:
+    """(config path, tools to refuse) for this turn's connection MCP servers, from the CLI
+    (`canopy cred mcp-config`), for the providers whose token file is on this box now; None
+    for none, an old CLI, or any failure (one warn line, and the turn runs without them)."""
+    present = sorted(p for p in staged or () if _PROVIDER_KEY.fullmatch(p)
+                     and _connection_token_path(slug, p).exists())
+    if not slug or not present:
+        return None
+    v = _canopy_cli_version()
+    if v is not None and v < MCP_CONFIG_MIN_CLI:
+        return None
+    argv = [_canopy_cli(), "cred", "mcp-config", "--runner", "--agent", slug, "--runner-id", runner_id,
+            "--turn", turn_id]
+    for provider in present:
+        argv += ["--staged", provider]
+    try:
+        env = _child_safe_env()
+        env.update(CANOPY_TOKEN=_bearer(min_life=CONNECTION_MCP_TIMEOUT_SECONDS + 60), **_cli_base_env(),
+                   AGENT_ROOT=AGENT_ROOT)
+        res = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=CONNECTION_MCP_TIMEOUT_SECONDS)
+        if res.returncode != 0:
+            raise RuntimeError((res.stderr or res.stdout or f"exit {res.returncode}").strip())
+        body = json.loads((res.stdout or "").strip().splitlines()[-1])
+    except Exception as exc:  # noqa: BLE001 — never cost the turn its start
+        reason = " ".join(str(exc).split())[-300:]
+        _log(f"warn: connections.mcp_failed agent={slug} turn={turn_id} "
+             f"reason={json.dumps(reason, ensure_ascii=False)}")
+        return None
+    config = body.get("config") if isinstance(body, dict) else ""
+    if not isinstance(config, str) or not config:
+        return None
+    disallowed = [t for t in body.get("disallowed") or [] if isinstance(t, str) and _MCP_TOOL_NAME.fullmatch(t)]
+    servers = [n for n in body.get("servers") or [] if isinstance(n, str) and _MCP_SERVER_NAME.fullmatch(n)]
+    _log(f"connections.mcp agent={slug} turn={turn_id} servers={','.join(servers)} refused={len(disallowed)}")
+    return config, disallowed
+
+
+def _drop_connection_mcp() -> None:
+    """Turn end: the rendered config goes with the turn (it holds no token, only the helper's command)."""
+    held = getattr(_TURN_ENV, "connection_mcp", None)
+    _TURN_ENV.connection_mcp = None
+    if held:
+        _unlink_quietly(pathlib.Path(held[0]))
 
 
 def _unstage_connections(turn_id: str) -> None:
@@ -16548,6 +16619,7 @@ def _run_turn(runner_id: str, turn: dict) -> None:
     _TURN_ENV.session_ids = []
     _TURN_ENV.attachment_dir = None
     _TURN_ENV.mcp_config = None
+    _TURN_ENV.connection_mcp = None
     _TURN_ENV.fresh_start = None
     _TURN_ENV.model = _turn_model(turn)
     _TURN_ENV.relay_turn = turn_id if adoptable_turn(turn) else ""
@@ -16832,7 +16904,8 @@ def _run_turn(runner_id: str, turn: dict) -> None:
         try:
             if not confined and not _TURN_ENV.lean:
                 # A lean page turn loads no agent plugin to use them: nothing to stage.
-                _stage_connections(runner_id, turn_id, slug or "")
+                staged = _stage_connections(runner_id, turn_id, slug or "")
+                _TURN_ENV.connection_mcp = _connection_mcp(runner_id, turn_id, slug or "", staged)
                 if _relay_turn_id() == turn_id:
                     # Provider names only (never a token): what an adopting daemon keeps.
                     _update_turn_state(turn_id, connections=_held_connections(turn_id))
@@ -16855,6 +16928,7 @@ def _run_turn(runner_id: str, turn: dict) -> None:
                 ok, text, cli_session_id = False, f"runner error: {exc}", ""
         finally:
             lease_stop.set()
+            _drop_connection_mcp()
             _unstage_connections(turn_id)
             if tail is not None:
                 # Before the turn-end ship below, which is the final flush: two

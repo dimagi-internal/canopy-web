@@ -99,12 +99,15 @@ function plural(n: number, one: string): string {
   return `${n} ${one}${n === 1 ? '' : 's'}`
 }
 
-function initialOptions(app: ConnectionAppOut): Record<string, string> {
+type OptionValue = string | boolean
+
+function initialOptions(app: ConnectionAppOut): Record<string, OptionValue> {
   const saved = app.options ?? {}
-  const out: Record<string, string> = {}
+  const out: Record<string, OptionValue> = {}
   for (const f of app.option_fields ?? []) {
     const v = saved[f.name]
-    out[f.name] = v === undefined || v === null ? '' : String(v)
+    // A yes/no option is a boolean on the wire (off is its absence); the rest are typed in.
+    out[f.name] = f.kind === 'bool' ? v === true : v === undefined || v === null ? '' : String(v)
   }
   return out
 }
@@ -163,7 +166,7 @@ function AppCard({
 }) {
   const [clientId, setClientId] = useState(app.client_id)
   const [secret, setSecret] = useState('')
-  const [options, setOptions] = useState<Record<string, string>>(() => initialOptions(app))
+  const [options, setOptions] = useState<Record<string, OptionValue>>(() => initialOptions(app))
   const [scopes, setScopes] = useState<string[]>(() => [...(app.scopes ?? [])])
   const [shared, setShared] = useState(Boolean(app.shared_with_children))
 
@@ -283,14 +286,28 @@ function AppCard({
             onChange={(e) => setSecret(e.target.value)}
           />
         </label>
-        {fields.map((f) => (
+        {fields.map((f) => f.kind === 'bool' ? (
+          <div key={f.name} className="space-y-1 text-[12px] text-muted-foreground">
+            <label className="flex items-center gap-2" htmlFor={id(f.name)}>
+              <input
+                id={id(f.name)}
+                type="checkbox"
+                checked={options[f.name] === true}
+                aria-describedby={f.help ? id(`${f.name}-help`) : undefined}
+                onChange={(e) => setOptions((o) => ({ ...o, [f.name]: e.target.checked }))}
+              />
+              <span>{f.label}</span>
+            </label>
+            {f.help && <p id={id(`${f.name}-help`)} className="text-[11px]">{f.help}</p>}
+          </div>
+        ) : (
           <div key={f.name} className="space-y-1 text-[12px] text-muted-foreground">
             <label className="block space-y-1" htmlFor={id(f.name)}>
               <span>{f.label}{f.required ? '' : ' (optional)'}</span>
               <Input
                 id={id(f.name)}
                 type={f.kind === 'url' ? 'url' : f.kind === 'int' ? 'number' : 'text'}
-                value={options[f.name] ?? ''}
+                value={String(options[f.name] ?? '')}
                 placeholder={f.default === undefined || f.default === null ? '' : String(f.default)}
                 aria-describedby={f.help ? id(`${f.name}-help`) : undefined}
                 onChange={(e) => setOptions((o) => ({ ...o, [f.name]: e.target.value }))}

@@ -19,12 +19,15 @@ WHERE THINGS LIVE
   a v3 connection through its RSA keys, `server_key_rsa.py`)
 - `keeper.py` re-seal, revoke confirmation, the sweeps
 - `providers/` one module per provider
+- `mcp_catalog.py` + `mcp_catalogs/` a provider's MCP servers and their tools (a checked-in snapshot,
+  `manage.py mcp_catalog <provider> --check`); `mcp_manifest.py` generates, from the connections and
+  lends, which of those servers a turn's agent is given (docs/design/connection-mcp.md)
 
 AUDIT. One vocabulary, `services.AUDITED`: `connected`, `disconnected`,
 `shared`, `granted`, `grant_revoked`, `token_issued` (names `to`, the `runner`
 and `machine`, and the `turn`), `refreshed` (`rotated`), `server_refreshed`,
 `server_use_on`, `server_use_off`, `resealed`, `revoked`,
 `revoke_unconfirmed`, `lease_expired_unwritten`, `reconnect_required`,
-`app_configured`, `app_removed`. Never a token, code, verifier or client secret
+`app_configured`, `app_removed`, `grant_tools_changed` (a lend's MCP tool classes). Never a token, code, verifier or client secret
 in any event, log line or response other than the material response's `app`.
 """

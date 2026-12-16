@@ -495,7 +495,8 @@ AUDITED = frozenset({"connected", "disconnected", "shared", "granted", "grant_re
                      "refreshed", "server_refreshed", "server_write_failed", "server_use_on", "server_use_off",
                      "lease_expired_unwritten",
                      "reconnect_required", "resealed", "revoked", "revoke_unconfirmed", "app_configured",
-                     "app_removed", "connection_call", "surface_shared", "surface_unshared"})
+                     "app_removed", "connection_call", "surface_shared", "surface_unshared",
+                     "grant_tools_changed"})
 
 
 @dataclass(frozen=True)
@@ -1069,6 +1070,13 @@ def _record_for_grantee(subject: Subject, kind: str, grantee, *, by, summary: st
 def record_granted(subject: Subject, grantee, *, by, **context) -> None:
     _record_for_grantee(subject, "granted", grantee, by=by, **context,
                         summary=f"{subject.owner}'s {subject.provider} granted to {grantee.slug}")
+
+
+def record_grant_tools_changed(subject: Subject, grantee, *, by, classes: str) -> None:
+    """A lend's MCP tool classes changed: recorded like a grant, so a team's agent is not named outside it and a
+    person's connection still leaves an Event in the borrowing agent's workspace."""
+    _record_for_grantee(subject, "grant_tools_changed", grantee, by=by, classes=classes,
+                        summary=f"{subject.owner}'s {subject.provider} tools for {grantee.slug}: {classes}")
 
 
 def record_grant_revoked(subject: Subject, grantee, *, by, **context) -> None:
