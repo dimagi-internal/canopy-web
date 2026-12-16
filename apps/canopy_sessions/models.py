@@ -1124,6 +1124,10 @@ class TransferRequest(models.Model):
     # The transfer turn an approval launched — the proof it actually moved.
     turn_id = models.UUIDField(null=True, blank=True)
     note = models.CharField(max_length=300, blank=True, default="")
+    # Moved by an administrator emptying the box it was on, who may not read it
+    # (`runner_leave._authority`): its title and brief are not shown to them, and its
+    # owner is told (`attention_moved`).
+    mover_cannot_read = models.BooleanField(default=False, db_default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

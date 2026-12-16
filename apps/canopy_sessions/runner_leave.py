@@ -44,6 +44,10 @@ runner the person administers that can take each session (`_target`). From then:
   now, by their own rules and kill switches, is closed by them. A session that is
   no longer open (`staleness.active`) is not the leave's to move, as for
   `transfer-all` — unless a message waits on it, which the box would never run.
+* **Moving is not reading** (`_authority`): whoever administers the box moves every
+  session on it, the ones they cannot read included, without seeing them; such a move
+  stays in the session's organisation, runs on as the session's own person, and tells
+  them. A sensitive conversation still moves only with someone who may read it.
 * **A session that cannot move is refused, once, with the reason** (a target
   without its CLI or its sensitive-data requirement, a session its starter may not
   move). It stays on the box, which keeps serving it, and is not retried until the
@@ -81,6 +85,7 @@ from . import (
     control,
     handoff,
     housekeeping,
+    lifecycle,
     ownership,
     placement,
     staleness,
@@ -322,15 +327,24 @@ def drain_one(leave: RunnerLeave, session: Session) -> dict | None:
         _resume_here(leave, session)
         return _refused(why)
     user, source = leave.started_by, leave.runner
+    # Moved by someone who cannot read it: the turn on the target runs as its own
+    # person, and the move is recorded as theirs, emptying this box (`_authority`).
+    unread = _authority(leave, session)[0] == EMPTYING
+    owner = _owner(session) if unread else None
+    as_whom = ({"run_as": owner, "note": f"emptying {source.name}: moved by its administrator, "
+                "who cannot read it",
+                "initiator": (who.for_user(owner, via="leave", assurance="") if owner is not None
+                              else who.system(via="leave"))} if unread else
+               {"initiator": who.for_user(user, via="leave", assurance="")})
     # A transfer turn still waiting to bring it HERE must not follow it on.
     cancel_stale(source, Turn.objects.filter(chat_session=session))
     try:
-        _req, moved = transfer_requests.request(
-            session=session, runner_value=str(target.pk), user=user,
-            initiator=who.for_user(user, via="leave", assurance=""),
-            brief=(BRIEF.format(source=source.name) if ended == FINISHED else
-                   carry_on.brief(source=source.name, turn=cut, question=question)),
-            cut_off=ended != FINISHED, cut_off_turn=cut)
+        with lifecycle.acting(reason=f"emptying {source.name}"):
+            _req, moved = transfer_requests.request(
+                session=session, runner_value=str(target.pk), user=user,
+                brief=(BRIEF.format(source=source.name) if ended == FINISHED else
+                       carry_on.brief(source=source.name, turn=cut, question=question)),
+                cut_off=ended != FINISHED, cut_off_turn=cut, **as_whom)
     except RuntimeError:
         return None  # a turn started in between: it moves when that one ends
     except (LookupError, ValueError, FileExistsError) as exc:
@@ -353,13 +367,62 @@ def _refused(why: str, **extra) -> dict:
     return {"outcome": REFUSED, "why": why[:500], "to": "", **extra}
 
 
+#: `_authority`: the leave's starter may move it as anyone who may (`access.may_move`).
+AS_READER = "reader"
+#: `_authority`: they may not read it, but they are emptying a box they administer.
+EMPTYING = "emptying"
+
+
+def _authority(leave: RunnerLeave, session: Session) -> tuple[str, str]:
+    """Why the leave's starter may move `session`: (`AS_READER` or `EMPTYING`, "") —
+    or ("", why not).
+
+    **Moving is not reading.** Whoever administers the box may empty it of every
+    session on it, the ones they cannot read included: otherwise no administrator
+    could ever empty their own box, and its sessions would die with the machine.
+    Such a move shows them nothing of the session (the report counts it without a
+    name, its transfer request keeps no brief), lands only on a runner that serves the
+    session's own workspace (`_in_its_tree`), runs its next turn as the session's own
+    person (`_owner`), never as the mover, and tells that person (`attention_moved`).
+    A sensitive conversation and one whose content was deleted still move only with
+    someone who may read them."""
+    user = leave.started_by
+    who = getattr(user, "email", "") or "whoever started the leave"
+    if user is None:
+        return "", "nobody who started the leave is left to move it"
+    if access.may_move(user, session):
+        return AS_READER, ""
+    if access.is_content_deleted(session):
+        return "", f"{who} may not move this session: its content was deleted"
+    if sensitivity.is_sensitive(session):
+        return "", (f"{who} may not move this session: it is a sensitive conversation, which moves "
+                    "only with someone who may read it")
+    if not harness_runners.can_administer_runner(user, leave.runner):
+        return "", (f"{who} may not move this session: they cannot read it and do not "
+                    f"administer {leave.runner.name}")
+    return EMPTYING, ""
+
+
+def _owner(session: Session):
+    """The person a session moved by someone who cannot read it runs as on the
+    target, and who is told it moved: whoever started it (None: nobody)."""
+    return session.created_by if session.created_by_id else None
+
+
+def _in_its_tree(session: Session, runner: Runner) -> bool:
+    """Does `runner` serve `session`'s workspace (`runner_tenant_slugs`)? A move its
+    mover cannot read stays inside the session's own organisation."""
+    from apps.harness.routing import runner_tenant_slugs  # noqa: PLC0415 — routing reaches sessions
+
+    return session.workspace_id in runner_tenant_slugs(runner)
+
+
 def _movable(leave: RunnerLeave, session: Session) -> tuple[Runner | None, str, bool]:
     """Where `session` may go under this leave, or (None, why not, try again later)."""
-    user = leave.started_by
-    if user is None or not access.may_move(user, session):
-        return None, (f"{getattr(user, 'email', '') or 'whoever started the leave'} may not "
-                      "move this session: they cannot read it, or its content was deleted"), False
-    return _target(leave, session)
+    authority, why = _authority(leave, session)
+    if not authority:
+        return None, why, False
+    return _target(leave, session, tree_only=authority == EMPTYING)
 
 
 # ---- past the deadline -----------------------------------------------------------
@@ -504,9 +567,11 @@ def _close_if_quiet(leave: RunnerLeave, session: Session) -> str | None:
     return f"closed, not moved: quiet since {last:%Y-%m-%d} (over {leave.close_quiet_after_days} days)"
 
 
-def _target(leave: RunnerLeave, session: Session) -> tuple[Runner | None, str, bool]:
+def _target(leave: RunnerLeave, session: Session, *, tree_only: bool = False
+            ) -> tuple[Runner | None, str, bool]:
     """Where `session` goes, or (None, why not, whether to try again later): with
-    no runner online to choose from right now, a leave to any runner waits."""
+    no runner online to choose from right now, a leave to any runner waits.
+    `tree_only`: only a runner that serves the session's workspace (`_in_its_tree`)."""
     if not leave.to_any:
         t = leave.to_runner
         if t is None or t.status == Runner.RETIRED:
@@ -514,10 +579,14 @@ def _target(leave: RunnerLeave, session: Session) -> tuple[Runner | None, str, b
         if placement._placeable_runner(session, str(t.pk)) is None:
             return None, str(placement._placement_refused(session, str(t.pk),
                                                           f"{t.name} cannot take this session")), False
+        if tree_only and not _in_its_tree(session, t):
+            return None, (f"{t.name} does not serve this session's organisation, and the "
+                          "leave's starter cannot read it"), False
         return t, "", False
     candidates = _candidates(leave, session)
     for r in candidates:
-        if placement._placeable_runner(session, str(r.pk)) is not None:
+        if placement._placeable_runner(session, str(r.pk)) is not None and (
+                not tree_only or _in_its_tree(session, r)):
             return r, "", False
     if not candidates:
         if leave.to_fleet_id:

@@ -79,8 +79,13 @@ def _transfer(req: TransferRequest, user, initiator):
     )
 
 
+#: `request(run_as=…)` left out: the turn runs as the requester.
+REQUESTER = object()
+
+
 def request(*, session: Session, runner_value: str, brief: str, user, initiator=None,
-            cli: str = "", cut_off: bool = False, cut_off_turn=None):
+            cli: str = "", cut_off: bool = False, cut_off_turn=None, run_as=REQUESTER,
+            note: str = ""):
     """Ask to move `session` onto `runner_value`. Returns (request, transfer|None).
 
     A requester who administers the target is not asking anyone: the move runs now
@@ -92,6 +97,11 @@ def request(*, session: Session, runner_value: str, brief: str, user, initiator=
     immediate path, and FileExistsError when a request is already open. `cli`
     continues it on another agent CLI (`placement.transfer_session`). `cut_off` and
     `cut_off_turn` are that function's, for a move made at once only (the leave's).
+
+    `run_as` (the leave's, for a session `user` may not read): the person the turn on
+    the target runs as, or None for nobody; `user` stays the one who moved it. The
+    row then keeps no brief and is marked `mover_cannot_read`. `note` replaces the
+    row's default note.
     """
     cli = cli if cli and cli != session.cli else ""
     if (refused := placement.cli_switch_refusal(session, cli)) is not None:
@@ -117,16 +127,22 @@ def request(*, session: Session, runner_value: str, brief: str, user, initiator=
     same_owner = (binding.runner_id is not None
                   and binding.runner.owner_id is not None
                   and binding.runner.owner_id == target.owner_id)
+    unread = run_as is not REQUESTER
+    if unread and not (same_owner or runners.can_administer_runner(user, target)):
+        raise ValueError(f"{target.name} is not a runner the mover administers")
     if same_owner or runners.can_administer_runner(user, target):
+        from_runner = binding.runner
         binding_after, turn = placement.transfer_session(
-            session=session, placement=str(target.id), brief=brief, user=user,
+            session=session, placement=str(target.id), brief=brief,
+            user=run_as if unread else user, mover=user if unread else None,
             initiator=initiator, cli=cli, cut_off=cut_off, cut_off_turn=cut_off_turn)
         req = TransferRequest.objects.create(
-            session=session, to_runner=target, from_runner=binding.runner, requested_by=user,
-            brief=brief, cli=cli, status=TransferRequest.APPROVED, decided_by=user,
-            decided_at=timezone.now(), turn_id=turn.id if turn else None,
-            note=("same owner on both runners — no approval needed" if same_owner
-                  else "requester administers the target — no approval needed"),
+            session=session, to_runner=target, from_runner=from_runner, requested_by=user,
+            brief="" if unread else brief, cli=cli, status=TransferRequest.APPROVED,
+            decided_by=user, decided_at=timezone.now(), turn_id=turn.id if turn else None,
+            mover_cannot_read=unread,
+            note=(note or ("same owner on both runners — no approval needed" if same_owner
+                           else "requester administers the target — no approval needed"))[:300],
         )
         _fire(req)
         return req, (binding_after, turn)

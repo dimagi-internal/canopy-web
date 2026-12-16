@@ -14,10 +14,9 @@ from django.utils import timezone
 from apps.harness import clis, fleets, routing, runner_sync, sensitivity
 from apps.harness.models import Runner, RunnerFleet, RunnerLeave, Turn
 
-from . import activity as session_activity
-from . import conversation_keys, handoff, services, staleness, transcript_read
-from . import lifecycle, lineage
 from . import access as session_access
+from . import activity as session_activity
+from . import conversation_keys, handoff, lifecycle, lineage, services, staleness, transcript_read
 from .models import Message, RunnerBinding, Session
 
 
@@ -325,7 +324,8 @@ def cli_switch_refusal(session: Session, cli: str) -> str | None:
 
 
 def transfer_session(*, session: Session, placement: str, brief: str = "", user=None,
-                     initiator=None, cli: str = "", cut_off: bool = False, cut_off_turn=None):
+                     initiator=None, cli: str = "", cut_off: bool = False, cut_off_turn=None,
+                     mover=None):
     """Move a live session onto another runner, carrying its history AND its work.
 
     What a transfer has to do, which pinning a turn alone does NOT:
@@ -354,6 +354,10 @@ def transfer_session(*, session: Session, placement: str, brief: str = "", user=
     `cut_off`: its work was stopped to make this move, so the turn on the target
     carries on with it, as `cut_off_turn` (the stopped run) was asked to
     (`carry_on.py`), instead of reporting and waiting.
+
+    `mover`: who moved it, when that is not `user` — a runner's administrator emptying
+    the box (`runner_leave`). The move is recorded as theirs; the turn on the target
+    runs as `user` (the session's own person, or nobody), never as them.
 
     `placement` is a runner UUID (resolved through the same `_placeable_runner`
     gate `send_message` uses, so a foreign or non-session-capable box is refused
@@ -428,7 +432,7 @@ def transfer_session(*, session: Session, placement: str, brief: str = "", user=
 
         if h.capture_status != handoff.SessionHandoff.PENDING:
             h = handoff.settle(h)
-        lifecycle.record(lifecycle.TRANSFERRED, session, by=user,
+        lifecycle.record(lifecycle.TRANSFERRED, session, by=mover or user,
                          change={"field": "runner", "before": str(source.id) if source else None,
                                  "after": str(target.id)},
                          handoff=str(h.pk), to_cli=to_cli)
