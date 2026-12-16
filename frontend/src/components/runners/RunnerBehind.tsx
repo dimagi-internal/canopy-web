@@ -47,7 +47,7 @@ export function RunnerBehindNotice({ parts, kind, now }: {
         </p>
       ))}
       <p className="mt-1 text-[11px] text-muted-foreground">
-        Runner code updates itself within about 30 minutes of a deploy, after any turn in flight. A Refresh
+        Runner code updates itself within about 30 minutes of a deploy, after any run in progress. A Refresh
         updates the canopy CLI. Still behind on canopy after {cloud ? 'a day' : 'a week'} while online, it raises an alert.
       </p>
     </div>

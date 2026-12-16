@@ -149,7 +149,7 @@ export function RunnerRefreshStatus({ runner, now: fixedNow }: { runner: RunnerO
       {updating.map((u) => (
         <p key={u.name} className="mt-1 text-[12px] text-foreground-secondary" data-testid="runner-refresh-still-updating">
           Still updating: {u.name} <span className="font-mono text-[11px]">{u.have}</span> → <span className="font-mono text-[11px]">{u.want}</span>
-          {u.name === 'runner code' && ' — its updater installs it next, after any turn in flight.'}
+          {u.name === 'runner code' && ' — its updater installs it next, after any run in progress.'}
         </p>
       ))}
       {changes.length > 0 ? (
