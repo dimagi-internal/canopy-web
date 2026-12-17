@@ -74,6 +74,7 @@ from .session_row import (
     mark_started_by_you,
     mark_writable,
     session_out,
+    slim_for_list,
 )
 
 #: Published operationIds keep this app's label (apps/api/api.py `_app_label`): an
@@ -147,7 +148,7 @@ def list_sessions(
 
     # Every row says which mode drove it — the list shows it on each card, so an
     # auto session that just ran and a manual one waiting on you can be told apart.
-    rows = session_state.with_state(transcript_read.with_driving_turn(rows))
+    rows = session_state.with_state(transcript_read.with_driving_turn(slim_for_list(rows, reply=reply)))
     if reply:
         # The feed's verdict asks, per row, whether you may act in it: read once here.
         rows = mark_writable(transcript_read.with_last_reply(rows), request.user)
@@ -279,7 +280,8 @@ def _search_page(request, *, cursor, limit, state, q, repo, since, until, source
         at, sid = _decode_cursor(cursor)
         rows = rows.filter(Q(_activity__lt=at) | Q(_activity=at, id__lt=sid))
     limit = clamp_limit(limit)
-    rows = session_state.with_state(transcript_read.with_driving_turn(rows.order_by("-_activity", "-id")))
+    rows = session_state.with_state(
+        transcript_read.with_driving_turn(slim_for_list(rows.order_by("-_activity", "-id"))))
     page = list(rows[: limit + 1])
     more = len(page) > limit
     page = page[:limit]

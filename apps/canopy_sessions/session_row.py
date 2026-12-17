@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import uuid
 
+from django.db.models import Prefetch
+
+from apps.agents.models import Agent
 from apps.common import redact
 from apps.harness import claim_payload, clis, machine_names, provenance, sensitivity, whose_machine
 from apps.harness import runner_requirements as rr
@@ -68,6 +71,38 @@ def _requested_runner_name(session: Session) -> str | None:
     except ValueError:
         return None
     return Runner.objects.filter(pk=rid).values_list("name", flat=True).first()
+
+
+#: Columns a list row never reads (`session_out` and all it calls), left out of the list's read:
+#: the session's page state, the agent's persona, description and runtime config, the runner's
+#: health and egress, its fleet's keys and wraps. Prod's list read and JSON-decoded all of them for
+#: ~300 sessions per organisation, an agent's or runner's once per session it backs. Read one of
+#: these on the list path and take it off here in the same change, or every row pays a query for it
+#: (tests/test_session_list_queries.py guards that).
+LIST_DEFERRED_SESSION = ("page_state", "page_actions_available", "runner_binding__summary")
+LIST_DEFERRED_AGENT = ("persona", "description", "runtime_secrets", "runtime_sources", "runner_preference")
+LIST_DEFERRED_RUNNER = (
+    "health", "mailboxes_readable", "refresh_before", "refresh_after", "egress_allow",
+    "fleet__ecdh_public_jwk", "fleet__rsa_public_jwk", "fleet__vault_wraps", "fleet__routing",
+    "fleet__in_service_since",
+)
+
+
+def slim_for_list(rows, *, reply: bool = False):
+    """`rows` (a list's queryset) read the way a page of `session_out` needs it.
+
+    A few dozen agents and runners back hundreds of sessions, so each is read once by a prefetch
+    rather than joined into every row and built again for every session it backs. Columns a row
+    never reads stay behind (`LIST_DEFERRED_*`); the runner-reported tail is read only for the
+    feed's reply (`transcript_read.last_reply_of`), so without `reply` it stays behind too."""
+    agents = Agent.objects.defer(*LIST_DEFERRED_AGENT)
+    runners = Runner.objects.select_related("owner", "fleet", "fleet_tree").defer(*LIST_DEFERRED_RUNNER)
+    return (
+        rows.select_related(None).select_related("created_by", "handoff_to", "runner_binding")
+        .defer(*LIST_DEFERRED_SESSION, *(() if reply else ("runner_binding__tail",)))
+        .prefetch_related(Prefetch("agent", queryset=agents), Prefetch("owner_agent", queryset=agents),
+                          Prefetch("runner_binding__runner", queryset=runners))
+    )
 
 
 def mark_people_in(rows, viewer) -> list:
