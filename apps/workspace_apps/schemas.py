@@ -1,3 +1,4 @@
+"""Schemas for workspace apps. App entries: docs/architecture/host-sites.md § App entries."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -148,8 +149,7 @@ class DraftInfoOut(Schema):
 
 
 class AppAgentOut(Schema):
-    """An agent this app offers: an agent of the app's workspace with an entry bound to it
-    (docs/architecture/host-sites.md § App entries)."""
+    """An agent this app offers: an agent of the app's workspace with an entry bound to it."""
     slug: str
     name: str
     #: The agent's entry for this app.

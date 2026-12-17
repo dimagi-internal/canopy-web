@@ -1,4 +1,7 @@
-"""Django Ninja router for /api/harness — runner registry + turn lifecycle."""
+"""Django Ninja router for /api/harness — runner registry + turn lifecycle.
+
+Who may start a drill (editor-tier callers run `manual`): docs/architecture/access.md row 4.
+"""
 from __future__ import annotations
 
 import logging
@@ -422,8 +425,8 @@ def start_runner_drill(request: HttpRequest, runner_id: uuid.UUID, payload: Dril
     turns; the box still claims and runs them as itself, so administering it is
     enough. Agent side: someone other than the owner must also be an ADMIN of
     every agent drilled (`Agent.is_admin`) — a drill turn runs as `system`, in
-    the agent's routing mode, so an editor-tier caller (always `manual`,
-    docs/architecture/access.md row 4) must not get one started on their behalf.
+    the agent's routing mode, so an editor-tier caller (always `manual`
+    for an editor) must not get one started on their behalf.
 
     Default: every assigned agent the caller may drill; body.agents narrows by
     slug, and naming one the caller may not drill is a 403 saying which.

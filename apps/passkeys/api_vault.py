@@ -5,6 +5,8 @@ one seal of the private half per PRF-capable passkey (formats:
 docs/vault/zk-v1/zk_v1_reference.py §4). Only the caller's own row, ever.
 Writing it needs a person at a browser with a fresh passkey step-up: the seals
 are made from that passkey's PRF output, which only a browser can produce.
+
+An agent login's test vault key: docs/architecture/vault.md § An agent login's test vault key.
 """
 from __future__ import annotations
 
@@ -207,8 +209,7 @@ def get_own_test_key(request: HttpRequest) -> OwnTestKeyOut:
 def put_own_test_key(request: HttpRequest, payload: OwnTestKeyIn) -> OwnTestKeyOut:
     """`{enabled}`. An agent's own login turns its own test vault key on or off, with no
     passkey: the key only ever receives copies of conversations the agent is already in,
-    and its own connections are for logins its harness already holds (docs/architecture/
-    vault.md § An agent login's test vault key). Turning it off deletes the key and
+    and its own connections are for logins its harness already holds. Turning it off deletes the key and
     everything it held. An admin of the agent can do the same from the agent page."""
     from apps.agents.credentials import login_test_key  # noqa: PLC0415 — agents imports passkeys
     from apps.events import audit  # noqa: PLC0415 — as the agent page's switch records it

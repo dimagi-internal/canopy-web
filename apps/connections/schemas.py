@@ -110,7 +110,7 @@ class ConnectionOut(StrictModel):
     statement_v: Literal[0, 1, 3] = Field(
         default=0,
         description="The stored statement's format: 0 never shared; 1 connections v1, sealed and signed with "
-                    "P-256 (classical); 3 connections v3, RSA-4096 (docs/vault/connections-v3/).")
+                    "P-256 (classical); 3 connections v3, RSA-4096.")
     v3_ready: bool = Field(
         default=False,
         description="Its owner sharing it again now would make it v3: they have an RSA key, canopy-web's RSA keys "
@@ -175,7 +175,7 @@ class AgentToolsOut(StrictModel):
     tool_classes: list[str] = Field(
         description="The classes of the connection's MCP tools that agent is given: `read`, `change`, `delete`, "
                     "`reach` (sends something to another person). A guardrail its harness enforces; the "
-                    "connection's scopes are the limit the provider enforces. docs/architecture/vault-connections.md.")
+                    "connection's scopes are the limit the provider enforces.")
 
 
 class ToolClassesIn(StrictModel):
@@ -361,7 +361,7 @@ class TurnMcpServerOut(StrictModel):
 class TurnMcpOut(StrictModel):
     servers: list[TurnMcpServerOut] = Field(
         description="The MCP servers this turn's agent is given with the connections it can use, generated from "
-                    "the providers' catalogs and the lends (docs/architecture/vault-connections.md). No token: the box "
+                    "the providers' catalogs and the lends. No token: the box "
                     "holds it, and the harness reads it with `canopy cred connection-token <provider> --agent "
                     "<slug> --mcp-headers`. Empty for most agents.")
 
@@ -441,7 +441,7 @@ class ShareServerOut(StrictModel):
                     "when the switch is off, or on but the key could not be used at sign-in. Null when the switch "
                     "is on and the key can't be read right now.")
     rsa: ShareServerRsaOut | None = Field(
-        default=None, description="canopy-web's RSA-4096 keys for connections v3 (docs/vault/connections-v3/), when "
+        default=None, description="canopy-web's RSA-4096 keys for connections v3, when "
                                   "this deployment has them and they could be read just now; null otherwise, and a "
                                   "share stays v1.")
 
@@ -496,8 +496,7 @@ class ShareStateOut(StrictModel):
 
 
 class ShareIn(StrictModel):
-    statement: dict[str, Any] = Field(description="The grant statement (contract §0.3), signed. `v: 1` or `v: 3` "
-                                                  "(docs/vault/connections-v3/).")
+    statement: dict[str, Any] = Field(description="The grant statement (contract §0.3), signed. `v: 1` or `v: 3`.")
     sig: str = Field(max_length=1024, description="The owner's signature over it, base64url: ECDSA P-256 (P1363) "
                                                   "for v1, RSASSA-PSS-SHA256 by their RSA key for v3.")
     by_jkt: str = Field(max_length=64, description="The signer's member key thumbprint: the `owner_key`.")
@@ -603,7 +602,7 @@ class ConnectionMaterialOut(StrictModel):
                                                     "another agent than the one it is staging.")
     v3: ConnectionV3MaterialOut | None = Field(
         default=None, description="Present only for a connection shared as v3 (`statement.v` 3: `zks3` envelopes, "
-                                  "v3 writer signatures; docs/vault/connections-v3/). Absent, never null, for v1, so a "
+                                  "v3 writer signatures). Absent, never null, for v1, so a "
                                   "v1 answer is what it always was.")
 
     @model_serializer(mode="wrap")

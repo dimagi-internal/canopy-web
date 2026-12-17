@@ -5,6 +5,9 @@ Conventions:
 - IDs that are slugs use `str`; numeric PKs use `int`.
 - All datetimes are timezone-aware ISO-8601 (Pydantic v2 default).
 - Optional fields use `T | None = None`; required fields have no default.
+
+Docstrings and `description=`s here are public API (OpenAPI, MCP tool descriptions): doc
+pointers live in module docstrings. UI analytics: docs/architecture/analytics.md § UI analytics.
 """
 from __future__ import annotations
 
@@ -62,8 +65,7 @@ class UserRefOut(StrictModel):
 
 
 class UiAnalyticsOut(StrictModel):
-    """Where this browser sends its page views and app events (docs/architecture/analytics.md
-    § UI analytics). Neither value is a secret."""
+    """Where this browser sends its page views and app events. Neither value is a secret."""
 
     host_url: str = Field(description="The Umami server, e.g. https://labs.connect.dimagi.com/umami.")
     website_id: str = Field(description="canopy-web's website on that server.")

@@ -848,7 +848,7 @@ def delete_agent(request: HttpRequest, slug: str):
 @gate("agent.work", setting=True)
 def set_turn_mode(request: HttpRequest, slug: str, payload: TurnModeIn) -> AgentDetailOut:
     """Flip the agent's runtime autonomy posture — the board-side switch the
-    fleet turn procedure reads at preflight (agent-core/turn.md § Turn mode).
+    fleet turn procedure reads at preflight (its turn-mode step).
     A human decision made from the board; the agent-repo upsert (POST /) cannot
     touch this field. `manual` from any editor; `auto` from the agent's owner or
     an admin. It is the last rung: per-channel and per-person turn-mode rules

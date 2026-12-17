@@ -1,4 +1,4 @@
-"""Pydantic schemas for the /api/workspaces surface."""
+"""Pydantic schemas for the /api/workspaces surface. Access terms: docs/architecture/access.md."""
 from __future__ import annotations
 
 import datetime as dt
@@ -516,7 +516,7 @@ class AgentEdgeOut(StrictModel):
     `access`: full | confined (to read mode or the host sites named in `profiles`) | none.
     `basis`: owner | workspace-owner | admin | editor (full; manual only when its line says so) |
     no-interface (refused: nothing published) | profiles (confined) | nothing-offered |
-    not-member | no-login. Terms: docs/architecture/access.md. `can_grant` / `can_revoke`: whether
+    not-member | no-login. `can_grant` / `can_revoke`: whether
     THIS caller may make (or unmake) the source's login an admin of the target."""
 
     source: str
