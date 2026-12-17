@@ -5,9 +5,14 @@ import { ApiError } from '@/api/problem'
 import { scopedPath } from '@/lib/scopedLinks'
 import { Button } from 'canopy-ui/ui'
 import { ShareRefused } from '@/vault/connectionShare'
-import { autoChoice, openOwned, ownerAgentMachines, putOwnerShare, reviewShare } from '@/vault/ownerShare'
+import {
+  autoChoice, onlyUnvouched, openOwned, ownerAgentMachines, putOwnerShare, reviewShare, vouchForMachines, type Unvouched,
+} from '@/vault/ownerShare'
+import { chooseRecipients, type ShareChoice, type Trust } from '@/vault/connectionShare'
+import { fingerprint } from '@/vault/zk'
 import { failureMessage, outcomeOf, reportConnect, type ConnectStep } from '@/vault/connectReport'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
+import type { Unlocked } from '@/vault/userKey'
 import { safeReturnTo } from './ShareConnectionPage'
 
 const NOT_YOURS = "This connection isn't yours to share."
@@ -75,7 +80,10 @@ export function ConnectedPage(): JSX.Element | null {
   const [unreadable, setUnreadable] = useState(false)
   const [notYours, setNotYours] = useState(false)
   const [loadError, setLoadError] = useState('')
-  const [phase, setPhase] = useState<'idle' | 'storing' | 'stored' | 'click' | 'ask' | 'none'>('idle')
+  const [phase, setPhase] = useState<'idle' | 'storing' | 'stored' | 'click' | 'ask' | 'none' | 'vouch'>('idle')
+  // The agent's machines nobody has vouched for yet, and the share that left them out: the owner
+  // confirms they are the agent's here (`vouch`), or finishes with the ones already vouched for.
+  const [unvouched, setUnvouched] = useState<{ machines: Unvouched[]; s: ShareStateOut; choice: ShareChoice; trust: Trust } | null>(null)
   // canopy-web was named in what was just stored, so a stale "couldn't be reached" no longer applies.
   const [webSealed, setWebSealed] = useState(false)
   const [error, setError] = useState('')
@@ -104,7 +112,7 @@ export function ConnectedPage(): JSX.Element | null {
   /** Open the connection and store it for the agent. `auto` is the arrival try: it never opens the
    *  passphrase dialog by itself. The button reads the row again first, so a retry never reuses a
    *  stale one; a stale statement is read again and tried once more on its own. */
-  async function store(first: ShareStateOut, auto: boolean) {
+  async function store(first: ShareStateOut, auto: boolean, given?: Unlocked) {
     setPhase('storing')
     setError('')
     const trigger = auto ? 'arrival' : 'tap'
@@ -114,11 +122,11 @@ export function ConnectedPage(): JSX.Element | null {
       reportConnect({ key: id, agent: agentName, step, trigger, outcome, ...extra })
     try {
       let s = first
-      if (!auto) {
+      if (!auto && !given) {
         s = await getShareState(id)
         setState(s)
       }
-      const key = await vault.unlock({ passkeyOnly: auto })
+      const key = given ?? await vault.unlock({ passkeyOnly: auto })
       let retried = false
       let choice
       for (;;) {
@@ -133,6 +141,12 @@ export function ConnectedPage(): JSX.Element | null {
           }
           choice = picked.choice
           const verdict = reviewShare(s, choice, opened.trust, opened.statement)
+          const machines = verdict === 'ask' ? onlyUnvouched(s, choice, opened.trust, opened.statement) : null
+          if (machines) {
+            report('needs_vouch', { machines: machines.map((m) => m.runnerName) })
+            setUnvouched({ machines, s, choice, trust: opened.trust })
+            return setPhase('vouch')
+          }
           if (verdict !== 'ready') {
             report(verdict === 'none' ? 'no_machines' : 'needs_decision')
             return setPhase(verdict)
@@ -166,6 +180,53 @@ export function ConnectedPage(): JSX.Element | null {
       setError(failureMessage(e, trigger))
     }
   }
+
+  /** The owner says these are the agent's machines: vouch with a fresh passkey touch (vouching
+   *  needs a recent one), then store again, now reaching them. */
+  async function vouchAndStore() {
+    if (!unvouched) return
+    setPhase('storing')
+    setError('')
+    const agentName = unvouched.s.owner_agent?.slug ?? ''
+    try {
+      const key = await vault.unlock()
+      await vouchForMachines(unvouched.s, key, unvouched.machines)
+      reportConnect({ key: id, agent: agentName, step: 'vouch', trigger: 'tap', outcome: 'ok', machines: unvouched.machines.map((m) => m.runnerName) })
+      setUnvouched(null)
+      await store(await getShareState(id), false, key)
+    } catch (e) {
+      reportConnect({ key: id, agent: agentName, step: 'vouch', trigger: 'tap', outcome: outcomeOf(e), error: e })
+      setPhase('vouch')
+      setError(failureMessage(e, 'tap'))
+    }
+  }
+
+  /** Store for the machines already vouched for, leaving the rest out until someone vouches. */
+  async function storeWithout() {
+    if (!unvouched) return
+    setPhase('storing')
+    setError('')
+    try {
+      const key = await vault.unlock()
+      await putOwnerShare(unvouched.s, key, unvouched.choice, unvouched.trust)
+      setWebSealed(!!unvouched.choice.canopyWeb)
+      setUnvouched(null)
+      setState(await getShareState(id))
+      setPhase('stored')
+    } catch (e) {
+      setPhase('vouch')
+      setError(failureMessage(e, 'tap'))
+    }
+  }
+
+  // Leaving before the agent's connect is stored leaves the agent unconnected: say so first.
+  const unfinishedHere = phase === 'vouch' || phase === 'ask' || phase === 'click' || phase === 'none'
+  useEffect(() => {
+    if (!unfinishedHere) return
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault() }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [unfinishedHere])
 
   const waiting = !!state?.owner_agent && state.state === 'unshared'
   useEffect(() => {
@@ -209,6 +270,7 @@ export function ConnectedPage(): JSX.Element | null {
       : where === 'stored' ? `Connected ${agent} as ${copy.account}. ${agent} can use it now.${!webSealed && copy.extra ? ` ${copy.extra}` : ''}`
         : where === 'plain' ? withExtra(`${agent} can use it.`)
           : where === 'ask' ? `${failed} It needs a decision from you first.`
+            : where === 'vouch' ? `Signed in as ${copy.account}. One step left: confirm which machines are ${agent}'s.`
             : where === 'none' ? `${failed} None of ${agent}'s machines are ready. Try again once one is online.`
             : failed
   }
@@ -216,14 +278,33 @@ export function ConnectedPage(): JSX.Element | null {
   const machines = state && copy?.action === 'agent' ? ownerAgentMachines(state).join(', ') : ''
   const machineLine = machines && where === 'stored' ? `It's on ${agent}'s machines: ${machines}.` : ''
   const failed = copy?.action === 'agent' && (where === 'click' || where === 'none' || where === 'ask')
-  const heading = failed ? 'Not connected' : copy?.action === 'agent' && where === 'storing' ? 'Connecting' : 'Connected'
-  const box = failed ? 'border-destructive/30 bg-destructive/10 text-destructive' : 'border-success/30 bg-success/10 text-success'
+  const heading = failed ? 'Not connected' : copy?.action === 'agent' && where === 'vouch' ? 'Almost connected'
+    : copy?.action === 'agent' && where === 'storing' ? 'Connecting' : 'Connected'
+  const box = failed ? 'border-destructive/30 bg-destructive/10 text-destructive'
+    : where === 'vouch' ? 'border-warning/40 bg-warning/10 text-foreground' : 'border-success/30 bg-success/10 text-success'
+  // Some of the agent's machines are already vouched for: it can be finished for those alone.
+  const partial = !!unvouched && chooseRecipients(unvouched.s, unvouched.choice, unvouched.trust).length > 1
   return (
     <div className="max-w-2xl space-y-4" data-testid="connected">
       <h1 className="text-lg font-semibold text-foreground">{heading}</h1>
       <div className={`space-y-3 rounded border p-3 text-[13px] ${box}`}>
         <p role="status">{text}</p>
         {machineLine && <p>{machineLine}</p>}
+        {where === 'vouch' && unvouched && (
+          <div data-testid="unvouched" className="space-y-2">
+            <p>Nobody you trust has vouched that {unvouched.machines.length === 1 ? 'this machine is' : 'these machines are'} {agent}'s yet, so {agent} can't use {copy?.account} on {unvouched.machines.length === 1 ? 'it' : 'them'}:</p>
+            <ul className="space-y-1 pl-1">
+              {unvouched.machines.map((m) => (
+                <li key={`${m.agentId}:${m.target}`}>
+                  {m.runnerName || 'A machine'} <span className="font-mono text-[12px] text-muted-foreground">{fingerprint(m.target)}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-muted-foreground">
+              Confirm only if you know these run {agent}. Once you vouch, they also receive what is shared with {agent} from now on.
+            </p>
+          </div>
+        )}
       </div>
       {error && <p role="alert" className="text-[13px] text-destructive">{error}</p>}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -252,9 +333,16 @@ export function ConnectedPage(): JSX.Element | null {
             <Link to={share} className={quietLink}>Open the Share screen</Link>
           </>
         )}
+        {copy?.action === 'agent' && where === 'vouch' && (
+          <>
+            <Button onClick={() => void vouchAndStore()}>These are {agent}'s machines: finish</Button>
+            {partial && <Button variant="outline" onClick={() => void storeWithout()}>Finish without them</Button>}
+            <Link to={share} className={quietLink}>Open the connection page</Link>
+          </>
+        )}
         {copy?.action === 'agent' && where === 'ask' && (
           <>
-            <Link to={share} className={linkButton}>Open the Share screen</Link>
+            <Link to={share} className={linkButton}>Finish connecting {agent}</Link>
             <Link to={returnTo} className={quietLink}>Cancel</Link>
           </>
         )}

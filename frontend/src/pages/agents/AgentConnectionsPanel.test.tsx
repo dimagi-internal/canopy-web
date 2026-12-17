@@ -174,6 +174,16 @@ describe('AgentConnectionsPanel', () => {
     expect(link.getAttribute('href')).toBe('/w/dimagi/settings/connections')
   })
 
+  it('a first connect nobody finished shows Not finished, with Finish on its own page', async () => {
+    m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({ state: 'unshared', unfinished: true })] })
+    show()
+    expect(await screen.findByText('Not finished')).toBeTruthy()
+    expect(screen.getByTestId('unfinished').textContent).toContain("can't use it until you finish connecting it")
+    expect(screen.getByRole('link', { name: 'Finish' }).getAttribute('href')).toMatch(/\/connections\/[^/]+\/share\?return_to=/)
+    expect(screen.queryByText('Reconnect needed')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Connect Salesforce' })).toBeNull()
+  })
+
   it('a reconnect that did not finish needs a reconnect, with no other step to take', async () => {
     m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({ state: 'unshared' })] })
     show()

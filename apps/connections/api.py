@@ -181,9 +181,11 @@ _GRANTS = Prefetch("grants", queryset=ConnectionGrant.objects.select_related("ag
 
 
 def _out(conn: Connection, *, usable: bool, viewer, granted_from: str | None = None, facts=None,
-         replaced=None) -> ConnectionOut:
-    return _concealed(_out_raw(conn, usable=usable, granted_from=granted_from, facts=facts, replaced=replaced),
-                      conn, viewer)
+         replaced=None, unfinished: bool = False) -> ConnectionOut:
+    out = _out_raw(conn, usable=usable, granted_from=granted_from, facts=facts, replaced=replaced)
+    if unfinished:
+        out = out.model_copy(update={"unfinished": True})
+    return _concealed(out, conn, viewer)
 
 
 def _concealed(out: ConnectionOut, conn: Connection, viewer) -> ConnectionOut:
@@ -655,11 +657,12 @@ def agent_connections(request: HttpRequest, slug: str) -> ConnectionsOut:
     its own workspace has set up, which are what it connects with. Its own works
     only while it is in the workspace whose app made it: one made before the agent
     moved is listed with `usable` false. A lent one works only while its grant is in
-    force (`usable` false otherwise). A connect still waiting on its owner's passkey is not
-    listed: until that finishes the agent isn't connected. Only the agent's admins can see them."""
+    force (`usable` false otherwise). A connect still waiting on its owner's passkey is listed
+    with `unfinished` true, so its admins can finish it (Share) before the sweep removes it: until
+    then the agent isn't connected. Only the agent's admins can see them."""
     agent = agent_for_admin(request, slug)
-    unfinished = Connection.objects.unfinished().values("pk")
-    own = (services.connections_for(("agent", agent.pk)).exclude(pk__in=unfinished)
+    unfinished = set(Connection.objects.unfinished().filter(agent=agent).values_list("pk", flat=True))
+    own = (services.connections_for(("agent", agent.pk))
            .select_related("connected_by", "agent", "app__workspace")
            .prefetch_related(_GRANTS))
     granted = (Connection.objects.filter(grants__agent=agent).exclude(state=Connection.REVOKING)
@@ -672,7 +675,7 @@ def agent_connections(request: HttpRequest, slug: str) -> ConnectionsOut:
     return ConnectionsOut(
         providers=_agent_provider_rows(agent),
         connections=([_out(c, usable=services.agent_connection_usable(c), facts=facts, replaced=replaced,
-                             viewer=request.user) for c in own]
+                             viewer=request.user, unfinished=c.pk in unfinished) for c in own]
                      + [_out(c, usable=c.pk in in_force, granted_from=_lent_by(c), facts=facts, viewer=request.user)
                         for c in granted]),
     )

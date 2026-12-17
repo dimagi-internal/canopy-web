@@ -8631,8 +8631,9 @@ export interface paths {
          *     its own workspace has set up, which are what it connects with. Its own works
          *     only while it is in the workspace whose app made it: one made before the agent
          *     moved is listed with `usable` false. A lent one works only while its grant is in
-         *     force (`usable` false otherwise). A connect still waiting on its owner's passkey is not
-         *     listed: until that finishes the agent isn't connected. Only the agent's admins can see them.
+         *     force (`usable` false otherwise). A connect still waiting on its owner's passkey is listed
+         *     with `unfinished` true, so its admins can finish it (Share) before the sweep removes it: until
+         *     then the agent isn't connected. Only the agent's admins can see them.
          */
         readonly get: operations["agent_connections"];
         readonly put?: never;
@@ -25344,6 +25345,12 @@ export interface components {
              */
             readonly my_machines?: readonly components["schemas"]["MyMachineOut"][];
             /**
+             * Unfinished
+             * @description An agent's first connect still waiting on its owner's passkey: the agent can't use it until the owner finishes it (Share), and it is removed an hour after it was made otherwise.
+             * @default false
+             */
+            readonly unfinished: boolean;
+            /**
              * Statement V
              * @description The stored statement's format: 0 never shared; 1 connections v1, sealed and signed with P-256 (classical); 3 connections v3, RSA-4096.
              * @default 0
@@ -26147,6 +26154,12 @@ export interface components {
             readonly binding: string;
             /** Provider */
             readonly provider: string;
+            /**
+             * Title
+             * @description The provider's display name for this connection's app, e.g. "Google (AI)".
+             * @default
+             */
+            readonly title: string;
             /** Account Id */
             readonly account_id: string;
             /** Account Label */

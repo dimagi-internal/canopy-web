@@ -14,10 +14,10 @@ import { PrfUnsupportedError } from './prf'
 /** Where the attempt was: `preflight` is the Connect tap before the provider's sign-in; the rest
  *  are the Connected page finishing it (open the vault key, open the sign-in, check who gets it,
  *  store it). */
-export type ConnectStep = 'preflight' | 'unlock' | 'open' | 'review' | 'store'
+export type ConnectStep = 'preflight' | 'unlock' | 'open' | 'review' | 'store' | 'vouch'
 /** `arrival`: the Connected page's own try, with no tap. `tap`: a button the person pressed. */
 export type ConnectTrigger = 'arrival' | 'tap'
-export type ConnectOutcome = 'ok' | 'failed' | 'cancelled' | 'unsupported' | 'needs_decision' | 'no_machines'
+export type ConnectOutcome = 'ok' | 'failed' | 'cancelled' | 'unsupported' | 'needs_decision' | 'needs_vouch' | 'no_machines'
 
 export interface ConnectReport {
   /** The connection's id; on the Connect tap there is none yet, so the provider stands in. */

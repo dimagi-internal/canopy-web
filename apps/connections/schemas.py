@@ -107,6 +107,10 @@ class ConnectionOut(StrictModel):
         default_factory=list,
         description="The owner's own computers the statement lets it be used on (`Use on my computers`), "
                     "named. Empty for an agent's connection.")
+    unfinished: bool = Field(
+        default=False,
+        description="An agent's first connect still waiting on its owner's passkey: the agent can't use it until "
+                    "the owner finishes it (Share), and it is removed an hour after it was made otherwise.")
     statement_v: Literal[0, 1, 3] = Field(
         default=0,
         description="The stored statement's format: 0 never shared; 1 connections v1, sealed and signed with "
@@ -457,6 +461,8 @@ class ShareStateOut(StrictModel):
     id: uuid.UUID
     binding: str = Field(description="`connection:<uuid>`, the binding id both envelopes are sealed to.")
     provider: str
+    title: str = Field(default="", description="The provider's display name for this connection's app, "
+                                               "e.g. \"Google (AI)\".")
     account_id: str
     account_label: str
     state: Literal["unshared", "active", "revoking"]
