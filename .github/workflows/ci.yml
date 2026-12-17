@@ -72,7 +72,6 @@ jobs:
   # shard 1 with the other fast static gates — once is enough.
   test-backend:
     name: Backend pytest (${{ matrix.shard }}/3)
-    if: github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
