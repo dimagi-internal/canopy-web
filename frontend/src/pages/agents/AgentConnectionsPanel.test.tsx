@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { AuthContext } from '@/auth/AuthProvider'
+import { makeMe, makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 const m = vi.hoisted(() => ({
   listAgentConnections: vi.fn(),
@@ -36,7 +37,6 @@ vi.mock('@/api/connections', async (orig) => ({
 vi.mock('@/api/agents', () => ({ listAgents: m.listAgents, listProjects: m.listAgentProjects }))
 vi.mock('@/api/work', () => ({ listProjects: m.listWorkspaceProjects }))
 vi.mock('@/api/workspaceApps', () => ({ listInstalledApps: m.listInstalledApps }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({ useWorkspaceRole: () => m.role.current }))
 
 import { ConnectionRows, ConnectionsBanner, useAgentConnections } from './AgentConnectionsPanel'
 
@@ -63,11 +63,12 @@ function conn(over: Record<string, unknown> = {}) {
 }
 const me = { current: 'jj@dimagi.com' }
 const show = () =>
-  render(
-    <AuthContext.Provider value={{ status: 'authenticated', user: { email: me.current } as never }}>
-      <MemoryRouter initialEntries={['/agents/eva/settings/accounts']}><AgentConnectionsPanel /></MemoryRouter>
-    </AuthContext.Provider>,
-  )
+  renderApp(<AgentConnectionsPanel />, {
+    at: '/agents/eva/settings/accounts',
+    me: makeMe({ email: me.current }),
+    // The caller's role in the agent's workspace, which the provider rows name (`w`, or `dimagi`).
+    workspaces: m.role.current ? ['w', 'dimagi'].map((slug) => makeWorkspace({ slug, role: m.role.current! })) : [],
+  })
 
 beforeEach(() => {
   vi.clearAllMocks()

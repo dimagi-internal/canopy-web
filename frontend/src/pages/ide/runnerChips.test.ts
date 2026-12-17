@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { RunnerOut } from '@/api/harness'
+import { makeRunner } from '@/testing/factories'
 import { fleetChipLabel, runnerChips, runnerFilterRows } from './runnerChips'
 
-const runner = (id: string, extra: Partial<RunnerOut> = {}) =>
-  ({ id, name: id, status: 'online', host: '', fleet_id: null, fleet_name: '', instance_id: '', fleet_tree: '',
-     power: 'on', leaving: false, ...extra }) as RunnerOut
+const runner = (id: string, extra: Partial<RunnerOut> = {}) => makeRunner({ id, name: id, fleet_id: null, ...extra })
 
 const member = (id: string, instance: string, tree: string, extra: Partial<RunnerOut> = {}) =>
   runner(id, {

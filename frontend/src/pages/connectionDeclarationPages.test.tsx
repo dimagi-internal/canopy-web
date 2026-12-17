@@ -1,14 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { openMenu } from '@/testing/interact'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { makeMe } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 const m = vi.hoisted(() => ({ getDynamicView: vi.fn(), getInstalledApp: vi.fn() }))
 vi.mock('@/api/dynamicViews', async (orig) => ({ ...(await orig<typeof import('@/api/dynamicViews')>()), getDynamicView: m.getDynamicView }))
 vi.mock('@/api/workspaceApps', async (orig) => ({ ...(await orig<typeof import('@/api/workspaceApps')>()), getInstalledApp: m.getInstalledApp }))
-vi.mock('@/auth/AuthProvider', () => ({ useAuth: () => ({ user: { email: 'jj@dimagi.com' } }) }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({ useWorkspaceList: () => [], useWorkspaceRole: () => 'member' }))
 vi.mock('@/lib/scopedLinks', () => ({ useScopedPath: () => (p: string) => p, scopedPath: (_: string, p: string) => p }))
 vi.mock('@/dynamicViews/DynamicViewFrame', () => ({ DynamicViewFrame: () => <div data-testid="frame" /> }))
 vi.mock('@/workspaceApps/AppFrame', () => ({ AppFrame: () => <div data-testid="frame" /> }))
@@ -28,7 +27,7 @@ beforeEach(() => vi.clearAllMocks())
 describe('a dynamic view page', () => {
   it('says what the screen can do in Salesforce', async () => {
     m.getDynamicView.mockResolvedValue({ id: 1, title: 'Leads', code: '', sources: [], agent_tasks: [], connections: CONNECTIONS, version: 1, workspace: 'w' })
-    render(<MemoryRouter initialEntries={['/w/views/1']}><Routes><Route path="/:workspace/views/:id" element={<DynamicViewPage />} /></Routes></MemoryRouter>)
+    renderApp(<DynamicViewPage />, { at: '/w/views/1', path: '/:workspace/views/:id', me: makeMe({ email: 'jj@dimagi.com' }), workspaces: [] })
     expect(await screen.findByText(/This screen can use your Salesforce:/)).toBeTruthy()
     expect(screen.getByText(/Change Leads/)).toBeTruthy()
   })
@@ -39,11 +38,8 @@ describe('an app page', () => {
     key: 'crm', name: 'CRM', enabled: true, my_roles: ['member'], may_maintain: false, connections: CONNECTIONS, data_model: {}, settings: {},
     pages: [{ slug: 'home', title: 'Home', audience: 'member', nav: true }, { slug: 'visit', title: 'Visit', audience: 'public', nav: true }], ...over,
   })
-  const open = (url: string) => render(
-    <MemoryRouter initialEntries={[url]}><Routes>
-      <Route path="/:workspace/apps/:appKey" element={<WorkspaceAppPage />} />
-    </Routes></MemoryRouter>,
-  )
+  const open = (url: string) =>
+    renderApp(<WorkspaceAppPage />, { at: url, path: '/:workspace/apps/:appKey', me: makeMe({ email: 'jj@dimagi.com' }), workspaces: [] })
 
   it("says it on a member's page, from an info button in the header", async () => {
     m.getInstalledApp.mockResolvedValue(app())

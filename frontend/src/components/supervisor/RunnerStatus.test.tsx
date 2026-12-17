@@ -7,33 +7,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 import type { RunnerOut } from '@/api/harness'
+import { makeRunner } from '@/testing/factories'
 import { RunnerStatus } from './RunnerStatus'
 
 function runner(overrides: Partial<RunnerOut> = {}): RunnerOut {
-  return {
-    id: 'r1',
-    name: 'jj-mbp',
-    kind: 'emdash',
-    status: 'online',
-    status_note: '',
-    ready: true,
-    ready_note: '',
-    paused: false,
-    paused_note: '',
-    paused_at: null,
+  return makeRunner({
     last_heartbeat_at: '2026-07-29T20:00:00Z',
-    capabilities: {},
-    host: '',
-    code_branch: '',
-    code_version: '',
-    code_sha: '',
-    expected_code_sha: '',
-    workspace: 'dimagi',
     owner_email: 'jjackson@dimagi.com',
-    can_manage: true,
-    can_administer: true,
     ...overrides,
-  } as RunnerOut
+  })
 }
 
 afterEach(cleanup)

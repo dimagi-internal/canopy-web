@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { AuthContext } from '@/auth/AuthProvider'
+import { cleanup, screen } from '@testing-library/react'
+import { makeMe } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 import { memberWaiting, VaultWaitingNote } from './VaultWaiting'
 
 afterEach(cleanup)
@@ -11,11 +11,7 @@ const ed = { email: 'ed@dimagi.com', has_vault_key: true, has_copy: false }
 const jj = { email: 'jj@dimagi.com', has_vault_key: true, has_copy: true }
 
 function renderAs(email: string, holders: object) {
-  return render(
-    <AuthContext.Provider value={{ status: 'authenticated', user: { email, name: '', avatar_url: '' } as never }}>
-      <VaultWaitingNote members={[jj, ed]} holders={holders} testId="note" />
-    </AuthContext.Provider>,
-  )
+  return renderApp(<VaultWaitingNote members={[jj, ed]} holders={holders} testId="note" />, { me: makeMe({ email, name: '' }) })
 }
 
 describe('VaultWaiting', () => {
@@ -50,16 +46,9 @@ describe('VaultWaiting', () => {
     const lb = { email: 'lb@dimagi.com', user_id: 38, has_vault_key: true, has_copy: false,
                  waiting_reason: 'key_changed' as const, key_changed_at: '2026-12-01T10:00:00Z',
                  key_jkt: 'abcdEFGHijklMNOPqrstUVWXyz012345-_extra' }
-    render(
-      <AuthContext.Provider value={{ status: 'authenticated', user: { email: 'jj@dimagi.com', name: '', avatar_url: '' } as never }}>
-        <MemoryRouter initialEntries={['/w/dimagi/agents/eva']}>
-          <Routes>
-            <Route path="/w/:workspace/agents/:slug" element={
-              <VaultWaitingNote members={[jj, lb]} holders={{ has_key: true, people: ['jj@dimagi.com'], keepers: ['labs-cloud-1'] }} testId="note" />
-            } />
-          </Routes>
-        </MemoryRouter>
-      </AuthContext.Provider>,
+    renderApp(
+      <VaultWaitingNote members={[jj, lb]} holders={{ has_key: true, people: ['jj@dimagi.com'], keepers: ['labs-cloud-1'] }} testId="note" />,
+      { at: '/w/dimagi/agents/eva', path: '/w/:workspace/agents/:slug', me: makeMe({ email: 'jj@dimagi.com', name: '' }) },
     )
     const text = screen.getByTestId('note').textContent ?? ''
     expect(text).toContain('lb@dimagi.com created a new vault key on')
@@ -73,16 +62,9 @@ describe('VaultWaiting', () => {
   it('says an admin gives a first grant once for someone no keeper has a record of, never a keeper', () => {
     const lb = { email: 'lb@dimagi.com', user_id: 38, has_vault_key: true, has_copy: false,
                  waiting_reason: 'not_pinned' as const, key_changed_at: null, key_jkt: 'abcd' }
-    render(
-      <AuthContext.Provider value={{ status: 'authenticated', user: { email: 'jj@dimagi.com', name: '', avatar_url: '' } as never }}>
-        <MemoryRouter initialEntries={['/w/dimagi/agents/eva']}>
-          <Routes>
-            <Route path="/w/:workspace/agents/:slug" element={
-              <VaultWaitingNote members={[jj, lb]} holders={{ has_key: true, people: ['jj@dimagi.com'], keepers: ['labs-cloud-1'] }} testId="note" />
-            } />
-          </Routes>
-        </MemoryRouter>
-      </AuthContext.Provider>,
+    renderApp(
+      <VaultWaitingNote members={[jj, lb]} holders={{ has_key: true, people: ['jj@dimagi.com'], keepers: ['labs-cloud-1'] }} testId="note" />,
+      { at: '/w/dimagi/agents/eva', path: '/w/:workspace/agents/:slug', me: makeMe({ email: 'jj@dimagi.com', name: '' }) },
     )
     const first = screen.getByTestId('note-first-grant').textContent ?? ''
     expect(first).toContain('lb@dimagi.com is waiting for this vault’s key.')
@@ -95,16 +77,9 @@ describe('VaultWaiting', () => {
   it('tells the person themselves to send an admin the confirm link', () => {
     const lb = { email: 'lb@dimagi.com', user_id: 38, has_vault_key: true, has_copy: false,
                  waiting_reason: 'key_changed' as const, key_changed_at: '2026-12-01T10:00:00Z', key_jkt: 'abcd' }
-    render(
-      <AuthContext.Provider value={{ status: 'authenticated', user: { email: 'lb@dimagi.com', name: '', avatar_url: '' } as never }}>
-        <MemoryRouter initialEntries={['/w/dimagi/vaults/v1']}>
-          <Routes>
-            <Route path="/w/:workspace/vaults/:vaultId" element={
-              <VaultWaitingNote members={[jj, lb]} holders={{ has_key: true, people: ['jj@dimagi.com'], keepers: [] }} testId="note" />
-            } />
-          </Routes>
-        </MemoryRouter>
-      </AuthContext.Provider>,
+    renderApp(
+      <VaultWaitingNote members={[jj, lb]} holders={{ has_key: true, people: ['jj@dimagi.com'], keepers: [] }} testId="note" />,
+      { at: '/w/dimagi/vaults/v1', path: '/w/:workspace/vaults/:vaultId', me: makeMe({ email: 'lb@dimagi.com', name: '' }) },
     )
     const mine = screen.getByTestId('vault-waiting-key-changed-me').textContent ?? ''
     expect(mine).toContain('You created a new vault key')

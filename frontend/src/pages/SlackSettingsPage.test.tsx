@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { enabled } from '@/testing/interact'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as slack from '@/api/slack'
+import { makeWorkspace } from '@/testing/factories'
 
 const base = {
   workspace: 'connect', connected: true, team_name: 'Dimagi', installed_by_email: 'jj@dimagi.com',
@@ -27,18 +27,17 @@ vi.mock('@/api/slack', async (orig) => ({
 }))
 
 const role = vi.hoisted(() => ({ current: 'admin' }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({ useWorkspaceRole: () => role.current }))
 
 const { SlackSettingsPage } = await import('./SlackSettingsPage')
+const { renderApp } = await import('@/testing/render')
 
 afterEach(() => cleanup())
 
 function renderPage() {
-  render(
-    <MemoryRouter initialEntries={['/w/connect/settings/slack']}>
-      <Routes><Route path="/w/:workspace/settings/slack" element={<SlackSettingsPage />} /></Routes>
-    </MemoryRouter>,
-  )
+  renderApp(<SlackSettingsPage />, {
+    at: '/w/connect/settings/slack', path: '/w/:workspace/settings/slack',
+    workspaces: [makeWorkspace({ slug: 'connect', display_name: 'Connect', role: role.current })],
+  })
 }
 
 describe('SlackSettingsPage', () => {

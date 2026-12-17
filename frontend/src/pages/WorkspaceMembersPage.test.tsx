@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
 
-import type { MemberOut, InviteOut } from '@/api/workspaces'
+import type { MemberOut, InviteOut, WorkspaceOut } from '@/api/workspaces'
 import { ApiError } from '@/api/problem'
+import { makeMe, makeWorkspace } from '@/testing/factories'
 
 // vi.mock is hoisted above these declarations, but the factories aren't invoked
 // until the dynamic `import('./WorkspaceMembersPage')` below actually pulls in
-// '@/api/workspaces' / '@/workspace/WorkspaceProvider' — same pattern as
+// '@/api/workspaces' — same pattern as
 // RunnerAssignments.test.tsx / ChatSessionsPanel.test.tsx.
 const listMembers = vi.fn<(slug: string) => Promise<MemberOut[]>>()
 const removeMember = vi.fn<(slug: string, userId: number) => Promise<void>>()
@@ -32,28 +33,9 @@ vi.mock('@/api/workspaces', () => ({
   addTreeMember,
 }))
 
-let mockKind = 'workspace'
+let mockKind: WorkspaceOut['kind'] = 'workspace'
 let mockRole: string | undefined = 'owner'
 const mockRefresh = vi.fn<() => Promise<void>>()
-vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspace: () => ({
-    workspaces: mockRole ? [{ slug: 'acme', display_name: 'Acme', role: mockRole, kind: mockKind }] : [],
-    active: 'acme',
-    loading: false,
-    refresh: mockRefresh,
-  }),
-}))
-
-// The page needs to know "is the row I just changed MY OWN membership" to
-// decide whether to refresh the (otherwise-stale) cached workspace list —
-// see the self-demotion test below. `alice@dimagi.com` is the default
-// `member()` fixture's email, so it doubles as "the signed-in user" here.
-vi.mock('@/auth/AuthProvider', () => ({
-  useAuth: () => ({
-    status: 'authenticated',
-    user: { email: 'alice@dimagi.com', name: 'Alice', avatar_url: '' },
-  }),
-}))
 
 vi.mock('@/components/people/MemberLearningMode', () => ({
   MemberLearningModeSection: () => <div data-testid="learning-mode-stub" />,
@@ -72,6 +54,19 @@ vi.mock('@/components/agents/WorkspaceAgentDefaults', () => ({
 }))
 
 const { WorkspaceMembersPage } = await import('./WorkspaceMembersPage')
+const { renderApp } = await import('@/testing/render')
+
+// The page needs to know "is the row I just changed MY OWN membership" to
+// decide whether to refresh the (otherwise-stale) cached workspace list —
+// see the self-demotion test below. `alice@dimagi.com` is the default
+// `member()` fixture's email, so it doubles as "the signed-in user" here.
+const asCaller = (at: string) => ({
+  at,
+  me: makeMe({ email: 'alice@dimagi.com', name: 'Alice' }),
+  workspaces: mockRole ? [makeWorkspace({ slug: 'acme', display_name: 'Acme', role: mockRole, kind: mockKind })] : [],
+  active: 'acme',
+  refreshWorkspaces: mockRefresh,
+})
 
 function member(overrides: Partial<MemberOut> = {}): MemberOut {
   return {
@@ -104,13 +99,12 @@ function invite(overrides: Partial<InviteOut> = {}): InviteOut {
 }
 
 function renderPage(initialEntry = '/w/acme/settings/members') {
-  return render(
-    <MemoryRouter initialEntries={[initialEntry]}>
-      <Routes>
-        <Route path="/w/:workspace/settings/members" element={<WorkspaceMembersPage />} />
-        <Route path="/" element={<div>HOME</div>} />
-      </Routes>
-    </MemoryRouter>,
+  return renderApp(
+    <Routes>
+      <Route path="/w/:workspace/settings/members" element={<WorkspaceMembersPage />} />
+      <Route path="/" element={<div>HOME</div>} />
+    </Routes>,
+    asCaller(initialEntry),
   )
 }
 
@@ -543,11 +537,7 @@ describe('WorkspaceMembersPage of a team', () => {
       { user_id: 8, email: 'pg@dimagi-ai.com', display_name: 'PG', agent_slug: 'pg' },
     ])
     addTreeMember.mockResolvedValue(member({ user_id: 8, email: 'pg@dimagi-ai.com', display_name: 'PG', role: 'editor' }))
-    render(
-      <MemoryRouter initialEntries={['/w/acme/settings/members']}>
-        <Routes><Route path="/w/:workspace/settings/members" element={<WorkspaceMembersPage />} /></Routes>
-      </MemoryRouter>,
-    )
+    renderApp(<WorkspaceMembersPage />, { ...asCaller('/w/acme/settings/members'), path: '/w/:workspace/settings/members' })
     const who = await screen.findByLabelText('Person or agent')
     await waitFor(() => expect(within(who).getByText('PG (pg)')).toBeTruthy())
     expect(screen.queryByText('Invite someone')).toBeNull()

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { AuthContext } from './AuthProvider'
+import { renderApp } from '@/testing/render'
 import { useMemoryVisible } from './memoryRollout'
 
 afterEach(cleanup)
@@ -13,11 +13,7 @@ function Probe() {
 
 function as(flags: { memory_enabled?: boolean; memory_paused?: boolean }) {
   const user = { email: 'x@dimagi.com', name: 'X', avatar_url: '', can_create_workspace: true, ...flags }
-  render(
-    <AuthContext.Provider value={{ status: 'authenticated', user: user as never }}>
-      <Probe />
-    </AuthContext.Provider>,
-  )
+  renderApp(<Probe />, { me: user as never })
   return screen.getByRole('paragraph').textContent
 }
 

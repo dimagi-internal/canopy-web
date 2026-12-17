@@ -106,6 +106,28 @@ export function WorkspaceProvider({
   return <Ctx.Provider value={{ workspaces, guestOf, active, loading, refresh, remember }}>{children}</Ctx.Provider>
 }
 
+/** A fixed list of workspaces with no fetch behind it: what tests render pages inside
+ *  (`src/testing/render.tsx`). `active` defaults to the first workspace. */
+export function StaticWorkspaceProvider({
+  workspaces,
+  active,
+  guestOf = [],
+  refresh = async () => {},
+  children,
+}: {
+  workspaces: WorkspaceOut[]
+  active?: string | null
+  guestOf?: GuestWorkspaceOut[]
+  refresh?: () => Promise<void>
+  children: ReactNode
+}) {
+  const value: WorkspaceCtx = {
+    workspaces, guestOf, refresh, loading: false, remember: () => {},
+    active: active === undefined ? (workspaces[0]?.slug ?? null) : active,
+  }
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+}
+
 /** The caller's role in `slug`, or null when it is unknown — outside a
  *  provider, still loading, or not a member. Display hints only. */
 export function useWorkspaceRole(slug: string | null | undefined): string | null {

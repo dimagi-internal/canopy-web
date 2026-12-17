@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RunnerOut } from '@/api/harness'
+import { makeRunner } from '@/testing/factories'
 
 // A runner admin turns "directed only" on or off from the runner page.
 
@@ -12,7 +13,7 @@ vi.mock('@/api/harness', () => ({
 
 const { RunnerDirected } = await import('./RunnerDirected')
 
-const box = { id: 'r1', name: 'cloud-sensitive-1', private: false, directed: true } as unknown as RunnerOut
+const box = makeRunner({ name: 'cloud-sensitive-1', directed: true })
 const onChange = vi.fn()
 
 afterEach(() => {

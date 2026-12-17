@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 
 import type { BetaRequestOut } from '@/api/betaRequests'
 import { ApiError } from '@/api/problem'
+import { makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 const getBetaRequest = vi.fn<(id: number) => Promise<BetaRequestOut>>()
 const inviteBetaRequest = vi.fn<(id: number, ws: string, role: string) => Promise<BetaRequestOut>>()
@@ -12,17 +13,6 @@ const declineBetaRequest = vi.fn<(id: number) => Promise<BetaRequestOut>>()
 
 vi.mock('@/api/betaRequests', () => ({
   getBetaRequest, inviteBetaRequest, declineBetaRequest, listBetaRequests: vi.fn(),
-}))
-vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspace: () => ({
-    workspaces: [
-      { slug: 'acme', display_name: 'Acme', role: 'viewer' },
-      { slug: 'partners', display_name: 'Partners', role: 'owner' },
-    ],
-    active: 'acme',
-    loading: false,
-    refresh: vi.fn(),
-  }),
 }))
 
 const { BetaRequestPage } = await import('./BetaRequestsPage')
@@ -36,13 +26,14 @@ function request(over: Partial<BetaRequestOut> = {}): BetaRequestOut {
 }
 
 function renderPage() {
-  return render(
-    <MemoryRouter initialEntries={['/beta-requests/3']}>
-      <Routes>
-        <Route path="/beta-requests/:requestId" element={<BetaRequestPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderApp(<BetaRequestPage />, {
+    at: '/beta-requests/3', path: '/beta-requests/:requestId',
+    workspaces: [
+      makeWorkspace({ slug: 'acme', display_name: 'Acme', role: 'viewer' }),
+      makeWorkspace({ slug: 'partners', display_name: 'Partners', role: 'owner' }),
+    ],
+    active: 'acme',
+  })
 }
 
 afterEach(() => {

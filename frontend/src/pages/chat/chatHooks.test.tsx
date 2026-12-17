@@ -8,6 +8,7 @@ import type { SessionMenu, TurnStatus } from 'canopy-ui/chat'
 import { type ChatSessionDetail } from '@/api/chat'
 import { ApiError } from '@/api/problem'
 import type { RunnerOut } from '@/api/harness'
+import { makeRunner } from '@/testing/factories'
 import { useAttachments } from './useAttachments'
 import { useMenuAnswer } from './useMenuAnswer'
 import { useMessageFork } from './useMessageFork'
@@ -68,8 +69,7 @@ const meta = (over: Partial<ChatSessionDetail> = {}): ChatSessionDetail =>
     ...over,
   }) as unknown as ChatSessionDetail
 
-const runner = (over: Partial<RunnerOut> = {}): RunnerOut =>
-  ({ id: 'r1', name: 'box', status: 'online', paused: false, can_manage: true, ...over }) as unknown as RunnerOut
+const runner = (over: Partial<RunnerOut> = {}): RunnerOut => makeRunner({ name: 'box', ...over })
 
 const menu: SessionMenu = { title: 'Allow?', options: [{ number: 1, label: 'Yes' }] } as SessionMenu
 

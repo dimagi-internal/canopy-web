@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { enabled } from '@/testing/interact'
-import { MemoryRouter } from 'react-router-dom'
+import { makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AccessLineOut, AccessListOut, AgentAccessOut } from '@/api/agents'
@@ -22,17 +23,6 @@ vi.mock('@/api/agents', async (orig) => ({
   removeAccessLine: (...a: unknown[]) => removeAccessLine(...a),
   setInheritWorkspaceDefaults: (...a: unknown[]) => setInheritWorkspaceDefaults(...a),
   setAcceptTreeMembers: (...a: unknown[]) => setAcceptTreeMembers(...a),
-}))
-vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspace: () => ({
-    workspaces: [
-      { slug: 'connect', display_name: 'Connect', role: 'admin' },
-      { slug: 'dimagi', display_name: 'Dimagi', role: 'viewer' },
-    ],
-    active: 'connect',
-    loading: false,
-    refresh: vi.fn(),
-  }),
 }))
 
 const { AgentAccessList } = await import('./AgentAccessList')
@@ -79,11 +69,13 @@ const ROSTER = {
 } as unknown as AgentAccessOut
 
 function show() {
-  return render(
-    <MemoryRouter>
-      <AgentAccessList agentSlug="ace" agentName="Ace" workspace="connect" canManageAdmins />
-    </MemoryRouter>,
-  )
+  return renderApp(<AgentAccessList agentSlug="ace" agentName="Ace" workspace="connect" canManageAdmins />, {
+    workspaces: [
+      makeWorkspace({ slug: 'connect', display_name: 'Connect', role: 'admin' }),
+      makeWorkspace({ slug: 'dimagi', display_name: 'Dimagi', role: 'viewer' }),
+    ],
+    active: 'connect',
+  })
 }
 
 beforeEach(() => {

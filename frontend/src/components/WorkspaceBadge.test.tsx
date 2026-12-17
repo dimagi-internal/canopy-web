@@ -1,25 +1,20 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
-
-vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useActiveWorkspace: () => null,
-  useWorkspaceList: () => [{ slug: 'connect', display_name: 'Connect' }],
-}))
-
-const { WorkspaceBadge } = await import('./WorkspaceBadge')
+import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, screen } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
+import { makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
+import { WorkspaceBadge } from './WorkspaceBadge'
 
 afterEach(cleanup)
 
 function onPage(path: string, row: string | null) {
-  render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/w/:workspace/agents" element={<WorkspaceBadge workspace={row} />} />
-        <Route path="/supervisor" element={<WorkspaceBadge workspace={row} />} />
-      </Routes>
-    </MemoryRouter>,
+  renderApp(
+    <Routes>
+      <Route path="/w/:workspace/agents" element={<WorkspaceBadge workspace={row} />} />
+      <Route path="/supervisor" element={<WorkspaceBadge workspace={row} />} />
+    </Routes>,
+    { at: path, workspaces: [makeWorkspace({ slug: 'connect', display_name: 'Connect' })], active: null },
   )
 }
 

@@ -13,7 +13,8 @@ const deviceKeys = vi.hoisted(() => ({ listRunnerDeviceKeys: vi.fn(async () => [
 vi.mock('@/api/deviceKeys', () => deviceKeys)
 
 const { ZkAgentsPanel } = await import('./ZkAgentsPanel')
-const { AuthContext } = await import('@/auth/AuthProvider')
+const { renderApp } = await import('@/testing/render')
+const { makeMe } = await import('@/testing/factories')
 
 afterEach(() => {
   cleanup()
@@ -56,11 +57,7 @@ describe('ZkAgentsPanel', () => {
     deviceKeys.listRunnerDeviceKeys.mockResolvedValue([{ id: 'dk1', runner_name: 'acedimagi-mbp-cdp',
       runner_host: 'acedimagi@Jonathans-MacBook-Pro.local', runner_kind: 'emdash', kind: 'secure-enclave',
       ecdh_store: '', can_open: [] }])
-    render(
-      <AuthContext.Provider value={{ status: 'authenticated', user: { email: 'jj@dimagi.com' } as never }}>
-        <ZkAgentsPanel />
-      </AuthContext.Provider>,
-    )
+    renderApp(<ZkAgentsPanel />, { me: makeMe({ email: 'jj@dimagi.com' }) })
     await screen.findByTestId('zk-agent-holders-eva')
     await vi.waitFor(() => expect(screen.getByTestId('zk-agent-holders-hal').textContent)
       .toBe(' — can be opened by: you, MacBook (acedimagi), cloud-ec2-2'))

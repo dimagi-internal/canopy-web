@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RunnerOut } from '@/api/harness'
+import { makeRunner } from '@/testing/factories'
 
 // A runner admin renames a runner from its Settings tab.
 
@@ -12,7 +13,7 @@ vi.mock('@/api/harness', () => ({
 
 const { RunnerName } = await import('./RunnerName')
 
-const box = { id: 'r1', name: 'cloud-ec2-2', paired_as: 'cloud-ec2-2' } as unknown as RunnerOut
+const box = makeRunner({ name: 'cloud-ec2-2', paired_as: 'cloud-ec2-2' })
 const onChange = vi.fn()
 
 afterEach(() => {

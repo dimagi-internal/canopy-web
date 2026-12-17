@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 
 import type { AgentRunnerRuleOut } from '@/api/agents'
 import type { RunnerOut } from '@/api/harness'
+import { makeRunner } from '@/testing/factories'
 
 const getAgentRunnerRules = vi.fn<() => Promise<AgentRunnerRuleOut[]>>()
 const saveAgentRunnerRules = vi.fn<(slug: string, prev: unknown[], next: unknown[]) => Promise<AgentRunnerRuleOut[]>>()
@@ -18,9 +19,9 @@ vi.mock('@/components/agents/AgentDefaultRunners', () => ({ AgentDefaultRunners:
 const { AgentRouting } = await import('./AgentRouting')
 
 const fleet = [
-  { id: 'r-cloud', name: 'cloud-1', kind: 'cloud', status: 'online', ready: true, flags: ['sensitive_data'] },
-  { id: 'r-mbp', name: 'jj-mbp', kind: 'emdash', status: 'online', ready: true, flags: [] },
-] as unknown as RunnerOut[]
+  makeRunner({ id: 'r-cloud', name: 'cloud-1', kind: 'cloud', flags: ['sensitive_data'] }),
+  makeRunner({ id: 'r-mbp', name: 'jj-mbp' }),
+]
 
 function rule(over: Partial<AgentRunnerRuleOut>): AgentRunnerRuleOut {
   return {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const detail = vi.fn()
@@ -11,9 +11,10 @@ vi.mock('@/api/workspaceApps', () => ({
   appStoreScreenshotUrl: (_w: string, _k: string, f: string) => `/shots/${f}`,
 }))
 const role = vi.fn(() => 'admin')
-vi.mock('@/workspace/WorkspaceProvider', () => ({ useWorkspaceList: () => [{ slug: 'dimagi', role: role() }] }))
 
 import WorkspaceAppStoreDetailPage from './WorkspaceAppStoreDetailPage'
+import { makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 afterEach(() => {
   cleanup()
@@ -37,13 +38,12 @@ const HIRING = {
 }
 
 function open() {
-  return render(
-    <MemoryRouter initialEntries={['/w/dimagi/apps/store?template=hiring']}>
-      <Routes>
-        <Route path="/w/:workspace/apps/store" element={<WorkspaceAppStoreDetailPage />} />
-        <Route path="/w/:workspace/apps/:appKey" element={<div>installed app</div>} />
-      </Routes>
-    </MemoryRouter>,
+  return renderApp(
+    <Routes>
+      <Route path="/w/:workspace/apps/store" element={<WorkspaceAppStoreDetailPage />} />
+      <Route path="/w/:workspace/apps/:appKey" element={<div>installed app</div>} />
+    </Routes>,
+    { at: '/w/dimagi/apps/store?template=hiring', workspaces: [makeWorkspace({ slug: 'dimagi', role: role() })] },
   )
 }
 

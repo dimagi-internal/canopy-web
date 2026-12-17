@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { NoteComposer } from './NoteComposer'
-import { AuthContext } from '@/auth/AuthProvider'
+import { makeMe } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 afterEach(cleanup)
 
@@ -132,28 +133,15 @@ describe('NoteComposer', () => {
 
   it('does not ask a signed-in editor who they are', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
-    render(
-      <AuthContext.Provider
-        value={{
-          status: 'authenticated',
-          user: {
-            name: 'Jonathan Jackson',
-            email: 'jj@dimagi.com',
-            avatar_url: '',
-            can_create_workspace: false,
-            memory_enabled: false,
-            memory_paused: false, passkeys_here: true, google_only: false,
-          },
-        }}
-      >
-        <NoteComposer
-          capability="comment"
-          anchorLabel="Scene 1"
-          cta="Leave a note"
-          defaults={{}}
-          onSubmit={onSubmit}
-        />
-      </AuthContext.Provider>,
+    renderApp(
+      <NoteComposer
+        capability="comment"
+        anchorLabel="Scene 1"
+        cta="Leave a note"
+        defaults={{}}
+        onSubmit={onSubmit}
+      />,
+      { me: makeMe({ name: 'Jonathan Jackson', can_create_workspace: false }) },
     )
     fireEvent.click(screen.getByText('Leave a note'))
     await waitFor(() =>

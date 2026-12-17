@@ -5,9 +5,10 @@
 // page — "have my boxes run this workspace" would be four detours and a 422.
 // Adding your own box to the order enrolls it on the way.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 
 import type { RunnerOut } from '@/api/harness'
+import { makeWorkspace } from '@/testing/factories'
 import type { FleetMap } from './topologyMap'
 
 const enrollRunnerWorkspace = vi.fn<(id: string, ws: string) => Promise<unknown>>()
@@ -17,11 +18,9 @@ const setRunnerOrder = vi.fn()
 vi.mock('@/api/harness', () => ({ enrollRunnerWorkspace }))
 vi.mock('@/api/workspaces', () => ({ getRunnerOrder, setRunnerOrder }))
 vi.mock('@/components/agents/RepoSetupDialog', () => ({ RepoSetupDialog: () => null }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspace: () => ({ workspaces: [{ slug: 'family', role: 'owner' }] }),
-}))
 
 const { WorkspaceOrderPanel } = await import('./WorkspaceOrderPanel')
+const { renderApp } = await import('@/testing/render')
 
 const map: FleetMap = {
   root: null, agents: new Map(), runners: new Map(), outside: [], edges: new Map(),
@@ -33,7 +32,9 @@ function fleetOf(...rs: Partial<RunnerOut>[]): Map<string, RunnerOut> {
 }
 
 function renderPanel(fleet: Map<string, RunnerOut>) {
-  render(<WorkspaceOrderPanel workspace="family" map={map} fleet={fleet} onSaved={() => {}} onSelectAgent={() => {}} />)
+  renderApp(<WorkspaceOrderPanel workspace="family" map={map} fleet={fleet} onSaved={() => {}} onSelectAgent={() => {}} />, {
+    workspaces: [makeWorkspace({ slug: 'family', role: 'owner' })],
+  })
 }
 
 async function add(id: string) {

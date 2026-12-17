@@ -1,17 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { WorkspaceOut } from '@/api/workspaces'
+import { makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
-const role = vi.hoisted(() => ({ current: 'owner', kind: 'workspace' }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspace: () => ({
-    workspaces: [{ slug: 'connect', display_name: 'Connect', role: role.current, kind: role.kind }],
-    active: 'connect',
-    loading: false,
-    refresh: async () => {},
-  }),
-}))
+const role: { current: string; kind: WorkspaceOut['kind'] } = { current: 'owner', kind: 'workspace' }
 
 const { SETTINGS_SECTIONS, WorkspaceSettingsPage } = await import('./WorkspaceSettingsPage')
 const { SettingsRedirect } = await import('../router')
@@ -24,16 +19,19 @@ function Where() {
 
 /** The settings shell with a stand-in for whichever section is active. */
 function renderSettings(at: string) {
-  render(
-    <MemoryRouter initialEntries={[at]}>
-      <Routes>
-        <Route path="/w/:workspace/settings" element={<WorkspaceSettingsPage />}>
-          {SETTINGS_SECTIONS.map((s) => (
-            <Route key={s.segment} path={s.segment} element={<div>{s.segment} section</div>} />
-          ))}
-        </Route>
-      </Routes>
-    </MemoryRouter>,
+  renderApp(
+    <Routes>
+      <Route path="/w/:workspace/settings" element={<WorkspaceSettingsPage />}>
+        {SETTINGS_SECTIONS.map((s) => (
+          <Route key={s.segment} path={s.segment} element={<div>{s.segment} section</div>} />
+        ))}
+      </Route>
+    </Routes>,
+    {
+      at,
+      workspaces: [makeWorkspace({ slug: 'connect', display_name: 'Connect', role: role.current, kind: role.kind })],
+      active: 'connect',
+    },
   )
 }
 

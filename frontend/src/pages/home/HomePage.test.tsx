@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter } from 'react-router-dom'
 import type { Attention, AttentionRow } from '@/api/attention'
 import type { ChatSession } from '@/api/chat'
+import { makeSession } from '@/testing/factories'
 
 const loadAttention = vi.fn<() => Promise<Attention>>()
 const hide = vi.fn(async () => 1)
@@ -73,11 +74,10 @@ afterEach(() => {
 const show = (path = '/home') => render(<MemoryRouter initialEntries={[path]}><HomePage /></MemoryRouter>)
 
 /** A session row as `/api/me/sessions/` returns it — only the fields Home reads. */
-const session = (over: Partial<ChatSession>): ChatSession => ({
-  id: 's1', title: 'Fix the deploy', status: 'active', workspace: 'connect', agent_slug: 'eva', emdash_project: '',
-  project: '', started_by_you: true, running: false, waiting_on_you: false, sensitive: false,
+const session = (over: Partial<ChatSession>): ChatSession => makeSession({
+  title: 'Fix the deploy', workspace: 'connect', agent_slug: 'eva',
   last_activity_at: new Date().toISOString(), ...over,
-}) as unknown as ChatSession
+})
 
 const empty: Attention = { now: [], quiet: [], hidden: [] }
 

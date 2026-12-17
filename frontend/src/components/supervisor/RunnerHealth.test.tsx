@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 
 import type { RunnerOut } from '@/api/harness'
+import { makeRunner } from '@/testing/factories'
 
 const refreshRunner = vi.fn<(id: string) => Promise<RunnerOut>>()
 vi.mock('@/api/harness', () => ({ refreshRunner }))
@@ -15,32 +16,11 @@ const { RunnerHealth } = await import('./RunnerHealth')
 const { RunnerStatus } = await import('./RunnerStatus')
 
 function runner(overrides: Partial<RunnerOut> = {}): RunnerOut {
-  return {
-    id: 'r1', name: 'cloud-ec2-1', paired_as: 'cloud-ec2-1', kind: 'cloud', engine: 'emdash', platform: '', status: 'online', status_note: '',
-    ready: true, ready_note: '', remedy: '', key_waiting: '', paused: false, paused_note: '', paused_at: null,
-    last_heartbeat_at: '2026-09-22T12:00:00Z', capabilities: {}, agent_clis: {}, host: '', machine: '',
-    code_branch: '', code_version: '', code_sha: '', expected_code_sha: '',
-    code_committed_at: 0, expected_code_committed_at: 0, expected_canopy_version: '', sync_version: 0, workspace: 'dimagi',
-    owner_email: 'jj@dimagi.com', can_manage: true, can_administer: true, repo_workspaces: {}, open_sessions: 0,
-    flags: [],
-    known_flags: ['sensitive_data'],
-    private: false,
-    private_runner_id: null,
-    only_agents: [],
-    directed: false,
-    egress_locked: false,
-    egress_allow: [],
-    egress_forced: false,
-    fleet_name: '', display_name: '',
-    fleet_id: null,
-    fleet_workspace: '',
-    fleet_tree: '',
-    leaving: false,
-    instance_id: '',
-    power: 'on',
-    roots: ['dimagi'], spans_trees: false,
+  return makeRunner({
+    name: 'cloud-ec2-1', paired_as: 'cloud-ec2-1', kind: 'cloud',
+    last_heartbeat_at: '2026-09-22T12:00:00Z',
     ...overrides,
-  }
+  })
 }
 
 const BROKEN = {

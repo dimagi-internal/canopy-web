@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatSession } from '@/api/chat'
+import { makeSession } from '@/testing/factories'
 import { feedSessions, feedSources, parkedByRunner } from './feedRules'
 
 const s = (id: string, fields: Partial<ChatSession> = {}): ChatSession =>
-  ({
+  makeSession({
     id,
     title: id,
     feed_status: 'waiting',
-    last_reply: '',
     last_activity_at: '2026-10-03T10:00:00Z',
     ...fields,
-  }) as unknown as ChatSession
+  })
 
 // WHICH sessions are on the feed is the server's call (apps/canopy_sessions/feed.py,
 // pinned in tests/test_supervisor_feed.py); this only sorts and counts its verdict.

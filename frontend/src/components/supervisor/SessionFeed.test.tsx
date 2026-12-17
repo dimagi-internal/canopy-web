@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import type { ChatSession } from '@/api/chat'
 import { CLOSE_POLL_MS } from '@/components/chat/closeAction'
 import { passTime } from '@/testing/timers'
+import { makeAgent, makeSession } from '@/testing/factories'
 
 const listSessions = vi.fn()
 const sendMessage = vi.fn()
@@ -25,29 +26,23 @@ vi.mock('@/api/harness', async (importOriginal) => ({
 import { SessionFeed } from './SessionFeed'
 
 const s = (id: string, fields: Partial<ChatSession> = {}): ChatSession =>
-  ({
+  makeSession({
     id,
     title: `title ${id}`,
-    workspace: 'dimagi',
-    agent_slug: 'hal',
-    project: '',
-    running: false,
-    waiting_on_you: false,
     agent_spoke_last: true,
     last_reply: `**Reply** from ${id}`,
     last_activity_at: '2026-10-03T10:00:00Z',
-    status: 'active',
     runner_online: true,
     runner_status: 'online',
     runner_name: 'jj-mbp',
     feed_status: 'waiting',
     ...fields,
-  }) as unknown as ChatSession
+  })
 
 const renderFeed = () =>
   render(
     <MemoryRouter>
-      <SessionFeed agents={[{ slug: 'hal', name: 'Hal' } as never]} />
+      <SessionFeed agents={[makeAgent()]} />
     </MemoryRouter>,
   )
 

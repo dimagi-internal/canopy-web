@@ -2,15 +2,11 @@
 // Operator scaffolding is shown by role: someone who runs the
 // workspace (admin and up) sees the machinery, a member (editor, viewer) sees the work.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen } from '@testing-library/react'
+import { makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
-const m = vi.hoisted(() => ({ role: { current: 'editor' as string } }))
-vi.mock('@/workspace/WorkspaceProvider', async (orig) => ({
-  ...(await orig<typeof import('@/workspace/WorkspaceProvider')>()),
-  useWorkspaceRole: () => m.role.current,
-  useWorkspaceList: () => [{ slug: 'connect', role: m.role.current }, { slug: 'dimagi', role: m.role.current }],
-}))
+const m = { role: { current: 'editor' as string } }
 vi.mock('@/api/agents', async (orig) => ({
   ...(await orig<typeof import('@/api/agents')>()),
   listAgentRoster: vi.fn(async () => [{
@@ -22,14 +18,16 @@ vi.mock('@/api/agents', async (orig) => ({
 
 const { AgentsPage } = await import('./AgentsPage')
 
+/** The caller, holding `m.role.current` in both of their workspaces, on a `dimagi` page. */
+const inWorkspaces = () => ({
+  workspaces: ['connect', 'dimagi'].map((slug) => makeWorkspace({ slug, role: m.role.current })),
+  active: 'dimagi',
+})
+
 afterEach(cleanup)
 
 function agents() {
-  render(
-    <MemoryRouter initialEntries={['/w/dimagi/agents']}>
-      <Routes><Route path="/w/:workspace/agents" element={<AgentsPage />} /></Routes>
-    </MemoryRouter>,
-  )
+  renderApp(<AgentsPage />, { at: '/w/dimagi/agents', path: '/w/:workspace/agents', ...inWorkspaces() })
 }
 
 describe('Agents', () => {
@@ -54,11 +52,7 @@ describe('Agent rail', () => {
 
   async function rail(path = '/w/dimagi/agents/hal/projects') {
     const { AgentLeftNav } = await import('@/components/agents/AgentLeftNav')
-    render(
-      <MemoryRouter initialEntries={[path]}>
-        <AgentLeftNav agent={agent as never} />
-      </MemoryRouter>,
-    )
+    renderApp(<AgentLeftNav agent={agent as never} />, { at: path, ...inWorkspaces() })
   }
 
   it('keeps Triggers, Capabilities and Settings in the rail for an operator', async () => {

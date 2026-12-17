@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 
 import type { AgentRunnerOut } from '@/api/agents'
 import type { RunnerOut } from '@/api/harness'
+import { makeRunner } from '@/testing/factories'
 
 // vi.mock is hoisted above these declarations by vitest's transform, but the
 // factory below isn't *called* until '@/api/agents' / '@/api/harness' are
@@ -44,56 +45,19 @@ function runner(id: string, overrides: Partial<AgentRunnerOut> = {}): AgentRunne
 }
 
 function fleetRunner(id: string, overrides: Partial<RunnerOut> = {}): RunnerOut {
-  return {
+  return makeRunner({
     id,
     name: `Runner ${id}`,
     paired_as: `Runner ${id}`,
-    kind: 'emdash',
-    engine: 'emdash',
-    platform: '',
-    status: 'online',
-    status_note: '',
-    ready: true,
-    ready_note: '', remedy: '', key_waiting: '',
-    paused: false,
-    paused_note: '',
-    paused_at: null,
     last_heartbeat_at: null,
-    capabilities: {}, agent_clis: {},
     host: 'host',
-    machine: '',
     code_branch: 'main',
-    code_version: '',
-    code_sha: '',
-    code_committed_at: 0,
-    expected_code_committed_at: 0,
-    expected_canopy_version: '', sync_version: 0,
-    expected_code_sha: '',
     workspace: null,
     owner_email: null,
-    can_manage: true,
-    can_administer: true,
-    repo_workspaces: {},
-    open_sessions: 0,
-    flags: [],
-    known_flags: ['sensitive_data'],
-    private: false,
     private_runner_id: null,
-    only_agents: [],
-    directed: false,
-    egress_locked: false,
-    egress_allow: [],
-    egress_forced: false,
-    fleet_name: '', display_name: '',
     fleet_id: null,
-    fleet_workspace: '',
-    fleet_tree: '',
-    leaving: false,
-    instance_id: '',
-    power: 'on',
-    roots: ['dimagi'], spans_trees: false,
     ...overrides,
-  }
+  })
 }
 
 // A promise plus its resolve/reject, so a test can control exactly when a

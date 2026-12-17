@@ -4,9 +4,9 @@
 // (service name | status and one short detail | one action).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { leavePage } from '@/lib/leavePage'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
-import { AuthContext } from '@/auth/AuthProvider'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { makeMe, makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 vi.mock('@/lib/leavePage')
 
@@ -36,7 +36,6 @@ vi.mock('@/api/connections', async (orig) => ({
   ...(await orig<typeof import('@/api/connections')>()),
   listAgentConnections: m.listAgentConnections,
 }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({ useWorkspaceRole: () => m.role.current }))
 
 const { AgentAccountsPanel } = await import('./AgentAccountsPanel')
 
@@ -62,12 +61,14 @@ const GOG = { name: 'gog-token', declared: true, set: true, source: 'canopy', up
 
 function show(opts: { isAdmin?: boolean; email?: string | null; googleAccount?: string | null } = {}) {
   const { isAdmin = true, email = 'eva@dimagi-ai.com', googleAccount = null } = opts
-  return render(
-    <AuthContext.Provider value={{ status: 'authenticated', user: { email: 'jj@dimagi.com' } as never }}>
-      <MemoryRouter initialEntries={['/agents/eva/settings/accounts']}>
-        <AgentAccountsPanel agent={{ slug: 'eva', email, google_account: googleAccount, workspace: 'w' }} isAdmin={isAdmin} />
-      </MemoryRouter>
-    </AuthContext.Provider>,
+  return renderApp(
+    <AgentAccountsPanel agent={{ slug: 'eva', email, google_account: googleAccount, workspace: 'w' }} isAdmin={isAdmin} />,
+    {
+      at: '/agents/eva/settings/accounts',
+      me: makeMe({ email: 'jj@dimagi.com' }),
+      // The caller's role in the agent's workspace `w` (none: not a member there).
+      workspaces: m.role.current ? [makeWorkspace({ slug: 'w', display_name: 'W', role: m.role.current })] : [],
+    },
   )
 }
 const names = () => screen.getAllByRole('listitem').map((r) => r.firstElementChild!.firstElementChild!.textContent)
