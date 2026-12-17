@@ -192,7 +192,7 @@ export function FleetCharter({ fleetId }: { fleetId: string }): JSX.Element | nu
               ? <StatusBadge tone="success">Approved by {o.charters.map((c) => c.by_email).join(', ')}</StatusBadge>
               : <StatusBadge tone="warning">Not approved</StatusBadge>}
           </div>
-          <div className="mt-2 text-[12px] text-muted-foreground">Fleet key fingerprint</div>
+          <div className="mt-2 text-[12px] text-muted-foreground">Fleet key fingerprint (P-256, the original key)</div>
           <div className="font-mono text-[14px] tracking-wide" data-testid="fleet-charter-fingerprint">{o.fingerprint}</div>
           <div className="mt-1 text-[12px] text-muted-foreground">
             AWS account {o.aws_account || 'unknown'} · role {o.role_arn} · owner {o.owner}
