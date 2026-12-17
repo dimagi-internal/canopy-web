@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.agents.setup import _mailbox
@@ -15,6 +14,7 @@ from apps.mail.models import MailDomain, MailRoute
 from apps.workspaces import access_requests
 from apps.workspaces import login_gate
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 
@@ -29,12 +29,6 @@ def w(settings):
     WorkspaceMembership.objects.create(workspace=ws, user=editor, role="editor")
     d = MailDomain.objects.create(workspace=ws, name="marshellis.com", status="verified", receiving=True)
     return type("W", (), dict(owner=owner, editor=editor, ws=ws, d=d))
-
-
-def _c(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def _create(user, slug, email):

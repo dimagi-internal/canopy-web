@@ -15,6 +15,7 @@ from apps.agents.models import Agent, AgentAdmin
 from apps.passkeys.testing import give_vault_key, grant_step_up
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -32,12 +33,6 @@ def world():
     agent = Agent.objects.create(slug="ace", name="Ace", workspace=ws, owner=op)
     give_vault_key(op)  # someone to seal a stored value to (the agent vault is zero-knowledge)
     return {"boss": boss, "op": op, "ed": ed, "out": out, "ws": ws, "agent": agent}
-
-
-def _as(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _creds(user):

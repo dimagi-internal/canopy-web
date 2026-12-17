@@ -11,20 +11,15 @@ import datetime as dt
 import json
 
 import pytest
-from django.contrib.auth import get_user_model
-from django.test import Client
 from django.utils import timezone
 
 from apps.harness import claim, routing
 from apps.harness.models import Runner, Turn, WorkspaceRunnerOrder
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
+from tests.fixtures.accounts import logged_in as _client, user_named as _user
 
 pytestmark = pytest.mark.django_db
-
-
-def _user(name):
-    return get_user_model().objects.create_user(username=name, email=f"{name}@dimagi.com")
 
 
 def _ws(slug, owner):
@@ -157,12 +152,6 @@ def test_coverage_agrees_an_unlisted_runner_is_not_coverage(fleet):
 
 
 # ---- API -------------------------------------------------------------------------
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
-
 
 def test_put_then_get_round_trips_the_order(fleet):
     jj, _ws_, first, second, _hal = fleet

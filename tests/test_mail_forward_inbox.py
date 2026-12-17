@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import Client
 from django.utils import timezone
 
 from apps.mail import agent_mail, inbound, parse, reputation, ses, storage
@@ -22,6 +21,7 @@ from apps.mail.models import (
     MailUpload,
 )
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 FIX = Path(__file__).parent / "fixtures" / "mail"
@@ -51,12 +51,6 @@ def _note(rcpt, spam="PASS"):
                         "virusVerdict": {"status": "PASS"}, "action": {"objectKey": "incoming/abc"}},
             "mail": {"messageId": "ses-abc", "source": "a@x.org",
                      "commonHeaders": {"from": ["A <a@x.org>"], "subject": "Hi", "messageId": "<m1@x.org>"}}}
-
-
-def _c(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def test_forward_with_keep_copy_stores_a_thread_only_the_destination_reads(w):

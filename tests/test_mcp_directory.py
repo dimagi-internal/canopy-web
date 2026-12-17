@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent, AgentProject, ProjectService
 from apps.mcp.projects import readable_project
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -42,12 +42,6 @@ def world():
     draft = AgentProject.objects.create(agent=ace, ext_id="P99", name="Not yet", workspace=connect, handle="draft-kb")
     ProjectService.objects.create(project=draft, kind="kb", name="kb")  # nothing published
     return {"owner": owner, "dimagi": dimagi, "connect": connect, "gw": gw}
-
-
-def _client(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _names(resp) -> list[str]:

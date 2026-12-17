@@ -18,6 +18,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
 from tests.fixtures.device_proof import accept_device_proof
 from tests.token_helpers import pat_headers
+from tests.fixtures.accounts import logged_in as _session
 
 pytestmark = pytest.mark.django_db
 
@@ -27,12 +28,6 @@ SECRET = "zks1:nova-ciphertext"
 
 def _user(name, domain="dimagi.com"):
     return get_user_model().objects.create_user(username=name, email=f"{name}@{domain}")
-
-
-def _session(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 @pytest.fixture

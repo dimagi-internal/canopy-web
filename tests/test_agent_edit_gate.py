@@ -23,6 +23,7 @@ from apps.agents import roles, skill_history
 from apps.agents.models import Agent, AgentGrant, AgentAdmin, AgentSkill
 from apps.mcp.server import mcp
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 M, G = WorkspaceMembership, AgentGrant
@@ -58,12 +59,6 @@ def w():
     for n, role in (("line_ed", roles.EDITOR), ("line_rw", roles.READ_WRITE), ("line_ro", roles.READ_ONLY)):
         G.objects.create(agent=agent, kind=G.PERSON, user=u[n], role=role)
     return {"ws": ws, "agent": agent, **u}
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _put_skills(user):

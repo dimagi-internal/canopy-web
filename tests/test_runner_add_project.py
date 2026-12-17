@@ -10,7 +10,6 @@ up in the box's own report is what makes routing take it.
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 from django.utils import timezone
 
@@ -19,14 +18,11 @@ from apps.harness import routing, runner_projects
 from apps.harness.models import Runner, RunnerAdmin, RunnerProjectRequest, WorkspaceRunnerOrder
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
+from tests.fixtures.accounts import user_named as _user
 
 pytestmark = pytest.mark.django_db
 
 REPO = "https://github.com/marshellis/bailey"
-
-
-def _user(name):
-    return get_user_model().objects.create_user(username=name, email=f"{name}@dimagi.com")
 
 
 @pytest.fixture

@@ -9,7 +9,6 @@ import datetime as dt
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 from django.utils import timezone
 
@@ -18,15 +17,12 @@ from apps.harness.models import Runner, RunnerAccessToken, RunnerDeviceKey
 from apps.listen import services
 from apps.listen.models import ListenSession
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client, user_named as _user
 
 pytestmark = pytest.mark.django_db
 
 KEY = base64.urlsafe_b64encode(b"\x04" + b"\x11" * 64).rstrip(b"=").decode()
 EPH = base64.urlsafe_b64encode(b"\x04" + b"\x22" * 64).rstrip(b"=").decode()
-
-
-def _user(name):
-    return get_user_model().objects.create_user(username=name, email=f"{name}@dimagi.com")
 
 
 def _runner(owner, name="jj-mbp", *, online=True, **kw):
@@ -48,12 +44,6 @@ def jj():
 @pytest.fixture
 def laptop(jj):
     return _runner(jj)
-
-
-def _client(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _meeting(runner, **hello):

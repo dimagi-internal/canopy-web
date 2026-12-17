@@ -8,7 +8,6 @@ agents (one executing turn per session), but distinct sessions run in parallel.
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from apps.canopy_sessions.models import Session
@@ -16,12 +15,9 @@ from apps.harness import claim
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
+from tests.fixtures.accounts import user_named as _user
 
 pytestmark = pytest.mark.django_db
-
-
-def _user(name):
-    return get_user_model().objects.create_user(username=name, email=f"{name}@dimagi.com")
 
 
 def _ws(slug, owner):

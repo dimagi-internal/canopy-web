@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 
 import pytest
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.connections import calls, declarations
@@ -15,6 +14,7 @@ from apps.workspace_apps import manifest as mf
 from apps.workspace_apps import services as app_services
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.accounts import logged_in as _client
 
 J = "application/json"
 LEAD = "00Q5g00000AbCdEFGH"
@@ -33,12 +33,6 @@ def world(db):
     bot = a_member(ws, email="bailey@marshellis.com", role=M.VIEWER)
     Agent.objects.create(slug="bailey", name="Bailey", workspace=ws, owner=owner, user=bot)
     return dict(ws=ws, editor=editor)
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _create(client, **body):

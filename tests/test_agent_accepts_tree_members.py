@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import Client
 
 from apps.agents import access, member_access, roles, turn_context
 from apps.agents.models import Agent, AgentAdmin, AgentGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 M, G = WorkspaceMembership, AgentGrant
@@ -38,12 +38,6 @@ def w():
     hal = Agent.objects.create(slug="hal", name="Hal", workspace=connect, owner=u["halowner"])
     AgentAdmin.objects.create(agent=hal, user=u["haladmin"], granted_by=u["halowner"])
     return {"root": root, "connect": connect, "hal": hal, **u}
-
-
-def _c(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _put(w, who, on: bool):

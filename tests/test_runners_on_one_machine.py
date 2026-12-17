@@ -17,7 +17,6 @@ import datetime as dt
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -26,6 +25,7 @@ from apps.harness import runners as harness_runners
 from apps.harness.models import Runner, RunnerAssignment, RunnerDeviceKey, Turn, WorkspaceRunnerOrder
 from apps.harness.runners import backfill_machine_ids, set_runner_machine
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -60,12 +60,6 @@ def _turn(agent, key, *, age=3600, **kw):
                             routing=Turn.ANY, prompt="hi", **kw)
     Turn.objects.filter(pk=t.pk).update(created_at=timezone.now() - dt.timedelta(seconds=age))
     return t
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 # ---- the refusals themselves ---------------------------------------------------------

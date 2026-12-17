@@ -7,7 +7,6 @@ current declaration, that the task is the view's project's (else 404) and that t
 from __future__ import annotations
 
 import pytest
-from django.test import Client
 
 from apps.agents import services as agent_services
 from apps.agents.models import AgentProject, AgentTask, TaskEvent
@@ -15,6 +14,7 @@ from apps.dynamic_views.models import DynamicView
 from apps.harness.models import Turn
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -37,12 +37,6 @@ def world():
             None, [{"title": name, "project": proj.address, "status": "todo", "assignee": assignee}],
             workspace="family", by_user=owner)
     return dict(ws=ws, owner=owner, editor=editor, viewer=viewer, outreach=outreach, t=t)
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _create(client, **body):

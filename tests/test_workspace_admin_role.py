@@ -15,7 +15,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.events.models import Event
@@ -23,6 +22,7 @@ from apps.harness.models import Turn
 from apps.workspaces import permissions as perms
 from apps.workspaces.models import WorkspaceInvite, WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 
@@ -38,12 +38,6 @@ def adm():
     }
     agent = Agent.objects.create(slug="admbot", name="Adm", workspace=ws)
     return {"ws": ws, "agent": agent, **people}
-
-
-def _c(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 # --- the table --------------------------------------------------------------------

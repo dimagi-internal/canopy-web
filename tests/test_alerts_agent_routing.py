@@ -6,7 +6,6 @@ Configuration only: a routed but offline runner is liveness and raises nothing.
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -15,14 +14,11 @@ from apps.attention.models import Alert
 from apps.harness.alerts import agent_routing as src
 from apps.harness.models import Runner, RunnerAssignment, WorkspaceRunnerOrder
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import user_named as _user
 
 pytestmark = pytest.mark.django_db
 
 SOURCE = "apps.harness.alerts.agent_routing"
-
-
-def _user(name):
-    return get_user_model().objects.create_user(username=name, email=f"{name}@dimagi.com")
 
 
 @pytest.fixture

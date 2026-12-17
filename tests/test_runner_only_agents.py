@@ -13,13 +13,13 @@ import datetime as dt
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.harness import claim, routing
 from apps.harness.models import Runner, RunnerAdmin, RunnerAssignment, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -57,12 +57,6 @@ def _chat(fleet, agent=None, key="c"):
 
     sess = Session.objects.create(agent=agent, workspace=fleet["dimagi"], created_by=fleet["jj"])
     return _turn(key, chat_session=sess, enqueued_by=fleet["jj"])
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def test_an_undedicated_runner_is_unrestricted(fleet):

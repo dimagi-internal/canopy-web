@@ -25,6 +25,7 @@ from apps.session_sharing.models import Session, ShareToken
 from apps.walkthroughs import storage
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member
+from tests.fixtures.accounts import logged_in as _member
 
 pytestmark = pytest.mark.django_db
 
@@ -120,12 +121,6 @@ def seeded():
     # An owner reads every turn's content (apps/harness/turn_access.py).
     M.objects.filter(workspace=ws, user=owner).update(role=M.OWNER)
     return {"owner": owner, "review": review, "share": share, "board": board}
-
-
-def _member(owner) -> Client:
-    c = Client()
-    c.force_login(owner)
-    return c
 
 
 def _reads(seeded):

@@ -14,6 +14,7 @@ from apps.events.models import Event
 from apps.harness.models import Runner, RunnerAdmin
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -47,12 +48,6 @@ def runner(owner, admin, workspace):
     r = Runner.objects.create(name="hal-mbp", kind=Runner.EMDASH, owner=owner, workspace=workspace)
     RunnerAdmin.objects.create(runner=r, user=admin, granted_by=owner)
     return r
-
-
-def _client(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _put(c, runner, engine):

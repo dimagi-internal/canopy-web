@@ -11,7 +11,6 @@ import datetime as dt
 import importlib
 
 import pytest
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentProject
@@ -24,14 +23,9 @@ from apps.harness.models import AgentSchedule, Turn
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.brain_world import aim, fire, member, reads, user
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
-
-
-def _client(u) -> Client:
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 @pytest.fixture()

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents import roles
 from apps.agents.published_profiles import FULL_STAMP, READ_MODE_STAMP, InterfaceError, parse
@@ -19,6 +18,7 @@ from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -271,12 +271,6 @@ def test_unpublishing_a_profile_denies_everything_to_turns_already_queued(w):
 
 
 # --- publishing -------------------------------------------------------------------------
-
-def _client(u):
-    c = Client()
-    c.force_login(u)
-    return c
-
 
 def test_the_owner_publishes_and_any_member_reads(w):
     r = _client(w["op"]).put("/api/agents/ace/read-mode", READ_MODE_PROFILE, content_type="application/json")

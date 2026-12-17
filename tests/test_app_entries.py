@@ -15,7 +15,6 @@ import pytest
 from allauth.account.models import EmailAddress
 from asgiref.sync import async_to_sync
 from django.contrib.auth.models import User
-from django.test import Client
 from fastmcp.exceptions import ToolError
 from fastmcp.exceptions import ValidationError as FastMCPValidationError
 from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
@@ -39,6 +38,7 @@ from apps.workspace_apps.models import AppInstallation, AppRecord, AppRoleGrant
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow
 from tests.token_helpers import bearer_client
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -64,12 +64,6 @@ APP_TOOLS = {"app_query", "app_act", "app_tasks_query", "app_tasks_act"}
 def _dmarc(domain):
     return [{"name": "Authentication-Results",
              "value": f"mx.google.com; dkim=pass; spf=pass; dmarc=pass header.from={domain}"}]
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _person(name, email):

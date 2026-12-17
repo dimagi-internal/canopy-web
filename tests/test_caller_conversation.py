@@ -10,7 +10,6 @@ import pytest
 from asgiref.sync import sync_to_async
 from channels.testing import WebsocketCommunicator
 from django.core.cache import cache
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents import roles, session_context, turn_context
@@ -21,6 +20,7 @@ from apps.canopy_sessions.models import Message, RunnerBinding, Session, Session
 from apps.harness import session_sync
 from apps.harness.models import Runner, Turn
 from tests.fixtures.turn_context import make_world
+from tests.fixtures.accounts import logged_in as _client
 
 THREAD = "1a2b3c4d5e6f7a8b"
 CODE = "caller_conversation"
@@ -63,12 +63,6 @@ def _world():
 @pytest.fixture
 def w(db):
     return _world()
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _post(user, session, path, body):

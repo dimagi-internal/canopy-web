@@ -11,12 +11,12 @@ import datetime as dt
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.inbound.models import InboundMailbox, InboundPushConfig
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 
@@ -51,12 +51,6 @@ def outsider():
 @pytest.fixture()
 def agent(workspace):
     return Agent.objects.create(slug="eva", name="Eva", workspace=workspace)
-
-
-def _c(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 # ── push config ──────────────────────────────────────────────────────────────

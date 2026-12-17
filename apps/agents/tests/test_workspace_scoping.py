@@ -11,10 +11,10 @@ import json
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.workspaces.services import DEFAULT_WORKSPACE_SLUG
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
@@ -27,12 +27,6 @@ def _domain(settings):
 
 def _user(email, **kw):
     return User.objects.create(username=email, email=email, **kw)
-
-
-def _client(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def _post(c, url, data):

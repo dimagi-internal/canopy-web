@@ -60,6 +60,7 @@ from apps.harness.models import (
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.session_world import grant_coaching
 from tests.token_helpers import pat_token
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -97,12 +98,6 @@ def _said(session, n=3):
     for i in range(n):
         Message.objects.create(session=session, turn_index=i, role=Message.USER, plaintext=f"secret {i}",
                                content={"text": f"secret {i}"})
-
-
-def _as(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _delete(user_or_client, session):

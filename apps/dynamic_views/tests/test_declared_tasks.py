@@ -8,13 +8,13 @@ from __future__ import annotations
 import json
 
 import pytest
-from django.test import Client
 
 from apps.agents.models import Agent, AgentProject
 from apps.dynamic_views.models import DynamicView
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
 from tests.access_helpers import editors_run
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -38,12 +38,6 @@ def world():
     project = AgentProject.objects.create(workspace=ws, handle="gmail-clean-up", name="Gmail clean-up",
                                           owner_user=viewer)
     return dict(ws=ws, owner=owner, editor=editor, viewer=viewer, project=project)
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _create(client, **body):

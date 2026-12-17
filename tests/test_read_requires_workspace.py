@@ -22,7 +22,6 @@ import contextlib
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
-from django.test import Client
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken
 from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
@@ -31,6 +30,7 @@ from apps.agents.models import Agent
 from apps.mcp.server import mcp
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership as M
+from tests.fixtures.accounts import logged_in as _client
 
 User = get_user_model()
 
@@ -53,12 +53,6 @@ def world(db):
     Agent.objects.create(slug="ace", name="Ace", workspace=connect)
     Agent.objects.create(slug="nanny", name="Nanny", workspace=family)
     return {"ada": ada, "dimagi_only": dimagi_only}
-
-
-def _client(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _slugs(resp) -> set[str]:

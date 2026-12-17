@@ -7,7 +7,6 @@ above their own workspace. Each workspace target's schedule runs a system learne
 from __future__ import annotations
 
 import pytest
-from django.test import Client
 
 from apps.agents.models import Agent, AgentProject
 from apps.brain import associate, emit, reading, registry, sources
@@ -15,14 +14,9 @@ from apps.brain.models import BrainCapability, BrainOutput, BrainRun, BrainRunRe
 from apps.canopy_sessions.models import Session, SessionParticipant
 from apps.workspaces.models import Workspace, WorkspaceMembership as M
 from tests.fixtures.brain_world import aim, fire, member, reads, user
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
-
-
-def _client(u) -> Client:
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 @pytest.fixture()

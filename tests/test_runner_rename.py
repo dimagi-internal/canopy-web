@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import Client
 from django.utils import timezone
 
 from apps.canopy_sessions.models import RunnerBinding, Session
@@ -18,6 +17,7 @@ from apps.harness import machine_pairing, runner_protocol
 from apps.harness.schemas import HeartbeatIn
 from apps.harness.models import Runner, RunnerAdmin
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -31,12 +31,6 @@ def box():
                                    workspace=dimagi, status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
                                    machine_id="arn:aws:iam::1:role/box")
     return {"jj": jj, "dimagi": dimagi, "runner": runner}
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _rename(user, runner, name):

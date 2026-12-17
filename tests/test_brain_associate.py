@@ -18,6 +18,7 @@ from apps.harness import runner_requirements as rr
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace
 from tests.fixtures.brain_world import agree, brain_world, member, user
+from tests.fixtures.accounts import logged_in as client
 
 pytestmark = pytest.mark.django_db
 
@@ -316,12 +317,6 @@ def test_a_signals_link_never_feeds_the_signature(w):
 
 
 # ---- the routes ----------------------------------------------------------------------------------
-
-def client(u):
-    c = Client()
-    c.force_login(u)
-    return c
-
 
 def url(s, handle="supply"):
     return f"/api/me/learning/sessions/{s.pk}/projects/{handle}/"

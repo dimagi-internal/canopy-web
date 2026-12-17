@@ -8,7 +8,6 @@ import uuid
 from unittest import mock
 
 import pytest
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -17,6 +16,7 @@ from apps.harness import auto_debug, services, turn_abort
 from apps.harness.models import FailureInvestigation, Runner, Turn
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_user, a_workspace
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -49,12 +49,6 @@ def _running(agent, runner, status=Turn.RUNNING):
     return Turn.objects.create(
         agent=agent, origin=Turn.ORIGIN_API, idempotency_key=f"k-{uuid.uuid4()}",
         status=status, claimed_by=runner, claimed_at=timezone.now(), session_key="s-1")
-
-
-def _as(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _abort(client, turn, reason=DRIVE_ERROR, tool=TOOL):

@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.mail import domains, ses
 from apps.mail.models import MailDomain, MailDomainShare, MailMessage, MailRoute, MailThread
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 
@@ -47,12 +47,6 @@ def w(monkeypatch):
     Agent.objects.create(slug="zed", name="Zed", workspace=other, owner=cadmin)
     return type("W", (), dict(root=root, jj=jj, cadmin=cadmin, owner_ws=owner_ws, dimagi=dimagi,
                               connect=connect, other=other, d=d, eva=eva, sent=sent))
-
-
-def _c(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def _share(w, ws="dimagi", **kw):

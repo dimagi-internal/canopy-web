@@ -26,6 +26,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.token_helpers import pat_client
 
 from .access_helpers import editors_run
+from tests.fixtures.accounts import logged_in as _session
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
@@ -56,12 +57,6 @@ def fleet():
     RunnerAssignment.objects.create(agent=hal, runner=other, rank=0)
     return {"ws": ws, "hal": hal, "jj": jj, "owner": owner, "ada": ada, "member": member,
             "box": box, "other": other}
-
-
-def _session(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _post(client, key="k1", **extra):

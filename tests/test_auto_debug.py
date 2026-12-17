@@ -11,7 +11,7 @@ import uuid
 from unittest import mock
 
 import pytest
-from django.test import Client, override_settings
+from django.test import override_settings
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -23,6 +23,7 @@ from apps.harness import initiator as who
 from apps.harness.models import FailureInvestigation, Runner, RunnerDrill, Turn, TurnEvent
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.workspaces.testing import a_member, a_user, a_workspace
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -664,12 +665,6 @@ def test_a_lost_turn_triggers_when_opted_in(ada, ws, runner):
 
 
 # ---- the API -------------------------------------------------------------------------------
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def test_the_debugger_lists_and_resolves_through_the_api(ada, ws, runner):

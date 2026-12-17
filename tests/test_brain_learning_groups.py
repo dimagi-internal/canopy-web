@@ -4,7 +4,6 @@ that tells a project's people whether it is set up for learning (`api_project.pr
 from __future__ import annotations
 
 import pytest
-from django.test import Client
 
 from apps.agents.models import Agent, AgentProject
 from apps.brain import associate, context, emit, groups, outputs, reading, registry, sources, state
@@ -23,15 +22,10 @@ from apps.harness.models import AgentSchedule
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.brain_world import fire, member, reads, user
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 GROUPS = "/api/brain/workspaces/connect/groups/"
-
-
-def _client(u) -> Client:
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def _project(w, handle, n, **kw):

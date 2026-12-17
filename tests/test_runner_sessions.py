@@ -11,13 +11,13 @@ import datetime as dt
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness.models import Runner, RunnerAdmin, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -58,12 +58,6 @@ def _chat(box, title, starter, *, status=Turn.DONE, question=None):
         initiator_kind="user", initiator_via="chat", initiator_user=starter,
     )
     return session
-
-
-def _as(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _url(box, suffix=""):
