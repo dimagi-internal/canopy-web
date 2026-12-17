@@ -935,6 +935,16 @@ def _forget_report(runner: Runner) -> None:
         logger.warning("session-report memo undeletable for runner %s", runner.pk, exc_info=True)
 
 
+def _binding_identity(b) -> tuple:
+    """What a binding IS — whose box, which session, which task — as opposed to what a
+    report observes about it (liveness, status, screen)."""
+    return (b.runner_id, b.session_id, b.session_key, b.emdash_project, b.thread_key, b.host, b.task_uid)
+
+
+#: Every field a report may write on a binding: all but the key.
+_BINDING_FIELDS = [f.name for f in RunnerBinding._meta.concrete_fields if not f.primary_key]
+
+
 def replace_reported_sessions(
     runner: Runner, workspace, sessions: list, archived: list[str] | None = None,
     complete: bool = False, skipped: list | None = None, digest: str = "",
@@ -1012,6 +1022,7 @@ def replace_reported_sessions(
     # — it would revive a project's archived namesake because a DIFFERENT project's
     # task of the same name is alive.
     touched_ids: list = []
+    heartbeats: dict = {}
     # (session_id, menu|None) for every session whose dialog appeared or went
     # away in THIS report — pushed after commit so an open chat updates without
     # a reload. Only the edges: the report repeats every ~10s and republishing
@@ -1093,6 +1104,9 @@ def replace_reported_sessions(
                 continue
             if binding is None:
                 binding = _unlinked_chat_binding(runner, s, project)
+            # What this binding IS (whose box, which session and task) before the report
+            # touches it: a binding that is still the same thing after is only a heartbeat.
+            ident_before = _binding_identity(binding) if binding is not None and binding.pk else None
             if binding is None:
                 # Tenant AND agent follow the project when it names an agent —
                 # not the runner. A runner is a machine serving several agents
@@ -1262,13 +1276,25 @@ def replace_reported_sessions(
                 if binding.pending_question and (
                         _ask_identity(was_asking) != _ask_identity(binding.pending_question)):
                     new_asks.append((binding.session_id, binding.pending_question))
-            binding.save()
+            if ident_before is not None and _binding_identity(binding) == ident_before:
+                # A heartbeat (liveness, status, screen): written with the others in one
+                # statement below, not an UPDATE per session every ~10s. A binding whose
+                # identity changed is saved now, because later lookups in this loop
+                # (`_unlinked_chat_binding`) read the row and must see it.
+                heartbeats[binding.pk] = binding
+            else:
+                binding.save()
             # The same race as record_session: a viewer may have attached before
             # this report created the binding.
             from apps.canopy_sessions.transcript_ingest import seed_stream_desired
 
             seed_stream_desired(binding)
             touched_ids.append(binding.pk)
+        if heartbeats:
+            now = timezone.now()
+            for b in heartbeats.values():
+                b.updated_at = now  # auto_now, which bulk_update does not apply
+            RunnerBinding.objects.bulk_update(list(heartbeats.values()), _BINDING_FIELDS)
 
     # Un-archive anything re-reported as open. The DERIVED staleness half of
     # `state=active` recomputes on every read, but this WRITTEN half does not heal

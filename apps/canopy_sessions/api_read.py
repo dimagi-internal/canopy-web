@@ -186,7 +186,9 @@ def list_my_sessions(request: HttpRequest, state: SessionState = "active", limit
     workspace, so a page off any one workspace (Supervisor, the IDE) needs one
     call. Same order — waiting on you, then running, then newest — and the same
     `state`, `reply`, `q` and `limit` (≤ 500)."""
-    out = wsvc.each_organisation(request, lambda: list_sessions(request, state=state, limit=limit, reply=reply, q=q))
+    with access.read_once():  # a read: the caller's rule is built once, not per organisation
+        out = wsvc.each_organisation(request, lambda: list_sessions(request, state=state, limit=limit, reply=reply,
+                                                                    q=q))
     out.sort(key=_list_order)
     return out[: clamp_limit(limit)]
 
@@ -260,6 +262,14 @@ def search_sessions(
     missed by a walk already past it; pass `until` = the time the walk started
     to freeze the set. Same visibility rule as the list and `GET /{id}`.
     """
+    with access.read_once():  # a read: the caller's rule is built once for the page and its marks
+        return _search_page(request, cursor=cursor, limit=limit, state=state, q=q, repo=repo, since=since,
+                            until=until, source=source, origin_key=origin_key, embed_app=embed_app,
+                            session_key=session_key, branch=branch, pr=pr)
+
+
+def _search_page(request, *, cursor, limit, state, q, repo, since, until, source, origin_key, embed_app,
+                 session_key, branch, pr):
     rows = _filtered_sessions(
         request, state=state, source=source, origin_key=origin_key,
         embed_app=embed_app, session_key=session_key, q=q, repo=repo,

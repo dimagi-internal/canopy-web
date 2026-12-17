@@ -436,6 +436,7 @@ def backfills_for(runner) -> dict:
         return {"backfills": []}
     bindings = (
         RunnerBinding.objects.select_related("session")
+        .prefetch_related(Prefetch("session__agent", queryset=Agent.objects.only("id", "slug")))  # `emdash_project`
         .filter(runner=runner, backfill_requested=True, session__content_deleted_at__isnull=True)
     )
     return {"backfills": [
@@ -462,6 +463,7 @@ def closes_for(runner) -> dict:
     """`list_closes`'s answer for `runner` (also part of `/sync`)."""
     bindings = (
         RunnerBinding.objects.select_related("session")
+        .prefetch_related(Prefetch("session__agent", queryset=Agent.objects.only("id", "slug")))  # `emdash_project`
         .filter(runner=runner, close_requested=True)
         .exclude(session_key="")
     )
@@ -645,6 +647,7 @@ def menu_answers_for(runner) -> dict:
     """`list_menu_answers`'s answer for `runner` (also part of `/sync`)."""
     bindings = (
         RunnerBinding.objects.select_related("session")
+        .prefetch_related(Prefetch("session__agent", queryset=Agent.objects.only("id", "slug")))  # `emdash_project`
         .filter(runner=runner)
         .exclude(pending_answer__isnull=True)
         .exclude(session_key="")
@@ -698,6 +701,7 @@ def session_interrupts_for(runner) -> dict:
     """`list_session_interrupts`'s answer for `runner` (also part of `/sync`)."""
     bindings = (
         RunnerBinding.objects.select_related("session")
+        .prefetch_related(Prefetch("session__agent", queryset=Agent.objects.only("id", "slug")))  # `emdash_project`
         .filter(runner=runner)
         .exclude(pending_interrupt__isnull=True)
         .exclude(session_key="")
