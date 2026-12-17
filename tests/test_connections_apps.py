@@ -253,15 +253,15 @@ def test_complete_stores_the_connection_against_its_app(ws, user):
 
 def test_app_for_requires_a_set_up_app(ws):
     with pytest.raises(services.NotConfigured):
-        services.app_for(ws, "salesforce")
+        services.app_for(ws, "salesforce", audience="")
     app = sf_app(ws)
-    assert services.app_for("w", "salesforce") == app
+    assert services.app_for("w", "salesforce", audience="") == app
     app.client_secret = ""
     app.save()
     with pytest.raises(services.NotConfigured):
-        services.app_for(ws, "salesforce")
+        services.app_for(ws, "salesforce", audience="")
     with pytest.raises(providers.UnknownProvider):
-        services.app_for(ws, "nope")
+        services.app_for(ws, "nope", audience="")
 
 
 # ---- the provider reads its app --------------------------------------------------

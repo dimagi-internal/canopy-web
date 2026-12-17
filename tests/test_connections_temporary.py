@@ -53,7 +53,7 @@ def world(db):
     for u in (lender, other):
         WorkspaceMembership.objects.create(workspace=ws, user=u, role=WorkspaceMembership.EDITOR)
     agent = Agent.objects.create(slug="bailey", name="Bailey", workspace=ws, owner=lender)
-    app = ConnectionApp.objects.create(workspace=ws, provider="google", client_id="cid", client_secret="sec",
+    app = ConnectionApp.objects.create(workspace=ws, provider="google", audience="people", client_id="cid", client_secret="sec",
                                        options={"allowed_domains": "gmail.com"})
     client = Client()
     client.force_login(lender)
@@ -278,7 +278,7 @@ def _share(world, on=True):
 
 def test_a_parent_app_not_shared_serves_no_child(world, child):
     with pytest.raises(services.NotConfigured):
-        services.app_serving("c", "google")
+        services.app_serving("c", "google", audience="people")
     resp = child.client.get(CHILD_START, {"temporary": "1", "for_screens": "1", "return_to": "/w/c/views/2"})
     assert "reason=not_configured" in resp["Location"] and resp["Location"].startswith("/w/c/views/2?")
 
@@ -302,14 +302,14 @@ def test_a_child_signs_in_for_its_screens_with_the_shared_parent_app(world, chil
 
 def test_the_childs_own_app_wins_and_a_nearer_refusal_is_not_skipped(world, child):
     _share(world)
-    assert services.app_serving("c", "google") == world.app
+    assert services.app_serving("c", "google", audience="people") == world.app
     grandchild = Workspace.objects.create(slug="gc", display_name="GC", created_by=world.lender, parent=child.ws)
-    assert services.app_serving("gc", "google") == world.app  # passed down through c, which has none
-    own = ConnectionApp.objects.create(workspace=child.ws, provider="google", client_id="cid2", client_secret="s2")
-    assert services.app_serving("c", "google") == own
+    assert services.app_serving("gc", "google", audience="people") == world.app  # passed down through c, which has none
+    own = ConnectionApp.objects.create(workspace=child.ws, provider="google", audience="people", client_id="cid2", client_secret="s2")
+    assert services.app_serving("c", "google", audience="people") == own
     # c's own app is not shared, so gc does not reach past it to w's.
     with pytest.raises(services.NotConfigured):
-        services.app_serving(grandchild.slug, "google")
+        services.app_serving(grandchild.slug, "google", audience="people")
 
 
 def test_lending_to_an_agent_in_a_child_still_needs_the_childs_own_app(world, child):
@@ -323,13 +323,15 @@ def test_settings_show_the_inherited_app_and_save_the_choice(world, child):
     WorkspaceMembership.objects.filter(workspace=world.ws, user=world.lender).update(role=WorkspaceMembership.OWNER)
     WorkspaceMembership.objects.create(workspace=child.ws, user=world.lender, role=WorkspaceMembership.OWNER)
     with mock.patch("apps.passkeys.stepup.is_browser", return_value=False):
-        put = world.client.put("/api/workspaces/w/connection-apps/google", {
+        put = world.client.put("/api/workspaces/w/connection-apps/google?audience=people", {
             "client_id": "cid", "options": {"allowed_domains": "gmail.com"}, "shared_with_children": True,
         }, content_type="application/json")
     assert put.status_code == 200, put.content
     assert put.json()["shared_with_children"] is True and put.json()["inherited_from"] is None
     world.app.refresh_from_db()
     assert world.app.shared_with_children
-    rows = {a["provider"]: a for a in world.client.get("/api/workspaces/c/connection-apps").json()["apps"]}
-    assert rows["google"]["configured"] is False and rows["google"]["inherited_from"] == "w"
-    assert rows["salesforce"]["inherited_from"] is None
+    rows = {(a["provider"], a["audience"]): a
+            for a in world.client.get("/api/workspaces/c/connection-apps").json()["apps"]}
+    assert rows["google", "people"]["configured"] is False and rows["google", "people"]["inherited_from"] == "w"
+    assert rows["google", "agents"]["inherited_from"] is None   # each audience is shared (or not) on its own
+    assert rows["salesforce", ""]["inherited_from"] is None
