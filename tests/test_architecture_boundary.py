@@ -32,7 +32,7 @@ FRAMEWORK = {"agents", "agent_runs", "workspaces", "api", "common", "timeline", 
              "slack", "retention", "admission", "huddles", "threads", "plugins", "capabilities", "passkeys", "attention",
              "agent_tasks", "approvals", "brain", "agent_definitions", "recipes"}
 PRODUCT = {"projects",
-           "walkthroughs", "reviews", "shareouts", "runs", "storyboards", "beta_requests", "mail", "dynamic_views",
+           "walkthroughs", "reviews", "shareouts", "runs", "storyboards", "beta_requests", "aws_billing", "mail", "dynamic_views",
            "workspace_apps", "local_apps", "account_menu", "meetings", "listen"}
 
 # The ONE composition root allowed to import every app — it wires each app's
