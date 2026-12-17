@@ -68,7 +68,7 @@ def test_list_shows_providers_and_only_my_connections(client, user, other):
     body = client.get("/api/connections/").json()
     assert body["providers"] == [{"name": "salesforce", "title": "Salesforce", "workspace": "jj-home",
                                   "workspace_name": "jj", "configured": True},
-                                 {"name": "google", "title": "Google", "workspace": "",
+                                 {"name": "google", "title": "Google (Human)", "workspace": "",
                                   "workspace_name": "", "configured": False},
                                  {"name": "descript", "title": "Descript", "workspace": "jj-home",
                                   "workspace_name": "jj", "configured": True}]

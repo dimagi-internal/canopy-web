@@ -378,7 +378,7 @@ def test_my_list_has_a_row_per_workspace_that_set_the_provider_up(admin, ws):
         {"name": "salesforce", "title": "Salesforce", "workspace": "b", "workspace_name": "Bravo", "configured": True},
         {"name": "salesforce", "title": "Salesforce", "workspace": "w", "workspace_name": "Dimagi",
          "configured": True},
-        {"name": "google", "title": "Google", "workspace": "", "workspace_name": "", "configured": False},
+        {"name": "google", "title": "Google (Human)", "workspace": "", "workspace_name": "", "configured": False},
         {"name": "descript", "title": "Descript", "workspace": "b", "workspace_name": "Bravo", "configured": True},
         {"name": "descript", "title": "Descript", "workspace": "w", "workspace_name": "Dimagi", "configured": True},
     ]
@@ -392,7 +392,7 @@ def test_an_agents_list_names_its_workspace(admin, ws):
     body = _browser(admin).get("/api/agents/eva/connections").json()
     assert body["providers"] == [{"name": "salesforce", "title": "Salesforce", "workspace": "w",
                                   "workspace_name": "Dimagi", "configured": True},
-                                 {"name": "google", "title": "Google", "workspace": "w",
+                                 {"name": "google", "title": "Google (AI)", "workspace": "w",
                                   "workspace_name": "Dimagi", "configured": False},
                                  {"name": "descript", "title": "Descript", "workspace": "w",
                                   "workspace_name": "Dimagi", "configured": True}]
@@ -515,8 +515,8 @@ def test_the_list_says_which_options_are_locked(admin, ws):
 
 def test_google_lists_an_app_for_people_and_one_for_agents(admin, ws):
     rows = [r for r in _browser(admin).get(APPS.format("w")).json()["apps"] if r["provider"] == "google"]
-    assert [(r["audience"], r["title"]) for r in rows] == [("people", "Google for people"),
-                                                           ("agents", "Google for agents")]
+    assert [(r["audience"], r["title"]) for r in rows] == [("people", "Google (Human)"),
+                                                           ("agents", "Google (AI)")]
 
 
 def test_each_google_app_is_saved_and_removed_on_its_own(admin, ws):

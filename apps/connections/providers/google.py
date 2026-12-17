@@ -96,6 +96,8 @@ class GoogleProvider(Provider):
     # (docs/architecture/vault-connections.md) take a token only from such a client, so only connections made
     # with the `agents` app are offered them.
     audiences = ("people", "agents")
+    # How each audience's app and its connections are named on screen: "Google (Human)", "Google (AI)".
+    audience_labels = {"people": "Human", "agents": "AI"}
     mcp_catalog = "google"
     reaches_people = frozenset({"send_message", "reply", "forward", "share_file", "request_access"})
     option_fields = (

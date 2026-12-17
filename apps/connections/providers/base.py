@@ -205,6 +205,8 @@ class Provider:
     pkce: ClassVar[bool] = True
     register_url: ClassVar[str] = ""
     audiences: ClassVar[tuple[str, ...]] = ()
+    # The word that names each audience on screen, after the title in brackets (`services.audience_title`).
+    audience_labels: ClassVar[dict[str, str]] = {}
     # Its MCP servers: the name of its catalog in `apps/connections/mcp_catalogs/` ("" for none), and the tools
     # there that send something to another person (class `reach`, `mcp_catalog.tool_class`).
     mcp_catalog: ClassVar[str] = ""

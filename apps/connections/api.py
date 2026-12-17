@@ -95,10 +95,11 @@ def _person_provider_rows(user) -> list[ProviderOut]:
     for c in providers.CLASSES.values():
         found = (services.self_registering_for_person(user, c.name) if c.register_url
                  else [a.workspace for a in services.apps_for_person(user, c.name)])
-        rows += [ProviderOut(name=c.name, title=c.title, workspace=w.slug,
+        title = services.audience_title(c.name, services.audience_for(c.name, "user"))
+        rows += [ProviderOut(name=c.name, title=title, workspace=w.slug,
                              workspace_name=w.display_name, configured=True) for w in found]
         if not found:
-            rows.append(ProviderOut(name=c.name, title=c.title, configured=False))
+            rows.append(ProviderOut(name=c.name, title=title, configured=False))
     return rows
 
 
@@ -109,15 +110,11 @@ def _agent_provider_rows(agent: Agent) -> list[ProviderOut]:
             for a in ConnectionApp.objects.filter(workspace_id=agent.workspace_id, removed_at__isnull=True)
             if a.audience == services.audience_for(a.provider, "agent")}
     name = agent.workspace.display_name
-    return [ProviderOut(name=c.name, title=c.title, workspace=agent.workspace_id, workspace_name=name,
+    return [ProviderOut(name=c.name, title=services.audience_title(c.name, services.audience_for(c.name, "agent")),
+                        workspace=agent.workspace_id, workspace_name=name,
                         configured=bool(c.register_url)
                         or (c.name in apps and providers.for_app(apps[c.name]).is_configured()))
             for c in providers.CLASSES.values()]
-
-
-def _title(provider: str) -> str:
-    # A row for a provider no longer registered still lists (and can be disconnected).
-    return getattr(providers.CLASSES.get(provider), "title", provider)
 
 
 def _missing_scopes(conn: Connection) -> list[ScopeChoiceOut]:
@@ -221,7 +218,7 @@ def _out_raw(conn: Connection, *, usable: bool, granted_from: str | None = None,
     lent = granted_from is not None
     pairs = rcpt.device_reasons(conn, facts=facts)
     return ConnectionOut(
-        id=conn.pk, provider=conn.provider, title=_title(conn.provider),
+        id=conn.pk, provider=conn.provider, title=services.audience_title(conn.provider, conn.app.audience),
         workspace=conn.app.workspace_id, workspace_name=conn.app.workspace.display_name,
         account_label=conn.account_label, instance_url=conn.instance_url, scopes=conn.scopes.split(),
         needs_reconnect=conn.needs_reconnect, usable=usable, missing_scopes=_missing_scopes(conn),
@@ -855,7 +852,7 @@ def _app_out(request: HttpRequest, slug: str, cls: type[providers.Provider],
              app: ConnectionApp | None, audience: str = "") -> ConnectionAppOut:
     # Never the secret: `has_secret` only.
     return ConnectionAppOut(
-        provider=cls.name, audience=audience, title=f"{cls.title} for {audience}" if audience else cls.title,
+        provider=cls.name, audience=audience, title=services.audience_title(cls.name, audience),
         configured=app is not None and providers.for_app(app).is_configured(),
         registers_itself=bool(cls.register_url),
         client_id=app.client_id if app is not None else "",
