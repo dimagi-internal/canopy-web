@@ -580,3 +580,18 @@ def test_a_made_test_person_or_a_released_account_never_signs_in_with_one(w, tp,
     wtp.release(adopted["tp"])
     c, r = google_token(ADOPTEE)
     assert r.status_code == 403 and _signed_in_as(c) is None
+
+
+def test_releasing_an_adopted_account_withdraws_the_google_sign_in_given_for_it(w, adopted):
+    from apps.agents.credentials.google_mint import delegated_entry_name
+    from apps.agents.models import VaultEntryAccount
+
+    name = delegated_entry_name(ADOPTEE)
+    AgentCredential.objects.create(agent=w["agent"], name=name, account=VaultEntryAccount.DELEGATED,
+                                   delegated_by=w["owner"], provider="google", value_zk="zks1.x")
+    keep = AgentCredential.objects.create(agent=w["agent"], name=delegated_entry_name("mom@example.com"),
+                                          account=VaultEntryAccount.DELEGATED, delegated_by=w["owner"], provider="google",
+                                          value_zk="zks1.y")
+    atp.remove(adopted["tp"])
+    assert not AgentCredential.objects.filter(agent=w["agent"], name=name).exists()
+    assert AgentCredential.objects.filter(pk=keep.pk).exists()

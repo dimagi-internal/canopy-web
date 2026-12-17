@@ -38,8 +38,9 @@ from apps.workspaces import testpeople as wtp
 from apps.workspaces.models import TestPerson, Workspace
 
 from .credentials import zk_seal
+from .credentials.google_mint import delegated_entry_name
 from .credentials.zk import ZkError
-from .models import Agent, AgentCredential
+from .models import Agent, AgentCredential, VaultEntryAccount
 from .services import set_agent_credentials
 
 Refused = wtp.TestPersonRefusedError
@@ -193,6 +194,10 @@ def remove(tp: TestPerson, *, by=None) -> None:
                 if _sha(cred.value_zk) == tp.vault_value_sha:
                     cred.delete()
         if tp.adopted:
+            # The account's Google sign-in its agent was given for it (`google_mint.start_delegated`,
+            # how it signs in as the account with Google): released with it, never left behind.
+            AgentCredential.objects.filter(agent__slug=tp.agent_slug, account=VaultEntryAccount.DELEGATED,
+                                           name=delegated_entry_name(tp.user.email)).delete()
             wtp.release(tp)
         else:
             wtp.remove(tp, by=by)
