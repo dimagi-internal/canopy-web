@@ -135,6 +135,9 @@ dev = [
     # exercises the same redis.asyncio API surface without a real Redis instance.
     "fakeredis>=2.23,<3.0",
     "pytest-xdist>=3.6,<4.0",
+    # The backend CI job runs the suite in a random order (`-p randomly`, off by default in
+    # addopts below) so a test that depends on another's leftovers fails at PR time.
+    "pytest-randomly>=4.1,<5.0",
 ]
 
 [build-system]
@@ -211,7 +214,7 @@ asyncio_mode = "auto"
 #
 # sdk/python is ignored for the same reason as packages/: it has its own suite
 # (plain pytest + its own minimal Django settings), run from its own dir in CI.
-addopts = "--ignore=packages --ignore=deploy --ignore=runner --ignore=sdk"
+addopts = "--ignore=packages --ignore=deploy --ignore=runner --ignore=sdk -p no:randomly"
 # CI runs the main suite with `--nomigrations` (tables built straight from the
 # models: ~3s instead of replaying 400+ migrations per xdist worker, which was
 # most of the suite's wall time). A test that walks the real migration graph
