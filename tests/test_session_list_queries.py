@@ -148,3 +148,49 @@ def test_a_session_matched_by_several_legs_is_listed_once_with_no_distinct(world
     assert listing and not any(q.lstrip().upper().startswith("SELECT DISTINCT") for q in listing)
     mine = c.get("/api/me/sessions/?state=all").json()
     assert [r["id"] for r in mine].count(str(s.pk)) == 1
+
+
+def test_a_list_row_reads_no_column_the_list_leaves_behind(world, monkeypatch):
+    """`session_row.slim_for_list` leaves the agent's persona and runtime config, the runner's health
+    and its fleet's keys, a session's page state and (without `reply`) the binding's tail out of the
+    list's read. A row that reads one would load it lazily, one query per session: this fails on that
+    load. Agents and runners are read once for the page, so the cost stays flat as rows grow."""
+    from django.db.models.query_utils import DeferredAttribute
+
+    from apps.canopy_sessions.models import RunnerBinding
+    from apps.harness.models import RunnerCredentialSet, RunnerFleet
+
+    creds = RunnerCredentialSet.objects.create(name="s", workspace=world["ws"], owner=world["jj"])
+    fleet = RunnerFleet.objects.create(name="dimagi-fleet-1", workspace=world["ws"], owner=world["jj"],
+                                       region="us-east-1", group_name="g", credential_set=creds,
+                                       status=RunnerFleet.ACTIVE, vault_wraps={"k": "w" * 500})
+    Runner.objects.filter(pk=world["live"].pk).update(fleet=fleet, instance_id="i-0ae8", health={"h": "x" * 500})
+    Agent.objects.filter(pk=world["agent"].pk).update(persona="p" * 5000, runtime_sources={"k": "v"})
+    for i in range(3):
+        s = _session(world, i, world["live"])
+        RunnerBinding.objects.create(session=s, runner=world["live"], session_key=f"k{i}", thread_key=f"t{i}",
+                                     tail=[{"role": "user", "text": "q"}, {"role": "assistant", "text": f"a{i}"}])
+
+    lazy = []
+    real = DeferredAttribute.__get__
+
+    def watch(self, instance, cls=None):
+        if instance is not None and self.field.attname not in instance.__dict__:
+            lazy.append(f"{type(instance).__name__}.{self.field.attname}")
+        return real(self, instance, cls)
+
+    monkeypatch.setattr(DeferredAttribute, "__get__", watch)
+    for path in ("/api/me/sessions/", "/api/me/sessions/?reply=true", "/api/canopy-sessions/search"):
+        few, body = _list(world["jj"], path)
+        rows = body["sessions"] if isinstance(body, dict) else body
+        assert {r["agent_slug"] for r in rows} == {"a0"}
+        assert {r["runner_fleet"]["name"] for r in rows if r["runner_fleet"]} == {"dimagi-fleet-1"}
+        if "reply" in path:  # the runner's tail is what the feed's reply reads
+            assert {r["last_reply"] for r in rows if r["agent_spoke_last"]} <= {"a0", "a1", "a2"}
+        assert not lazy, (path, lazy)
+    many_before, _ = _list(world["jj"], "/api/me/sessions/")
+    for i in range(3, 9):
+        s = _session(world, i, world["gone"])
+        RunnerBinding.objects.create(session=s, runner=world["gone"], session_key=f"k{i}", thread_key=f"t{i}")
+    many, _ = _list(world["jj"], "/api/me/sessions/")
+    assert many == many_before and not lazy, (many_before, many, lazy)
