@@ -34,6 +34,8 @@ In precedence order:
 
 **Claude Code rewords its dialog chrome between releases, and a miss is silent.** The footer is matched case-insensitively (`menu._FOOTER`), and the sidecar's pane check before any keystroke (`cdp/emdash_control.mjs`, the `isClaude` test in `send-keys`) keys on the same hint words. When an answer from the web logs `ignored — no dialog on screen now` while the dialog is visibly up, or is refused as `NOT_A_CLAUDE_PANE`, capture the screen with `cdp_control.read_terminal` and add it as a fixture beside `runner/canopy_runner/tests/test_menu_lowercase_footer.py` before changing either pattern.
 
+**Some dialogs draw no numbers on their rows** (the folder-trust gate, one-off notices such as the Autocompact one). `menu._find_unnumbered` reads them only with the footer present, the rows directly above it, the cursor on exactly one row and every row at the cursor row's label column, and takes the dialog's words only from below the rule that opens it. A number key chooses nothing there, so `Menu.numbered` is False and `menu.answer_keys` walks the cursor with arrow keys and presses Enter.
+
 Read the **DOM, not the PTY**: Claude Code draws spaces as `ESC[nC`, so stripping ANSI from the raw stream welds words together.
 
 ## Storage: one authority, many copies

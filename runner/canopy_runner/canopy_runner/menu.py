@@ -99,6 +99,11 @@ class Menu:
     #: the dialog draws no tab strip (a permission prompt, a trust gate).
     tabs: list[str] = field(default_factory=list)
     raw: str = field(default="", repr=False)
+    #: False when the TUI drew its rows with no numbers ("❯ No, exit" / "Yes, I
+    #: trust this folder"). The numbers above are then ours, in drawn order, and a
+    #: number key would type into the dialog rather than choose: such a dialog is
+    #: answered by walking the cursor (`answer_keys`).
+    numbered: bool = True
 
     @property
     def is_review(self) -> bool:
@@ -359,7 +364,7 @@ def find_menu(text: str) -> Menu | None:
             selected = number
 
     if len(options) < 2 or first_option_line is None:
-        return None
+        return _find_unnumbered(lines)
 
     # A dialog offers a way out, and prose never does. Requiring that footer
     # BELOW the options is what separates a real menu from an agent writing
@@ -428,6 +433,106 @@ def find_menu(text: str) -> Menu | None:
                 selected=selected, tabs=tabs, raw=text)
 
 
+# The row the cursor is on in an unnumbered dialog: "  ❯ Apply (all models)".
+_CURSOR_ROW = re.compile(rf"^(\s*){CURSOR}\s+(\S.*)$")
+
+# More rows than this between cursor and footer is not a choice list.
+_MAX_UNNUMBERED = 9
+
+
+def _find_unnumbered(lines: list[str]) -> Menu | None:
+    """A dialog whose rows carry no numbers, or None.
+
+    Claude Code draws some dialogs that way: the folder-trust gate ("❯ No, exit /
+    Yes, I trust this folder and its repository") and one-off notices such as
+    "Autocompact now defaults to 400k tokens" ("❯ Apply (all models) / Apply (Opus
+    5.5 only) / Keep 1M"). Unread, the phone was told nothing, a send into the
+    session bounced off the dialog, and nobody away from the laptop could clear it.
+
+    With no numbers to anchor on this is stricter than the numbered path, to keep
+    failing closed: the dialog's footer is required (no bottom-of-frame fallback),
+    the rows are the block directly above it, the TUI's own cursor is on exactly
+    one of them, and every other row is indented to the column the cursor row's
+    label starts at — the prose above a choice list sits at the dialog's margin,
+    two columns left of it, which is where the block ends.
+    """
+    footer = None
+    for i in range(len(lines) - 1, -1, -1):
+        if _FOOTER.search(lines[i]):
+            footer = i
+            break
+    if footer is None:
+        return None
+    # Nothing but blank lines after the footer: a dialog is the last thing drawn.
+    if any(l.strip() for l in lines[footer + 1:]):
+        return None
+    bottom = footer - 1
+    while bottom >= 0 and not lines[bottom].strip():
+        bottom -= 1
+    cursor_line = None
+    for i in range(bottom, max(-1, bottom - _MAX_UNNUMBERED), -1):
+        if _CURSOR_ROW.match(lines[i]):
+            cursor_line = i
+            break
+    if cursor_line is None:
+        return None
+    m = _CURSOR_ROW.match(lines[cursor_line])
+    column = m.start(2)
+
+    def is_row(line: str) -> bool:
+        text = line.strip()
+        return (bool(text) and CURSOR not in line and not _OPTION.match(line)
+                and not _RULE.match(text) and not _FOOTER.search(line)
+                and len(line) - len(line.lstrip()) == column)
+
+    top = cursor_line
+    while top > 0 and is_row(lines[top - 1]):
+        top -= 1
+    end = cursor_line
+    while end < bottom and is_row(lines[end + 1]):
+        end += 1
+    # The block must run all the way down to the footer: a row we could not
+    # read (a description under an option) means we do not know this dialog.
+    if end != bottom:
+        return None
+    rows = lines[top:end + 1]
+    if not 2 <= len(rows) <= _MAX_UNNUMBERED:
+        return None
+    options = [Option(n, row.replace(CURSOR, "", 1).strip()) for n, row in enumerate(rows, 1)]
+    selected = cursor_line - top + 1
+
+    # The dialog opens under a rule, and its words are only what lies between that
+    # rule and the rows: above it is scrollback, where an agent's own earlier
+    # question would otherwise be reported as this dialog's.
+    start = None
+    for i in range(top - 1, -1, -1):
+        if _RULE.match(lines[i].strip()):
+            start = i + 1
+            break
+    if start is None:
+        return None
+    words = [lines[i].strip() for i in range(start, top) if lines[i].strip()]
+    if not words:
+        return None
+    asked = [i for i, w in enumerate(words) if "?" in w]
+    if asked:
+        # The trust gate asks mid-line ("Quick safety check: Is this a project you
+        # created or one you trust? (Like your own code, …"): the question is that
+        # line up to its question mark, and what stands above it is its subject.
+        at = asked[-1]
+        question = words[at][:words[at].rindex("?") + 1]
+        title = words[0] if at > 0 else ""
+        body = _join_wrapped(words[1:at]) if at > 1 else ""
+    else:
+        # A notice states rather than asks. Its heading is what it is about, and
+        # the paragraph under it is what a person reads before choosing.
+        question = words[0]
+        title = ""
+        body = " ".join(words[1:])
+    return Menu(question=question, options=options, title=title, body=body,
+                selected=selected, raw="\n".join(lines), numbered=False)
+
+
 def find_menu_settled(read_screen, *, attempts: int = 3, delay: float = 0.8):
     """`find_menu`, tolerant of a half-drawn frame.
 
@@ -449,8 +554,16 @@ def find_menu_settled(read_screen, *, attempts: int = 3, delay: float = 0.8):
     return found
 
 
-def answer_keys(option: int | None) -> list[str]:
+UP = "\x1b[A"
+
+
+def answer_keys(option: int | None, shown: "Menu | None" = None) -> list[str]:
     """The keystrokes that answer a SINGLE-select dialog.
+
+    `shown` is the dialog on screen. When its rows carry no numbers
+    (`Menu.numbered` False) a number key answers nothing, so the cursor is walked
+    from the row it is on to the chosen one and Enter pressed — the keys
+    verified live on the folder-trust gate.
 
     `None` means refuse, and sends Escape rather than a number — the one answer
     that is safe when the numbering is not what we think it is. Every dialog
@@ -465,6 +578,9 @@ def answer_keys(option: int | None) -> list[str]:
     """
     if option is None:
         return ["\x1b"]
+    if shown is not None and not shown.numbered:
+        moves = option - (shown.selected or 1)
+        return [DOWN if moves > 0 else UP] * abs(moves) + ["\r"]
     return [str(option), "\r"]
 
 
@@ -679,4 +795,6 @@ def plan_step(menu: "Menu", questions: list[dict], selections: list[list[int]],
     number = want[0]
     if not menu.allows(number):
         return None
-    return [str(number)] if menu.needs_submit else [str(number), "\r"]
+    if menu.needs_submit:
+        return [str(number)]
+    return answer_keys(number, menu)
