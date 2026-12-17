@@ -10,28 +10,18 @@ describe('firstRunState', () => {
     expect(firstRunState({ loading: true, workspaceCount: 0, canCreate: false })).toBe('loading')
   })
 
-  it('is ready once the user has at least one workspace', () => {
-    expect(firstRunState({ loading: false, workspaceCount: 1, canCreate: false })).toBe('ready')
-  })
-
-  it('offers creation to an eligible user with no workspace', () => {
-    expect(firstRunState({ loading: false, workspaceCount: 0, canCreate: true })).toBe('can-create')
-  })
-
-  it('asks an ineligible user for an invite instead of offering a button that 403s', () => {
-    expect(firstRunState({ loading: false, workspaceCount: 0, canCreate: false })).toBe('needs-invite')
-  })
-
-  it('prefers ready over creation when the user already belongs somewhere', () => {
+  it.each([
+    ['is ready once the user has at least one workspace', false, 1, false, 'ready'],
+    ['offers creation to an eligible user with no workspace', false, 0, true, 'can-create'],
+    ['asks an ineligible user for an invite instead of offering a button that 403s', false, 0, false, 'needs-invite'],
     // Guards the ordering: an eligible user WITH a workspace must be routed on,
     // not parked on the first-run screen.
-    expect(firstRunState({ loading: false, workspaceCount: 2, canCreate: true })).toBe('ready')
-  })
-
-  it('prefers loading over ready when the workspace list has not resolved yet', () => {
+    ['prefers ready over creation when the user already belongs somewhere', false, 2, true, 'ready'],
     // Even though workspaceCount > 0 would normally mean 'ready', a still-loading
     // list means that count isn't trustworthy yet.
-    expect(firstRunState({ loading: true, workspaceCount: 1, canCreate: true })).toBe('loading')
+    ['prefers loading over ready when the workspace list has not resolved yet', true, 1, true, 'loading'],
+  ] as const)('%s', (_, loading, workspaceCount, canCreate, state) => {
+    expect(firstRunState({ loading, workspaceCount, canCreate })).toBe(state)
   })
 })
 
@@ -45,19 +35,11 @@ describe('shouldOfferCreateForm', () => {
     )
   })
 
-  it('offers the form on /new-workspace to an eligible user who already belongs somewhere', () => {
-    expect(shouldOfferCreateForm({ state: 'ready', canCreate: true, alwaysOfferForm: true })).toBe(
-      true,
-    )
-  })
-
-  it('offers the form to an eligible user with no workspace', () => {
-    expect(shouldOfferCreateForm({ state: 'can-create', canCreate: true, alwaysOfferForm: false }))
-      .toBe(true)
-  })
-
-  it('does not offer the form to an ineligible user with no workspace', () => {
-    expect(shouldOfferCreateForm({ state: 'needs-invite', canCreate: false, alwaysOfferForm: false }))
-      .toBe(false)
+  it.each([
+    ['offers the form on /new-workspace to an eligible user who already belongs somewhere', 'ready', true, true, true],
+    ['offers the form to an eligible user with no workspace', 'can-create', true, false, true],
+    ['does not offer the form to an ineligible user with no workspace', 'needs-invite', false, false, false],
+  ] as const)('%s', (_, state, canCreate, alwaysOfferForm, offered) => {
+    expect(shouldOfferCreateForm({ state, canCreate, alwaysOfferForm })).toBe(offered)
   })
 })

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { ComponentProps } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { openMenu as openTrigger } from '@/testing/interact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ChatSessionMenu } from './ChatSessionMenu'
@@ -24,12 +25,12 @@ function baseProps(overrides: Partial<ComponentProps<typeof ChatSessionMenu>> = 
 }
 
 async function openSub(testId: string) {
-  fireEvent.click(screen.getByTestId(testId))
+  await openTrigger(screen.getByTestId(testId))
   await waitFor(() => expect(screen.getAllByRole('menuitemradio').length).toBeGreaterThan(0))
 }
 
 async function openMenu() {
-  fireEvent.click(screen.getByTestId('chat-session-menu'))
+  await openTrigger(screen.getByTestId('chat-session-menu'))
   await waitFor(() => expect(screen.getByText('People…')).toBeTruthy())
 }
 

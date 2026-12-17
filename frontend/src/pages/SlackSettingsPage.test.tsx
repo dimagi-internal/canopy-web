@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { enabled } from '@/testing/interact'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as slack from '@/api/slack'
@@ -186,7 +187,7 @@ describe('SlackSettingsPage — reading whole channels', () => {
         agent: 'trellis', channel: '#canopy-support', follow: false, note: '', review_sessions: true, first_read_hours: null,
       }),
     )
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove #canopy-support for ada' }))
+    fireEvent.click(await enabled(await screen.findByRole('button', { name: 'Remove #canopy-support for ada' })))
     expect((await screen.findByTestId('slack-note')).textContent).toContain('its reads were revoked')
     expect(slack.disallowSlackChannel).toHaveBeenCalledWith('connect', 'a1')
   })

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { openMenu } from '@/testing/interact'
 import { MemoryRouter } from 'react-router-dom'
 
 import type { AgentOut } from '@/api/agents'
@@ -38,7 +39,7 @@ describe('NewChatMenu — Run on is for operators', () => {
         <NewChatMenu agents={[ace]} runners={[]} target={{ kind: 'agent', agent: ace }} label="" title="New" onError={vi.fn()} onCreated={vi.fn()} />
       </MemoryRouter>,
     )
-    fireEvent.click(screen.getByTitle('New'))
+    await openMenu(screen.getByTitle('New'))
     await screen.findByTestId('run-on-picker')
     expect(screen.queryByTestId('run-on-select')).toBeNull()
     expect(screen.queryByTestId('run-on-auto')).toBeNull()
@@ -64,7 +65,7 @@ describe('NewChatMenu with a target (/ide per-project +)', () => {
         />
       </MemoryRouter>,
     )
-    fireEvent.click(screen.getByLabelText('New session with ace'))
+    await openMenu(screen.getByLabelText('New session with ace'))
     expect(await screen.findByTestId('run-on-picker')).toBeTruthy()
     expect(screen.queryByText('Hal')).toBeNull()
     expect(screen.queryByText('Back')).toBeNull()
@@ -88,7 +89,7 @@ describe('NewChatMenu with a target (/ide per-project +)', () => {
         />
       </MemoryRouter>,
     )
-    fireEvent.click(screen.getByLabelText('New session with canopy-web'))
+    await openMenu(screen.getByLabelText('New session with canopy-web'))
     fireEvent.click(await screen.findByText('Start session'))
     await waitFor(() =>
       expect(createSession).toHaveBeenCalledWith({ project: 'canopy-web', workspace: 'dimagi', runnerId: undefined }),
@@ -97,25 +98,25 @@ describe('NewChatMenu with a target (/ide per-project +)', () => {
 })
 
 describe('NewChatMenu agent CLI choice', () => {
-  function open(agent: AgentOut) {
+  async function open(agent: AgentOut) {
     render(
       <MemoryRouter>
         <NewChatMenu agents={[agent]} runners={[]} target={{ kind: 'agent', agent }} label=""
                      title="New chat" onError={vi.fn()} onCreated={vi.fn()} />
       </MemoryRouter>,
     )
-    fireEvent.click(screen.getByLabelText('New chat'))
+    await openMenu(screen.getByLabelText('New chat'))
   }
 
   it('offers no choice to an agent set up for one CLI', async () => {
-    open({ ...ace, clis: ['claude-code'] } as AgentOut)
+    await open({ ...ace, clis: ['claude-code'] } as AgentOut)
     expect(await screen.findByTestId('run-on-picker')).toBeTruthy()
     expect(screen.queryByTestId('new-chat-cli')).toBeNull()
   })
 
   it('starts the chat on the CLI picked, the default sending none', async () => {
     createSession.mockResolvedValue({ id: 'new', workspace: 'dimagi' } as ChatSession)
-    open({ ...ace, clis: ['claude-code', 'codex'] } as AgentOut)
+    await open({ ...ace, clis: ['claude-code', 'codex'] } as AgentOut)
     const select = (await screen.findByTestId('new-chat-cli')) as HTMLSelectElement
     expect(Array.from(select.options).map((o) => o.text)).toEqual(['Claude Code (default)', 'Codex'])
     fireEvent.change(select, { target: { value: 'codex' } })
@@ -136,7 +137,7 @@ describe('NewChatMenu says what Auto does', () => {
                      title="New chat" onError={vi.fn()} onCreated={vi.fn()} />
       </MemoryRouter>,
     )
-    fireEvent.click(screen.getByLabelText('New chat'))
+    await openMenu(screen.getByLabelText('New chat'))
     expect((await screen.findByTestId('run-on-auto')).textContent).toBe('Auto: Goes to cloud-2, from ACE\'s runner order')
     const select = screen.getByTestId('run-on-select') as HTMLSelectElement
     await waitFor(() => expect(select.options.length).toBe(2))
@@ -163,7 +164,7 @@ describe('NewChatMenu keeps the "Run on" list still while it is open', () => {
     )
     // /api/runners/ comes back in heartbeat order, which changes poll to poll.
     const { rerender } = render(menu([box('z', 'cloud-zdr-1'), box('j', 'jj-mbp-cdp'), box('e', 'cloud-ec2-live')]))
-    fireEvent.click(screen.getByLabelText('New session'))
+    await openMenu(screen.getByLabelText('New session'))
     const select = (await screen.findByTestId('run-on-select')) as HTMLSelectElement
     const labels = () => Array.from(select.options).map((o) => o.textContent)
     expect(labels()).toEqual(['Auto', '● cloud-ec2-live', '● cloud-zdr-1', '● jj-mbp-cdp'])
@@ -185,7 +186,7 @@ describe('NewChatMenu as the one agent picker', () => {
         <NewChatMenu agents={[ace, hal]} runners={[]} onError={vi.fn()} />
       </MemoryRouter>,
     )
-    fireEvent.click(screen.getByRole('button', { name: /New session/ }))
+    await openMenu(screen.getByRole('button', { name: /New session/ }))
     expect(await screen.findByText('Which agent?')).toBeTruthy()
     fireEvent.click(screen.getByText('Hal'))
     expect(await screen.findByRole('button', { name: 'Ask Hal' })).toBeTruthy()
@@ -200,7 +201,7 @@ describe('NewChatMenu as the one agent picker', () => {
         <NewChatMenu agents={[ace, hal]} runners={[]} label="Ask an agent" onError={vi.fn()} onCreated={onCreated} />
       </MemoryRouter>,
     )
-    fireEvent.click(screen.getByRole('button', { name: /Ask an agent/ }))
+    await openMenu(screen.getByRole('button', { name: /Ask an agent/ }))
     expect(await screen.findByText('Which agent?')).toBeTruthy()
     fireEvent.click(screen.getByText('Hal'))
     fireEvent.click(await screen.findByRole('button', { name: 'Ask Hal' }))
@@ -215,14 +216,14 @@ describe('NewChatMenu offers a runner fleet as one choice', () => {
     rank: 0, fleet_id: 'f1', fleet_name: 'dimagi-fleet-1', instance_id: `i-${instance}`, in_service: true, ...extra,
   })
 
-  function openAce() {
+  async function openAce() {
     render(
       <MemoryRouter>
         <NewChatMenu agents={[ace]} runners={[]} target={{ kind: 'agent', agent: ace }} label=""
                      title="New chat" onError={vi.fn()} onCreated={vi.fn()} />
       </MemoryRouter>,
     )
-    fireEvent.click(screen.getByLabelText('New chat'))
+    await openMenu(screen.getByLabelText('New chat'))
   }
 
   it('lists the fleet once, never its spare or leaving machines, and starts on the fleet', async () => {
@@ -234,7 +235,7 @@ describe('NewChatMenu offers a runner fleet as one choice', () => {
       { runner_id: 'r1', runner_name: 'jj-mbp', kind: 'emdash', online: true, ready: true, rank: null,
         fleet_id: null, fleet_name: '', instance_id: '', in_service: true },
     ] as never)
-    openAce()
+    await openAce()
     const select = (await screen.findByTestId('run-on-select')) as HTMLSelectElement
     await waitFor(() => expect(select.options.length).toBeGreaterThan(1))
     const texts = Array.from(select.options).map((o) => o.text)
@@ -252,7 +253,7 @@ describe('NewChatMenu offers a runner fleet as one choice', () => {
       member('m1', '0728ee16060fbf524'),
       member('m3', '022d62f0457d97855', { in_service: false }),
     ] as never)
-    openAce()
+    await openAce()
     const select = (await screen.findByTestId('run-on-select')) as HTMLSelectElement
     await waitFor(() => expect(select.options.length).toBe(2))
     fireEvent.click(screen.getByTestId('run-on-machines'))

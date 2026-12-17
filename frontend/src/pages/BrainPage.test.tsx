@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { enabled } from '@/testing/interact'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 const getBrainState = vi.fn()
@@ -406,7 +407,7 @@ describe('BrainPage', () => {
       learner: 'system-learning', workspace: 'dimagi', project: 'supply', cron: '0 6 * * *', timezone: 'UTC', operator: '',
       group: 'labs',
     }))
-    fireEvent.click(within(aimed).getAllByRole('button', { name: 'Remove' })[1])
+    fireEvent.click(await enabled(within(aimed).getAllByRole('button', { name: 'Remove' })[1]))
     await waitFor(() => expect(removeTarget).toHaveBeenCalledWith('dimagi', 8))
   })
 
@@ -425,7 +426,7 @@ describe('BrainPage', () => {
       name: 'Labs', about: '', handle: '', projects: ['kc', 'mbw'],
     }))
     await waitFor(() => expect(listLearningGroups).toHaveBeenCalledTimes(2))
-    fireEvent.click(within(box).getByRole('button', { name: 'Delete KC and MBW' }))
+    fireEvent.click(await enabled(within(box).getByRole('button', { name: 'Delete KC and MBW' })))
     await waitFor(() => expect(deleteLearningGroup).toHaveBeenCalledWith('dimagi', 'kc-and-mbw'))
   })
 

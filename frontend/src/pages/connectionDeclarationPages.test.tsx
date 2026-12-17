@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { openMenu } from '@/testing/interact'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 const m = vi.hoisted(() => ({ getDynamicView: vi.fn(), getInstalledApp: vi.fn() }))
@@ -48,7 +49,7 @@ describe('an app page', () => {
     m.getInstalledApp.mockResolvedValue(app())
     open('/w/apps/crm')
     const info = await screen.findByTestId('app-connections-info')
-    await act(async () => { fireEvent.click(info) })
+    await openMenu(info)
     expect(await screen.findByText(/This screen can use your Salesforce:/)).toBeTruthy()
   })
 

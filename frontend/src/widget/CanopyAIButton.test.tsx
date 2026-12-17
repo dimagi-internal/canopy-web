@@ -10,14 +10,10 @@ afterEach(() => {
 })
 
 describe('CanopyAIButton', () => {
-  it('is absent while the widget is not up', () => {
-    render(<CanopyAIButton />)
-    expect(screen.queryByTestId('canopy-ai')).toBeNull()
-  })
-
-  it('opens and closes the widget the bubble would', () => {
+  it('is absent until the widget is up, opens and closes it as the bubble would, and goes with it', () => {
     const toggle = vi.fn()
     render(<CanopyAIButton />)
+    expect(screen.queryByTestId('canopy-ai')).toBeNull()
     act(() => setAssistant({ toggle }))
     fireEvent.click(screen.getByRole('button', { name: 'Canopy AI' }))
     expect(toggle).toHaveBeenCalledTimes(1)

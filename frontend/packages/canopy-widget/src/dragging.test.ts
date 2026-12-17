@@ -42,22 +42,15 @@ describe('keeping the bubble reachable', () => {
 })
 
 describe('telling a tap from a drag', () => {
-  it('a still finger is a tap', () => {
-    expect(isDrag({ x: 10, y: 10 }, { x: 10, y: 10 })).toBe(false)
-  })
-
-  it('a small wobble is still a tap — fingers are not precise', () => {
-    expect(isDrag({ x: 10, y: 10 }, { x: 12, y: 12 })).toBe(false)
-  })
-
-  it('a deliberate move is a drag', () => {
-    expect(isDrag({ x: 10, y: 10 }, { x: 40, y: 10 })).toBe(true)
-  })
-
-  it('measures distance, not either axis alone', () => {
+  it.each([
+    ['a still finger is a tap', { x: 10, y: 10 }, { x: 10, y: 10 }, false],
+    ['a small wobble is still a tap — fingers are not precise', { x: 10, y: 10 }, { x: 12, y: 12 }, false],
+    ['a deliberate move is a drag', { x: 10, y: 10 }, { x: 40, y: 10 }, true],
     // 4px on each axis is 5.66px of travel. Checking axes separately would
     // call this a tap and leave the bubble stuck to diagonal drags.
-    expect(isDrag({ x: 0, y: 0 }, { x: 4, y: 4 })).toBe(true)
+    ['measures distance, not either axis alone', { x: 0, y: 0 }, { x: 4, y: 4 }, true],
+  ])('%s', (_, from, to, drag) => {
+    expect(isDrag(from, to)).toBe(drag)
   })
 })
 

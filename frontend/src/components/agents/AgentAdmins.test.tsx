@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { enabled } from '@/testing/interact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentAccessOut } from '@/api/agents'
@@ -63,7 +64,7 @@ describe('AgentAdmins', () => {
     // only plain members are offered: not the owner, nor anyone already an agent admin
     expect(Array.from(add.options).map((o) => o.value).filter(Boolean)).toEqual(['4', '5'])
     fireEvent.change(add, { target: { value: '4' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Make agent admin' }))
+    fireEvent.click(await enabled(screen.getByRole('button', { name: 'Make agent admin' })))
     await waitFor(() => expect(grantAgentAdmin).toHaveBeenCalledWith('ace', 4))
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2))
   })
