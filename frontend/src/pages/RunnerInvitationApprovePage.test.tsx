@@ -99,7 +99,8 @@ describe('RunnerInvitationApprovePage', () => {
     renderPage()
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(approveRunnerInvitation).toHaveBeenCalledWith(ID))
-    expect((await screen.findByTestId('invitation-status')).textContent).toContain('approved')
+    // The status element is already on screen (pending); wait for it to read approved.
+    await waitFor(() => expect(screen.getByTestId('invitation-status').textContent).toContain('approved'))
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
   })
 

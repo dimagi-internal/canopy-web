@@ -105,7 +105,7 @@ describe('WorkspaceAdmissionRulesPage', () => {
     show()
     fireEvent.click(await screen.findByTestId('admission-toggle-4'))
     await waitFor(() => expect(updateAdmissionRule).toHaveBeenCalledWith('connect', 4, { enabled: true }))
-    expect(getAdmissionRules).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(getAdmissionRules).toHaveBeenCalledTimes(2))
   })
 
   it('adds a rule, and edits one in place', async () => {
@@ -167,7 +167,7 @@ describe('WorkspaceAdmissionRulesPage', () => {
     show()
     fireEvent.click(await screen.findByTestId('admission-sender-notices-toggle'))
     await waitFor(() => expect(setAdmissionSenderNotices).toHaveBeenCalledWith('connect', true))
-    expect(getAdmissionRules).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(getAdmissionRules).toHaveBeenCalledTimes(2))
   })
 
   it('shows a reader the rules and no controls', async () => {

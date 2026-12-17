@@ -9,6 +9,7 @@ import {
   type RunnerPairingOut,
 } from '@/api/runnerPairings'
 import { RunnerWhoItServesOptions } from '@/components/supervisor/RunnerWhoItServes'
+import { leavePage } from '@/lib/leavePage'
 
 const STATUS_TEXT: Record<RunnerPairingOut['status'], string> = {
   pending: 'Waiting for your approval.',
@@ -100,7 +101,7 @@ export function PairRunnerPage(): JSX.Element | null {
         pairing?.reconnect_name ? { workspace, name: name.trim() } : { workspace, name: name.trim(), private: isPrivate },
       )
       // The computer's own loopback takes the one-time secret and finishes pairing.
-      window.location.assign(res.redirect_url)
+      leavePage(res.redirect_url)
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Something went wrong')
       setBusy(false)

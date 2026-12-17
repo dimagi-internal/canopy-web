@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { Button } from 'canopy-ui/ui'
 import { ApiError } from '@/api/problem'
 import { decideSignOff, getSignOff, type SignOffOut } from '@/api/signOffs'
+import { leavePage } from '@/lib/leavePage'
 
 const STATE_TEXT: Record<string, string> = {
   approved: 'Approved.',
@@ -66,7 +67,7 @@ export function SignOffPage(): JSX.Element | null {
       const decided = await decideSignOff(row.id, approve)
       setRow(decided)
       setLeaving(true)
-      window.location.assign(decided.redirect_url)
+      leavePage(decided.redirect_url)
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Something went wrong')
     } finally {

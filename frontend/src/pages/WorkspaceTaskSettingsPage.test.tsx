@@ -85,7 +85,7 @@ describe('WorkspaceTaskSettingsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add label' }))
     await waitFor(() => expect(createLabel).toHaveBeenCalledWith('connect', 'Design', 'info'))
 
-    const colours = screen.getByRole('radiogroup', { name: 'Colour of Bug' })
+    const colours = await screen.findByRole('radiogroup', { name: 'Colour of Bug' })
     fireEvent.click(colours.querySelector('[aria-label="success"]') as HTMLElement)
     await waitFor(() => expect(updateLabel).toHaveBeenCalledWith(3, { color: 'success' }))
 

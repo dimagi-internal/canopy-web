@@ -86,6 +86,8 @@ describe('TokensPanel — lifetime', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Mint token' }))
     })
     expect(mintToken).toHaveBeenLastCalledWith('assistant', 1)
+    // The first mint is done (it empties the form) once the button reads Mint token again.
+    await screen.findByRole('button', { name: 'Mint token' })
 
     fireEvent.change(screen.getByLabelText('What is it for?'), { target: { value: 'plugin' } })
     fireEvent.change(screen.getByLabelText('Expires after'), { target: { value: '' } })

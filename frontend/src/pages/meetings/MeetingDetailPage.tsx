@@ -8,6 +8,7 @@ import { errorText } from '@/api/problem'
 import { listMyAgents } from '@/api/agents'
 import { listProjects } from '@/api/work'
 import { useScopedPath } from '@/lib/scopedLinks'
+import { leavePage } from '@/lib/leavePage'
 
 export default function MeetingDetailPage(): JSX.Element {
   const { workspace = '', id = '' } = useParams()
@@ -56,7 +57,7 @@ export default function MeetingDetailPage(): JSX.Element {
       .then((res) => {
         setAsk('')
         load()
-        window.location.assign(res.session_url)
+        leavePage(res.session_url)
       })
       .catch((err: unknown) => setActionError(errorText(err, 'Could not ask for help')))
   }

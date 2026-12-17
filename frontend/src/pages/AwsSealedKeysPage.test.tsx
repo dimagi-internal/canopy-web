@@ -46,6 +46,7 @@ describe('AwsSealedKeysPage', () => {
     const opened = JSON.parse(await openSealedValue(body.value_zk, 'aws-role:labs-readwrite', 'AWS_ACCESS_KEY',
                                                     'member', '7', me.privateKey))
     expect(opened).toEqual({ AccessKeyId: 'AKIAEXAMPLEEXAMPLE12', SecretAccessKey: 'not-a-real-secret' })
-    expect((screen.getByLabelText('Secret access key') as HTMLInputElement).value).toBe('')
+    // The form clears once the save comes back, a render after the call.
+    await waitFor(() => expect((screen.getByLabelText('Secret access key') as HTMLInputElement).value).toBe(''))
   })
 })

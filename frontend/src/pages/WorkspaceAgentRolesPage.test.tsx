@@ -76,7 +76,7 @@ describe('WorkspaceAgentRolesPage', () => {
     await waitFor(() => expect(createAgentRole).toHaveBeenCalledWith('dimagi', {
       key: 'reviewer', label: 'Reviewer', description: '', permissions: ['read', 'use:report'],
     }))
-    expect(listAgentRoles).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(listAgentRoles).toHaveBeenCalledTimes(2))
   })
 
   it('offers driving and changing the agent only to the workspace owner, and ticking one ticks what it includes', async () => {

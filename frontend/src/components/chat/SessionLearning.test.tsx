@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
+import { enabled } from '@/testing/interact'
 
 const getMySessionLearning = vi.fn()
 const removeMySession = vi.fn()
@@ -63,11 +64,11 @@ describe('SessionLearningPanel', () => {
     expect(screen.getByTestId('session-learning-status').textContent).toBe('Learning may use this session')
     fireEvent.click(screen.getByText('Remove from learning'))
     await waitFor(() => expect(removeMySession).toHaveBeenCalledWith('s1'))
-    expect(onChange).toHaveBeenCalledWith(state(true))
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(state(true)))
     rerender(<Harness initial={state(true)} />)
     expect(screen.getByTestId('session-learning-status').textContent).toBe('Removed from learning')
     restoreMySession.mockResolvedValue(state(false))
-    fireEvent.click(screen.getByText('Let learning use this again'))
+    fireEvent.click(await enabled(screen.getByText('Let learning use this again')))
     await waitFor(() => expect(restoreMySession).toHaveBeenCalledWith('s1'))
   })
 

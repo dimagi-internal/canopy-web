@@ -438,7 +438,8 @@ describe('AgentConnectionsPanel', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Approve changes' }))
       expect(await screen.findByText('Change Leads')).toBeTruthy()
       expect(m.approveSurfaceShare).not.toHaveBeenCalled()
-      fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+      // "Change Leads" is already listed from the share's pending writes; Approve comes with the preview.
+      fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
       await waitFor(() => expect(m.approveSurfaceShare).toHaveBeenCalled())
     })
 

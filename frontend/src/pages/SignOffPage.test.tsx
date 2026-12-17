@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { leavePage } from '@/lib/leavePage'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 import type { SignOffOut } from '@/api/signOffs'
+
+vi.mock('@/lib/leavePage')
 
 const getSignOff = vi.fn<(id: string) => Promise<SignOffOut>>()
 const decideSignOff = vi.fn()
@@ -54,8 +57,8 @@ describe('SignOffPage', () => {
   it('approving sends the browser back to the site', async () => {
     getSignOff.mockResolvedValue(ROW)
     decideSignOff.mockResolvedValue({ ...ROW, state: 'approved', redirect_url: 'https://labs.example.org/back?sign_off=x' })
-    const assign = vi.fn()
-    Object.defineProperty(window, 'location', { value: { ...window.location, assign }, writable: true })
+    const assign = vi.mocked(leavePage)
+    assign.mockClear()
     renderPage()
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(assign).toHaveBeenCalledWith('https://labs.example.org/back?sign_off=x'))

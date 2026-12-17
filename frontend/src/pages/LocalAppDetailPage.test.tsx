@@ -160,7 +160,9 @@ describe('LocalAppDetailPage', () => {
     fireEvent.change(await screen.findByLabelText(/Which agent gives feedback/), { target: { value: 'ada' } })
     fireEvent.click(screen.getByRole('button', { name: 'Install' }))
     expect((await screen.findByRole('alert')).textContent).toBe('this app changed while you were reading. Read it again.')
-    expect((await screen.findByTestId('local-app-disclosure')).textContent).toContain('Now it also reads your calendar.')
+    // The disclosure is already on the page; what changed arrives with the reread after the refusal.
+    await waitFor(() =>
+      expect(screen.getByTestId('local-app-disclosure').textContent).toContain('Now it also reads your calendar.'))
     expect((screen.getByLabelText(/Which agent gives feedback/) as HTMLSelectElement).value).toBe('ada')
     fireEvent.click(screen.getByRole('button', { name: 'Install' }))
     await waitFor(() => expect(install).toHaveBeenCalledTimes(2))

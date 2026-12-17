@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { RunnerReauth } from './RunnerReauth'
 import type { RunnerMint } from '@/api/harness'
+import { passTime } from '@/testing/timers'
 
 // Signing a cloud runner back in from a browser. The screen a human sees is
 // deliberately two steps — open a link, paste a code — so these tests are about
@@ -29,11 +30,17 @@ function mint(over: Partial<RunnerMint> = {}): RunnerMint {
   } as RunnerMint
 }
 
+/** The runner's poll interval (RunnerReauth's POLL_MS): a status change lands on the next tick. */
+const POLL_TICK = 3_000
+
 beforeEach(() => {
   vi.clearAllMocks()
   api.getRunnerMint.mockResolvedValue(null)
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
 /** Establish PRESENCE: an outcome is only shown to an operator who started the
  *  sign-in in this visit, so every test that asserts on one has to click first.
@@ -93,8 +100,9 @@ describe('RunnerReauth', () => {
     api.getRunnerMint.mockResolvedValue(mint({ status: 'awaiting_code', slot: 'token', authorize_url: URL_ }))
     api.submitRunnerMintCode.mockResolvedValue(mint({ status: 'completing', slot: 'token' }))
     const onSignedIn = vi.fn()
+    vi.useFakeTimers()
     render(<RunnerReauth runnerId="r1" slot="token" onSignedIn={onSignedIn} />)
-    await waitFor(() => expect(screen.getByTestId('reauth-code')).toBeTruthy())
+    await passTime(0)
 
     fireEvent.change(screen.getByTestId('reauth-code'), { target: { value: 'the-code' } })
     await act(async () => { fireEvent.click(screen.getByTestId('reauth-submit')) })
@@ -102,7 +110,8 @@ describe('RunnerReauth', () => {
     expect(onSignedIn).not.toHaveBeenCalled()
 
     api.getRunnerMint.mockResolvedValue(mint({ status: 'done', slot: 'token' }))
-    await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1), { timeout: 5_000 })
+    await passTime(POLL_TICK)
+    expect(onSignedIn).toHaveBeenCalledTimes(1)
   })
 
   it('says so when a runner never picks the request up', async () => {
@@ -149,14 +158,15 @@ describe('RunnerReauth', () => {
   })
 
   it('reports a failed sign-in with the runner’s reason', async () => {
+    vi.useFakeTimers()
     api.getRunnerMint.mockResolvedValue(mint({ status: 'requested' }))
     render(<RunnerReauth runnerId="r1" />)
     await startHere()
     api.getRunnerMint.mockResolvedValue(
       mint({ status: 'failed', detail: 'the code had expired' }))
-    // Arrives on the poll tick (POLL_MS = 3s), not synchronously.
-    await waitFor(() => expect(screen.getByTestId('reauth-failed').textContent)
-      .toContain('the code had expired'), { timeout: 4000 })
+    // Arrives on the poll tick, not synchronously.
+    await passTime(POLL_TICK)
+    expect(screen.getByTestId('reauth-failed').textContent).toContain('the code had expired')
     // and offers a retry rather than a dead end
     expect(screen.getByTestId('reauth-start')).toBeTruthy()
   })
@@ -182,13 +192,14 @@ describe('RunnerReauth', () => {
     // The diagnostic path: you clicked, it failed, you get to read why. This is
     // what the whole runner-side error reporting exists to deliver, so the
     // suppression above must not swallow it.
+    vi.useFakeTimers()
     api.getRunnerMint.mockResolvedValue(mint({ status: 'requested' }))
     render(<RunnerReauth runnerId="r1" />)
     await startHere()
     api.getRunnerMint.mockResolvedValue(
       mint({ status: 'failed', detail: 'the code was rejected' }))
-    await waitFor(() => expect(screen.getByTestId('reauth-failed').textContent)
-      .toContain('the code was rejected'), { timeout: 4000 })
+    await passTime(POLL_TICK)
+    expect(screen.getByTestId('reauth-failed').textContent).toContain('the code was rejected')
   })
 
   it('does not show another login\'s sign-in', async () => {
@@ -223,12 +234,13 @@ describe('RunnerReauth', () => {
   })
 
   it('never renders a token', async () => {
+    vi.useFakeTimers()
     api.getRunnerMint.mockResolvedValue(mint({ status: 'requested' }))
     const { container } = render(<RunnerReauth runnerId="r1" />)
     await startHere()
     api.getRunnerMint.mockResolvedValue(mint({ status: 'done', detail: 'signed in' }))
-    await waitFor(() => expect(screen.getByTestId('reauth-done')).toBeTruthy(),
-      { timeout: 4000 })
+    await passTime(POLL_TICK)
+    expect(screen.getByTestId('reauth-done')).toBeTruthy()
     expect(container.textContent).not.toContain('sk-ant-')
   })
 })

@@ -68,6 +68,12 @@ function assertShellIsNotCacheFirst() {
 // Same override as playwright.config/backend.sh — see E2E_API_PORT there.
 const API_ORIGIN = `http://localhost:${process.env.E2E_API_PORT ?? '8000'}`
 
+// The vmForks test pool loads ESM-only packages through require(); Node 20 fails every
+// DOM test with "Cannot use import statement outside a module". Say so once instead.
+if (process.env.VITEST && Number(process.versions.node.split('.')[0]) < 22) {
+  throw new Error(`The frontend tests need Node 22 or later (this is ${process.version}).`)
+}
+
 export default defineConfig({
   // Path prefix when deployed as a labs tenant (labs.connect.dimagi.com/canopy).
   // Drives import.meta.env.BASE_URL, which the router basename + API client
@@ -258,6 +264,7 @@ export default defineConfig({
   },
   // Unit tests (vitest) live under src/. e2e/ is Playwright (`npm run test:e2e`)
   // and must be excluded here, else vitest tries to collect its specs and fails.
+  // Frontend tests: docs/architecture/testing.md § Frontend tests.
   test: {
     include: ['{src,packages,scripts}/**/*.{test,spec}.{ts,tsx}'],
     exclude: ['e2e/**', '**/node_modules/**', '**/dist/**'],
@@ -265,6 +272,10 @@ export default defineConfig({
     // runner (vitest.setup.ts); the test timeout sits above it.
     setupFiles: ['./vitest.setup.ts'],
     testTimeout: 15000,
+    // Each test file still gets a fresh DOM and module graph (a VM context), but the
+    // worker process and its loaded node_modules (jsdom above all) are reused, which was
+    // most of every file's cost under 'forks'. Needs Node 22 (ESM deps loaded via require).
+    pool: 'vmForks',
   },
   server: {
     port: 3000,

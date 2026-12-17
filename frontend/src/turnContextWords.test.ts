@@ -42,6 +42,25 @@ function shownSources(): [string, string][] {
     .filter(([p]) => !/\.test\.tsx?$/.test(p) && !p.includes('__fixtures__') && !p.endsWith('generated.ts') && !p.endsWith('.d.ts'))
 }
 
+const ESCAPED: Record<string, string> = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0' }
+
+/** The file with every escape sequence read the way a string literal reads it, so each literal's value
+ *  (and each piece of JSX text) is a substring of either the raw file or this. */
+function unescaped(code: string): string {
+  return code.replace(/\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|\r?\n|([\s\S]))/g,
+    (_m, u1?: string, u2?: string, x?: string, ch?: string) => {
+      const hex = u1 ?? u2 ?? x
+      if (hex) return String.fromCodePoint(parseInt(hex, 16))
+      return ch === undefined ? '' : ESCAPED[ch] ?? ch
+    })
+}
+
+/** Could any text in this file hit? A cheap superset of `hits` over `shownText`, so only the files
+ *  that might are parsed (parsing every file is most of this test's time). */
+export function mayHit(code: string): boolean {
+  return [code, unescaped(code)].some((t) => [DOOR, ASK, CAPABILITY].some((re) => t.search(re) >= 0))
+}
+
 /** Every piece of text in one file a person can read. */
 export function shownText(file: string, code: string): { line: number; text: string }[] {
   const src = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
@@ -66,6 +85,7 @@ describe('the words a person reads', () => {
     const files = shownSources()
     expect(files.length).toBeGreaterThan(500)
     for (const [rel, code] of files) {
+      if (!mayHit(code)) continue
       for (const { line, text } of shownText(rel, code)) {
         const found = hits(text, { capability: !MACHINE_CAPABILITY_FILES.has(rel) })
         if (found.length) bad.push(`${rel}:${line}: ${JSON.stringify(found)} in ${JSON.stringify(text.trim().slice(0, 90))}`)
@@ -84,5 +104,16 @@ describe('the words a person reads', () => {
     expect(hits('Capabilities', { capability: false })).toEqual([])
     const shown = shownText('x.tsx', `const k = 'capability:ask'\n// a door in a comment\nexport const A = () => <p title="Doors">Read mode and doors</p>`)
     expect(shown.map((s) => s.text)).toEqual(['Doors', 'Read mode and doors'])
+  })
+
+  it('skips only files with no text that could hit, escapes included', () => {
+    expect(mayHit("export const t = 'Ask Hal'")).toBe(false)
+    expect(mayHit('export const t = <p>Read mode and doors</p>')).toBe(true)
+    // A literal can spell a word through escapes the raw file does not show.
+    for (const code of ["'a do\\u006fr'", "'a \\u{64}oor'", "'a d\\x6for'", "'a\\ndoor'", "'see use\\:ask'", "\"a capa\\\nbility\""]) {
+      const [text] = shownText('x.ts', `const t = ${code}`).map((s) => s.text)
+      expect(hits(text).length, code).toBeGreaterThan(0)
+      expect(mayHit(code), code).toBe(true)
+    }
   })
 })

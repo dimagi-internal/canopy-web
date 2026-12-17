@@ -100,6 +100,6 @@ describe('ProjectServices', () => {
     )
     fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0])
     await waitFor(() => expect(removeProjectService).toHaveBeenCalledWith('dimagi', 'funders', 7))
-    expect(onChanged).toHaveBeenCalledTimes(3)
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(3))
   })
 })

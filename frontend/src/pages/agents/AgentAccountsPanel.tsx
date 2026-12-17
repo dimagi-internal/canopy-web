@@ -14,6 +14,7 @@ import { AccountRow } from '@/pages/agents/AccountRow'
 import { ConnectionRows, ConnectionsBanner, useAgentConnections } from '@/pages/agents/AgentConnectionsPanel'
 import { AgentGitHubSection } from '@/pages/agents/AgentGitHubSection'
 import { declaresMailbox, followMint, GOG_TOKEN_REF, mintOutcome } from '@/pages/agents/googleMint'
+import { leavePage } from '@/lib/leavePage'
 
 // The agent's External accounts tab: the outside accounts it acts as, as ONE list,
 // one row per account, every row alike: service name | status and one short detail |
@@ -116,7 +117,7 @@ export function AgentAccountsPanel({
       // A TOP-LEVEL navigation, deliberately. Following the redirect inside
       // fetch() lands on Google's HTML with nothing shown to the user; only
       // leaving the page can render a consent screen.
-      window.location.assign(ready.authorize_url)
+      leavePage(ready.authorize_url)
     } catch (e) {
       setProgress(null)
       setError(e instanceof Error ? e.message : 'Could not start the Google sign-in')

@@ -162,7 +162,7 @@ describe('TasksView filters', () => {
     expect(lastQuery()).toMatchObject({ priority: '1', label: 'bug', kind: 'idea', sort: 'due' })
     fireEvent.click(screen.getByRole('radio', { name: 'Board' }))
     await waitFor(() => expect(where().get('layout')).toBe('board'))
-    expect(screen.getByTestId('task-board')).toBeTruthy()
+    expect(await screen.findByTestId('task-board')).toBeTruthy()
   })
 
   it('overdue asks for tasks due before today', async () => {

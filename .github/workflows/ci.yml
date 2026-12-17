@@ -693,7 +693,7 @@ jobs:
       - uses: actions/setup-node@v7
         if: steps.changed.outputs.mode != 'none'
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
@@ -846,9 +846,9 @@ jobs:
           "$RUNNER_TEMP/gitleaks" git . --no-banner --redact --config .gitleaks.toml \
             --log-opts="--no-merges ${BASE_SHA}..${HEAD_SHA}"
 
-  # Two shards: vitest's cost on a 4-vCPU runner is per-file setup (a fresh
-  # jsdom + module graph for each of ~350 files), not the tests, so it was the
-  # queue's longest job (~3–5 min). Shard 1 also builds the SPA and the site.
+  # Two shards; shard 1 also builds the SPA and the site. Node 22 as in the
+  # Dockerfile: vitest's vmForks pool (vite.config.ts) loads ESM-only deps
+  # through require(), which Node 20 cannot.
   # ── Browser suite: chat with a runner ─────────────────────────────────
   #
   # A real browser against the real API on Postgres, with `e2e/fake_runner.py`
@@ -934,7 +934,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
@@ -953,8 +953,7 @@ jobs:
 
       # The public product site (site/, Astro) — static pages served at / to
       # signed-out visitors. Built here so a broken page fails the PR, not the deploy.
-      # Astro needs Node 22; the SPA above still builds on 20, so the site gets
-      # its own toolchain rather than moving the whole job.
+      # Astro needs Node 22; a second setup-node caches the site's own lockfile.
       - uses: actions/setup-node@v7
         if: matrix.shard == 1
         with:

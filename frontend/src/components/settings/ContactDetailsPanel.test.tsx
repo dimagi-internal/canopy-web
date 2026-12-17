@@ -87,6 +87,6 @@ describe('ContactDetailsPanel', () => {
     confirmMyAddress.mockRejectedValue(new Error('That link has expired.'))
     show('/settings/account?confirm_address=old')
     expect(await screen.findByText('That link has expired.')).toBeTruthy()
-    expect(screen.getByRole('button', { name: /Send link/ })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: /Send link/ })).toBeTruthy()
   })
 })

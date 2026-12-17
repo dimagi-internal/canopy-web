@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { openMenu } from '@/testing/interact'
+import { enabled, openMenu } from '@/testing/interact'
 
 import type { RunnerOut } from '@/api/harness'
 import type { ChatSession, TransferResult } from '@/api/chat'
@@ -109,7 +109,8 @@ describe('TransferSessionMenu', () => {
 
     render(<TransferSessionMenu session={session()} onResult={onResult} />)
     await openMenu(screen.getByTestId('transfer-session-s1'))
-    const select = (await screen.findByTestId('transfer-runner-select')) as HTMLSelectElement
+    // The select stays disabled until the fleet has loaded; picking before then picks nothing.
+    const select = await enabled((await screen.findByTestId('transfer-runner-select')) as HTMLSelectElement)
     fireEvent.change(select, { target: { value: 'b' } })
     fireEvent.change(screen.getByTestId('transfer-brief'), { target: { value: 'branch pushed, PR open' } })
 
@@ -133,7 +134,8 @@ describe('TransferSessionMenu', () => {
 
     render(<TransferSessionMenu session={session()} onResult={onResult} />)
     await openMenu(screen.getByTestId('transfer-session-s1'))
-    const select = (await screen.findByTestId('transfer-runner-select')) as HTMLSelectElement
+    // The select stays disabled until the fleet has loaded; picking before then picks nothing.
+    const select = await enabled((await screen.findByTestId('transfer-runner-select')) as HTMLSelectElement)
     fireEvent.change(select, { target: { value: 'b' } })
 
     await act(async () => {
@@ -152,7 +154,8 @@ describe('TransferSessionMenu', () => {
 
     render(<TransferSessionMenu session={session()} onResult={onResult} />)
     await openMenu(screen.getByTestId('transfer-session-s1'))
-    const select = (await screen.findByTestId('transfer-runner-select')) as HTMLSelectElement
+    // The select stays disabled until the fleet has loaded; picking before then picks nothing.
+    const select = await enabled((await screen.findByTestId('transfer-runner-select')) as HTMLSelectElement)
     fireEvent.change(select, { target: { value: 'b' } })
 
     await act(async () => {
