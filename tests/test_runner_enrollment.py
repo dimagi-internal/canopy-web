@@ -10,8 +10,6 @@ from __future__ import annotations
 
 
 import pytest
-from django.contrib.auth import get_user_model
-from django.test import Client
 from django.utils import timezone
 
 from apps.canopy_sessions.models import Session
@@ -19,15 +17,12 @@ from apps.harness import runners, routing, claim
 from apps.harness.models import ProjectOptIn, Runner, RunnerAdmin, RunnerEnrollment, Turn
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client, user_named as _user
 
 pytestmark = pytest.mark.django_db
 
 OWNER, ADMIN, EDITOR, VIEWER = (WorkspaceMembership.OWNER, WorkspaceMembership.ADMIN,
                                 WorkspaceMembership.EDITOR, WorkspaceMembership.VIEWER)
-
-
-def _user(name):
-    return get_user_model().objects.create_user(username=name, email=f"{name}@dimagi.com")
 
 
 def _ws(slug, creator, parent=None):
@@ -60,12 +55,6 @@ def _chat_turn(ws, user, key):
     # (or one its workspace's runner order shares).
     return Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_API,
                                idempotency_key=key, prompt="hi", enqueued_by=user)
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 @pytest.fixture()

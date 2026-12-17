@@ -7,7 +7,6 @@ from datetime import timedelta
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents import skill_catalog
@@ -15,6 +14,7 @@ from apps.agents.models import Agent, AgentSkill
 from apps.canopy_sessions.models import RunnerBinding, Session, SessionParticipant
 from apps.harness.models import Runner, RunnerSlashCommands
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -37,12 +37,6 @@ def setup():
     session = Session.objects.create(workspace=ws, agent=agent, created_by=owner,
                                      origin=Session.ORIGIN_WEB, title="chat")
     return {"owner": owner, "viewer": viewer, "agent": agent, "runner": runner, "session": session}
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _report(setup, commands):

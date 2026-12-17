@@ -19,6 +19,7 @@ from django.test import Client, override_settings
 
 from apps.reviews.models import ReviewRequest
 from apps.workspaces.services import DEFAULT_WORKSPACE_SLUG
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
@@ -31,12 +32,6 @@ def _domain(settings):
 
 def _user(email, **kw):
     return User.objects.create(username=email, email=email, **kw)
-
-
-def _client(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def _create_review(client, **body):

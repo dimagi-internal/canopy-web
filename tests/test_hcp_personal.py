@@ -12,7 +12,6 @@ import json
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.contacts import services as contacts
@@ -21,16 +20,11 @@ from apps.harness import services
 from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
 BASE = "/api/hcp"
-
-
-def _as(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _post(c, path, body):

@@ -18,7 +18,6 @@ import json
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.contacts import coverage, hcp, people
@@ -28,6 +27,7 @@ from apps.harness import caller_context, services
 from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -65,12 +65,6 @@ def _turn(agent, user, key, prompt="kangaroo care coach"):
         agent=agent, origin=Turn.ORIGIN_API, idempotency_key=key, prompt=prompt,
         initiator=who.for_user(user, via="chat", assurance=who.SESSION))
     return turn
-
-
-def _as(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _json(c, method, path, body):

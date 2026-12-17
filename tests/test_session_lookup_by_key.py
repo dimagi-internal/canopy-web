@@ -13,12 +13,12 @@ import uuid
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -35,12 +35,6 @@ def world():
         status=Runner.ONLINE, last_heartbeat_at=timezone.now(), owner=owner,
     )
     return owner, other, ws, runner
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _session(ws, runner, key, *, created_by=None, origin=Session.ORIGIN_WEB, project="p"):

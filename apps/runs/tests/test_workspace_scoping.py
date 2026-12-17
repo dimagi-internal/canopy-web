@@ -7,7 +7,6 @@ workspace-owned. Mirrors apps/agents/tests/test_workspace_scoping.py.
 from __future__ import annotations
 
 import pytest
-from django.test import Client
 
 from apps.reviews.models import ReviewRequest
 from apps.walkthroughs.models import Walkthrough
@@ -19,6 +18,7 @@ from .factories import (
     make_walkthrough,
     make_workspace,
 )
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -61,12 +61,6 @@ def two_tenants(db):
         request_json={**NARR, "run_id": B_RUN}, workspace=ws_b,
     )
     return ua, ub
-
-
-def _client(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def test_list_narratives_is_scoped_to_members_workspace(two_tenants):

@@ -15,7 +15,6 @@ import types
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 from django.utils import timezone
 
@@ -25,6 +24,7 @@ from apps.harness.claim_payload import claim_payload
 from apps.harness.models import Runner, RunnerAssignment, Turn, WorkspaceRunnerOrder
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import user_named as _user
 
 pytestmark = pytest.mark.django_db
 
@@ -37,10 +37,6 @@ def stored(monkeypatch):
                         lambda a: stored_agents.STORED if a is not None and getattr(a, "slug", "") in slugs
                         else stored_agents.REPO)
     return slugs
-
-
-def _user(name):
-    return get_user_model().objects.create_user(username=name, email=f"{name}@dimagi.com")
 
 
 @pytest.fixture

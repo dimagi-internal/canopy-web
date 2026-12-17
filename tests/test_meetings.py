@@ -20,6 +20,7 @@ from apps.meetings import services
 from apps.meetings.models import Meeting
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as client
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
@@ -29,12 +30,6 @@ def member(ws, name, role="editor"):
     user = User.objects.create_user(name, f"{name}@x.org")
     WorkspaceMembership.objects.create(workspace=ws, user=user, role=role)
     return user
-
-
-def client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def post(c, path, **body):

@@ -12,12 +12,12 @@ import types
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.attention import alerts
 from apps.attention.models import Alert, AlertEvent
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -60,12 +60,6 @@ def _alert(ws, key="a", **kw):
              title=f"Alert {key}", url="/x", first_seen_at=now, last_seen_at=now)
     d.update(kw)
     return Alert.objects.create(**d)
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 @pytest.fixture()

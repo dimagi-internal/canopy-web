@@ -10,7 +10,6 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.harness.models import Turn
@@ -21,6 +20,7 @@ from apps.mail.models import MailDomain, MailMessage, MailRoute, MailThread
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.device_proof import accept_device_proof
 from tests.token_helpers import pat_client
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 FIX = Path(__file__).parent / "fixtures" / "mail"
@@ -41,12 +41,6 @@ def w(settings, monkeypatch):
     ada = Agent.objects.create(slug="ada", name="Ada", workspace=ws, owner=owner,
                                email="ada@dimagi-ai.com")
     return type("W", (), dict(owner=owner, ws=ws, ai=ai, other=other, ada=ada, sent=sent))
-
-
-def _c(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def _route(w, local, domain=None, agent=None, **kw):

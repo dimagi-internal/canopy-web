@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.mail import ses
 from apps.mail.models import MailDomain, MailMessage, MailRoute, MailThread
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import editors_run
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 
@@ -31,12 +31,6 @@ def w(settings, monkeypatch):
     MailMessage.objects.create(thread=t, direction="in", message_id="<in-1@x.org>",
                                from_addr="x@x.org", subject="Hello", text="hi")
     return type("W", (), dict(owner=owner, viewer=viewer, d=d, t=t, r=r, sent=sent))
-
-
-def _c(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def _reply(w, body, user=None):

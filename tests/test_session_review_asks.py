@@ -40,6 +40,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
 from tests.fixtures.session_world import grant_coaching
+from tests.fixtures.accounts import logged_in as _person
 
 pytestmark = pytest.mark.django_db
 G = AgentGrant
@@ -83,12 +84,6 @@ def w(settings):
     return {"ws": ws, "owner": owner, **people, "trellis": trellis, "box": box, "bos": bos,
             "mine": _chat(ws, people["lili"], "the one", text=HOSTILE.format(other=bos.pk)),
             "other": _chat(ws, people["lili"], "another", text="lili's other words")}
-
-
-def _person(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _press(w, who="lili", session=None):

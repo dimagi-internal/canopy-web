@@ -17,7 +17,6 @@ The ACL audit, second pass. Two shapes of the same mistake:
 from __future__ import annotations
 
 import pytest
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentAdmin, AgentCredential
@@ -28,17 +27,12 @@ from apps.workspaces import services as wsvc
 from apps.workspaces import invites as wsinvites
 from apps.workspaces.models import Workspace, WorkspaceInvite, WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
 M = WorkspaceMembership
 WS = "life-ws"
-
-
-def _client(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _runner(user, name, ws=WS) -> Runner:

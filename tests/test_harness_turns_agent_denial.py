@@ -24,11 +24,11 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -67,12 +67,6 @@ def outsider(home_ws):
     WorkspaceMembership.objects.create(user=user, workspace=home_ws,
                                        role=WorkspaceMembership.EDITOR)
     return user
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def test_non_member_gets_404_not_an_empty_list(eva, outsider):

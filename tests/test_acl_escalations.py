@@ -30,6 +30,7 @@ from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
 from tests.fixtures.device_proof import accept_device_proof
 from tests.token_helpers import pat_token
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -52,12 +53,6 @@ def esc():
     agent = Agent.objects.create(slug="escbot", name="Esc", workspace=ws)
     give_vault_key(owner)  # someone to seal a stored value to (the agent vault is zero-knowledge)
     return {"ws": ws, "owner": owner, "editor": editor, "viewer": viewer, "agent": agent}
-
-
-def _client(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 # --- C1: a box holds an agent only if its owner is the agent's admin ---------

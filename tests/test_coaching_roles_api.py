@@ -8,13 +8,13 @@ import json
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.canopy_sessions import access
 from apps.canopy_sessions.models import CoachingOptIn, CoachingRole, Session
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.session_world import coach_in_turn
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 
@@ -33,12 +33,6 @@ def w():
     trellis = Agent.objects.create(slug="trellis", name="Trellis", workspace=ws, owner=owner, user=login)
     foreign = Agent.objects.create(slug="foreign", name="Foreign", workspace=other, owner=owner)
     return {"owner": owner, "ed": ed, "outsider": outsider, "ws": ws, "trellis": trellis, "foreign": foreign}
-
-
-def _c(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _post(user, body, slug="dimagi"):

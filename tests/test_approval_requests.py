@@ -12,7 +12,7 @@ from unittest import mock
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import Client, TestCase
+from django.test import TestCase
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentAdmin
@@ -30,14 +30,9 @@ from apps.workspaces.testing import a_user, a_workspace
 from apps.passkeys.testing import grant_step_up
 from tests.fixtures.passkey_confirm import approve_approval, give_passkey
 from tests.fixtures.slack import ALICE, click
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("slack_configured")]
-
-
-def _client(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _post(client, path, body):

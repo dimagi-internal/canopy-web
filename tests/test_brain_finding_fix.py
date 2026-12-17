@@ -10,6 +10,7 @@ from apps.canopy_sessions.models import Session
 from apps.harness.models import Turn
 from tests.fixtures.brain_world import brain_world, member, user
 from tests.token_helpers import bearer_headers, pat_token
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -29,12 +30,6 @@ def w():
                                                 subject_type="system", subject="acme", title="Settled cards resurface",
                                                 body=BODY)
     return out
-
-
-def _as(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def _url(w, tail=""):

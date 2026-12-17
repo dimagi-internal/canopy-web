@@ -12,7 +12,7 @@ import hashlib
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import Client, override_settings
+from django.test import override_settings
 
 from apps.runs import transfer
 from apps.runs.tests.factories import (
@@ -25,6 +25,7 @@ from apps.walkthroughs import storage
 from apps.walkthroughs.models import NarrativeSource
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.fake_drive import FakeDriveClient
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -51,12 +52,6 @@ def editor(ws):
     u = make_user("editor@dimagi.com")
     add_member(ws, u)
     return u
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _version(owner, ws, version=1):

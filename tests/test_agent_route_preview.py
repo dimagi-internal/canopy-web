@@ -4,7 +4,6 @@ means, read from the claim's own ladder (`routing.labelled_assignment_rows`).
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 from django.utils import timezone
 
@@ -13,12 +12,9 @@ from apps.harness import routing
 from apps.harness.models import Runner, RunnerAssignment, WorkspaceRunnerOrder
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
+from tests.fixtures.accounts import user_named as _user
 
 pytestmark = pytest.mark.django_db
-
-
-def _user(name):
-    return get_user_model().objects.create_user(username=name, email=f"{name}@dimagi.com")
 
 
 def _runner(owner, name, *, kind=Runner.EMDASH, status=Runner.ONLINE):

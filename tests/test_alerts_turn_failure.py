@@ -7,7 +7,6 @@ Every status but `resolved` is an open alert. The debugger agent holds it
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -16,15 +15,12 @@ from apps.attention.models import Alert
 from apps.harness.alerts import turn_failure as src
 from apps.harness.models import FailureInvestigation, Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import user_named as _user
 
 pytestmark = pytest.mark.django_db
 
 SOURCE = "apps.harness.alerts.turn_failure"
 NOTE = "Couldn't confirm your message was delivered to the session. Details: see the runner log."
-
-
-def _user(name):
-    return get_user_model().objects.create_user(username=name, email=f"{name}@dimagi.com")
 
 
 @pytest.fixture

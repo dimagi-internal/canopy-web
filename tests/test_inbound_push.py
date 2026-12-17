@@ -17,6 +17,7 @@ from apps.harness.models import Runner, RunnerAssignment, Turn
 from apps.inbound import services
 from apps.inbound.models import InboundMailbox, InboundPushConfig
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _authed
 
 pytestmark = pytest.mark.django_db
 
@@ -322,12 +323,6 @@ def test_a_healthy_watch_is_quiet(mailbox):
 
 
 # ── reporting watch state (the 7-day cliff) ──────────────────────────────────
-
-
-def _authed(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def test_watch_report_records_expiry_and_is_quiet_when_healthy(mailbox, user, workspace):

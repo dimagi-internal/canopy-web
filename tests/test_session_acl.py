@@ -14,7 +14,6 @@ import ast
 import pytest
 from asgiref.sync import async_to_sync
 from channels.testing import WebsocketCommunicator
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.canopy_sessions import access, attach
@@ -25,6 +24,7 @@ from apps.workspaces.models import WorkspaceMembership
 from tests._source import iter_app_sources
 from tests.fixtures.brain_world import reads
 from tests.fixtures.session_world import make_member, make_user, session_world
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -33,12 +33,6 @@ pytestmark = pytest.mark.django_db(transaction=True)
 _user = make_user
 _member = make_member
 _world = session_world
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _socket_role(user, session):

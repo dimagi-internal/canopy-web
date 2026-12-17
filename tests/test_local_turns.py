@@ -8,9 +8,7 @@ runner queue.
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentAdmin
@@ -19,18 +17,9 @@ from apps.harness.models import PrivateRunner, Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
 from .access_helpers import editors_run
+from tests.fixtures.accounts import logged_in as _client, user_named as _user
 
 pytestmark = pytest.mark.django_db
-
-
-def _user(name):
-    return get_user_model().objects.create_user(username=name, email=f"{name}@dimagi.com")
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 @pytest.fixture

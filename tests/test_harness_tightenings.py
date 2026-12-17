@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent, AgentAdmin, AgentGrant
 from apps.canopy_sessions.models import RunnerBinding, Session
@@ -25,6 +24,7 @@ from apps.harness.models import Runner, RunnerAssignment, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.token_helpers import pat_client
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -43,12 +43,6 @@ def world():
                                  repo_url="https://github.com/dimagi/echo", repo_ref="main",
                                  runtime_secrets=["gog-token"])
     return owner, editor, ws, agent
-
-
-def _as(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _post(c, url, body):

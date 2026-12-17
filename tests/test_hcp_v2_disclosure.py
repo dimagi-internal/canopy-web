@@ -25,6 +25,7 @@ from apps.harness import initiator as who
 from apps.harness import services
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 NOW = dt.datetime(2026, 11, 20, 12, 0, tzinfo=dt.UTC)
@@ -55,12 +56,6 @@ def w(agent_memory_on):
                                     initiator=who.for_user(lili, via="chat", assurance=who.SESSION))
     return {"ws": ws, "lili": lili, "person": contacts.person_for(user=lili), "ada": agent, "turn": turn,
             "grant": PersonGrant.objects.get(person__user=lili)}
-
-
-def _as(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _j(c, method, path, body=None):

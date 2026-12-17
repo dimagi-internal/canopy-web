@@ -11,13 +11,13 @@ import json
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.harness.models import Turn
 from apps.threads.models import AgentThread
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -38,12 +38,6 @@ def ws(owner):
 def agents(ws):
     return {s: Agent.objects.create(slug=s, name=s.title(), workspace=ws)
             for s in ("ada", "eva", "echo", "hal")}
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 BODY = {

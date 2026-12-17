@@ -5,13 +5,13 @@ import datetime as dt
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.mail import domains, ses
 from apps.mail.models import MailDomain, MailRoute
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 
@@ -42,10 +42,6 @@ def ws(owner):
     w = Workspace.objects.create(slug="marshellis", display_name="M", created_by=owner)
     WorkspaceMembership.objects.create(workspace=w, user=owner, role="owner")
     return w
-
-
-def _c(u):
-    c = Client(); c.force_login(u); return c
 
 
 def test_admin_adds_a_domain_and_sees_records_and_current_provider(owner, ws):

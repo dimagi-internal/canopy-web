@@ -25,6 +25,7 @@ from apps.recipes import retention, services
 from apps.recipes.models import Recipe, RecipeRun, RecipeVersion
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.accounts import logged_in as _client
 
 User = get_user_model()
 pytestmark = pytest.mark.django_db
@@ -36,12 +37,6 @@ def _user(ws, role, name):
     if role:
         M.objects.create(workspace=ws, user=u, role=role, **({"scope": {}} if role == M.GUEST else {}))
     return u
-
-
-def _client(u) -> Client:
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def _post(c, url, data):

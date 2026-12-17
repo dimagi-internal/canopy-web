@@ -25,6 +25,7 @@ from apps.local_apps.models import LocalAppInstallation, LocalAppRun, LocalAppSu
 from apps.workspace_apps import services as web_store
 from apps.workspace_apps.models import AppTemplate
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as client
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
@@ -70,12 +71,6 @@ def package(m: dict | None = None, *, files: dict | None = None) -> bytes:
 
 def b64(data: bytes) -> str:
     return base64.b64encode(data).decode()
-
-
-def client(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 @pytest.fixture()

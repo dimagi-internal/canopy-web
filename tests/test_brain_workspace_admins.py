@@ -28,17 +28,12 @@ from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.brain_world import aim, member, reads, user
 from tests.token_helpers import bearer_headers, pat_token
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
 ALLOWED = ("connect_owner", "connect_admin", "dimagi_owner", "dimagi_admin", "root")
 REFUSED = ("connect_editor", "labs_admin", "agent_login")
-
-
-def _client(u) -> Client:
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 @pytest.fixture()

@@ -12,10 +12,11 @@ import json
 import pytest
 from django.contrib.auth import get_user_model
 from django.core import mail
-from django.test import Client, override_settings
+from django.test import override_settings
 from django.utils import timezone
 
 from apps.workspaces.models import WorkspaceInvite, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
@@ -23,12 +24,6 @@ User = get_user_model()
 
 def _user(email):
     return User.objects.create(username=email, email=email)
-
-
-def _client(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def _post(c, url, data=None):

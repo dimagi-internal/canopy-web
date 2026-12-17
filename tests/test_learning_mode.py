@@ -14,7 +14,6 @@ from asgiref.sync import async_to_sync
 from channels.testing import WebsocketCommunicator
 from django.contrib.auth.models import User
 from django.db.models import Q
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentAdmin
@@ -27,6 +26,7 @@ from apps.contacts import learning_mode
 from apps.contacts.services import person_for
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -79,12 +79,6 @@ def w():
     }
     return {"parent": parent, "kid": kid, "admin": admin, "sib": sib, "aa": aa, "bb": bb, "teacher": teacher,
             "coach": coach.user, "home": home, "a": a, "b": b, "s": s}
-
-
-def _c(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _put(user, path, on):

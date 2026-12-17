@@ -12,7 +12,6 @@ import uuid
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import Client
 
 from apps.admission.models import AdmissionRule
 from apps.agents.models import Agent
@@ -22,6 +21,7 @@ from apps.events.models import Event, SettingChange
 from apps.harness.models import Turn
 from apps.mail.models import MailDomain, MailDomainShare, MailDraft, MailMessage, MailRoute, MailThread, MailUpload
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -30,12 +30,6 @@ User = get_user_model()
 
 def _user(email):
     return User.objects.create_user(username=email, email=email, password="x")
-
-
-def _client(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _member(ws, user, role):

@@ -16,10 +16,10 @@ import json
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.harness.models import Runner, RunnerAdmin
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as client_for
 
 pytestmark = pytest.mark.django_db
 
@@ -54,12 +54,6 @@ def workspace(runner_owner, agent_identity, bystander):
 def runner(runner_owner, workspace):
     return Runner.objects.create(name="cloud-ec2-1", kind=Runner.CLOUD,
                                  owner=runner_owner, workspace=workspace)
-
-
-def client_for(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _post(c, url, body=None):

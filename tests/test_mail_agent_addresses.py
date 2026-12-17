@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.agents.move import move
 from apps.mail import auto_addresses, domains, ses
 from apps.mail.models import MailDomain, MailRoute
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 
@@ -46,12 +46,6 @@ def w():
     zed = Agent.objects.create(slug="zed", name="Zed", workspace=acme, owner=jj)
     return type("W", (), dict(root=root, jj=jj, dimagi=dimagi, connect=connect, acme=acme, d=d,
                               ada=ada, hal=hal, zed=zed))
-
-
-def _c(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def _switch(w, on=True):

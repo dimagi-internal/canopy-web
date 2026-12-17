@@ -51,6 +51,7 @@ from apps.workspaces.testing import a_workspace
 from tests.fixtures.passkey_confirm import give_passkey
 from tests.fixtures.route_views import route_views
 from tests.token_helpers import bearer_headers
+from tests.fixtures.accounts import logged_in as _browser
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -106,12 +107,6 @@ def _ask(login: str, scope="either", reason="Move my three stale tasks to Done",
 
 def _status(login: str, grant_id):
     return Client().get(f"{REQUESTS}{grant_id}", **bearer_headers(login))
-
-
-def _browser(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _approval(grant_id) -> ApprovalRequest:

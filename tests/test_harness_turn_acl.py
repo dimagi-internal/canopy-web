@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.harness.models import Turn
@@ -27,6 +26,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
 from tests.access_helpers import editors_run
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -44,12 +44,6 @@ def fleet():
         username="turn-outsider", email="turn-outsider@example.com"
     )
     return {"ws": ws, "agent": agent, "editor": editor, "viewer": viewer, "outsider": outsider}
-
-
-def _as(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _enqueue(client, **over):

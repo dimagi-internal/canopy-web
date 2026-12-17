@@ -5,11 +5,11 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.canopy_sessions.models import Session
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _login
 
 pytestmark = pytest.mark.django_db
 
@@ -36,12 +36,6 @@ def stranger():
 def session_turn(workspace, owner):
     session = Session.objects.create(workspace=workspace, created_by=owner, title="t")
     return Turn.objects.create(chat_session=session, prompt="hi")
-
-
-def _login(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def test_member_reads_session_turn(owner, session_turn):

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents import services
 from apps.agents.credentials import workspace_vaults
@@ -28,17 +27,12 @@ from apps.harness.models import FailureInvestigation, Turn
 from apps.huddles.models import ProjectCheckin
 from apps.storyboards.models import Storyboard
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
 J = "application/json"
 LIST = "/api/workspace-projects/"
-
-
-def _client(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _member(ws, name, role=WorkspaceMembership.EDITOR):

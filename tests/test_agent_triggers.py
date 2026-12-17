@@ -22,7 +22,6 @@ import datetime as dt
 import pytest
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents import roles
@@ -33,6 +32,7 @@ from apps.harness.alerts import trigger as alerts_trigger
 from apps.harness.models import AgentSchedule, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
@@ -239,12 +239,6 @@ def test_a_pre_attribution_cron_row_keeps_firing(w):
 
 
 # --- the Triggers API ------------------------------------------------------------------
-
-def _c(user):
-    c = Client()
-    c.force_login(user)
-    return c
-
 
 MAIL = {"kind": "inbound_mail", "name": "Alarms", "sender_address": "No-Reply@SNS.amazonaws.com",
         "subject_pattern": "^ALARM", "turn_mode": "manual"}

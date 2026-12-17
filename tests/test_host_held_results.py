@@ -52,6 +52,7 @@ from tests.access_helpers import declare
 from tests.fixtures import site_gateway as sg
 from tests.fixtures.host_results import META_KEY, ResultStore, facts
 from tests.fixtures.sensitive import vault_key
+from tests.fixtures.accounts import logged_in as client_for
 
 pytestmark = pytest.mark.django_db
 
@@ -242,12 +243,6 @@ def _kept(link) -> dict:
 def _sealed_kept(link) -> dict:
     """...and in a sensitive conversation, with the scheme for a name: no host words."""
     return {**_kept(link), "name": "labs-result"}
-
-
-def client_for(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def base(w):

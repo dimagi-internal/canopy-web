@@ -11,11 +11,11 @@ from unittest import mock
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.canopy_sessions.models import RunnerBinding, Session, SessionParticipant, TransferRequest
 from apps.harness.models import Runner, RunnerAdmin, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -44,12 +44,6 @@ def world():
                                  emdash_project="ace", host=jj_box.host, thread_key=str(s.id))
     return {"jj": jj, "st": st, "bystander": bystander, "jj_box": jj_box, "st_box": st_box,
             "session": s}
-
-
-def _as(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _ask(user, session, runner, brief="pick up the partner thread"):

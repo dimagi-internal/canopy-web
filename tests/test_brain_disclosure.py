@@ -11,6 +11,7 @@ from apps.brain.models import DisclosureDay
 from apps.canopy_sessions.models import Session
 from apps.events.models import Event
 from tests.fixtures.brain_world import brain_world, member, user
+from tests.fixtures.accounts import logged_in as client
 
 pytestmark = pytest.mark.django_db
 
@@ -25,12 +26,6 @@ def w():
 
 def read(w, reader, cap="project-readers", session=None):
     readers.record_read(reader=reader, capability=cap, purpose="read", session=session or w["session"])
-
-
-def client(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def test_summary_equals_what_the_raw_events_say(w):

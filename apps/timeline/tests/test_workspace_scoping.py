@@ -8,7 +8,6 @@ activity.
 from __future__ import annotations
 
 import pytest
-from django.test import Client
 
 from apps.runs.tests.factories import (
     add_member,
@@ -17,6 +16,7 @@ from apps.runs.tests.factories import (
     make_walkthrough,
     make_workspace,
 )
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -57,12 +57,6 @@ def two_tenants(db):
         request_json={**NARR, "run_id": B_RUN}, workspace=ws_b,
     )
     return ua, ub
-
-
-def _client(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def _ddd_ids(user):

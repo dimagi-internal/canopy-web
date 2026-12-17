@@ -15,7 +15,6 @@ from types import SimpleNamespace
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.credentials import login_test_key
 from apps.connections import call_service, server_key, services
@@ -25,6 +24,7 @@ from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.connections import REVOKE_URL, FakeSF, ShareWorld, browser_share, sealed_to_owner, vault_key
 from tests.token_helpers import bearer_client
+from tests.fixtures.accounts import logged_in as _browser
 
 pytestmark = pytest.mark.django_db
 
@@ -52,12 +52,6 @@ def w():
 
 def _own(w) -> Connection:
     return sealed_to_owner({"user": w.login}, w.login, app=w.app)
-
-
-def _browser(user) -> Client:
-    c = Client()
-    c.force_login(user)  # no step-up: an agent's login has no passkey
-    return c
 
 
 def _put(client, conn, body):

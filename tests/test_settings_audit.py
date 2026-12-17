@@ -12,7 +12,6 @@ import json
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.events import audit
@@ -20,6 +19,7 @@ from apps.events.models import SettingChange
 from apps.passkeys.testing import give_vault_key, grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.token_helpers import pat_client
+from tests.fixtures.accounts import logged_in as _session
 
 pytestmark = pytest.mark.django_db
 
@@ -34,12 +34,6 @@ def fleet():
     WorkspaceMembership.objects.create(workspace=ws, user=viewer, role=WorkspaceMembership.VIEWER)
     ace = Agent.objects.create(slug="ace", name="ACE", workspace=ws, owner=jj)
     return {"jj": jj, "viewer": viewer, "ws": ws, "ace": ace}
-
-
-def _session(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _patch(c, path, body):
