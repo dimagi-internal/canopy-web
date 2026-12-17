@@ -48099,7 +48099,7 @@ export interface components {
             readonly audience: string;
             /**
              * Title
-             * @description The provider's display name, with the audience when it has one ("Google for agents").
+             * @description The provider's display name, with the audience when it has one ("Google (AI)").
              */
             readonly title: string;
             /**

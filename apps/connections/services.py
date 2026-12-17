@@ -265,9 +265,17 @@ def check_audience(provider: str, audience: str) -> str:
     return audience
 
 
-def _audience_title(provider: str, audience: str) -> str:
-    title = providers.get_class(provider).title
-    return f"{title} for {audience}" if audience else title
+def audience_title(provider: str, audience: str) -> str:
+    """How a provider's app, or a connection made with it, is named on screen: "Google (Human)" for the people
+    app, "Google (AI)" for the agents app, just "Salesforce" for a provider with one app. A provider no
+    longer registered is named by its key."""
+    cls = providers.CLASSES.get(provider)
+    if cls is None:
+        return provider
+    label = cls.audience_labels.get(audience) if audience else None
+    return f"{cls.title} ({label})" if label else cls.title
+
+
 
 
 def app_for(workspace, provider: str, *, audience: str) -> ConnectionApp:
@@ -278,7 +286,7 @@ def app_for(workspace, provider: str, *, audience: str) -> ConnectionApp:
     app = (ConnectionApp.objects.select_related("workspace")
            .filter(workspace_id=_slug(workspace), provider=provider, audience=audience, removed_at__isnull=True)
            .first())
-    _configured(app, _audience_title(provider, audience))
+    _configured(app, audience_title(provider, audience))
     return app
 
 
@@ -302,7 +310,7 @@ def app_serving(workspace, provider: str, *, audience: str) -> ConnectionApp:
             break
         _configured(app, provider)
         return app
-    raise NotConfigured(f"{_audience_title(provider, audience)} is not set up for this workspace")
+    raise NotConfigured(f"{audience_title(provider, audience)} is not set up for this workspace")
 
 
 def app_reaches(app: ConnectionApp, workspace) -> bool:
@@ -436,7 +444,7 @@ def configure_app(workspace, provider: str, *, audience: str = "", client_id: st
     app = ConnectionApp.objects.select_related("workspace").get(pk=app.pk)
     record(_app_subject(app), "app_configured", by=by, workspace=app.workspace_id, client_id=app.client_id,
            audience=app.audience,
-           summary=f"{_who(by) or 'someone'} configured {_audience_title(cls.name, app.audience)} "
+           summary=f"{_who(by) or 'someone'} configured {audience_title(cls.name, app.audience)} "
                    f"for {app.workspace_id}")
     return app
 

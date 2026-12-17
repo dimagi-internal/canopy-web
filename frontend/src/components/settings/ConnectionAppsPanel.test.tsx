@@ -127,8 +127,8 @@ describe('ConnectionAppsPanel', () => {
 
   it("shows Google's people and agents apps as two cards, each saved with its audience", async () => {
     m.listConnectionApps.mockResolvedValue([
-      { ...GOOGLE, audience: 'people', title: 'Google for people' },
-      { ...GOOGLE, audience: 'agents', title: 'Google for agents' },
+      { ...GOOGLE, audience: 'people', title: 'Google (Human)' },
+      { ...GOOGLE, audience: 'agents', title: 'Google (AI)' },
     ])
     show()
     const people = await screen.findByTestId('connection-app-google-people')
@@ -136,7 +136,7 @@ describe('ConnectionAppsPanel', () => {
     expect(screen.getByTestId('connection-app-google-agents-audience').textContent)
       .toContain('Use this client for an AI-powered agent')
     fireEvent.change(within(people).getByLabelText('Client ID'), { target: { value: 'people-client' } })
-    fireEvent.click(within(people).getByRole('button', { name: 'Save Google for people' }))
+    fireEvent.click(within(people).getByRole('button', { name: 'Save Google (Human)' }))
     await waitFor(() => expect(m.configureConnectionApp).toHaveBeenCalledWith(
       'w', 'google', expect.objectContaining({ client_id: 'people-client' }), 'people'))
   })

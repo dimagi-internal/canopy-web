@@ -158,7 +158,7 @@ export function ConnectionRows({ agent, conns, mailboxShown }: { agent: Agent; c
                 testId={`agent-connection-provider-${p.name}`}
                 name={title}
                 pill={{ label: 'Not set up', tone: 'neutral' }}
-                detail={p.name === MAILBOX_GOOGLE ? 'This workspace has no Google app for agents yet'
+                detail={p.name === MAILBOX_GOOGLE ? 'This workspace has no Google (AI) app yet'
                   : 'Not set up for this workspace'}
                 action={
                   canSetUp && workspace ? (

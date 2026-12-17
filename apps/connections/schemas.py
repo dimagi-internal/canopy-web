@@ -284,7 +284,7 @@ class ConnectionAppOut(StrictModel):
                     "never stands in for the other); empty for one whose single app serves both. Pass it as "
                     "`?audience=` to change or remove this app.")
     title: str = Field(description="The provider's display name, with the audience when it has one "
-                                   "(\"Google for agents\").")
+                                   "(\"Google (AI)\").")
     configured: bool = Field(description="A client id and secret are saved, so its audience can connect.")
     registers_itself: bool = Field(
         default=False, description="canopy registers this provider's OAuth client itself the first time someone "
