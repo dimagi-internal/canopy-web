@@ -18,6 +18,12 @@ Playwright boots two servers itself (`webServer` in `playwright.config.ts`):
 `e2e/global-setup.ts` turns the minted session key into a Playwright `storageState`
 cookie, so requests are authenticated exactly like a logged-in user (CSRF included).
 
+Specs import `test` and `expect` from `e2e/fixtures.ts`, which also holds what they share:
+the API with CSRF (`api`), seeded sign-ins (`sessionCookie`, `signedIn`, whose contexts close
+with the test), the virtual authenticator, and `seeded`, which gives a retry its own copy of a
+person the first attempt changed. The flake policy (one retry in CI, flaky never blocks,
+`@quarantine`, the `flaky-test` issues) is in `docs/architecture/testing.md` § Browser suite.
+
 ## Chat with a runner (`chat-runner.spec.ts`)
 
 Chat sends queue real turns (`CHAT_STUB_EXECUTOR=False`), and **`e2e/fake_runner.py`**
@@ -57,7 +63,8 @@ is a passkey that can hold a vault key; `hasPrf: false` signs but gives no PRF o
 credential can move between the two (`passkeyStopsGivingPrf`), but its PRF output does not
 survive the move, so nothing can reopen a PRF seal in another authenticator.
 
-Each scenario has its own person from `seed.py`, because each replaces their key. They start
+Each scenario has its own person from `seed.py`, because each replaces their key (and a
+copy, `<name>-r1`, for a retry). They start
 with a key sealed by a passphrase nobody knows (random ciphertext of the real shape), so the
 old key genuinely cannot be opened, and also cannot be used to test carrying conversations
 over. Registering a passkey counts as a step-up for that session, so each person has a second

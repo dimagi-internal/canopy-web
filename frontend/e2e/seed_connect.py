@@ -61,8 +61,13 @@ def _mint(u):
 
 
 # (person, agent slug, agent name, how their key starts)
-PEOPLE = [("connect-ok", "eva", "Eva", "known"), ("connect-retry", "iris", "Iris", "known"),
-          ("connect-noprf", "bea", "Bea", "lost")]
+SCENARIOS = [("connect-ok", "eva", "Eva", "known"), ("connect-retry", "iris", "Iris", "known"),
+             ("connect-noprf", "bea", "Bea", "lost")]
+# A copy of each for every attempt a test may make (fixtures.ts `seeded`): the first attempt
+# connects Eva, so a retry connects `eva-r1` as `connect-ok-r1`.
+SEEDED_ATTEMPTS = 2
+PEOPLE = [(name + sfx, slug + sfx, title, start) for r in range(SEEDED_ATTEMPTS) for sfx in ["" if r == 0 else f"-r{r}"]
+          for name, slug, title, start in SCENARIOS]
 auth = os.path.join("frontend", "e2e", ".auth")
 os.makedirs(auth, exist_ok=True)
 for name, slug, title, start in PEOPLE:

@@ -856,13 +856,25 @@ jobs:
   # a real Claude transcript, rows shipped with canopy_transcript). It covers
   # what unit tests cannot see: the reply arriving once and in order, the view
   # at the newest row, a finished turn that stops saying it is working, history
-  # that survives a dropped connection. Not yet behind a required gate.
-  # Also runs vault-new-key: real passkey ceremonies, with a virtual authenticator.
+  # that survives a dropped connection. Also vault-new-key and agent-connect (real
+  # passkey ceremonies, a virtual authenticator) and bundle-pages.
+  #
+  # `Browser suite (chat)` is a REQUIRED check (the `main protection` ruleset), so
+  # the flake policy decides what reaches the merge queue's verdict
+  # (docs/architecture/testing.md § Browser suite): a failed test gets one retry
+  # (playwright.config.ts); failing then passing is FLAKY and does not fail the
+  # job, failing every attempt does. `e2e/ci_report.py` gives the verdict from the
+  # JSON report, so a test tagged `@quarantine` runs but never blocks, writes the
+  # job summary, and files each flaky test as a `flaky-test` issue (hence
+  # `issues: write`). The run step itself never fails: the verdict step does.
   test-e2e-chat:
     name: Browser suite (chat)
     if: github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
+      issues: write
     services:
       postgres:
         image: pgvector/pgvector:pg18
@@ -892,9 +904,18 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
+      # `--with-deps` installs Chromium's system packages with apt, whose mirror
+      # sometimes drops a fetch: try three times before calling it a failure.
       - name: Install dependencies
         working-directory: frontend
-        run: npm ci && npx playwright install --with-deps chromium
+        run: |
+          npm ci
+          for attempt in 1 2 3; do
+            npx playwright install --with-deps chromium && exit 0
+            echo "::warning::playwright install failed (attempt $attempt of 3)"
+            sleep 20
+          done
+          exit 1
 
       # Its own step, so the migrations (500+) are not counted against the
       # suite's server start-up limit and their output is in the log. The
@@ -907,19 +928,36 @@ jobs:
         run: uv run python manage.py migrate --noinput
 
       - name: Run the chat browser suite
+        id: run
         working-directory: frontend
         env:
           E2E_DATABASE_URL: postgres://e2e:e2e@127.0.0.1:5432/canopy_e2e
           E2E_SERVER_TIMEOUT: "300000"
-        run: npx playwright test e2e/chat-runner.spec.ts e2e/vault-new-key.spec.ts e2e/agent-connect.spec.ts e2e/bundle-pages.spec.ts --project=desktop
+        run: |
+          set +e
+          npx playwright test e2e/chat-runner.spec.ts e2e/vault-new-key.spec.ts e2e/agent-connect.spec.ts e2e/bundle-pages.spec.ts --project=desktop
+          echo "exit=$?" >> "$GITHUB_OUTPUT"
 
-      - name: Keep the traces of a failure
-        if: failure()
+      # The job's verdict: fails on a test that failed every attempt (quarantined
+      # ones aside), an error outside any test, or nothing having run.
+      - name: Verdict, summary and flaky-test issues
+        id: verdict
+        if: steps.run.outcome == 'success'
+        working-directory: frontend
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 e2e/ci_report.py e2e-report/results.json --exit-code "${{ steps.run.outputs.exit }}" --issues
+
+      - name: Keep the report and traces of a failure or a flake
+        if: always() && (failure() || steps.verdict.outputs.flaky == 'true')
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-chat-traces
-          path: frontend/test-results/
-          retention-days: 7
+          name: e2e-report
+          path: |
+            frontend/e2e-report/
+            frontend/test-results/
+          retention-days: 14
 
   test-frontend:
     name: Frontend tests (${{ matrix.shard }}/2)

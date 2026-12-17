@@ -295,9 +295,13 @@ def _b64u(n):
     return base64.urlsafe_b64encode(os.urandom(n)).rstrip(b"=").decode()
 
 
+# A copy of each for every attempt a test may make (fixtures.ts `seeded`): a retry runs on
+# `<name>-r1`, since the first attempt has already replaced `<name>`'s key.
+SEEDED_ATTEMPTS = 2
 _lost_jwk = {"kty": "EC", "crv": "P-256", "x": _b64u(32), "y": _b64u(32)}
 vault_sessions = {}
-for _name in ("vault-lost", "vault-noprf", "vault-prf", "vault-conversation", "vault-wrong"):
+for _name in [_n + ("" if _r == 0 else f"-r{_r}") for _r in range(SEEDED_ATTEMPTS)
+              for _n in ("vault-lost", "vault-noprf", "vault-prf", "vault-conversation", "vault-wrong")]:
     _person, _ = User.objects.get_or_create(username=f"e2e-{_name}", defaults={"email": f"e2e-{_name}@dimagi.com"})
     if ws is not None:
         wsvc.ensure_member(ws, _person)
@@ -312,16 +316,18 @@ for _name in ("vault-lost", "vault-noprf", "vault-prf", "vault-conversation", "v
     # Their later visit: registering a passkey counts as a step-up for that session.
     vault_sessions[f"{_name}-later"] = _mint(_person)
 
-# One private conversation the "vault-conversation" person holds a copy of.
-_private = CanopySession.objects.create(
-    workspace=ws, agent=_hal, title="A private conversation", status=CanopySession.ACTIVE,
-    origin=CanopySession.ORIGIN_WEB, created_by=User.objects.get(username="e2e-vault-conversation"),
-)
-SessionKey.objects.create(session=_private, conversation=_private.id, public_jwk=_lost_jwk)
-SessionKeyWrap.objects.create(
-    session=_private, user=_private.created_by, recipient_jkt=_b64u(32),
-    wrap={"alg": "ecdh-es", "epk": _lost_jwk, "n": _b64u(12), "ct": _b64u(48)},
-)
+# One private conversation each "vault-conversation" person holds a copy of.
+for _r in range(SEEDED_ATTEMPTS):
+    _private = CanopySession.objects.create(
+        workspace=ws, agent=_hal, title="A private conversation", status=CanopySession.ACTIVE,
+        origin=CanopySession.ORIGIN_WEB,
+        created_by=User.objects.get(username="e2e-vault-conversation" + ("" if _r == 0 else f"-r{_r}")),
+    )
+    SessionKey.objects.create(session=_private, conversation=_private.id, public_jwk=_lost_jwk)
+    SessionKeyWrap.objects.create(
+        session=_private, user=_private.created_by, recipient_jkt=_b64u(32),
+        wrap={"alg": "ecdh-es", "epk": _lost_jwk, "n": _b64u(12), "ct": _b64u(48)},
+    )
 
 os.makedirs("frontend/e2e/.auth", exist_ok=True)
 for _name, _key in vault_sessions.items():

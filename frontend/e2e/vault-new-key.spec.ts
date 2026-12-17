@@ -1,31 +1,19 @@
-import fs from 'fs'
-import path from 'path'
-import { fileURLToPath } from 'url'
-import { expect, test, type Browser, type CDPSession, type Page } from '@playwright/test'
+import { expect, passkeyStopsGivingPrf, seeded, sessionCookie, test, withAuthenticator } from './fixtures'
+import type { BrowserContext, Page } from '@playwright/test'
 
 // "Create a new vault key" as a person meets it: real API, real crypto in the browser,
 // real passkey ceremonies against a Chromium virtual authenticator. Each scenario has
-// its own person (seed.py) who already holds a key sealed by a passphrase nobody knows.
-// `hasPrf: false` behaves like a password manager's passkey: it signs, but gives no PRF
-// output, so it cannot hold a vault key.
+// its own person (seed.py) who already holds a key sealed by a passphrase nobody knows,
+// and a copy of them for a retry (`seeded`), since each replaces their key.
 
-const here = path.dirname(fileURLToPath(import.meta.url))
 const NEW_PASSPHRASE = 'a new passphrase for e2e'
 const ANOTHER_PASSPHRASE = 'yet another passphrase e2e'
 const WELL_FORMED_SECRET_KEY = 'CV1-0000-0000-0000-0000-0000-0000-00'
 const WAY_OUT = 'Lost your passphrase or Secret Key? Create a new vault key'
 
-const sessionCookie = (file: string) => ({
-  name: 'sessionid', value: fs.readFileSync(path.join(here, '.auth', `${file}.txt`), 'utf8').trim(),
-  domain: 'localhost', path: '/', expires: Math.floor(Date.now() / 1000) + 86400,
-  httpOnly: true, secure: false, sameSite: 'Lax' as const,
-})
-
-async function person(browser: Browser, name: string, { prf }: { prf: boolean | null }): Promise<Page> {
-  const context = await browser.newContext({
-    baseURL: 'http://localhost:3000',
-    storageState: { cookies: [sessionCookie(name)], origins: [] },
-  })
+async function person(signedIn: (file: string) => Promise<BrowserContext>, name: string,
+  { prf }: { prf: boolean | null }): Promise<Page> {
+  const context = await signedIn(name)
   // Whether the unlock prompt EVER appeared, however briefly: the promise under test is
   // that the old key is never asked for, which a check at the end would miss.
   await context.addInitScript(() => {
@@ -34,32 +22,8 @@ async function person(browser: Browser, name: string, { prf }: { prf: boolean | 
     }).observe(document, { childList: true, subtree: true })
   })
   const page = await context.newPage()
-  if (prf !== null) {
-    const cdp = await context.newCDPSession(page)
-    await cdp.send('WebAuthn.enable')
-    authenticators.set(page, { cdp, id: await addAuthenticator(cdp, prf) })
-  }
+  if (prf !== null) await withAuthenticator(page, prf)
   return page
-}
-
-const authenticators = new WeakMap<Page, { cdp: CDPSession; id: string }>()
-
-async function addAuthenticator(cdp: CDPSession, prf: boolean): Promise<string> {
-  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: {
-    protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true,
-    hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: prf,
-  } })
-  return authenticatorId
-}
-
-/** The same passkey, now giving no PRF output: it said it could at registration, or never
- *  said (a password manager's), so only an actual unlock finds out. */
-async function passkeyStopsGivingPrf(page: Page) {
-  const { cdp, id } = authenticators.get(page)!
-  const { credentials } = await cdp.send('WebAuthn.getCredentials', { authenticatorId: id })
-  await cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId: id })
-  const next = await addAuthenticator(cdp, false)
-  for (const credential of credentials) await cdp.send('WebAuthn.addCredential', { authenticatorId: next, credential })
 }
 
 /** They registered a passkey some time ago. Registering counts as a step-up for that
@@ -123,10 +87,11 @@ async function answerUnlock(page: Page, passphrase: string, secretKey: string) {
   await page.getByTestId('vault-unlock-passphrase').click()
 }
 
-test('lost everything, with a passkey that said it has no PRF: a new passphrase and Secret Key that really open it', async ({ browser }) => {
+test('lost everything, with a passkey that said it has no PRF: a new passphrase and Secret Key that really open it', async ({ signedIn }) => {
   test.setTimeout(60_000)
-  const page = await person(browser, 'vault-lost', { prf: false })
-  await hasPasskeyFromBefore(page, 'vault-lost')
+  const name = seeded('vault-lost')
+  const page = await person(signedIn, name, { prf: false })
+  await hasPasskeyFromBefore(page, name)
   await openNewKeyScreen(page)
   await cannotUnlockCurrentKey(page)
 
@@ -158,10 +123,11 @@ test('lost everything, with a passkey that said it has no PRF: a new passphrase 
   expect(next).not.toBe(secretKey)
 })
 
-test('a passkey that turns out to give no PRF: the screen moves to a new passphrase, never to the old key', async ({ browser }) => {
+test('a passkey that turns out to give no PRF: the screen moves to a new passphrase, never to the old key', async ({ signedIn }) => {
   test.setTimeout(60_000)
-  const page = await person(browser, 'vault-noprf', { prf: true })
-  await hasPasskeyFromBefore(page, 'vault-noprf')
+  const name = seeded('vault-noprf')
+  const page = await person(signedIn, name, { prf: true })
+  await hasPasskeyFromBefore(page, name)
   await passkeyStopsGivingPrf(page)
   await openNewKeyScreen(page)
   await cannotUnlockCurrentKey(page)
@@ -179,10 +145,11 @@ test('a passkey that turns out to give no PRF: the screen moves to a new passphr
   expect(await sawUnlock(page)).toBe(false)
 })
 
-test('a passkey with PRF: the new key is sealed to it, and that passkey opens it', async ({ browser }) => {
+test('a passkey with PRF: the new key is sealed to it, and that passkey opens it', async ({ signedIn }) => {
   test.setTimeout(60_000)
-  const page = await person(browser, 'vault-prf', { prf: true })
-  await hasPasskeyFromBefore(page, 'vault-prf')
+  const name = seeded('vault-prf')
+  const page = await person(signedIn, name, { prf: true })
+  await hasPasskeyFromBefore(page, name)
   await openNewKeyScreen(page)
   await cannotUnlockCurrentKey(page)
   await expect(page.getByTestId('new-key-passphrase')).toBeHidden()
@@ -201,10 +168,11 @@ test('a passkey with PRF: the new key is sealed to it, and that passkey opens it
   await expect(page.getByTestId('vault-key-error')).toBeHidden()
 })
 
-test('holding a private conversation: the person chooses, and "I can’t unlock it" never asks for the old key', async ({ browser }) => {
+test('holding a private conversation: the person chooses, and "I can’t unlock it" never asks for the old key', async ({ signedIn }) => {
   test.setTimeout(60_000)
-  const page = await person(browser, 'vault-conversation', { prf: true })
-  await hasPasskeyFromBefore(page, 'vault-conversation')
+  const name = seeded('vault-conversation')
+  const page = await person(signedIn, name, { prf: true })
+  await hasPasskeyFromBefore(page, name)
   await openNewKeyScreen(page)
 
   const asks = page.getByTestId('new-key-conversations')
@@ -222,8 +190,9 @@ test('holding a private conversation: the person chooses, and "I can’t unlock 
   expect(await sawUnlock(page)).toBe(false)
 })
 
-test('the wrong passphrase points to the screen, and the link in the prompt opens it', async ({ browser }) => {
-  const page = await person(browser, 'vault-wrong', { prf: null })
+test('the wrong passphrase points to the screen, and the link in the prompt opens it', async ({ signedIn }) => {
+  const name = seeded('vault-wrong')
+  const page = await person(signedIn, name, { prf: null })
   await page.goto('/settings#vault-key')
   await startPassphraseChange(page)
   await answerUnlock(page, 'this is not the passphrase', WELL_FORMED_SECRET_KEY)
