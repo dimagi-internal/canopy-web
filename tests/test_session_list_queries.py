@@ -194,3 +194,90 @@ def test_a_list_row_reads_no_column_the_list_leaves_behind(world, monkeypatch):
         RunnerBinding.objects.create(session=s, runner=world["gone"], session_key=f"k{i}", thread_key=f"t{i}")
     many, _ = _list(world["jj"], "/api/me/sessions/")
     assert many == many_before and not lazy, (many_before, many, lazy)
+
+
+@pytest.mark.parametrize("path", ["/api/me/sessions/", "/api/me/sessions/?reply=true", "/api/canopy-sessions/search"])
+def test_the_pages_write_and_move_checks_do_not_rebuild_the_read_rule(world, path, monkeypatch):
+    """Prod: `SELECT canopy_sessions_session[id]@access.py:940<access.py:1173` (`readable_ids` under
+    `movable_ids`) at 551ms, and again under `writable_ids` for each organisation. The page was
+    already read through the rule (`access.mark_listed_readable`), so neither builds it again.
+    The answers stay `may_move` / `can_write`'s, row by row."""
+    from apps.canopy_sessions import access
+    from apps.canopy_sessions.models import RunnerBinding
+    from apps.harness.models import RunnerAdmin
+
+    other = get_user_model().objects.create_user(username="o", email="o@dimagi.com")
+    box = Runner.objects.create(name="box", kind=Runner.CLOUD, host="box", owner=other, workspace=world["ws"],
+                                status=Runner.ONLINE, last_heartbeat_at=timezone.now())
+    RunnerAdmin.objects.create(runner=box, user=world["jj"])
+    for i in range(4):
+        s = Session.objects.create(workspace=world["ws"], agent=world["agent"], title=f"d{i}",
+                                   origin=Session.ORIGIN_RUNNER, created_by=None if i % 2 else world["jj"])
+        RunnerBinding.objects.create(session=s, runner=box, session_key=f"d{i}", thread_key=f"d{i}", host=box.host)
+    c = Client()
+    c.force_login(world["jj"])
+    c.get(path)  # warm the session
+    asked = []
+    real = access.readable_ids
+    monkeypatch.setattr(access, "readable_ids", lambda *a, **kw: asked.append(a) or real(*a, **kw))
+    resp = c.get(path)
+    assert resp.status_code == 200
+    assert not asked, asked
+    body = resp.json()
+    rows = body["sessions"] if isinstance(body, dict) else body
+    assert rows
+    for r in rows:
+        s = Session.objects.get(pk=r["id"])
+        assert r["can_transfer"] == access.may_move(world["jj"], s), r["title"]
+
+
+def test_the_page_marks_are_only_read_for_the_viewer_they_were_made_for(world):
+    """A mark made for one person (`mark_listed_readable`) never answers for another."""
+    from apps.canopy_sessions import access
+
+    other = get_user_model().objects.create_user(username="o2", email="o2@dimagi.com")
+    WorkspaceMembership.objects.create(workspace=world["ws"], user=other, role=WorkspaceMembership.EDITOR)
+    s = _session(world, 0, world["live"])
+    rows = access.mark_listed_readable(world["jj"], [s])
+    assert access._readable_among(world["jj"], rows) == {s.pk}
+    assert access._readable_among(other, rows) == access.readable_ids(other, [s.pk])
+
+
+def test_the_list_reads_the_callers_guest_standing_once(world):
+    """`wsvc.guest_scopes` is asked by every build of the read rule (`access._guest_app_q`): once
+    per request, not once per build."""
+    for i in range(3):
+        _session(world, i, world["live"])
+    _, _ = _list(world["jj"])
+    c = Client()
+    c.force_login(world["jj"])
+    c.get("/api/me/sessions/?reply=true")
+    with CaptureQueriesContext(connection) as ctx:
+        assert c.get("/api/me/sessions/?reply=true").status_code == 200
+    guest = [q for q in ctx.captured_queries
+             if 'FROM "workspaces_workspacemembership"' in q["sql"] and "'guest'" in q["sql"]
+             and '"scope"' in q["sql"]]
+    assert len(guest) <= 1, len(guest)
+
+
+@pytest.mark.parametrize("base", ["/api/me/sessions/", "/api/canopy-sessions/"])
+def test_a_row_the_limit_cuts_is_never_built(world, base, monkeypatch):
+    """Prod built and validated ~300 rows to send 200. The page is ranked first and clamped, and
+    only what is sent goes through `session_out` — in the same order the whole list has."""
+    from apps.canopy_sessions import api_read
+
+    for i in range(6):
+        _session(world, i, world["live"] if i % 2 else world["gone"])
+    c = Client()
+    c.force_login(world["jj"])
+    whole = [r["id"] for r in c.get(base).json()]
+    built = []
+    real = api_read.session_out
+    monkeypatch.setattr(api_read, "session_out", lambda s, **kw: built.append(s.pk) or real(s, **kw))
+    for reply in ("", "&reply=true"):
+        built.clear()
+        rows = c.get(f"{base}?limit=2{reply}").json()
+        assert [r["id"] for r in rows] == whole[:2]
+        assert len(built) == 2, built
+    assert [r["running"] for r in c.get(base).json()] == sorted(
+        (r["running"] for r in c.get(base).json()), reverse=True)

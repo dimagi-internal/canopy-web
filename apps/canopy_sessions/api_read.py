@@ -146,36 +146,63 @@ def list_sessions(
                               handoff_stale=handoff_stale),
     ).order_by("-created_at")
 
+    return _rows_out(_ranked(rows, request.user, reply=reply)[: clamp_limit(limit)], request.user, reply=reply)
+
+
+def _ranked(rows, viewer, *, reply: bool) -> list:
+    """The list's queryset read and put in the list's order, not yet built into rows.
+
+    Waiting first, then running, then genuinely-most-recent: last_activity_at,
+    not created_at, under which a dead repo and a live one "created" in the
+    same report sweep interleave arbitrarily. The client can re-group by
+    project — this is the default order.
+
+    `waiting_on_you` outranks both because activity ordering actively BURIES
+    it: a session stops writing the moment it asks, so the longer somebody has
+    been kept waiting the further down it sinks, and the row you can actually
+    do something about ends up below a dozen you cannot. Same trap the runner
+    side avoids by reading the question for every session rather than the top
+    K — this is that trap one layer up.
+
+    The caller clamps AFTER this sort, never as a queryset slice: the queryset is
+    ordered by -created_at, so slicing it could drop the running session this sort
+    exists to float. It clamps BEFORE `_rows_out`, so a row cut by `limit` is never
+    built or validated."""
     # Every row says which mode drove it — the list shows it on each card, so an
     # auto session that just ran and a manual one waiting on you can be told apart.
     rows = session_state.with_state(transcript_read.with_driving_turn(slim_for_list(rows, reply=reply)))
     if reply:
+        rows = transcript_read.with_last_reply(rows)
+    rows = session_state.prime_working_runners(_marked(rows, viewer))
+    for s in rows:
+        s._rank = _session_order(s)
+    rows.sort(key=lambda s: s._rank)
+    return rows
+
+
+def _rows_out(rows, viewer, *, reply: bool) -> list[dict]:
+    """`session_out` for an already ranked and clamped page."""
+    if reply:
         # The feed's verdict asks, per row, whether you may act in it: read once here.
-        rows = mark_writable(transcript_read.with_last_reply(rows), request.user)
-    out = [session_out(s, reply=reply, viewer=request.user)
-           for s in session_state.prime_working_runners(
-               mark_transferable(mark_brain_only(mark_started_by_you(mark_people_in(rows, request.user), request.user),
-                                                 request.user), request.user))]
-    # Waiting first, then running, then genuinely-most-recent: last_activity_at,
-    # not created_at, under which a dead repo and a live one "created" in the
-    # same report sweep interleave arbitrarily. The client can re-group by
-    # project — this is the default order.
-    #
-    # `waiting_on_you` outranks both because activity ordering actively BURIES
-    # it: a session stops writing the moment it asks, so the longer somebody has
-    # been kept waiting the further down it sinks, and the row you can actually
-    # do something about ends up below a dozen you cannot. Same trap the runner
-    # side avoids by reading the question for every session rather than the top
-    # K — this is that trap one layer up.
-    out.sort(key=_list_order)
-    # Clamp AFTER the sort, never as a queryset slice: the queryset is ordered by
-    # -created_at, so slicing it could drop the running session this sort exists to
-    # float. `state=active` already bounds the set; this is a payload backstop.
-    return out[: clamp_limit(limit)]
+        rows = mark_writable(rows, viewer)
+    return [session_out(s, reply=reply, viewer=viewer) for s in mark_transferable(rows, viewer)]
 
 
-def _list_order(r):
-    return (not r["waiting_on_you"], not r["running"], -(r["last_activity_at"].timestamp()))
+def _session_order(s) -> tuple:
+    """Where a session goes in the list, read before its row is built: the same three answers
+    `session_out` gives for `waiting_on_you`, `running` and `last_activity_at`."""
+    binding = getattr(s, "runner_binding", None)
+    running = session_state.turn_in_flight(s, binding) or session_state.engine_running(binding)
+    return (serializers.pending_menu(s) is None, not running,
+            -(transcript_read.last_activity_at(s, binding).timestamp()))
+
+
+def _marked(rows, viewer) -> list:
+    """A page of `_filtered_sessions` told, once for the page, who is in each, who started it,
+    whether `viewer` reads it only through the brain, and so whether they read it at all without
+    it (`access.mark_listed_readable`: the write and move checks then skip the rule)."""
+    rows = mark_brain_only(mark_started_by_you(mark_people_in(rows, viewer), viewer), viewer)
+    return access.mark_listed_readable(viewer, rows)
 
 
 @me_router.get("/sessions/", response=list[SessionOut], summary="Your sessions, across every workspace you are in")
@@ -188,10 +215,13 @@ def list_my_sessions(request: HttpRequest, state: SessionState = "active", limit
     call. Same order — waiting on you, then running, then newest — and the same
     `state`, `reply`, `q` and `limit` (≤ 500)."""
     with access.read_once():  # a read: the caller's rule is built once, not per organisation
-        out = wsvc.each_organisation(request, lambda: list_sessions(request, state=state, limit=limit, reply=reply,
-                                                                    q=q))
-    out.sort(key=_list_order)
-    return out[: clamp_limit(limit)]
+        # Each organisation ranked, then the lot merged and clamped, and only then built:
+        # a row `limit` cuts is never serialised.
+        ranked = wsvc.each_organisation(request, lambda: _ranked(
+            _filtered_sessions(request, state=state, q=q, lineage=LineageFilter()).order_by("-created_at"),
+            request.user, reply=reply))
+        ranked.sort(key=lambda s: s._rank)
+        return _rows_out(ranked[: clamp_limit(limit)], request.user, reply=reply)
 
 
 def _encode_cursor(activity: dt.datetime, session_id: uuid.UUID) -> str:
@@ -288,9 +318,7 @@ def _search_page(request, *, cursor, limit, state, q, repo, since, until, source
     return {
         "sessions": [session_out(s, viewer=request.user)
                      for s in session_state.prime_working_runners(
-                         mark_transferable(mark_brain_only(mark_started_by_you(mark_people_in(page, request.user),
-                                                                               request.user), request.user),
-                                           request.user))],
+                         mark_transferable(_marked(page, request.user), request.user))],
         "next_cursor": _encode_cursor(page[-1]._activity, page[-1].id) if more else None,
     }
 

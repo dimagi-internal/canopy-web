@@ -154,6 +154,8 @@ def mark_writable(rows, viewer) -> list:
     mine = access.writable_ids(viewer, rows) if viewer is not None else set()
     for s in rows:
         s._writable = s.pk in mine
+        if viewer is not None:
+            s._writable_by = (viewer.pk, s._writable)  # `access.movable_ids` reads it for the same page
     return rows
 
 
