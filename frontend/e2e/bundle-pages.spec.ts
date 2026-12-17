@@ -1,22 +1,9 @@
-import { expect, test, type Page } from '@playwright/test'
+import { api, expect, test } from './fixtures'
 
 // A workspace app's BUNDLE page (apps/workspace_apps/bundles.py): plain HTML + JS files, uploaded with
 // the app, drawn in canopy's sandbox with canopy's client injected. This drives the real thing: the
 // page's own script writes and reads through `canopy.app` (the bridge to the canopy page), its
 // sandbox refuses the network, eval and storage, and `canopy.open` moves to another page of the app.
-// `/api/csrf/` sets Django's CSRF cookie; a write needs it echoed back.
-const csrf = async (page: Page) => {
-  await page.request.get('/api/csrf/')
-  return (await page.context().cookies()).find((c) => c.name === 'csrftoken')?.value ?? ''
-}
-
-async function api(page: Page, method: 'POST' | 'DELETE', url: string, data?: unknown) {
-  const res = await page.request.fetch(url, {
-    method, data, headers: { 'X-CSRFToken': await csrf(page), 'Content-Type': 'application/json' },
-  })
-  expect(res.ok(), `${method} ${url}: ${await res.text()}`).toBeTruthy()
-  return res.status() === 204 ? null : res.json()
-}
 
 const BOARD_JS = `
 const out = (id, text) => { document.getElementById(id).textContent = text }

@@ -1,7 +1,5 @@
-import fs from 'fs'
-import path from 'path'
-import { fileURLToPath } from 'url'
-import { expect, test, type APIRequestContext, type Browser, type CDPSession, type Page, type Route } from '@playwright/test'
+import { expect, passkeyStopsGivingPrf, readAuth, seeded, sessionCookie, test, withAuthenticator } from './fixtures'
+import type { APIRequestContext, BrowserContext, Page, Route } from '@playwright/test'
 
 // An admin connects an AGENT to Salesforce from the agent's External accounts tab, as a person
 // meets it: the Connect tap opens their vault key (a real passkey ceremony against a Chromium
@@ -17,50 +15,17 @@ import { expect, test, type APIRequestContext, type Browser, type CDPSession, ty
 // seed_connect.py gives each scenario its own admin and agent (Eva, Iris, Bea), each agent with one
 // cloud machine. An admin who can finish a connect starts with a vault key sealed by a passphrase
 // and Secret Key, the machine vouched for by that key; the test adds a PRF passkey to it the way a
-// person does under Settings.
+// person does under Settings. A retry runs on the scenario's second copy (`seeded`): admin
+// `connect-ok-r1` connects agent `eva-r1`, signed in as `eva-r1@dimagi-ai.com`.
 
-const here = path.dirname(fileURLToPath(import.meta.url))
 const PASSPHRASE = 'connect e2e passphrase'
 const START = '/auth/connections/salesforce/dimagi/start/'
 const ARRIVAL_REFUSED = "Your browser didn't open the passkey prompt by itself (some phones and password managers only do it after a tap). Tap Try again."
 
-const readAuth = (file: string) => fs.readFileSync(path.join(here, '.auth', `${file}.txt`), 'utf8').trim()
-const sessionCookie = (file: string) => ({
-  name: 'sessionid', value: readAuth(file),
-  domain: 'localhost', path: '/', expires: Math.floor(Date.now() / 1000) + 86400,
-  httpOnly: true, secure: false, sameSite: 'Lax' as const,
-})
-
-const authenticators = new WeakMap<Page, { cdp: CDPSession; id: string }>()
-
-async function addAuthenticator(cdp: CDPSession, prf: boolean): Promise<string> {
-  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: {
-    protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true,
-    hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: prf,
-  } })
-  return authenticatorId
-}
-
-async function admin(browser: Browser, name: string): Promise<Page> {
-  const context = await browser.newContext({
-    baseURL: 'http://localhost:3000',
-    storageState: { cookies: [sessionCookie(name)], origins: [] },
-  })
-  const page = await context.newPage()
-  const cdp = await context.newCDPSession(page)
-  await cdp.send('WebAuthn.enable')
-  authenticators.set(page, { cdp, id: await addAuthenticator(cdp, true) })
+async function admin(signedIn: (file: string) => Promise<BrowserContext>, name: string): Promise<Page> {
+  const page = await (await signedIn(name)).newPage()
+  await withAuthenticator(page, true)
   return page
-}
-
-/** The same passkey, now giving no PRF output (as vault-new-key.spec.ts does it). */
-async function passkeyStopsGivingPrf(page: Page) {
-  const { cdp, id } = authenticators.get(page)!
-  const { credentials } = await cdp.send('WebAuthn.getCredentials', { authenticatorId: id })
-  await cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId: id })
-  const next = await addAuthenticator(cdp, false)
-  for (const credential of credentials) await cdp.send('WebAuthn.addCredential', { authenticatorId: next, credential })
-  authenticators.set(page, { cdp, id: next })
 }
 
 async function registerPasskey(page: Page) {
@@ -126,34 +91,36 @@ const has = (events: Event[], want: Partial<Event['payload']> & { kind: string }
   events.some((e) => e.kind === want.kind && Object.entries(want).every(([k, v]) => k === 'kind'
     || e.payload[k as keyof Event['payload']] === v))
 
-test('connecting Eva: the tap opens the vault key, Salesforce signs her in, and the Connected page stores it for her machine', async ({ browser, request }) => {
+test('connecting Eva: the tap opens the vault key, Salesforce signs her in, and the Connected page stores it for her machine', async ({ signedIn, request }) => {
   test.setTimeout(90_000)
-  const page = await admin(browser, 'connect-ok')
-  await passkeyHoldsVaultKey(page, 'connect-ok')
-  await salesforceSignsIn(page, 'eva')
-  await openAccounts(page, 'eva')
+  const name = seeded('connect-ok')
+  const eva = seeded('eva')
+  const page = await admin(signedIn, name)
+  await passkeyHoldsVaultKey(page, name)
+  await salesforceSignsIn(page, eva)
+  await openAccounts(page, eva)
 
   await page.getByRole('button', { name: 'Connect Salesforce' }).click()
   await page.waitForURL(/\/w\/dimagi\/connections\/[^/]+\/connected/)
   const connected = page.getByTestId('connected')
   await expect(connected.getByRole('status')).toHaveText(
-    'Connected Eva as eva@dimagi-ai.com. Eva can use it now.', { timeout: 30_000 })
-  await expect(connected).toContainText("It's on Eva's machines: eva-cloud.")
+    `Connected Eva as ${eva}@dimagi-ai.com. Eva can use it now.`, { timeout: 30_000 })
+  await expect(connected).toContainText(`It's on Eva's machines: ${eva}-cloud.`)
   await expect(connected.getByRole('heading')).toHaveText('Connected')
   await expect(page.getByRole('alert')).toHaveCount(0)
   // `just_connected` is read once and taken off the address, so a reload never prompts.
   expect(new URL(page.url()).searchParams.has('just_connected')).toBe(false)
 
   // Eva's connections now list it, in force.
-  const list = await (await page.context().request.get('/api/agents/eva/connections')).json()
+  const list = await (await page.context().request.get(`/api/agents/${eva}/connections`)).json()
   const mine = (list.connections as { provider: string; account_label: string; state: string; usable: boolean }[])
     .filter((c) => c.provider === 'salesforce')
   expect(mine).toHaveLength(1)
-  expect(mine[0]).toMatchObject({ account_label: 'eva@dimagi-ai.com', usable: true })
+  expect(mine[0]).toMatchObject({ account_label: `${eva}@dimagi-ai.com`, usable: true })
   expect(mine[0].state).not.toBe('unshared')
 
   await expect.poll(async () => {
-    const events = await connectEvents(request, 'eva')
+    const events = await connectEvents(request, eva)
     return has(events, { kind: 'ok', step: 'preflight', trigger: 'tap' })
       && has(events, { kind: 'ok', step: 'store', trigger: 'arrival' })
   }, { timeout: 10_000 }).toBe(true)
@@ -161,16 +128,18 @@ test('connecting Eva: the tap opens the vault key, Salesforce signs her in, and 
   // Back on the tab, Eva's row is connected.
   await page.getByRole('link', { name: 'Done' }).click()
   await expect(page.getByTestId('agent-connection-provider-salesforce')).toHaveCount(0)
-  await expect(page.getByText('eva@dimagi-ai.com').first()).toBeVisible()
+  await expect(page.getByText(`${eva}@dimagi-ai.com`).first()).toBeVisible()
 })
 
-test("a passkey that gives no PRF: the tap stops before Salesforce and says why", async ({ browser, request }) => {
+test("a passkey that gives no PRF: the tap stops before Salesforce and says why", async ({ signedIn, request }) => {
   test.setTimeout(90_000)
-  const page = await admin(browser, 'connect-noprf')
+  const name = seeded('connect-noprf')
+  const bea = seeded('bea')
+  const page = await admin(signedIn, name)
   // Their only way into the vault key is that passkey: a new key, held by it alone.
   await registerPasskey(page)
   await page.goto('about:blank')
-  await page.context().addCookies([sessionCookie('connect-noprf-later')])
+  await page.context().addCookies([sessionCookie(`${name}-later`)])
   await page.goto('/settings#vault-key')
   await page.reload()
   await page.getByTestId('new-key-open').click()
@@ -183,7 +152,7 @@ test("a passkey that gives no PRF: the tap stops before Salesforce and says why"
 
   const started: string[] = []
   page.on('request', (r) => { if (r.url().includes('/auth/connections/')) started.push(r.url()) })
-  await openAccounts(page, 'bea')
+  await openAccounts(page, bea)
   await page.getByRole('button', { name: 'Connect Salesforce' }).click()
 
   const alert = page.getByTestId('agent-connection-provider-salesforce').getByRole('alert')
@@ -191,19 +160,21 @@ test("a passkey that gives no PRF: the tap stops before Salesforce and says why"
   await expect(alert).toContainText('Your passkey did not open your vault key.')
   await expect(page.getByRole('button', { name: 'Connect Salesforce' })).toBeEnabled()
   expect(started, 'the browser never left for the provider').toEqual([])
-  expect(new URL(page.url()).pathname).toBe('/w/dimagi/agents/bea/settings/accounts')
+  expect(new URL(page.url()).pathname).toBe(`/w/dimagi/agents/${bea}/settings/accounts`)
 
-  await expect.poll(async () => has(await connectEvents(request, 'bea'),
+  await expect.poll(async () => has(await connectEvents(request, bea),
     { kind: 'failed', step: 'preflight', trigger: 'tap' }), { timeout: 10_000 }).toBe(true)
   // Nothing was half-made.
-  const list = await (await page.context().request.get('/api/agents/bea/connections')).json()
+  const list = await (await page.context().request.get(`/api/agents/${bea}/connections`)).json()
   expect(list.connections).toEqual([])
 })
 
-test('the browser will not open the passkey on arrival: the page says so, and Try again connects Iris', async ({ browser, request }) => {
+test('the browser will not open the passkey on arrival: the page says so, and Try again connects Iris', async ({ signedIn, request }) => {
   test.setTimeout(90_000)
-  const page = await admin(browser, 'connect-retry')
-  await passkeyHoldsVaultKey(page, 'connect-retry')
+  const name = seeded('connect-retry')
+  const iris = seeded('iris')
+  const page = await admin(signedIn, name)
+  await passkeyHoldsVaultKey(page, name)
   // What some phones and password managers do: no passkey prompt without a tap on that page. The
   // Connected page's own try is refused once; the Try again tap goes to the real authenticator.
   await page.addInitScript(() => {
@@ -216,31 +187,31 @@ test('the browser will not open the passkey on arrival: the page says so, and Tr
       return Promise.reject(new DOMException('The operation either timed out or was not allowed.', 'NotAllowedError'))
     }
   })
-  await salesforceSignsIn(page, 'iris')
-  await openAccounts(page, 'iris')
+  await salesforceSignsIn(page, iris)
+  await openAccounts(page, iris)
 
   await page.getByRole('button', { name: 'Connect Salesforce' }).click()
   await page.waitForURL(/\/w\/dimagi\/connections\/[^/]+\/connected/)
   const connected = page.getByTestId('connected')
   await expect(connected.getByRole('heading')).toHaveText('Not connected', { timeout: 30_000 })
   await expect(connected.getByRole('status')).toHaveText(
-    "Connecting Iris didn't finish, so Iris can't use iris@dimagi-ai.com.")
+    `Connecting Iris didn't finish, so Iris can't use ${iris}@dimagi-ai.com.`)
   await expect(connected.getByRole('alert')).toHaveText(ARRIVAL_REFUSED)
-  await expect.poll(async () => has(await connectEvents(request, 'iris'),
+  await expect.poll(async () => has(await connectEvents(request, iris),
     { kind: 'cancelled', step: 'unlock', trigger: 'arrival' }), { timeout: 10_000 }).toBe(true)
   // Unfinished: listed for Iris's admins to finish (Not finished), never as connected.
-  const before = await (await page.context().request.get('/api/agents/iris/connections')).json()
+  const before = await (await page.context().request.get(`/api/agents/${iris}/connections`)).json()
   expect((before.connections as { unfinished: boolean; state: string }[]).map((c) => [c.unfinished, c.state]))
     .toEqual([[true, 'unshared']])
 
   await connected.getByRole('button', { name: 'Try again' }).click()
   await expect(connected.getByRole('status')).toHaveText(
-    'Connected Iris as iris@dimagi-ai.com. Iris can use it now.', { timeout: 30_000 })
+    `Connected Iris as ${iris}@dimagi-ai.com. Iris can use it now.`, { timeout: 30_000 })
   await expect(connected.getByRole('heading')).toHaveText('Connected')
   await expect(connected.getByRole('alert')).toHaveCount(0)
-  await expect.poll(async () => has(await connectEvents(request, 'iris'),
+  await expect.poll(async () => has(await connectEvents(request, iris),
     { kind: 'ok', step: 'store', trigger: 'tap' }), { timeout: 10_000 }).toBe(true)
-  const after = await (await page.context().request.get('/api/agents/iris/connections')).json()
+  const after = await (await page.context().request.get(`/api/agents/${iris}/connections`)).json()
   expect((after.connections as { account_label: string; unfinished: boolean }[]).map((c) => [c.account_label, c.unfinished]))
-    .toEqual([['iris@dimagi-ai.com', false]])
+    .toEqual([[`${iris}@dimagi-ai.com`, false]])
 })

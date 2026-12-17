@@ -3,6 +3,14 @@ import { defineConfig, devices } from '@playwright/test'
 // Overridable so the suite can run on a machine where :8000 is already taken
 // (a shared Mac with a second account's dev server on it).
 const API_PORT = process.env.E2E_API_PORT ?? '8000'
+const CI = !!process.env.CI
+
+// The flake policy (docs/architecture/testing.md § Browser suite). In CI a test that fails
+// gets one more try: failing then passing is reported FLAKY and does not fail the run, and
+// failing both times does. The retry runs in a fresh worker; a scenario that changes what
+// it was seeded with takes the next attempt's own seeded copy (`e2e/fixtures.ts`), so
+// raising this means seeding more copies (SEEDED_ATTEMPTS in seed.py and seed_connect.py).
+const RETRIES = CI ? 1 : 0
 
 export default defineConfig({
   testDir: './e2e',
@@ -13,13 +21,19 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   fullyParallel: false,
   workers: 1,
-  retries: 0,
-  reporter: [['list']],
+  retries: RETRIES,
+  // CI also writes JSON for `e2e/ci_report.py` (the verdict, the job summary and the
+  // flaky-test issues) and an HTML report, uploaded with the traces.
+  reporter: CI
+    ? [['list'], ['json', { outputFile: 'e2e-report/results.json' }], ['html', { outputFolder: 'e2e-report/html', open: 'never' }]]
+    : [['list']],
   globalSetup: './e2e/global-setup.ts',
   use: {
     baseURL: 'http://localhost:3000',
     storageState: './e2e/.auth/state.json',
-    trace: 'retain-on-failure',
+    // CI records the retry, so a flaky test's trace shows the attempt that went wrong
+    // again (or right); locally, with no retries, the failed attempt itself.
+    trace: CI ? 'on-first-retry' : 'retain-on-failure',
   },
   // Nothing here has ever been tested at phone width. Phase 2 makes /supervisor
   // an installed PWA, so a layout regression has to fail CI before that lands.

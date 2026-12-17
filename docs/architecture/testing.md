@@ -3,7 +3,7 @@
 ## Frontend tests
 
 The SPA and its packages are tested with vitest (`frontend/vite.config.ts`, `test` block); the
-browser suite under `frontend/e2e/` is Playwright and is not covered here.
+browser suite under `frontend/e2e/` is Playwright: § Browser suite below.
 
 ### Running them
 
@@ -85,3 +85,56 @@ Some tests guard rules for the whole app, and none may be weakened to make a cha
 the design-token ratchet, the UI vocabulary and turn-context words, scoped path literals, the
 data-table convention, the generated-API contract, and every test about permissions,
 refusals, the vault, passkeys or secrets.
+
+## Browser suite
+
+`Browser suite (chat)` (`.github/workflows/ci.yml`, job `test-e2e-chat`) runs the Playwright specs in `frontend/e2e/` that drive a real browser against the real API on Postgres, with `frontend/e2e/fake_runner.py` answering chat turns: `chat-runner.spec.ts`, `vault-new-key.spec.ts`, `agent-connect.spec.ts` and `bundle-pages.spec.ts`. It runs only in the merge queue, and it is one of the three checks the `main protection` ruleset requires, so it decides whether a PR merges. What each spec covers and how its stand-ins work: `frontend/e2e/README.md`.
+
+### What blocks a merge, and what does not
+
+- **A test that fails every attempt blocks.** In CI a failed test is retried once (`frontend/playwright.config.ts`); failing twice is real breakage, or a flake bad enough to fix now.
+- **A flaky test does not block.** Failing and then passing on the retry is reported as flaky and the job passes.
+- **An error outside any test blocks**: a server that never started, a report that was never written, a run in which nothing ran.
+- **A quarantined test never blocks**, whatever it does. It still runs, and its result is in the job summary.
+
+`frontend/e2e/ci_report.py` gives the verdict from Playwright's JSON report; the step that runs Playwright records its exit code and never fails on its own.
+
+### Where flakes are reported
+
+- **The job summary** lists the run's flaky, failed and quarantined tests with their first error.
+- **One open GitHub issue per flaky test**, labelled `flaky-test`, titled `Flaky browser test: <file> › <title>`: opened the first time the test flakes in the queue, and commented on with the run's link every time after. The count of comments is how often it flakes.
+- **The `e2e-report` artifact** (HTML report, JSON, traces) is uploaded whenever the job fails or a test flakes. CI records a trace on the retry; open it with `npx playwright show-trace <trace.zip>`.
+
+A flaky test does not block, so its issue is the only thing that makes anyone look: an open `flaky-test` issue is a bug to fix at its cause (waiting on the wrong signal, a poll whose callback throws, a fixed sleep, state left by another test), not to close as noise.
+
+### Quarantine
+
+To park a test that flakes too often while its fix is under way, tag it:
+
+```ts
+test('the thing it checks', { tag: '@quarantine' }, async ({ page }) => { ... })
+```
+
+A quarantined test must have its `flaky-test` issue (a failing quarantined test comments on it too), and the tag comes off in the PR that fixes it. Quarantine is never a way to merge a change that breaks a test: a test the change broke is fixed in that change.
+
+### Writing a test that survives a retry
+
+The retry runs in a fresh worker against the same database, so a test must not depend on what its first attempt left behind.
+
+- **A test that changes what it was seeded with** (replaces a person's vault key, registers a passkey, connects an agent) runs as `seeded('<name>')` (`frontend/e2e/fixtures.ts`): the first attempt uses `<name>`, the retry its copy `<name>-r1`. `seed.py` and `seed_connect.py` make `SEEDED_ATTEMPTS` copies of each such person; raising the retries means raising it.
+- **A test that makes its own data** (a new chat session, an app with a unique key) needs nothing.
+- **Open extra browser contexts with the `signedIn` fixture**, never a bare `newContext` on the browser: its contexts close when the test ends, where a leaked one keeps its pages polling for every later test in the worker.
+- **Wait on a signal, never a pause**: a web-first assertion, or `expect.poll` on the API. A poll's callback must not throw on a value that is not there yet (read it with `?.`): a throw ends the poll instead of retrying it. `waitForTimeout` stays only where the pause is the scenario (how long a connection is dropped).
+
+The suite runs with one worker: the specs share one database, one API process and one fake runner, which claims turns one at a time, so parallel workers would mostly queue behind it.
+
+### Running it locally
+
+```bash
+cd frontend && npx playwright test e2e/chat-runner.spec.ts --project=desktop
+npx playwright test e2e/vault-new-key.spec.ts --project=desktop --repeat-each=10   # hunting a flake
+CI=1 npx playwright test e2e/bundle-pages.spec.ts --project=desktop                # CI's retries, reporters and traces
+python3 e2e/ci_report.py e2e-report/results.json                                  # CI's verdict on that run
+```
+
+Playwright starts the API (`frontend/e2e/backend.sh`) and the dev server itself. The API runs on Postgres: a throwaway `pgvector/pgvector` container when Docker is up, or `E2E_DATABASE_URL`; SQLite is the last resort, and on it the browser's reads and the runner's writes collide ("database is locked"), so a failure there is not evidence of a flake.

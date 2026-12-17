@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
+import { api, expect, test } from './fixtures'
+import type { Page } from '@playwright/test'
 
 /**
  * A chat with a runner behind it, in a real browser.
@@ -15,19 +16,6 @@ import { expect, test, type Page } from '@playwright/test'
  */
 
 const WS = 'dimagi'
-
-async function csrf(page: Page): Promise<string> {
-  await page.request.get('/api/csrf/')
-  return (await page.context().cookies()).find((c) => c.name === 'csrftoken')?.value ?? ''
-}
-
-async function api(page: Page, method: 'GET' | 'POST', url: string, data?: unknown) {
-  const res = await page.request.fetch(url, {
-    method, data, headers: { 'X-CSRFToken': await csrf(page), 'Content-Type': 'application/json' },
-  })
-  expect(res.ok(), `${method} ${url} → ${res.status()} ${await res.text()}`).toBeTruthy()
-  return res.json()
-}
 
 async function newSession(page: Page): Promise<string> {
   return (await api(page, 'POST', '/api/canopy-sessions/', { agent_slug: 'echo', workspace: WS })).id
@@ -154,6 +142,7 @@ test.describe('chat with a runner', () => {
     await page.getByTestId('menu-load-all').click()
     await expect(transcript(page).getByText('e2e:tools 40 #1', { exact: true })).toHaveCount(1)
 
+    // The outage itself lasts a while: this pause is the scenario, not a wait for something.
     await context.setOffline(true)
     await page.waitForTimeout(1500)
     await context.setOffline(false)
@@ -203,8 +192,12 @@ test.describe('chat with a runner', () => {
     await page.getByTestId('chat-session-menu').click()
     await page.getByTestId('menu-reset').click()
     await expect(page.getByText(/Reset — rebuilding/)).toBeVisible()
-    // Someone else speaks after the rebuild (here through the API, as a Slack reply does).
-    await page.waitForTimeout(2000)
+    // Someone else speaks after the rebuild (here through the API, as a Slack reply does):
+    // once the runner has shipped the dropped rows back, not after a guessed pause.
+    await expect.poll(async () => {
+      const { messages } = await api(page, 'GET', `/api/canopy-sessions/${id}?view=conversation`)
+      return (messages as { plaintext: string }[]).some((m) => m.plaintext.includes('echo: before the reset'))
+    }, { timeout: 20_000 }).toBe(true)
     await sendAndSettle(page, id, 'after the reset')
 
     await expect(transcript(page).getByText('echo: after the reset')).toBeVisible({ timeout: 20_000 })
@@ -233,6 +226,7 @@ test.describe('chat with a runner', () => {
 
     // The same words again, and the connection drops while the agent works on them.
     await sendFromComposer(page, 'e2e:slow 4')
+    // The outage itself lasts a while: this pause is the scenario, not a wait for something.
     await context.setOffline(true)
     await page.waitForTimeout(1500)
     await context.setOffline(false)

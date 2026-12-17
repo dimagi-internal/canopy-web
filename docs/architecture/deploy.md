@@ -133,7 +133,7 @@ A grant canopy needs goes into the role stack, or into the owning stack's `TaskR
 
 ## CI and merging
 
-CI (`.github/workflows/ci.yml`) runs on every PR and in the merge queue; a push to `main` runs only `Backend pytest (PostgreSQL)`, to save the migrated test DB to main's cache (main moves only through the queue, so the pushed commit is the one the queue already passed). Required checks: **Backend tests** (which also verifies `frontend/src/api/generated.ts` is fresh and the `dimagi-canopy` SDK version bump) and **Frontend build** (which also enforces the `canopy-ui`/`canopy-client` version bump).
+CI (`.github/workflows/ci.yml`) runs on every PR and in the merge queue; a push to `main` runs only `Backend pytest (PostgreSQL)`, to save the migrated test DB to main's cache (main moves only through the queue, so the pushed commit is the one the queue already passed). Required checks: **Backend tests** (which also verifies `frontend/src/api/generated.ts` is fresh and the `dimagi-canopy` SDK version bump), **Frontend build** (which also enforces the `canopy-ui`/`canopy-client` version bump) and **Browser suite (chat)** (queue only; a flaky test does not fail it → `docs/architecture/testing.md` § Browser suite).
 
 The full suites run once, in the merge queue, sharded so no job sets the wait alone (`.github/workflows/ci.yml` lists the jobs). On a PR the two required checks are gates over the quick PR-only jobs: `PR fast checks` (ruff, migrations in sync, `generated.ts`, the source-walking ratchets, and the backend test files the PR changed) and `PR frontend checks` (`tsc -b` and `vitest related` on the PR's changed frontend files; the whole vitest suite when `package.json`, the lockfile or a vite/ts config changed; the design-token ratchet always). A queue failure ejects the PR and rebuilds every entry behind it, so whatever a PR can fail on its own belongs in these jobs.
 
@@ -151,7 +151,7 @@ gh pr view <n> --json autoMergeRequest          # confirm it took (non-null)
 
 ### Branch protection: one ruleset
 
-All protection lives in the `main protection` **ruleset**: requires a PR, both CI checks, the merge queue, and blocks deletion/force-push. There is no classic branch protection — don't add any (two sources of `strict` contradict, and the stricter silently wins).
+All protection lives in the `main protection` **ruleset**: requires a PR, the three CI checks, the merge queue, and blocks deletion/force-push. There is no classic branch protection — don't add any (two sources of `strict` contradict, and the stricter silently wins).
 
 - Merge queue parameters: `SQUASH`, `ALLGREEN` grouping, up to 5 entries, no minimum wait — a PR lands once its queue run is green.
 - `strict_required_status_checks_policy` is **off** on purpose: the queue already re-tests the merged result. Don't turn it back on.
