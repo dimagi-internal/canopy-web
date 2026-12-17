@@ -28,6 +28,7 @@ from . import services
 from .credentials import (
     accounts,
     credential_resolve,
+    licenses,
     vault_alerts,
     vault_members,
     workspace_vaults,
@@ -203,7 +204,11 @@ def resolve_agent_credentials(request: HttpRequest, slug: str, refs: str | None 
     rather than silent.
     """
     agent = agent_for_read(request, slug)
-    result = credential_resolve.resolve(request, agent, refs)
+    # Which boxes run the agent and who may hold its vault key are asked per box, per
+    # rule: each owner's licenses and each vault's members read once (as the keeper's
+    # GET does). Nothing here writes either; a change applies from the next request.
+    with licenses.read_once(), vault_members.read_once():
+        result = credential_resolve.resolve(request, agent, refs)
     if isinstance(result, credential_resolve.Refusal):
         raise _credential_refusal(result)
     return AgentCredentialsResolveOut(**result.response_fields())
