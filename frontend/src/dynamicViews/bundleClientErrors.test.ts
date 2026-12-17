@@ -1,19 +1,20 @@
 // @vitest-environment jsdom
+/// <reference types="node" />
 /**
  * canopy's bundle client (apps/workspace_apps/bundle_client.js) reports a bundle page's own
  * script errors to the host, which draws them as a red banner. It must NOT report errors from
  * code that merely runs in the frame: a browser extension's main-world script, which in the
- * sandboxed frame throws "Failed to read the 'localStorage' property…" (canopy-web#3372).
+ * sandboxed frame throws "Failed to read the 'localStorage' property…".
  */
+import { beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const SRC = readFileSync(path.resolve(__dirname, '../../../apps/workspace_apps/bundle_client.js'), 'utf8')
 const STORAGE = "Failed to read the 'localStorage' property from 'Window': The document is sandboxed and lacks the 'allow-same-origin' flag."
 
-let post: ReturnType<typeof vi.spyOn>
-const errors = () => post.mock.calls.map((c) => c[0] as { type: string }).filter((m) => m.type === 'error')
+let post: MockInstance<typeof window.postMessage>
+const errors = () => post.mock.calls.map((c: unknown[]) => c[0] as { type: string }).filter((m: { type: string }) => m.type === 'error')
 
 function fireError(filename: string, message = STORAGE, error?: Error) {
   window.dispatchEvent(new ErrorEvent('error', { filename, message, lineno: 3, colno: 7, error }))
@@ -38,7 +39,7 @@ beforeEach(() => {
 })
 
 describe('bundle client error reporting', () => {
-  it("does not report an extension script's error (the povgrad localStorage banner)", () => {
+  it("does not report an extension script's error (the sandboxed-localStorage banner)", () => {
     fireError('chrome-extension://abcdefghijklmnop/content.js')
     expect(errors()).toEqual([])
     expect(console.warn).toHaveBeenCalled()

@@ -291,9 +291,8 @@
   // Only errors from THIS page's own scripts are the page's to report. The window's `error` and
   // `unhandledrejection` events also fire for code that runs here without being the page's: a
   // browser extension's main-world script (CSP does not stop those), which in this sandboxed,
-  // opaque-origin frame fails as soon as it touches localStorage — the banner Jon saw on
-  // povgrad-library ("Failed to read the 'localStorage' property … sandboxed", canopy-web#3372),
-  // from a bundle that never reads storage. The page's own scripts are this bundle's files and
+  // opaque-origin frame fails as soon as it touches localStorage ("Failed to read the
+  // 'localStorage' property … sandboxed") even when the bundle never reads storage. The page's own scripts are this bundle's files and
   // canopy's client (the CSP allows nothing else), so anything else is logged here, not drawn.
   // Script FILES only: the CSP admits no inline page script or handler attribute, and Chrome
   // attributes injected code that has no URL (an extension's executeScript) to the document,
