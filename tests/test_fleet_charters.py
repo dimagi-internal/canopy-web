@@ -230,3 +230,30 @@ def test_an_agents_aws_vouches_carry_its_organisations_live_charters(world):
 
     fleet_charters.withdraw(c, by=world["org"]["user"], why="withdrawn")
     assert world["org"]["browser"].get("/api/agents/hal/aws-credentials/vouches").json()["charters"] == []
+
+
+def test_the_machines_a_sealed_aws_grant_seals_to_carry_the_trees_charters(world):
+    """The approver's browser seals a grant's session only to machines someone it trusts vouched
+    for. A fleet machine is vouched for by its tree's charter, never per device, so the machines
+    it is handed carry the live charters, the agent's tree, and each signer's vault key while it
+    is still the one that signed; without them a grant is sealed past every fleet box."""
+    from apps.agents import aws_sealed
+
+    assert _approve(world).status_code == 200
+    c = FleetCharter.objects.get()
+    out = aws_sealed.agent_devices(world["hal"])
+    assert out["tree_root"] == "connect"
+    (ch,) = out["charters"]
+    assert ch["statement"] == fleet_charters.msg_of(c) and ch["sig"] == c.sig
+    assert ch["by"] == str(world["org"]["user"].pk) and ch["by_jkt"] == device_keys.thumbprint(world["jwk"])
+    assert ch["by_public_jwk"] == world["jwk"]
+    # The charter names a key the grant may be sealed to: one of the agent's machines.
+    assert c.ecdh_jkt in {r["target"] for r in out["recipients"]}
+
+    # The signer replaced their vault key: nothing to verify the old signature with, so no key.
+    _, other = _signer()
+    UserVaultKeyset.objects.filter(user=world["org"]["user"]).update(public_jwk=other)
+    assert aws_sealed.agent_devices(world["hal"])["charters"][0]["by_public_jwk"] is None
+
+    fleet_charters.withdraw(c, by=world["org"]["user"], why="withdrawn")
+    assert aws_sealed.agent_devices(world["hal"])["charters"] == []
