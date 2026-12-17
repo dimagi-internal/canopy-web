@@ -7,7 +7,14 @@
 #                   [--min 1] [--max 4] [--warm 1] [--agents ace,eva] [--projects canopy-web]
 #                   [--credential-set "jj credentials"] [--volume-size 60]
 #                   [--runners tree:dimagi,tree:marshellis [--remove-tree <ws>]]
+#   ./fleet.sh keys --name dimagi
 #   ./fleet.sh down --name dimagi
+#
+# `keys` gives an approved fleet whose -ecdh stack predates RSA keys its RSA-4096 keys
+# (docs/runbooks/runner-rsa-keys.md), and touches nothing else: not the fleet's own
+# stack, its members, its bounds or its settings. It keeps the stack's tree key slots,
+# prints each new key's fingerprint from KMS and sends the keys to canopy-web, where
+# they wait for your passkey. Running it again changes nothing.
 #
 # `up` builds (or updates) the stack canopy-fleet-<name> and its -ecdh key stack,
 # then asks canopy-web for the fleet with YOUR workbench token and prints the approve
@@ -47,7 +54,7 @@ NAME="" WORKSPACE="" INSTANCE_TYPE="" MIN=1 MAX=4 WARM=1 AGENTS="" PROJECTS="" A
 RUNNERS="" REMOVE_TREES="" VOLUME_SIZE=""
 
 usage() {
-  sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-2}"
 }
 die() { echo "!! $*" >&2; exit 1; }
@@ -71,7 +78,12 @@ while [[ $# -gt 0 ]]; do
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
-[[ "$CMD" == "up" || "$CMD" == "down" ]] || usage
+[[ "$CMD" == "up" || "$CMD" == "down" || "$CMD" == "keys" ]] || usage
+if [[ "$CMD" == "keys" ]]; then
+  # Everything but the name comes from the live stacks: there is nothing to restate.
+  [[ -z "$WORKSPACE$INSTANCE_TYPE$AGENTS$PROJECTS$CREDENTIAL_SET$RUNNERS$REMOVE_TREES$VOLUME_SIZE" ]] \
+    || die "keys takes --name only: it reads everything else from the fleet's stacks"
+fi
 [[ "$NAME" =~ ^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$ ]] || die "--name: a lowercase slug of at most 40 characters"
 (( MIN >= 1 && MIN <= MAX )) || die "--min must be at least 1 and at most --max"
 [[ -z "$VOLUME_SIZE" || "$VOLUME_SIZE" =~ ^[1-9][0-9]*$ ]] || die "--volume-size: a whole number of GiB"
@@ -159,6 +171,8 @@ fi
 FLEET_ID=$(NAME="$NAME" python3 -c 'import json,os,sys
 print(next((f["id"] for f in json.load(open(sys.argv[1]))
             if f["name"] == os.environ["NAME"] and f.get("status") == "active"), ""))' "$TMPC/fleets.json")
+[[ "$CMD" == "up" || -n "$FLEET_ID" ]] \
+  || die "no approved fleet of yours is called $NAME: keys adds keys to an approved fleet (fleet.sh up makes one)"
 if [[ -z "$FLEET_ID" ]]; then
   [[ -n "$WORKSPACE" ]] || die "a new fleet needs --workspace <slug>: the workspace its members serve"
   canopy GET "/api/harness/runner-invitations/check?workspace=${WORKSPACE}" > "$TMPC/check.json"
@@ -194,6 +208,8 @@ PY
   done
   echo ">> runners per member: $RUNNERS (other trees: ${EXTRA_TREES:-none})"
 fi
+# The fleet's own stack, its seed and its members: `up` only. `keys` leaves them as they are.
+if [[ "$CMD" == "up" ]]; then
 INSTANCE_TYPE="${INSTANCE_TYPE:-m7i.xlarge}"
 # Turns one member runs at once — what cloud_runner.py itself works out from RAM
 # (one per 1.5 GiB) — so canopy-web knows what one more member absorbs.
@@ -254,6 +270,7 @@ else
   echo ">> deploying $STACK"
   deploy_group "$MIN" "$WARM"
 fi
+fi  # up only
 ROLE_ARN=$("${AWS[@]}" cloudformation describe-stacks --stack-name "$STACK" \
   --query "Stacks[0].Outputs[?OutputKey=='RoleArn'].OutputValue" --output text)
 
@@ -267,16 +284,24 @@ if "${AWS[@]}" cloudformation describe-stacks --stack-name "${STACK}-ecdh" >/dev
     --query "Stacks[0].Parameters[?starts_with(ParameterKey, 'Runner') && ParameterKey != 'RunnerRoleArn'].[ParameterKey,ParameterValue]" \
     --output text | tr '\t' '=') || die "could not read ${STACK}-ecdh's key slots — nothing was changed; re-run"
 elif grep -q "does not exist" "$TMPC/ecdh.err"; then
+  # `keys` never makes a key stack: a new one would be new ECDH keys, not RSA beside the old.
+  [[ "$CMD" == "keys" ]] && die "${STACK}-ecdh does not exist: keys only adds RSA keys to a fleet's key stack"
   EXISTING_SLOTS=""
 else
   die "could not read ${STACK}-ecdh: $(cat "$TMPC/ecdh.err")"
 fi
 SLOTS=$(EXISTING="$EXISTING_SLOTS" WANT="$EXTRA_TREES" GIVEN="${RUNNERS:+1}" REMOVE="$REMOVE_TREES" \
         python3 fleet_slots.py) || exit 1
+KEYS_PARAM=""
+if [[ "$CMD" == "keys" ]]; then
+  # The trees are the ones the stack already holds a key slot for (unchanged above).
+  EXTRA_TREES=$(echo "$SLOTS" | tr ' ' '\n' | awk -F= 'NF == 2 && $2 != "" {print $2}' | paste -sd' ' -)
+  KEYS_PARAM="RsaKeys=true"
+fi
 echo ">> ECDH key stack ${STACK}-ecdh (only $ROLE_ARN may derive; tree key slots: $SLOTS)"
 # shellcheck disable=SC2086
 "${AWS[@]}" cloudformation deploy --stack-name "${STACK}-ecdh" --template-file ecdh-kms.cfn.yaml \
-  --parameter-overrides "RunnerRoleArn=$ROLE_ARN" $SLOTS --no-fail-on-empty-changeset
+  --parameter-overrides "RunnerRoleArn=$ROLE_ARN" $SLOTS $KEYS_PARAM --no-fail-on-empty-changeset
 ECDH_ARN=$("${AWS[@]}" cloudformation describe-stacks --stack-name "${STACK}-ecdh" \
   --query "Stacks[0].Outputs[?OutputKey=='EcdhKeyArn'].OutputValue" --output text)
 ECDH_DER=$("${AWS[@]}" kms get-public-key --key-id "$ECDH_ARN" --query PublicKey --output text)
@@ -332,6 +357,7 @@ RSA_JWK=""
 if [[ -n "$RSA_JWK" ]]; then
   echo ">> fleet RSA key fingerprint (from KMS): $(rsa_fingerprint_of "$RSA_JWK")"
 else
+  [[ "$CMD" == "keys" ]] && die "${STACK}-ecdh made no RSA key (RsaKeyArn is missing): nothing was sent to canopy-web"
   echo ">> no RSA key in ${STACK}-ecdh yet (a stack from before RSA keys, or RsaKeys=false): the fleet runs on its ECDH key"
 fi
 offer_trees() {  # every other tree: offered to canopy-web, its approve link printed
@@ -387,6 +413,11 @@ if [[ -n "$FLEET_ID" ]]; then
   canopy GET "/api/harness/runner-fleets/${FLEET_ID}" > "$TMPC/fleet.json"
   add_rsa_key
   offer_trees
+  if [[ "$CMD" == "keys" ]]; then
+    echo "==> KEYS. fleet $NAME ($FLEET_ID): its RSA keys are in canopy-web. Approve each where printed above,"
+    echo "    after checking its fingerprint matches the one printed here from KMS. Nothing else was changed."
+    exit 0
+  fi
   canopy PUT "/api/harness/runner-fleets/${FLEET_ID}/size" "{\"min_members\": $MIN, \"max_members\": $MAX}" > /dev/null
   [[ "$(cat "$TMPC/code")" == "200" ]] || die "canopy-web refused the fleet's bounds (HTTP $(cat "$TMPC/code"))"
   echo "==> UP. fleet $NAME ($FLEET_ID), ${MIN}–${MAX} members of $INSTANCE_TYPE, $MEMBER_TURNS turns each"

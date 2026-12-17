@@ -1188,6 +1188,7 @@ aws sso login --profile labs
 # or read a list your other runners already share (Credentials tab → Make a credential set from this list):
 #   ./fleet.sh up --name dimagi --workspace dimagi --credential-set "jj credentials"
 ./fleet.sh up --name dimagi --max 6     # later: update the stack and the bounds; asks nothing
+./fleet.sh keys --name dimagi           # add RSA keys to a fleet made before them; changes nothing else
 ./fleet.sh down --name dimagi           # retire, empty the group (chats move), delete both stacks
 ```
 
