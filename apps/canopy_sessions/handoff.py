@@ -69,6 +69,9 @@ WAIT_COMMAND = (
     '[ -s "$m" ] && break 2; done; sleep 1; done; '
     'cat "$m" 2>/dev/null || echo "NO RESTORE REPORT after 3 minutes"'
 )
+#: Said under every WAIT_COMMAND block. The loop can wait 180 s, longer than the Bash tool's
+#: default 120 s timeout, and canopy's sleep-cap rail refuses a wait that outlives its timeout.
+WAIT_TIMEOUT_NOTE = "Run it with the Bash call's `timeout` set to 200000: it can wait up to 3 minutes.\n\n"
 
 
 # ---- 1. ask ---------------------------------------------------------------
@@ -438,6 +441,7 @@ def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resum
             "into this worktree before you act. Your FIRST command, before anything else, "
             f"reads its report (it waits for it if the restore is still running):\n\n"
             f"```\n{WAIT_COMMAND}\n```\n\n"
+            f"{WAIT_TIMEOUT_NOTE}"
             f"What {source_name} had:\n{describe_work(h.manifest)}\n\n"
             '`"ok": true` in the report means the work here (`git status`, or every file\'s '
             f"checksum for a plain folder) is exactly what it was on "
@@ -740,6 +744,7 @@ def restore_late(h: SessionHandoff, *, user, initiator=None, retried_by=None, re
               f"moved, so the runner now restores it into this session's folder — never over "
               "uncommitted changes or a different file already there. Read its report "
               f"first:\n\n```\n{WAIT_COMMAND}\n```\n\n"
+              f"{WAIT_TIMEOUT_NOTE}"
               f"What {source_name} had:\n{describe_work(h.manifest or {})}\n\n"
               "If the report is not `\"ok\": true`, say what it says and wait.\n")
     h.restore_status, h.restore_report = SessionHandoff.PENDING, None
