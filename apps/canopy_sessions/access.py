@@ -81,6 +81,9 @@ A box with no owner gives the leg to nobody (it fails closed).
 
 from __future__ import annotations
 
+import contextvars
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from django.db.models import Exists, F, Q
@@ -213,7 +216,40 @@ def turn_in_reach(user, turn) -> bool:
     return reach.agent_id is not None and agent is not None and agent.pk == reach.agent_id
 
 
+_legs_once: contextvars.ContextVar[dict | None] = contextvars.ContextVar("session_legs_once", default=None)
+
+
+@contextmanager
+def read_once() -> Iterator[None]:
+    """Inside the block, `visible_session_q` builds each caller's rule once. For a READ-ONLY
+    route that asks it many times (the user-level list asks once per organisation, then
+    again for the rows it marks): each build reads the caller's agents, coaching and
+    learning-mode standing afresh. Nothing is written inside such a route, so nothing the
+    rule reads can change under it; any other route builds it per call, as before. Nests:
+    an inner block reuses the outer one's."""
+    if _legs_once.get() is not None:
+        yield
+        return
+    token = _legs_once.set({})
+    try:
+        yield
+    finally:
+        _legs_once.reset(token)
+
+
 def visible_session_q(user, *, brain: bool = False) -> Q:
+    """`_visible_session_q`, built once per caller inside `read_once`."""
+    memo = _legs_once.get()
+    uid = getattr(user, "pk", None)
+    if memo is None or uid is None:
+        return _visible_session_q(user, brain=brain)
+    key = (uid, brain)
+    if key not in memo:
+        memo[key] = _visible_session_q(user, brain=brain)
+    return memo[key]
+
+
+def _visible_session_q(user, *, brain: bool = False) -> Q:
     """Sessions `user` may read, *within a workspace they already belong to*.
 
     Tenancy is a separate and prior gate (`_visible_slugs`) — this narrows

@@ -69,6 +69,35 @@ def test_the_list_costs_the_same_for_three_sessions_or_twelve(world, path):
     assert many == few, (few, many)
 
 
+@pytest.mark.parametrize("path", ["/api/me/sessions/", "/api/canopy-sessions/search"])
+def test_the_list_builds_the_callers_rule_once(world, path, monkeypatch):
+    """Prod: `18xSELECT agents_agent[user_id]@canopy_sessions/access.py` per list — the rule
+    (`visible_session_q`) rebuilt for every organisation and every row-marking pass, each
+    build re-reading the caller's agents, coaching and learning-mode standing."""
+    from apps.canopy_sessions import access
+
+    for i in range(3):
+        _session(world, i, world["live"])
+    c = Client()
+    c.force_login(world["jj"])
+    c.get(path)  # warm the session
+    built = []
+    real = access._visible_session_q
+    monkeypatch.setattr(access, "_visible_session_q", lambda user, **kw: built.append(kw) or real(user, **kw))
+    assert c.get(path).status_code == 200
+    assert len(built) == len({tuple(sorted(k.items())) for k in built}), built  # once per (caller, brain)
+
+
+def test_outside_a_list_the_rule_is_built_per_call(world):
+    """`read_once` holds the rule only for a read-only route that opens it; anything
+    else (a write that changes what the caller may read) builds it fresh."""
+    from apps.canopy_sessions import access
+
+    assert access.visible_session_q(world["jj"]) is not access.visible_session_q(world["jj"])
+    with access.read_once():
+        assert access.visible_session_q(world["jj"]) is access.visible_session_q(world["jj"])
+
+
 def test_running_is_read_from_the_runner_the_turn_is_on(world):
     on_live = _session(world, 1, world["live"])
     on_gone = _session(world, 2, world["gone"])
