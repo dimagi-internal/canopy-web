@@ -56,8 +56,8 @@ let queue: Beacon[] = []
 /** The template of the page the person is on: the next page view's referrer, and every event's url. */
 let currentTemplate = ''
 let lastPathname: string | null = null
-/** A page view waiting for its navigation to settle. */
-let pending: { template: string; referrer: string } | null = null
+/** A page view waiting for its navigation to settle. `template: null` = a redirect stub. */
+let pending: { template: string | null; referrer: string } | null = null
 let timer: ReturnType<typeof setTimeout> | null = null
 
 /** Turn analytics on for this browser (a config and a user id) or off for good (null). */
@@ -103,7 +103,7 @@ export function templateFromPattern(pattern: string, params: Record<string, stri
 }
 
 interface RouteMatchLike {
-  route: { path?: string }
+  route: { path?: string; handle?: unknown }
   params: Record<string, string | undefined>
 }
 
@@ -177,7 +177,7 @@ function clearTimer(): void {
 export function flushPageview(): void {
   clearTimer()
   const held = pending
-  if (!held) return
+  if (!held || held.template == null) return
   pending = null
   currentTemplate = held.template
   send({ url: held.template, referrer: held.referrer })
@@ -185,8 +185,10 @@ export function flushPageview(): void {
 
 /** One navigation. `pathname` only decides whether this is a new page (a query-only change,
  *  such as an app writing its params into the URL, is not); it is never sent. The view is
- *  sent once the route has settled for `SETTLE_MS`; a redirect hop before then replaces it. */
-export function trackPageview(template: string, pathname: string): void {
+ *  sent once the route has settled for `SETTLE_MS`; a redirect hop before then replaces it.
+ *  A redirect stub (`redirect`) is never a view, however long its redirect takes: it only
+ *  carries the referrer to the page it leads to. */
+export function trackPageview(template: string, pathname: string, redirect = false): void {
   if (pathname === lastPathname) return
   const first = lastPathname == null
   lastPathname = pathname
@@ -196,8 +198,18 @@ export function trackPageview(template: string, pathname: string): void {
       ? safeReferrer(document.referrer, window.location.origin)
       : currentTemplate
   clearTimer()
+  if (redirect) {
+    pending = { template: null, referrer }
+    return
+  }
   pending = { template, referrer }
   timer = setTimeout(flushPageview, SETTLE_MS)
+}
+
+/** True when the matched page is a redirect stub (`handle: { analytics: 'redirect' }` in router.tsx). */
+export function isRedirectRoute(matches: readonly RouteMatchLike[]): boolean {
+  const handle = matches[matches.length - 1]?.route.handle as { analytics?: string } | undefined
+  return handle?.analytics === 'redirect'
 }
 
 /** A named event on the current page. `data` is feature names and ids only — never content. */
@@ -211,7 +223,7 @@ export function trackRouter(router: {
   subscribe: (fn: (state: { location: { pathname: string }; matches: readonly RouteMatchLike[] }) => void) => unknown
 }): void {
   const view = (state: { location: { pathname: string }; matches: readonly RouteMatchLike[] }) =>
-    trackPageview(routeTemplate(state.matches), state.location.pathname)
+    trackPageview(routeTemplate(state.matches), state.location.pathname, isRedirectRoute(state.matches))
   view(router.state)
   router.subscribe(view)
   // A page left before it settled is still a page view: send it on the way out.
