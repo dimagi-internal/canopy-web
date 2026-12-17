@@ -22,7 +22,8 @@ vi.mock('@/vault/keysetV3', async (orig) => {
 
 const zk = await import('@/vault/zk')
 const { SecurityCard } = await import('./SecurityCard')
-const { AuthContext } = await import('@/auth/AuthProvider')
+const { renderApp } = await import('@/testing/render')
+const { makeMe } = await import('@/testing/factories')
 const v3 = await import('@/vault/keysetV3')
 
 beforeAll(async () => { await v3.generateRsaKey() }, 120_000)
@@ -74,11 +75,7 @@ describe('SecurityCard', () => {
 
   it('shows the password as not used, with no link to set one, for an address that signs in with Google only', async () => {
     vault.getKeyset.mockResolvedValue({ user_id: USER, exists: false, passkeys: [], seals: [] })
-    render(
-      <AuthContext.Provider value={{ status: 'authenticated', user: { email: 'pat@dimagi.com', google_only: true } as never }}>
-        <SecurityCard machines={<p>machines here</p>} />
-      </AuthContext.Provider>,
-    )
+    renderApp(<SecurityCard machines={<p>machines here</p>} />, { me: makeMe({ email: 'pat@dimagi.com', google_only: true }) })
     const signIn = await screen.findByTestId('security-sign-in')
     expect(screen.getByTestId('security-password-not-used').textContent).toContain('not used')
     expect(signIn.textContent).toContain("@dimagi.com accounts sign in with their organisation’s Google account")

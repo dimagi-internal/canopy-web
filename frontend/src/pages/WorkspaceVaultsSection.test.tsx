@@ -3,15 +3,19 @@
 // A workspace's vaults, one row each, each linking to its own page (VaultTabs.test.tsx
 // covers what is on it). Values never appear: only names and counts.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
+import { makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 const api = vi.hoisted(() => ({ listWorkspaceVaults: vi.fn(), createWorkspaceVault: vi.fn() }))
 vi.mock('@/api/vault', () => api)
-const role = vi.hoisted(() => ({ current: 'owner' }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({ useWorkspaceRole: () => role.current }))
+const role = { current: 'owner' }
 
 const { WorkspaceVaultsSection } = await import('./WorkspaceVaultsSection')
+
+/** The section for `dimagi`, as someone holding `role.current` there. */
+const renderSection = () =>
+  renderApp(<WorkspaceVaultsSection slug="dimagi" />, { workspaces: [makeWorkspace({ slug: 'dimagi', role: role.current })] })
 
 afterEach(() => {
   cleanup()
@@ -26,7 +30,7 @@ describe('WorkspaceVaultsSection', () => {
       { vault_id: 'v2', workspace: 'dimagi', name: 'cloud-ec2-2 Claude credentials', kv: 0, secrets: [],
         attachments: [{ id: 4, agent: null, workspace: null, runner: 'r1', runner_name: 'cloud-ec2-2' }], you: 'owner', members: [] },
     ])
-    render(<MemoryRouter><WorkspaceVaultsSection slug="dimagi" /></MemoryRouter>)
+    renderSection()
     const shared = await screen.findByText('Shared')
     expect(shared.getAttribute('href')).toBe('/w/dimagi/vaults/v1')
     expect(screen.getByTestId('ws-vault-v1').textContent).toContain('every agent in dimagi and below')
@@ -36,12 +40,12 @@ describe('WorkspaceVaultsSection', () => {
 
   it('offers New vault only to an owner, who is the only one the server lets make one', async () => {
     api.listWorkspaceVaults.mockResolvedValue([])
-    render(<MemoryRouter><WorkspaceVaultsSection slug="dimagi" /></MemoryRouter>)
+    renderSection()
     expect(await screen.findByTestId('ws-vault-create')).toBeTruthy()
     cleanup()
     role.current = 'admin'
     try {
-      render(<MemoryRouter><WorkspaceVaultsSection slug="dimagi" /></MemoryRouter>)
+      renderSection()
       expect(await screen.findByText('No vaults yet.')).toBeTruthy()
       expect(screen.queryByTestId('ws-vault-create')).toBeNull()
     } finally {

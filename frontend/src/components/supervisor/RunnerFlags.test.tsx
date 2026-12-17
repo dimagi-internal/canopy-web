@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RunnerOut } from '@/api/harness'
+import { makeRunner } from '@/testing/factories'
 
 // A box's owner declares what it guarantees (a sensitive-data box: only a ZDR API key,
 // a locked harness). canopy cannot check it, so the panel has to say so where the
@@ -14,7 +15,7 @@ vi.mock('@/api/harness', () => ({
 
 const { RunnerFlags } = await import('./RunnerFlags')
 
-const runner = { id: 'r1', name: 'cloud-1', flags: [], known_flags: ['sensitive_data'] } as unknown as RunnerOut
+const runner = makeRunner({ name: 'cloud-1' })
 const onChange = vi.fn()
 
 afterEach(() => {

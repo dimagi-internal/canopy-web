@@ -50,9 +50,28 @@ They need Node 22 or later, as CI and the `Dockerfile` use (`vite.config.ts` ref
 
 | module | for |
 |---|---|
+| `render.tsx` | `renderApp(ui, { at, path, me, workspaces })`: the component inside a router (mounted under `path` so `useParams` reads `at`), the real auth context as a signed-in person (`me: null` for a visitor), and the real workspace context over a fixed list (`StaticWorkspaceProvider`); `withApp` for `rerender` |
+| `factories.ts` | `makeRunner`, `makeAgent`, `makeSession`, `makeWorkspace`, `makeMe`: whole API rows typed against the generated schema, overridden per test |
 | `interact.ts` | `enabled(el)`: wait until a control disabled while busy is enabled again; `openMenu(trigger)`: open a Base UI menu or popover and wait for it to say so |
 | `timers.ts` | `passTime(ms)`: under `vi.useFakeTimers()`, move the clock and let what falls due run (polls, retries) |
 | `slowMocks.ts` | the slow-runner model, installed by `vitest.setup.ts` when `VITEST_SLOW_MOCKS_MS` is set |
+
+### Mocks and fixtures
+
+- **Providers are rendered, not mocked.** Give a page its person, workspaces and role through
+  `renderApp`; a `vi.mock` of `@/auth/AuthProvider` or `@/workspace/WorkspaceProvider` answers
+  whatever the test says, including combinations the app cannot produce. A role test passes
+  the role in the workspace the component actually looks up.
+- **The API is mocked at its module** (`vi.mock('@/api/agents', ...)`) with the functions the
+  test drives, declared through `vi.hoisted` (or before a dynamic `await import` of the page)
+  so the hoisted factory can see them.
+- **A row comes from a factory.** Name only the fields the behaviour depends on:
+  `makeRunner({ status: 'offline' })`. A file with its own baseline wraps one
+  (`const runner = (over = {}) => makeRunner({ kind: 'cloud', ...over })`). No
+  `as unknown as RunnerOut`: when the server adds a required field, `tsc` fails once, in
+  `factories.ts`, and every test's row stays real.
+- **A file's own helpers stay in the file** until a second file needs them; then they move to
+  `frontend/src/testing/`.
 
 ### Writing a test that does not flake
 

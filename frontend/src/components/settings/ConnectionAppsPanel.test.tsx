@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { ApiError } from '@/api/problem'
+import { makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 const m = vi.hoisted(() => ({
   listConnectionApps: vi.fn(),
@@ -14,9 +16,6 @@ vi.mock('@/api/connections', async (orig) => ({
   listConnectionApps: m.listConnectionApps,
   configureConnectionApp: m.configureConnectionApp,
   removeConnectionApp: m.removeConnectionApp,
-}))
-vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspace: () => ({ workspaces: [{ slug: 'w', display_name: 'W', role: m.role.current }], loading: false }),
 }))
 
 import { ConnectionAppsPanel } from './ConnectionAppsPanel'
@@ -43,7 +42,8 @@ const GOOGLE = {
   connection_count: 0, updated_at: null, configured_by_email: '',
 }
 
-const show = () => render(<ConnectionAppsPanel workspace="w" />)
+const show = () =>
+  renderApp(<ConnectionAppsPanel workspace="w" />, { workspaces: [makeWorkspace({ slug: 'w', display_name: 'W', role: m.role.current })] })
 
 beforeEach(() => {
   vi.clearAllMocks()

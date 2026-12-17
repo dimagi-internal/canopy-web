@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentLicenseOut } from '@/api/agents'
 import type { RunnerDeviceKeyOut } from '@/api/deviceKeys'
 import type { RunnerOut } from '@/api/harness'
+import { makeRunner } from '@/testing/factories'
 import type { ZkStateOut } from '@/api/vault'
 
 const api = vi.hoisted(() => ({
@@ -46,7 +47,7 @@ afterEach(() => {
 })
 
 const runner = (id: string, over: Partial<RunnerOut> = {}) =>
-  ({ id, name: id, status: 'online', ready: true, private: false, owner_email: 'x@dimagi.com', ...over }) as unknown as RunnerOut
+  makeRunner({ id, name: id, owner_email: 'x@dimagi.com', ...over })
 const key = (id: string, runnerId: string, over: Partial<RunnerDeviceKeyOut> = {}) =>
   ({ id, runner: runnerId, runner_name: runnerId, status: 'active', can_open: [], zk_pending_agents: [], ...over }) as unknown as RunnerDeviceKeyOut
 const license = (over: Partial<AgentLicenseOut> = {}) =>

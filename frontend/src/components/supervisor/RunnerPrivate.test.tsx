@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RunnerOut } from '@/api/harness'
+import { makeRunner } from '@/testing/factories'
 
 // The owner chooses who their runner works for from the runner's page — just them
 // (private) or their agents too (shared) — no CLI on the box. Acting as a lower role
@@ -14,7 +15,7 @@ vi.mock('@/api/harness', () => ({
 
 const { RunnerPrivate } = await import('./RunnerPrivate')
 
-const shared = { id: 'r1', name: 'jj-mbp-cdp', private: false } as unknown as RunnerOut
+const shared = makeRunner({ name: 'jj-mbp-cdp' })
 const onChange = vi.fn()
 const justMe = () => screen.getByRole('radio', { name: 'Just me (a private runner)' }) as HTMLInputElement
 const myAgents = () => screen.getByRole('radio', { name: 'My agents too (a shared runner)' }) as HTMLInputElement

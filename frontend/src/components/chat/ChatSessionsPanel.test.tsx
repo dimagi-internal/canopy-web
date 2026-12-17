@@ -7,6 +7,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom'
 import type { AgentOut, AgentPinnableRunnerOut } from '@/api/agents'
 import type { RunnerOut } from '@/api/harness'
 import type { ChatSession, CloseResult, TransferResult } from '@/api/chat'
+import { makeAgent, makeRunner, makeSession } from '@/testing/factories'
 
 // vi.mock is hoisted above these declarations, but the factories aren't
 // invoked until the dynamic `import('./ChatSessionsPanel')` below — see
@@ -30,12 +31,7 @@ vi.mock('@/workspace/useOperatorCheck', () => ({ useOperatorCheck: () => () => o
 const { ChatSessionsPanel, forgetListed } = await import('./ChatSessionsPanel')
 
 function agent(overrides: Partial<AgentOut> = {}): AgentOut {
-  return {
-    slug: 'echo',
-    name: 'Echo',
-    workspace: 'dimagi',
-    ...overrides,
-  } as AgentOut
+  return makeAgent({ slug: 'echo', name: 'Echo', workspace: 'dimagi', ...overrides })
 }
 
 function agentRunner(id: string, overrides: Partial<AgentPinnableRunnerOut> = {}): AgentPinnableRunnerOut {
@@ -55,56 +51,20 @@ function agentRunner(id: string, overrides: Partial<AgentPinnableRunnerOut> = {}
 }
 
 function fleetRunner(id: string, overrides: Partial<RunnerOut> = {}): RunnerOut {
-  return {
+  return makeRunner({
     id,
     name: `Runner ${id}`,
     paired_as: `Runner ${id}`,
-    kind: 'emdash',
-    engine: 'emdash',
-    platform: '',
-    status: 'online',
-    status_note: '',
-    ready: true,
-    ready_note: '', remedy: '', key_waiting: '',
-    paused: false,
-    paused_note: '',
-    paused_at: null,
     last_heartbeat_at: null,
-    capabilities: { sessions: true }, agent_clis: {},
+    capabilities: { sessions: true },
     host: 'host',
-    machine: '',
     code_branch: 'main',
-    code_version: '',
-    code_sha: '',
-    code_committed_at: 0,
-    expected_code_committed_at: 0,
-    expected_canopy_version: '', sync_version: 0,
-    expected_code_sha: '',
     workspace: null,
     owner_email: null,
-    can_manage: true,
-    can_administer: true,
-    repo_workspaces: {},
-    open_sessions: 0,
-    flags: [],
-    known_flags: ['sensitive_data'],
-    private: false,
     private_runner_id: null,
-    only_agents: [],
-    directed: false,
-    egress_locked: false,
-    egress_allow: [],
-    egress_forced: false,
-    fleet_name: '', display_name: '',
     fleet_id: null,
-    fleet_workspace: '',
-    fleet_tree: '',
-    leaving: false,
-    instance_id: '',
-    power: 'on',
-    roots: ['dimagi'], spans_trees: false,
     ...overrides,
-  }
+  })
 }
 
 function renderPanel(agents: AgentOut[]) {
@@ -343,24 +303,17 @@ describe('ChatSessionsPanel — Run on picker', () => {
 })
 
 function chatSession(id: string, overrides: Partial<ChatSession> = {}): ChatSession {
-  return {
+  return makeSession({
     id,
-    workspace: 'dimagi',
     agent_slug: 'echo',
-    project: '',
     title: `Chat ${id}`,
-    status: 'active',
-    can_transfer: true,
     created_at: '2026-07-29T00:00:00Z',
     last_activity_at: '2026-07-29T00:00:00Z',
-    origin: 'runner',
-    running: false,
     runner_name: 'Laptop',
     runner_online: true,
     runner_status: 'online',
-    session_key: '',
     ...overrides,
-  } as ChatSession
+  })
 }
 
 // Sending to a paused/offline runner does not fail — it queues until that box

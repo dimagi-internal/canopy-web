@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 
 import type { AccessRequestOut } from '@/api/workspaces'
+import { makeWorkspace } from '@/testing/factories'
 
 const getAccessRequest = vi.fn<(slug: string, id: number) => Promise<AccessRequestOut>>()
 const approveAccessRequest = vi.fn<(slug: string, id: number, role: string) => Promise<AccessRequestOut>>()
@@ -20,16 +20,9 @@ vi.mock('@/api/workspaces', () => ({
 }))
 
 let mockRole = 'owner'
-vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspace: () => ({
-    workspaces: [{ slug: 'acme', display_name: 'Acme', role: mockRole }],
-    active: 'acme',
-    loading: false,
-    refresh: vi.fn(),
-  }),
-}))
 
 const { AccessRequestPage } = await import('./AccessRequestPage')
+const { renderApp } = await import('@/testing/render')
 
 function request(over: Partial<AccessRequestOut> = {}): AccessRequestOut {
   return {
@@ -54,13 +47,10 @@ function request(over: Partial<AccessRequestOut> = {}): AccessRequestOut {
 }
 
 function renderPage() {
-  return render(
-    <MemoryRouter initialEntries={['/w/acme/settings/access-requests/7']}>
-      <Routes>
-        <Route path="/w/:workspace/settings/access-requests/:requestId" element={<AccessRequestPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderApp(<AccessRequestPage />, {
+    at: '/w/acme/settings/access-requests/7', path: '/w/:workspace/settings/access-requests/:requestId',
+    workspaces: [makeWorkspace({ slug: 'acme', display_name: 'Acme', role: mockRole })], active: 'acme',
+  })
 }
 
 afterEach(() => {

@@ -3,10 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 import type { RunnerOut } from '@/api/harness'
+import { makeRunner } from '@/testing/factories'
 import { MessageContextMenu, canFork, turnIndexAt } from './MessageContextMenu'
 
 const runner = (name: string, over: Partial<RunnerOut> = {}) =>
-  ({ id: name, name, kind: 'emdash', engine: 'claude-cli', status: 'online', ...over }) as RunnerOut
+  makeRunner({ id: name, name, engine: 'claude-cli', ...over })
 
 afterEach(cleanup)
 

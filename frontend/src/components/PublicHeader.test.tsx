@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
 import { ThemeProvider } from '@/theme/ThemeProvider'
 import { PublicHeader } from './PublicHeader'
-import { AuthContext } from '@/auth/AuthProvider'
+import { makeMe } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 /**
  * The public surfaces were chrome-less because AppLayout's header fires authed
@@ -12,30 +12,11 @@ import { AuthContext } from '@/auth/AuthProvider'
  * brand without carrying that hazard.
  */
 function renderAs(status: 'authenticated' | 'anonymous') {
-  return render(
-    <MemoryRouter>
-      <ThemeProvider>
-      <AuthContext.Provider
-        value={
-          status === 'authenticated'
-            ? {
-                status,
-                user: {
-                  name: 'Jonathan Jackson',
-                  email: 'jj@dimagi.com',
-                  avatar_url: '',
-                  can_create_workspace: false,
-                  memory_enabled: false,
-                  memory_paused: false, passkeys_here: true, google_only: false,
-                },
-              }
-            : { status, user: null }
-        }
-      >
-        <PublicHeader trail="Proving a programme works" />
-      </AuthContext.Provider>
-      </ThemeProvider>
-    </MemoryRouter>,
+  return renderApp(
+    <ThemeProvider>
+      <PublicHeader trail="Proving a programme works" />
+    </ThemeProvider>,
+    { me: status === 'authenticated' ? makeMe({ name: 'Jonathan Jackson', can_create_workspace: false }) : null },
   )
 }
 

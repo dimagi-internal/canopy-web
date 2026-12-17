@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 const { getAgentCapabilities, setCapabilityGrant, revokeCapabilityGrant, role } = vi.hoisted(() => ({
   getAgentCapabilities: vi.fn(),
@@ -10,7 +11,6 @@ const { getAgentCapabilities, setCapabilityGrant, revokeCapabilityGrant, role } 
   role: { current: 'admin' as string | null },
 }))
 vi.mock('@/api/capabilities', () => ({ getAgentCapabilities, setCapabilityGrant, revokeCapabilityGrant }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({ useWorkspaceRole: () => role.current }))
 vi.mock('react-router-dom', async (orig) => ({
   ...(await orig<typeof import('react-router-dom')>()),
   useOutletContext: () => ({ agent: { slug: 'ace', name: 'ACE', workspace: 'connect' } }),
@@ -48,13 +48,11 @@ const ec2 = {
 }
 
 function renderPage() {
-  return render(
-    <MemoryRouter initialEntries={['/w/connect/agents/ace/capabilities']}>
-      <Routes>
-        <Route path="/w/:workspace/agents/:slug/capabilities" element={<AgentCapabilitiesSection />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderApp(<AgentCapabilitiesSection />, {
+    at: '/w/connect/agents/ace/capabilities', path: '/w/:workspace/agents/:slug/capabilities',
+    // The caller's role in the agent's workspace, `connect`.
+    workspaces: role.current ? [makeWorkspace({ slug: 'connect', display_name: 'Connect', role: role.current })] : [],
+  })
 }
 
 describe('AgentCapabilitiesSection', () => {

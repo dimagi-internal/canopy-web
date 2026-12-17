@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
 
 import type { MemberTreeOut } from '@/api/workspaces'
+import { makeMe } from '@/testing/factories'
 
 const getMemberTree = vi.fn<(slug: string) => Promise<MemberTreeOut>>()
 const addTreeMember = vi.fn()
@@ -17,15 +18,9 @@ vi.mock('@/api/workspaces', () => ({
   removeMember,
 }))
 
-vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspace: () => ({ workspaces: [], active: 'org', loading: false, refresh: vi.fn() }),
-}))
-
-vi.mock('@/auth/AuthProvider', () => ({
-  useAuth: () => ({ status: 'authenticated', user: { email: 'owner@dimagi.com', name: 'O', avatar_url: '' } }),
-}))
 
 const { WorkspaceMemberTreePage } = await import('./WorkspaceMemberTreePage')
+const { renderApp } = await import('@/testing/render')
 
 function tree(): MemberTreeOut {
   return {
@@ -61,13 +56,16 @@ function tree(): MemberTreeOut {
 }
 
 function renderPage() {
-  return render(
-    <MemoryRouter initialEntries={['/w/org/settings/member-tree']}>
-      <Routes>
-        <Route path="/w/:workspace/settings/member-tree" element={<WorkspaceMemberTreePage />} />
-        <Route path="/" element={<div>HOME</div>} />
-      </Routes>
-    </MemoryRouter>,
+  return renderApp(
+    <Routes>
+      <Route path="/w/:workspace/settings/member-tree" element={<WorkspaceMemberTreePage />} />
+      <Route path="/" element={<div>HOME</div>} />
+    </Routes>,
+    {
+      at: '/w/org/settings/member-tree',
+      me: makeMe({ email: 'owner@dimagi.com', name: 'O' }),
+      workspaces: [], active: 'org',
+    },
   )
 }
 

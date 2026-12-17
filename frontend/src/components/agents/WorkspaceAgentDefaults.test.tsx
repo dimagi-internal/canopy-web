@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import type { ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { AccessLineOut, AgentDefaultsOut } from '@/api/agents'
+import { makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 const listAgentDefaults = vi.fn()
 const addAgentDefault = vi.fn()
@@ -13,11 +16,11 @@ vi.mock('@/api/agents', async (orig) => ({
   addAgentDefault: (...a: unknown[]) => addAgentDefault(...a),
   removeAgentDefault: (...a: unknown[]) => removeAgentDefault(...a),
 }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspace: () => ({ workspaces: [{ slug: 'connect', display_name: 'Connect', role: 'admin' }], active: 'connect', loading: false, refresh: vi.fn() }),
-}))
 
 const { WorkspaceAgentDefaults } = await import('./WorkspaceAgentDefaults')
+
+const renderDefaults = (ui: ReactElement) =>
+  renderApp(ui, { workspaces: [makeWorkspace({ slug: 'connect', display_name: 'Connect', role: 'admin' })], active: 'connect' })
 
 const LINE: AccessLineOut = {
   id: 7, scope: 'workspace', scope_workspace: 'connect', kind: 'workspace', who: 'Everyone in connect', role: 'read_only', host_site: '', include_below: false,
@@ -44,7 +47,7 @@ describe('WorkspaceAgentDefaults', () => {
   it('lists the defaults and lets a workspace admin remove one', async () => {
     listAgentDefaults.mockResolvedValue(defaults([LINE]))
     removeAgentDefault.mockResolvedValue(undefined)
-    render(<WorkspaceAgentDefaults workspace="connect" />)
+    renderDefaults(<WorkspaceAgentDefaults workspace="connect" />)
     expect((await screen.findByTestId('agent-default')).textContent).toContain('Everyone in connect')
     fireEvent.click(screen.getByRole('button', { name: 'Remove default for Everyone in connect' }))
     await waitFor(() => expect(removeAgentDefault).toHaveBeenCalledWith('connect', 7))
@@ -52,14 +55,14 @@ describe('WorkspaceAgentDefaults', () => {
 
   it('offers every role that drives the whole agent only to the workspace owner', async () => {
     listAgentDefaults.mockResolvedValue(defaults([]))
-    const { unmount } = render(<WorkspaceAgentDefaults workspace="connect" />)
+    const { unmount } = renderDefaults(<WorkspaceAgentDefaults workspace="connect" />)
     for (const name of [/editor/i, /Read & write/]) {
       expect(((await screen.findByRole('radio', { name })) as HTMLInputElement).disabled).toBe(true)
     }
     expect(((await screen.findByRole('radio', { name: /Read only/ })) as HTMLInputElement).disabled).toBe(false)
     unmount()
     listAgentDefaults.mockResolvedValue(defaults([], { can_give_write: true }))
-    render(<WorkspaceAgentDefaults workspace="connect" />)
+    renderDefaults(<WorkspaceAgentDefaults workspace="connect" />)
     for (const name of [/editor/i, /Read & write/]) {
       expect(((await screen.findByRole('radio', { name })) as HTMLInputElement).disabled).toBe(false)
     }
@@ -68,7 +71,7 @@ describe('WorkspaceAgentDefaults', () => {
   it('adds a default and shows a refusal inline', async () => {
     listAgentDefaults.mockResolvedValue(defaults([]))
     addAgentDefault.mockRejectedValueOnce(new Error('changing a workspace\'s default access takes a workspace admin'))
-    render(<WorkspaceAgentDefaults workspace="connect" />)
+    renderDefaults(<WorkspaceAgentDefaults workspace="connect" />)
     fireEvent.change(await screen.findByLabelText('Who'), { target: { value: 'workspace' } })
     fireEvent.click(screen.getByRole('radio', { name: /Read only/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Add default' }))
@@ -82,7 +85,7 @@ describe('WorkspaceAgentDefaults', () => {
 
   it('has no controls for someone who cannot manage members', async () => {
     listAgentDefaults.mockResolvedValue(defaults([{ ...LINE, can_edit: false }], { can_edit: false }))
-    render(<WorkspaceAgentDefaults workspace="connect" />)
+    renderDefaults(<WorkspaceAgentDefaults workspace="connect" />)
     await screen.findByTestId('agent-default')
     expect(screen.queryByTestId('access-line-form')).toBeNull()
     expect(screen.queryByRole('button')).toBeNull()

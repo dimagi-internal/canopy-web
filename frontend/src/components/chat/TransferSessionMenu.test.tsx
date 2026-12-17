@@ -5,6 +5,7 @@ import { enabled, openMenu } from '@/testing/interact'
 
 import type { RunnerOut } from '@/api/harness'
 import type { ChatSession, TransferResult } from '@/api/chat'
+import { makeRunner, makeSession } from '@/testing/factories'
 
 const transferSession = vi.fn<(id: string, runner: string | { fleet: string }, brief?: string) => Promise<TransferResult>>()
 const listRunners = vi.fn<() => Promise<RunnerOut[]>>()
@@ -15,54 +16,28 @@ vi.mock('@/api/harness', () => ({ listRunners }))
 const { TransferSessionMenu } = await import('./TransferSessionMenu')
 
 function runner(id: string, overrides: Partial<RunnerOut> = {}): RunnerOut {
-  return {
+  return makeRunner({
     id,
     name: `Runner ${id}`,
-    kind: 'emdash',
-    status: 'online',
-    status_note: '',
-    ready: true,
-    ready_note: '',
-    paused: false,
-    paused_note: '',
-    paused_at: null,
     last_heartbeat_at: null,
-    capabilities: { sessions: true }, agent_clis: {},
+    capabilities: { sessions: true },
     host: 'host',
     code_branch: 'main',
-    code_version: '',
-    code_sha: '',
-    code_committed_at: 0,
-    expected_code_committed_at: 0,
-    expected_code_sha: '',
     workspace: null,
     owner_email: null,
-    can_manage: true,
-    can_administer: true,
-    flags: [],
-    known_flags: ['sensitive_data'],
     ...overrides,
-  } as RunnerOut
+  })
 }
 
 function session(overrides: Partial<ChatSession> = {}): ChatSession {
-  return {
-    id: 's1',
-    workspace: 'dimagi',
+  return makeSession({
     agent_slug: 'echo',
-    project: '',
     title: 'Chat s1',
-    status: 'active',
-    created_at: '2026-10-05T00:00:00Z',
-    last_activity_at: '2026-10-05T00:00:00Z',
-    origin: 'runner',
-    running: false,
     runner_name: 'Laptop',
     runner_online: true,
     runner_status: 'online',
-    session_key: '',
     ...overrides,
-  } as ChatSession
+  })
 }
 
 afterEach(() => {

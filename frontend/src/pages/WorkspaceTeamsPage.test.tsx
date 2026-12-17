@@ -1,29 +1,31 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
+import { makeWorkspace } from '@/testing/factories'
 
 const listTeams = vi.fn()
 const createTeam = vi.fn()
 const refresh = vi.fn(async () => {})
-const role = vi.hoisted(() => ({ current: 'owner' }))
+const role = { current: 'owner' }
 vi.mock('@/api/workspaces', () => ({ listTeams, createTeam }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspace: () => ({ workspaces: [{ slug: 'strategy', display_name: 'Strategy', role: role.current }], refresh }),
-}))
 
 const { WorkspaceTeamsPage } = await import('./WorkspaceTeamsPage')
+const { renderApp } = await import('@/testing/render')
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); role.current = 'owner' })
 
 function show() {
-  render(
-    <MemoryRouter initialEntries={['/w/strategy/settings/teams']}>
-      <Routes>
-        <Route path="/w/:workspace/settings/teams" element={<WorkspaceTeamsPage />} />
-        <Route path="/w/:workspace/settings/members" element={<div>people page</div>} />
-      </Routes>
-    </MemoryRouter>,
+  renderApp(
+    <Routes>
+      <Route path="/w/:workspace/settings/teams" element={<WorkspaceTeamsPage />} />
+      <Route path="/w/:workspace/settings/members" element={<div>people page</div>} />
+    </Routes>,
+    {
+      at: '/w/strategy/settings/teams',
+      workspaces: [makeWorkspace({ slug: 'strategy', display_name: 'Strategy', role: role.current })],
+      refreshWorkspaces: refresh,
+    },
   )
 }
 

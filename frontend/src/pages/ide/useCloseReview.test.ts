@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ChatSession } from '@/api/chat'
+import { makeSession } from '@/testing/factories'
 import { REPLY_TAIL, toCandidate } from './useCloseReview'
 
-const base = {
-  id: 's1', title: '  Ship it ', status: 'active', running: false, waiting_on_you: false,
-  last_activity_at: '2026-10-16T00:00:00Z',
-} as unknown as ChatSession
+// No turn mode: an unbound session hands the agent an empty one.
+const base = makeSession({ title: '  Ship it ', turn_mode: '', last_activity_at: '2026-10-16T00:00:00Z' })
 
 describe('what /ide hands the agent for a close review', () => {
   it('carries the rail’s facts, with the emdash project over the bare project', () => {

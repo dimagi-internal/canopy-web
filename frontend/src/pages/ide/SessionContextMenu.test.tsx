@@ -4,24 +4,20 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 import type { RunnerOut } from '@/api/harness'
 import type { ChatSession } from '@/api/chat'
+import { makeRunner, makeSession } from '@/testing/factories'
 import { SessionContextMenu } from './SessionContextMenu'
 
 const runner = (id: string, over: Partial<RunnerOut> = {}) =>
-  ({ id, name: id, host: 'h', status: 'online', capabilities: { sessions: true }, flags: [], ...over }) as RunnerOut
+  makeRunner({ id, name: id, host: 'h', capabilities: { sessions: true }, ...over })
 
 const session = (over: Partial<ChatSession> = {}) =>
-  ({
-    id: 's1',
+  makeSession({
     title: 'fix glob',
-    status: 'active',
-    running: false,
-    waiting_on_you: false,
     runner_name: 'cloud',
     runner_online: true,
     runner_status: 'online',
-    runner_requirements: [],
     ...over,
-  }) as ChatSession
+  })
 
 afterEach(cleanup)
 

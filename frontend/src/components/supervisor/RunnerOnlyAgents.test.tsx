@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RunnerOut } from '@/api/harness'
+import { makeRunner } from '@/testing/factories'
 
 // A runner admin allowlists agents on a box: a switch, then an explicit list.
 
@@ -14,7 +15,7 @@ vi.mock('@/api/harness', () => ({
 
 const { RunnerOnlyAgents } = await import('./RunnerOnlyAgents')
 
-const open = { id: 'r1', name: 'cloud-sensitive-1', only_agents: [] } as unknown as RunnerOut
+const open = makeRunner({ name: 'cloud-sensitive-1' })
 const choices = {
   agents: [],
   choices: [

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { AuthContext } from '@/auth/AuthProvider'
+import { cleanup, screen, waitFor } from '@testing-library/react'
+import type { MeOut } from '@/api/me'
+import { makeMe } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 import { WalkthroughViewerPage } from './WalkthroughViewerPage'
 import * as api from '@/api/walkthroughs'
 
@@ -13,24 +14,11 @@ vi.mock('@/api/walkthroughs', async () => {
 
 const getWalkthrough = api.getWalkthrough as unknown as ReturnType<typeof vi.fn>
 
-type AuthState = React.ContextType<typeof AuthContext>
+const ANON = null
+const AUTHED = makeMe({ email: 'hal@dimagi-ai.com' })
 
-const ANON: AuthState = { status: 'anonymous', user: null }
-const AUTHED = {
-  status: 'authenticated',
-  user: { email: 'hal@dimagi-ai.com' },
-} as unknown as AuthState
-
-function renderAt(path: string, auth: AuthState) {
-  return render(
-    <AuthContext.Provider value={auth}>
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route path="/w/:workspace/walkthrough/:id" element={<WalkthroughViewerPage />} />
-        </Routes>
-      </MemoryRouter>
-    </AuthContext.Provider>,
-  )
+function renderAt(path: string, me: MeOut | null) {
+  return renderApp(<WalkthroughViewerPage />, { at: path, path: '/w/:workspace/walkthrough/:id', me })
 }
 
 afterEach(() => {

@@ -6,9 +6,10 @@
 // shows the server's own reason — that sentence (wrong resource owner, repo not
 // selected) is the whole diagnosis.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 
-import { AuthContext } from '@/auth/AuthProvider'
+import { makeMe } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 const { getAgentGitHub, setAgentGitHub, checkAgentGitHub, deleteAgentGitHub } = vi.hoisted(() => ({
   getAgentGitHub: vi.fn(),
@@ -35,12 +36,7 @@ const WORKING = {
 }
 
 function show(email: string) {
-  const user = { email } as never
-  return render(
-    <AuthContext.Provider value={{ status: 'authenticated', user } as never}>
-      <AgentGitHubSection slug="echo" />
-    </AuthContext.Provider>,
-  )
+  return renderApp(<AgentGitHubSection slug="echo" />, { me: makeMe({ email }) })
 }
 
 afterEach(() => {

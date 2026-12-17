@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom'
 import type { AgentOut } from '@/api/agents'
 import type { ChatSession } from '@/api/chat'
 import type { RunnerOut } from '@/api/harness'
+import { makeAgent } from '@/testing/factories'
 
 const createSession = vi.fn<(args: unknown) => Promise<ChatSession>>()
 const getAgentPinnableRunners = vi.fn(() => Promise.resolve([]))
@@ -21,8 +22,8 @@ vi.mock('@/workspace/useOperatorCheck', () => ({ useOperatorCheck: () => () => o
 
 const { NewChatMenu } = await import('./NewChatMenu')
 
-const ace = { slug: 'ace', name: 'ACE', workspace: 'dimagi' } as AgentOut
-const hal = { slug: 'hal', name: 'Hal', workspace: 'dimagi' } as AgentOut
+const ace = makeAgent({ id: 2, slug: 'ace', name: 'ACE', display_name: 'ACE', workspace: 'dimagi' })
+const hal = makeAgent({ workspace: 'dimagi' })
 
 afterEach(() => {
   cleanup()

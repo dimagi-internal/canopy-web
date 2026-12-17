@@ -14,6 +14,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 
 import type { RunnerOut } from '@/api/harness'
 import type { AgentOut } from '@/api/agents'
+import { makeAgent, makeRunner } from '@/testing/factories'
 
 const pauseRunner = vi.fn<(id: string, note?: string) => Promise<RunnerOut>>()
 const unpauseRunner = vi.fn<(id: string) => Promise<RunnerOut>>()
@@ -77,32 +78,13 @@ const { RunnerAccessTab, RunnerCredentialsTab, RunnerRoutingTab, RunnerSettingsT
 const { runnerTabs } = await import('./RunnerPage')
 
 function runner(overrides: Partial<RunnerOut> = {}): RunnerOut {
-  return {
-    id: 'r1',
+  return makeRunner({
     name: 'jj-mbp-cdp',
-    kind: 'emdash',
-    status: 'online',
-    status_note: '',
-    ready: true,
-    ready_note: '',
-    paused: false,
-    paused_note: '',
-    paused_at: null,
     last_heartbeat_at: '2026-07-28T20:00:00Z',
     capabilities: { projects: ['canopy-web'] },
-    host: '',
-    code_branch: '',
-    code_version: '',
-    code_sha: '',
-    expected_code_sha: '',
-    workspace: 'dimagi',
     owner_email: 'jjackson@dimagi.com',
-    can_manage: true,
-    can_administer: true,
-    flags: [],
-    known_flags: ['sensitive_data'],
     ...overrides,
-  } as RunnerOut
+  })
 }
 
 const agents: AgentOut[] = []
@@ -325,7 +307,7 @@ describe('Settings — retire', () => {
 
 describe('Routing and Access', () => {
   it('lists every agent, each opening its own routing', () => {
-    const hal = { slug: 'hal', name: 'Hal', workspace: 'dimagi', turn_mode: 'manual' } as AgentOut
+    const hal = makeAgent({ workspace: 'dimagi' })
     render(<RunnerRoutingTab {...ctx(runner())} agents={[hal]} />)
     expect(screen.getByTestId('runner-priority-agent-hal')).toBeTruthy()
   })

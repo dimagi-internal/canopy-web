@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, matchRoutes, useLocation } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { matchRoutes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const getStore = vi.fn()
@@ -22,15 +22,13 @@ vi.mock('@/api/workspaceApps', () => ({
   uninstallApp: vi.fn(),
   updateInstalledApp: vi.fn(),
 }))
-vi.mock('@/workspace/WorkspaceProvider', async (original) => ({
-  ...(await original<typeof import('@/workspace/WorkspaceProvider')>()),
-  useWorkspaceList: () => [{ slug: 'dimagi', role: 'admin' }],
-}))
 
 import { NOT_PAGES } from '@/guide/coverage'
 import { shouldServeShell } from '@/pwa/navigation-fallback'
 import { routeTable } from '@/router'
 import WorkspaceAppsPage from './WorkspaceAppsPage'
+import { makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 const HIRING_STORE = { key: 'hiring', name: 'Hiring', description: 'An applicant tracker.', tagline: '', publisher: 'canopy', version: '2.2.0', cover: 'c.png' }
 const HIRING = { key: 'hiring', name: 'Hiring', description: 'An applicant tracker.', template: 'hiring', template_version: '2.2.0', live_version: 3, enabled: true, public: false, has_public_pages: true, has_draft: false, upgrade_available: null }
@@ -47,11 +45,10 @@ function Where() {
 }
 
 function open(path = '/w/dimagi/apps') {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes><Route path="/w/:workspace/apps" element={<><WorkspaceAppsPage /><Where /></>} /></Routes>
-    </MemoryRouter>,
-  )
+  return renderApp(<><WorkspaceAppsPage /><Where /></>, {
+    at: path, path: '/w/:workspace/apps',
+    workspaces: [makeWorkspace({ slug: 'dimagi', role: 'admin' })],
+  })
 }
 
 beforeEach(() => {

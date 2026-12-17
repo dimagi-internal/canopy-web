@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 import type { AgentOut, TurnMode } from '@/api/agents'
+import { makeAgent } from '@/testing/factories'
 
 const setAgentTurnMode = vi.fn<(slug: string, mode: TurnMode) => Promise<TurnMode>>()
 vi.mock('@/api/agents', () => ({ setAgentTurnMode }))
@@ -11,21 +12,7 @@ vi.mock('@/api/agents', () => ({ setAgentTurnMode }))
 const { AgentKpiCard } = await import('./AgentKpiCard')
 
 function agent(overrides: Partial<AgentOut> = {}): AgentOut {
-  return {
-    id: 1,
-    slug: 'echo',
-    name: 'Echo',
-    description: '',
-    persona: '',
-    email: '',
-    avatar_url: '',
-    workspace: 'canopy',
-    runner_preference: [],
-    turn_mode: 'manual',
-    created_at: '2026-07-31T00:00:00Z',
-    updated_at: '2026-07-31T00:00:00Z',
-    ...overrides,
-  } as AgentOut
+  return makeAgent({ slug: 'echo', name: 'Echo', workspace: 'canopy', ...overrides })
 }
 
 // Renders the card inside a router that also has a destination route, so a

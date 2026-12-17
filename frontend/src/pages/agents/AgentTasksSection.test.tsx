@@ -8,15 +8,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import {
   createMemoryRouter,
-  MemoryRouter,
   Navigate,
   Outlet,
-  Route,
   RouterProvider,
-  Routes,
   useLocation,
   type RouteObject,
 } from 'react-router-dom'
+import { makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 const { listTasks, updateTask, refreshWaiting } = vi.hoisted(() => ({
   listTasks: vi.fn<(q?: unknown, ws?: string) => Promise<unknown[]>>(async () => []),
@@ -38,10 +37,6 @@ vi.mock('@/components/work/useDirectory', () => ({
 }))
 vi.mock('@/components/work/TaskDetailView', () => ({ TaskDetailView: () => null }))
 vi.mock('@/widget/usePageState', () => ({ usePageState: () => {} }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspaceList: () => [{ slug: 'connect', role: 'owner' }],
-  useActiveWorkspace: () => 'connect',
-}))
 vi.mock('react-router-dom', async (orig) => ({
   ...(await orig<typeof import('react-router-dom')>()),
   useOutletContext: () => ({
@@ -75,13 +70,10 @@ function Where() {
 }
 
 function show(entry: string) {
-  return render(
-    <MemoryRouter initialEntries={[entry]}>
-      <Routes>
-        <Route path="/w/:workspace/agents/:slug/tasks" element={<><AgentTasksSection /><Where /></>} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderApp(<><AgentTasksSection /><Where /></>, {
+    at: entry, path: '/w/:workspace/agents/:slug/tasks',
+    workspaces: [makeWorkspace({ slug: 'connect', role: 'owner' })], active: 'connect',
+  })
 }
 
 const lastCall = () => listTasks.mock.calls.at(-1) as [Record<string, unknown>, string]

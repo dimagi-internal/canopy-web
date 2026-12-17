@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { RunnerOut } from '@/api/harness'
+import { makeRunner } from '@/testing/factories'
 
 // A runner admin locks a box's egress and names extra hosts from the runner's page.
 
@@ -12,9 +12,8 @@ vi.mock('@/api/harness', () => ({
 
 const { RunnerEgress } = await import('./RunnerEgress')
 
-const open = { id: 'r1', name: 'cloud-ec2-2', kind: 'cloud', egress_locked: false, egress_allow: [],
-  egress_forced: false } as unknown as RunnerOut
-const sensitive = { ...open, name: 'cloud-sensitive-1', egress_forced: true } as unknown as RunnerOut
+const open = makeRunner({ name: 'cloud-ec2-2', kind: 'cloud' })
+const sensitive = makeRunner({ name: 'cloud-sensitive-1', kind: 'cloud', egress_forced: true })
 const onChange = vi.fn()
 
 afterEach(() => {

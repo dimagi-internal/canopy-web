@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import type { RunnerOut } from '@/api/harness'
+import { makeRunner } from '@/testing/factories'
 
 const refreshRunner = vi.fn<(id: string) => Promise<RunnerOut>>()
 vi.mock('@/api/harness', () => ({ refreshRunner }))
@@ -17,11 +18,11 @@ const NOW = new Date('2026-10-27T20:16:19Z')
 const ASKED = '2026-10-27T20:13:19Z'
 
 function runner(overrides: Partial<RunnerOut> = {}): RunnerOut {
-  return {
-    id: 'r1', name: 'cloud-ec2-2', kind: 'cloud', status: 'online', can_administer: true,
-    refresh_pending: false, refresh: { state: 'none', waiting_on: [], in_flight: 0, changes: [], problems: [], updating: [] },
+  return makeRunner({
+    name: 'cloud-ec2-2', kind: 'cloud',
+    refresh_pending: false, refresh: { state: 'none', requested_by: '', waiting_on: [], in_flight: 0, changes: [], problems: [], updating: [] },
     ...overrides,
-  } as RunnerOut
+  })
 }
 
 function pending(refresh: Partial<NonNullable<RunnerOut['refresh']>>): RunnerOut {
