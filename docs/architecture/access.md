@@ -228,7 +228,23 @@ fails on any other path and `tests/test_no_implicit_enrolment.py` pins `ensure_m
   (default 30 days, at most 90) unless renewed, and deleting it, or its lapse (`agents.testpeople.sweep_expired`,
   a tick), revokes its tokens, takes the vault entry out (only while it still holds this token) and removes it from
   every workspace. A test person never joins anything else: accepting an invite, listing its invites, asking for
-  access, creating a workspace and a Google sign-in at its address are all refused (`models.is_test_person`).
+  access, creating a workspace and a Google sign-in at its address are all refused (`models.is_made_test_person`).
+* **An adopted test account** (not a person either): an EXISTING account an agent drives as its test account, so the
+  flows only a real account has (an invite, Google sign-in, "Different address", first landing) can be tested. The
+  agent asks (`POST /api/workspaces/{slug}/test-people/adopt`, `apps/approvals/api_test_accounts.py`), on the same
+  bar as making a test person; every rail is checked up front (`agents.testpeople.check_adoptable`): the address is
+  on the workspace's OWN verified domain, the account is a member of this workspace only and only as `app_member`,
+  viewer or editor, never staff, an agent's login or mailbox, an agent's owner, or a test account already. Asking
+  files an approval (`kinds/test_account_adopt.py`, filed only by that route) that an OWNER of the workspace who
+  also administers the agent approves with a passkey touch made for it, never an agent's login nor the account
+  itself; only then is the account marked (`TestPerson.adopted`) and a token for it sealed into the agent's vault.
+  It is marked like a test person (members list, push, coaching, learning, analytics) but keeps its Google
+  sign-in, its invites and its email (its mail is the agent's). The agent renews it; deleting or lapsing it
+  RELEASES it: the tokens adopting it minted are revoked, the vault entry goes, the account and its memberships stay.
+* **A test account in a browser.** Its token mints a browser session (`POST /api/debug/mint-session/`), which is
+  still a machine (`views_debug.is_machine`) except that it may use canopy's own chat panel as the account
+  (`embed_api._test_account_session`), so an agent can drive the account's pages and an app's panel as a member
+  would. Any other minted session is refused the panel.
 
 There is no other way in. A host site's visitor is a **contact**, never a member, and `access_request_domains` means
 "may ask", never "may join". A request cannot probe tenants: a workspace whose domains do not match yours and one

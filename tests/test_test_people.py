@@ -355,3 +355,156 @@ def test_it_lapses_unless_renewed(w, tp):
     assert atp.sweep_expired() == 1
     assert not User.objects.filter(pk=tp.user_id, is_active=True).exists()
     assert atp.sweep_expired() == 0
+
+
+# ---- adopting an existing account (an owner's passkey approval) ----------------------------
+
+
+ADOPTEE = "real-test@family.example"
+
+
+@pytest.fixture
+def adoptee(w):
+    return a_member(w["ws"], email=ADOPTEE, role=M.GUEST)
+
+
+def _ask_adopt(client, ws="family", **body):
+    payload = {"email": ADOPTEE, "vault_name": "HOUSEHOLD_TEST_CANOPY_PAT", "reason": "test the invite flow", **body}
+    return client.post(f"/api/workspaces/{ws}/test-people/adopt", payload, content_type=J)
+
+
+def _approve(approval_id, user, *, stepped_up=True):
+    from apps.approvals import services as asvc
+
+    return asvc.decide(approval_id, user, "approve", stepped_up=stepped_up)
+
+
+def test_adopting_files_an_approval_and_changes_nothing_until_an_owner_approves(w, adoptee, monkeypatch):
+    seen = _captured_token(monkeypatch)
+    r = _ask_adopt(_bearer(w["login"]))
+    assert r.status_code == 201, r.content
+    body = r.json()
+    assert body["approval_url"].endswith(f"/approvals/{body['approval_id']}") and body["status"] == "pending"
+    assert not TestPerson.objects.exists() and not seen
+    req = _approve(body["approval_id"], w["owner"])
+    assert req.status == "done", req.error
+    tp = TestPerson.objects.get(user=adoptee)
+    assert tp.adopted and tp.agent_slug == "scout"
+    assert AgentCredential.objects.get(agent=w["agent"], name="HOUSEHOLD_TEST_CANOPY_PAT").value_zk.startswith("zks1:")
+    me = Client(HTTP_AUTHORIZATION=f"Bearer {seen['HOUSEHOLD_TEST_CANOPY_PAT']}").get("/api/me/").json()
+    assert me["email"] == ADOPTEE
+
+
+def test_the_approval_needs_a_passkey_and_an_owner_who_administers_the_agent(w, adoptee):
+    from apps.approvals import services as asvc
+
+    approval_id = _ask_adopt(_bearer(w["login"])).json()["approval_id"]
+    with pytest.raises(asvc.ApprovalError):
+        _approve(approval_id, w["owner"], stepped_up=False)
+    admin = a_member(w["ws"], email="dad@example.com", role=M.ADMIN)  # an admin, not an owner
+    with pytest.raises(asvc.ApprovalError):
+        _approve(approval_id, admin)
+    for who in (w["login"], adoptee):  # the asking agent's login, and the account itself
+        with pytest.raises(asvc.ApprovalError):
+            _approve(approval_id, who)
+    assert not TestPerson.objects.exists()
+
+
+@pytest.mark.parametrize("role", [M.ADMIN, M.OWNER])
+def test_an_account_holding_more_than_a_test_role_is_never_adopted(w, role):
+    a_member(w["ws"], email=ADOPTEE, role=role)
+    assert _ask_adopt(_bearer(w["login"])).status_code == 403
+
+
+def test_an_account_off_the_domain_or_in_another_workspace_is_never_adopted(w):
+    a_member(w["ws"], email="someone@elsewhere.example", role=M.GUEST)
+    assert _ask_adopt(_bearer(w["login"]), email="someone@elsewhere.example").status_code == 422
+    user = a_member(w["ws"], email=ADOPTEE, role=M.GUEST)
+    M.objects.create(workspace=a_workspace("elsewhere"), user=user, role=M.VIEWER)
+    assert _ask_adopt(_bearer(w["login"])).status_code == 409
+
+
+def test_staff_an_agents_owner_or_a_test_person_already_is_never_adopted(w, adoptee, tp):
+    assert _ask_adopt(_bearer(w["login"]), email="house-test@family.example").status_code == 409
+    adoptee.is_staff = True
+    adoptee.save()
+    assert _ask_adopt(_bearer(w["login"])).status_code == 403
+
+
+def test_a_non_admin_or_a_token_that_may_not_mint_cannot_ask(w, adoptee):
+    viewer = a_member(w["ws"], email="kid@example.com", role=M.VIEWER)
+    assert _ask_adopt(_bearer(viewer)).status_code == 403
+
+
+@pytest.fixture
+def adopted(w, adoptee, monkeypatch):
+    seen = _captured_token(monkeypatch)
+    other_raw, _ = PersonalToken.create_for_user(user=adoptee, label="the account's own")
+    req = _approve(_ask_adopt(_bearer(w["login"])).json()["approval_id"], w["owner"])
+    assert req.status == "done", req.error
+    return {"tp": TestPerson.objects.get(user=adoptee), "raw": seen["HOUSEHOLD_TEST_CANOPY_PAT"], "own": other_raw}
+
+
+def test_an_adopted_account_still_takes_invites_and_gets_mail(w, adopted):
+    from apps.workspaces import invites
+
+    user = adopted["tp"].user
+    other = a_workspace("elsewhere")
+    inv = invites.create_invite(workspace=other, email=ADOPTEE, role=M.VIEWER, invited_by=w["owner"])
+    assert [i.token for i in invites.pending_invites_for_user(user)] == [inv.token]
+    assert wtp.test_addresses([ADOPTEE]) == set()  # its mail is delivered (routed to the agent)
+    assert wtp.is_test(user)
+
+
+def test_releasing_an_adopted_account_keeps_it_and_its_memberships(w, adopted):
+    tp = adopted["tp"]
+    user = tp.user
+    r = _bearer(w["login"]).delete(f"/api/workspaces/family/test-people/{user.pk}")
+    assert r.status_code == 204, r.content
+    user.refresh_from_db()
+    assert user.is_active and not TestPerson.objects.filter(user=user).exists()
+    assert M.objects.filter(user=user, workspace=w["ws"]).exists()  # authz-exempt: the test's own check
+    assert not AgentCredential.objects.filter(agent=w["agent"], name="HOUSEHOLD_TEST_CANOPY_PAT").exists()
+    assert Client(HTTP_AUTHORIZATION=f"Bearer {adopted['raw']}").get("/api/me/").status_code == 401
+    # A token the account held before it was adopted is not the test's to revoke.
+    assert Client(HTTP_AUTHORIZATION=f"Bearer {adopted['own']}").get("/api/me/").status_code == 200
+
+
+def test_an_adopted_account_lapses_into_release_and_the_agent_renews_it(w, adopted):
+    tp = adopted["tp"]
+    r = _bearer(w["login"]).post(f"/api/workspaces/family/test-people/{tp.user_id}/renew",
+                                 {"expires_in_days": 60}, content_type=J)
+    assert r.status_code == 200 and r.json()["adopted"] is True
+    TestPerson.objects.filter(pk=tp.pk).update(expires_at=timezone.now() - dt.timedelta(minutes=1))
+    assert atp.sweep_expired() == 1
+    tp.user.refresh_from_db()
+    assert tp.user.is_active and not TestPerson.objects.exists()
+
+
+# ---- a test account's browser session uses canopy's own panel ---------------------------------
+
+
+def _minted_session(raw) -> Client:
+    r = Client(HTTP_AUTHORIZATION=f"Bearer {raw}").post("/api/debug/mint-session/", "{}", content_type=J)
+    assert r.status_code == 200, r.content
+    c = Client()
+    c.cookies[r.json()["cookie_name"]] = r.json()["cookie_value"]
+    return c
+
+
+@override_settings(EMBED_SELF_APP_ID="")
+def test_a_test_accounts_minted_session_may_ask_for_the_panel_and_nobody_elses(w, adopted, monkeypatch):
+    from apps.embedding import embed_api
+
+    monkeypatch.setattr(embed_api, "_self_app", lambda: None)  # the gate is what is tested, not the app
+    mine = _minted_session(adopted["raw"])
+    assert mine.post("/api/embed/token").status_code == 404  # past the browser-only gate: no app here
+    theirs = _minted_session(PersonalToken.create_for_user(user=w["owner"], label="x")[0])
+    assert theirs.post("/api/embed/token").status_code == 403
+    assert Client(HTTP_AUTHORIZATION=f"Bearer {adopted['raw']}").post("/api/embed/token").status_code == 403
+
+
+def test_the_generic_approvals_route_never_files_an_adoption(w, adoptee):
+    r = _bearer(w["login"]).post("/api/approvals/", {"kind": "workspace.test_account.adopt", "params": {
+        "workspace": "family", "user_id": adoptee.pk, "agent": "scout", "vault_name": "X_PAT"}}, content_type=J)
+    assert r.status_code == 422 and "its own route" in r.json()["detail"]

@@ -13,6 +13,11 @@ The rails, each a refusal here (`TestPersonRefusedError`, with its HTTP status):
   proved sign-in: a test person is always a NEW account and never stands where a person might;
 * the role is `app_member` (with a scope its app vouches for), `viewer` or `editor` — never
   admin, owner or superuser.
+
+An ADOPTED test account is an existing account instead (`check_adoptable`, `adopt`): at an
+address on the workspace's own verified domain, holding only test roles and only here, never
+staff, an agent's login or mailbox, or an agent's owner. A workspace owner approves it with a
+passkey (`apps/approvals/kinds/test_account_adopt.py`); lapsing or deleting it `release`s it.
 """
 from __future__ import annotations
 
@@ -53,11 +58,14 @@ def test_user_ids(user_ids) -> set[int]:
 
 
 def test_addresses(emails) -> set[str]:
-    """The lowercased addresses among `emails` that are test people's."""
+    """The lowercased addresses among `emails` that are made test people's: email to them is
+    suppressed. An adopted test account's mail is delivered (it is routed to its agent, and an
+    invite reaching it is part of what is tested)."""
     wanted = {str(e).strip().lower() for e in emails if e}
     if not wanted:
         return set()
-    return {e.lower() for e in TestPerson.objects.filter(user__email__in=wanted).values_list("user__email", flat=True)}
+    rows = TestPerson.objects.filter(user__email__in=wanted, adopted=False)
+    return {e.lower() for e in rows.values_list("user__email", flat=True)}
 
 
 def _days(days: int | None) -> int:
@@ -89,6 +97,57 @@ def check_address(workspace: Workspace, email: str) -> str:
             f"{email} has a pending invite or a sign-in on record: it may be a person's, so it cannot be a "
             "test person's", 409)
     return email
+
+
+def _on_own_domain(workspace: Workspace, email: str) -> str:
+    email = (email or "").strip().lower()
+    if email.count("@") != 1 or not email.split("@")[0]:
+        raise TestPersonRefusedError("a test account needs an email address")
+    owner = login_gate.verified_domain_workspace(email.split("@")[1])
+    if owner is None or owner.slug != workspace.slug:
+        raise TestPersonRefusedError(
+            f"{email} is not on a verified canopy-hosted mail domain of {workspace.slug}: a test account's "
+            "address must be at a domain this workspace itself runs its mail on (Settings → Mail)", 422)
+    return email
+
+
+def check_adoptable(workspace: Workspace, user) -> None:
+    """Refused unless `user` may be adopted as a test account of `workspace`: an active account at
+    an address on the workspace's OWN verified domain (it controls who holds addresses there),
+    that is a member of this workspace only and only in a test role (never admin or owner), never
+    staff or superuser, and not already a test account. The agent-side rails (an agent's login,
+    mailbox or owner) are `apps/agents/testpeople.py::check_adoptable`."""
+    if user is None or not user.is_active:
+        raise TestPersonRefusedError("there is no such active account", 404)
+    _on_own_domain(workspace, user.email)
+    if user.is_staff or user.is_superuser:
+        raise TestPersonRefusedError(f"{user.email} is canopy staff: never a test account", 403)
+    if TestPerson.objects.filter(user=user).exists():
+        raise TestPersonRefusedError(f"{user.email} is already a test account", 409)
+    # authz-exempt: the target's own rows, to refuse an account that stands anywhere else
+    rows = list(WorkspaceMembership.objects.filter(user=user).values_list("workspace_id", "role"))
+    if not rows or any(ws != workspace.slug for ws, _ in rows):
+        raise TestPersonRefusedError(
+            f"{user.email} must be a member of {workspace.slug} and of no other workspace to be adopted "
+            "as its test account", 409)
+    if any(role not in ROLES for _, role in rows):
+        raise TestPersonRefusedError(
+            f"{user.email} holds more than a test role here (app_member, viewer or editor): never adopted", 403)
+
+
+def adopt(*, workspace: Workspace, user, by, days: int | None = None, agent_slug: str = "",
+          vault_name: str = "") -> TestPerson:
+    """Mark an existing account as a test account. The caller has checked `check_adoptable` and
+    who may (an owner's approval, `apps/agents/testpeople.py::adopt`)."""
+    return TestPerson.objects.create(
+        user=user, workspace=workspace, created_by=by, agent_slug=agent_slug, vault_name=vault_name,
+        adopted=True, expires_at=timezone.now() + dt.timedelta(days=_days(days)))
+
+
+def release(tp: TestPerson) -> None:
+    """End an adopted test account's adoption: the marker goes, the account and its memberships
+    stay. The caller revokes its tokens and takes its vault entry out first."""
+    tp.delete()
 
 
 def check_role(workspace: Workspace, role: str, scope, by) -> tuple[str, dict | None]:

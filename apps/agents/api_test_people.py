@@ -44,7 +44,7 @@ def _out(tp: TestPerson) -> TestPersonOut:
     role = m.role if m is not None else ""
     return TestPersonOut(user_id=tp.user_id, email=tp.user.email, role=guests.public_role(role),
                          scope=(m.scope or {}) if m is not None and role == WorkspaceMembership.GUEST else {},
-                         agent=tp.agent_slug, vault_name=tp.vault_name,
+                         agent=tp.agent_slug, vault_name=tp.vault_name, adopted=tp.adopted,
                          created_at=tp.created_at, expires_at=tp.expires_at)
 
 
@@ -118,7 +118,8 @@ def renew_test_person(request: HttpRequest, slug: str, user_id: int, payload: Te
 @gate("members.manage", "agent-login", setting=True)  # testpeople.accountable, as on create
 def delete_test_person(request: HttpRequest, slug: str, user_id: int) -> Status:
     """Revokes its tokens, takes its token out of the agent's vault, removes it from the workspace
-    and ends the account."""
+    and ends the account. An ADOPTED test account is released instead: the tokens adopting it
+    minted are revoked and its vault entry goes; the account and its memberships stay."""
     ws = _workspace(request, slug)
     _may(request, ws)
     testpeople.remove(_one(ws, user_id), by=request.user)
