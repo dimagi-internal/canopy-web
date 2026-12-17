@@ -583,7 +583,7 @@ Resources:
             # (docs/architecture/analytics.md § UI analytics). Not secrets. Either
             # one empty = off: the browser sends nothing.
             - { Name: UMAMI_HOST_URL, Value: "https://labs.connect.dimagi.com/umami" }
-            # The `canopy-web` website on the labs Umami (created 2026-12-17, T251).
+            # The `canopy-web` website on the labs Umami.
             - { Name: UMAMI_WEBSITE_ID, Value: "633144fb-5408-43e3-9a9c-14d6cea8e695" }
             # Canopy offering its own agent on its own pages. This is an
             # AppCredential NAME, not a secret — the credential is never
