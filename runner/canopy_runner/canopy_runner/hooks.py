@@ -501,7 +501,7 @@ def answer_menu_with(cdp, session_key: str, option, *, selections=None, texts=No
         logger.warning("Yes for %s refused: option %s on the dialog now showing is not Yes",
                        session_key, number)
         return NOT_ON_MENU, _menu_dict(current, source="screen")
-    cdp.send_keys(session_key, menu.answer_keys(number), port=cdp_port, **_scope(project))
+    cdp.send_keys(session_key, menu.answer_keys(number, current), port=cdp_port, **_scope(project))
     logger.info("answered the dialog on %s with %s", session_key,
                 "Esc" if number is None else f"option {number}")
     return ANSWERED, None
