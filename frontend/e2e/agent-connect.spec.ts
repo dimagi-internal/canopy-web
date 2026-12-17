@@ -228,9 +228,10 @@ test('the browser will not open the passkey on arrival: the page says so, and Tr
   await expect(connected.getByRole('alert')).toHaveText(ARRIVAL_REFUSED)
   await expect.poll(async () => has(await connectEvents(request, 'iris'),
     { kind: 'cancelled', step: 'unlock', trigger: 'arrival' }), { timeout: 10_000 }).toBe(true)
-  // Unfinished, so not listed: leaving now would leave Iris simply not connected.
+  // Unfinished: listed for Iris's admins to finish (Not finished), never as connected.
   const before = await (await page.context().request.get('/api/agents/iris/connections')).json()
-  expect(before.connections).toEqual([])
+  expect((before.connections as { unfinished: boolean; state: string }[]).map((c) => [c.unfinished, c.state]))
+    .toEqual([[true, 'unshared']])
 
   await connected.getByRole('button', { name: 'Try again' }).click()
   await expect(connected.getByRole('status')).toHaveText(
@@ -240,5 +241,6 @@ test('the browser will not open the passkey on arrival: the page says so, and Tr
   await expect.poll(async () => has(await connectEvents(request, 'iris'),
     { kind: 'ok', step: 'store', trigger: 'tap' }), { timeout: 10_000 }).toBe(true)
   const after = await (await page.context().request.get('/api/agents/iris/connections')).json()
-  expect((after.connections as { account_label: string }[]).map((c) => c.account_label)).toEqual(['iris@dimagi-ai.com'])
+  expect((after.connections as { account_label: string; unfinished: boolean }[]).map((c) => [c.account_label, c.unfinished]))
+    .toEqual([['iris@dimagi-ai.com', false]])
 })
