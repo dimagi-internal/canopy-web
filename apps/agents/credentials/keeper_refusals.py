@@ -70,6 +70,11 @@ def store(runner, refusals: list[dict]) -> int:
     name (its `agent`) is accepted too. Only vaults this box keeps now, people that exist
     and the known reasons are kept; the rest is dropped without complaint. Returns how many
     were stored."""
+    if not refusals:
+        # The common report: nothing refused. Clearing needs none of the vaults this box
+        # keeps, which cost a read of every vault's members and machines to work out.
+        VaultKeeperRefusal.objects.filter(runner=runner).delete()
+        return 0
     by_agent, by_binding, by_name = _held_vaults(runner)
     wanted: dict[tuple, dict] = {}
     ids = set()

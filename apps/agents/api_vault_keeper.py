@@ -69,7 +69,10 @@ def put_vault_keeper_refusals(request: HttpRequest, runner_id: uuid.UUID,
     Never changes who may hold a copy."""
 
     runner = runner_or_404(request, runner_id)
-    n = keeper_refusals.store(runner, [r.model_dump() for r in payload.refusals])
+    # Working out which vaults this box keeps asks each one's members and licenses, as the
+    # GET does: read once. The only write is the refusal rows, after those reads.
+    with licenses.read_once(), vault_members.read_once():
+        n = keeper_refusals.store(runner, [r.model_dump() for r in payload.refusals])
     return VaultKeeperRefusalsOut(stored=n)
 
 

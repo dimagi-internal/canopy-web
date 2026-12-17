@@ -2646,3 +2646,16 @@ def test_adding_a_passkey_keeps_the_same_vault_key(fleet):
     assert res.status_code == 200, res.content
     ks = UserVaultKeyset.objects.get(user=fleet.user)
     assert ks.public_jwk == before and ks.replaced_at is None and ks.successions == []
+
+
+def test_an_empty_refusals_report_clears_without_working_out_the_held_vaults(fleet, monkeypatch):
+    """The common report is empty: clearing needs no read of the vaults this box keeps."""
+    from apps.agents.credentials import keeper_refusals
+
+    assert _enable(fleet).status_code == 200
+    ed, priv = _editor_with_a_key(fleet, name="ed9")
+    row = {"vault": "eva", "user_id": str(ed.pk), "reason": "pin_conflict", "current_jkt": _jkt(priv)}
+    assert _report(fleet, [row]).json() == {"stored": 1}
+    monkeypatch.setattr(keeper_refusals, "_held_vaults", lambda runner: pytest.fail("read the held vaults"))
+    assert _report(fleet, []).json() == {"stored": 0}
+    assert not VaultKeeperRefusal.objects.exists()
