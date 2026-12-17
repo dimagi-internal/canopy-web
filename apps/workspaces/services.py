@@ -488,9 +488,14 @@ def guest_app_role(user, workspace, app_key: str) -> str | None:
 def guest_scopes(user) -> dict[str, dict]:
     """{workspace slug: scope} for every workspace `user` is ONLY a guest of — what the
     shell shows them. A workspace they are a full member of (directly or by inheritance)
-    is left out."""
+    is left out. Read once per request (`request_memo`): every build of the session read rule
+    asks it (`access._guest_app_q`)."""
     if not getattr(user, "pk", None):
         return {}
+    return request_memo.memo(("guest_scopes", user.pk), lambda: _read_guest_scopes(user))
+
+
+def _read_guest_scopes(user) -> dict[str, dict]:
     rows = dict(WorkspaceMembership.objects.filter(user=user, role=_GUEST).values_list("workspace_id", "scope"))
     if not rows:
         return {}

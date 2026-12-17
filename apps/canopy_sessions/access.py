@@ -940,6 +940,29 @@ def readable_ids(user, session_ids, *, brain: bool = False) -> set:
     return set(readable_sessions(user, brain=brain).filter(pk__in=ids).values_list("pk", flat=True))
 
 
+def mark_listed_readable(user, sessions) -> list:
+    """`sessions`, a page the session list read through `readable_sessions(user, brain=True)` and
+    marked brain-only (`session_row.mark_brain_only`), each told whether `user` reads it without
+    the brain's leg: every row that is not brain-only. Exact, not a guess: the list's rule is
+    `readable_ids`' rule plus leg 7, inside a subset of the same workspaces, and brain-only means
+    no other leg matched. The page's write and move checks (`writable_ids`, `movable_ids`) read
+    this instead of building the whole rule again, which on prod was the list's slowest query.
+    Never call it on rows read any other way."""
+    rows = list(sessions)
+    for s in rows:
+        s._readable_by = (user.pk, not getattr(s, "_brain_only", False))
+    return rows
+
+
+def _readable_among(user, sessions) -> set:
+    """`readable_ids` for these session objects: the list's marks (`mark_listed_readable`) when
+    every row carries one for `user`, else the query."""
+    marks = [getattr(s, "_readable_by", None) for s in sessions]
+    if marks and all(m is not None and m[0] == user.pk for m in marks):
+        return {s.pk for s, m in zip(sessions, marks) if m[1]}
+    return readable_ids(user, [s.pk for s in sessions])
+
+
 def can_read(user, session, *, brain: bool = False) -> bool:
     """Whether `user` may read `session`'s words as they are: every leg but 7. With `brain=True`, the
     brain's project leg too, for a surface that serves the words scrubbed (`visible_session_q`)."""
@@ -1053,7 +1076,7 @@ def writable_ids(user, sessions) -> set:
     if not rows or not getattr(user, "is_authenticated", False):
         return set()
     pks = [s.pk for s in rows]
-    readable = readable_ids(user, pks)
+    readable = _readable_among(user, rows)
     in_it = dict(SessionParticipant.objects.filter(session_id__in=pks, user=user)
                  .values_list("session_id", "role"))
     derived = set(
@@ -1161,16 +1184,21 @@ def movable_ids(user, sessions) -> set:
     by this, so it must not disagree with the server's own rule
     (`tests/test_session_transferable.py` holds the two to the same answer)."""
     rows = list(sessions)
-    out = writable_ids(user, rows)
+    marked = [getattr(s, "_writable_by", None) for s in rows]
+    if rows and all(m is not None and m[0] == user.pk for m in marked):
+        out = {s.pk for s, m in zip(rows, marked) if m[1]}  # the page's `mark_writable`, same rule
+    else:
+        out = writable_ids(user, rows)
     bound = {}
     for s in rows:
         if s.pk in out or is_content_deleted(s):
             continue
         b = _binding(s)
         if b is not None and b.runner_id is not None:
-            bound[s.pk] = b.runner
+            bound[s.pk] = (s, b.runner)
     if bound:
-        readable = readable_ids(user, list(bound))
+        readable = _readable_among(user, [s for s, _ in bound.values()])
+        bound = {pk: r for pk, (_, r) in bound.items()}
         admin = runners.administered_runner_ids(user, [r for pk, r in bound.items() if pk in readable])
         out |= {pk for pk, r in bound.items() if pk in readable and r.pk in admin}
     return out
