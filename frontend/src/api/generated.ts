@@ -2212,6 +2212,48 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/aws-billing": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * The labs AWS bill, month by month, per app
+         * @description Every month uploaded for the account (the latest upload's by default), oldest first, with each
+         *     app's direct cost and its estimated share of shared infra, plus the latest upload's inventory.
+         */
+        readonly get: operations["get_aws_billing"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/aws-billing/uploads": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Upload an `ada-aws-spend --json` report
+         * @description Keep the report and fold its months into the trend. A month already held is replaced only by a
+         *     report generated the same day or later, and a complete month never by a month-to-date one.
+         */
+        readonly post: operations["upload_aws_billing"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/embed/agents": {
         readonly parameters: {
             readonly query?: never;
@@ -29132,6 +29174,167 @@ export interface components {
              * @enum {string}
              */
             readonly role: "viewer" | "editor" | "admin";
+        };
+        /** AwsBillingLatestOut */
+        readonly AwsBillingLatestOut: {
+            /**
+             * Generated
+             * Format: date
+             */
+            readonly generated: string;
+            /**
+             * Uploaded At
+             * Format: date-time
+             */
+            readonly uploaded_at: string;
+            /** Uploaded By */
+            readonly uploaded_by: string;
+            /** Tag Key */
+            readonly tag_key: string;
+            /** Services */
+            readonly services: readonly {
+                readonly [key: string]: unknown;
+            }[];
+            /** Repos */
+            readonly repos: readonly {
+                readonly [key: string]: unknown;
+            }[];
+            /** Untagged */
+            readonly untagged: readonly {
+                readonly [key: string]: unknown;
+            }[];
+            /** Stopped */
+            readonly stopped: readonly {
+                readonly [key: string]: unknown;
+            }[];
+            /** Rds */
+            readonly rds: readonly {
+                readonly [key: string]: unknown;
+            }[];
+        };
+        /** AwsBillingMonthOut */
+        readonly AwsBillingMonthOut: {
+            /** Month */
+            readonly month: string;
+            /** Partial */
+            readonly partial: boolean;
+            /**
+             * As Of
+             * Format: date
+             */
+            readonly as_of: string;
+            /** Total */
+            readonly total: number;
+            /** Apps */
+            readonly apps: {
+                readonly [key: string]: {
+                    readonly [key: string]: number;
+                };
+            };
+            /** By Pool */
+            readonly by_pool: {
+                readonly [key: string]: {
+                    readonly [key: string]: number;
+                };
+            };
+            /** Top Lines */
+            readonly top_lines: readonly (readonly unknown[])[];
+        };
+        /** AwsBillingTrendOut */
+        readonly AwsBillingTrendOut: {
+            /** Account */
+            readonly account: string;
+            /** Apps */
+            readonly apps: readonly string[];
+            /** Months */
+            readonly months: readonly components["schemas"]["AwsBillingMonthOut"][];
+            readonly latest: components["schemas"]["AwsBillingLatestOut"] | null;
+            /** Uploads */
+            readonly uploads: readonly components["schemas"]["AwsBillingUploadOut"][];
+            /** Can Upload */
+            readonly can_upload: boolean;
+        };
+        /** AwsBillingUploadOut */
+        readonly AwsBillingUploadOut: {
+            /** Id */
+            readonly id: number;
+            /**
+             * Generated
+             * Format: date
+             */
+            readonly generated: string;
+            /**
+             * Uploaded At
+             * Format: date-time
+             */
+            readonly uploaded_at: string;
+            /** Uploaded By */
+            readonly uploaded_by: string;
+            /** Months */
+            readonly months: readonly string[];
+        };
+        /** AwsBillingUploadResultOut */
+        readonly AwsBillingUploadResultOut: {
+            /** Id */
+            readonly id: number;
+            /** Account */
+            readonly account: string;
+            /**
+             * Generated
+             * Format: date
+             */
+            readonly generated: string;
+            /** Written */
+            readonly written: readonly string[];
+            /** Skipped */
+            readonly skipped: readonly string[];
+        };
+        /**
+         * AwsBillingReportIn
+         * @description The output of Ada's `bin/ada-aws-spend --json`, as is. Fields beyond these (weights,
+         *     running services, ECR repos, attribution findings) are kept and shown from the latest upload.
+         */
+        readonly AwsBillingReportIn: {
+            /** Account */
+            readonly account: string;
+            /** Generated */
+            readonly generated: string;
+            /** Windows */
+            readonly windows: readonly components["schemas"]["AwsBillingWindowIn"][];
+        } & {
+            readonly [key: string]: unknown;
+        };
+        /** AwsBillingWindowIn */
+        readonly AwsBillingWindowIn: {
+            /** Month */
+            readonly month: string;
+            /** Total */
+            readonly total: number;
+            /**
+             * Apps
+             * @default {}
+             */
+            readonly apps: {
+                readonly [key: string]: {
+                    readonly [key: string]: number;
+                };
+            };
+            /**
+             * By Pool
+             * @default {}
+             */
+            readonly by_pool: {
+                readonly [key: string]: {
+                    readonly [key: string]: number;
+                };
+            };
+            /**
+             * Top Lines
+             * @default []
+             */
+            readonly top_lines: readonly (readonly unknown[])[];
+        } & {
+            readonly [key: string]: unknown;
         };
         /**
          * EmbedAgentOut
@@ -68486,6 +68689,52 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["BetaRequestDetailOut"];
+                };
+            };
+        };
+    };
+    readonly get_aws_billing: {
+        readonly parameters: {
+            readonly query?: {
+                readonly account?: string | null;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AwsBillingTrendOut"];
+                };
+            };
+        };
+    };
+    readonly upload_aws_billing: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AwsBillingReportIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AwsBillingUploadResultOut"];
                 };
             };
         };
