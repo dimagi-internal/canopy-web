@@ -85,6 +85,8 @@ describe('ProjectServices', () => {
         kind: 'skill', name: 'cite', url: '', description: '', instructions: 'Quote, then link.',
       }),
     )
+    // The form empties once that save is done; typing before then is wiped by it.
+    await waitFor(() => expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe(''))
 
     fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'mcp' } })
     expect(screen.queryByLabelText('Instructions')).toBeNull()

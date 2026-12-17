@@ -746,18 +746,13 @@ describe('feedback while the agent works', () => {
     )
   })
 
-  it('says something is happening from the first paint', async () => {
+  it('says something is happening from the first paint, without echoing the page-context block', async () => {
     await startChatting()
     // No socket frame has arrived; this is the client-side half, which is the
     // only thing that can answer before the turn is even enqueued.
     await waitFor(() => expect(screen.getByTestId('pending-reply')).toBeTruthy())
-  })
-
-  it('does not echo the page-context block back at the person who typed', async () => {
     // The context rides the first message so the agent can read it. Showing
     // it in the transcript would bury a one-line question under a JSON blob.
-    await startChatting()
-    await waitFor(() => expect(screen.getByTestId('pending-reply')).toBeTruthy())
     expect(screen.queryByText(/agents\/echo\/inbox/)).toBeNull()
   })
 })

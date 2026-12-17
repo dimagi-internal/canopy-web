@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { openMenu } from '@/testing/interact'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 
 import type { AgentOut, AgentPinnableRunnerOut } from '@/api/agents'
@@ -143,7 +144,7 @@ describe('ChatSessionsPanel — Run on picker', () => {
     ])
 
     renderPanel([agent()])
-    fireEvent.click(await screen.findByText('New session'))
+    await openMenu((await screen.findByText('New session')).closest('button')!)
     fireEvent.click(await screen.findByText('Echo'))
 
     const select = (await screen.findByTestId('run-on-select')) as HTMLSelectElement
@@ -165,7 +166,7 @@ describe('ChatSessionsPanel — Run on picker', () => {
 
     renderPanel([agent()])
 
-    fireEvent.click(await screen.findByText('New session'))
+    await openMenu((await screen.findByText('New session')).closest('button')!)
     fireEvent.click(await screen.findByText('Echo'))
 
     const select = (await screen.findByTestId('run-on-select')) as HTMLSelectElement
@@ -195,7 +196,7 @@ describe('ChatSessionsPanel — Run on picker', () => {
 
     renderPanel([agent()])
 
-    fireEvent.click(await screen.findByText('New session'))
+    await openMenu((await screen.findByText('New session')).closest('button')!)
     fireEvent.click(await screen.findByText('Echo'))
     const select = (await screen.findByTestId('run-on-select')) as HTMLSelectElement
     await waitFor(() => expect(getAgentPinnableRunners).toHaveBeenCalled())
@@ -231,7 +232,7 @@ describe('ChatSessionsPanel — Run on picker', () => {
 
     renderPanel([agent()])
 
-    fireEvent.click(await screen.findByText('New session'))
+    await openMenu((await screen.findByText('New session')).closest('button')!)
     fireEvent.click(await screen.findByText('Echo'))
     await screen.findByTestId('run-on-select')
 
@@ -260,7 +261,7 @@ describe('ChatSessionsPanel — Run on picker', () => {
     ])
 
     // Pick Echo — still in flight.
-    fireEvent.click(await screen.findByText('New session'))
+    await openMenu((await screen.findByText('New session')).closest('button')!)
     fireEvent.click(await screen.findByRole('menuitem', { name: /^Echo/ }))
     await waitFor(() => expect(getAgentPinnableRunners).toHaveBeenNthCalledWith(1, 'echo', expect.anything()))
 
@@ -324,9 +325,7 @@ describe('ChatSessionsPanel — Run on picker', () => {
     // being enabled) rather than on the text being present.
     const newChatButton = () => screen.getByText('New session').closest('button')!
     await waitFor(() => expect(newChatButton().disabled).toBe(false))
-    await act(async () => {
-      fireEvent.click(newChatButton())
-    })
+    await openMenu(newChatButton())
 
     const acme = await screen.findByText('acme')
     await act(async () => {

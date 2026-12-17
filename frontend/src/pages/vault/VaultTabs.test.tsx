@@ -4,6 +4,7 @@
 // made in the browser, and — for an owner or admin — the controls. Values never appear.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { openMenu } from '@/testing/interact'
 import { MemoryRouter } from 'react-router-dom'
 
 const api = vi.hoisted(() => ({
@@ -222,7 +223,7 @@ describe('vault page', () => {
     api.getWorkspaceVaultZk.mockResolvedValue({ pending: [] })
     render(<MemoryRouter><VaultServedTab kind="agents" {...ctx({ attachments: [] })} /></MemoryRouter>)
     expect(screen.queryByRole('textbox')).toBeNull()
-    fireEvent.click(screen.getByLabelText('Give an agent Shared'))
+    await openMenu(screen.getByLabelText('Give an agent Shared'))
     expect(await screen.findByText('Ace')).toBeTruthy()
     expect(screen.queryByText('Stray')).toBeNull()
     fireEvent.click(await screen.findByText('otto'))
@@ -233,12 +234,12 @@ describe('vault page', () => {
     expect(confirm.mock.calls[0][0]).toContain('2 people become members of this vault and can open it: ann@dimagi.com, bo@dimagi.com.')
     cleanup()
     render(<MemoryRouter><VaultServedTab kind="projects" {...ctx({ attachments: [] })} /></MemoryRouter>)
-    fireEvent.click(screen.getByLabelText('Give a project Shared'))
+    await openMenu(screen.getByLabelText('Give a project Shared'))
     fireEvent.click(await screen.findByText('Canopy support'))
     await waitFor(() => expect(api.attachWorkspaceVault).toHaveBeenCalledWith('v1', { project: 'dimagi/canopy-support', adds_people: 2 }))
     cleanup()
     render(<MemoryRouter><VaultServedTab kind="workspaces" {...ctx({ attachments: [] })} /></MemoryRouter>)
-    fireEvent.click(await screen.findByLabelText('Give a whole workspace Shared'))
+    await openMenu(await screen.findByLabelText('Give a whole workspace Shared'))
     fireEvent.click(await screen.findByText('Connect'))
     await waitFor(() => expect(api.attachWorkspaceVault).toHaveBeenCalledWith('v1', { workspace: 'connect', adds_people: 2 }))
   })
@@ -252,7 +253,7 @@ describe('vault page', () => {
     ] })
     const c = ctx({ attachments: [] })
     render(<MemoryRouter><VaultServedTab kind="agents" {...c} /></MemoryRouter>)
-    fireEvent.click(screen.getByLabelText('Give an agent Shared'))
+    await openMenu(screen.getByLabelText('Give an agent Shared'))
     fireEvent.click(await screen.findByText('otto'))
     const give = await screen.findByTestId('ws-vault-give-machines')
     expect(give.textContent).toBe('Give all 2 machines access')
@@ -268,7 +269,7 @@ describe('vault page', () => {
     confirm.mockReturnValueOnce(false)
     api.attachWorkspaceVault.mockResolvedValue({ ...SHARED, adds: [] })
     render(<MemoryRouter><VaultServedTab kind="agents" {...ctx({ attachments: [] })} /></MemoryRouter>)
-    fireEvent.click(screen.getByLabelText('Give an agent Shared'))
+    await openMenu(screen.getByLabelText('Give an agent Shared'))
     fireEvent.click(await screen.findByText('otto'))
     await waitFor(() => expect(confirm).toHaveBeenCalled())
     expect(api.attachWorkspaceVault.mock.calls).toEqual([['v1', { agent: 'otto', dry_run: true }]])
@@ -277,7 +278,7 @@ describe('vault page', () => {
   it('does not offer what it already serves', async () => {
     render(<MemoryRouter><VaultServedTab kind="agents" {...ctx({ attachments: [{ id: 7, agent: 'ace', workspace: null }] })} /></MemoryRouter>)
     expect(screen.getByTestId('ws-vault-serves-agents').textContent).toContain('Ace')
-    fireEvent.click(screen.getByLabelText('Give an agent Shared'))
+    await openMenu(screen.getByLabelText('Give an agent Shared'))
     expect(await screen.findByText('otto')).toBeTruthy()
     expect(screen.getAllByText('Ace')).toHaveLength(1)
   })

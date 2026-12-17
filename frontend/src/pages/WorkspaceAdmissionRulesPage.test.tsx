@@ -123,6 +123,8 @@ describe('WorkspaceAdmissionRulesPage', () => {
     await waitFor(() => expect(createAdmissionRule).toHaveBeenCalledWith('connect', expect.objectContaining({
       action: 'allow', agent: 'hal', origin: 'email', reason: 'hal answers its own mail',
     })))
+    // The form empties once the save (and its reload) is done; editing before then is undone by it.
+    await waitFor(() => expect((screen.getByLabelText('Why') as HTMLInputElement).value).toBe(''))
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0])
     expect((screen.getByLabelText('Runner') as HTMLSelectElement).value).toBe('cloud')

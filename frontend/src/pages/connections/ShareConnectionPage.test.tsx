@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { enabled } from '@/testing/interact'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -306,7 +307,7 @@ describe('ShareConnectionPage: fixes', () => {
       expect(openForOwner.mock.calls[1]).toEqual([fresh, ME])
       expect(unlock).toHaveBeenCalledTimes(1)
       expect((screen.getByLabelText('Eva') as HTMLInputElement).checked).toBe(true)
-      fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+      fireEvent.click(await enabled(screen.getByRole('button', { name: 'Share' })))
       await waitFor(() => expect(putShare).toHaveBeenCalledTimes(2))
       expect(buildShare.mock.calls[1][0]).toBe(fresh)
     })

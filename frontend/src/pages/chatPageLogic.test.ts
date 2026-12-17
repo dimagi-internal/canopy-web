@@ -54,16 +54,12 @@ describe("restToKitMessage", () => {
 });
 
 describe("backfillAction", () => {
-  it("maps ready -> reload-now", () => {
-    expect(backfillAction("ready")).toBe("reload-now");
-  });
-
-  it("maps requested -> reload-after-delay", () => {
-    expect(backfillAction("requested")).toBe("reload-after-delay");
-  });
-
-  it("maps unavailable -> unavailable", () => {
-    expect(backfillAction("unavailable")).toBe("unavailable");
+  it.each([
+    ["ready", "reload-now"],
+    ["requested", "reload-after-delay"],
+    ["unavailable", "unavailable"],
+  ])("maps %s -> %s", (status, action) => {
+    expect(backfillAction(status)).toBe(action);
   });
 
   it("degrades an unrecognized status to an immediate reload", () => {

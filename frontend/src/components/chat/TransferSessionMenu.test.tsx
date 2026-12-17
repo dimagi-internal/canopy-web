@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { openMenu } from '@/testing/interact'
 
 import type { RunnerOut } from '@/api/harness'
 import type { ChatSession, TransferResult } from '@/api/chat'
@@ -91,7 +92,7 @@ describe('TransferSessionMenu', () => {
     render(<TransferSessionMenu session={session()} onResult={vi.fn()} />)
     expect(listRunners).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByTestId('transfer-session-s1'))
+    await openMenu(screen.getByTestId('transfer-session-s1'))
     const select = (await screen.findByTestId('transfer-runner-select')) as HTMLSelectElement
     await waitFor(() =>
       expect(Array.from(select.options).map((o) => o.textContent)).toEqual(['Pick a runner', 'Cloud']),
@@ -107,7 +108,7 @@ describe('TransferSessionMenu', () => {
     const onResult = vi.fn()
 
     render(<TransferSessionMenu session={session()} onResult={onResult} />)
-    fireEvent.click(screen.getByTestId('transfer-session-s1'))
+    await openMenu(screen.getByTestId('transfer-session-s1'))
     const select = (await screen.findByTestId('transfer-runner-select')) as HTMLSelectElement
     fireEvent.change(select, { target: { value: 'b' } })
     fireEvent.change(screen.getByTestId('transfer-brief'), { target: { value: 'branch pushed, PR open' } })
@@ -131,7 +132,7 @@ describe('TransferSessionMenu', () => {
     const onResult = vi.fn()
 
     render(<TransferSessionMenu session={session()} onResult={onResult} />)
-    fireEvent.click(screen.getByTestId('transfer-session-s1'))
+    await openMenu(screen.getByTestId('transfer-session-s1'))
     const select = (await screen.findByTestId('transfer-runner-select')) as HTMLSelectElement
     fireEvent.change(select, { target: { value: 'b' } })
 
@@ -150,7 +151,7 @@ describe('TransferSessionMenu', () => {
     const onResult = vi.fn()
 
     render(<TransferSessionMenu session={session()} onResult={onResult} />)
-    fireEvent.click(screen.getByTestId('transfer-session-s1'))
+    await openMenu(screen.getByTestId('transfer-session-s1'))
     const select = (await screen.findByTestId('transfer-runner-select')) as HTMLSelectElement
     fireEvent.change(select, { target: { value: 'b' } })
 
@@ -179,7 +180,7 @@ describe('TransferSessionMenu offers a runner fleet as one choice', () => {
       member('m4', '045459acadd351330', { leaving: true }),
     ])
     render(<TransferSessionMenu session={session()} onResult={vi.fn()} />)
-    fireEvent.click(screen.getByTestId('transfer-session-s1'))
+    await openMenu(screen.getByTestId('transfer-session-s1'))
     const select = (await screen.findByTestId('transfer-runner-select')) as HTMLSelectElement
     await waitFor(() =>
       expect(Array.from(select.options).map((o) => o.textContent)).toEqual(['Pick a runner', 'dimagi-fleet-1 · fleet']),
@@ -196,7 +197,7 @@ describe('TransferSessionMenu offers a runner fleet as one choice', () => {
       turn_id: 't1', status: 'moved', request_id: null, approvers: [],
     })
     render(<TransferSessionMenu session={session()} onResult={vi.fn()} />)
-    fireEvent.click(screen.getByTestId('transfer-session-s1'))
+    await openMenu(screen.getByTestId('transfer-session-s1'))
     const select = (await screen.findByTestId('transfer-runner-select')) as HTMLSelectElement
     await waitFor(() => expect(select.options.length).toBe(2))
     fireEvent.change(select, { target: { value: 'fleet:f1' } })

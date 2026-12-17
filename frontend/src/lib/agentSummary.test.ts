@@ -25,21 +25,16 @@ describe('agentSummary', () => {
     ).toBe('Manage the Connect roadmap and backlogs')
   })
 
-  it('matches the name case-insensitively', () => {
-    expect(agentSummary('Otto', 'otto — develops connect-hub')).toBe('develops connect-hub')
-  })
-
-  it('accepts an en dash or hyphen as the lead separator', () => {
-    expect(agentSummary('Lex', 'Lex – personal agent')).toBe('personal agent')
-    expect(agentSummary('Lex', 'Lex - personal agent')).toBe('personal agent')
-  })
-
-  it('keeps a name that is not a lead (no separator after it)', () => {
-    expect(agentSummary('Hal', 'Hal helps with canopy')).toBe('Hal helps with canopy')
-  })
-
-  it('strips the operating-model sentence even without a name lead', () => {
-    expect(agentSummary('Ace', 'Runs opportunities. Built on the canopy agent operating model: x.')).toBe('Runs opportunities.')
+  it.each([
+    ['matches the name case-insensitively', 'Otto', 'otto — develops connect-hub', 'develops connect-hub'],
+    ['accepts an en dash as the lead separator', 'Lex', 'Lex – personal agent', 'personal agent'],
+    ['accepts a hyphen as the lead separator', 'Lex', 'Lex - personal agent', 'personal agent'],
+    ['keeps a name that is not a lead (no separator after it)', 'Hal', 'Hal helps with canopy', 'Hal helps with canopy'],
+    ['strips the operating-model sentence even without a name lead', 'Ace',
+      'Runs opportunities. Built on the canopy agent operating model: x.', 'Runs opportunities.'],
+    ['returns an empty string for no description', 'Echo', '', ''],
+  ])('%s', (_, name, description, summary) => {
+    expect(agentSummary(name, description)).toBe(summary)
   })
 
   it('is empty when the description is only boilerplate', () => {
@@ -49,9 +44,5 @@ describe('agentSummary', () => {
   it('leaves a hand-written description alone', () => {
     const d = 'Connect division assistant. Can update the website and supports operational tasks.'
     expect(agentSummary('Jarvis', d)).toBe(d)
-  })
-
-  it('returns an empty string for no description', () => {
-    expect(agentSummary('Echo', '')).toBe('')
   })
 })

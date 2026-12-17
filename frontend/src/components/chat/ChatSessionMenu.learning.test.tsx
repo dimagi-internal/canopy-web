@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { openMenu as openTrigger } from '@/testing/interact'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -32,7 +33,7 @@ const props = {
 }
 
 async function openMenu() {
-  fireEvent.click(screen.getByTestId('chat-session-menu'))
+  await openTrigger(screen.getByTestId('chat-session-menu'))
   await waitFor(() => expect(screen.getByText('People…')).toBeTruthy())
 }
 

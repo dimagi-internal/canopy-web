@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { enabled } from '@/testing/interact'
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
 
 // The rules are the server's (apps/agent_definitions/tests); pinned here is that the page
@@ -66,7 +67,7 @@ describe('AgentDefinitionSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Publish' }))
     await waitFor(() => expect(m.publishRevision).toHaveBeenCalledWith('scout', 3))
     vi.spyOn(window, 'confirm').mockReturnValue(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Roll back to this' }))
+    fireEvent.click(await enabled(screen.getByRole('button', { name: 'Roll back to this' })))
     await waitFor(() => expect(m.rollbackTo).toHaveBeenCalledWith('scout', 1))
   })
 

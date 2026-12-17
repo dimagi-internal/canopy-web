@@ -10,32 +10,16 @@ import { parseOrigins } from './hostSites/parse'
  * those would be pedantry that reads as "the site would not connect".
  */
 describe('reading the URLs someone actually pastes', () => {
-  it('takes one per line', () => {
-    expect(parseOrigins('https://a.test\nhttps://b.test')).toEqual([
-      'https://a.test',
-      'https://b.test',
-    ])
-  })
-
-  it('takes commas too', () => {
-    expect(parseOrigins('https://a.test, https://b.test')).toEqual([
-      'https://a.test',
-      'https://b.test',
-    ])
-  })
-
-  it('trims the trailing slash an address bar gives you', () => {
+  it.each([
+    ['takes one per line', 'https://a.test\nhttps://b.test', ['https://a.test', 'https://b.test']],
+    ['takes commas too', 'https://a.test, https://b.test', ['https://a.test', 'https://b.test']],
     // `https://host/` is not a valid `frame-ancestors` entry, and it is exactly
     // what a copy-paste produces.
-    expect(parseOrigins('https://a.test/')).toEqual(['https://a.test'])
-  })
-
-  it('ignores blank lines rather than sending empty strings', () => {
-    expect(parseOrigins('\n\nhttps://a.test\n\n')).toEqual(['https://a.test'])
-  })
-
-  it('is empty for empty input, so the server sees an explicit no-URLs', () => {
-    expect(parseOrigins('   ')).toEqual([])
+    ['trims the trailing slash an address bar gives you', 'https://a.test/', ['https://a.test']],
+    ['ignores blank lines rather than sending empty strings', '\n\nhttps://a.test\n\n', ['https://a.test']],
+    ['is empty for empty input, so the server sees an explicit no-URLs', '   ', []],
+  ])('%s', (_, pasted, origins) => {
+    expect(parseOrigins(pasted)).toEqual(origins)
   })
 })
 
@@ -50,23 +34,13 @@ describe('reading pasted signing keys', () => {
   const A = '-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----'
   const B = '-----BEGIN PUBLIC KEY-----\nBBBB\n-----END PUBLIC KEY-----'
 
-  it('takes one', () => {
-    expect(parseKeys(A)).toEqual([A])
-  })
-
-  it('takes two pasted back to back', () => {
-    expect(parseKeys(`${A}\n${B}`)).toEqual([A, B])
-  })
-
-  it('tolerates the surrounding whitespace a paste brings', () => {
-    expect(parseKeys(`\n\n  ${A}  \n\n`)).toEqual([A])
-  })
-
-  it('is empty for empty input, so the server sees an explicit none', () => {
-    expect(parseKeys('   ')).toEqual([])
-  })
-
-  it('ignores trailing junk that is not a key', () => {
-    expect(parseKeys(`${A}\nthanks!`)).toEqual([A])
+  it.each([
+    ['takes one', A, [A]],
+    ['takes two pasted back to back', `${A}\n${B}`, [A, B]],
+    ['tolerates the surrounding whitespace a paste brings', `\n\n  ${A}  \n\n`, [A]],
+    ['is empty for empty input, so the server sees an explicit none', '   ', []],
+    ['ignores trailing junk that is not a key', `${A}\nthanks!`, [A]],
+  ])('%s', (_, pasted, keys) => {
+    expect(parseKeys(pasted)).toEqual(keys)
   })
 })

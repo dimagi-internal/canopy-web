@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { openMenu as openTrigger } from '@/testing/interact'
 import { MemoryRouter } from 'react-router-dom'
 import { AppHeader, type HeaderPage } from './AppHeader'
 import { setAssistant } from '@/widget/assistant'
@@ -24,7 +25,7 @@ const tabs = () => within(screen.getByRole('navigation', { name: 'App pages' }))
 
 async function openMenu(trigger: HTMLElement) {
   // Base UI opens a menu on a click (pointer events aside).
-  await act(async () => { fireEvent.click(trigger) })
+  await openTrigger(trigger)
 }
 
 describe('the app header', () => {
