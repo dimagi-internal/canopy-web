@@ -653,7 +653,9 @@ def test_a_link_with_a_body_that_is_not_an_object_is_refused_not_a_crash(w):
             emit.emit(run, kind="link", title="", body=body, source_ids=ids[:1])
 
 
-def test_a_run_s_emits_spend_their_own_budget_not_their_admin_s(w, settings):
+def test_a_run_s_emits_spend_their_own_budget_not_their_admin_s(w, settings, fresh_cache):
+    # `fresh_cache`: the write counters live in the process cache, which outlives a test, and earlier tests on
+    # this worker reuse the admin's id (SQLite hands rolled-back ids out again), so start from an unspent budget.
     from apps.mcp.rate_limit import RateLimitError, check_write_limit
 
     settings.MCP_WRITE_LIMIT = 2

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import pathlib
 import subprocess
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -365,8 +366,13 @@ def test_a_runner_waits_for_canopy_pair_instead_of_pairing(load_cloud_runner, mo
     monkeypatch.setenv("STATE_FILE", str(state))
     cr = load_cloud_runner()
     ticks = []
+    me, real_sleep = threading.current_thread(), cr.time.sleep
 
     def sleep(s):
+        # `cr.time` is the process's one `time` module: a thread another test left running sleeps through
+        # this too, and must not write the file while pair_or_load reads it (it read it empty).
+        if threading.current_thread() is not me:
+            return real_sleep(s)
         ticks.append(s)
         state.write_text(json.dumps({"runner_id": "rid-u"}))
 
