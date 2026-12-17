@@ -30,6 +30,7 @@ from typing import Any
 from django.contrib.auth import get_user_model
 
 from apps.agents.models import Agent
+from apps.workspaces import request_memo
 
 # --- kind: WHAT asked --------------------------------------------------------
 USER = "user"          # a canopy account
@@ -170,7 +171,16 @@ def channel(request, default: str) -> str:
 
 def _agent_login_of(user) -> Agent | None:
     """The agent whose own login `user` is — `Agent.user`, or, for an
-    agent whose login predates that link, the user holding its mailbox address."""
+    agent whose login predates that link, the user holding its mailbox address.
+    Once per person per request: a turn list asks it of every row's initiator."""
+    return request_memo.memo(("agent_login_of", user.pk, user.email or ""),
+                             lambda: _read_agent_login_of(user), tables=_AGENT_TABLES)
+
+
+_AGENT_TABLES = frozenset({Agent._meta.db_table})
+
+
+def _read_agent_login_of(user) -> Agent | None:
     agent = Agent.objects.filter(user_id=user.pk).only("slug", "workspace_id").first()
     if agent is None and user.email:
         agent = Agent.objects.filter(email__iexact=user.email).only("slug", "workspace_id").first()

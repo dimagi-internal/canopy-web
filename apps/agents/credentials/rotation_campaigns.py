@@ -246,6 +246,20 @@ def live_item(*, vault: Vault | None = None, session=None, lock: bool = False) -
     return qs.select_related("campaign").order_by("created_at").first()
 
 
+def live_items(vaults) -> dict:
+    """{vault pk: `live_item(vault=v)`} for many vaults in one read (a keeper's poll asks
+    it of every vault it keeps). Vaults naming no item are left out, as `live_item`
+    answers None for them without a query."""
+    ids = {v.pk for v in vaults if v is not None and v.rotation_item_id}
+    if not ids:
+        return {}
+    out: dict = {}
+    for item in (RotationItem.objects.filter(campaign__status=RotationCampaign.ACTIVE, vault_id__in=ids)
+                 .exclude(state=RotationItem.DONE).select_related("campaign").order_by("created_at")):
+        out.setdefault(item.vault_id, item)
+    return out
+
+
 def is_due(item: RotationItem | None) -> bool:
     """Should a holder rotate it now: required (immediate, or past the deadline), or every
     holder ready."""
