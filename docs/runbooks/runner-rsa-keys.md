@@ -57,9 +57,11 @@ later (`manage.py crypto_coverage` → `rsa.runners.reads_v3`).
    --parameter-overrides RunnerRoleArn=<role arn> Runner1=… Runner4=… RsaKeys=true
    --no-fail-on-empty-changeset`, the `Runner<i>` values exactly as the stack has them (a changed
    slot swaps keys). The update only ADDS keys and aliases; the ECDH keys are not touched and the
-   instance is not replaced (it is not in this stack). For a fleet, re-run `runner/ec2/fleet.sh up`
-   with its usual arguments: it updates `canopy-fleet-<name>-ecdh` the same way.
-3. **Fleets: record the keys.** The same `fleet.sh up` reads the fleet's and each tree's RSA key from
+   instance is not replaced (it is not in this stack). For a fleet, run `runner/ec2/fleet.sh keys --name <name>`:
+   it updates `canopy-fleet-<name>-ecdh` the same way, keeping its tree slots, and touches
+   nothing else (not the fleet's own stack, its members or its bounds). `fleet.sh up` with the
+   fleet's usual arguments does it too, but also redeploys the fleet.
+3. **Fleets: record the keys.** The same `fleet.sh keys` (or `up`) reads the fleet's and each tree's RSA key from
    KMS with your AWS login, prints their fingerprints, and sends them to canopy-web
    (`POST /api/harness/runner-fleets/{id}/rsa-key`, and the tree offers). It prints where each
    waits for approval.
