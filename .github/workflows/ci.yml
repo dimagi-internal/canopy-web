@@ -63,7 +63,7 @@ jobs:
   # the ruleset.
   #
   # `Backend pytest` is a matrix of 3 shards (conftest.py's PYTEST_SHARD
-  # hook: whole files, balanced by test count, union = the whole suite), run
+  # hook: whole files, balanced by measured seconds, union = the whole suite), run
   # with `--nomigrations`. Of the ~5 min one runner used to take, ~2.5 was each
   # xdist worker replaying 400+ migrations to build its test DB; building the
   # tables from the models takes seconds. Migrations are still applied in full,
@@ -194,6 +194,17 @@ jobs:
         run: >-
           uv run pytest -n auto --nomigrations -m "not needs_migrations and not nightly"
           -p randomly --randomly-dont-reset-seed --durations=15 --durations-min=5
+          --junitxml=backend-junit-${{ matrix.shard }}.xml
+
+      # Each shard's per-test times: the input to scripts/refresh_test_shard_weights.py,
+      # which rebalances the shards when one runs well behind the others.
+      - name: Keep the shard's test times
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-junit-${{ matrix.shard }}
+          path: backend-junit-${{ matrix.shard }}.xml
+          retention-days: 14
 
   # The standalone in-repo packages. None of them touches Django or a
   # database: each runs from its own dir against its own declared deps.
