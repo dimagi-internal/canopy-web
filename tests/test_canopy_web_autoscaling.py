@@ -15,8 +15,8 @@ def test_the_service_names_no_count_so_a_deploy_never_resets_a_scaled_one():
     assert "DesiredCount" not in T["Parameters"]
 
 
-def test_two_to_four_tasks_by_default():
-    assert T["Parameters"]["MinTasks"]["Default"] == 2
+def test_three_to_four_tasks_by_default():
+    assert T["Parameters"]["MinTasks"]["Default"] == 3
     assert T["Parameters"]["MaxTasks"]["Default"] == 4
     target = R["ScalableTarget"]["Properties"]
     assert target["ServiceNamespace"] == "ecs"
