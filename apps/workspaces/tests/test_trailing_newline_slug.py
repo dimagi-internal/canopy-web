@@ -102,29 +102,14 @@ def test_schema_still_accepts_valid_slugs(slug):
 # --- Model layer (`full_clean()` / `RegexValidator`) --------------------
 
 
-def test_model_full_clean_rejects_trailing_newline_slug():
+@pytest.mark.parametrize("slug", ["acme\n", "acme\r", "ac\nme"], ids=["trailing-lf", "trailing-cr", "embedded-lf"])
+def test_model_full_clean_rejects_a_newline_in_the_slug(slug):
     """`$` matches before a trailing newline in Python `re`, so
     `RegexValidator`'s `.search()`-based check let `"acme\\n"` through
     `Workspace.full_clean()`. The anchor must be `\\Z`, which has no such
     exception."""
     u = _user()
-    ws = Workspace(slug="acme\n", display_name="Acme", created_by=u)
-    with pytest.raises(ValidationError) as exc:
-        ws.full_clean()
-    assert "slug" in exc.value.error_dict
-
-
-def test_model_full_clean_rejects_trailing_carriage_return_slug():
-    u = _user()
-    ws = Workspace(slug="acme\r", display_name="Acme", created_by=u)
-    with pytest.raises(ValidationError) as exc:
-        ws.full_clean()
-    assert "slug" in exc.value.error_dict
-
-
-def test_model_full_clean_rejects_embedded_newline_slug():
-    u = _user()
-    ws = Workspace(slug="ac\nme", display_name="Acme", created_by=u)
+    ws = Workspace(slug=slug, display_name="Acme", created_by=u)
     with pytest.raises(ValidationError) as exc:
         ws.full_clean()
     assert "slug" in exc.value.error_dict
@@ -133,28 +118,15 @@ def test_model_full_clean_rejects_embedded_newline_slug():
 # --- save() path (direct ORM creation, bypassing the schema) ------------
 
 
-def test_save_rejects_a_slug_with_a_trailing_newline():
+@pytest.mark.parametrize("slug", ["acme\n", "acme\r", "ac\nme"], ids=["trailing-lf", "trailing-cr", "embedded-lf"])
+def test_save_rejects_a_newline_in_the_slug(slug):
     """The defect as filed: `Workspace.objects.create(slug="acme\\n")` must
     not succeed. `$` matches before a trailing newline in Python `re`, so the
     model-level guard needs `\\Z`, not `$`."""
     u = _user()
     with pytest.raises(ValidationError):
-        Workspace.objects.create(slug="acme\n", display_name="Acme", created_by=u)
-    assert not Workspace.objects.filter(slug="acme\n").exists()
-
-
-def test_save_rejects_a_slug_with_a_trailing_carriage_return():
-    u = _user()
-    with pytest.raises(ValidationError):
-        Workspace.objects.create(slug="acme\r", display_name="Acme", created_by=u)
-    assert not Workspace.objects.filter(slug="acme\r").exists()
-
-
-def test_save_rejects_a_slug_with_an_embedded_newline():
-    u = _user()
-    with pytest.raises(ValidationError):
-        Workspace.objects.create(slug="ac\nme", display_name="Acme", created_by=u)
-    assert not Workspace.objects.filter(slug="ac\nme").exists()
+        Workspace.objects.create(slug=slug, display_name="Acme", created_by=u)
+    assert not Workspace.objects.filter(slug=slug).exists()
 
 
 @pytest.mark.parametrize("slug", ["acme", "acme-eu", "a1"])

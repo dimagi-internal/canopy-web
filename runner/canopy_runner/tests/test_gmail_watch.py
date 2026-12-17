@@ -185,21 +185,21 @@ def test_the_window_leaves_six_days_of_retries():
 # failure; these pin the equivalent guard here.
 
 
-def test_backoff_grows_with_consecutive_failures():
+@pytest.mark.parametrize(
+    "failures, minutes",
+    [
+        (0, 1),  # a zero count is treated as the first failure
+        (1, 1),
+        (2, 5),
+        (3, 15),
+        (4, 30),
+        # Capped, so a dead client never hammers: 35 hours of the real outage was
+        # ~9,300 attempts per mailbox. Capped, the same outage costs ~70.
+        (500, 30),
+    ],
+)
+def test_backoff_grows_with_consecutive_failures_up_to_a_cap(failures, minutes):
     now = dt.datetime(2026, 8, 15, 12, 0, tzinfo=dt.UTC)
-    assert gmail_watch.backoff_until(1, now=now) == now + dt.timedelta(minutes=1)
-    assert gmail_watch.backoff_until(2, now=now) == now + dt.timedelta(minutes=5)
-    assert gmail_watch.backoff_until(3, now=now) == now + dt.timedelta(minutes=15)
-    assert gmail_watch.backoff_until(4, now=now) == now + dt.timedelta(minutes=30)
+    assert gmail_watch.backoff_until(failures, now=now) == now + dt.timedelta(minutes=minutes)
 
 
-def test_backoff_caps_so_a_dead_client_never_hammers():
-    now = dt.datetime(2026, 8, 15, 12, 0, tzinfo=dt.UTC)
-    # 35 hours of the real outage was ~9,300 attempts per mailbox. Capped, the
-    # same outage costs ~70.
-    assert gmail_watch.backoff_until(500, now=now) == now + dt.timedelta(minutes=30)
-
-
-def test_backoff_treats_a_zero_count_as_the_first_failure():
-    now = dt.datetime(2026, 8, 15, 12, 0, tzinfo=dt.UTC)
-    assert gmail_watch.backoff_until(0, now=now) == now + dt.timedelta(minutes=1)

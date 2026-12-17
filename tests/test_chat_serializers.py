@@ -60,44 +60,24 @@ def test_peer_draft_dto_names_the_author_and_is_not_draft_shaped():
     assert dto["body"] == "wip"
 
 
-def test_peer_draft_dto_live_shows_the_words():
+@pytest.mark.parametrize(
+    "visibility, body, shown, typing",
+    [
+        ("live", "hello", "hello", True),  # live shows the words
+        ("live", "", "", False),  # an empty live draft is not typing
+        ("typing", "secret words", "", True),  # typing mode withholds the words
+        ("hidden", "secret words", "", False),  # hidden shows nothing at all
+    ],
+)
+def test_peer_draft_dto_follows_the_draft_visibility(visibility, body, shown, typing):
     ws, u = _ws_user()
     s = Session.objects.create(workspace=ws, created_by=u, title="t")
-    d = Draft.objects.create(session=s, slot="next", body="hello", author=u, visibility="live")
+    d = Draft.objects.create(session=s, slot="next", body=body, author=u, visibility=visibility)
     dto = serializers.peer_draft_dto(d)
-    assert dto["body"] == "hello"
-    assert dto["typing"] is True
-
-
-def test_peer_draft_dto_live_empty_body_is_not_typing():
-    ws, u = _ws_user()
-    s = Session.objects.create(workspace=ws, created_by=u, title="t")
-    d = Draft.objects.create(session=s, slot="next", body="", author=u, visibility="live")
-    dto = serializers.peer_draft_dto(d)
-    assert dto["body"] == ""
-    assert dto["typing"] is False
-
-
-def test_peer_draft_dto_typing_mode_withholds_the_words():
-    ws, u = _ws_user()
-    s = Session.objects.create(workspace=ws, created_by=u, title="t")
-    d = Draft.objects.create(session=s, slot="next", body="secret words",
-                             author=u, visibility="typing")
-    dto = serializers.peer_draft_dto(d)
-    assert dto["body"] == ""
-    assert "secret" not in str(dto)
-    assert dto["typing"] is True
-
-
-def test_peer_draft_dto_hidden_mode_shows_nothing():
-    ws, u = _ws_user()
-    s = Session.objects.create(workspace=ws, created_by=u, title="t")
-    d = Draft.objects.create(session=s, slot="next", body="secret words",
-                             author=u, visibility="hidden")
-    dto = serializers.peer_draft_dto(d)
-    assert dto["body"] == ""
-    assert "secret" not in str(dto)
-    assert dto["typing"] is False
+    assert dto["body"] == shown
+    assert dto["typing"] is typing
+    if not shown:
+        assert "secret" not in str(dto)
 
 
 def test_draft_dto_carries_visibility():

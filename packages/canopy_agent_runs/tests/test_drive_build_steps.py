@@ -6,6 +6,8 @@ status``); falls back to artifact-presence when no status is declared.
 """
 from dataclasses import dataclass
 
+import pytest
+
 from canopy_agent_runs.drive.parsers import (
     ArtifactRef,
     QAResult,
@@ -35,131 +37,60 @@ def _artifact(name: str, path: str | None = None) -> ArtifactRef:
 # --- Artifact-presence fallback (run_state.yaml absent / no status field) ---
 
 
-def test_step_with_real_output_artifact_is_complete():
+@pytest.mark.parametrize(
+    "artifact_names, expected",
+    [
+        (["idea-to-pdd.md"], "complete"),  # a real output artifact
+        (["decisions.yaml"], "pending"),  # decisions alone is not output
+        (["decisions.yml"], "pending"),  # nor its .yml variant
+        (["decisions.yaml", "idea-to-pdd.md"], "complete"),
+        ([], "pending"),
+    ],
+)
+def test_step_status_falls_back_to_artifact_presence(artifact_names, expected):
     skills = [_StubSkill("idea-to-pdd")]
-    arts = {"idea-to-pdd": [_artifact("idea-to-pdd.md")]}
+    arts = {"idea-to-pdd": [_artifact(n) for n in artifact_names]} if artifact_names else {}
     [step] = _build_steps(skills, arts, {}, "folder-id")
-    assert step.step.status == "complete"
-
-
-def test_step_with_only_decisions_yaml_is_pending():
-    skills = [_StubSkill("idea-to-pdd")]
-    arts = {"idea-to-pdd": [_artifact("decisions.yaml")]}
-    [step] = _build_steps(skills, arts, {}, "folder-id")
-    assert step.step.status == "pending"
-
-
-def test_step_with_decisions_yml_variant_is_also_pending():
-    skills = [_StubSkill("idea-to-pdd")]
-    arts = {"idea-to-pdd": [_artifact("decisions.yml")]}
-    [step] = _build_steps(skills, arts, {}, "folder-id")
-    assert step.step.status == "pending"
-
-
-def test_step_with_decisions_plus_real_output_is_complete():
-    skills = [_StubSkill("idea-to-pdd")]
-    arts = {"idea-to-pdd": [_artifact("decisions.yaml"), _artifact("idea-to-pdd.md")]}
-    [step] = _build_steps(skills, arts, {}, "folder-id")
-    assert step.step.status == "complete"
-
-
-def test_step_with_no_artifacts_is_pending():
-    skills = [_StubSkill("pdd-to-work-order")]
-    [step] = _build_steps(skills, {}, {}, "folder-id")
-    assert step.step.status == "pending"
+    assert step.step.status == expected
 
 
 # --- run_state.yaml as primary source of truth ---
 
 
-def test_run_state_done_marks_complete_without_artifacts():
+@pytest.mark.parametrize(
+    "declared, expected",
+    [
+        ("done", "complete"),
+        ("complete", "complete"),
+        ("running", "running"),
+        ("in_progress", "running"),
+        ("skipped", "skipped"),
+        ("no-op", "skipped"),
+        ("failed", "error"),
+    ],
+)
+def test_run_state_status_wins_without_artifacts(declared, expected):
     skills = [_StubSkill("synthetic-summary", phase="synthetic-data-and-workflows")]
     [step] = _build_steps(
         skills, {}, {}, "folder-id",
-        step_status_by_skill={"synthetic-summary": "done"},
+        step_status_by_skill={"synthetic-summary": declared},
     )
-    assert step.step.status == "complete"
+    assert step.step.status == expected
 
 
-def test_run_state_complete_marks_complete():
-    skills = [_StubSkill("idea-to-pdd")]
-    [step] = _build_steps(
-        skills, {}, {}, "folder-id",
-        step_status_by_skill={"idea-to-pdd": "complete"},
-    )
-    assert step.step.status == "complete"
-
-
-def test_run_state_running_surfaces_running():
-    skills = [_StubSkill("pdd-to-deliver-app", phase="commcare-setup")]
-    [step] = _build_steps(
-        skills, {}, {}, "folder-id",
-        step_status_by_skill={"pdd-to-deliver-app": "running"},
-    )
-    assert step.step.status == "running"
-
-
-def test_run_state_in_progress_normalizes_to_running():
-    skills = [_StubSkill("pdd-to-learn-app", phase="commcare-setup")]
-    [step] = _build_steps(
-        skills, {}, {}, "folder-id",
-        step_status_by_skill={"pdd-to-learn-app": "in_progress"},
-    )
-    assert step.step.status == "running"
-
-
-def test_run_state_skipped_surfaces_skipped():
-    skills = [_StubSkill("llo-invite", phase="solicitation-management")]
-    [step] = _build_steps(
-        skills, {}, {}, "folder-id",
-        step_status_by_skill={"llo-invite": "skipped"},
-    )
-    assert step.step.status == "skipped"
-
-
-def test_run_state_no_op_normalizes_to_skipped():
-    skills = [_StubSkill("llo-invite", phase="solicitation-management")]
-    [step] = _build_steps(
-        skills, {}, {}, "folder-id",
-        step_status_by_skill={"llo-invite": "no-op"},
-    )
-    assert step.step.status == "skipped"
-
-
-def test_run_state_failed_normalizes_to_error():
-    skills = [_StubSkill("ocs-chatbot-eval", phase="ocs-setup")]
-    [step] = _build_steps(
-        skills, {}, {}, "folder-id",
-        step_status_by_skill={"ocs-chatbot-eval": "failed"},
-    )
-    assert step.step.status == "error"
-
-
-def test_run_state_pending_stays_pending_even_with_artifacts():
+@pytest.mark.parametrize(
+    "statuses, expected",
+    [
+        ({"idea-to-pdd": "pending"}, "pending"),  # declared pending beats artifacts
+        ({}, "complete"),  # nothing declared: artifacts decide
+        ({"idea-to-pdd": "weird-new-status-2031"}, "complete"),  # unknown: artifacts decide
+    ],
+)
+def test_run_state_with_a_real_artifact(statuses, expected):
     skills = [_StubSkill("idea-to-pdd")]
     arts = {"idea-to-pdd": [_artifact("idea-to-pdd.md")]}
-    [step] = _build_steps(
-        skills, arts, {}, "folder-id",
-        step_status_by_skill={"idea-to-pdd": "pending"},
-    )
-    assert step.step.status == "pending"
-
-
-def test_run_state_missing_falls_back_to_artifact_presence():
-    skills = [_StubSkill("idea-to-pdd")]
-    arts = {"idea-to-pdd": [_artifact("idea-to-pdd.md")]}
-    [step] = _build_steps(skills, arts, {}, "folder-id", step_status_by_skill={})
-    assert step.step.status == "complete"
-
-
-def test_run_state_unknown_status_falls_back_to_artifact_presence():
-    skills = [_StubSkill("idea-to-pdd")]
-    arts = {"idea-to-pdd": [_artifact("idea-to-pdd.md")]}
-    [step] = _build_steps(
-        skills, arts, {}, "folder-id",
-        step_status_by_skill={"idea-to-pdd": "weird-new-status-2031"},
-    )
-    assert step.step.status == "complete"
+    [step] = _build_steps(skills, arts, {}, "folder-id", step_status_by_skill=statuses)
+    assert step.step.status == expected
 
 
 # --- _extract_step_statuses helper ---

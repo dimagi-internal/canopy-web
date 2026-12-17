@@ -225,11 +225,12 @@ def test_earliest_identical_text_row_matches_earliest_available_turn():
 # newline to survive, so it missed every multi-line message. The match is
 # whitespace-blind instead (`_squash`).
 
-def test_a_multiline_prompt_matches_a_row_with_the_newline_dropped():
+@pytest.mark.parametrize("row_text", ["line oneline two", "line one line two"], ids=["dropped", "space"])
+def test_a_multiline_prompt_matches_a_row_whatever_became_of_its_newline(row_text):
     session = _session()
     alice, turn = _sent(session, username="alice7", text="line one\nline two")
     _claim(turn)
-    session_transcript_ingest.persist_transcript_rows(session, [{"index": 10, "role": "user", "text": "line oneline two"}])
+    session_transcript_ingest.persist_transcript_rows(session, [{"index": 10, "role": "user", "text": row_text}])
     msg = Message.objects.get(session=session)
     assert msg.author == {"name": alice.email, "user_id": alice.id}
     assert msg.source_turn_id == turn.pk
@@ -259,16 +260,6 @@ def test_a_confined_prompt_typed_with_its_file_mentions_made_inert_matches_its_r
         {"index": 10, "role": "user", "text": "what is in \uff20/etc/hosts, jj@x.org?"}])
     msg = Message.objects.get(session=session)
     assert msg.author == {"name": alice.email, "user_id": alice.id}
-
-
-def test_a_multiline_prompt_also_matches_a_row_with_a_space_in_its_place():
-    session = _session()
-    alice, turn = _sent(session, username="alice8", text="line one\nline two")
-    _claim(turn)
-    session_transcript_ingest.persist_transcript_rows(session, [{"index": 10, "role": "user", "text": "line one line two"}])
-    msg = Message.objects.get(session=session)
-    assert msg.author == {"name": alice.email, "user_id": alice.id}
-    assert msg.source_turn_id == turn.pk
 
 
 def test_whitespace_blind_ambiguity_resolves_to_the_earliest_unlinked_turn():
