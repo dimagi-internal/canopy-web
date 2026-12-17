@@ -14,7 +14,7 @@
  *
  * Only the route a navigation SETTLES on is a page view: a route left within `SETTLE_MS` is a
  * client-side redirect hop (`/agents/hal` → `/w/{workspace}/agents/{slug}` → `…/overview`), so
- * its view is held and the next navigation replaces it, keeping its referrer (#3358).
+ * its view is held and the next navigation replaces it, keeping its referrer.
  *
  * No Umami script runs on canopy's origin: this module POSTs the beacon itself, so the
  * analytics host can never execute code in canopy. No session replay, no heatmaps.

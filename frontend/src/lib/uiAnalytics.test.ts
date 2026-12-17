@@ -138,7 +138,7 @@ describe('beacons', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('counts one view for a click that redirects, on the route it settles on (#3358)', () => {
+  it('counts one view for a click that redirects, on the route it settles on', () => {
     configureUiAnalytics(CONFIG, 42)
     trackPageview('/w/{workspace}/apps', '/w/marshellis/apps')
     vi.advanceTimersByTime(SETTLE_MS)
