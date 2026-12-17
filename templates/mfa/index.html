@@ -95,7 +95,8 @@
             };
             if (c.authenticatorAttachment) credential.authenticatorAttachment = c.authenticatorAttachment;
             await call(cfg.finish, {credential: credential, label: label.value.trim() || "This device"});
-            window.location.href = cfg.done;
+            // Where to go next, written in by the server (not read back out of the page).
+            window.location.href = "{{ passkey_config.done|escapejs }}";
           } catch (e) {
             error.textContent = e && e.name === "NotAllowedError" ? "The passkey prompt was dismissed." : String(e.message || e);
             button.disabled = false;

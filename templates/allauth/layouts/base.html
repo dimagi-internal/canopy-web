@@ -241,6 +241,7 @@
         button.setAttribute("aria-label", show ? "Hide password" : "Show password");
       });
     });
+    var labels = new WeakMap();  // a busy button's own label, to put back
     // One submit per click: the button says it is working and cannot be pressed again.
     // Disabled after the browser has read the form, so a named submit button still posts.
     document.querySelectorAll("form").forEach(function (form) {
@@ -254,9 +255,11 @@
           button.setAttribute("aria-busy", "true");
           var busy = button.getAttribute("data-busy-label");
           if (busy && button.classList.contains("btn")) {
-            button.setAttribute("data-label", button.innerHTML);
-            button.innerHTML = '<span class="spinner" aria-hidden="true"></span>';
-            button.appendChild(document.createTextNode(busy));
+            labels.set(button, Array.prototype.slice.call(button.childNodes));
+            var spinner = document.createElement("span");
+            spinner.className = "spinner";
+            spinner.setAttribute("aria-hidden", "true");
+            button.replaceChildren(spinner, document.createTextNode(busy));
           }
         }, 0);
       });
@@ -268,7 +271,7 @@
         delete form.dataset.submitting;
         form.querySelectorAll("button[aria-busy]").forEach(function (b) {
           b.disabled = false; b.removeAttribute("aria-busy");
-          if (b.hasAttribute("data-label")) b.innerHTML = b.getAttribute("data-label");
+          if (labels.has(b)) b.replaceChildren.apply(b, labels.get(b));
         });
       });
     });
