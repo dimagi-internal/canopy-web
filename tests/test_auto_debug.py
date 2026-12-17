@@ -366,6 +366,25 @@ def test_a_recurrence_after_a_button_resolve_with_no_ask_says_no_cause_was_recor
     assert "Resolved from the alert" not in inv.ask
 
 
+
+def test_a_recurrence_after_a_real_resolve_leads_with_the_new_failure(
+        ada, ws, runner, django_capture_on_commit_callbacks):
+    """Investigation 66: the recurrence mail quoted only the 14 Dec resolution, so on
+    16 Dec the owner asked why he got "a message from a long time ago". The new
+    failure, and when it happened, comes first; the old resolution follows."""
+    ace = _agent(ws, "ace")
+    with django_capture_on_commit_callbacks(execute=True):
+        _fail(ace, runner, "first boom")
+        inv = FailureInvestigation.objects.get()
+        auto_debug.resolve(inv, note="What happened on 14 Dec: the old story.")
+        _finish_debug_turns()
+        _fail(ace, runner, "first boom")
+    inv.refresh_from_db()
+    assert inv.ask.startswith("It came back on ace (haldimagi-mbp-cdp) at ")
+    assert inv.ask.index("first boom") < inv.ask.index("Last time")
+    assert "the old story" in inv.ask
+
+
 def _code(runner, sha, committed):
     Runner.objects.filter(pk=runner.pk).update(code_sha=sha, code_committed_at=int(committed.timestamp()))
     runner.refresh_from_db()
