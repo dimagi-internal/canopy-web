@@ -1,0 +1,6 @@
+{% load allauth %}{% comment %}
+  canopy's button for allauth's stock pages: a submit with no tags is the page's primary
+  action; "danger" is destructive; "link"/"cancel" a quiet link; "outline", "secondary"
+  and a link-button with no tags are secondary. Its type is only what the page says (a
+  button with `form=` and no type submits that other form, as in plain HTML).
+{% endcomment %}<{% if attrs.href %}a href="{{ attrs.href }}"{% else %}button{% endif %} class="btn {% if 'danger' in attrs.tags %}btn-danger{% elif 'link' in attrs.tags %}btn-link{% elif 'outline' in attrs.tags or 'secondary' in attrs.tags %}btn-secondary{% elif attrs.href %}btn-secondary{% elif attrs.type == 'submit' %}btn-primary{% else %}btn-secondary{% endif %}"{% if attrs.form %} form="{{ attrs.form }}"{% endif %}{% if attrs.id %} id="{{ attrs.id }}"{% endif %}{% if attrs.name %} name="{{ attrs.name }}"{% endif %}{% if attrs.value %} value="{{ attrs.value }}"{% endif %}{% if attrs.type %} type="{{ attrs.type }}"{% endif %}{% if attrs.type == 'submit' and not attrs.form %} data-busy-label="Working…"{% endif %}>{% slot %}{% endslot %}</{% if attrs.href %}a{% else %}button{% endif %}>

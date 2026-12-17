@@ -1,0 +1,15 @@
+{% extends "mfa/recovery_codes/base.html" %}
+{% block head_title %}Generate recovery codes{% endblock head_title %}
+{% block content %}
+  <h1>{% if unused_code_count %}Generate new recovery codes?{% else %}Generate recovery codes{% endif %}</h1>
+  <p class="lede">{% if unused_code_count %}Your current codes will stop working. Save the new ones somewhere safe.{% else %}You’ll get a set of one-time codes to sign in with if you lose your passkey or authenticator app.{% endif %}</p>
+  <form method="post" action="{% url 'mfa_generate_recovery_codes' %}">
+    {% csrf_token %}
+    {% include "allauth/_errors.html" %}
+    {% for field in form.hidden_fields %}{{ field }}{% endfor %}
+    <div class="actions">
+      <button type="submit" class="btn {% if unused_code_count %}btn-danger{% else %}btn-primary{% endif %}" data-busy-label="Generating…">{% if unused_code_count %}Replace my codes{% else %}Generate codes{% endif %}</button>
+      <a class="btn btn-secondary" href="{% url 'mfa_index' %}">Cancel</a>
+    </div>
+  </form>
+{% endblock content %}

@@ -1,0 +1,10 @@
+{% extends "account/base_reauthenticate.html" %}
+{% block reauthenticate_content %}
+  <form method="post" action="{% url 'mfa_reauthenticate' %}">
+    {% csrf_token %}
+    {% include "allauth/_errors.html" %}
+    {% include "allauth/_field.html" with field=form.code label="Authentication code" help="The 6-digit code from your authenticator app, or a recovery code." autofocus=True %}
+    {{ redirect_field }}
+    <div class="actions"><button type="submit" class="btn btn-primary" data-busy-label="Checking…">Confirm</button></div>
+  </form>
+{% endblock %}

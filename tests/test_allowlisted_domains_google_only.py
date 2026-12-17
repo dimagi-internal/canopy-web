@@ -14,7 +14,9 @@ import re
 import time
 
 import pytest
+from allauth.core import context
 from allauth.core.exceptions import ImmediateHttpResponse
+from allauth.mfa.models import Authenticator
 from allauth.mfa.totp.internal.auth import TOTP
 from django.contrib.auth import get_user_model
 from django.core import mail
@@ -25,6 +27,8 @@ from apps.common import admin_access
 from apps.common.auth_adapter import CustomSocialAccountAdapter
 from apps.common.auth_domains import must_sign_in_with_google
 from apps.common.mfa_enforcement import session_is_unfinished
+from apps.passkeys.models import Passkey
+from apps.passkeys.testing import grant_step_up
 from apps.realtime.channels_auth import _session_user_sync
 from apps.tokens.models import PersonalToken
 from apps.workspaces import invites, services
@@ -378,3 +382,85 @@ def test_a_google_session_records_survive_the_middleware(google):
     session.save()
     assert c.get("/api/me/").status_code == 200
 
+
+
+# ── a kept password is no door: not to re-authenticate, not to hold a factor ─
+
+
+def _stale_google_session(c: Client, user) -> None:
+    """A Google session old enough that changing a factor asks for a fresh proof."""
+    user.socialaccount_set.get_or_create(provider="google", uid=f"g-{user.pk}")
+    google_sign_in(c, user)
+    session = c.session
+    session["account_authentication_methods"] = [
+        {"method": "socialaccount", "at": time.time() - 3600, "provider": "google", "uid": "g-1"}]
+    session.save()
+
+
+def test_a_kept_password_never_re_authenticates_a_google_session(google):
+    from apps.common.auth_adapter import CustomAccountAdapter
+
+    user = password_user("pat@dimagi.com", totp=True)  # a password stored before the rule
+    c = Client()
+    _stale_google_session(c, user)
+    assert [m["id"] for m in CustomAccountAdapter().get_reauthentication_methods(user)] == [
+        "google", "mfa_reauthenticate"]
+    # Changing a factor goes to Google first, not to the password form.
+    response = c.get("/accounts/2fa/totp/deactivate/")
+    assert response["Location"].startswith("/accounts/reauthenticate/google/?next=")
+    # The password form is not offered, and the right password proves nothing.
+    assert c.get("/accounts/reauthenticate/")["Location"].startswith("/accounts/reauthenticate/google/")
+    c.post("/accounts/reauthenticate/", {"password": PASSWORD})
+    assert not any(r.get("reauthenticated") for r in c.session["account_authentication_methods"])
+    request = RequestFactory().post("/accounts/reauthenticate/", REMOTE_ADDR="10.0.0.1")
+    request.user = user
+    with context.request_context(request):
+        assert CustomAccountAdapter().reauthenticate(user, PASSWORD) is False
+    assert "Use your password" not in c.get("/accounts/2fa/reauthenticate/").content.decode()
+
+
+def test_an_outside_member_still_re_authenticates_with_its_password(google):
+    from apps.common.auth_adapter import CustomAccountAdapter
+
+    user = outside_member(totp=True)
+    ids = [m["id"] for m in CustomAccountAdapter().get_reauthentication_methods(user)]
+    assert ids[0] == "reauthenticate"
+    c = Client()
+    sign_in(c, user.email)
+    c.post("/accounts/2fa/authenticate/", {"code": totp_code()})
+    page = c.get("/accounts/reauthenticate/")
+    assert page.status_code == 200 and 'name="password"' in page.content.decode()
+
+
+def test_a_kept_password_does_not_pin_the_last_factor(google):
+    """Its password cannot sign in, so it needs no factor behind it: the last one may go."""
+    from apps.passkeys.second_factor import CanopyMFAAdapter, is_last_passkey_factor_of_password_account
+
+    user = password_user("pat@dimagi.com", totp=True)
+    totp = Authenticator.objects.get(user=user, type=Authenticator.Type.TOTP)
+    assert CanopyMFAAdapter().can_delete_authenticator(totp) is True
+    totp.delete()
+    passkey = Passkey.objects.create(user=user, credential_id=b"k1", public_key=b"pk", label="Mac")
+    assert is_last_passkey_factor_of_password_account(passkey) is False
+    # An outside member's password does sign in: its last factor stays.
+    anne = outside_member(totp=True)
+    assert CanopyMFAAdapter().can_delete_authenticator(
+        Authenticator.objects.get(user=anne, type=Authenticator.Type.TOTP)) is False
+
+
+def test_a_kept_password_does_not_pin_the_last_passkey_in_the_api(google):
+    user = password_user("pat@dimagi.com")
+    passkey = Passkey.objects.create(user=user, credential_id=b"k1", public_key=b"pk", label="Mac")
+    c = Client()
+    google_sign_in(c, user)
+    grant_step_up(c)
+    assert c.delete(f"/api/passkeys/{passkey.pk}").status_code == 204
+
+
+def test_without_google_a_password_still_pins_the_last_factor(no_google):
+    """The rule off (no Google to sign in with), the password signs in, so it keeps its factor."""
+    from apps.passkeys.second_factor import CanopyMFAAdapter
+
+    user = password_user("pat@dimagi.com", totp=True)
+    totp = Authenticator.objects.get(user=user, type=Authenticator.Type.TOTP)
+    assert CanopyMFAAdapter().can_delete_authenticator(totp) is False

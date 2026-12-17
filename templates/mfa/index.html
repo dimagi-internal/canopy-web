@@ -1,189 +1,142 @@
 {% extends "mfa/base_manage.html" %}
-{% load allauth %}
-{% load i18n %}
 {% comment %}
   allauth's two-factor page, with canopy's one passkey list on it (apps/passkeys/mfa_views.py).
   The passkeys here are the ones Settings → Security lists: allauth's own WebAuthn registry
   is off, so a person never registers the same Touch ID twice.
 {% endcomment %}
-{% block head_title %}
-    {% trans "Two-Factor Authentication" %}
-{% endblock head_title %}
+{% block head_title %}Two-factor authentication{% endblock head_title %}
+{% block shell_class %} shell-wide{% endblock shell_class %}
 {% block content %}
-    {% element h1 tags="mfa,index" %}
-        {% trans "Two-Factor Authentication" %}
-    {% endelement %}
-    {% if needs_second_factor %}
-        <p data-testid="mfa-needs-factor">Your account has a password, so it needs a second factor before you
-          continue: add a passkey, or set up an authenticator app.</p>
+  <h1>Two-factor authentication</h1>
+  {% if needs_second_factor %}
+    <div class="alert alert-info" role="status" data-testid="mfa-needs-factor"><p>Your account has a password, so it needs a second factor before you
+      continue: add a passkey, or set up an authenticator app.</p></div>
+  {% else %}
+    <p class="lede">A second step after your password keeps your account safe even if the password leaks.</p>
+  {% endif %}
+  <section id="passkeys" class="section" data-testid="mfa-passkeys">
+    <div class="section-head"><h2>Passkeys</h2>{% if passkeys %}<span class="badge badge-on">On</span>{% else %}<span class="badge">Off</span>{% endif %}</div>
+    <p>Passkeys (Touch ID, Face ID, security key) — used to sign in and to confirm sensitive actions.</p>
+    {% if passkeys %}
+      <ul class="list">
+        {% for p in passkeys %}<li><span>{{ p.label|default:"passkey" }}</span> <small>added {{ p.created_at|date:"Y-m-d" }}</small></li>{% endfor %}
+      </ul>
+      {% if not needs_second_factor %}
+        <p><a href="{{ passkeys_settings_url }}">Manage passkeys in Settings</a></p>
+      {% endif %}
+    {% else %}
+      <div class="field">
+        <label for="passkey-label">Name this device</label>
+        <input id="passkey-label" class="input" type="text" maxlength="120" autocomplete="off">
+      </div>
+      <button type="button" id="add-passkey" class="btn {% if needs_second_factor %}btn-primary{% else %}btn-secondary{% endif %}" data-testid="mfa-add-passkey">Add a passkey</button>
+      <div id="passkey-error" class="alert" role="alert" style="margin:12px 0 0"></div>
+      {{ passkey_config|json_script:"passkey-config" }}
+      <script>
+      (function () {
+        var cfg = JSON.parse(document.getElementById("passkey-config").textContent);
+        var button = document.getElementById("add-passkey");
+        var label = document.getElementById("passkey-label");
+        var error = document.getElementById("passkey-error");
+        var ua = navigator.userAgent;
+        label.value = /iPhone|iPad/.test(ua) ? "iPhone / iPad" : /Android/.test(ua) ? "Android phone"
+          : /Mac OS X/.test(ua) ? "Mac (Touch ID)" : /Windows/.test(ua) ? "Windows Hello" : "This device";
+        if (!window.PublicKeyCredential || !navigator.credentials) {
+          button.disabled = true;
+          error.textContent = "This browser does not support passkeys. Set up an authenticator app instead.";
+          return;
+        }
+        function toBuf(s) {
+          var b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
+          var out = new Uint8Array(b.length);
+          for (var i = 0; i < b.length; i++) out[i] = b.charCodeAt(i);
+          return out.buffer;
+        }
+        function toB64u(buf) {
+          var bytes = new Uint8Array(buf), s = "";
+          for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+          return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        }
+        async function call(url, body) {
+          var r = await fetch(url, {
+            method: "POST", credentials: "same-origin",
+            headers: {"Content-Type": "application/json", "X-CSRFToken": "{{ csrf_token }}"},
+            body: body === undefined ? undefined : JSON.stringify(body),
+          });
+          var data = await r.json().catch(function () { return {}; });
+          if (!r.ok) throw new Error(data.detail || data.title || "The passkey could not be registered.");
+          return data;
+        }
+        button.addEventListener("click", async function () {
+          button.disabled = true;
+          error.textContent = "";
+          try {
+            var o = (await call(cfg.begin)).options;
+            var publicKey = Object.assign({}, o, {
+              challenge: toBuf(o.challenge),
+              user: Object.assign({}, o.user, {id: toBuf(o.user.id)}),
+              excludeCredentials: (o.excludeCredentials || []).map(function (d) {
+                return Object.assign({}, d, {id: toBuf(d.id)});
+              }),
+              // Whether it can hold a vault key (PRF), as Settings asks: only `enabled` is sent.
+              extensions: Object.assign({}, o.extensions || {}, {prf: {}}),
+            });
+            var c = await navigator.credentials.create({publicKey: publicKey});
+            if (!c) throw new Error("No passkey was created.");
+            var ext = c.getClientExtensionResults ? c.getClientExtensionResults() : {};
+            var credential = {
+              id: c.id, rawId: toB64u(c.rawId), type: c.type,
+              response: {
+                clientDataJSON: toB64u(c.response.clientDataJSON),
+                attestationObject: toB64u(c.response.attestationObject),
+                transports: c.response.getTransports ? c.response.getTransports() : [],
+              },
+              clientExtensionResults: ext.prf ? {prf: {enabled: ext.prf.enabled === true}} : {},
+            };
+            if (c.authenticatorAttachment) credential.authenticatorAttachment = c.authenticatorAttachment;
+            await call(cfg.finish, {credential: credential, label: label.value.trim() || "This device"});
+            window.location.href = cfg.done;
+          } catch (e) {
+            error.textContent = e && e.name === "NotAllowedError" ? "The passkey prompt was dismissed." : String(e.message || e);
+            button.disabled = false;
+          }
+        });
+      })();
+      </script>
     {% endif %}
-    <section id="passkeys" data-testid="mfa-passkeys">
-        <h2>Passkeys</h2>
-        <p>Passkeys (Touch ID, Face ID, security key) — used to sign in and to confirm sensitive actions.</p>
-        {% if passkeys %}
-            <ul>
-                {% for p in passkeys %}<li>{{ p.label|default:"passkey" }} <small>added {{ p.created_at|date:"Y-m-d" }}</small></li>{% endfor %}
-            </ul>
-            {% if not needs_second_factor %}
-                <p><a href="{{ passkeys_settings_url }}">Manage passkeys in Settings</a></p>
-            {% endif %}
-        {% else %}
-            <p>No passkeys yet.</p>
-            <label for="passkey-label">Name this device</label>
-            <input id="passkey-label" type="text" maxlength="120">
-            <button type="button" id="add-passkey" data-testid="mfa-add-passkey">Add a passkey</button>
-            <p id="passkey-error" class="errorlist" role="alert"></p>
-            {{ passkey_config|json_script:"passkey-config" }}
-            <script>
-            (function () {
-              var cfg = JSON.parse(document.getElementById("passkey-config").textContent);
-              var button = document.getElementById("add-passkey");
-              var label = document.getElementById("passkey-label");
-              var error = document.getElementById("passkey-error");
-              var ua = navigator.userAgent;
-              label.value = /iPhone|iPad/.test(ua) ? "iPhone / iPad" : /Android/.test(ua) ? "Android phone"
-                : /Mac OS X/.test(ua) ? "Mac (Touch ID)" : /Windows/.test(ua) ? "Windows Hello" : "This device";
-              if (!window.PublicKeyCredential || !navigator.credentials) {
-                button.disabled = true;
-                error.textContent = "This browser does not support passkeys. Set up an authenticator app instead.";
-                return;
-              }
-              function toBuf(s) {
-                var b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
-                var out = new Uint8Array(b.length);
-                for (var i = 0; i < b.length; i++) out[i] = b.charCodeAt(i);
-                return out.buffer;
-              }
-              function toB64u(buf) {
-                var bytes = new Uint8Array(buf), s = "";
-                for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
-                return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-              }
-              async function call(url, body) {
-                var r = await fetch(url, {
-                  method: "POST", credentials: "same-origin",
-                  headers: {"Content-Type": "application/json", "X-CSRFToken": "{{ csrf_token }}"},
-                  body: body === undefined ? undefined : JSON.stringify(body),
-                });
-                var data = await r.json().catch(function () { return {}; });
-                if (!r.ok) throw new Error(data.detail || data.title || "The passkey could not be registered.");
-                return data;
-              }
-              button.addEventListener("click", async function () {
-                button.disabled = true;
-                error.textContent = "";
-                try {
-                  var o = (await call(cfg.begin)).options;
-                  var publicKey = Object.assign({}, o, {
-                    challenge: toBuf(o.challenge),
-                    user: Object.assign({}, o.user, {id: toBuf(o.user.id)}),
-                    excludeCredentials: (o.excludeCredentials || []).map(function (d) {
-                      return Object.assign({}, d, {id: toBuf(d.id)});
-                    }),
-                    // Whether it can hold a vault key (PRF), as Settings asks: only `enabled` is sent.
-                    extensions: Object.assign({}, o.extensions || {}, {prf: {}}),
-                  });
-                  var c = await navigator.credentials.create({publicKey: publicKey});
-                  if (!c) throw new Error("No passkey was created.");
-                  var ext = c.getClientExtensionResults ? c.getClientExtensionResults() : {};
-                  var credential = {
-                    id: c.id, rawId: toB64u(c.rawId), type: c.type,
-                    response: {
-                      clientDataJSON: toB64u(c.response.clientDataJSON),
-                      attestationObject: toB64u(c.response.attestationObject),
-                      transports: c.response.getTransports ? c.response.getTransports() : [],
-                    },
-                    clientExtensionResults: ext.prf ? {prf: {enabled: ext.prf.enabled === true}} : {},
-                  };
-                  if (c.authenticatorAttachment) credential.authenticatorAttachment = c.authenticatorAttachment;
-                  await call(cfg.finish, {credential: credential, label: label.value.trim() || "This device"});
-                  window.location.href = cfg.done;
-                } catch (e) {
-                  error.textContent = e && e.name === "NotAllowedError" ? "The passkey prompt was dismissed." : String(e.message || e);
-                  button.disabled = false;
-                }
-              });
-            })();
-            </script>
-        {% endif %}
+  </section>
+  {% if "totp" in MFA_SUPPORTED_TYPES %}
+    <section class="section" data-testid="mfa-totp">
+      <div class="section-head"><h2>Authenticator app</h2>{% if authenticators.totp %}<span class="badge badge-on">On</span>{% else %}<span class="badge">Off</span>{% endif %}</div>
+      {% if authenticators.totp %}
+        <p>Sign-in asks for a code from your authenticator app.</p>
+        <div class="actions-row"><a class="btn btn-secondary" href="{% url 'mfa_deactivate_totp' %}">Turn off</a></div>
+      {% else %}
+        <p>Use an app like Google Authenticator, 1Password or Authy to get a 6-digit code at sign-in.</p>
+        <div class="actions-row"><a class="btn btn-secondary" href="{% url 'mfa_activate_totp' %}">Set up an authenticator app</a></div>
+      {% endif %}
     </section>
-    {% if "totp" in MFA_SUPPORTED_TYPES %}
-        {% element panel %}
-            {% slot title %}
-                {% translate "Authenticator App" %}
-            {% endslot %}
-            {% slot body %}
-                {% if authenticators.totp %}
-                    {% element p %}
-                        {% translate "Authentication using an authenticator app is active." %}
-                    {% endelement %}
-                {% else %}
-                    {% element p %}
-                        {% translate "An authenticator app is not active." %}
-                    {% endelement %}
-                {% endif %}
-            {% endslot %}
-            {% slot actions %}
-                {% url 'mfa_deactivate_totp' as deactivate_url %}
-                {% url 'mfa_activate_totp' as activate_url %}
-                {% if authenticators.totp %}
-                    {% element button href=deactivate_url tags="danger,delete,panel" %}
-                        {% translate "Deactivate" %}
-                    {% endelement %}
-                {% else %}
-                    {% element button href=activate_url tags="panel" %}
-                        {% translate "Activate" %}
-                    {% endelement %}
-                {% endif %}
-            {% endslot %}
-        {% endelement %}
-    {% endif %}
-    {% if "recovery_codes" in MFA_SUPPORTED_TYPES %}
-        {% with total_count=authenticators.recovery_codes.generate_codes|length unused_count=authenticators.recovery_codes.get_unused_codes|length %}
-            {% element panel %}
-                {% slot title %}
-                    {% translate "Recovery Codes" %}
-                {% endslot %}
-                {% slot body %}
-                    <p data-testid="mfa-recovery-codes-help">Your backup if you lose your passkeys or your
-                      authenticator app: each code signs you in once, in place of either. (Not the vault
-                      recovery code in Settings → Security.) Lost every factor and every code? A canopy admin
-                      can reset your two-step sign-in.</p>
-                    {% if authenticators.recovery_codes %}
-                        {% element p %}
-                            {% blocktranslate count unused_count=unused_count %}There is {{ unused_count }} out of {{ total_count }} recovery codes available.{% plural %}There are {{ unused_count }} out of {{ total_count }} recovery codes available.{% endblocktranslate %}
-                        {% endelement %}
-                    {% else %}
-                        {% element p %}
-                            {% translate "No recovery codes set up." %}
-                        {% endelement %}
-                    {% endif %}
-                {% endslot %}
-                {% if is_mfa_enabled %}
-                    {% if authenticators.recovery_codes %}
-                        {% if unused_count > 0 and not MFA_RECOVERY_CODES_SHOW_ONCE %}
-                            {% slot actions %}
-                                {% url 'mfa_view_recovery_codes' as view_url %}
-                                {% element button href=view_url tags="panel" %}
-                                    {% translate "View" %}
-                                {% endelement %}
-                            {% endslot %}
-                            {% slot actions %}
-                                {% url 'mfa_download_recovery_codes' as download_url %}
-                                {% element button href=download_url tags="secondary,panel" %}
-                                    {% translate "Download" %}
-                                {% endelement %}
-                            {% endslot %}
-                        {% endif %}
-                    {% endif %}
-                    {% slot actions %}
-                        {% url 'mfa_generate_recovery_codes' as generate_url %}
-                        {% element button href=generate_url tags="secondary,panel" %}
-                            {% translate "Generate" %}
-                        {% endelement %}
-                    {% endslot %}
-                {% endif %}
-            {% endelement %}
-        {% endwith %}
-    {% endif %}
+  {% endif %}
+  {% if "recovery_codes" in MFA_SUPPORTED_TYPES %}
+    {% with total_count=authenticators.recovery_codes.generate_codes|length unused_count=authenticators.recovery_codes.get_unused_codes|length %}
+      <section class="section" data-testid="mfa-recovery-codes">
+        <div class="section-head"><h2>Recovery codes</h2>{% if authenticators.recovery_codes %}<span class="badge{% if unused_count %} badge-on{% endif %}">{{ unused_count }} of {{ total_count }} left</span>{% endif %}</div>
+        <p data-testid="mfa-recovery-codes-help">Your backup if you lose your passkeys or your
+          authenticator app: each code signs you in once, in place of either. (Not the vault
+          recovery code in Settings → Security.) Lost every factor and every code? A canopy admin
+          can reset your two-step sign-in.</p>
+        {% if is_mfa_enabled %}
+          <div class="actions-row">
+            {% if authenticators.recovery_codes and unused_count > 0 and not MFA_RECOVERY_CODES_SHOW_ONCE %}
+              <a class="btn btn-secondary" href="{% url 'mfa_view_recovery_codes' %}">View</a>
+              <a class="btn btn-secondary" href="{% url 'mfa_download_recovery_codes' %}">Download</a>
+            {% endif %}
+            <a class="btn btn-secondary" href="{% url 'mfa_generate_recovery_codes' %}">{% if authenticators.recovery_codes %}Generate new codes{% else %}Generate codes{% endif %}</a>
+          </div>
+        {% else %}
+          <p class="hint">Add a passkey or an authenticator app first.</p>
+        {% endif %}
+      </section>
+    {% endwith %}
+  {% endif %}
 {% endblock content %}

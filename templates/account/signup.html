@@ -1,0 +1,22 @@
+{% extends "allauth/layouts/base.html" %}
+{% comment %}
+  A password account, made only from a live workspace invite and only for its address
+  (apps/common/password_auth.py::InviteSignupForm: the email field is the invite's, disabled).
+{% endcomment %}
+{% block head_title %}Create your account{% endblock head_title %}
+{% block content %}
+  <h1>Create your account</h1>
+  <p class="lede">You’ve been invited to Canopy. Choose a password to finish setting up.</p>
+  <form method="post" action="{% url 'account_signup' %}">
+    {% csrf_token %}
+    {% include "allauth/_errors.html" %}
+    {% for field in form.hidden_fields %}{{ field }}{% endfor %}
+    {% if form.email %}{% include "allauth/_field.html" with field=form.email label="Email" %}{% endif %}
+    {% include "allauth/_field.html" with field=form.password1 label="Password" help="At least 8 characters. Avoid common words and anything like your email." autofocus=True %}
+    {% if form.password2 %}{% include "allauth/_field.html" with field=form.password2 label="Confirm password" nohelp=True %}{% endif %}
+    {{ redirect_field }}
+    <div class="actions"><button type="submit" class="btn btn-primary" data-busy-label="Creating account…">Create account</button></div>
+  </form>
+  <p class="hint center">Next, you’ll confirm your email and set up two-step sign-in.</p>
+  <p class="footnote">Already have an account? <a href="{{ login_url }}">Sign in</a></p>
+{% endblock content %}

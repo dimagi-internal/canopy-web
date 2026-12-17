@@ -1,0 +1,21 @@
+{% extends "allauth/layouts/base.html" %}
+{% comment %}
+  Re-authentication before changing a password or a second factor
+  (CustomAccountAdapter.get_reauthentication_methods): this page's method, then the others.
+  Google, where offered, as Google's own button.
+{% endcomment %}
+{% block head_title %}Confirm it’s you{% endblock head_title %}
+{% block content %}
+  <h1>Confirm it’s you</h1>
+  <p class="lede">You’re changing how you sign in, so we need to check it’s really you.</p>
+  {% block reauthenticate_content %}{% endblock %}
+  {% if reauthentication_alternatives %}
+    <div class="divider" role="separator"><span>or</span></div>
+    <div class="actions">
+      {% for alt in reauthentication_alternatives %}
+        {% if alt.id == "google" %}{% include "allauth/_google_button.html" with href=alt.url %}
+        {% else %}<a class="btn btn-secondary" href="{{ alt.url }}">{{ alt.description }}</a>{% endif %}
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endblock content %}

@@ -1,0 +1,21 @@
+{% load auth_ui %}{% comment %}
+  One labelled input on a sign-in page. `field` a bound field; optional: `label` (in place
+  of the field's), `help` (in place of its help text), `nohelp` (no help text at all),
+  `autofocus`, `aside_url` + `aside_text` (a small link under the input, e.g. "Forgot
+  password?" — after it, so the keyboard reaches the input first). A password gets a Show/Hide toggle; the input's aria-describedby names only
+  what this renders (apps/common/templatetags/auth_ui.py).
+{% endcomment %}{% with help_text=help|default:field.help_text widget_type=field.field.widget.input_type %}{% if widget_type == "checkbox" %}
+<div class="field field-check">
+  {% if help_text and not nohelp %}{% auth_field_input field help=True %}{% else %}{% auth_field_input field %}{% endif %}
+  <div><label for="{{ field.auto_id }}">{{ label|default:field.label }}</label>{{ field.errors }}
+  {% if help_text and not nohelp %}<div class="helptext" id="{{ field.auto_id }}_helptext">{{ help_text|safe }}</div>{% endif %}</div>
+</div>{% else %}
+<div class="field">
+  <label for="{{ field.auto_id }}">{{ label|default:field.label }}</label>
+  {% if widget_type == "password" %}<div class="with-toggle">{% if help_text and not nohelp %}{% auth_field_input field help=True autofocus=autofocus %}{% else %}{% auth_field_input field autofocus=autofocus %}{% endif %}<button type="button" class="pw-toggle" data-pw-toggle aria-controls="{{ field.auto_id }}" aria-pressed="false" aria-label="Show password">Show</button></div>
+  {% elif help_text and not nohelp %}{% auth_field_input field help=True autofocus=autofocus %}
+  {% else %}{% auth_field_input field autofocus=autofocus %}{% endif %}
+  {{ field.errors }}
+  {% if help_text and not nohelp %}<div class="helptext" id="{{ field.auto_id }}_helptext">{{ help_text|safe }}</div>{% endif %}
+  {% if aside_url %}<p class="field-aside"><a href="{{ aside_url }}">{{ aside_text }}</a></p>{% endif %}
+</div>{% endif %}{% endwith %}

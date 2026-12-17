@@ -1,0 +1,15 @@
+{% load allauth %}{% comment %}allauth's one-off field (a read-only value, a checkbox), in canopy's look.{% endcomment %}
+<div class="field{% if attrs.type == 'checkbox' or attrs.type == 'radio' %} field-check{% endif %}">
+  {% if attrs.type == "textarea" %}
+    <label for="{{ attrs.id }}">{% slot label %}{% endslot %}</label>
+    <textarea class="input" {% if attrs.required %}required{% endif %} {% if attrs.rows %}rows="{{ attrs.rows }}"{% endif %} {% if attrs.disabled %}disabled{% endif %} {% if attrs.readonly %}readonly{% endif %} {% if attrs.name %}name="{{ attrs.name }}"{% endif %} {% if attrs.id %}id="{{ attrs.id }}"{% endif %}>{% slot value %}{% endslot %}</textarea>
+  {% elif attrs.type == "checkbox" or attrs.type == "radio" %}
+    <input {% if attrs.required %}required{% endif %} {% if attrs.disabled %}disabled{% endif %} {% if attrs.checked %}checked{% endif %} {% if attrs.name %}name="{{ attrs.name }}"{% endif %} {% if attrs.id %}id="{{ attrs.id }}"{% endif %} {% if attrs.value is not None %}value="{{ attrs.value }}"{% endif %} type="{{ attrs.type }}">
+    <label for="{{ attrs.id }}">{% slot label %}{% endslot %}</label>
+  {% else %}
+    <label for="{{ attrs.id }}">{% slot label %}{% endslot %}</label>
+    <input class="input" {% if attrs.required %}required{% endif %} {% if attrs.disabled %}disabled{% endif %} {% if attrs.readonly %}readonly{% endif %} {% if attrs.name %}name="{{ attrs.name }}"{% endif %} {% if attrs.id %}id="{{ attrs.id }}"{% endif %} {% if attrs.autocomplete %}autocomplete="{{ attrs.autocomplete }}"{% endif %} {% if attrs.value is not None %}value="{{ attrs.value }}"{% endif %} type="{{ attrs.type }}"{% if slots.help_text %} aria-describedby="{{ attrs.id }}_helptext"{% endif %}>
+  {% endif %}
+  {{ attrs.errors }}
+  {% if slots.help_text %}<div class="helptext" id="{{ attrs.id }}_helptext">{% slot help_text %}{% endslot %}</div>{% endif %}
+</div>

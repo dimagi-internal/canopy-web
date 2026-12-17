@@ -1,20 +1,23 @@
 {% extends "allauth/layouts/base.html" %}
 {% comment %}Why an invite link cannot make a password account (apps/common/password_auth.py::refusal_for).{% endcomment %}
-{% block head_title %}Create an account{% endblock head_title %}
+{% block head_title %}{% if reason == "use_google" %}Sign in with Google{% elif reason == "has_account" %}You already have an account{% else %}Invite not available{% endif %}{% endblock head_title %}
 {% block content %}
+  {% load allauth %}
   {% if reason == "use_google" %}
     <h1>Sign in with Google</h1>
-    <p><code>{{ email }}</code> is an address your organisation manages with Google. Sign in with
-      that Google account to accept the invite. Accounts at this address never use a password: when
-      someone leaves, turning off their Google account closes Canopy too.</p>
-    <a class="btn" href="{% url 'google_login' %}?next={{ invite_page|urlencode:'' }}">Continue with Google</a>
+    <p class="lede"><strong>{{ email }}</strong> is managed by your organisation’s Google account. Sign in with it to accept the invite.</p>
+    {% url 'google_login' as google_url %}
+    {% setvar google_href %}{{ google_url }}?next={{ invite_page|urlencode:'' }}{% endsetvar %}
+    {% include "allauth/_google_button.html" with href=google_href %}
+    <p class="hint">These accounts never use a Canopy password: when someone leaves, turning off their Google account closes Canopy too.</p>
   {% elif reason == "has_account" %}
     <h1>You already have an account</h1>
-    <p>An account for <code>{{ email }}</code> already exists, so this invite can't make another one.
-      Sign in the way you usually do and accept the invite; to add a password, use Settings → Security.</p>
-    <a class="btn" href="{% url 'account_login' %}?next={{ invite_page|urlencode:'' }}">Sign in</a>
+    <p class="lede">An account for <strong>{{ email }}</strong> already exists, so this invite can’t make another one. Sign in the way you usually do to accept it.</p>
+    <div class="actions"><a class="btn btn-primary" href="{% url 'account_login' %}?next={{ invite_page|urlencode:'' }}">Sign in</a></div>
+    <p class="hint center">Want a password too? Add one in Settings → Security once you’re in.</p>
   {% else %}
     <h1>Invite not available</h1>
-    <p>This invite has expired, was withdrawn, or was already used. Ask whoever invited you for a new link.</p>
+    <p class="lede">This invite has expired, was withdrawn, or was already used. Ask whoever invited you for a new link.</p>
+    <div class="actions"><a class="btn btn-secondary" href="{% url 'account_login' %}">Go to sign in</a></div>
   {% endif %}
 {% endblock content %}

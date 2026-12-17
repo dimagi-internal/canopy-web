@@ -1,0 +1,1 @@
+{% load allauth %}<section class="section"><h2>{% slot title %}{% endslot %}</h2>{% slot body %}{% endslot %}{% if slots.actions %}<div class="actions-row">{% for action in slots.actions %}{{ action }}{% endfor %}</div>{% endif %}</section>

@@ -1,0 +1,15 @@
+{% extends "allauth/layouts/base.html" %}
+{% block head_title %}Sign out{% endblock head_title %}
+{% block content %}
+  <h1>Sign out of Canopy?</h1>
+  <p class="lede">You’ll need to sign in again to get back in on this device.</p>
+  <form method="post" action="{% url 'account_logout' %}">
+    {% csrf_token %}
+    {{ redirect_field }}
+    <div class="actions">
+      <button type="submit" class="btn btn-primary" data-busy-label="Signing out…">Sign out</button>
+      <a class="btn btn-secondary" href="{{ request.session.canopy_after_mfa|default:'/app' }}">Stay signed in</a>
+    </div>
+  </form>
+{% endblock content %}
+{% block menu %}{% endblock menu %}

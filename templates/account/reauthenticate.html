@@ -1,0 +1,10 @@
+{% extends "account/base_reauthenticate.html" %}
+{% block reauthenticate_content %}
+  <form method="post" action="{% url 'account_reauthenticate' %}">
+    {% csrf_token %}
+    {% include "allauth/_errors.html" %}
+    {% include "allauth/_field.html" with field=form.password label="Password" nohelp=True autofocus=True %}
+    {{ redirect_field }}
+    <div class="actions"><button type="submit" class="btn btn-primary" data-busy-label="Checking…">Confirm</button></div>
+  </form>
+{% endblock %}
