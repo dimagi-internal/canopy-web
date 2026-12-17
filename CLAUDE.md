@@ -155,7 +155,7 @@ Topic docs state current behaviour, and only what the code cannot say. Read the 
 - Blocked-agent menus and answering them → `docs/architecture/blocked-agent-menus.md`. MCP tools/auth → `mcp-surface.md`
 - **Embedding:** canopy's side → `docs/architecture/embedding-internals.md`; the host guide → `embedding-a-canopy-agent.md`, `embedding-advanced.md`, `embedding-actions-and-access.md`, `embedding-reference.md`, `embedding-app-pages.md`; wire contract → `sdk/python/README.md`
 - Deploys, CI, the merge queue, AWS/IAM, migrations → `docs/architecture/deploy.md`. Styling, themes, PWA → `frontend.md`
-- Tests: layout, what every test can rely on (fresh cache, restored settings), shared factories, markers, CI shards and random order, the flake policy → `docs/architecture/testing.md`
+- Tests: layout, what every test can rely on (fresh cache, restored settings), shared factories, markers, CI shards and random order, the flake policy → `docs/architecture/testing.md` § Backend tests
 - Cloud capabilities (leased EC2 machines, pools, the sweep) → `docs/architecture/capabilities.md`; agent tasks (inline calls, schema-validated results) → `agent-tasks.md`; recipes → `recipes.md`
 - Settings audit → `docs/architecture/settings-audit.md`; analytics → `analytics.md`; alerts → `alerts.md`; approvals → `approvals.md`; a person's yes carried into a dispatch → `dispatch-approval.md`
 - **Dynamic views** → `docs/architecture/dynamic-views.md`: the frame is never `allow-same-origin`, and a catalog entry is a read every viewer's author may see.
