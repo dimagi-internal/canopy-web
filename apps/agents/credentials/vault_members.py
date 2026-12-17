@@ -57,6 +57,7 @@ from ..models import (
     VaultLink,
     VaultMember,
 )
+from ..standings import Standings
 
 logger = logging.getLogger(__name__)
 
@@ -82,10 +83,25 @@ def vault_for_agent(agent: Agent) -> Vault | None:
     return v
 
 
+def _roster(agent) -> list[dict]:
+    """`access.roster(agent)`. Inside `read_once`, each workspace's members and their roles
+    are read once: a keeper's poll asks the roster of every agent it keeps, and most of them
+    share a workspace, so this was a members-and-roles read per agent."""
+    memo = _read_once.get()
+    if memo is None:
+        return access.roster(agent)
+    key = ("workspace_members", agent.workspace_id)
+    if key not in memo:
+        members = wsvc.effective_memberships(agent.workspace_id)
+        memo[key] = (members, wsvc.member_roles_of([m.user for m in members]))
+    members, roles = memo[key]
+    return access.roster(agent, members, Standings([m.user for m in members], [agent], roles=roles))
+
+
 def _linked(link: VaultLink, out: dict[int, Membership]) -> None:
     if link.kind == VaultLink.AGENT:
         source = f"agent:{link.agent.slug}"
-        for row in access.roster(link.agent):
+        for row in _roster(link.agent):
             if row["access"] != access.FULL:
                 continue
             role = {access.OWNER: OWNER, access.ADMIN: ADMIN}.get(row["agent_role"], link.role)

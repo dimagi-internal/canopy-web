@@ -65,5 +65,6 @@ def test_the_keeper_route_reads_each_vaults_members_once_and_answers_the_same():
     with licenses.read_once(), vault_members.read_once():
         n_once, once = _count(lambda r: (vault_keeper.work(r), accounts.keeper_work(r)), runner)
     assert once == plain
-    # Measured: 219 against 363.
-    assert n_once <= 250 < n_plain, (n_once, n_plain)
+    # Measured: 186 against 382 (219 before each workspace's members and roles were read
+    # once for every agent roster in it, `vault_members._roster`).
+    assert n_once <= 200 < n_plain, (n_once, n_plain)

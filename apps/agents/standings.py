@@ -47,8 +47,9 @@ class Standings:
     Asking about a person it was not given raises, rather than reading them as
     a non-member."""
 
-    def __init__(self, users, agents) -> None:
-        self._roles = wsvc.member_roles_of(users)
+    def __init__(self, users, agents, *, roles: dict | None = None) -> None:
+        # `roles`: `wsvc.member_roles_of(users)`, when the caller already read it for them.
+        self._roles = wsvc.member_roles_of(users) if roles is None else roles
         self._lines = grants.lines_for_many(agents)
         subtree = {ln.subject_workspace_id for lines in self._lines.values() for ln in lines
                    if ln.kind == grants.AgentGrant.WORKSPACE and ln.include_below}
