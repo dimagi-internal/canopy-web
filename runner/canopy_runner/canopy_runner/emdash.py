@@ -265,11 +265,9 @@ def task_state(db_path: str, name: str) -> str:
     except sqlite3.Error:
         return "unknown"
     # "orphaned": emdash lists the task as open, but the worktree it runs in is gone
-    # from disk (a disk cleanup removed the folder under a live session). Typing into
-    # it delivers nothing: the composer looks idle and empty, every retype vanishes,
-    # and the person is told their message "may or may not have arrived"
-    # (investigation 66, 2026-12-16: two messages lost this way four hours after a
-    # cleanup judged the folders idle by file age). Callers treat it as gone.
+    # from disk (a cleanup removed the folder under a live session). Typing into it
+    # delivers nothing: the composer looks idle and empty and every retype vanishes,
+    # so callers treat it as gone and open a fresh session instead.
     if cwd is not None and cwd["cwd"] and not os.path.isdir(cwd["cwd"]):
         return "orphaned"
     return "live"

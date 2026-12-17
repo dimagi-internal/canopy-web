@@ -401,10 +401,9 @@ def _came_back_ask(inv, agent_slug: str, runner_name: str) -> str:
                 return f"It came back {where} after it was marked resolved with nothing fixed. Still needed: {still}"
             return (f"It came back {where} after it was marked resolved with nothing fixed, "
                     f"and no cause was recorded. Fix the cause, or say why it is expected.")
-    # Lead with THIS failure: when, and what it said. The resolution is history, and
-    # leading with it (investigation 66) mailed the owner a 14 Dec story on 16 Dec
-    # with nothing about the two messages just lost, so it read as an old alert
-    # re-sent. The ask is clipped at ASK_MAX, so what is new goes first.
+    # Lead with THIS failure: when, and what it said. The resolution is history; on
+    # its own it reads as an old alert re-sent. The ask is clipped at ASK_MAX, so
+    # what is new goes first.
     when = inv.last_seen.strftime("%d %b %H:%M UTC").lstrip("0") if inv.last_seen else "just now"
     now_said = _SPACE.sub(" ", inv.sample_note or "").strip()
     earlier = ""
