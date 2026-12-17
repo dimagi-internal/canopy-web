@@ -61,6 +61,10 @@ def _held(runner, facts=None) -> list[AgentVaultWrap]:
                if w.kv == w.agent.zk_kv]
     if current and facts is None:
         facts = device_keys.serving_facts([w.agent for w in current])
+    # Each agent's vault and its members, read for all of them at once (inside the
+    # route's `read_once`): asked one agent at a time, a member list was ~10 reads.
+    vault_members.prime_vaults([w.agent for w in current])
+    vault_members.prime([vault_members.vault_for_agent(w.agent) for w in current])
     return [w for w in current
             if vault_members.device_works_for_an_admin(vault_members.vault_for_agent(w.agent), w.device_key)
             and device_keys.runner_serves_agent(runner, w.agent, facts)]
@@ -81,6 +85,17 @@ def work(runner) -> list[dict]:
     succ = all_successions()
     held = _held(runner, facts)
     held_ws = _held_workspace(runner)
+    if held:
+        zk.prime([w.agent for w in held], facts)
+    # Withdrawn charters, read once per fleet tree rather than once per vault.
+    withdrawn: dict[str, list[str]] = {}
+
+    def withdrawn_of(workspace_id) -> list[str]:
+        root = tree_root(workspace_id)
+        if root not in withdrawn:
+            withdrawn[root] = fleet_charters.withdrawn_sigs(root)
+        return withdrawn[root]
+
     # Each vault's live rotation item, one read for all of them (a vault that ever had a
     # campaign keeps naming its item, so this was a query per vault per poll).
     items = rotation_campaigns.live_items(
@@ -99,7 +114,7 @@ def work(runner) -> list[dict]:
                     "device_key": str(w.device_key_id), "wrap": w.wrap, "pending": pending,
                     "endorsements": [{**e, "agent_id": str(agent.pk)} for e in zk_endorse.endorsements(agent, facts)],
                     "pins": pins_of(vault), "pins_path": f"{base}/pins",
-                    "grant_path": f"{base}/wraps", "withdrawn": fleet_charters.withdrawn_sigs(tree_root(agent.workspace_id)),
+                    "grant_path": f"{base}/wraps", "withdrawn": withdrawn_of(agent.workspace_id),
                     "successions": successions_of(vault, succ),
                     "rotate": (_rotation(vault, zk.state(agent, include_values=True), f"{base}/rotate", campaign,
                                          runner) if due else None)})
@@ -128,7 +143,7 @@ def work(runner) -> list[dict]:
                     "device_key": str(w.device_key_id), "wrap": w.wrap, "pending": pending,
                     "endorsements": ends, "vault_id": str(v.pk),
                     "pins": pins_of(v), "pins_path": f"{base}/pins", "grant_path": f"{base}/wraps",
-                    "withdrawn": fleet_charters.withdrawn_sigs(tree_root(v.workspace_id)),
+                    "withdrawn": withdrawn_of(v.workspace_id),
                     "successions": successions_of(v, succ),
                     "rotate": (_rotation(v, workspace_vaults.state(v, include_values=True), f"{base}/rotate",
                                          campaign, runner)

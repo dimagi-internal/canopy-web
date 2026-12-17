@@ -49,9 +49,10 @@ def test_a_box_that_holds_every_agent_lists_each_within_a_bound():
     assert sorted(w["agent"] for w in vaults) == [f"a{i}" for i in range(6)]
     for w in delegated:
         assert len(w["waiting"]) >= 1 and w["device_jkt"]
-    # Measured: 145 and 218 queries (877 and 767 when each question read the fleet).
-    assert n_delegated <= 200, n_delegated
-    assert n_vault <= 300, n_vault
+    # Measured: 121 and 212 queries outside the route's `read_once` blocks (877 and 767
+    # when each question read the fleet).
+    assert n_delegated <= 140, n_delegated
+    assert n_vault <= 240, n_vault
 
 
 def test_the_keeper_route_reads_each_vaults_members_once_and_answers_the_same():
@@ -65,6 +66,25 @@ def test_the_keeper_route_reads_each_vaults_members_once_and_answers_the_same():
     with licenses.read_once(), vault_members.read_once():
         n_once, once = _count(lambda r: (vault_keeper.work(r), accounts.keeper_work(r)), runner)
     assert once == plain
-    # Measured: 186 against 382 (219 before each workspace's members and roles were read
-    # once for every agent roster in it, `vault_members._roster`).
-    assert n_once <= 200 < n_plain, (n_once, n_plain)
+    # Measured: 86 against 333 (186 before every vault's members, keys, endorsements and
+    # delegated entries were read for all the box's agents at once).
+    assert n_once <= 95 < n_plain, (n_once, n_plain)
+
+
+def test_the_keeper_route_costs_the_same_however_many_agents_the_box_holds():
+    """As the route runs it (a request's memo, `read_once`): every per-agent question is
+    read for all the box's agents at once, so a box holding 12 agents costs what one
+    holding 3 does, and the answer lists all of them."""
+    from apps.agents.credentials import licenses, vault_members
+    from apps.workspaces import request_memo
+
+    def poll(runner):
+        with request_memo.scope(), licenses.read_once(), vault_members.read_once():
+            return _count(lambda r: (vault_keeper.work(r), accounts.keeper_work(r)), runner)
+
+    n_small, (vaults_small, _) = poll(_fleet(3, shared=True))
+    n_big, (vaults_big, delegated_big) = poll(_fleet(12, shared=True, p="b"))
+    assert len(vaults_small) == 3 and len(vaults_big) == 12 and len(delegated_big) == 12
+    assert n_big == n_small, (n_small, n_big)
+    # Measured: 58.
+    assert n_big <= 65, n_big

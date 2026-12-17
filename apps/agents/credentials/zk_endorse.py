@@ -136,10 +136,20 @@ def endorsements(agent, facts=None) -> list[dict]:
     live = _live(recipients(agent, facts))
     # Vouched for by someone who is a member NOW: an endorser who left vouches for nobody.
     endorsers = zk.member_ids(agent, facts)
-    rows = [e for e in AgentVaultEndorsement.objects.filter(agent=agent, endorser_id__in=endorsers)
-            .select_related("endorser")
-            if (e.kind, e.target, e.key_jkt, e.key_alg) in live]
-    keys = _endorser_keys(rows)
+    if facts is None:
+        rows = [e for e in AgentVaultEndorsement.objects.filter(agent=agent, endorser_id__in=endorsers)
+                .select_related("endorser")
+                if (e.kind, e.target, e.key_jkt, e.key_alg) in live]
+        keys = _endorser_keys(rows)
+    else:
+        # Read once per `facts` (for many agents at once by `zk.prime`), narrowed here.
+        every = facts.once(("endorsement-rows", agent.pk), lambda: list(
+            AgentVaultEndorsement.objects.filter(agent=agent).select_related("endorser")))
+        rows = [e for e in every if e.endorser_id in endorsers and (e.kind, e.target, e.key_jkt, e.key_alg) in live]
+        # `zk.prime` read every endorser's keyset; anyone it did not read is asked here.
+        read_for, found = facts.once(("endorser-keys",), lambda: (frozenset(), {}))
+        wanted = {e.endorser_id for e in rows}
+        keys = {uid: found[uid] for uid in wanted if uid in found} if wanted <= read_for else _endorser_keys(rows)
     return [r for r in (_row(e, keys) for e in rows) if r is not None]
 
 

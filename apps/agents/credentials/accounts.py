@@ -85,10 +85,14 @@ def delegated_devices(agent, person, facts=None) -> list:
     (`may_hold_for`). A person's computer without the runner app runs no turn, so it is
     not one."""
 
-    keys = (device_keys.keys_for_agent(agent, facts)
-            .filter(status=RunnerDeviceKey.ACTIVE, ecdh_approved_at__isnull=False)
-            .exclude(ecdh_jkt="").exclude(runner__kind=Runner.COMPUTER)
-            .select_related("runner__owner"))
+    if facts is None:
+        keys = (device_keys.keys_for_agent(agent)
+                .filter(status=RunnerDeviceKey.ACTIVE, ecdh_approved_at__isnull=False)
+                .exclude(ecdh_jkt="").exclude(runner__kind=Runner.COMPUTER)
+                .select_related("runner__owner"))
+    else:
+        # The same keys, read once per agent for every entry (`zk.serving_keys`).
+        keys = [k for k in zk.serving_keys(agent, facts) if k.runner.kind != Runner.COMPUTER]
     may_hold = facts.may_hold if facts else runner_may_hold_agent
     return [k for k in keys if may_hold_for(k.runner, person) and may_hold(k.runner, agent)]
 
@@ -327,7 +331,7 @@ def describe(entry, agent) -> dict:
 
 # ---- a machine that holds it, re-sealing for a new one -------------------------------
 
-def _recipient_rows(entry, agent, devices=None) -> list[dict]:
+def _recipient_rows(entry, agent, devices=None, keysets: dict | None = None) -> list[dict]:
     """Everyone `entry` may be sealed to now, with their public keys: the machines that
     run `agent` (`devices`, when the caller read `entry_devices` already), and its
     person when they have a vault key."""
@@ -342,7 +346,10 @@ def _recipient_rows(entry, agent, devices=None) -> list[dict]:
             "runner_name": k.runner.name, "kem_algs": kem[crypto_policy.device_principal(k)],
             **({"rsa_public_jwk": k.rsa_public_jwk, "rsa_kid": k.rsa_kid} if k.rsa_ready else {}),
             "reads_v3": canopy_release.reads_vault_v3(k.runner.health)} for k in devices]
-    ks = UserVaultKeyset.objects.filter(user_id=entry.delegated_by_id).first() if entry.delegated_by_id else None
+    if keysets is not None:
+        ks = keysets.get(entry.delegated_by_id)
+    else:
+        ks = UserVaultKeyset.objects.filter(user_id=entry.delegated_by_id).first() if entry.delegated_by_id else None
     if ks is not None:
         out.append({"kind": "member", "target": str(ks.user_id), "public_jwk": ks.public_jwk,
                     "runner_name": "", "kem_algs": kem[crypto_policy.PERSON],
@@ -383,9 +390,22 @@ def keeper_work(runner) -> list[dict]:
     facts = device_keys.serving_facts(agents)
     # Each agent vault's floor (`Vault.kem_floor`), in one read.
     floors = dict(Vault.objects.filter(agent__in=agents).exclude(kem_floor={}).values_list("agent_id", "kem_floor"))
+    # Every agent's keys, members and endorsements, and every entry and its person's key,
+    # read once for all of them: one agent at a time this was a handful of reads each.
+    zk.prime(agents, facts)
+    entries: dict = {a.pk: [] for a in agents}
+    for entry in (AgentCredential.objects.filter(agent__in=agents, account=VaultEntryAccount.DELEGATED,
+                                                 pk__in=held_pks)
+                  .select_related("delegated_by", "delegated_by_agent")):
+        if entry.delegated_by_agent_id != entry.agent_id:
+            entries[entry.agent_id].append(entry)
+    people = {e.delegated_by_id for rows in entries.values() for e in rows if e.delegated_by_id}
+    keysets: dict = {}
+    for ks in UserVaultKeyset.objects.filter(user_id__in=people).order_by("pk") if people else ():
+        keysets.setdefault(ks.user_id, ks)
     out = []
     for agent in agents:
-        for entry in delegated_entries(agent).filter(pk__in=held_pks):
+        for entry in entries[agent.pk]:
             devices = entry_devices(entry, agent, facts)
             mine = [k for k in devices if k.runner_id == runner.pk]
             if not mine:
@@ -408,7 +428,7 @@ def keeper_work(runner) -> list[dict]:
                 "agent": agent.slug, "agent_id": str(agent.pk), "name": entry.name,
                 "device_jkt": holder.ecdh_jkt, "value_zk": entry.value_zk,
                 "expect": vault_engine.value_digest(entry.value_zk),
-                "recipients": _recipient_rows(entry, agent, devices), "waiting": waiting,
+                "recipients": _recipient_rows(entry, agent, devices, keysets), "waiting": waiting,
                 "endorsements": [{**e, "agent_id": str(agent.pk)} for e in zk_endorse.endorsements(agent, facts)],
                 "reseal_path": f"/api/harness/runners/{runner.pk}/vault-keeper/{agent.slug}/delegated/{entry.name}",
                 "_holder": holder,

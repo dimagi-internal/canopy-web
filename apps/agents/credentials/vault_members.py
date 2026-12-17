@@ -83,25 +83,52 @@ def vault_for_agent(agent: Agent) -> Vault | None:
     return v
 
 
-def _roster(agent) -> list[dict]:
-    """`access.roster(agent)`. Inside `read_once`, each workspace's members and their roles
-    are read once: a keeper's poll asks the roster of every agent it keeps, and most of them
-    share a workspace, so this was a members-and-roles read per agent."""
-    memo = _read_once.get()
+def prime_vaults(agents) -> None:
+    """Inside `read_once`, read the vaults of all of `agents` at once for `vault_for_agent`
+    (one read, not one an agent). An agent with no vault yet is left to make its own."""
+    memo = _vault_of.get()
     if memo is None:
-        return access.roster(agent)
-    key = ("workspace_members", agent.workspace_id)
-    if key not in memo:
-        members = wsvc.effective_memberships(agent.workspace_id)
-        memo[key] = (members, wsvc.member_roles_of([m.user for m in members]))
-    members, roles = memo[key]
-    return access.roster(agent, members, Standings([m.user for m in members], [agent], roles=roles))
+        return
+    ids = {a.pk for a in agents if a.workspace_id and a.pk not in memo}
+    if ids:
+        memo.update((v.agent_id, v) for v in Vault.objects.filter(agent_id__in=ids))
 
 
-def _linked(link: VaultLink, out: dict[int, Membership]) -> None:
+def _people(ws: str) -> tuple[list, dict]:
+    """A workspace's members and each one's roles in every workspace. Inside `read_once`
+    read once per workspace: a keeper's poll asks the roster of every agent it keeps, and
+    most of them share a workspace."""
+    memo = _read_once.get()
+    key = ("workspace_members", ws)
+    if memo is not None and key in memo:
+        return memo[key]
+    members = wsvc.effective_memberships(ws)
+    out = (members, wsvc.member_roles_of([m.user for m in members]))
+    if memo is not None:
+        memo[key] = out
+    return out
+
+
+def _rosters(agents) -> dict[int, list[dict]]:
+    """`access.roster(agent)` for each of `agents`, by agent id: each workspace's members
+    and every agent's access list are read once for all of them, not once per agent."""
+    by_ws: dict[str, list] = {}
+    for agent in {a.pk: a for a in agents}.values():
+        by_ws.setdefault(agent.workspace_id, []).append(agent)
+    out = {}
+    for ws, ws_agents in by_ws.items():
+        members, roles = _people(ws)
+        standings = Standings([m.user for m in members], ws_agents, roles=roles)
+        for agent in ws_agents:
+            out[agent.pk] = access.roster(agent, members, standings)
+    return out
+
+
+def _linked(link: VaultLink, out: dict[int, Membership], rosters: dict, licenses: dict) -> None:
+    """`rosters` and `licenses`: by agent id, for every agent link being read (`_members_of`)."""
     if link.kind == VaultLink.AGENT:
         source = f"agent:{link.agent.slug}"
-        for row in _roster(link.agent):
+        for row in rosters[link.agent_id]:
             if row["access"] != access.FULL:
                 continue
             role = {access.OWNER: OWNER, access.ADMIN: ADMIN}.get(row["agent_role"], link.role)
@@ -109,7 +136,7 @@ def _linked(link: VaultLink, out: dict[int, Membership]) -> None:
         # A person licensed to use the agent directly (`AgentLicense`)
         # runs its tools on their own machine, so the link counts them too — an
         # admin may approve a license for someone the caller list alone would not.
-        for lic in AgentLicense.objects.filter(agent=link.agent, status=AgentLicense.ACTIVE).select_related("user"):
+        for lic in licenses.get(link.agent_id, ()):
             _add(out, lic.user, link.role, f"license:{link.agent.slug}")
         return
     if link.kind == VaultLink.ATTACHED:
@@ -244,26 +271,58 @@ def members(vault: Vault | None) -> dict[int, Membership]:
         return {}
     memo = _read_once.get()
     if memo is None:
-        return _members(vault)
+        return _members_of([vault])[vault.pk]
     if vault.pk not in memo:
-        memo[vault.pk] = _members(vault)
+        memo[vault.pk] = _members_of([vault])[vault.pk]
     return dict(memo[vault.pk])
 
 
-def _members(vault: Vault) -> dict[int, Membership]:
-    out: dict[int, Membership] = {}
-    direct = list(VaultMember.objects.filter(vault=vault).select_related("user"))
+def prime(vaults) -> None:
+    """Inside `read_once`, work out the members of all of `vaults` at once: a fixed number
+    of reads for the lot (plus one roster read per workspace), where asking `members` of
+    each in turn reads every vault's rows, links, rosters and licenses again. A keeper's
+    poll asks about every vault it holds. Outside `read_once` it does nothing."""
+    memo = _read_once.get()
+    if memo is None:
+        return
+    todo = [v for v in {v.pk: v for v in vaults if v is not None}.values() if v.pk not in memo]
+    if todo:
+        memo.update(_members_of(todo))
+
+
+def _members_of(vaults: list[Vault]) -> dict[int, dict[int, Membership]]:
+    """`members` of each of `vaults`, by vault id, from one read of each kind of row."""
+    direct: dict[int, list] = {v.pk: [] for v in vaults}
+    for row in VaultMember.objects.filter(vault__in=vaults).select_related("user"):
+        direct[row.vault_id].append(row)
     # A direct member counts only while they are still in the vault's workspace
     # (directly or inherited): leaving it, or the vault moving, ends it.
-    roles = wsvc.member_roles_of(row.user for row in direct) if direct else {}
-    for row in direct:
-        if vault.workspace.slug in roles.get(row.user_id, {}):
-            _add(out, row.user, row.role, "direct")
-    for link in VaultLink.objects.filter(vault=vault).select_related("agent__workspace", "workspace", "vault"):
-        _linked(link, out)
-    for uid in not_a_person(out):
-        out.pop(uid, None)
-    return out
+    everyone = [row.user for rows in direct.values() for row in rows]
+    roles = wsvc.member_roles_of(everyone) if everyone else {}
+    links: dict[int, list] = {v.pk: [] for v in vaults}
+    for link in VaultLink.objects.filter(vault__in=vaults).select_related("agent__workspace", "workspace", "vault"):
+        links[link.vault_id].append(link)
+    agents = [link.agent for rows in links.values() for link in rows if link.kind == VaultLink.AGENT]
+    rosters = _rosters(agents) if agents else {}
+    licenses: dict[int, list] = {}
+    if agents:
+        for lic in AgentLicense.objects.filter(agent__in=agents, status=AgentLicense.ACTIVE).select_related("user"):
+            licenses.setdefault(lic.agent_id, []).append(lic)
+    found: dict[int, dict[int, Membership]] = {}
+    for vault in vaults:
+        out: dict[int, Membership] = {}
+        for row in direct[vault.pk]:
+            # A workspace's primary key is its slug.
+            if vault.workspace_id in roles.get(row.user_id, {}):
+                _add(out, row.user, row.role, "direct")
+        for link in links[vault.pk]:
+            _linked(link, out, rosters, licenses)
+        found[vault.pk] = out
+    agents_logins = not_a_person({uid for out in found.values() for uid in out})
+    for out in found.values():
+        for uid in agents_logins & set(out):
+            out.pop(uid, None)
+    return found
 
 
 def member_ids(vault: Vault | None) -> set[int]:
