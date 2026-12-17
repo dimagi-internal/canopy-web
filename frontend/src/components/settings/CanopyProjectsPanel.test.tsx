@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { openMenu } from '@/testing/interact'
 
 const getCanopyProjects = vi.fn()
 const setCanopyProjects = vi.fn()
@@ -92,8 +93,8 @@ describe('CanopyProjectsPanel', () => {
       repo_workspaces: { bailey: ['dimagi', 'family'] }, default_workspaces: { bailey: ['dimagi'], 'canopy-web': ['dimagi'] },
     }))
     render(<CanopyProjectsPanel />)
-    fireEvent.click(await screen.findByTestId('canopy-project-workspaces-bailey'))
-    fireEvent.click(await screen.findByTestId('canopy-project-workspace-bailey-family'))
+    await openMenu(await screen.findByTestId('canopy-project-workspaces-bailey'))
+    fireEvent.click(screen.getByTestId('canopy-project-workspace-bailey-family'))
     expect(screen.getByTestId('canopy-project-workspaces-bailey').textContent).toBe('dimagi, family')
     await act(async () => {
       fireEvent.click(screen.getByTestId('canopy-projects-save'))
