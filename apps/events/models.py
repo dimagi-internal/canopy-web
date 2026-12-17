@@ -76,7 +76,9 @@ class Event(models.Model):
         indexes = [
             models.Index(fields=["workspace", "-last_seen_at"]),
             models.Index(fields=["workspace", "source", "kind"]),
-            models.Index(fields=["workspace", "level", "-last_seen_at"]),
+            # No (workspace, level, -last_seen_at): prod never used it (DB_INDEX_UNUSED)
+            # and every last_seen_at bump paid to maintain it. A level filter reads
+            # the workspace index above.
         ]
         constraints = [
             # Blank key is EXEMPT — the same partial-index shape `feedback` uses

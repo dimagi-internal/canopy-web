@@ -710,11 +710,8 @@ class EmbedAuditLog(models.Model):
     class Meta:
         db_table = "embed_audit_log"
         ordering = ["-created_at"]
-        indexes = [
-            models.Index(fields=["app_name", "-created_at"]),
-            models.Index(fields=["subject_email", "-created_at"]),
-            models.Index(fields=["event", "-created_at"]),
-        ]
+        # No composite indexes: app_name, subject_email, event and created_at each
+        # carry their own, and prod never used a (column, -created_at) pair.
 
     def __str__(self):
         status = "ok" if self.ok else f"REFUSED({self.reason})"

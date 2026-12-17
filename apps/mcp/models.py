@@ -42,7 +42,7 @@ class MCPAuditLog(models.Model):
         ordering = ["-created_at"]
         indexes = [
             models.Index(fields=["user", "-created_at"]),
-            models.Index(fields=["tool", "-created_at"]),
+            # `tool` has its own index; a (tool, -created_at) one was never used.
             models.Index(fields=["workspace_slug", "-created_at"]),
         ]
 
