@@ -125,3 +125,26 @@ def test_a_session_read_builds_each_answer_once(world):
     sqls = [q["sql"] for q in ctx.captured_queries]
     assert sum('FROM "brain_workspacelearningreads"' in q and '"on"' in q for q in sqls) <= 1
     assert sum('FROM "brain_learningconsent"' in q for q in sqls) <= 2
+
+
+def test_a_session_matched_by_several_legs_is_listed_once_with_no_distinct(world):
+    """The read rule is a semi-join (`access.readable_sessions`): a session the caller
+    started AND is a participant of, with other participants too, is one row — and the
+    list's query carries no DISTINCT over its annotated columns."""
+    from apps.canopy_sessions.models import SessionParticipant
+
+    other = get_user_model().objects.create_user(username="o", email="o@dimagi.com")
+    WorkspaceMembership.objects.create(workspace=world["ws"], user=other, role=WorkspaceMembership.EDITOR)
+    s = _session(world, 0, world["live"])
+    SessionParticipant.objects.create(session=s, user=world["jj"])
+    SessionParticipant.objects.create(session=s, user=other)
+    c = Client()
+    c.force_login(world["jj"])
+    with CaptureQueriesContext(connection) as ctx:
+        rows = c.get("/api/canopy-sessions/?state=all").json()
+    assert [r["id"] for r in rows].count(str(s.pk)) == 1
+    listing = [q["sql"] for q in ctx.captured_queries if 'FROM "canopy_sessions_session"' in q["sql"]
+               and "_opening" in q["sql"]]
+    assert listing and not any(q.lstrip().upper().startswith("SELECT DISTINCT") for q in listing)
+    mine = c.get("/api/me/sessions/?state=all").json()
+    assert [r["id"] for r in mine].count(str(s.pk)) == 1
