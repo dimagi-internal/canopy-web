@@ -15,7 +15,6 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.test import Client, override_settings
 
 from apps.mcp.auth import CanopyPATVerifier
@@ -27,11 +26,6 @@ User = get_user_model()
 pytestmark = pytest.mark.django_db
 
 REDIRECT = "http://127.0.0.1:33418/callback"
-
-
-@pytest.fixture(autouse=True)
-def _clear_cache():
-    cache.clear()
 
 
 @pytest.fixture()

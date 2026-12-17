@@ -15,7 +15,6 @@ from canopy_sdk import contract
 from canopy_sdk.host import HostConfig, sign_visitor_assertion
 from canopy_sdk.keys import generate_private_key, public_pem
 from django.contrib.auth.models import User
-from django.core.cache import cache
 from django.test import Client
 
 from apps.agents.models import Agent
@@ -29,13 +28,6 @@ from tests.token_helpers import bearer_client
 pytestmark = pytest.mark.django_db
 
 IFACE = {"capabilities": {"connect": {"tools": ["mcp__*canopy-web__who_is_asking"]}}}
-
-
-@pytest.fixture(autouse=True)
-def _clean():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 @pytest.fixture()

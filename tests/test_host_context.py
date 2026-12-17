@@ -14,7 +14,6 @@ import jwt
 import pytest
 from canopy_sdk import attested_context
 from cryptography.hazmat.primitives import serialization
-from django.core.cache import cache
 from django.test import Client
 
 from apps.embedding import assertions
@@ -23,13 +22,6 @@ from apps.harness.models import Turn
 from tests.fixtures.contact_websocket import _keypair, _world
 
 pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture(autouse=True)
-def _clean_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 @pytest.fixture()

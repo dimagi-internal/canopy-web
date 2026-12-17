@@ -116,18 +116,30 @@ def _requests_leave_the_tests_transaction_open(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_stale_unclaimable_memo():
-    """`alerts.unclaimable.stuck_by_agent` memoises its fleet-wide diagnosis per
-    process for 30 s; a memo from the last test (whose rows were rolled back)
-    must not answer this one."""
+def _fresh_process_state():
+    """Every test starts with an empty cache and no process-wide memo from the test before.
+
+    The test cache is the process's LocMem cache: it outlives a test's rolled-back rows, and
+    SQLite hands the next test the same ids, so a counter, a memo or a rate-limit window an
+    earlier test left there answers for this one (`mcp:write:<pk>` budgets, release and
+    manifest reads). Clearing it here makes isolation the default; a suite never clears the
+    cache itself. Module-level memos with no cache behind them are dropped the same way: a new
+    one that keys by row id or wall time belongs in this list."""
     try:
-        from apps.harness.alerts import unclaimable as alerts_unclaimable
+        from django.core.cache import caches
     except Exception:  # a suite with no Django (runner/*) has nothing to clear
         yield
         return
-    alerts_unclaimable.forget()
+    for cache in caches.all(initialized_only=True):
+        cache.clear()
+    from apps.connections import server_tokens
+    from apps.harness.alerts import unclaimable as alerts_unclaimable
+    from apps.host_grants import host_gateway
+
+    alerts_unclaimable.forget()  # the fleet-wide unclaimable diagnosis, memoised for 30 s
+    server_tokens._forget_all()  # access tokens by connection id, which the next test reuses
+    host_gateway._VISIBILITY.clear()  # a host's tool visibility, by resource
     yield
-    alerts_unclaimable.forget()
 
 
 @pytest.fixture(autouse=True)
@@ -195,12 +207,11 @@ def _no_live_plugin_json(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_live_canopy_release(monkeypatch):
     """No test reaches GitHub for the canopy release (apps/harness/canopy_release.py):
-    every runner read and heartbeat reply asks for it. Here it is unknown (404), and
-    the cached answer is dropped so one test's release cannot leak into the next.
-    The release tests patch `_raw_get` themselves."""
+    every runner read and heartbeat reply asks for it. Here it is unknown (404); the
+    cached answer is gone with the cache (`_fresh_process_state`). The release tests
+    patch `_raw_get` themselves."""
     try:
         from apps.harness import canopy_release
-        from django.core.cache import cache
     except Exception:
         return
 
@@ -208,7 +219,6 @@ def _no_live_canopy_release(monkeypatch):
         status_code = 404
 
     monkeypatch.setattr(canopy_release, "_raw_get", lambda url: _NotFound())
-    cache.delete(canopy_release.CACHE_KEY)
 
 
 @pytest.fixture(autouse=True)

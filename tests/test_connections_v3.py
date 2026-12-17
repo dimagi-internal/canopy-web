@@ -70,10 +70,8 @@ def _ref():
 @pytest.fixture(autouse=True)
 def _no_rsa_keys():
     server_key_rsa.use_software_keys_for_tests(None, None)
-    server_tokens._forget_all()
     yield
     server_key_rsa.use_software_keys_for_tests(None, None)
-    server_tokens._forget_all()
 
 
 # ── the vectors ─────────────────────────────────────────────────────────────────────

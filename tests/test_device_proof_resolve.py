@@ -13,7 +13,6 @@ import pytest
 from canopy_sdk.jose import make_dpop_proof
 from cryptography.hazmat.primitives.asymmetric import ec
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
@@ -33,13 +32,6 @@ def _jwk(key) -> dict:
     from canopy_sdk.keys import header_jwk
 
     return header_jwk(key)
-
-
-@pytest.fixture(autouse=True)
-def _fresh_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 @pytest.fixture

@@ -5,8 +5,6 @@ multi-tenant system is exactly where a field gets added later without anyone
 re-asking whether it should be public, so the test asserts the SHAPE is closed
 rather than only that today's fields are fine.
 """
-import pytest
-from django.core.cache import cache
 from django.test import Client, override_settings
 
 ALLOWED_KEYS = {
@@ -16,18 +14,6 @@ ALLOWED_KEYS = {
     "turns_executed",
     "demos_published",
 }
-
-
-@pytest.fixture(autouse=True)
-def _clear_public_stats_cache():
-    # public_stats() caches for 60s (apps/system/stats.py) so an anonymous
-    # caller can't turn this into a load generator — but that means a value
-    # computed by an EARLIER test would otherwise leak into a later one within
-    # the same process. Same pattern as test_attach_registry.py /
-    # test_token_exchange.py.
-    cache.clear()
-    yield
-    cache.clear()
 
 
 def test_reachable_without_authentication(client, db):

@@ -1,7 +1,7 @@
 """The EC2 AWS IAM identity proof's test world: a faked STS (`sts`), botocore-signed
 proofs, and a fleet of one agent on one cloud runner. Registered as a pytest plugin
-(root conftest.py); `fresh_cache` clears Django's cache around a test
-(`pytest.mark.usefixtures`).
+(root conftest.py). Every test starts with an empty cache (the root conftest's
+`_fresh_process_state`).
 """
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from botocore.awsrequest import AWSRequest
 from botocore.credentials import Credentials
 from django.contrib.auth import get_user_model
 from django.core import mail
-from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
@@ -46,13 +45,6 @@ ASSUMED = "arn:aws:sts::123456789012:assumed-role/canopy-runner/i-0abc123"
 
 
 BODY = "Action=GetCallerIdentity&Version=2011-06-15"
-
-
-@pytest.fixture
-def fresh_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 class _Res:

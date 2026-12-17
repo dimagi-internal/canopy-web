@@ -33,7 +33,7 @@ from tests.fixtures.runner_invitations import (
     make_org,
 )
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fresh_cache")]
+pytestmark = [pytest.mark.django_db]
 
 
 @pytest.fixture

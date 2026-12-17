@@ -23,7 +23,6 @@ from canopy_sdk import contract
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from django.contrib.auth.models import User
-from django.core.cache import cache
 from django.test import Client, override_settings
 from django.utils import timezone
 
@@ -41,13 +40,6 @@ pytestmark = pytest.mark.django_db
 ISSUER = "https://host.test"
 RESOURCE = "https://host.test/mcp/"
 TOKEN_ENDPOINT = "https://host.test/o/token/"
-
-
-@pytest.fixture(autouse=True)
-def _clean():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 def _keypair():

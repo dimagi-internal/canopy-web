@@ -11,12 +11,11 @@ from datetime import timedelta
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
-from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
 from apps.common.encryption import encrypt_secret
-from apps.connections import calls, declarations, server_key, server_tokens
+from apps.connections import calls, declarations, server_key
 from apps.connections.calls import NotAllowed
 from apps.connections.models import Connection, TemporaryAccess
 from apps.dynamic_views import services as view_services
@@ -132,15 +131,6 @@ def test_star_verb_covers_only_its_own_verb():
 J = "application/json"
 TOKEN = "ya29.access-token"
 CODE = "function View({ canopy }) { return <div/>; }"
-
-
-@pytest.fixture(autouse=True)
-def _clean():
-    server_tokens._forget_all()
-    cache.clear()
-    yield
-    server_tokens._forget_all()
-    cache.clear()
 
 
 @pytest.fixture

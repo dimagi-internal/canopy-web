@@ -15,7 +15,6 @@ from canopy_sdk.jose import make_dpop_proof
 from canopy_sdk.keys import public_jwk
 from cryptography.hazmat.primitives.asymmetric import ec
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
@@ -32,11 +31,8 @@ PAIRINGS = "/api/harness/runner-pairings/"
 
 
 @pytest.fixture(autouse=True)
-def _fresh_cache(settings):
+def _public_base_url(settings):
     settings.CANOPY_PUBLIC_BASE_URL = "https://canopy.example.org"
-    cache.clear()
-    yield
-    cache.clear()
 
 
 def _person(username: str):

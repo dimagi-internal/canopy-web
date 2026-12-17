@@ -2,17 +2,9 @@
 from __future__ import annotations
 
 import pytest
-from django.core.cache import cache
 from django.test import override_settings
 
 from apps.mcp.rate_limit import RateLimitError, check_write_limit
-
-
-@pytest.fixture(autouse=True)
-def _clear_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 @override_settings(MCP_WRITE_LIMIT=3, MCP_WRITE_WINDOW_SECONDS=60)

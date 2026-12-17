@@ -12,7 +12,6 @@ import json
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.test import RequestFactory
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken
@@ -61,11 +60,6 @@ def _schema():
 
 def _operation_ids():
     return {op["operationId"] for item in _schema()["paths"].values() for op in item.values()}
-
-
-@pytest.fixture(autouse=True)
-def _fresh_rate_limit():
-    cache.clear()
 
 
 @pytest.fixture()

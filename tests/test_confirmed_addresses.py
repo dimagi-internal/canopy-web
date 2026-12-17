@@ -31,7 +31,6 @@ URL = "/api/people/me/addresses/"
 
 @pytest.fixture()
 def home():
-    cache.clear()
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="family", display_name="Family", created_by=owner)
     WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)

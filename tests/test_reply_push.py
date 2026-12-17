@@ -34,13 +34,6 @@ pytestmark = pytest.mark.django_db
 
 
 
-@pytest.fixture(autouse=True)
-def _clean_cache():
-    cache.clear()
-    yield
-    cache.clear()
-
-
 @pytest.fixture()
 def w(monkeypatch):
     owner, ws, app, priv = _world()

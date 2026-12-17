@@ -17,7 +17,7 @@ from django.utils import timezone
 from apps.agents.credentials import vault_engine, zk, zk_seal
 from apps.agents.models import AgentVaultEndorsement
 from apps.common import crypto_registry as reg
-from apps.connections import keeper, server_key, server_key_rsa, server_tokens, sharing, tokens, wire_v3
+from apps.connections import keeper, server_key, server_key_rsa, sharing, tokens, wire_v3
 from apps.connections import recipients as rcpt
 from apps.connections.models import Connection
 from apps.connections.wire import WireError
@@ -59,10 +59,8 @@ CANOPY_WEB = (KID["canopy_web"], KID["canopy_web_signer"])
 @pytest.fixture(autouse=True)
 def _no_rsa_keys():
     server_key_rsa.use_software_keys_for_tests(None, None)
-    server_tokens._forget_all()
     yield
     server_key_rsa.use_software_keys_for_tests(None, None)
-    server_tokens._forget_all()
 
 
 @pytest.fixture

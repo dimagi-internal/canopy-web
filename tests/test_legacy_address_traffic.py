@@ -1,7 +1,6 @@
 """Who still calls the old address is recorded, so retiring it is a decision
 made from evidence (apps/common/legacy_traffic.py)."""
 import pytest
-from django.core.cache import cache
 
 from apps.common import legacy_traffic
 from apps.events.models import Event
@@ -20,13 +19,6 @@ def user(default_workspace):
     u = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     wsvc.ensure_member(default_workspace, u, WorkspaceMembership.EDITOR)
     return u
-
-
-@pytest.fixture(autouse=True)
-def _clean_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 def test_ids_are_taken_out_of_the_surface():

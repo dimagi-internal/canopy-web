@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.core.cache import cache
 from django.test import Client, override_settings
 
 from apps.agents.models import Agent
@@ -20,13 +19,6 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.contact_websocket import _contact_token, _world
 
 pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture(autouse=True)
-def _clean_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 def test_the_list_names_every_key_its_owner_writes():

@@ -384,13 +384,10 @@ def test_the_settings_write_and_clear_page_guidance(w):
 @pytest.fixture()
 def waiting(w):
     """The owner's page permission, there and still waiting for their passkey."""
-    from django.core.cache import cache
 
-    cache.clear()
     grant = sg.grant(w, subject=f"sub-{w['owner'].pk}", contact=None, user=w["owner"],
                      confirmed_at=None)
     yield grant
-    cache.clear()
 
 
 def _two_tools():

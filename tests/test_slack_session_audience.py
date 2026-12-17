@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import pytest
 from allauth.account.models import EmailAddress
-from django.core.cache import cache
 
 from apps.canopy_sessions import access
 from apps.canopy_sessions import services as session_services
@@ -26,13 +25,6 @@ from tests.fixtures.slack import ALICE, BOB, BOT, TEAM, mention, thread_reply
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("slack_configured", "linked", "hal")]
 
 GUEST, DAVE = "UGUEST", "UDAVE"
-
-
-@pytest.fixture(autouse=True)
-def _fresh_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 def _person(ws, email, *, member=True):

@@ -19,7 +19,6 @@ from canopy_sdk.stores import MemoryCache, MemoryJtiStore, MemoryTokenStore
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives import serialization
 from django.contrib.auth.models import User
-from django.core.cache import cache
 from django.test import Client, override_settings
 
 from apps.host_grants import client_identity, outbound, self_host
@@ -36,10 +35,8 @@ TOKEN_ENDPOINT = "https://host.test/o/token/"
 
 @pytest.fixture(autouse=True)
 def _base():
-    cache.clear()
     with override_settings(CANOPY_PUBLIC_BASE_URL=BASE):
         yield
-    cache.clear()
 
 
 @pytest.fixture()

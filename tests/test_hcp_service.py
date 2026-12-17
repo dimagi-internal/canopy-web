@@ -57,9 +57,7 @@ def _on(agent_memory_on, settings):
     settings.REQUIRE_AUTH = True
     settings.AUTH_ALLOWED_EMAIL_DOMAIN = "dimagi.com,dimagi-ai.com"
     settings.HCP_SERVICE_AUDIENCE = "internal"
-    from django.core.cache import cache
 
-    cache.clear()          # the per-client rate counter and pending approvals live here
     yield
 
 

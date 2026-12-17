@@ -31,13 +31,6 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture(autouse=True)
-def _clean_cache():
-    cache.clear()
-    yield
-    cache.clear()
-
-
-@pytest.fixture(autouse=True)
 def _one_rate_window(monkeypatch):
     """The limits count in fixed windows (`apps.common.rate_limit.slot`: time // window). A test
     that fills a budget and then expects a 429 must make every call inside ONE window, or a call

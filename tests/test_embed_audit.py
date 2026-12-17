@@ -24,20 +24,6 @@ from tests.site_tenant import host_workspace
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture(autouse=True)
-def _clean_rate_limit_counters():
-    """The limiter counts in the Django cache, which is process-wide and does
-    NOT roll back with the test transaction. Without this, one test's mints
-    spend the next test's budget — and since a rolled-back user can be handed
-    the same pk again, the counter is keyed the same too. It failed exactly
-    that way: passing alone, failing in file order.
-    """
-    from django.core.cache import cache
-
-    cache.clear()
-    yield
-    cache.clear()
-
 LABS = "https://labs.connect.dimagi.com"
 
 

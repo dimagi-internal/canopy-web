@@ -7,7 +7,6 @@ from __future__ import annotations
 import datetime as dt
 
 import pytest
-from django.core.cache import cache
 from django.utils import timezone
 
 from apps.common import ticks
@@ -16,7 +15,6 @@ from apps.common import ticks
 @pytest.fixture
 def clean_registry(monkeypatch):
     monkeypatch.setattr(ticks, "_JOBS", {})
-    cache.clear()
     yield
 
 

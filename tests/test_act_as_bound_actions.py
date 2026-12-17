@@ -22,7 +22,6 @@ import uuid
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth.models import User
-from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 from fastmcp.exceptions import ToolError
@@ -143,11 +142,6 @@ def w():
     eva = Agent.objects.create(slug="eva", name="Eva", workspace=ws, owner=jj, user=eva_login)
     RunnerAssignment.objects.create(agent=eva, runner=box, rank=1)
     return {"ws": ws, "jj": jj, "hal": hal, "eva": eva, "box": box, "passkey": give_passkey(jj)}
-
-
-@pytest.fixture(autouse=True)
-def _fresh_cache():
-    cache.clear()
 
 
 @pytest.fixture

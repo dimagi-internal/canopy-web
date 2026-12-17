@@ -40,7 +40,7 @@ from apps.harness.models import (
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.runner_fleets import FLEETS, GROUP, ROLE, FakeAws
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fresh_cache")]
+pytestmark = [pytest.mark.django_db]
 
 OLD, NEW, THIRD = "i-0aaaaaaaaaaaaaaa0", "i-0bbbbbbbbbbbbbbb0", "i-0ccccccccccccccc0"
 Row = RunnerFleetReplacement

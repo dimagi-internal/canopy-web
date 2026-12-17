@@ -26,7 +26,6 @@ import uuid
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth.models import User
-from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 from fastmcp.exceptions import ToolError
@@ -58,11 +57,6 @@ M = WorkspaceMembership
 JJ = "jj@dimagi.com"
 REQUESTS = "/api/me/act-as-requests/"
 APPROVALS = "/api/approvals/"
-
-
-@pytest.fixture(autouse=True)
-def _fresh_cache():
-    cache.clear()
 
 
 @pytest.fixture

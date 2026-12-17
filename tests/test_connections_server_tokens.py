@@ -58,13 +58,6 @@ ACCESS_KEYS = {"v", "access_token", "expires_at", "instance_url", "account_id", 
 NO_ROTATION = {"token": [_resp(body=_token_body(access_token="00D!new", refresh_token=None))]}
 
 
-@pytest.fixture(autouse=True)
-def _empty_cache():
-    server_tokens._forget_all()
-    yield
-    server_tokens._forget_all()
-
-
 @pytest.fixture
 def key():
     k = ec.generate_private_key(ec.SECP256R1())

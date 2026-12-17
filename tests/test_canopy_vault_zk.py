@@ -58,13 +58,6 @@ HTU = f"http://testserver{RESOLVE}"
 ZK = "/api/agents/eva/vault/zk"
 
 
-@pytest.fixture(autouse=True)
-def _fresh_cache():
-    cache.clear()
-    yield
-    cache.clear()
-
-
 def _jwk(key) -> dict:
     from canopy_sdk.keys import header_jwk
 

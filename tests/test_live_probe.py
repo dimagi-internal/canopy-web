@@ -54,11 +54,9 @@ def _create_probe_user():
 
 @pytest.fixture(autouse=True)
 def _clean():
-    cache.clear()
     with override_settings(CANOPY_PUBLIC_BASE_URL=BASE, CANOPY_HOST_PROBE_USERNAME="canopy-probe"):
         _create_probe_user()
         yield
-    cache.clear()
 
 
 @pytest.fixture()

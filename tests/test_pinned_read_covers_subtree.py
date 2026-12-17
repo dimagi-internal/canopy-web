@@ -17,7 +17,6 @@ import json
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.test import Client
 from fastmcp.server.auth import AccessToken
 from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
@@ -29,11 +28,6 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership as M
 
 User = get_user_model()
-
-
-@pytest.fixture(autouse=True)
-def _fresh_rate_limit():
-    cache.clear()
 
 
 @pytest.fixture()

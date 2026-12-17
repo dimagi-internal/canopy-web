@@ -45,7 +45,6 @@ from canopy_sdk.host import (
 from canopy_sdk.keys import generate_private_key, public_pem
 from canopy_sdk.stores import MemoryCache, MemoryJtiStore, MemoryTokenStore
 from django.contrib.auth.models import User
-from django.core.cache import cache
 from django.test import Client
 from fastmcp import FastMCP
 from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
@@ -75,13 +74,6 @@ IFACE = {"capabilities": {
                 "ceiling": ["mcp__*connect_labs__marketplace_*"],
                 "tools": ["mcp__*canopy-web__who_is_asking"]},
 }}
-
-
-@pytest.fixture(autouse=True)
-def _clean():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 class Host:

@@ -11,11 +11,10 @@ from unittest import mock
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
-from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
-from apps.connections import call_service, declarations, keeper, server_key, server_tokens
+from apps.connections import call_service, declarations, keeper, server_key
 from apps.connections.models import ConnectionOperation
 from apps.dynamic_views import services as view_services
 from apps.events.models import Event
@@ -36,15 +35,6 @@ READ_QUERY = {"method": "GET", "path": "query"}
 WRITE_LEAD = {"method": "PATCH", "path": "sobjects/Lead/*"}
 WRITE_TASK = {"method": "POST", "path": "sobjects/Task"}
 DECL = {"provider": "salesforce", "as": "viewer", "reads": [READ_QUERY], "writes": [WRITE_LEAD]}
-
-
-@pytest.fixture(autouse=True)
-def _clean():
-    server_tokens._forget_all()
-    cache.clear()
-    yield
-    server_tokens._forget_all()
-    cache.clear()
 
 
 @pytest.fixture

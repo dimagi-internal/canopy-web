@@ -18,7 +18,6 @@ from canopy_sdk.host import ClientKeyResolver
 from canopy_sdk.keys import generate_private_key, public_pem
 from canopy_sdk.stores import MemoryCache
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.test import Client, override_settings
 from django.utils import timezone
 
@@ -33,13 +32,6 @@ pytestmark = pytest.mark.django_db
 
 SITE = "connect-labs"
 RETURN = "https://labs.example.org/labs/mcp/tokens/approved/"
-
-
-@pytest.fixture(autouse=True)
-def _clean_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 def _person(username, email, ws=None, role=WorkspaceMembership.EDITOR):

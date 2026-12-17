@@ -60,11 +60,9 @@ class RawGitHub:
 
 @pytest.fixture(autouse=True)
 def raw():
-    cache.clear()
     fake = RawGitHub()
     with mock.patch.object(services, "_raw_get", fake.get):
         yield fake
-    cache.clear()
 
 
 def bearer(user) -> Client:

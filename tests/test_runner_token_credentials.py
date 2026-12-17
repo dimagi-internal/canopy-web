@@ -22,7 +22,7 @@ from apps.harness.models import Runner, RunnerAssignment, RunnerDeviceKey
 from tests.fixtures.aws_proof import HTU, RESOLVE, _active_role, _proof
 from tests.fixtures.device_proof import accept_device_proof
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fresh_cache")]
+pytestmark = [pytest.mark.django_db]
 
 SESSIONS_HTU = "http://testserver/api/runner-sessions/"
 

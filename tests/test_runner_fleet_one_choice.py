@@ -25,7 +25,7 @@ from apps.harness.models import Runner, RunnerFleet, RunnerLeave, Turn
 from tests.fixtures.runner_fleets import ECDH, FLEETS, GROUP, ROLE
 from tests.fixtures.runner_invitations import _pat_client, make_org
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fresh_cache")]
+pytestmark = [pytest.mark.django_db]
 
 I1, I2, I3 = "i-0728ee16060fbf524", "i-064104f5fb1d50fe9", "i-022d62f0457d97855"
 SESSIONS = "/api/canopy-sessions/"
