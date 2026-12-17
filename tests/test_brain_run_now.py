@@ -28,14 +28,9 @@ from apps.harness.models import Runner, Turn
 from apps.mcp import api_tools
 from tests.fixtures.brain_world import aim, brain_world, member, reads, user
 from tests.token_helpers import bearer_headers, pat_token
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
-
-
-def _client(u) -> Client:
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 @pytest.fixture()

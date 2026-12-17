@@ -15,6 +15,7 @@ from apps.events.models import Event
 from apps.mcp.api_tools import excluded_reason
 from tests.fixtures.brain_world import brain_world, member, user
 from tests.fixtures.session_world import coach_in_turn
+from tests.fixtures.accounts import logged_in as client
 
 pytestmark = pytest.mark.django_db
 
@@ -27,12 +28,6 @@ def w():
     out["root"].save()
     member(out["root"], out["ws"])
     return out
-
-
-def client(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def send(c, verb, url, body=None):

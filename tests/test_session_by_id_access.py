@@ -20,12 +20,12 @@ import uuid
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.canopy_sessions.models import RunnerBinding, Session, SessionParticipant
 from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -39,12 +39,6 @@ def _ws_with_two_members():
     WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
     WorkspaceMembership.objects.create(user=other, workspace=ws, role=WorkspaceMembership.EDITOR)
     return owner, other, ws
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _bind(session, ws, owner):

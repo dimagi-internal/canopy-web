@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
-from django.contrib.auth import get_user_model
 from django.core import mail
 from django.test import Client
 from django.utils import timezone
@@ -17,14 +16,11 @@ from apps.harness.alerts import device_key as src
 from apps.harness.models import Runner, RunnerAdmin, RunnerDeviceKey
 from apps.push import services as push_services
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import user_named as _user
 
 pytestmark = pytest.mark.django_db
 
 SOURCE = "apps.harness.alerts.device_key"
-
-
-def _user(name):
-    return get_user_model().objects.create_user(username=name, email=f"{name}@dimagi.com")
 
 
 def _jwk(key) -> dict:

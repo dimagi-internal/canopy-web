@@ -25,6 +25,7 @@ from apps.harness import caller_context, services
 from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -72,12 +73,6 @@ def _turn(agent, user, key, via="chat", prompt="hi"):
         agent=agent, origin=Turn.ORIGIN_API, idempotency_key=key, prompt=prompt,
         initiator=who.for_user(user, via=via, assurance=who.SESSION))
     return turn
-
-
-def _as(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _post(c, path, body, **headers):

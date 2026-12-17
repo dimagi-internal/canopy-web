@@ -8,7 +8,6 @@ every box the placement gates would accept for the caller, the order's first.
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 from django.utils import timezone
 
@@ -16,12 +15,9 @@ from apps.agents.models import Agent
 from apps.harness.models import Runner, RunnerAdmin, RunnerAssignment
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
+from tests.fixtures.accounts import user_named as _user
 
 pytestmark = pytest.mark.django_db
-
-
-def _user(name):
-    return get_user_model().objects.create_user(username=name, email=f"{name}@dimagi.com")
 
 
 def _runner(owner, name, *, kind=Runner.EMDASH, projects=("ace",), sessions=True, status=Runner.ONLINE):

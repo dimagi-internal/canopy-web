@@ -7,7 +7,6 @@ agent outside the vault's workspace tree fails with nothing changed, as the rout
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.agents.credentials import workspace_vaults
@@ -17,14 +16,11 @@ from apps.approvals.models import ApprovalRequest
 from apps.passkeys.testing import grant_step_up
 from tests.fixtures.passkey_confirm import approve_approval
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import user_named as _user
 
 pytestmark = pytest.mark.django_db
 
 J = "application/json"
-
-
-def _user(name):
-    return get_user_model().objects.create_user(username=name, email=f"{name}@dimagi.com")
 
 
 @pytest.fixture

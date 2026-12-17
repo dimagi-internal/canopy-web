@@ -9,23 +9,17 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents import services
 from apps.agents.models import Agent, AgentProject, AgentTask, ProjectService, ProjectShare
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
 J = "application/json"
 ADDR = "/api/workspace-projects/dimagi/canopy-support/"
 SHARES = ADDR + "shares/"
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _member(ws, email, role):

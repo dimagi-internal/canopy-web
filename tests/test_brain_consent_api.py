@@ -18,6 +18,7 @@ from apps.harness.models import Runner, RunnerAccessToken, RunnerDeviceKey, Turn
 from apps.mcp.api_tools import excluded_reason
 from apps.tokens.models import PersonalToken
 from tests.fixtures.brain_world import brain_world, user
+from tests.fixtures.accounts import logged_in as client
 
 pytestmark = pytest.mark.django_db
 
@@ -27,12 +28,6 @@ URL = "/api/me/learning/"
 @pytest.fixture()
 def w():
     return brain_world()
-
-
-def client(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def put(c, body, url=URL, **extra):

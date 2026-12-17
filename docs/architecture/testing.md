@@ -1,5 +1,102 @@
 # Testing
 
+## Backend tests (pytest)
+
+### Layout
+
+- **`tests/`** holds everything that crosses an app's edge: REST and MCP routes, access and
+  tenancy sweeps, end-to-end flows, and the structural guards over the source tree and the docs.
+  Most tests live here.
+- **`apps/<app>/tests/`** holds tests of one app's own internals (its services, models and
+  helpers), run against that app alone. A new test of a route, or of two apps together, goes in
+  `tests/`.
+- **Shared fixtures** live in `tests/fixtures/<area>.py` and are registered in the root
+  `conftest.py`'s `pytest_plugins`; plain helpers there are imported by name. No test module
+  imports another test module, and no plugin fixture is autouse (`tests/test_no_test_module_imports.py`).
+- **A suite-local `conftest.py`** (`apps/<app>/tests/conftest.py`) is for fixtures only that
+  directory uses.
+- The standalone packages (`packages/*`, `runner/*`, `sdk/python`) run their own suites from
+  their own directories; the root config ignores them.
+
+### Factories
+
+Start a test from these rather than writing a local copy:
+
+| Need | Use |
+|---|---|
+| a new user `name@dimagi.com` | `tests/fixtures/accounts.py::user_named` |
+| a test client signed in as a user | `tests/fixtures/accounts.py::logged_in` (add `apps/passkeys/testing.py::grant_step_up` for a step-up route) |
+| a workspace with one owner | `tests/fixtures/accounts.py::owned_workspace` |
+| the default tenant, or an idempotent member of it | the `default_workspace` fixture, `apps/workspaces/testing.py` (`a_user`, `a_workspace`, `a_member`) |
+| a runner enrolled in a workspace | `apps/harness/testing.py` |
+| two tenants side by side | `tests/fixtures/two_tenant_world.py` |
+
+A suite that wants its own short name imports one under it
+(`from tests.fixtures.accounts import logged_in as _client`). A helper whose body differs, such
+as a user with a usable password, stays local and says why in its name.
+
+### Isolation
+
+Each test runs in its own transaction on an in-memory SQLite database (`config/settings/test.py`),
+and the following hold for every test without asking:
+
+- **An empty cache, and no process memo from the test before** (`conftest.py::_fresh_process_state`).
+  The cache outlives a test's rolled-back rows, and SQLite hands the next test the same ids, so a
+  counter, rate-limit window or memo keyed by id would otherwise answer for the wrong test. A
+  suite never clears the cache itself; a test that clears it mid-test to model a cache expiry
+  still does. A new module-level memo keyed by row id or wall time is added to that fixture's
+  list.
+- **Settings restored:** change settings through pytest-django's `settings` fixture, never with
+  `@override_settings` on the same test (`conftest.py::_settings_are_restored`).
+- **No network:** DNS, GitHub plugin and release reads and passkey waits are stubbed for every test
+  (the `_no_live_*` fixtures in `conftest.py`); a test of one of those patches its own seam.
+- **A migration test puts the schema back** after walking the graph (`needs_migrations`).
+- Patch a clock, `time.sleep` or a module attribute with `monkeypatch`, so it is undone at
+  teardown. A fake that a background thread could also call acts only on the test's own thread.
+
+### Markers
+
+Declared in `pyproject.toml`:
+
+- `guard`: a structural check over the source tree or the docs. `pytest -m guard` runs them all;
+  run it once before a PR.
+- `needs_migrations`: walks the real migration history. CI runs these on PostgreSQL, outside the
+  sharded job.
+- `nightly`: an exhaustive walk run by `nightly-walks.yml`, not the merge queue.
+- `explicit_opt_in`: the test sees the real `ProjectOptIn` default instead of the conftest's
+  opt-in for runner owners.
+
+### Running locally
+
+```bash
+uv run pytest -n 4 --nomigrations tests/test_agents.py           # the files you touched
+uv run pytest -n 4 --nomigrations -m guard                        # the guards
+uv run pytest -n 4 --nomigrations -p randomly tests/test_x.py     # in a random order, as CI runs it
+PYTEST_SHARD=2/3 uv run pytest -n 4 --nomigrations -p randomly --randomly-seed=<seed>  # replay a CI shard
+```
+
+Always pass `--nomigrations`: without it every worker replays the migration history first.
+Leave the whole suite to CI.
+
+### CI
+
+The `Backend pytest` job runs the suite in three shards, each with one xdist worker per core and
+in a fresh random order (`-p randomly`, seed printed at the top of the log). `PYTEST_SHARD=i/N`
+splits by whole files before collection, balanced by each file's measured seconds
+(`tests/fixtures/shard_weights.json`); a file with no measurement weighs the median, so a stale
+weights file only skews the balance. When one shard runs well behind the others, refresh the
+weights from a queue run's `backend-junit-*` artifacts with
+`scripts/refresh_test_shard_weights.py`. The job's `--durations` lists what holds a shard up.
+
+### Flakes
+
+- A test that fails on unrelated PRs, or on main, is a flake until shown otherwise. Fix its
+  cause: the shared state it reads, the clock it races, the thread it leaves.
+- Never retry, skip, or sleep a test green. Never loosen a guard over security, access, tenancy,
+  vault, crypto, refusals, migrations or CI.
+- An order-dependent failure reproduces with its shard and seed (see Running locally). Fix the
+  test or the state it leaks, not the order.
+
 ## Frontend tests
 
 The SPA and its packages are tested with vitest (`frontend/vite.config.ts`, `test` block); the

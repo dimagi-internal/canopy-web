@@ -28,6 +28,7 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.session_world import coach_in_turn
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 
@@ -79,12 +80,6 @@ def w():
         CoachingOptIn.objects.create(user=people[name], set_by=people[name])
     return {"ws": ws, "owner": owner, **people, "hal": hal, "zed": zed, "trellis": trellis,
             "lilis": _direct(hal, people["lili"]), "bos": _direct(hal, people["bo"])}
-
-
-def _c(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _include(user, turn):

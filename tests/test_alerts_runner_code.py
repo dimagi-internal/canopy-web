@@ -4,7 +4,6 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from apps.attention import alerts
@@ -12,14 +11,11 @@ from apps.attention.models import Alert
 from apps.harness.alerts import runner_code as src
 from apps.harness.models import Runner, RunnerAdmin
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import user_named as _user
 
 pytestmark = pytest.mark.django_db
 
 SOURCE = "apps.harness.alerts.runner_code"
-
-
-def _user(name):
-    return get_user_model().objects.create_user(username=name, email=f"{name}@dimagi.com")
 
 
 @pytest.fixture

@@ -22,6 +22,7 @@ from apps.canopy_sessions.models import CoachingOptIn, Session
 from apps.contacts import services as contacts
 from apps.contacts.models import PersonAuditEvent
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -51,12 +52,6 @@ def w():
     bos = Session.objects.create(workspace=ws, created_by=colleague, title="bo's chat")
     return {"ws": ws, "lili": lili, "bo": colleague, "chat": chat, "sealed": sealed, "bos": bos,
             "person": contacts.person_for(user=lili), **agents}
-
-
-def _as(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _let_in(w):

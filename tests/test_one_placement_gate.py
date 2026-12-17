@@ -7,7 +7,6 @@ the box."""
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 from django.utils import timezone
 
@@ -19,12 +18,9 @@ from apps.harness.models import Runner, RunnerAdmin, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.harness.testing import enrolled
 from tests.access_helpers import editors_run
+from tests.fixtures.accounts import user_named as _user
 
 pytestmark = pytest.mark.django_db
-
-
-def _user(name):
-    return get_user_model().objects.create_user(username=name, email=f"{name}@dimagi.com")
 
 
 def _box(owner, name):

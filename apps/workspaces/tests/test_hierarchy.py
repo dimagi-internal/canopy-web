@@ -13,10 +13,10 @@ import json
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.test import Client
 
 from apps.workspaces import services
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 User = get_user_model()
@@ -27,12 +27,6 @@ OWNER, EDITOR, VIEWER = (
 
 def _user(email):
     return User.objects.create(username=email, email=email)
-
-
-def _client(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def _json(c, method, url, data=None):

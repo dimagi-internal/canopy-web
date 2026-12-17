@@ -14,7 +14,6 @@ import datetime as dt
 import pytest
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents import services as agent_services
@@ -24,6 +23,7 @@ from apps.harness import claim, schedule_turns
 from apps.harness import services as harness
 from apps.harness.models import AgentSchedule, Runner, RunnerAssignment, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db(transaction=True)
 M = WorkspaceMembership
@@ -40,12 +40,6 @@ def w():
         EmailAddress.objects.create(user=u, email=u.email, verified=True, primary=True)
     agent = Agent.objects.create(slug="hal", name="Hal", workspace=ws, owner=boss)
     return {"ws": ws, "agent": agent, "boss": boss, "ed": ed}
-
-
-def _c(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 JOB = {"name": "Nightly", "job": "nightly-sync", "job_repo": "hal-jobs", "cron": "0 9 * * *"}

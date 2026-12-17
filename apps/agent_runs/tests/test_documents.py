@@ -18,6 +18,7 @@ from apps.agent_runs.models import AgentRun, AgentRunStep, AgentRunVerdict
 from apps.agents.models import Agent, AgentProject
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.accounts import logged_in as _client
 
 User = get_user_model()
 pytestmark = pytest.mark.django_db
@@ -33,12 +34,6 @@ def _user(ws, role=WorkspaceMembership.EDITOR, username="alice"):
     u = User.objects.create_user(username=username, email=f"{username}@dimagi.com", password="pw")
     WorkspaceMembership.objects.create(workspace=ws, user=u, role=role)
     return u
-
-
-def _client(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def _post(c, url, data):

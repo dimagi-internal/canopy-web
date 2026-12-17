@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import AgentProject
 from apps.dynamic_views import catalog, frame
 from apps.dynamic_views.models import DynamicView
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -20,12 +20,6 @@ SOURCES = [{"alias": "open", "model": "tasks", "params": {"category": "started",
 
 def _user(name):
     return User.objects.create_user(name, f"{name}@dimagi.com", "pw")
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 @pytest.fixture()

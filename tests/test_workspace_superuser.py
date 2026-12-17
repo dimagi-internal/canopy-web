@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -21,6 +20,7 @@ from apps.harness.models import Runner, Turn
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -40,12 +40,6 @@ def tree():
     M.objects.create(workspace=kid, user=editor, role=M.EDITOR)
     M.objects.create(workspace=other, user=jj, role=M.OWNER)
     return jj, coo, editor, root, kid, other
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def test_a_superuser_holds_every_owner_capability_down_the_tree(tree):

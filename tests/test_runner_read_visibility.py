@@ -25,12 +25,12 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import editors_run
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -67,12 +67,6 @@ def runner(owner, workspace):
         name="jj-mbp-cdp", kind=Runner.EMDASH, capabilities={"projects": ["canopy-web"]},
         owner=owner, workspace=workspace,
     )
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _listed(user, ws_slug: str = "") -> list[dict]:

@@ -12,7 +12,6 @@ from __future__ import annotations
 import datetime as dt
 
 import pytest
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.harness import services
@@ -21,6 +20,7 @@ from apps.harness.models import AgentSchedule, Turn
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
 from tests.access_helpers import editors_run
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -36,12 +36,6 @@ def two_tenants():
     editor_a = a_member(ws_a, email="idem-a-editor@dimagi.com", role=WorkspaceMembership.EDITOR)
     editor_b = a_member(ws_b, email="idem-b-editor@dimagi.com", role=WorkspaceMembership.EDITOR)
     return {"agent_a": agent_a, "agent_b": agent_b, "editor_a": editor_a, "editor_b": editor_b}
-
-
-def _as(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _post(client, slug, key, prompt="/x:turn"):

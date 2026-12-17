@@ -26,6 +26,7 @@ from apps.walkthroughs import storage
 from apps.walkthroughs.models import Walkthrough
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_user, a_workspace
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -49,12 +50,6 @@ def dimagi():
 @pytest.fixture
 def connect(dimagi):
     return a_workspace("connect")
-
-
-def _client(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _agent(email, roles: dict) -> Client:

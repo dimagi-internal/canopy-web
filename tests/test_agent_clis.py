@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.harness import runners as harness_runners
 from apps.harness.models import Runner, RunnerLogin
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -23,12 +23,6 @@ def world():
     WorkspaceMembership.objects.create(user=editor, workspace=ws, role=WorkspaceMembership.EDITOR)
     agent = Agent.objects.create(slug="echo", name="Echo", workspace=ws, owner=owner)
     return owner, editor, ws, agent
-
-
-def _as(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _upsert(c, **fields):

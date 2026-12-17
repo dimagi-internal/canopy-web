@@ -16,6 +16,7 @@ from apps.reviews.titles import narrative_title, phase_words
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.services import ensure_member
 from apps.workspaces.testing import a_workspace
+from tests.fixtures.accounts import logged_in as _client
 
 User = get_user_model()
 BASE = "/api/reviews"
@@ -42,12 +43,6 @@ def _user(email, role=None):
     if role:
         ensure_member(a_workspace(), u, role)
     return u
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 @pytest.fixture

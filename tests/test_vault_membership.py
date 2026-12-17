@@ -7,7 +7,6 @@ works for is a member, so approving a machine never grants on its own.
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from apps.agents.credentials import vault_members, zk
@@ -17,14 +16,11 @@ from apps.passkeys.models import UserVaultKeyset
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import editors_run
+from tests.fixtures.accounts import user_named as _user
 
 pytestmark = pytest.mark.django_db
 
 JWK = {"kty": "EC", "crv": "P-256", "x": "x", "y": "y"}
-
-
-def _user(name: str):
-    return get_user_model().objects.create_user(username=name, email=f"{name}@dimagi.com")
 
 
 def _member(ws, user, role):

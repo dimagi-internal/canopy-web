@@ -8,7 +8,6 @@ import json
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.canopy_sessions import services as cs_services
@@ -19,6 +18,7 @@ from apps.events.models import SessionUsage
 from apps.harness import session_sync
 from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -43,12 +43,6 @@ def _report(cs, repo="canopy-web"):
     return {"claude_session": cs, "repo": repo, "first_at": f"{day}T09:00:00Z",
             "last_at": f"{day}T10:00:00Z",
             "days": [{"day": day, "input_tokens": 5, "output_tokens": 7, "messages": 2, "model": "m"}]}
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _bound_session(owner, runner):

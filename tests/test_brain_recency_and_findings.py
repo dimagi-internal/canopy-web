@@ -8,7 +8,6 @@ import datetime as dt
 
 import pytest
 from django.db import connection
-from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -18,6 +17,7 @@ from apps.brain.models import BrainOutput, BrainRunRead, BrainTriage, LearningCo
 from apps.canopy_sessions.models import Message, Session
 from apps.events.models import Event
 from tests.fixtures.brain_world import aim, brain_world, member, read_page, user
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
@@ -44,12 +44,6 @@ def _grow(s, who, n, *, age=None):
     for i in range(start, start + n):
         Message.objects.create(session=s, role=Message.USER, turn_index=i, plaintext=f"more {i}",
                                author={"user_id": who.pk})
-
-
-def _c(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 @pytest.fixture()

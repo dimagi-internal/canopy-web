@@ -17,7 +17,6 @@ import datetime as dt
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -27,6 +26,7 @@ from apps.harness import services
 from apps.harness import session_sync
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -49,12 +49,6 @@ def _runner(ws, user, name, *, reports, kind=Runner.EMDASH):
         Runner.objects.filter(pk=r.pk).update(sessions_reported_at=timezone.now())
         r.refresh_from_db()
     return r
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _recorded(agent, runner, key, *, started_ago, said=None, said_ago=None):

@@ -8,7 +8,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.test import Client
 
 from apps.brain import participants, sources
 from apps.brain.eligibility import eligible, eligible_sources
@@ -17,6 +16,7 @@ from apps.canopy_sessions.models import Message, SessionParticipant
 from apps.contacts.models import Contact
 from apps.harness.models import Turn
 from tests.fixtures.brain_world import agree, brain_world
+from tests.fixtures.accounts import logged_in as client
 
 pytestmark = [pytest.mark.django_db, pytest.mark.guard]
 
@@ -117,12 +117,6 @@ def test_an_exclusion_outlives_the_excluder_s_removal(w):
     sources.refresh(w["source"])
     assert w["bob"].pk not in stored(w)
     assert not shared_ok(w) and not listed(w)
-
-
-def client(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 def test_the_excluder_still_sees_and_undoes_it_after_removal(w):

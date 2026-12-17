@@ -44,6 +44,7 @@ from tests.fixtures.sensitive import (
     vault_key,
     world,
 )
+from tests.fixtures.accounts import logged_in as _browser
 
 PHI = {"filters": {"patient": "Amina Okafor"}, "visible_ids": ["c-1"]}
 
@@ -59,12 +60,6 @@ def _member(w, name, role=WorkspaceMembership.EDITOR, *, key=True):
     if key:
         vault_key(user)
     return user
-
-
-def _browser(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _admin(w, name="ada"):

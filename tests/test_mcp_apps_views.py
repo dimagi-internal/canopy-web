@@ -32,6 +32,7 @@ from apps.tokens.models import AppCredential, AppCredentialAgent, ContactToken, 
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
 from tests.mcp_apps_host import VIEW_HTML, VIEW_URI, FakeLabs
+from tests.fixtures.accounts import logged_in as client_for
 
 pytestmark = pytest.mark.django_db
 
@@ -113,12 +114,6 @@ def w():
     ])
     return {"owner": owner, "editor": editor, "viewer": viewer, "nogrant": nogrant, "ws": ws,
             "agent": agent, "app": app, "session": session, "turn": turn}
-
-
-def client_for(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def through(labs, fn):

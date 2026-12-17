@@ -11,7 +11,6 @@ from __future__ import annotations
 import pytest
 from django.contrib.auth.models import User
 from django.db import connection
-from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -20,6 +19,7 @@ from apps.canopy_sessions.models import RunnerBinding, Session, SessionParticipa
 from apps.canopy_sessions.participants import ensure_participant
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership as M
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -48,12 +48,6 @@ def world():
                         prompt="hi", status=Turn.DONE, claimed_by=box)
     return {"owner": owner, "admin": admin, "member": member, "laptop": laptop, "session": session,
             "agent": agent, "box": box}
-
-
-def _as(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _reads(user, session):

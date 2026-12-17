@@ -28,6 +28,7 @@ from tests._source import iter_app_sources
 # Slack's own fixtures, reused rather than re-built, so this file cannot drift
 # from how Slack is actually set up in its tests.
 from tests.fixtures.slack import BOT, mention
+from tests.fixtures.accounts import logged_in as _session_client
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("slack_configured")]
 
@@ -40,12 +41,6 @@ def ctx():
                                        role=WorkspaceMembership.OWNER)
     agent = Agent.objects.create(slug="echo", name="Echo", workspace=workspace, owner=owner)
     return owner, workspace, agent
-
-
-def _session_client(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _bearer_client(raw: str) -> Client:

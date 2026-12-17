@@ -8,7 +8,6 @@ import uuid
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -16,6 +15,7 @@ from apps.events.models import Event
 from apps.harness.models import Turn
 from apps.retention.models import RetentionRule
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as as_
 
 pytestmark = pytest.mark.django_db
 
@@ -36,12 +36,6 @@ def world():
     other = Workspace.objects.create(slug="other", display_name="Other", created_by=owner)
     stranger_agent = Agent.objects.create(slug="eve", name="Eve", workspace=other, owner=owner)
     return type("W", (), dict(ws=ws, org=org, hal=hal, people=people, stranger_agent=stranger_agent))
-
-
-def as_(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def test_any_member_reads_the_policy_including_inherited(world):

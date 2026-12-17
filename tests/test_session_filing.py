@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.canopy_sessions import filing
@@ -17,6 +16,7 @@ from apps.harness import session_sync
 from apps.harness import runners
 from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership as M
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -66,12 +66,6 @@ def family(jj):
 def runner(jj, dimagi):
     return Runner.objects.create(name="jj-mbp", kind=Runner.EMDASH, host="jj-mbp",
                                  owner=jj, workspace=dimagi)
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _report(runner, *tasks, project="canopy-web"):

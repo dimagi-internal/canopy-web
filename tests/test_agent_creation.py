@@ -32,6 +32,7 @@ from apps.harness.models import Runner, RunnerAssignment
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_member, a_workspace
 from apps.harness.testing import enrolled
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
 
@@ -114,12 +115,6 @@ def editor(ws):
     user.first_name, user.last_name = "Olive", "Owner"
     user.save()
     return user
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _github(fake):

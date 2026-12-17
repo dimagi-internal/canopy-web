@@ -3,7 +3,6 @@ and the one viewer scope the brain page, the graph and the outputs list share.""
 from __future__ import annotations
 
 import pytest
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -14,6 +13,7 @@ from apps.canopy_sessions.models import Message, Session
 from apps.events.models import SessionUsage
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.brain_world import aim, brain_world, member, reads, user
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 J = "application/json"
@@ -24,12 +24,6 @@ def _chat(ws, who, text):
     Message.objects.create(session=s, role=Message.USER, turn_index=0, plaintext=text, author={"user_id": who.pk})
     sources.for_session(s)
     return s
-
-
-def _c(u):
-    c = Client()
-    c.force_login(u)
-    return c
 
 
 @pytest.fixture()

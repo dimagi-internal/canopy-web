@@ -9,7 +9,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -17,6 +16,7 @@ from apps.harness import routing, runners
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_member, a_workspace
+from tests.fixtures.accounts import logged_in as _c
 
 pytestmark = pytest.mark.django_db
 
@@ -33,12 +33,6 @@ def gap():
         "editor": a_member(ws, email="gap-editor@dimagi.com", role=M.EDITOR),
         "viewer": a_member(ws, email="gap-viewer@dimagi.com", role=M.VIEWER),
     }
-
-
-def _c(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _post(user, path, body):

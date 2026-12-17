@@ -17,7 +17,6 @@ import json
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
-from django.test import Client
 from fastmcp.server.auth import AccessToken
 from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 
@@ -26,6 +25,7 @@ from apps.mcp.server import mcp
 from apps.shareouts.models import Shareout
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership as M
+from tests.fixtures.accounts import logged_in as _client
 
 User = get_user_model()
 
@@ -59,12 +59,6 @@ def world(db):
     AgentTask.objects.create(agent=echo, ext_id="T1", title="connect task")
     return {"both": both, "dimagi_only": dimagi_only, "org_owner": org_owner,
             "connect_only": connect_only}
-
-
-def _client(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _agents(client, path) -> set[str]:

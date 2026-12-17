@@ -13,7 +13,6 @@ import json
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 
 from apps.agents.models import Agent
 from apps.contacts import hcp, people
@@ -24,6 +23,7 @@ from apps.harness import initiator as who
 from apps.harness import services
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _as
 
 pytestmark = pytest.mark.django_db
 
@@ -42,12 +42,6 @@ def w(agent_memory_on):
     agent.user = login
     agent.save(update_fields=["user"])
     return {"ws": ws, "lili": lili, "person": person, "ada": agent}
-
-
-def _as(user) -> Client:
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 def _json(c, method, path, body=None):

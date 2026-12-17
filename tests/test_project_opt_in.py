@@ -11,7 +11,6 @@ from types import SimpleNamespace
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client
 from django.utils import timezone
 
 from apps.canopy_sessions.models import RunnerBinding, Session
@@ -21,6 +20,7 @@ from apps.harness.models import ProjectOptIn, Runner, Turn, WorkspaceRunnerOrder
 from apps.harness.session_sync import replace_reported_sessions
 from apps.harness.testing import enrolled
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = [pytest.mark.django_db, pytest.mark.explicit_opt_in]
 
@@ -58,12 +58,6 @@ def _fresh(runner):
 def _reported(task, project):
     return SimpleNamespace(emdash_task=task, project=project, status="running",
                            last_interacted_at=None, recent_messages=[])
-
-
-def _client(user):
-    c = Client()
-    c.force_login(user)
-    return c
 
 
 # ---- the rule ---------------------------------------------------------------
