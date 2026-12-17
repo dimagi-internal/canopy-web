@@ -295,12 +295,15 @@
   // povgrad-library ("Failed to read the 'localStorage' property … sandboxed", canopy-web#3372),
   // from a bundle that never reads storage. The page's own scripts are this bundle's files and
   // canopy's client (the CSP allows nothing else), so anything else is logged here, not drawn.
+  // Script FILES only: the CSP admits no inline page script or handler attribute, and Chrome
+  // attributes injected code that has no URL (an extension's executeScript) to the document,
+  // so an error "from" an .html file is never the page's own.
   var HERE = (function () { try { return new URL(location.href) } catch (e) { return null } })()
   function ownScript(url) {
     if (!url || !HERE) return false
     var u
     try { u = new URL(url, HERE.href) } catch (e) { return false }
-    if (u.protocol !== HERE.protocol || u.host !== HERE.host) return false
+    if (u.protocol !== HERE.protocol || u.host !== HERE.host || !/\.m?js$/i.test(u.pathname)) return false
     return u.pathname.indexOf(ROOT) === 0 || /\/app-bundles\/client\.js$/.test(u.pathname)
   }
   var STACK_URL = /\b([a-z][a-z0-9+.-]*:\/\/[^\s)'"]+?)(?::\d+){1,2}(?=[\s)]|$)/gim

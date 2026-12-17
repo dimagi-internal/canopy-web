@@ -44,6 +44,13 @@ describe('bundle client error reporting', () => {
     expect(console.warn).toHaveBeenCalled()
   })
 
+  it('does not report injected code Chrome attributes to the page document itself', () => {
+    // An extension's executeScript code has no URL; Chrome names the document as the source.
+    fireError(`${location.origin}/program.html`)
+    fireRejection(errorWithStack(STORAGE, `    at x (${location.origin}/program.html:1:9)`))
+    expect(errors()).toEqual([])
+  })
+
   it('does not report a cross-origin "Script error." with no source file', () => {
     fireError('', 'Script error.')
     expect(errors()).toEqual([])
