@@ -16,7 +16,7 @@ from allauth.account.models import EmailAddress
 from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.mfa.models import Authenticator
 from allauth.mfa.recovery_codes.internal.auth import RecoveryCodes
-from allauth.mfa.totp.internal.auth import TOTP, format_hotp_value, hotp_value, yield_hotp_counters_from_time
+from allauth.mfa.totp.internal.auth import TOTP
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
@@ -29,12 +29,20 @@ from apps.passkeys.testing import SoftAuthenticator, grant_step_up
 from apps.workspaces import invites, services
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_user, a_workspace
+from tests.fixtures.password_login import (
+    PASSWORD,
+    SECRET,
+    google_login_double,
+    google_sign_in,
+    password_user,
+    sign_in,
+    signed_in,
+    totp_code,
+)
 from tests.token_helpers import bearer_client
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("_allowlist", "_fresh_rate_limits")]
 User = get_user_model()
-PASSWORD = "correct-horse-battery-staple-9"
-SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 
 
 @pytest.fixture()
@@ -47,14 +55,6 @@ def _fresh_rate_limits():
     cache.clear()  # allauth's rate limits and used-TOTP marks live in the cache
     yield
     cache.clear()
-
-
-def password_user(email: str, *, active: bool = True, totp: bool = False):
-    user = User.objects.create_user(username=email, email=email, password=PASSWORD, is_active=active)
-    EmailAddress.objects.create(user=user, email=email, verified=True, primary=True)
-    if totp:
-        TOTP.activate(user, SECRET)
-    return user
 
 
 def give_passkey(user, label: str = "MacBook Touch ID") -> SoftAuthenticator:
@@ -77,40 +77,6 @@ def answer_with_passkey(client: Client, device: SoftAuthenticator):
     options = passkey_options(client.get("/accounts/2fa/authenticate/"))
     return client.post("/accounts/2fa/authenticate/",
                        {"passkey_credential": json.dumps(device.get(options))})
-
-
-def totp_code(secret: str = SECRET) -> str:
-    return format_hotp_value(hotp_value(secret, next(yield_hotp_counters_from_time())))
-
-
-def sign_in(client: Client, email: str, password: str = PASSWORD):
-    return client.post("/accounts/login/", {"login": email, "password": password})
-
-
-def signed_in(client: Client) -> bool:
-    return "_auth_user_id" in client.session
-
-
-def google_sign_in(client: Client, user) -> None:
-    """A browser session as Google's sign-in leaves it: logged in, with allauth's
-    `socialaccount` record of how."""
-    client.force_login(user)
-    session = client.session
-    session["account_authentication_methods"] = [
-        {"method": "socialaccount", "at": time.time(), "provider": "google", "uid": "g-1"}]
-    session["account_authentication_methods_user"] = str(user.pk)
-    session.save()
-
-
-def google_login_double(email: str) -> Mock:
-    """What `pre_social_login` sees for a Google Workspace sign-in with a verified address."""
-    sociallogin = Mock()
-    sociallogin.account.extra_data = {"email": email, "hd": email.rpartition("@")[2]}
-    sociallogin.is_existing = False
-    address = Mock(email=email, verified=True)
-    sociallogin.email_addresses = [address]
-    sociallogin.state = {}
-    return sociallogin
 
 
 def google_admits(email: str) -> bool:

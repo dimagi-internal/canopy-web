@@ -6,7 +6,7 @@ stored before the rule is kept, unused), a password session from before it signe
 reset mail. Why: when someone leaves, IT disables their Google Workspace account, and a
 password — even behind a second factor — would keep working, because the address still
 passes the allowlist. Only while Google sign-in is configured (no lock-out without it).
-Bearer tokens (agents, MCP) are untouched. The same rule as ace-web (dimagi-internal/ace-web#1000).
+Bearer tokens (agents, MCP) are untouched. ace-web holds the same rule.
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ from apps.tokens.models import PersonalToken
 from apps.workspaces import invites, services
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_user, a_workspace
-from tests.test_password_login import (
+from tests.fixtures.password_login import (
     PASSWORD,
     SECRET,
     google_login_double,
