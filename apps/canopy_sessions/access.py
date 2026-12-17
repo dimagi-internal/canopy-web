@@ -237,6 +237,17 @@ def read_once() -> Iterator[None]:
         _legs_once.reset(token)
 
 
+def once(key, build):
+    """`build()` once per `key` inside `read_once`; every call outside one. For any
+    answer a read-only route asks again and again of the same caller or session."""
+    memo = _legs_once.get()
+    if memo is None:
+        return build()
+    if key not in memo:
+        memo[key] = build()
+    return memo[key]
+
+
 def visible_session_q(user, *, brain: bool = False) -> Q:
     """`_visible_session_q`, built once per caller inside `read_once`."""
     memo = _legs_once.get()
@@ -331,7 +342,14 @@ def _visible_session_q(user, *, brain: bool = False) -> Q:
 def _own_legs_q(user) -> Q:
     """Legs 1 to 6, 8 and 9: the sessions of people, boxes, agents, coaching and learning mode. The brain's project leg
     (`_brain_project_q`) is the seventh and is kept apart, so `read_through_brain_only` can ask whether
-    it was the ONLY way in."""
+    it was the ONLY way in. Built once per caller inside `read_once`."""
+    uid = getattr(user, "pk", None)
+    if uid is None:
+        return _build_own_legs_q(user)
+    return once(("own_legs", uid), lambda: _build_own_legs_q(user))
+
+
+def _build_own_legs_q(user) -> Q:
     return (
         Q(created_by=user)
         | Q(participants__user=user)

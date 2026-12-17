@@ -319,6 +319,13 @@ def get_session(request: HttpRequest, session_id: uuid.UUID, full: bool = False,
     `id` then differs from the one you asked for, and `session_key` is the one
     that matched. A key naming several sessions is a 409 listing their ids.
     """
+    # The read rule's legs and the session's audience are asked of the same people
+    # many times below (role, window, audience, menu): built once (`access.read_once`).
+    with access.read_once():
+        return _session_detail(request, session_id, full=full, view=view)
+
+
+def _session_detail(request: HttpRequest, session_id: uuid.UUID, *, full: bool, view) -> dict:
     # Tail-first: never ship the whole transcript by default. The client gets the
     # last SESSION_TAIL_DEFAULT messages + a backward cursor; ?full=true is the
     # explicit escape hatch. Scroll-back pages via GET /{id}/messages?before=.

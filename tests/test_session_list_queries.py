@@ -105,3 +105,23 @@ def test_running_is_read_from_the_runner_the_turn_is_on(world):
     running = {r["id"]: r["running"] for r in rows}
     assert running[str(on_live.pk)] is True
     assert running[str(on_gone.pk)] is False  # a turn on a box that stopped heartbeating is paused
+
+
+def test_a_session_read_builds_each_answer_once(world):
+    """GET /api/canopy-sessions/<id> asks the caller's read legs, the learning-reads switch
+    and the session's audience from several places (role, window, audience, status): each
+    is built once for the request."""
+    from apps.brain.models import WorkspaceLearningReads
+
+    WorkspaceLearningReads.objects.create(workspace=world["ws"], on=True)
+    s = _session(world, 0, world["live"])
+    path = f"/api/canopy-sessions/{s.pk}"
+    n, body = _list(world["jj"], path)
+    assert body["id"] == str(s.pk)
+    c = Client()
+    c.force_login(world["jj"])
+    with CaptureQueriesContext(connection) as ctx:
+        assert c.get(path).status_code == 200
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    assert sum('FROM "brain_workspacelearningreads"' in q and '"on"' in q for q in sqls) <= 1
+    assert sum('FROM "brain_learningconsent"' in q for q in sqls) <= 2
