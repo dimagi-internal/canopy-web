@@ -1,6 +1,6 @@
 from django.apps import AppConfig
 
-from apps.common import pg_datetime
+from apps.common import db_stats, pg_datetime, ticks
 
 
 class CommonConfig(AppConfig):
@@ -9,6 +9,8 @@ class CommonConfig(AppConfig):
 
     def ready(self) -> None:
         pg_datetime.install()
+        # What Postgres says about our tables, hourly, for CloudWatch (apps/common/db_stats.py).
+        ticks.register("db.stats", db_stats.log_stats, db_stats.EVERY_S)
         # Password sign-in's second factor (apps/common/mfa_enforcement.py): a password
         # signup counts as a password sign-in, and enrolling a factor proves it.
         from allauth.account.signals import user_signed_up  # noqa: PLC0415 — models load only once apps are ready
