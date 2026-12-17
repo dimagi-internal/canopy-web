@@ -554,10 +554,13 @@ def member_target(ks, role_of=None, kem: dict | None = None) -> dict:
     return out
 
 
-def pending_targets(store: Store, *, has_key: bool) -> list[dict]:
+def pending_targets(store: Store, *, has_key: bool, current: list | None = None) -> list[dict]:
     """Eligible principals with no wrap at the current kv: who should be granted to
-    next. Before the key exists, every eligible principal (what enable wraps to)."""
-    have = {wrap_key(w) for w in store.wraps().filter(kv=store.kv)} if has_key else set()
+    next. Before the key exists, every eligible principal (what enable wraps to).
+    `current`: the store's wraps at its current kv, when the caller read them already."""
+    if current is None and has_key:
+        current = list(store.wraps().filter(kv=store.kv))
+    have = {wrap_key(w) for w in current} if has_key else set()
     kem = rotation_campaigns.kem_lists(store)
     out = [device_target(k, kem) for k in store.eligible_devices() if ("device", k.pk) not in have]
     out += [member_target(ks, store.role_of, kem) for ks in store.eligible_members()

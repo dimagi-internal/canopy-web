@@ -298,7 +298,72 @@ def eligible_device_keys(agent, facts=None) -> list:
     the endorsements)."""
     if facts is None:
         return list(eligible_device_keys_qs(agent))
-    return list(facts.once(("eligible-devices", agent.pk), lambda: list(eligible_device_keys_qs(agent, facts))))
+
+    def read() -> list:
+        ids = member_ids(agent, facts)
+        return [k for k in serving_keys(agent, facts) if _works_for(k, ids)]
+
+    return list(facts.once(("eligible-devices", agent.pk), read))
+
+
+def _works_for(key, person_ids) -> bool:
+    """`vault_members.devices_working_for`, of one key already read."""
+    owner = key.runner.owner_id
+    return owner in person_ids if owner is not None else key.approved_by_id in person_ids
+
+
+def _serving_keys_qs(runners):
+    return (RunnerDeviceKey.objects.filter(runner__in=runners, status=RunnerDeviceKey.ACTIVE,
+                                           ecdh_approved_at__isnull=False)
+            .exclude(ecdh_jkt="").select_related("runner__fleet", "runner__owner", "approved_by")
+            .order_by("-created_at"))
+
+
+def serving_keys(agent, facts) -> list:
+    """The ACTIVE device keys with an approved ECDH key on the runners that serve `agent`
+    (`device_keys.keys_for_agent`), read once per `facts`: who may hold the agent's vault
+    key and its delegated entries are both narrowed from these. `prime` reads them for
+    many agents at once."""
+    def read() -> list:
+        runners = [r for r in facts.runners if device_keys.runner_serves_agent(r, agent, facts)]
+        return list(_serving_keys_qs(runners))
+
+    return facts.once(("serving-keys", agent.pk), read)
+
+
+def prime(agents, facts) -> None:
+    """Read, for all of `agents` at once, what a keeper asks of each (`serving_keys`,
+    `eligible_members`, the endorsement rows and the wraps at the current kv), into
+    `facts`: a fixed number of reads where one agent at a time cost a handful each.
+    The answers are the same as asking each agent in turn."""
+    agents = [a for a in {a.pk: a for a in agents}.values()]
+    if not agents:
+        return
+    serving = {a.pk: {r.pk for r in facts.runners if device_keys.runner_serves_agent(r, a, facts)} for a in agents}
+    keys = list(_serving_keys_qs(set().union(*serving.values())))
+    for a in agents:
+        mine = [k for k in keys if k.runner_id in serving[a.pk]]
+        facts.once(("serving-keys", a.pk), lambda mine=mine: mine)
+    ids = {a.pk: member_ids(a, facts) for a in agents}
+    keysets = list(UserVaultKeyset.objects.filter(user_id__in=set().union(*ids.values())).select_related("user"))
+    for a in agents:
+        rows = [ks for ks in keysets if ks.user_id in ids[a.pk]]
+        facts.once(("eligible-members", a.pk), lambda rows=rows: rows)
+    ends: dict = {a.pk: [] for a in agents}
+    for e in AgentVaultEndorsement.objects.filter(agent__in=agents).select_related("endorser"):
+        ends[e.agent_id].append(e)
+    for a in agents:
+        facts.once(("endorsement-rows", a.pk), lambda rows=ends[a.pk]: rows)
+    endorsers = {e.endorser_id for rows in ends.values() for e in rows}
+    found = {ks.user_id: ks for ks in UserVaultKeyset.objects.filter(user_id__in=endorsers)} if endorsers else {}
+    facts.once(("endorser-keys",), lambda: (frozenset(endorsers), found))
+    wraps: dict = {a.pk: [] for a in agents}
+    kv = {a.pk: a.zk_kv for a in agents}
+    for w in AgentVaultWrap.objects.filter(agent__in=agents, kv__in=set(kv.values())):
+        if w.kv == kv[w.agent_id]:
+            wraps[w.agent_id].append(w)
+    for a in agents:
+        facts.once(("current-wraps", a.pk), lambda rows=wraps[a.pk]: rows)
 
 
 def member_ids(agent, facts=None) -> set[int]:
@@ -505,7 +570,11 @@ def pending_targets(agent, facts=None) -> list[dict]:
     """Eligible principals with no wrap at the current kv: who a member should
     grant to next. Before enable, every eligible principal (what enable wraps to).
     `facts`: `device_keys.serving_facts`, when asking about several agents."""
-    return engine.pending_targets(_store(agent, facts), has_key=True)
+    store = _store(agent, facts)
+    if facts is None:
+        return engine.pending_targets(store, has_key=True)
+    current = facts.once(("current-wraps", agent.pk), lambda: list(store.wraps().filter(kv=store.kv)))
+    return engine.pending_targets(store, has_key=True, current=current)
 
 
 def copies(agent) -> tuple[set[int], list[str]]:
