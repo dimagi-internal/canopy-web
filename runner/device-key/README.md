@@ -25,7 +25,7 @@ by wrapping a random key with `docs/vault/zk-v1/zk_v1_reference.py` to its publi
 unwrapping through `ecdh-derive`.
 
 - CryptoKit `SecureEnclave.P256.Signing.PrivateKey`, access control `.privateKeyUsage`
-  only (no user presence — unattended turns must never prompt), `AfterFirstUnlockThisDeviceOnly`.
+  only (no user presence — unattended turns must never prompt), `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`.
 - Only the key's `dataRepresentation` is on disk: `~/.canopy/device-key/se.key` (0600, dir
   0700). It works only inside this Mac's enclave and needs no keychain entitlement — an
   ad-hoc-signed CLI cannot use the data-protection keychain.

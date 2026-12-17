@@ -23,7 +23,8 @@ Everyone sets up a vault key of their own at sign-in, because a person can be gi
 
 ## The rest of vaults, by subject
 
-- [vault-connections.md](vault-connections.md) — How a person's OAuth connection is sealed to them, the connection audit and calls from screens.
+- [vault-connections.md](vault-connections.md) — A person's or agent's OAuth connection: its app and owner, connecting, lending, staging on a box, connections as MCP servers, the connection audit and calls from screens.
+- [vault-connections-sealing.md](vault-connections-sealing.md) — How a connection's token stays sealed: the guarantee and its limits, the `server_use` switch, the signed statement, envelopes, recipients, the refresh lease, re-sealing and revoking.
 - [vault-crypto.md](vault-crypto.md) — Algorithms (the registry, `CRYPTO_POLICY`), people's and machines' RSA-4096 keys, writers and the downgrade guard, rotation campaigns, connections v3.
 
 ## An agent login's test vault key
