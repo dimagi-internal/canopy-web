@@ -74,10 +74,18 @@ def mcp_middleware():
         async def on_message(self, context, call_next):
             if not enabled():
                 return await call_next(context)
+            from apps.workspaces import request_memo  # noqa: PLC0415 — common imports no app at load
+
             async with ThreadSensitiveContext():
+                # Who is in which workspace, read once per message (`request_memo`), on
+                # the thread this message's ORM calls run on.
+                state, token = request_memo.begin()
+                await sync_to_async(request_memo.install, thread_sensitive=True)(state)
                 try:
                     return await call_next(context)
                 finally:
+                    await sync_to_async(request_memo.uninstall, thread_sensitive=True)(state)
+                    request_memo.end(token)
                     await close_thread_connections()
 
     return McpPerMessageThread()

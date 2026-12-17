@@ -293,8 +293,12 @@ def eligible_device_keys(agent, facts=None) -> list:
     """ACTIVE device keys with an APPROVED ECDH key, on runners whose proof this
     agent's resolve accepts — the devices that can be (and, at the current kv,
     should be) wrapped to. A new ECDH key a person has not approved yet gets
-    nothing, though its signing key stays active. `facts`: `device_keys.serving_facts`."""
-    return list(eligible_device_keys_qs(agent, facts))
+    nothing, though its signing key stays active. `facts`: `device_keys.serving_facts`,
+    which also keeps the answer (the keeper asks it for the pending targets and again for
+    the endorsements)."""
+    if facts is None:
+        return list(eligible_device_keys_qs(agent))
+    return list(facts.once(("eligible-devices", agent.pk), lambda: list(eligible_device_keys_qs(agent, facts))))
 
 
 def member_ids(agent, facts=None) -> set[int]:
@@ -342,10 +346,13 @@ def devices_waiting(agent, keys) -> set:
 
 
 def eligible_members(agent, facts=None) -> list:
-    """Every member of the agent's vault with a vault keyset, as UserVaultKeyset rows."""
+    """Every member of the agent's vault with a vault keyset, as UserVaultKeyset rows
+    (kept by `facts` when given, as `eligible_device_keys`)."""
 
-    return list(UserVaultKeyset.objects.filter(user_id__in=member_ids(agent, facts))
-                .select_related("user"))
+    def read() -> list:
+        return list(UserVaultKeyset.objects.filter(user_id__in=member_ids(agent, facts)).select_related("user"))
+
+    return list(facts.once(("eligible-members", agent.pk), read)) if facts else read()
 
 
 def has_recovery_seal(user_id) -> bool:

@@ -84,6 +84,10 @@ def test_member_roles_of_is_member_role_for_every_person_and_workspace(world):
     for u, ws in itertools.product(users, workspaces):
         assert bulk[u.pk].get(ws.slug) == wsvc.member_role(u, ws.slug), (u.email, ws.slug)
         assert wsvc.member_roles(u) == bulk[u.pk]
+        # `member_role` reads the role map; `membership` still reads the row and walks up
+        # for itself (the admin pages act on that row). Both must say the same.
+        row = wsvc.membership(u, ws.slug)
+        assert (row.role if row is not None else None) == bulk[u.pk].get(ws.slug), (u.email, ws.slug)
 
 
 def test_decide_from_standings_is_decide_reading_for_itself(world):

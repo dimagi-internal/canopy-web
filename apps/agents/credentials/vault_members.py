@@ -66,8 +66,13 @@ def vault_for_agent(agent: Agent) -> Vault | None:
 
     if not agent.workspace_id:
         return None
+    memo = _vault_of.get()
+    if memo is not None and agent.pk in memo:
+        return memo[agent.pk]
     v = Vault.objects.filter(agent=agent).first()
     if v is not None:
+        if memo is not None:
+            memo[agent.pk] = v
         return v
     with transaction.atomic():
         v, made = Vault.objects.get_or_create(
@@ -195,6 +200,8 @@ class _UserRef:
 
 
 _read_once: contextvars.ContextVar[dict | None] = contextvars.ContextVar("vault_members_read_once", default=None)
+#: Inside `read_once`, each agent's vault (`vault_for_agent`) is read once.
+_vault_of: contextvars.ContextVar[dict | None] = contextvars.ContextVar("vault_members_vault_of", default=None)
 
 
 @contextmanager
@@ -202,11 +209,14 @@ def read_once() -> Iterator[None]:
     """Inside the block, `members` works out each vault's members once. For a read-only
     request that asks about the same vaults from several rules (a keeper's
     `GET /vault-keeper`: who may keep, who is pending, whose endorsements count); a
-    change still applies from the next request."""
+    change still applies from the next request. `vault_for_agent` likewise reads each
+    agent's vault once (the keeper asked it three times an agent)."""
     token = _read_once.set({})
+    vtoken = _vault_of.set({})
     try:
         yield
     finally:
+        _vault_of.reset(vtoken)
         _read_once.reset(token)
 
 
