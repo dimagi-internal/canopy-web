@@ -13015,6 +13015,9 @@ export interface paths {
          *     existing connections: each lists it in `missing_scopes` until reconnected.
          *     `shared_with_children` lets the workspaces below use it for their people's
          *     own screens when they have no app of their own.
+         *     `audience` says which app: Google has one for people and one for agents
+         *     (`?audience=people` or `?audience=agents`, required for it), each with its own
+         *     OAuth client; a provider with one app takes none.
          *     400 `invalid_app` says what was refused. From a browser this needs a fresh
          *     passkey check. Workspace admins only.
          */
@@ -13026,7 +13029,8 @@ export interface paths {
          *     account connected with it is disconnected — people's and agents' — and agents
          *     it was shared with lose it; the app is deleted once the machines holding them
          *     have revoked them (or seven days pass). Removing an app that is
-         *     not set up is harmless. A workspace cannot be deleted while it has apps.
+         *     not set up is harmless. `audience` names which of Google's two apps (people
+         *     or agents). A workspace cannot be deleted while it has apps.
          *     From a browser this needs a fresh passkey check. Workspace admins only; not
          *     an MCP tool.
          */
@@ -48088,13 +48092,19 @@ export interface components {
              */
             readonly provider: string;
             /**
+             * Audience
+             * @description Who connects with this app: "people" or "agents" for a provider with an app of each (Google: a person's connection always uses the people app, an agent's the agents app, and one never stands in for the other); empty for one whose single app serves both. Pass it as `?audience=` to change or remove this app.
+             * @default
+             */
+            readonly audience: string;
+            /**
              * Title
-             * @description The provider's display name.
+             * @description The provider's display name, with the audience when it has one ("Google for agents").
              */
             readonly title: string;
             /**
              * Configured
-             * @description A client id and secret are saved, so people and agents can connect.
+             * @description A client id and secret are saved, so its audience can connect.
              */
             readonly configured: boolean;
             /**
@@ -84041,7 +84051,9 @@ export interface operations {
     };
     readonly configure_connection_app: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly audience?: string;
+            };
             readonly header?: never;
             readonly path: {
                 readonly workspace: string;
@@ -84068,7 +84080,9 @@ export interface operations {
     };
     readonly remove_connection_app: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly audience?: string;
+            };
             readonly header?: never;
             readonly path: {
                 readonly workspace: string;

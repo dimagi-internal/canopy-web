@@ -86,7 +86,7 @@ describe('External accounts list', () => {
   it('one row per account', async () => {
     show()
     await screen.findByText('Salesforce')
-    expect(names()).toEqual(['GitHub', 'Google', 'Salesforce'])
+    expect(names()).toEqual(['GitHub', 'Google (gog)', 'Google', 'Salesforce'])
     // every row: a pill and one action
     for (const row of screen.getAllByRole('listitem')) {
       expect(row.querySelector('[data-slot="status-badge"]')).toBeTruthy()
@@ -98,11 +98,14 @@ describe('External accounts list', () => {
     expect(screen.getByTestId('github-status').textContent).toContain('expires')
   })
 
-  it('only one Google row when a mailbox is declared', async () => {
+  it('a mailbox keeps its gog row and the Google connection can still be made beside it', async () => {
     show()
     await screen.findByText('Salesforce')
-    expect(names().filter((n) => n?.startsWith('Google'))).toEqual(['Google'])
+    expect(names().filter((n) => n?.startsWith('Google'))).toEqual(['Google (gog)', 'Google'])
     expect(screen.getByTestId('credential-status-mailbox').textContent).toContain('eva@dimagi-ai.com')
+    const row = screen.getByTestId('agent-connection-provider-google')
+    expect(within(row).getByRole('button', { name: 'Connect Google' })).toBeTruthy()
+    expect(row.textContent).toContain('Separate from the gog sign-in above')
   })
 
   it('a Connections Google connection already made is still listed', async () => {
@@ -111,8 +114,8 @@ describe('External accounts list', () => {
       connections: [conn({ id: 9, provider: 'google', title: 'Google', account_label: 'other@dimagi.com' })],
     })
     show()
-    await screen.findByText('Google (other account)')
-    expect(names()).toEqual(['GitHub', 'Google', 'Google (other account)', 'Salesforce'])
+    await screen.findByText('other@dimagi.com', { exact: false })
+    expect(names()).toEqual(['GitHub', 'Google (gog)', 'Google', 'Salesforce'])
     expect(within(screen.getByTestId('agent-connection-9')).getByRole('button', { name: 'Disconnect' })).toBeTruthy()
   })
 
@@ -237,7 +240,7 @@ describe('External accounts list', () => {
   it('non-admin sees no Connections rows', async () => {
     show({ isAdmin: false })
     await screen.findByTestId('credential-status-mailbox')
-    expect(names()).toEqual(['GitHub', 'Google'])
+    expect(names()).toEqual(['GitHub', 'Google (gog)'])
     expect(m.listAgentConnections).not.toHaveBeenCalled()
   })
 

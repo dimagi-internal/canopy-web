@@ -78,12 +78,13 @@ def _browser(user, *, step_up=True):
     return c
 
 
-def _put(client, slug="w", provider="salesforce", **body):
-    return client.put(f"{APPS.format(slug)}/{provider}", body, content_type="application/json")
+def _put(client, slug="w", provider="salesforce", audience="", **body):
+    query = f"?audience={audience}" if audience else ""
+    return client.put(f"{APPS.format(slug)}/{provider}{query}", body, content_type="application/json")
 
 
-def _row(body, provider="salesforce"):
-    return next(a for a in body["apps"] if a["provider"] == provider)
+def _row(body, provider="salesforce", audience=""):
+    return next(a for a in body["apps"] if a["provider"] == provider and a["audience"] == audience)
 
 
 # ---- the app admin API ------------------------------------------------------------
@@ -92,7 +93,8 @@ def test_list_shows_every_provider_set_up_or_not(admin, ws):
     body = _browser(admin).get(APPS.format("w")).json()
     row = _row(body)
     assert row == {
-        "provider": "salesforce", "title": "Salesforce", "configured": False, "registers_itself": False,
+        "provider": "salesforce", "audience": "", "title": "Salesforce", "configured": False,
+        "registers_itself": False,
         "client_id": "",
         "has_secret": False, "options": {}, "scopes": [], "scope_choices": [], "locked_options": ["login_url"],
         "option_fields": [
@@ -473,7 +475,7 @@ def test_app_locked_names_what_changed_not_the_login_host_for_every_provider(adm
     assert "its Login URL cannot change" in detail and "client id" not in detail
     g = sf_app(ws, provider="google")
     Connection.objects.create(provider="google", account_id="g1", user=admin, connected_by=admin, app=g)
-    body = _put(c, provider="google", client_id="other-google", client_secret="s").json()
+    body = _put(c, provider="google", audience="people", client_id="other-google", client_secret="s").json()
     assert body["error"] == "app_locked" and "login" not in body["detail"].lower()
     assert body["detail"].startswith("Accounts are connected with this Google app, so its client id")
 
@@ -505,5 +507,37 @@ def test_an_over_long_client_id_or_secret_is_a_422_not_a_500(admin, ws):
 def test_the_list_says_which_options_are_locked(admin, ws):
     """M2: the panel reads the locked settings from the API, not from a field name."""
     rows = _browser(admin).get(APPS.format("w")).json()["apps"]
-    assert {r["provider"]: r["locked_options"] for r in rows} == {"salesforce": ["login_url"], "google": [],
-                                                                     "descript": []}
+    assert {(r["provider"], r["audience"]): r["locked_options"] for r in rows} == {
+        ("salesforce", ""): ["login_url"], ("google", "people"): [], ("google", "agents"): [], ("descript", ""): []}
+
+
+# ---- one Google app for people, one for agents ------------------------------------------------------------------
+
+def test_google_lists_an_app_for_people_and_one_for_agents(admin, ws):
+    rows = [r for r in _browser(admin).get(APPS.format("w")).json()["apps"] if r["provider"] == "google"]
+    assert [(r["audience"], r["title"]) for r in rows] == [("people", "Google for people"),
+                                                           ("agents", "Google for agents")]
+
+
+def test_each_google_app_is_saved_and_removed_on_its_own(admin, ws):
+    c = _browser(admin)
+    for audience in ("people", "agents"):
+        resp = _put(c, provider="google", audience=audience, client_id=f"{audience}-client", client_secret="s")
+        assert resp.status_code == 200, resp.content
+    listed = c.get(APPS.format("w")).json()
+    assert _row(listed, "google", "people")["client_id"] == "people-client"
+    assert _row(listed, "google", "agents")["client_id"] == "agents-client"
+    assert c.delete(f"{APPS.format('w')}/google?audience=agents").status_code == 204
+    left = ConnectionApp.objects.filter(provider="google", removed_at__isnull=True)
+    assert [(a.audience, a.client_id) for a in left] == [("people", "people-client")]
+
+
+def test_a_google_app_must_say_its_audience_and_salesforce_takes_none(admin, ws):
+    c = _browser(admin)
+    for audience in ("", "everyone"):
+        resp = _put(c, provider="google", audience=audience, client_id="g", client_secret="s")
+        assert resp.status_code == 400 and resp.json()["error"] == "invalid_app"
+    resp = _put(c, audience="agents", client_id="3MVG", client_secret="s",
+                options={"login_url": "https://dimagi.my.salesforce.com"})
+    assert resp.status_code == 400 and resp.json()["error"] == "invalid_app"
+    assert not ConnectionApp.objects.exists()

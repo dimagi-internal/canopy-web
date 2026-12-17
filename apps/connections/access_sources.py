@@ -100,7 +100,7 @@ class GrantSource:
         name = title(provider)
         # No app here means no grant can ever be made: say so, without the link that grants one, or the
         # page loops through a start that lands straight back on it.
-        services.app_serving(surface.workspace, provider)
+        services.app_serving(surface.workspace, provider, audience=services.audience_for(provider, "user"))
         row = grant_for(user, provider, surface)
         if row is None:
             raise services.NotConnected(f"This page needs your {name} for the next hour. Allow it, then try again.")
@@ -244,7 +244,8 @@ class BrowserSource:
         name = title(provider)
         if not choices.accepts_browser_tokens(user):
             raise not_chosen(provider)
-        p = providers.for_app(services.app_serving(surface.workspace, provider))
+        p = providers.for_app(services.app_serving(surface.workspace, provider,
+                                                   audience=services.audience_for(provider, "user")))
         if not p.browser_signin:
             raise services.ConnectionError("not_allowed", f"{name} can't be signed in to from the browser.")
         if not isinstance(token, str) or not _TOKEN.fullmatch(token):

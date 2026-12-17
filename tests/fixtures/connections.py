@@ -20,7 +20,7 @@ from django.utils import timezone
 from apps.agents.credentials import zk, zk_seal
 from apps.agents.models import Agent, AgentAdmin, AgentVaultEndorsement
 from apps.connections import recipients as rcpt
-from apps.connections import sharing
+from apps.connections import providers, sharing
 from apps.connections.models import Connection, ConnectionApp, ConnectionGrant
 from apps.connections.providers import google as _google
 from apps.harness.models import Runner, RunnerAssignment
@@ -179,14 +179,25 @@ def vault_key(user) -> ec.EllipticCurvePrivateKey:
 
 # ---- workspaces and their apps ---------------------------------------------------
 
-def sf_app(workspace, *, provider="salesforce", client_id=None, secret=None, **options):
+def sf_app(workspace, *, provider="salesforce", client_id=None, secret=None, audience=None, **options):
     """The workspace's app for `provider`, set up (as a row: no audit record, so a
     suite's Event assertions are untouched). Created when missing; an existing
     one is updated with whatever is passed. `options` override the Salesforce
-    defaults; for another provider they are the whole options."""
-    app = ConnectionApp.objects.filter(workspace=workspace, provider=provider).first()
+    defaults; for another provider they are the whole options.
+
+    A provider with an app per audience (Google) gets both, with the same client, so a suite
+    that connects people and agents alike needs nothing more; the one returned is `audience`'s
+    (the people app when none is named). Name `audience` to make that app alone."""
+    audiences = providers.get_class(provider).audiences
+    if audiences and audience is None:
+        for other in audiences[1:]:
+            sf_app(workspace, provider=provider, client_id=client_id, secret=secret, audience=other, **options)
+        audience = audiences[0]
+    audience = audience or ""
+    app = ConnectionApp.objects.filter(workspace=workspace, provider=provider, audience=audience).first()
     if app is None:
-        app = ConnectionApp(workspace=workspace, provider=provider, client_id=client_id or CLIENT_ID,
+        app = ConnectionApp(workspace=workspace, provider=provider, audience=audience,
+                            client_id=client_id or CLIENT_ID,
                             options={**SF_OPTIONS, **options} if provider == "salesforce" else options)
         app.client_secret = CLIENT_SECRET if secret is None else secret
         app.save()

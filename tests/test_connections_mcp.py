@@ -78,19 +78,12 @@ def test_the_check_command_fails_on_drift_and_passes_when_equal():
         call_command("mcp_catalog", "google", "--check")
 
 
-def test_agent_client_is_a_yes_no_option():
-    assert GOOGLE.clean_options({"agent_client": True}) == {"agent_client": True}
-    assert GOOGLE.clean_options({"agent_client": False}) == {}
-    with pytest.raises(ValueError):
-        GOOGLE.clean_options({"agent_client": "yes"})
-
-
 # ---- lends and the manifest -----------------------------------------------------------------------------------------
 
 @pytest.fixture
 def world():
     w = ShareWorld()
-    w.gapp = sf_app(w.ws, provider="google", agent_client=True)
+    w.gapp = sf_app(w.ws, provider="google", audience="agents")
     return w
 
 
@@ -127,11 +120,13 @@ def test_gmail_is_offered_only_with_a_gmail_scope(world):
     assert "google-gmail" in names(mcp_manifest.for_turn(world.eva, None))
 
 
-def test_no_google_server_until_the_client_is_marked_for_agents(world):
-    google_conn(world)
-    world.gapp.options = {}
-    world.gapp.save()
-    assert mcp_manifest.for_turn(world.eva, None) == []
+def test_a_connection_made_with_the_people_app_is_offered_no_server(world):
+    # A person's Google lent to an agent went through the people client, which Google's MCP servers refuse.
+    people = sf_app(world.ws, provider="google", audience="people")
+    conn = sealed_to_owner({"user": world.person}, world.person, app=people, scopes=DRIVE_READ,
+                           account_label="me@dimagi.com", account_id="g-me", instance_url="")
+    world.shared(conn, agents=[world.echo])
+    assert mcp_manifest.for_turn(world.echo, None) == []
 
 
 def test_a_lend_with_no_classes_gives_no_server(world):

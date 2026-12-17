@@ -6,7 +6,7 @@ For each provider the turn can use (`services.providers_for_agent`, then the one
 every server in the provider's catalog (`mcp_catalog.servers`) that:
 
 - the token's granted scopes reach (at least one of the server's `scopes_supported`), and
-- the provider's client takes (`Provider.option_fields` naming `agent_client`: only once an admin ticked it),
+- the provider's client takes (for Google, only a connection made with the workspace's agents app),
 
 with its tools split into allowed and denied by the classes the agent is given: every class for its own connection,
 the lend's `ConnectionGrant.tool_classes` otherwise. A server none of whose tools is allowed is left out.
@@ -36,9 +36,11 @@ class ServerEntry:
 
 
 def _client_takes_mcp(cls, app) -> bool:
-    """False while a provider whose MCP servers need a marked client (`agent_client`) has an app nobody marked."""
-    if any(f.name == "agent_client" for f in cls.option_fields):
-        return bool((app.options or {}).get("agent_client"))
+    """For a provider with an app per audience (Google), only a connection made with its agents app: that is the
+    client marked for AI agents, the only kind its MCP servers take a token from. A person's connection lent to an
+    agent was made with the people app, so it keeps its token path and is offered no server."""
+    if cls.audiences:
+        return app.audience == services.AGENTS
     return True
 
 

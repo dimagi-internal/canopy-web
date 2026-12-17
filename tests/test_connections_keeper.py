@@ -381,7 +381,7 @@ def test_removing_an_app_revokes_its_connections_then_deletes_the_app(world):
     assert [e.payload["workspace"] for e in events("app_removed")] == ["w"]
     # Hidden at once: nobody connects with it, and Settings lists it as not set up.
     with pytest.raises(services.NotConfigured):
-        services.app_for("w", "salesforce")
+        services.app_for("w", "salesforce", audience="")
     WorkspaceMembership.objects.filter(workspace=world.ws, user=world.person).update(role=WorkspaceMembership.OWNER)
     c = Client()
     c.force_login(world.person)
@@ -406,7 +406,7 @@ def test_setting_a_removed_app_up_again_brings_it_back(world):
     services.remove_app(world.app, by=world.person)
     services.configure_app("w", "salesforce", client_id=world.app.client_id, by=world.person)
     app = ConnectionApp.objects.get()
-    assert app.removed_at is None and services.app_for("w", "salesforce").pk == app.pk
+    assert app.removed_at is None and services.app_for("w", "salesforce", audience="").pk == app.pk
     assert Connection.objects.get().state == Connection.REVOKING
 
 

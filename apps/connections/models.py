@@ -45,6 +45,10 @@ class ConnectionApp(models.Model):
         "workspaces.Workspace", on_delete=models.PROTECT, related_name="connection_apps",
     )
     provider = models.CharField(max_length=40)
+    # Who connects with it, for a provider with one app per audience (`Provider.audiences`: Google's
+    # "people" and "agents"); "" for one whose single app serves both. Set when the app is made, never
+    # changed: a connection's owner decides which app it uses (`services.audience_for`).
+    audience = models.CharField(max_length=10, blank=True, default="")
     client_id = models.CharField(max_length=255)
     # Never returned by any route, never logged, never in an event: `client_secret`.
     client_secret_enc = models.TextField(blank=True, default="")
@@ -67,11 +71,12 @@ class ConnectionApp(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["workspace", "provider"], name="connectionapp_unique_workspace_provider"),
+            models.UniqueConstraint(fields=["workspace", "provider", "audience"],
+                                    name="connectionapp_unique_workspace_provider_audience"),
         ]
 
     def __str__(self) -> str:
-        return f"{self.workspace_id}:{self.provider}"
+        return f"{self.workspace_id}:{self.provider}" + (f":{self.audience}" if self.audience else "")
 
     @property
     def client_secret(self) -> str:

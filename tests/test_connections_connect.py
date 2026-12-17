@@ -69,9 +69,10 @@ class World:
         AgentAdmin.objects.get_or_create(agent=self.eva, user=self.ada)
 
     def google(self, allowed: str = ""):
-        services.configure_app(self.ws, "google", client_id="123.apps.googleusercontent.com",
-                               client_secret="GOCSPX-s", scopes=GOOGLE_SCOPES,
-                               options={"allowed_domains": allowed}, by=self.person)
+        for audience in ("people", "agents"):
+            services.configure_app(self.ws, "google", audience=audience, client_id="123.apps.googleusercontent.com",
+                                   client_secret="GOCSPX-s", scopes=GOOGLE_SCOPES,
+                                   options={"allowed_domains": allowed}, by=self.person)
 
 
 @pytest.fixture
@@ -97,7 +98,8 @@ def connect(world, *, by=None, agent=None, provider="salesforce") -> Connection:
     by = by or world.person
     owner = ("agent", agent.pk) if agent else ("user", by.pk)
     session = {}
-    app = ConnectionApp.objects.get(workspace=world.ws, provider=provider)
+    app = ConnectionApp.objects.get(workspace=world.ws, provider=provider,
+                                    audience=services.audience_for(provider, owner[0]))
     url = services.begin(session, app=app, owner=owner, redirect_uri=REDIRECT)
     state = parse_qs(urlparse(url).query)["state"][0]
     return services.complete(session, provider=provider, workspace="w", code="c0de", state=state,
@@ -544,3 +546,68 @@ def test_a_google_connection_seals_no_hosts(world, fake_google):
     conn = connect(world, provider="google")
     plain = _plain(conn, world.person_priv, world.person)
     assert (plain["login_host"], plain["instance_url"]) == ("", "")
+
+
+# ---- Google: a people client and an agents client, chosen by who owns the connection --------------------------------
+
+def _google_apps(world, *audiences):
+    for audience in audiences:
+        services.configure_app(world.ws, "google", audience=audience, client_id=f"{audience}-client",
+                               client_secret="GOCSPX-s", scopes=GOOGLE_SCOPES, by=world.person)
+
+
+def _client_asked(resp) -> str:
+    return parse_qs(urlparse(resp["Location"]).query).get("client_id", [""])[0]
+
+
+def test_the_owner_decides_the_audience():
+    assert services.audience_for("google", "user") == "people"
+    assert services.audience_for("google", "agent") == "agents"
+    assert services.audience_for("salesforce", "agent") == ""
+    with pytest.raises(ValueError):
+        services.audience_for("google", "")
+
+
+def test_a_person_signs_in_with_the_people_client_and_an_agent_with_the_agents_client(world):
+    _google_apps(world, "people", "agents")
+    person = Client()
+    person.force_login(world.person)
+    assert _client_asked(person.get(reverse("connections_start", args=["google", "w"]),
+                                    {"return_to": "/settings"})) == "people-client"
+    admin = Client()
+    admin.force_login(world.ada)
+    assert _client_asked(admin.post(reverse("connections_start", args=["google", "w"]),
+                                    {"agent": "eva"})) == "agents-client"
+
+
+def test_a_missing_audience_app_is_not_configured_never_the_other_one(world):
+    _google_apps(world, "people")
+    admin = Client()
+    admin.force_login(world.ada)
+    resp = admin.post(reverse("connections_start", args=["google", "w"]), {"agent": "eva", "return_to": "/x"})
+    assert parse_qs(urlparse(resp["Location"]).query)["reason"] == ["not_configured"]
+    assert not admin.session.get(services.SESSION_KEY)
+    with pytest.raises(services.NotConfigured):
+        services.app_for(world.ws, "google", audience="agents")
+
+
+def test_begin_refuses_an_app_of_the_other_audience(world):
+    _google_apps(world, "people", "agents")
+    people = services.app_for(world.ws, "google", audience="people")
+    with pytest.raises(ValueError):
+        services.begin({}, app=people, owner=("agent", world.eva.pk), redirect_uri=REDIRECT)
+
+
+def test_a_callback_whose_app_is_not_the_owners_audience_exchanges_nothing(world):
+    _google_apps(world, "people", "agents")
+    session = {}
+    url = services.begin(session, app=services.app_for(world.ws, "google", audience="agents"),
+                         owner=("agent", world.eva.pk), redirect_uri=REDIRECT)
+    state = parse_qs(urlparse(url).query)["state"][0]
+    session[services.SESSION_KEY][state]["owner_kind"] = "user"   # a tampered or stale flow
+    session[services.SESSION_KEY][state]["owner_id"] = world.person.pk
+    with pytest.raises(services.ConnectionError) as e:
+        services.complete(session, provider="google", workspace="w", code="c0de", state=state,
+                          redirect_uri=REDIRECT, by=world.person)
+    assert e.value.code == "bad_state"
+    assert not Connection.objects.exists()

@@ -139,19 +139,20 @@ export async function listConnectionApps(workspace: string): Promise<ConnectionA
   return [...d.apps]
 }
 
+/** `audience`: which of a provider's apps ("people" or "agents" for Google; "" for one with a single app). */
 export async function configureConnectionApp(
-  workspace: string, provider: string, body: ConnectionAppIn,
+  workspace: string, provider: string, body: ConnectionAppIn, audience = '',
 ): Promise<ConnectionAppOut> {
   const res = await apiV2.PUT('/api/workspaces/{workspace}/connection-apps/{provider}', {
-    params: { path: { workspace, provider } },
+    params: { path: { workspace, provider }, query: audience ? { audience } : {} },
     body,
   })
   return unwrap(res, 'Could not save the app.') as unknown as ConnectionAppOut
 }
 
-export async function removeConnectionApp(workspace: string, provider: string): Promise<void> {
+export async function removeConnectionApp(workspace: string, provider: string, audience = ''): Promise<void> {
   const res = await apiV2.DELETE('/api/workspaces/{workspace}/connection-apps/{provider}', {
-    params: { path: { workspace, provider } },
+    params: { path: { workspace, provider }, query: audience ? { audience } : {} },
   })
   ensureOk(res, 'Could not remove the app.')
 }

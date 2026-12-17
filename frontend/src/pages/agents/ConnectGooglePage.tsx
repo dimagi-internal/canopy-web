@@ -211,6 +211,15 @@ export function ConnectGooglePage() {
           )}
         </p>
       )}
+      <div className="rounded-xl border border-border bg-muted/40 p-4 text-sm text-foreground" data-testid="connect-google-older-way">
+        <p className="font-medium">This is the older way to lend your Google account.</p>
+        <p className="mt-1 text-muted-foreground">
+          The new way: connect your Google in{' '}
+          <Link to="/settings/connections" className="text-primary hover:underline">Settings → Connections</Link>
+          {' '}(you sign in, so there is no address to type), then lend it to {name} there and choose what it may use.
+          This page keeps working until everyone has moved over.
+        </p>
+      </div>
       <form onSubmit={connect} className="space-y-3 rounded-xl border border-border bg-card p-4">
         <label className="block text-sm text-foreground">
           Google account

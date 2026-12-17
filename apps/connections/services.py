@@ -236,38 +236,73 @@ def _slug(workspace) -> str:
     return getattr(workspace, "slug", workspace)
 
 
-def app_for(workspace, provider: str) -> ConnectionApp:
-    """The workspace's (a `Workspace` or slug) app for `provider`, set up with a
-    client id and secret; NotConfigured otherwise. UnknownProvider for a
+PEOPLE = "people"
+AGENTS = "agents"
+
+
+def audience_for(provider: str, owner_kind: str) -> str:
+    """Which of the workspace's apps for `provider` a connection owned by `owner_kind` ("user" or "agent")
+    uses: "" for a provider whose one app serves both, else its `people` or `agents` app (`Provider.audiences`).
+    Decided by who owns the connection, never chosen at sign-in, so a person's account never goes through the
+    agents' client and an agent's never through the people's."""
+    cls = providers.get_class(provider)
+    if not cls.audiences:
+        return ""
+    if owner_kind not in ("user", "agent"):
+        raise ValueError(f"unknown owner kind {owner_kind!r}")
+    return AGENTS if owner_kind == "agent" else PEOPLE
+
+
+def check_audience(provider: str, audience: str) -> str:
+    """`audience` as an app of `provider` may have it: one of its `audiences`, or "" when it has none.
+    ConnectionError `invalid_app` otherwise (a Google app must say whether it is for people or for agents)."""
+    cls = providers.get_class(provider)
+    audience = (audience or "").strip().lower()
+    if cls.audiences and audience not in cls.audiences:
+        raise ConnectionError("invalid_app", f"Say which {cls.title} app this is: {' or '.join(cls.audiences)}")
+    if not cls.audiences and audience:
+        raise ConnectionError("invalid_app", f"{cls.title} has one app for people and agents alike")
+    return audience
+
+
+def _audience_title(provider: str, audience: str) -> str:
+    title = providers.get_class(provider).title
+    return f"{title} for {audience}" if audience else title
+
+
+def app_for(workspace, provider: str, *, audience: str) -> ConnectionApp:
+    """The workspace's (a `Workspace` or slug) app for `provider` and `audience` (`audience_for`), set up with
+    a client id and secret; NotConfigured otherwise, never another audience's app. UnknownProvider for a
     provider not registered."""
     providers.get_class(provider)
     app = (ConnectionApp.objects.select_related("workspace")
-           .filter(workspace_id=_slug(workspace), provider=provider, removed_at__isnull=True).first())
-    _configured(app, provider)
+           .filter(workspace_id=_slug(workspace), provider=provider, audience=audience, removed_at__isnull=True)
+           .first())
+    _configured(app, _audience_title(provider, audience))
     return app
 
 
-def app_serving(workspace, provider: str) -> ConnectionApp:
-    """The app a person's own screens in `workspace` sign in with: the workspace's own, else the nearest
-    ancestor's whose admins share it with the workspaces below (`shared_with_children`). An ancestor that
-    has an app but does not share it ends the search: a nearer refusal is never skipped for a farther yes.
+def app_serving(workspace, provider: str, *, audience: str) -> ConnectionApp:
+    """The app for `audience` that `workspace` connects with: the workspace's own, else the nearest ancestor's
+    whose admins share it with the workspaces below (`shared_with_children`). An ancestor that has such an app
+    but does not share it ends the search: a nearer refusal is never skipped for a farther yes.
     NotConfigured when none serves. Its sign-in runs at the app's own workspace's callback, the one
     registered at the provider; who may use it is still decided by `workspace` (`person_may_use`)."""
     try:
-        return app_for(workspace, provider)
+        return app_for(workspace, provider, audience=audience)
     except NotConfigured:
         pass
     ws = Workspace.objects.filter(slug=_slug(workspace)).first()
     for slug in (ws.ancestor_slugs() if ws is not None else []):
         app = (ConnectionApp.objects.select_related("workspace")
-               .filter(workspace_id=slug, provider=provider, removed_at__isnull=True).first())
+               .filter(workspace_id=slug, provider=provider, audience=audience, removed_at__isnull=True).first())
         if app is None:
             continue
         if not app.shared_with_children:
             break
         _configured(app, provider)
         return app
-    raise NotConfigured(f"{providers.get_class(provider).title} is not set up for this workspace")
+    raise NotConfigured(f"{_audience_title(provider, audience)} is not set up for this workspace")
 
 
 def app_reaches(app: ConnectionApp, workspace) -> bool:
@@ -281,7 +316,7 @@ def app_reaches(app: ConnectionApp, workspace) -> bool:
     if slug == app.workspace_id:
         return True
     try:
-        return app_serving(slug, app.provider).pk == app.pk
+        return app_serving(slug, app.provider, audience=app.audience).pk == app.pk
     except NotConfigured:
         return False
 
@@ -298,10 +333,11 @@ def app_or_register(workspace, provider: str, redirect_uri: str, *, by) -> Conne
     `ProviderError` when the registration fails. Records `app_configured` (never the secret)."""
     cls = providers.get_class(provider)
     try:
-        return app_for(workspace, provider)
+        return app_for(workspace, provider, audience="")
     except NotConfigured:
         slug = _slug(workspace)
-        if not cls.register_url or ConnectionApp.objects.filter(workspace_id=slug, provider=provider).exists():
+        if (not cls.register_url or cls.audiences
+                or ConnectionApp.objects.filter(workspace_id=slug, provider=provider).exists()):
             raise
     client_id, secret = cls().register(redirect_uri)
     app = ConnectionApp(workspace_id=slug, provider=provider, client_id=client_id, options=cls.clean_options({}),
@@ -311,7 +347,7 @@ def app_or_register(workspace, provider: str, redirect_uri: str, *, by) -> Conne
         with transaction.atomic():
             app.save()
     except IntegrityError:  # two first connects at once: the first one's client is the workspace's
-        return app_for(workspace, provider)
+        return app_for(workspace, provider, audience="")
     record(_app_subject(app), "app_configured", by=by, workspace=app.workspace_id, client_id=client_id,
            summary=f"canopy registered {cls.title} for {app.workspace_id}, as {_who(by) or 'someone'} connected")
     return app
@@ -335,11 +371,13 @@ def person_may_use(user, workspace) -> bool:
 
 
 def apps_for_person(user, provider: str) -> list[ConnectionApp]:
-    """The set-up apps for `provider` in every workspace `user` can read, by workspace."""
+    """The set-up apps for `provider` a person connects with (`audience_for`) in every workspace `user` can
+    read, by workspace."""
     if provider not in providers.CLASSES:
         return []
     rows = (ConnectionApp.objects.select_related("workspace")
-            .filter(provider=provider, workspace_id__in=readable_workspaces(user), removed_at__isnull=True)
+            .filter(provider=provider, audience=audience_for(provider, "user"),
+                    workspace_id__in=readable_workspaces(user), removed_at__isnull=True)
             .order_by("workspace_id"))
     return [a for a in rows if providers.for_app(a).is_configured()]
 
@@ -357,10 +395,11 @@ def _app_subject(app: ConnectionApp) -> Subject:
     return Subject(connection=None, provider=app.provider, owner="", account_label="", workspace=app.workspace)
 
 
-def configure_app(workspace, provider: str, *, client_id: str, client_secret: str = "",
+def configure_app(workspace, provider: str, *, audience: str = "", client_id: str, client_secret: str = "",
                   options: dict | None = None, scopes=(), shared_with_children: bool | None = None,
                   by) -> ConnectionApp:
-    """Create or update the workspace's app for `provider`.
+    """Create or update the workspace's app for `provider` and `audience` (`check_audience`: Google's
+    "people" or "agents", "" for a provider with one app).
 
     A blank `client_secret` on an update keeps the stored one (rotating it is
     sending a new one; existing connections then refresh with it), except with
@@ -373,6 +412,7 @@ def configure_app(workspace, provider: str, *, client_id: str, client_secret: st
     Settings the provider refuses are `invalid_app`. Callers check who may do
     this; records `app_configured` (never the secret)."""
     cls = providers.get_class(provider)
+    audience = check_audience(provider, audience)
     client_id = (client_id or "").strip()
     client_secret = (client_secret or "").strip()
     if not client_id:
@@ -387,7 +427,7 @@ def configure_app(workspace, provider: str, *, client_id: str, client_secret: st
     for attempt in range(2):
         try:
             with transaction.atomic():
-                app = _save_app(cls, slug, client_id, client_secret, options or {}, chosen, by,
+                app = _save_app(cls, slug, audience, client_id, client_secret, options or {}, chosen, by,
                                 shared_with_children)
             break
         except IntegrityError:
@@ -395,13 +435,17 @@ def configure_app(workspace, provider: str, *, client_id: str, client_secret: st
                 raise
     app = ConnectionApp.objects.select_related("workspace").get(pk=app.pk)
     record(_app_subject(app), "app_configured", by=by, workspace=app.workspace_id, client_id=app.client_id,
-           summary=f"{_who(by) or 'someone'} configured {cls.title} for {app.workspace_id}")
+           audience=app.audience,
+           summary=f"{_who(by) or 'someone'} configured {_audience_title(cls.name, app.audience)} "
+                   f"for {app.workspace_id}")
     return app
 
 
-def _save_app(cls, slug, client_id, client_secret, options, chosen, by, shared_with_children=None) -> ConnectionApp:
+def _save_app(cls, slug, audience, client_id, client_secret, options, chosen, by,
+              shared_with_children=None) -> ConnectionApp:
     """`configure_app`'s write, inside its transaction, under the app row's lock."""
-    app = ConnectionApp.objects.select_for_update().filter(workspace_id=slug, provider=cls.name).first()
+    app = ConnectionApp.objects.select_for_update().filter(workspace_id=slug, provider=cls.name,
+                                                           audience=audience).first()
     try:
         cleaned = cls.clean_options({**(app.options if app is not None else {}), **options})
     except ValueError as e:
@@ -409,7 +453,7 @@ def _save_app(cls, slug, client_id, client_secret, options, chosen, by, shared_w
     if app is None:
         if not client_secret:
             raise ConnectionError("invalid_app", "A client secret is required")
-        app = ConnectionApp(workspace_id=slug, provider=cls.name)
+        app = ConnectionApp(workspace_id=slug, provider=cls.name, audience=audience)
     else:
         if client_id != app.client_id and not client_secret:
             raise ConnectionError("invalid_app", "A new client id needs its client secret")
@@ -612,6 +656,8 @@ def begin(session, *, app: ConnectionApp, owner: Owner, redirect_uri: str, retur
     p = _configured(app)
     kind, owner_id = owner
     _owner_filter(owner)  # validates the kind
+    if app.audience != audience_for(app.provider, kind):  # the caller chose the app by `audience_for`
+        raise ValueError(f"a {kind}'s connection does not use the {app.audience or 'shared'} {app.provider} app")
     verifier, challenge = _pkce_pair()
     state = _secrets.token_urlsafe(32)
     pending = dict(session.get(SESSION_KEY) or {})
@@ -675,6 +721,9 @@ def take_parked(session, *, provider: str, workspace, state: str) -> tuple[dict,
     # issued to a client this app no longer is.
     if app is None or app.client_id != parked.get("client_id"):
         raise ConnectionError("bad_state", "that app has changed; start the connection again")
+    # Checked again at the end: an owner's connection only ever goes through its own audience's client.
+    if app.audience != audience_for(provider, parked.get("owner_kind") or ""):
+        raise ConnectionError("bad_state", "that sign-in was for another kind of owner; start the connection again")
     return parked, app
 
 

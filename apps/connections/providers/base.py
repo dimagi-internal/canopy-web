@@ -64,6 +64,11 @@ What a provider declares, and where providers differ:
   the verified `email` when the provider vouches for one (what `check_owner`
   compares; the label is display only).
 - `pkce`: whether the provider takes a PKCE challenge (default yes).
+- `audiences`: empty (the default) for a provider whose one app serves people and agents alike;
+  else the audiences each with an app of its own, `("people", "agents")` for Google. A person's
+  connection then always uses the workspace's `people` app and an agent's always its `agents`
+  app (`services.audience_for`, decided by who owns it, never by a choice at sign-in), and a
+  missing one is `not_configured`: one never stands in for the other.
 - `register_url`: the provider's client registration endpoint (RFC 7591), for one where
   anyone may register a client (Descript). canopy then registers the workspace's client
   itself at the first connect (`register`, `services.app_or_register`), so no admin sets it up.
@@ -199,6 +204,7 @@ class Provider:
     browser_account_switch: ClassVar[str] = ""
     pkce: ClassVar[bool] = True
     register_url: ClassVar[str] = ""
+    audiences: ClassVar[tuple[str, ...]] = ()
     # Its MCP servers: the name of its catalog in `apps/connections/mcp_catalogs/` ("" for none), and the tools
     # there that send something to another person (class `reach`, `mcp_catalog.tool_class`).
     mcp_catalog: ClassVar[str] = ""
