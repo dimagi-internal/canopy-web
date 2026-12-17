@@ -438,9 +438,8 @@ def runner_github_readiness(request: HttpRequest, runner_id: uuid.UUID):
                         "detail": "a stored agent: no GitHub repo, so no token to check",
                         "login": "", "expires_at": None})
             continue
-        delegations.check_github(agent)
-        status, detail = delegations.readiness(agent)
-        st = delegations.status(agent)
+        st = delegations.status(agent)  # once: the verdict and the login read the same entry
+        status, detail = delegations.readiness_of(agent, st)
         out.append({"agent_slug": agent.slug, "status": status, "detail": detail,
                     "login": st.get("login", ""), "expires_at": st.get("expires_at")})
     return out

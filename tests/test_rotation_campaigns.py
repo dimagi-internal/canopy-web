@@ -428,3 +428,13 @@ def test_after_a_drop_canopy_webs_own_seals_leave_the_dropped_holder_out_too(v):
     with pytest.raises(ZkError) as e:
         zk.set_values(v.agent, kv=2, values=[SimpleNamespace(name="n", value_zk=p256, expect=None)], user=v.user)
     assert e.value.code == "crypto_alg_not_allowed"
+
+
+def test_live_items_reads_many_vaults_once_with_live_items_answer(v, django_assert_num_queries):
+    """A keeper's poll reads every vault's live item at once; the answer is `live_item`'s."""
+    assert rc.live_items([v.vault]) == {}  # no campaign named: no query, nothing live
+    c = _start(v, "when_ready")
+    v.vault.refresh_from_db()
+    with django_assert_num_queries(1):
+        got = rc.live_items([v.vault, None])
+    assert got == {v.vault.pk: rc.live_item(vault=v.vault)} and got[v.vault.pk].campaign_id == c.pk

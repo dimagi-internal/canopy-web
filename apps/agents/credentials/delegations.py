@@ -404,7 +404,11 @@ def readiness(agent: Agent) -> tuple[str, str]:
     """`(status, detail)` for the `github.<slug>` health check of a box that runs
     this agent — the one verdict both the box's boot-time ask and every read of
     the runner's health give. Reads the stored checks; never calls GitHub."""
-    st = status(agent)
+    return readiness_of(agent, status(agent))
+
+
+def readiness_of(agent: Agent, st: dict) -> tuple[str, str]:
+    """`readiness` from a `status(agent)` the caller already holds."""
     if not st["set"]:
         return "fail", st.get("error") or (
             f"neither owner {st['owner_email'] or '(none)'} nor an admin has delegated {agent.slug} "

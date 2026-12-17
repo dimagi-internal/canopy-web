@@ -79,11 +79,17 @@ def work(runner) -> list[dict]:
     facts = device_keys.serving_facts(agents) if agents else None
     # Who has key successions at all: one read a pass (few people ever replace a key).
     succ = all_successions()
-    for w in _held(runner, facts):
+    held = _held(runner, facts)
+    held_ws = _held_workspace(runner)
+    # Each vault's live rotation item, one read for all of them (a vault that ever had a
+    # campaign keeps naming its item, so this was a query per vault per poll).
+    items = rotation_campaigns.live_items(
+        [vault_members.vault_for_agent(w.agent) for w in held] + [w.vault for w in held_ws])
+    for w in held:
         agent = w.agent
         vault = vault_members.vault_for_agent(agent)
         pending = zk.pending_targets(agent, facts)
-        campaign = rotation_campaigns.live_item(vault=vault) if vault is not None else None
+        campaign = items.get(vault.pk) if vault is not None else None
         campaign = campaign if rotation_campaigns.is_due(campaign) else None
         due = bool(vault is not None and (vault.keeper_rotate or campaign is not None))
         if not pending and not due:
@@ -97,10 +103,10 @@ def work(runner) -> list[dict]:
                     "successions": successions_of(vault, succ),
                     "rotate": (_rotation(vault, zk.state(agent, include_values=True), f"{base}/rotate", campaign,
                                          runner) if due else None)})
-    for w in _held_workspace(runner):
+    for w in held_ws:
         v = w.vault
         pending = workspace_vaults.pending_targets(v)
-        campaign = rotation_campaigns.live_item(vault=v)
+        campaign = items.get(v.pk)
         campaign = campaign if rotation_campaigns.is_due(campaign) else None
         if not pending and not v.keeper_rotate and campaign is None:
             continue
