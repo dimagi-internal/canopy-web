@@ -10,13 +10,12 @@ from unittest import mock
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
-from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentProject
-from apps.connections import server_key, server_tokens, services
+from apps.connections import server_key, services
 from apps.connections.models import Connection, ConnectionOperation, ConnectionSurfaceShare
 from apps.dynamic_views import services as view_services
 from apps.events.models import Event
@@ -42,15 +41,6 @@ WRITE_LEAD = {"method": "PATCH", "path": "sobjects/Lead/*"}
 
 def entry(reads=(READ_QUERY,), writes=(), agent="eva") -> dict:
     return {"provider": "salesforce", "as": "shared", "agent": agent, "reads": list(reads), "writes": list(writes)}
-
-
-@pytest.fixture(autouse=True)
-def _clean():
-    server_tokens._forget_all()
-    cache.clear()
-    yield
-    server_tokens._forget_all()
-    cache.clear()
 
 
 @pytest.fixture

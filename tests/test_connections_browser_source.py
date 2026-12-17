@@ -27,7 +27,6 @@ from apps.connections import (
     declarations,
     providers,
     server_key,
-    server_tokens,
     services,
 )
 from apps.connections.models import Connection, ConnectionChoices, TemporaryAccess
@@ -49,15 +48,6 @@ SF_DECL = {"provider": "salesforce", "as": "viewer", "reads": [{"method": "GET",
            "writes": [{"method": "PATCH", "path": "sobjects/Lead/*"}]}
 G_DECL = {"provider": "google", "as": "viewer", "reads": [{"method": "GET", "path": "files"}]}
 LEAD = "00Q5g00000AbCdEFGH"
-
-
-@pytest.fixture(autouse=True)
-def _clean():
-    server_tokens._forget_all()
-    cache.clear()
-    yield
-    server_tokens._forget_all()
-    cache.clear()
 
 
 @pytest.fixture

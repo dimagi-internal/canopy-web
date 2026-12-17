@@ -1,16 +1,10 @@
 from unittest.mock import patch
 
 import pytest
-from django.core.cache import cache
 
 from apps.canopy_sessions import attach
 
 pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture(autouse=True)
-def _clear_cache():
-    cache.clear()
 
 
 def test_renew_preserves_count_and_refreshes():

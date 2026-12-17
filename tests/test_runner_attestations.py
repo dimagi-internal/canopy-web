@@ -14,7 +14,6 @@ from canopy_sdk import sign_offs as wire
 from canopy_sdk.jose import make_dpop_proof
 from canopy_sdk.keys import generate_private_key, public_jwk, public_pem
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
@@ -35,13 +34,6 @@ ORIGIN = "https://labs.example.org"
 
 def _htu(content: bytes = b"request-1") -> str:  # noqa: D401
     return f"{ORIGIN}/mcp/admin/agent-requests/attest/{hashlib.sha256(content).hexdigest()}"
-
-
-@pytest.fixture(autouse=True)
-def _clean_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 @pytest.fixture()

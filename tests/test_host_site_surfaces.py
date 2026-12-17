@@ -301,7 +301,6 @@ def listings(monkeypatch):
     """Every `tools/list` the gateway makes to the host, by surface."""
     from apps.host_grants import host_gateway
 
-    host_gateway._VISIBILITY.clear()
     made: list[str] = []
     real = host_gateway._listing
 

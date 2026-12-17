@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.test import RequestFactory
 from django.utils import timezone
 
@@ -22,13 +21,6 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.device_proof import accept_device_proof
 
 pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture(autouse=True)
-def _fresh_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 @pytest.fixture

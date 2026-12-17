@@ -14,7 +14,6 @@ from canopy_sdk.keys import header_jwk
 from cryptography.hazmat.primitives.asymmetric import ec
 from django.contrib.auth import get_user_model
 from django.core import mail
-from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
@@ -28,13 +27,6 @@ pytestmark = pytest.mark.django_db
 
 URL = "/api/runner-device-key-requests/"
 HTU = f"http://testserver{URL}"
-
-
-@pytest.fixture(autouse=True)
-def _fresh_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 @pytest.fixture

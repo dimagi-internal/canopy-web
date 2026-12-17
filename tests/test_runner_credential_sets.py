@@ -20,7 +20,7 @@ from apps.harness.models import Runner, RunnerCredentialSet, RunnerLogin
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fresh_cache")]
+pytestmark = [pytest.mark.django_db]
 
 SETS = "/api/harness/runner-credential-sets/"
 ZK = "zk1:" + "A" * 60   # shape-valid ciphertext; canopy-web never opens it

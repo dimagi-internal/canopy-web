@@ -54,13 +54,6 @@ def _plain(agent):
     editors_run(agent)
 
 
-@pytest.fixture(autouse=True)
-def _clean_cache():
-    cache.clear()
-    yield
-    cache.clear()
-
-
 @pytest.fixture()
 def w():
     owner = get_user_model().objects.create_user("jo", "jo@dimagi.com", "pw", first_name="Jo",

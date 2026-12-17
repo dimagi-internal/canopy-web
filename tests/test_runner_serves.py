@@ -23,7 +23,7 @@ from apps.harness.models import Runner, RunnerAccessToken, RunnerAssignment, Run
 from tests.fixtures.runner_invitations import make_org
 from tests.fixtures.machine_runners import BOX, _approve, _invite, _pair_runners
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("sts", "fresh_cache")]
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("sts")]
 
 
 SEALED = "zks1:eva-sealed"

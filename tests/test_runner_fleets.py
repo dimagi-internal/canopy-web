@@ -46,7 +46,7 @@ from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.runner_fleets import ECDH, FLEETS, GROUP, ROLE, FakeAws, assumed
 from tests.fixtures.runner_invitations import PAIR, PAIR_HTU, _pat_client, _proof, make_org
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fresh_cache")]
+pytestmark = [pytest.mark.django_db]
 
 
 @pytest.fixture

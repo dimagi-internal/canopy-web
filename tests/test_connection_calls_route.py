@@ -16,7 +16,6 @@ from unittest import mock
 import pytest
 import requests
 from cryptography.hazmat.primitives.asymmetric import ec
-from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
@@ -44,15 +43,6 @@ ACCESS = "00D!access_1"
 READ_QUERY = {"method": "GET", "path": "query"}
 WRITE_LEAD = {"method": "PATCH", "path": "sobjects/Lead/*"}
 DECL = {"provider": "salesforce", "as": "viewer", "reads": [READ_QUERY], "writes": [WRITE_LEAD]}
-
-
-@pytest.fixture(autouse=True)
-def _clean():
-    server_tokens._forget_all()
-    cache.clear()
-    yield
-    server_tokens._forget_all()
-    cache.clear()
 
 
 @pytest.fixture

@@ -22,13 +22,6 @@ from apps.host_grants import client_identity, self_host
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture(autouse=True)
-def _clean():
-    cache.clear()
-    yield
-    cache.clear()
-
-
 def _keypair():
     priv = ed25519.Ed25519PrivateKey.generate()
     pem = priv.private_bytes(encoding=serialization.Encoding.PEM,

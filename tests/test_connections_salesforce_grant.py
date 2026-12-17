@@ -20,12 +20,11 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
-from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
 from apps.common.encryption import decrypt_secret, encrypt_secret
-from apps.connections import access_sources, call_service, keeper, server_key, server_tokens, temporary
+from apps.connections import access_sources, call_service, keeper, server_key, temporary
 from apps.connections.models import Connection, TemporaryAccess
 from apps.dynamic_views import services as view_services
 from apps.events.models import Event
@@ -49,15 +48,6 @@ CODE = "function View({ canopy }) { return <div/>; }"
 DECL = {"provider": "salesforce", "as": "viewer", "reads": [{"method": "GET", "path": "query"}],
         "writes": [{"method": "PATCH", "path": "sobjects/Lead/*"}]}
 LEAD = "00Q5g00000AbCdEFGH"
-
-
-@pytest.fixture(autouse=True)
-def _clean():
-    server_tokens._forget_all()
-    cache.clear()
-    yield
-    server_tokens._forget_all()
-    cache.clear()
 
 
 @pytest.fixture

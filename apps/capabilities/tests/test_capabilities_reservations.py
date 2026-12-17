@@ -12,7 +12,6 @@ import time
 import pytest
 from canopy_sdk.jose import new_jti, sign
 from canopy_sdk.keys import generate_private_key, public_jwk, public_pem
-from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
@@ -48,7 +47,6 @@ def _take(c, **extra):
 @pytest.fixture()
 def pool(tenancy, monkeypatch):
     monkeypatch.setattr(aws, "get", _no_aws)
-    cache.clear()
     c = _as(tenancy["owner"])
     assert _publish(c, POOL).status_code == 200
     assert _grant_pool(c).status_code == 200

@@ -48,10 +48,8 @@ def _canopy_web_keys(settings):
     """canopy-web's two RSA keys, the vectors' (as the browser was shown them), and statements naming it allowed."""
     settings.CONNECTIONS_SERVER_STATEMENTS = True
     server_key_rsa.use_software_keys_for_tests(recipient=_rsa_priv("canopy_web"), signer=_rsa_priv("canopy_web_signer"))
-    server_tokens._forget_all()
     yield
     server_key_rsa.use_software_keys_for_tests(None, None)
-    server_tokens._forget_all()
 
 
 def _world() -> tuple[Connection, object]:

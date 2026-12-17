@@ -29,7 +29,6 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture()
 def world():
-    cache.clear()
     me = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=me)
     WorkspaceMembership.objects.create(user=me, workspace=ws, role=WorkspaceMembership.OWNER)

@@ -27,14 +27,6 @@ def stub_aws(monkeypatch, settings):
     monkeypatch.setattr(dns, "_resolve", lambda n, t: ["10 mx.zoho.com."] if t == "MX" else [])
 
 
-@pytest.fixture(autouse=True)
-def _fresh_cache():
-    from django.core.cache import cache
-    cache.clear()
-    yield
-    cache.clear()
-
-
 def _client_error(code="AccessDenied"):
     from botocore.exceptions import ClientError
     return ClientError({"Error": {"Code": code, "Message": "no"}}, "Op")

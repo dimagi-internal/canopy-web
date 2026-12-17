@@ -10,7 +10,6 @@ import datetime as dt
 import uuid
 
 import pytest
-from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
@@ -24,13 +23,6 @@ from tests.fixtures.contact_websocket import _world
 from tests.fixtures.reply_push import HOOK, _arrive, _end, _say
 
 pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture(autouse=True)
-def _clean_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 @pytest.fixture()

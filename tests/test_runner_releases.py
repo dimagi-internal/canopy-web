@@ -59,14 +59,12 @@ class FakeS3:
 
 @pytest.fixture
 def s3(settings, monkeypatch):
-    cache.clear()
     settings.CANOPY_RUNNER_RELEASES_BUCKET = "releases-bucket"
     settings.RUNNER_RELEASES_PREFIX = "runner-releases/"
     settings.RUNNER_CODE_SHA = SHA
     fake = FakeS3()
     monkeypatch.setattr(rel, "_client", lambda: fake)
     yield fake
-    cache.clear()
 
 
 @pytest.fixture

@@ -42,7 +42,7 @@ from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.device_proof import accept_device_proof
 from tests.fixtures.aws_proof import ASSUMED, BODY, ENROLL, ENROLL_HTU, HTU, RESOLVE, ROLE, _active_role, _enroll, _proof
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fresh_cache")]
+pytestmark = [pytest.mark.django_db]
 
 
 # ---- a fake STS -----------------------------------------------------------------------

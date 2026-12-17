@@ -14,7 +14,6 @@ import pytest
 from allauth.account.forms import default_token_generator
 from allauth.account.utils import user_pk_to_url_str
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.test import Client
 
 from apps.passkeys.models import Passkey
@@ -24,20 +23,13 @@ from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.testing import a_user, a_workspace
 from tests.fixtures.password_login import google_sign_in, password_user, sign_in, totp_code
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("_allowlist", "_fresh_rate_limits")]
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("_allowlist")]
 User = get_user_model()
 
 
 @pytest.fixture()
 def _allowlist(settings):
     settings.AUTH_ALLOWED_EMAIL_DOMAIN = "dimagi.com"
-
-
-@pytest.fixture()
-def _fresh_rate_limits():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 def tag(html: str, name: str) -> str:

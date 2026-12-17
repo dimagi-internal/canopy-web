@@ -18,7 +18,6 @@ import pytest
 
 from tests.fixtures.sensitive import vault_key
 from django.contrib.auth.models import User
-from django.core.cache import cache
 from django.db import transaction
 from django.test import Client, RequestFactory
 from django.utils import timezone
@@ -47,11 +46,6 @@ ROW = "patient Amina, HIV+, visit 2026-10-01"
 #: structural rule allows — what a loosened `structural_refusals` would let through.
 LOOSE = {"capabilities": {"ask": {"data": "sensitive", "callers": ["contact", "member"],
                                   "sites": ["labs"], "tools": ["mcp__*canopy-web__*"]}}}
-
-
-@pytest.fixture(autouse=True)
-def _fresh_cache():
-    cache.clear()
 
 
 @pytest.fixture()

@@ -9,7 +9,6 @@ import httpx2
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth.models import User
-from django.core.cache import cache
 from django.test import Client, override_settings
 from starlette.applications import Starlette
 from starlette.routing import Mount
@@ -34,10 +33,8 @@ IFACE = {"capabilities": {
 
 @pytest.fixture
 def self_host_base():
-    cache.clear()
     with override_settings(CANOPY_PUBLIC_BASE_URL=BASE):
         yield
-    cache.clear()
 
 
 @pytest.fixture()

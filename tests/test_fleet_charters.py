@@ -37,7 +37,7 @@ from apps.passkeys.testing import grant_step_up
 from tests.fixtures.runner_fleets import ECDH, FLEETS, FakeAws, approved_fleet, join_as_member, runner_jwk
 from tests.fixtures.runner_invitations import make_org
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fresh_cache")]
+pytestmark = [pytest.mark.django_db]
 
 I1, I2 = "i-0123456789abcdef0", "i-0fedcba9876543210"
 

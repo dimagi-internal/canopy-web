@@ -6,17 +6,9 @@ user's budget is not spent by another's traffic.
 from __future__ import annotations
 
 import pytest
-from django.core.cache import cache
 from django.test import override_settings
 
 from apps.embedding.rate_limit import MintRateLimitError, check_mint_limit
-
-
-@pytest.fixture(autouse=True)
-def _clear_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 @override_settings(EMBED_MINT_LIMIT=3, EMBED_MINT_WINDOW_SECONDS=60)

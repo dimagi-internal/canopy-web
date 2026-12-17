@@ -11,7 +11,6 @@ from allauth.mfa.recovery_codes.internal.auth import RecoveryCodes
 from allauth.mfa.totp.internal.auth import TOTP
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.test import Client
 
 from apps.common.mfa_enforcement import session_needs_second_factor
@@ -20,7 +19,7 @@ from apps.passkeys import services
 from apps.passkeys.models import Passkey, UserVaultKeyset
 from apps.passkeys.testing import SoftAuthenticator
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("_allowlist", "_fresh_rate_limits")]
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("_allowlist")]
 User = get_user_model()
 PASSWORD = "correct-horse-battery-staple-9"
 SKD_SEAL = {"alg": "2skd", "kdf": "pbkdf2-sha256", "i": 650000, "s": "s", "n": "n", "ct": "c"}
@@ -30,13 +29,6 @@ USERS = "/admin/auth/user/"
 @pytest.fixture()
 def _allowlist(settings):
     settings.AUTH_ALLOWED_EMAIL_DOMAIN = "dimagi.com"
-
-
-@pytest.fixture()
-def _fresh_rate_limits():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 @pytest.fixture()

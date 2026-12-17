@@ -19,7 +19,6 @@ from allauth.mfa.recovery_codes.internal.auth import RecoveryCodes
 from allauth.mfa.totp.internal.auth import TOTP
 from django.contrib.auth import get_user_model
 from django.core import mail
-from django.core.cache import cache
 from django.test import Client, RequestFactory
 
 from apps.common.auth_adapter import CustomAccountAdapter, CustomSocialAccountAdapter
@@ -41,20 +40,13 @@ from tests.fixtures.password_login import (
 )
 from tests.token_helpers import bearer_client
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("_allowlist", "_fresh_rate_limits")]
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("_allowlist")]
 User = get_user_model()
 
 
 @pytest.fixture()
 def _allowlist(settings):
     settings.AUTH_ALLOWED_EMAIL_DOMAIN = "dimagi.com"
-
-
-@pytest.fixture()
-def _fresh_rate_limits():
-    cache.clear()  # allauth's rate limits and used-TOTP marks live in the cache
-    yield
-    cache.clear()
 
 
 def give_passkey(user, label: str = "MacBook Touch ID") -> SoftAuthenticator:

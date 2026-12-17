@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 
 from apps.agents.models import Agent
 from apps.canopy_sessions import transcript_ingest as chat_transcript_ingest
@@ -22,13 +21,6 @@ from apps.harness.models import Runner
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-@pytest.fixture(autouse=True)
-def _clean_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 def _world():

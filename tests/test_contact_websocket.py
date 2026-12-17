@@ -13,7 +13,6 @@ does not have — so the smallest correct thing is also the one they need.
 import pytest
 from channels.testing import WebsocketCommunicator
 from django.contrib.auth.models import AnonymousUser
-from django.core.cache import cache
 from django.test import Client
 
 from apps.canopy_sessions.models import Session
@@ -26,13 +25,6 @@ pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.asyncio]
 # A frame that IS coming is built after `accept()`, on the one shared sync thread;
 # under load that can take over channels' 1s default (tests/test_chat_session_consumer.py).
 ARRIVES = 10
-
-
-@pytest.fixture(autouse=True)
-def _clean_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 def _start_session(token, agent_slug="echo"):

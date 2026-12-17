@@ -21,7 +21,7 @@ from tests.fixtures.runner_invitations import INVITES, _pat_client
 from tests.fixtures.runner_invitations import make_org
 from tests.fixtures.machine_runners import BOX, RUNNERS, _approve, _invite, _pair_runners
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("sts", "fresh_cache")]
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("sts")]
 
 
 @pytest.fixture

@@ -23,7 +23,7 @@ from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.aws_proof import _active_role, _proof
 from tests.token_helpers import pat_token
 
-pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fresh_cache")]
+pytestmark = [pytest.mark.django_db]
 
 SESSIONS_HTU = "http://testserver/api/runner-sessions/"
 

@@ -12,7 +12,6 @@ from canopy_sdk import contract
 from canopy_sdk.host import HostConfig, sign_visitor_assertion
 from canopy_sdk.keys import generate_private_key, public_pem
 from django.contrib.auth.models import User
-from django.core.cache import cache
 from django.test import Client
 
 from apps.agents.models import Agent
@@ -30,9 +29,7 @@ EXTRA = "test-flag"
 @pytest.fixture()
 def extra_flag(monkeypatch):
     monkeypatch.setattr(contract, "RUNNER_FLAGS", frozenset(contract.RUNNER_FLAGS | {EXTRA}))
-    cache.clear()
     yield
-    cache.clear()
 
 
 @pytest.fixture()

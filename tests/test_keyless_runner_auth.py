@@ -14,7 +14,6 @@ from channels.routing import URLRouter
 from channels.testing import WebsocketCommunicator
 from cryptography.hazmat.primitives.asymmetric import ec
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
@@ -28,13 +27,6 @@ pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("sts")]
 
 SESSIONS = "/api/runner-sessions/"
 HTU = f"http://testserver{SESSIONS}"
-
-
-@pytest.fixture(autouse=True)
-def _fresh_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 @pytest.fixture

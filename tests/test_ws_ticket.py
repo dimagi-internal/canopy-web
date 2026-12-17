@@ -9,7 +9,6 @@ the token rides a header, good for one socket, for 30 seconds.
 
 import pytest
 from asgiref.sync import sync_to_async
-from django.core.cache import cache
 from django.test import Client
 
 from apps.realtime.channels_auth import RealtimeAuthMiddleware
@@ -19,13 +18,6 @@ from apps.tokens.models import DelegatedToken
 from tests.fixtures.contact_websocket import _contact_token, _world
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
-
-
-@pytest.fixture(autouse=True)
-def _clean_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 async def _scope_after_auth(query: str, path="/ws/canopy-sessions/0b1e3c2a-6f1d-4c8e-9a51-2f3d4e5a6b7c/"):

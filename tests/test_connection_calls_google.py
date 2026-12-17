@@ -14,7 +14,6 @@ from unittest import mock
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
-from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
@@ -230,15 +229,6 @@ J = "application/json"
 URL = "/api/connections/google/request"
 CODE = "function View({ canopy }) { return <div/>; }"
 TOKEN = "ya29.access-token"
-
-
-@pytest.fixture(autouse=True)
-def _clean():
-    server_tokens._forget_all()
-    cache.clear()
-    yield
-    server_tokens._forget_all()
-    cache.clear()
 
 
 @pytest.fixture

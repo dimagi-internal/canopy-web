@@ -14,7 +14,6 @@ import jwt
 import pytest
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
-from django.core.cache import cache
 from django.test import Client
 
 from apps.contacts.models import Contact
@@ -25,13 +24,6 @@ from tests.fixtures.contact_websocket import _world
 
 pytestmark = pytest.mark.django_db
 M = WorkspaceMembership
-
-
-@pytest.fixture(autouse=True)
-def _clean_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 @pytest.fixture()

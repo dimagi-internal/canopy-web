@@ -14,7 +14,6 @@ from canopy_sdk import contract
 from canopy_sdk.jose import sign
 from canopy_sdk.keys import generate_private_key, private_pem, public_jwk, public_pem
 from django.contrib.auth.models import User
-from django.core.cache import cache
 from django.test import override_settings
 
 from apps.embedding import assertions
@@ -23,13 +22,6 @@ from apps.tokens.models import AppCredential
 from apps.workspaces.models import Workspace
 
 pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture(autouse=True)
-def _clean():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 @pytest.fixture(scope="module")

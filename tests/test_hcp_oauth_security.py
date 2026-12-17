@@ -50,12 +50,10 @@ AUTHORIZE = "/api/hcp/oauth/authorize"
 def _on(agent_memory_on, settings):
     """Production's login gate on, internal audience, a clean cache (rate counters and
     pending approvals live there): the same footing as test_hcp_service.py."""
-    from django.core.cache import cache
 
     settings.REQUIRE_AUTH = True
     settings.AUTH_ALLOWED_EMAIL_DOMAIN = "dimagi.com,dimagi-ai.com"
     settings.HCP_SERVICE_AUDIENCE = "internal"
-    cache.clear()
     yield
 
 

@@ -13,7 +13,6 @@ from canopy_sdk import contacts as wire
 from canopy_sdk import site as site_wire
 from canopy_sdk.keys import generate_private_key, public_pem
 from django.contrib.auth.models import User
-from django.core.cache import cache
 from django.test import Client
 
 from apps.contacts.models import Contact
@@ -22,13 +21,6 @@ from apps.tokens.models import AppCredential
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
 pytestmark = pytest.mark.django_db
-
-
-@pytest.fixture(autouse=True)
-def _clear_cache():
-    cache.clear()
-    yield
-    cache.clear()
 
 
 def _site(ws, owner, name="connect-messaging"):

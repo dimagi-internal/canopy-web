@@ -12,10 +12,9 @@ import logging
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
-from django.core.cache import cache
 from django.test import Client
 
-from apps.connections import call_service, calls, declarations, server_key, server_tokens
+from apps.connections import call_service, calls, declarations, server_key
 from apps.connections.calls import NotAllowed
 from apps.connections.models import ConnectionOperation
 from apps.dynamic_views import services as view_services
@@ -259,12 +258,8 @@ def test_a_collection_read_is_one_read_per_id():
 def key():
     k = ec.generate_private_key(ec.SECP256R1())
     server_key.use_software_key_for_tests(k)
-    server_tokens._forget_all()
-    cache.clear()
     yield k
     server_key.use_software_key_for_tests(None)
-    server_tokens._forget_all()
-    cache.clear()
 
 
 @pytest.fixture
