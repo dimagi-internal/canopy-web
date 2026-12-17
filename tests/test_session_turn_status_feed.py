@@ -211,10 +211,10 @@ def test_the_frame_reaches_an_ag_ui_client():
 # -- the sweep, and what it must not cost -------------------------------------
 
 def test_the_sweep_is_throttled_across_the_fleet(monkeypatch):
-    """It rides `sessions_reported`, which EVERY runner fires every ~10s, and
-    each run costs a `turn_reach` fleet query per unfinished session. Without
-    a shared lock that is N scans per 10s for a signal — a laptop closing —
-    that nobody needs answered faster than this."""
+    """It runs on every web process's clock (`ticks`), and each run costs a
+    `turn_reach` fleet query per unfinished session. Without a shared lock that is
+    one scan per process per interval for a signal — a laptop closing — that nobody
+    needs answered faster than this."""
     from django.core.cache import cache
 
     from apps.canopy_sessions import status_feed
@@ -447,3 +447,15 @@ def test_a_failure_reaches_someone_already_watching_the_session_it_ran_in(monkey
 
     [status] = _statuses(sent, session)
     assert status["detail"] == "Aborted by canopy: because."
+
+
+def test_the_sweep_is_off_the_runners_report():
+    """A runner's ~10s session report must not pay for the whole fleet's status
+    re-derivation: both sweeps are clock jobs, and the report signal runs neither."""
+    from apps.common import ticks
+    from apps.harness.signals import sessions_reported
+
+    assert {"canopy_sessions.turn_status_sweep", "slack.status_sweep"} <= set(ticks._JOBS)
+    names = {getattr(r[1](), "__module__", "") + "." + getattr(r[1](), "__name__", "")
+             for r in sessions_reported.receivers}
+    assert not any(n.endswith("._status_sweep") for n in names), names

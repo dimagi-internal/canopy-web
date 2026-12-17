@@ -12,7 +12,6 @@ from django.dispatch import receiver
 
 from apps.harness import sensitivity
 from apps.harness.signals import (
-    sessions_reported,
     transcript_rows_streamed,
     turn_events_appended,
     turn_status_changed,
@@ -94,19 +93,6 @@ def _queued_on_transcript(sender, session, rows, **kwargs):
         import logging
 
         logging.getLogger(__name__).exception("queued-list push failed on transcript stream")
-
-
-@receiver(sessions_reported, dispatch_uid="chat_turn_status_sweep")
-def _status_sweep(sender, runner, **kwargs):
-    """A runner died and cannot say so. Found on other runners' reports."""
-    from .status_feed import sweep
-
-    try:
-        sweep()
-    except Exception:  # noqa: BLE001 — never break a runner's report over a status
-        import logging
-
-        logging.getLogger(__name__).exception("turn-status sweep failed")
 
 
 # --- lifecycle events ----------------------------------------------------------

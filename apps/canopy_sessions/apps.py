@@ -29,6 +29,12 @@ class CanopySessionsConfig(AppConfig):
         ticks.register("canopy_sessions.forget_idle_sensitive_pages", _forget_idle_sensitive_pages, 60)
         # A private conversation's file is held for its agent no longer than its turn's words.
         ticks.register("canopy_sessions.private_attachments", _sweep_private_attachments, 60)
+        # The clock for the one change nothing reports: a runner that died. Off-request:
+        # it re-derives every unfinished turn's reach, which on a runner's ~10s report
+        # was most of that report's queries. It keeps its own fleet-wide lock.
+        from .status_feed import SWEEP_EVERY_SECONDS, sweep  # noqa: PLC0415 — ready(): app registry loaded
+
+        ticks.register("canopy_sessions.turn_status_sweep", sweep, SWEEP_EVERY_SECONDS, dedupe=False)
         # An upload no send ever claimed (`manage.py sweep_orphaned_attachments` by hand).
         ticks.register("canopy_sessions.orphaned_attachments", _sweep_orphaned_attachments, 60 * 60)
 

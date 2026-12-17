@@ -63,7 +63,7 @@
 "apps/canopy_sessions/send_paths.py" = ["PLC0415"]  # 1
 "apps/canopy_sessions/serializers.py" = ["PLC0415"]  # 2
 "apps/canopy_sessions/services.py" = ["PLC0415"]  # 9
-"apps/canopy_sessions/signals.py" = ["PLC0415"]  # 7
+"apps/canopy_sessions/signals.py" = ["PLC0415"]  # 5
 "apps/canopy_sessions/status_feed.py" = ["PLC0415"]  # 7
 "apps/canopy_sessions/transcript_ingest.py" = ["PLC0415"]  # 9
 "apps/canopy_sessions/transcript_read.py" = ["PLC0415"]  # 5
@@ -264,7 +264,7 @@
 "apps/slack/relay.py" = ["PLC0415"]  # 21
 "apps/slack/services.py" = ["PLC0415"]  # 24
 "apps/slack/share.py" = ["PLC0415"]  # 11
-"apps/slack/signals.py" = ["PLC0415"]  # 10
+"apps/slack/signals.py" = ["PLC0415"]  # 9
 "apps/slack/status.py" = ["PLC0415"]  # 11
 "apps/slack/views.py" = ["PLC0415"]  # 6
 "apps/slack/views_auth.py" = ["PLC0415"]  # 1

@@ -1691,16 +1691,18 @@ def test_the_runner_coming_back_is_pinged_and_the_line_recovers(slack, linked, h
     assert len(_pings(slack, "went offline while")) == 2
 
 
-def test_the_sweep_rides_other_runners_reports(slack, linked, hal, alice, cloud,
+def test_the_sweep_runs_on_the_off_request_clock(slack, linked, hal, alice, cloud,
                                                django_capture_on_commit_callbacks):
     from django.core.cache import cache
 
-    from apps.harness.signals import sessions_reported
+    from apps.common import ticks
 
     runner, _turn = _claimed(slack, hal, alice, django_capture_on_commit_callbacks)
     _lapse(runner)
     cache.delete(slack_status.SWEEP_LOCK)
-    sessions_reported.send(sender=Runner, runner=cloud)       # the cloud box's routine report
+    job = ticks._JOBS["slack.status_sweep"]                   # canopy-web's off-request clock
+    job.last_run = float("-inf")
+    assert ticks.run_job(job)
     assert _pings(slack, "went offline while")
 
 
