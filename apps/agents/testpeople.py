@@ -15,6 +15,13 @@ its membership and its marker are `apps/workspaces/testpeople.py`; this module a
   never leaves `create`. The token lapses with the test person.
 * **Delete** revokes its tokens, takes the vault entry out, and removes the account
   (`workspaces.testpeople.remove`). Expiry does the same, from a tick.
+* **Adopting an existing account** (`check_adoptable`, `adopt`). An agent acting for a workspace
+  admin ASKS (`POST /api/workspaces/{slug}/test-people/adopt`), which files an approval
+  (`apps/approvals/kinds/test_account_adopt.py`); a workspace OWNER who administers the agent
+  approves it with a passkey touch made for that request, and only then is the account marked and
+  a token for it sealed into the agent's vault. Never the account itself approving. Renewing is the
+  agent's own act, as for a made test person. Delete and expiry RELEASE an adopted account (tokens
+  and vault entry gone, the account and its memberships kept), never delete it.
 """
 from __future__ import annotations
 
@@ -109,31 +116,86 @@ def create(*, workspace: Workspace, caller, email: str, role: str, scope, vault_
     return tp
 
 
+def check_adoptable(*, workspace: Workspace, user, vault_name: str, agent: Agent) -> str:
+    """Everything adopting `user` for `agent` needs, short of the approval: the workspace rails
+    (`workspaces.testpeople.check_adoptable`), never an agent's login, mailbox or owner, and a
+    free, well-formed vault name in a vault someone can open. Returns the vault name."""
+    wtp.check_adoptable(workspace, user)
+    if Agent.objects.filter(user_id=user.pk).exists() or Agent.objects.filter(email__iexact=user.email).exists():
+        raise Refused(f"{user.email} is an agent's login or mailbox: never a test account", 409)
+    if Agent.objects.filter(owner_id=user.pk).exists():
+        raise Refused(f"{user.email} owns an agent: never a test account", 403)
+    vault_name = (vault_name or "").strip()
+    if not VAULT_NAME.match(vault_name):
+        raise Refused("vault_name must look like an environment variable: A-Z, 0-9 and _, starting with a letter")
+    if AgentCredential.objects.filter(agent=agent, name=vault_name).exists():
+        raise Refused(f"{agent.slug}'s vault already holds {vault_name}: a test account's token never replaces "
+                      "a value; pick another name", 409)
+    if not zk_seal.recipients_for(agent):
+        raise Refused(f"nobody can open {agent.slug}'s vault yet, so its token would have nowhere to go", 409)
+    return vault_name
+
+
+def adopt(*, workspace: Workspace, user, approver, agent: Agent, vault_name: str,
+          expires_in_days: int | None = None) -> TestPerson:
+    """Mark `user` as `agent`'s test account and seal a token for it into the agent's vault, as the
+    APPROVER (a workspace owner who administers the agent, `kinds/test_account_adopt.py`). All or nothing."""
+    vault_name = check_adoptable(workspace=workspace, user=user, vault_name=vault_name, agent=agent)
+    try:
+        with transaction.atomic():
+            tp = wtp.adopt(workspace=workspace, user=user, by=approver, days=expires_in_days,
+                           agent_slug=agent.slug, vault_name=vault_name)
+            raw, _token = PersonalToken.create_for_user(
+                user=user, label=_label(tp), ttl=tp.expires_at - timezone.now())
+            set_agent_credentials(agent, {vault_name: raw}, user=approver, add_only=True)
+            del raw
+            tp.vault_value_sha = _sha(AgentCredential.objects.get(agent=agent, name=vault_name).value_zk)
+            tp.save(update_fields=["vault_value_sha"])
+    except (IntegrityError, ValueError, ZkError) as exc:
+        raise Refused(f"could not adopt the test account: {exc}", 409) from exc
+    return tp
+
+
 def _sha(value: str) -> str:
     return hashlib.sha256((value or "").encode()).hexdigest()
 
 
-def _revoke_tokens(user) -> None:
-    PersonalToken.objects.filter(user=user, revoked_at__isnull=True).update(revoked_at=timezone.now())
+def _label(tp: TestPerson) -> str:
+    return f"adopted test account for {tp.agent_slug}"
+
+
+def _tokens(tp: TestPerson):
+    """The test account's live tokens: all of a made one's; of an adopted one, only those adopting
+    it minted (the account may hold others, which are not the test's to touch)."""
+    qs = PersonalToken.objects.filter(user=tp.user, revoked_at__isnull=True)
+    return qs.filter(label=_label(tp)) if tp.adopted else qs
+
+
+def _revoke_tokens(tp: TestPerson) -> None:
+    _tokens(tp).update(revoked_at=timezone.now())
 
 
 def renew(tp: TestPerson, days: int | None = None) -> TestPerson:
     """Push the expiry out, and its tokens' with it."""
     tp = wtp.renew(tp, days)
-    PersonalToken.objects.filter(user=tp.user, revoked_at__isnull=True).update(expires_at=tp.expires_at)
+    _tokens(tp).update(expires_at=tp.expires_at)
     return tp
 
 
 def remove(tp: TestPerson, *, by=None) -> None:
-    """Revoke its tokens, take its token out of the agent's vault, and remove the account."""
+    """Revoke its tokens, take its token out of the agent's vault, and remove the account — or,
+    for an adopted one, release it (the account and its memberships stay)."""
     with transaction.atomic():
-        _revoke_tokens(tp.user)
+        _revoke_tokens(tp)
         if tp.agent_slug and tp.vault_name and tp.vault_value_sha:
             # Only while it is still this test person's token: a value written there since stays.
             for cred in AgentCredential.objects.filter(agent__slug=tp.agent_slug, name=tp.vault_name):
                 if _sha(cred.value_zk) == tp.vault_value_sha:
                     cred.delete()
-        wtp.remove(tp, by=by)
+        if tp.adopted:
+            wtp.release(tp)
+        else:
+            wtp.remove(tp, by=by)
 
 
 def sweep_expired() -> int:

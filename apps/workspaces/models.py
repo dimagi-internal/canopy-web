@@ -452,6 +452,13 @@ class TestPerson(models.Model):
     account that is never an existing one. Marked here so every reader can leave it out: no
     notifications, coaching or learning, no analytics facts, labelled "Test" on the members list.
     It lapses at `expires_at` unless renewed (the `workspaces.testpeople` tick deletes it).
+
+    An ADOPTED test account (`adopted`) is an existing account a workspace owner approved, with a
+    passkey, as an agent's test account (`apps/agents/testpeople.py::adopt`) — a real Google
+    account on the workspace's own domain, say, so invite and Google sign-in can be tested. It is
+    marked the same way, but it still signs in with Google, accepts invites and gets email (its
+    mail is the agent's), and lapsing or deleting it only RELEASES it: its tokens and vault entry
+    go, the account and its memberships stay.
     See docs/architecture/access.md § Getting into a workspace."""
 
     __test__ = False  # not a pytest class, whatever its name
@@ -466,6 +473,8 @@ class TestPerson(models.Model):
     vault_name = models.CharField(max_length=200, blank=True, default="")
     #: sha256 of the sealed value written: delete takes the vault entry out only while it is still this one.
     vault_value_sha = models.CharField(max_length=64, blank=True, default="")
+    #: An existing account adopted as a test account (an owner's passkey approval), not one made here.
+    adopted = models.BooleanField(default=False)
     created_at = models.DateTimeField(default=timezone.now)
     expires_at = models.DateTimeField()
 
@@ -478,3 +487,11 @@ def is_test_person(user) -> bool:
     (invites, the sign-in gates); everyone else asks `testpeople.is_test`."""
     pk = getattr(user, "pk", None)
     return bool(pk) and TestPerson.objects.filter(user_id=pk).exists()
+
+
+def is_made_test_person(user) -> bool:
+    """Is `user` a test person canopy MADE (not an adopted account)? The sign-in, invite and
+    access-request gates ask this: a made one is signed in to only by its token, while an
+    adopted one is a real account whose Google sign-in and invites are what is being tested."""
+    pk = getattr(user, "pk", None)
+    return bool(pk) and TestPerson.objects.filter(user_id=pk, adopted=False).exists()

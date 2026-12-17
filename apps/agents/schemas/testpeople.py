@@ -36,5 +36,7 @@ class TestPersonOut(StrictModel):
     scope: dict = {}
     agent: str = ""
     vault_name: str = ""
+    #: An existing account adopted as a test account (released, never deleted, when it ends).
+    adopted: bool = False
     created_at: dt.datetime
     expires_at: dt.datetime

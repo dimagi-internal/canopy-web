@@ -44,6 +44,10 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   (`cards.url`); `POST /api/approvals/` refuses to file one; it reaches them whatever their
   approval-card preference (`delivery.deliver`). `Kind.lapsed` closes one whose ask is over (the turn
   ended) and `Kind.closed` carries a decline, withdrawal or expiry back to its own record.
+- **Some kinds are filed only by their own route** (`Kind.own_route`): `workspace.test_account.adopt` is filed by
+  `POST /api/workspaces/{slug}/test-people/adopt`, which checks who is asking and for which agent's vault; the
+  generic `POST /api/approvals/` refuses it. A workspace owner who administers the agent approves it with a passkey
+  ([access.md](access.md) § Getting into a workspace).
 - **Superseded, not left pending.** When someone with the authority to take a request's action
   takes it directly, the request is closed by `services.supersede`: `cancelled`, result
   `{"superseded": true}`, a comment naming who acted, and no authority asked of them (the route

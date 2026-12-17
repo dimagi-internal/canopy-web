@@ -336,6 +336,7 @@ from apps.agents.api_aws_sealed import keys_router as aws_sealed_keys_router  # 
 from apps.agents.api_aws_sealed import router as agent_aws_sealed_router  # noqa: E402
 from apps.approvals.api_aws_roles import router as agent_aws_roles_router  # noqa: E402
 from apps.approvals.api_credential_changes import router as agent_credential_changes_router  # noqa: E402
+from apps.approvals.api_test_accounts import router as test_account_adopt_router  # noqa: E402
 from apps.agents.api_engagement import router as engagement_router  # noqa: E402
 from apps.agents.api_fleet import router as fleet_tasks_router  # noqa: E402
 from apps.agents.api_tasks import router as workspace_tasks_router  # noqa: E402
@@ -516,6 +517,8 @@ api.add_router("/agents", agent_access_list_router)
 api.add_router("/agents", agent_answering_router)
 api.add_router("/workspaces", agent_defaults_router)
 api.add_router("/workspaces", agent_roles_router)
+# Before test_people_router: its `test-people/{user_id}` would otherwise claim `test-people/adopt`.
+api.add_router("/workspaces", test_account_adopt_router)  # adopt an existing account as a test account
 api.add_router("/workspaces", test_people_router)  # test people: logins to test a workspace with
 api.add_router("/agents", agent_turns_router)
 api.add_router("/agents", agent_skills_router)

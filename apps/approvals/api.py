@@ -109,7 +109,7 @@ def file_approval(request: HttpRequest, payload: ApprovalFileIn):
     agent = Agent.objects.filter(user=request.user).first()
     try:
         kind, params = kinds.parse(payload.kind, payload.params)
-        if kind.personal:
+        if kind.personal or kind.own_route:
             raise kinds.KindError(f"{kind.slug} is filed by its own route, never here")
         # Before anything is described: what is wrong with a request tells of what it names.
         _named_is_visible(request, params)

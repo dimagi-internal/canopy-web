@@ -7305,6 +7305,38 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/workspaces/{slug}/test-people/adopt": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Ask to adopt an existing account as the agent's test account (an owner approves)
+         * @description Ask to drive an EXISTING account as this agent's test account — a real Google account on the
+         *     workspace's own domain, say, so invite acceptance and Google sign-in can be tested, e.g.
+         *     `{"email": "test-household@marshellis.com", "vault_name": "HOUSEHOLD_TEST_CANOPY_PAT", "reason": "..."}`.
+         *
+         *     Refused up front unless the account is at an address on one of the workspace's VERIFIED
+         *     canopy-hosted mail domains, is a member of this workspace only and only as `app_member`,
+         *     `viewer` or `editor`, is not staff, an agent's login or mailbox, or an agent's owner, and is not
+         *     already a test account. Files an approval (`approval_url`) that a workspace OWNER who also
+         *     administers the agent approves with a passkey; approving marks the account a test account and
+         *     seals a token for it into the agent's vault under `vault_name` (never returned). The agent renews
+         *     it with `POST .../test-people/{user_id}/renew`; deleting or lapsing it releases it and never
+         *     deletes the account. A workspace admin, or an agent whose own login is one, with a session or a
+         *     personal access token (a caller, act-as or OAuth token is refused).
+         */
+        readonly post: operations["adopt_test_account"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/workspaces/{slug}/test-people/": {
         readonly parameters: {
             readonly query?: never;
@@ -7375,7 +7407,8 @@ export interface paths {
         /**
          * Delete a test person
          * @description Revokes its tokens, takes its token out of the agent's vault, removes it from the workspace
-         *     and ends the account.
+         *     and ends the account. An ADOPTED test account is released instead: the tokens adopting it
+         *     minted are revoked and its vault entry goes; the account and its memberships stay.
          */
         readonly delete: operations["delete_test_person"];
         readonly options?: never;
@@ -37239,6 +37272,48 @@ export interface components {
             /** Permissions */
             readonly permissions?: readonly string[] | null;
         };
+        /** AdoptTestAccountOut */
+        readonly AdoptTestAccountOut: {
+            /** Approval Id */
+            readonly approval_id: number;
+            /** Approval Url */
+            readonly approval_url: string;
+            /** Status */
+            readonly status: string;
+            /** User Id */
+            readonly user_id: number;
+            /** Email */
+            readonly email: string;
+            /** Agent */
+            readonly agent: string;
+            /** Vault Name */
+            readonly vault_name: string;
+            /** Expires At */
+            readonly expires_at?: string | null;
+        };
+        /**
+         * AdoptTestAccountIn
+         * @description The existing account to adopt (by address), the name its token goes under in the agent's vault,
+         *     and why. A person filing it names the agent (one they administer) in `agent`.
+         */
+        readonly AdoptTestAccountIn: {
+            /** Email */
+            readonly email: string;
+            /** Vault Name */
+            readonly vault_name: string;
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+            /** Expires In Days */
+            readonly expires_in_days?: number | null;
+            /**
+             * Reason
+             * @description Why the agent needs this account, in your own words. Shown to the approver.
+             */
+            readonly reason: string;
+        };
         /**
          * TestPersonOut
          * @description A test person. Its token is never shown: it is in `agent`'s vault under `vault_name`.
@@ -37267,6 +37342,11 @@ export interface components {
              * @default
              */
             readonly vault_name: string;
+            /**
+             * Adopted
+             * @default false
+             */
+            readonly adopted: boolean;
             /**
              * Created At
              * Format: date-time
@@ -75909,6 +75989,32 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["AgentRoleOut"];
+                };
+            };
+        };
+    };
+    readonly adopt_test_account: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AdoptTestAccountIn"];
+            };
+        };
+        readonly responses: {
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AdoptTestAccountOut"];
                 };
             };
         };

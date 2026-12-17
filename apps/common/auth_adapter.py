@@ -15,7 +15,7 @@ from django.shortcuts import render
 from django.urls import reverse
 
 from apps.workspaces.login_gate import email_admitted_outside_domain
-from apps.workspaces.models import is_test_person
+from apps.workspaces.models import is_made_test_person
 
 from .auth_domains import allowed_email_domains, email_in_allowlist, must_sign_in_with_google
 from .client_ip import client_ip
@@ -90,9 +90,10 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
 
     def pre_social_login(self, request, sociallogin):
         email = (sociallogin.account.extra_data.get("email") or "").strip().lower()
-        if email and is_test_person(get_user_model().objects.filter(email__iexact=email).first()):
-            # A test person (apps/workspaces/testpeople.py) is signed in to only by its token: a
-            # Google account at its address is never let in as it.
+        if email and is_made_test_person(get_user_model().objects.filter(email__iexact=email).first()):
+            # A test person canopy made (apps/workspaces/testpeople.py) is signed in to only by its
+            # token: a Google account at its address is never let in as it. An ADOPTED test account
+            # is a real Google account, and its Google sign-in is what is being tested.
             self._refuse(request, sociallogin, email)
         admitted_outside_domain = False
         if not email_in_allowlist(email):

@@ -8,7 +8,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import Workspace, WorkspaceInvite, WorkspaceMembership, generate_invite_token, is_test_person
+from .models import Workspace, WorkspaceInvite, WorkspaceMembership, generate_invite_token, is_made_test_person
 from .services import _grant
 
 INVITE_TTL_DAYS = 14
@@ -150,8 +150,9 @@ def accept_invite(*, token: str, user) -> tuple[Workspace, str]:
         raise InviteError("expired")
     if inv.email and mailbox_key(getattr(user, "email", "")) != mailbox_key(inv.email):
         raise InviteError("email_mismatch")
-    if is_test_person(user):
-        # A test person never joins anything by invite: it is made where it is (testpeople.py).
+    if is_made_test_person(user):
+        # A test person canopy made never joins anything by invite: it is made where it is
+        # (testpeople.py). An adopted test account does: its invite is what is being tested.
         raise InviteError("email_mismatch")
     m = _grant(inv.workspace, user, inv.role, invited_by=inv.invited_by,
                scope=inv.scope if inv.role == WorkspaceMembership.GUEST else None)
@@ -251,8 +252,9 @@ def pending_invites_for(email: str) -> list[WorkspaceInvite]:
 
 
 def pending_invites_for_user(user) -> list[WorkspaceInvite]:
-    """`pending_invites_for` the user's address, and none for a test person, who joins nothing by invite."""
-    return [] if is_test_person(user) else pending_invites_for(user.email)
+    """`pending_invites_for` the user's address, and none for a test person canopy made, who joins
+    nothing by invite (an adopted test account does)."""
+    return [] if is_made_test_person(user) else pending_invites_for(user.email)
 
 
 def _unactioned_invites_for(email: str) -> list[WorkspaceInvite]:

@@ -202,6 +202,26 @@ def _self_app() -> AppCredential | None:
     return embed_apps.self_app()
 
 
+def _test_account_session(request: HttpRequest) -> bool:
+    """A browser session minted from a TEST ACCOUNT's token (`POST /api/debug/mint-session/`, a
+    `TestPerson`, made or adopted): the way an agent drives the account's pages in a real browser.
+    It may use canopy's own panel as the account. The panel token reaches only what the account's
+    own token already does (a test account holds no vault key, so no sealed words), and the agent
+    holding that token is who stands behind the account; every other minted session stays refused.
+    A bearer or MCP call is never one: only a cookie session carrying the minted marker."""
+    from apps.common.views_debug import DEBUG_SESSION_MARKER  # noqa: PLC0415 — loads the session store
+    from apps.workspaces.models import is_test_person  # noqa: PLC0415 — loads the model registry, as above
+
+    if getattr(request, "auth_method", None) or getattr(request, "via_mcp", False):
+        return False
+    session = getattr(request, "session", None)
+    try:
+        minted = bool(session is not None and session.get(DEBUG_SESSION_MARKER))
+    except Exception:  # noqa: BLE001 — an unreadable session is nobody's
+        return False
+    return minted and is_test_person(getattr(request, "user", None))
+
+
 @embed_router.get("/self", response=EmbedSelfOut,
                   summary="Whether canopy-web offers the widget on its own pages")
 @gate("authenticated")
@@ -217,7 +237,7 @@ def embed_self(request: HttpRequest) -> EmbedSelfOut:
     # session by design, so offering the button there only led to a 403 on click.
     from apps.common.views_debug import is_machine  # noqa: PLC0415 — loads the session store
 
-    app = None if is_machine(request) else _self_app()
+    app = None if is_machine(request) and not _test_account_session(request) else _self_app()
     return EmbedSelfOut(
         enabled=app is not None,
         app=app.name if app else "",
@@ -284,8 +304,10 @@ def embed_self_token(request: HttpRequest, page: str = "", workspace: str = "", 
     # one from a PAT would read a sensitive conversation through an AI's route.
     from apps.common.views_debug import is_machine  # noqa: PLC0415 — loads the session store
 
+    # The one minted session that may: a TEST ACCOUNT's (`_test_account_session`), so an agent can
+    # drive the panel as its test account the way a member would.
     if (request.META.get("HTTP_AUTHORIZATION") or getattr(request, "delegated_app", None)
-            or getattr(request, "via_mcp", False) or is_machine(request)):
+            or getattr(request, "via_mcp", False) or (is_machine(request) and not _test_account_session(request))):
         raise ProblemError(403, "Sign in to canopy in a browser to use its panel",
                            type_=TYPE_FORBIDDEN,
                            detail="This token is minted for a browser session only, "
