@@ -41,6 +41,7 @@ gives that a session is over.
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -221,7 +222,8 @@ def check_read_schema(db_path: str) -> tuple[list[str], list[str]]:
 
 def task_state(db_path: str, name: str) -> str:
     """READ-ONLY: is the emdash task `name` live, archived, or absent in THIS account's
-    emdash? Returns "live" | "archived" | "absent" | "unknown".
+    emdash? Returns "live" | "archived" | "absent" | "orphaned" | "unknown"
+    ("orphaned": open in emdash, but its worktree folder no longer exists).
 
     This is the source of truth for the session-reuse decision, because the DOM is not:
     emdash VIRTUALIZES the sidebar, so a task scrolled out of view isn't in the page at
@@ -242,16 +244,33 @@ def task_state(db_path: str, name: str) -> str:
     try:
         with _db(db_path) as conn:
             row = conn.execute(
-                "SELECT archived_at FROM tasks WHERE name=?"
+                "SELECT id, archived_at FROM tasks WHERE name=?"
                 f"{_not_deleted(conn, 'tasks', 'tasks')} "
                 "ORDER BY created_at DESC LIMIT 1",
                 (name,),
             ).fetchone()
+            if row is None:
+                return "absent"
+            if row["archived_at"]:
+                return "archived"
+            try:
+                cwd = conn.execute(
+                    "SELECT cv.cwd AS cwd FROM conversations cv WHERE cv.task_id=? "
+                    "AND cv.cwd IS NOT NULL ORDER BY " + _conv_order(conn, "cv")
+                    + " DESC LIMIT 1",
+                    (row["id"],),
+                ).fetchone()
+            except sqlite3.Error:
+                cwd = None  # no worktree answer: the task is still live, never "unknown"
     except sqlite3.Error:
         return "unknown"
-    if row is None:
-        return "absent"
-    return "archived" if row["archived_at"] else "live"
+    # "orphaned": emdash lists the task as open, but the worktree it runs in is gone
+    # from disk (a cleanup removed the folder under a live session). Typing into it
+    # delivers nothing: the composer looks idle and empty and every retype vanishes,
+    # so callers treat it as gone and open a fresh session instead.
+    if cwd is not None and cwd["cwd"] and not os.path.isdir(cwd["cwd"]):
+        return "orphaned"
+    return "live"
 
 
 def _agent_statuses(conn: sqlite3.Connection) -> dict[str, str]:

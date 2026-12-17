@@ -868,6 +868,11 @@ def _not_created(cfg, task: str, *, timeout: float = 10.0, poll: float = 0.5) ->
         time.sleep(poll)
 
 
+# emdash.task_state values that mean "the linked session cannot take a message":
+# create a fresh one and rehydrate it, never type into it.
+_GONE_STATES = ("absent", "archived", "orphaned")
+
+
 def _resolve_transcript_path(target: str, task: str, *, emdash_db: str | None = None):
     home = Path.home()
     return transcript.resolve_transcript(
@@ -1188,7 +1193,7 @@ def execute_chat_turn(cfg, client, runner_id: str, turn: dict, cancel_check=None
     if host is not None:
         task = host.task
     pre_send = None  # (transcript path, byte offset) taken just before a reuse send
-    if task and emdash.task_state(cfg.emdash_db, task) in ("absent", "archived"):
+    if task and emdash.task_state(cfg.emdash_db, task) in _GONE_STATES:
         task = None  # the linked emdash session is gone — create a fresh one
 
     # The stop arrived before we typed anything. Deliver NOTHING — the cheapest and
@@ -1485,7 +1490,7 @@ def execute_turn(cfg, client, runner_id: str, turn: dict, cancel_check=None) -> 
         # it duplicated live sessions. See emdash.task_state. "unknown" = no truth
         # available, so we defer to CDP rather than wedge every turn.
         state = emdash.task_state(cfg.emdash_db, task)
-        if state in ("absent", "archived"):
+        if state in _GONE_STATES:
             logger.warning("reuse: task '%s' is %s per emdash's DB (agent=%s) — creating "
                            "fresh + rehydrating", task, state, agent)
             client.post_events(turn_id, [{"kind": "status",

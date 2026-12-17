@@ -395,3 +395,44 @@ def test_a_pre_1_2_emdash_is_not_reported_as_drifted(old_db):
     problems, older = check_read_schema(old_db)
     assert problems == []
     assert any("deleted_at" in o for o in older)
+
+
+def _with_cwd(db: str, task: str, cwd: str) -> None:
+    conn = sqlite3.connect(db)
+    if "cwd" not in [r[1] for r in conn.execute("PRAGMA table_info(conversations)")]:
+        conn.execute("ALTER TABLE conversations ADD COLUMN cwd TEXT")
+    tid = conn.execute("SELECT id FROM tasks WHERE name=?", (task,)).fetchone()[0]
+    conn.execute("INSERT INTO conversations (id, task_id, cwd) VALUES (?, ?, ?)",
+                 (str(uuid.uuid4()), tid, cwd))
+    conn.commit()
+    conn.close()
+
+
+def _open_task(db: str, name: str) -> None:
+    conn = sqlite3.connect(db)
+    conn.execute("INSERT INTO tasks (id, project_id, name, status) VALUES (?, 'proj-1', ?, 'x')",
+                 (str(uuid.uuid4()), name))
+    conn.commit()
+    conn.close()
+
+
+def test_task_state_orphaned_when_its_worktree_was_deleted(db, tmp_path):
+    """Investigation 66: a disk cleanup removed the worktree under a live session; the
+    runner typed two messages into it and both vanished. A gone folder is not live."""
+    _open_task(db, "c-gone-1b54")
+    _with_cwd(db, "c-gone-1b54", str(tmp_path / "removed-worktree"))
+    assert task_state(db, "c-gone-1b54") == "orphaned"
+
+
+def test_task_state_live_when_its_worktree_exists(db, tmp_path):
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    _open_task(db, "c-here-e8aa")
+    _with_cwd(db, "c-here-e8aa", str(wt))
+    assert task_state(db, "c-here-e8aa") == "live"
+
+
+def test_task_state_live_when_conversations_has_no_cwd_column(db):
+    """An emdash without `conversations.cwd` cannot say; that is live, never unknown."""
+    _open_task(db, "c-old-schema")
+    assert task_state(db, "c-old-schema") == "live"

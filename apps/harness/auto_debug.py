@@ -401,7 +401,16 @@ def _came_back_ask(inv, agent_slug: str, runner_name: str) -> str:
                 return f"It came back {where} after it was marked resolved with nothing fixed. Still needed: {still}"
             return (f"It came back {where} after it was marked resolved with nothing fixed, "
                     f"and no cause was recorded. Fix the cause, or say why it is expected.")
-    return f"It came back {where} after it was resolved: {resolution or 'no note'}"
+    # Lead with THIS failure: when, and what it said. The resolution is history; on
+    # its own it reads as an old alert re-sent. The ask is clipped at ASK_MAX, so
+    # what is new goes first.
+    when = inv.last_seen.strftime("%d %b %H:%M UTC").lstrip("0") if inv.last_seen else "just now"
+    now_said = _SPACE.sub(" ", inv.sample_note or "").strip()
+    earlier = ""
+    if inv.resolved_at:
+        earlier = f" (resolved {inv.resolved_at.strftime('%d %b').lstrip('0')})"
+    return (f"It came back {where} at {when}: {now_said or 'no note'} "
+            f"Last time{earlier}: {resolution or 'no note'}")
 
 
 def _with_person(inv, person, ask: str) -> None:
