@@ -108,7 +108,9 @@ test.describe('chat with a runner', () => {
     await expect(page.getByTestId('pending-reply')).toBeVisible({ timeout: 15_000 })
     await page.getByRole('button', { name: 'Stop' }).click()
     await expect(page.getByTestId('pending-reply')).toHaveCount(0, { timeout: 15_000 })
-    await expect.poll(async () => (await api(page, 'GET', `/api/canopy-sessions/${id}`)).turn_status.state,
+    // Stop hides the pending line at once, before the server has made the turn the send asked for:
+    // until it has, `turn_status` is null. A throw in a poll's callback ends the poll, so read it with `?.`.
+    await expect.poll(async () => (await api(page, 'GET', `/api/canopy-sessions/${id}`)).turn_status?.state,
       { timeout: 15_000 }).toBe('cancelled')
     await expect(page.getByTestId('pending-reply')).toHaveCount(0)
   })

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The Security card: one card with You / Your runners /
 // Your agents, and the person's ONE recovery code — made once, used to get back in.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 const vault = vi.hoisted(() => ({ getKeyset: vi.fn(), putKeyset: vi.fn(), getZkState: vi.fn() }))
@@ -11,10 +11,21 @@ vi.mock('@/api/passkeys', () => passkeys)
 vi.mock('@/api/agents', () => ({ listAgents: vi.fn(async () => ({ items: [] })), getAgentCredentialStatus: vi.fn() }))
 const prf = vi.hoisted(() => ({ assertWithPrf: vi.fn(), browserSupportsPrf: vi.fn(async () => true) }))
 vi.mock('@/vault/prf', async (orig) => ({ ...(await orig<typeof import('@/vault/prf')>()), ...prf }))
+// Setting up makes an RSA-4096 key, which takes from a tenth of a second to several on a loaded
+// CI runner: past the wait for the recovery code. One is made for the whole file, before any test
+// (as in vault/flows.test.tsx), and handed to every flow, so each is timed by what it tests.
+const rsaFixture = vi.hoisted(() => ({ key: null as unknown }))
+vi.mock('@/vault/keysetV3', async (orig) => {
+  const actual = await orig<typeof import('@/vault/keysetV3')>()
+  return { ...actual, generateRsaKey: async () => (rsaFixture.key ??= await actual.generateRsaKey()) }
+})
 
 const zk = await import('@/vault/zk')
 const { SecurityCard } = await import('./SecurityCard')
 const { AuthContext } = await import('@/auth/AuthProvider')
+const v3 = await import('@/vault/keysetV3')
+
+beforeAll(async () => { await v3.generateRsaKey() }, 120_000)
 
 const USER = '7'
 const PRF_OUT = new Uint8Array(32).fill(9)
