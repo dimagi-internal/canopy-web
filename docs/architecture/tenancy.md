@@ -151,8 +151,26 @@ failure again.
   an allowlisted address is refused; an agent's own Google account signs in as the agent's
   login, with its normal permissions (`apps/common/auth_adapter.py::CustomSocialAccountAdapter.pre_social_login`,
   [access.md](access.md) § Browser sign-in for an agent).
-- **Email + password** is held to the same gate on every sign-in — allowlisted, or standing
-  via `email_admitted_outside_domain`; never inactive, never an agent's login
+- **An allowlisted address signs in with Google only, never a password**
+  (`apps/common/auth_domains.py::must_sign_in_with_google`: its domain is on
+  `AUTH_ALLOWED_EMAIL_DOMAIN` — dimagi.com, dimagi-ai.com, dimagi-associate.com — and Google
+  sign-in is configured). Why: when someone leaves, IT disables their Google Workspace
+  account; a password, even behind a second factor, would keep working because the address
+  still passes the allowlist. So: no password account from an invite (`refusal_for` →
+  `USE_GOOGLE`); `/accounts/password/set/` and `/accounts/password/change/` answer 403
+  (`password_auth.set_password`, `change_password`), and Settings → Security shows the password
+  as not used (`/api/me/` `google_only`); a password sign-in is refused with a "Sign in with
+  Google" page (`CustomAccountAdapter.pre_login`) — reached only with the right password, so an
+  unknown address or a wrong password gets the form's usual error and the page tells nothing
+  the domain does not; a password stored before the rule is kept, never deleted, and never
+  opens a session; a password session opened before the rule is signed out on its next
+  request, and a socket and the admin refuse it (`mfa_enforcement.is_refused_password_session`);
+  no reset mail (`send_password_reset_mail`; the reset page answers the same). Off without
+  Google sign-in (no door to send them to) and with an empty allowlist (dev). Bearer tokens
+  and MCP are untouched — agents (hal@dimagi-ai.com) keep calling with their tokens. The same
+  rule as ace-web.
+- **Email + password** is for everyone else, held to the same gate on every sign-in —
+  standing via `email_admitted_outside_domain`; never inactive, never an agent's login
   (`apps/common/auth_adapter.py::admits_password_sign_in`) — with its address proved by a
   code typed into the browser that asked (`ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED`).
   **A password is never enough:** a person who has a second factor — an authenticator app
@@ -168,11 +186,12 @@ failure again.
   are untouched, and a socket (`apps/realtime/channels_auth.py`) and the admin refuse an
   unfinished one. Removing the last factor of an account with a password — its app or its
   last passkey — is refused (`apps/passkeys/second_factor.py`). A reset proves the inbox only: it never signs in (`ACCOUNT_LOGIN_ON_PASSWORD_RESET`),
-  answers the same for an unknown address, and goes only to an account that has a password.
+  answers the same for an unknown address, and goes only to an account that has a password
+  and may use it.
 - **A password account comes from an invite, never onto an existing account**
   (`apps/common/password_auth.py`): an invite's link opens signup for exactly its address,
-  unless the address is allowlisted (sign in with Google) or already has an account (sign
-  in, then add a password from Settings → Security). Adding a password needs a second factor
+  unless the address is allowlisted (sign in with Google; never a password) or already has an
+  account (sign in, then add a password from Settings → Security). Adding a password needs a second factor
   first (`password_auth.set_password`); changing either re-authenticates, by password, factor
   or a fresh Google sign-in, never by email. **Sign-in recovery codes back up either factor**:
   a person whose only factor is a passkey may generate them too (`MFA_FORMS`,

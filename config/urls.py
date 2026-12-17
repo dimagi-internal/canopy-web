@@ -42,9 +42,11 @@ urlpatterns = [
     # drop the one they sign in with. Addresses are managed in Settings (contacts/address_proof.py).
     path("accounts/email/", RedirectView.as_view(url="/settings/account#contact-details")),
     # Password accounts (apps/common/password_auth.py): made from a live invite, and a
-    # password set only behind a second factor; a Google-only person re-authenticates by Google.
+    # password set only behind a second factor, never for an allowlisted address (it signs in
+    # with Google: auth_domains.must_sign_in_with_google); a Google-only person re-authenticates by Google.
     path("accounts/invite/<str:token>/", password_auth.invite_signup, name="canopy_invite_signup"),
     path("accounts/password/set/", password_auth.set_password, name="account_set_password"),
+    path("accounts/password/change/", password_auth.change_password, name="account_change_password"),
     path("accounts/reauthenticate/google/", password_auth.reauthenticate_with_google,
          name="canopy_reauthenticate_google"),
     # allauth.mfa's two-factor page and sign-in challenge, with canopy's one passkey list

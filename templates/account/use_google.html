@@ -1,0 +1,20 @@
+{% extends "allauth/layouts/base.html" %}
+{% comment %}
+  An address at an allowlisted domain signs in with its organisation's Google account, never a
+  password (apps/common/auth_domains.py::must_sign_in_with_google). A password sign-in, "set a
+  password" and "change password" land here. Shown to a password sign-in only once the password
+  was right: an unknown address, or a wrong password, gets the sign-in form's usual error.
+{% endcomment %}
+{% block head_title %}Sign in with Google{% endblock head_title %}
+{% block content %}
+  <h1>Sign in with Google</h1>
+  <p data-testid="use-google-message">{{ message }}</p>
+  {% if user.is_authenticated %}
+    <p>You are signed in already: there is no password to set up.</p>
+    <a class="btn" href="{{ settings_url }}">Back to Settings</a>
+  {% else %}
+    {% url 'google_login' as google_url %}
+    <a class="btn" data-testid="google-sign-in"
+       href="{{ google_url }}?auth_params=prompt%3Dselect_account{% if next %}&amp;next={{ next|urlencode:'' }}{% endif %}">Continue with Google</a>
+  {% endif %}
+{% endblock content %}
