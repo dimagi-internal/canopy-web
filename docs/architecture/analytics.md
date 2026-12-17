@@ -175,6 +175,10 @@ app events. Tests: `lib/uiAnalytics.test.ts` and `tests/test_ui_analytics.py`.
   client-side redirect hop, so its view is held and replaced by the next one,
   which keeps its referrer. A held view is sent when the page is hidden or
   closed. Someone who clicks through two pages in under a second counts once.
+  A route that only redirects carries `handle: REDIRECT` in `router.tsx` and is
+  never a view, however long its redirect waits (TenantRedirect waits for the
+  workspace list). It passes its referrer on to the page it lands on. Mark every
+  new redirect-only route with that handle.
 - **`app-open`** `{workspace, app, surface}`: the first page of an app that a
   given frame shows.
 - **`app-page`** `{workspace, app, page, surface}`: every app page the frame

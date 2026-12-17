@@ -7,6 +7,7 @@ import {
   SETTLE_MS,
   configureUiAnalytics,
   flushPageview,
+  isRedirectRoute,
   resetUiAnalyticsForTests,
   routeTemplate,
   safeReferrer,
@@ -17,6 +18,10 @@ import {
 
 const CONFIG = { host_url: 'https://umami.example/umami/', website_id: '11111111-2222-3333-4444-555555555555' }
 const SESSION = '0b7e3d0c-6a43-4b8e-9d3f-2f6a0c1e9a77'
+
+function isRedirect(path: string): boolean {
+  return isRedirectRoute(matchRoutes(routeTable as RouteObject[], path) ?? [])
+}
 
 function templateOf(path: string): string {
   return routeTemplate(matchRoutes(routeTable as RouteObject[], path) ?? [])
@@ -154,6 +159,31 @@ describe('beacons', () => {
     const views = sent(fetchMock).map((c) => c.body.payload)
     expect(views.map((p) => p.url)).toEqual(['/w/{workspace}/apps', '/w/{workspace}/agents/{slug}/overview'])
     expect(views[1].referrer).toBe('/w/{workspace}/apps')
+  })
+
+  it('never counts a redirect stub, however long its redirect waits on a fetch', () => {
+    configureUiAnalytics(CONFIG, 42)
+    trackPageview('/w/{workspace}/apps', '/w/marshellis/apps')
+    vi.advanceTimersByTime(SETTLE_MS)
+    // /agents/hal waits for the workspace list before it redirects: well past SETTLE_MS.
+    trackPageview('/agents/{path}', '/agents/hal', isRedirect('/agents/hal'))
+    vi.advanceTimersByTime(3 * SETTLE_MS)
+    trackPageview('/w/{workspace}/agents/{slug}', '/w/connect/agents/hal')
+    vi.advanceTimersByTime(50)
+    trackPageview('/w/{workspace}/agents/{slug}/overview', '/w/connect/agents/hal/overview')
+    vi.advanceTimersByTime(SETTLE_MS)
+    const views = sent(fetchMock).map((c) => c.body.payload)
+    expect(views.map((p) => p.url)).toEqual(['/w/{workspace}/apps', '/w/{workspace}/agents/{slug}/overview'])
+    expect(views[1].referrer).toBe('/w/{workspace}/apps')
+  })
+
+  it('marks the redirect-only routes, and only them', () => {
+    for (const path of ['/', '/app', '/agents/hal', '/ddd/x', '/huddles/y', '/brain', '/apps', '/runners/r1']) {
+      expect(isRedirect(path), path).toBe(true)
+    }
+    for (const path of ['/home', '/w/connect/agents/hal/overview', '/w/connect/apps', '/settings/profile']) {
+      expect(isRedirect(path), path).toBe(false)
+    }
   })
 
   it('sends a held view when the page goes away before it settled', () => {

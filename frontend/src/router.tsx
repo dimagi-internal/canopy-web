@@ -267,6 +267,10 @@ function guarded(routes: RouteObject[]): RouteObject[] {
  * real route. Extracting paths from a BUILT router is awkward; reading them from
  * this array is three lines.
  */
+// A route whose page only redirects (and may wait on a fetch first, as TenantRedirect does
+// for the workspace list) is never a page view: the page it lands on is (lib/uiAnalytics.ts).
+const REDIRECT = { analytics: 'redirect' } as const
+
 export const routeTable: RouteObject[] = [
   {
     element: <AppLayout />,
@@ -301,17 +305,17 @@ export const routeTable: RouteObject[] = [
       // What is waiting on you, across every workspace — the app's front page.
       { path: '/home', element: <HomeRoute /> },
       // What the runner's menu bar opens: it knows no workspace.
-      { path: '/apps', element: <TenantRedirect to="apps?tab=personal" /> },
+      { path: '/apps', handle: REDIRECT, element: <TenantRedirect to="apps?tab=personal" /> },
       { path: '/supervisor', element: <SupervisorPage /> },
       // The app's "Settings…": its runner's page, before it knows the workspace.
-      { path: '/runners/:runnerId', element: <RunnerRedirect /> },
-      { path: '/runners/:runnerId/:tab', element: <RunnerRedirect /> },
+      { path: '/runners/:runnerId', handle: REDIRECT, element: <RunnerRedirect /> },
+      { path: '/runners/:runnerId/:tab', handle: REDIRECT, element: <RunnerRedirect /> },
       { path: '/ide', element: <LazySection><IdePage /></LazySection> },
       { path: '/ide/:id', element: <LazySection><IdePage /></LazySection> },
       { path: '/schedules', element: <SchedulesPage /> },
       { path: '/activity', element: <ActivityPage /> },
       // The brain is a workspace's page now (/w/:workspace/brain); the old flat link lands on the active workspace's.
-      { path: '/brain', element: <TenantRedirect to="brain" /> },
+      { path: '/brain', handle: REDIRECT, element: <TenantRedirect to="brain" /> },
       { path: '/new-workspace', element: <FirstRunPage alwaysOfferForm /> },
       // Requests for access to Canopy itself (the public site's form) — they
       // name no workspace, so they live outside /w/:workspace.
@@ -455,8 +459,8 @@ export const routeTable: RouteObject[] = [
       // A knowledge base's sources and its owner's review of a Drive source. Static
       // `kb` outranks `:agent/:ref`.
       { path: '/w/:workspace/projects/:handle/kb', element: <KnowledgeBasePage /> },
-      { path: '/w/:workspace/projects/:agent/:ref', element: <ProjectPageRedirect /> },
-      { path: '/w/:workspace/projects/:agent/:ref/people/:person', element: <ProjectPageRedirect /> },
+      { path: '/w/:workspace/projects/:agent/:ref', handle: REDIRECT, element: <ProjectPageRedirect /> },
+      { path: '/w/:workspace/projects/:agent/:ref/people/:person', handle: REDIRECT, element: <ProjectPageRedirect /> },
       { path: '/w/:workspace/schedules', element: <SchedulesPage /> },
       {
         path: '/w/:workspace/sessions',
@@ -483,7 +487,7 @@ export const routeTable: RouteObject[] = [
       { path: '/w/:workspace/huddles/:id', element: <LazySection><HuddlePage /></LazySection> },
       // A work group's old page: work groups became project check-ins, so it
       // forwards to the project the group became (apps/huddles/checkins.py).
-      { path: '/w/:workspace/huddles/groups/:slug', element: <LazySection><LegacyGroupRedirect /></LazySection> },
+      { path: '/w/:workspace/huddles/groups/:slug', handle: REDIRECT, element: <LazySection><LegacyGroupRedirect /></LazySection> },
       // A runner's one page: every control for one box, behind tabs. Alerts, mail,
       // the supervisor, the runner tables and the fleet map link here.
       {
@@ -517,18 +521,18 @@ export const routeTable: RouteObject[] = [
       { path: '/w/:workspace/ddd/:narrative/:runId', element: <DddPage /> },
 
       // --- Legacy flat paths → active workspace (or new viewer) ---
-      { path: '/', element: <RootRedirect /> },
+      { path: '/', handle: REDIRECT, element: <RootRedirect /> },
       // The public site owns a full page load of `/` (config/public_site.py); `/app`
       // is the server-loadable way into the app — the site's Sign in, and where a
       // login with no `next` lands.
-      { path: '/app', element: <RootRedirect /> },
-      { path: '/timeline', element: <TenantRedirect to="timeline" /> },
-      { path: '/shareouts/*', element: <TenantRedirect to="shareouts" /> },
-      { path: '/walkthroughs', element: <TenantRedirect to="walkthroughs" /> },
-      { path: '/storyboards', element: <TenantRedirect to="storyboards" /> },
-      { path: '/huddles/*', element: <TenantRedirect to="huddles" /> },
-      { path: '/agents/*', element: <TenantRedirect to="agents" /> },
-      { path: '/ddd/*', element: <TenantRedirect to="ddd" /> },
+      { path: '/app', handle: REDIRECT, element: <RootRedirect /> },
+      { path: '/timeline', handle: REDIRECT, element: <TenantRedirect to="timeline" /> },
+      { path: '/shareouts/*', handle: REDIRECT, element: <TenantRedirect to="shareouts" /> },
+      { path: '/walkthroughs', handle: REDIRECT, element: <TenantRedirect to="walkthroughs" /> },
+      { path: '/storyboards', handle: REDIRECT, element: <TenantRedirect to="storyboards" /> },
+      { path: '/huddles/*', handle: REDIRECT, element: <TenantRedirect to="huddles" /> },
+      { path: '/agents/*', handle: REDIRECT, element: <TenantRedirect to="agents" /> },
+      { path: '/ddd/*', handle: REDIRECT, element: <TenantRedirect to="ddd" /> },
       { path: '/ddd-plans', element: <Navigate to="/" replace /> },
       { path: '/reviews', element: <Navigate to="/" replace /> },
       // The Insights feed was retired (superseded by agent tasks/items); old
