@@ -1,4 +1,4 @@
-// Writers choose the algorithm per recipient (docs/design/crypto-agility.md § Mixed recipient
+// Writers choose the algorithm per recipient (docs/architecture/vault-crypto.md § Writers
 // sets): RSA to a recipient with a usable RSA key when its policy list prefers it, never P-256
 // to one once it has one (the downgrade guard), zks3 only when every machine reads zk-v3.
 import { describe, expect, it } from 'vitest'

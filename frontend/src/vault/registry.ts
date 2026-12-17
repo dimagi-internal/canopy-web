@@ -6,7 +6,7 @@
  * `docs/vault/zk-v3/zk_v3_reference.py` (the registry envelope, `rsa-oaep-4096` wraps,
  * `zks3` with an alg per recipient entry, endorsement v3) and
  * `docs/vault/chat-v3/chat_v3_reference.py` (`cc3`, `cf3`, `cfb3`), checked by
- * `registry.test.ts` against their vectors. Design: docs/design/crypto-agility.md.
+ * `registry.test.ts` against their vectors. Design: docs/architecture/vault-crypto.md.
  *
  *   KEMs (wrap a key / seal a value to one recipient), an ENVELOPE {alg, <fields>, n, ct}:
  *     rsa-oaep-4096       {alg, kid, wk, n, ct}     WebCrypto RSA-OAEP (SHA-256, 4096 bits)   preferred

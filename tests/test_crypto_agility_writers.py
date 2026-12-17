@@ -1,8 +1,8 @@
 """Crypto agility, phase 3 (writers): the algorithm is chosen per recipient from the policy
 and the keys it holds; canopy-web's own seals become zks3 when a recipient has an RSA key and
 every machine reads zk-v3 (the vault-v3 CLI minimum); a wrap or entry to a recipient that has
-an RSA key is never P-256 once the downgrade guard is on (docs/design/crypto-agility.md
-§ Mixed recipient sets, § Rollout).
+an RSA key is never P-256 once the downgrade guard is on (docs/architecture/vault-crypto.md
+§ Writers, § Policy).
 """
 from __future__ import annotations
 

@@ -1,5 +1,5 @@
 // The session an approver's browser seals to an agent's machines, per machine
-// (docs/design/crypto-agility.md § Writers): RSA-4096 to a machine whose RSA key a trusted person
+// (docs/architecture/vault-crypto.md § Writers): RSA-4096 to a machine whose RSA key a trusted person
 // endorsed (v3), P-256 to one without, in one zks3; zks1 while a machine's CLI cannot read
 // zk-v3. The vectors' RSA key stands in for the machine's: no RSA key is generated here.
 import { describe, expect, it, vi } from 'vitest'

@@ -46,7 +46,7 @@ def verify_v3(agent_id, *, kind: str, target: str, key_alg: str, key_kid: str, s
               endorser_jwk: dict) -> bool:
     """Is `sig` the endorser's zk-v3 §7 signature under `sig_alg` ("rsa-pss-4096" or "es256",
     dispatched through the registry)? Reading only: storing v3 endorsements comes with the
-    RSA keys (docs/design/crypto-agility.md § Rollout). Never raises."""
+    RSA keys (docs/architecture/vault-crypto.md § Policy). Never raises."""
     if key_alg not in crypto_registry.KEMS or sig_alg not in crypto_registry.SIGS:
         return False
     msg = endorse_msg_v3(agent_id, kind, target, key_alg, key_kid, sig_alg).encode()
@@ -96,7 +96,7 @@ def recipients(agent, facts=None) -> list[dict]:
     APPROVED RSA key (`rsa_kid` is its target in a zks3 entry, and what an endorsement v3
     of it names), a person's with its `rsa_binding` (their P-256 key's signature over it,
     `zk.rsa_binding_msg`). A writer seals RSA to it only once that key is endorsed by a
-    key it trusts (docs/design/crypto-agility.md § Who a writer seals RSA to)."""
+    key it trusts (docs/architecture/vault-crypto.md § Writers)."""
 
     from apps.harness import canopy_release  # noqa: PLC0415 — harness imports agents
 

@@ -7,7 +7,7 @@ for stored ciphertext, and KMS cannot rotate an asymmetric key. Connections v3
 to a new KMS `RSA_4096` `ENCRYPT_DECRYPT` key and sign what canopy-web writes `rsa-pss-4096` with a
 KMS `RSA_4096` `SIGN_VERIFY` key (a KMS RSA key either decrypts or signs). The owner's statement
 names both keys by kid, so moving a connection onto them is the owner re-sharing it. The design is
-`docs/design/crypto-agility.md` § Connections v3.
+`docs/architecture/vault-crypto.md` § Connections v3.
 
 ## What is in place, and what is not yet
 

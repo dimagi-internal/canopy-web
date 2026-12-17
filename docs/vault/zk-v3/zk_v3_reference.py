@@ -1,14 +1,14 @@
 """Canopy Vault zero-knowledge v3 (algorithm-agile, RSA-4096) — REFERENCE implementation +
 test-vector generator.
 
-Normative definition of the byte formats the crypto-agility rollout adds
-(design: docs/design/crypto-agility.md). Every implementation (the browser, the canopy
+Normative definition of the byte formats crypto agility adds
+(design: docs/architecture/vault-crypto.md). Every implementation (the browser, the canopy
 CLI, canopy-web's shape checks and openers) must agree with `zk_v3_vectors.json`. What
 zk-v1 defines and this file does not mention is unchanged
 (docs/vault/zk-v1/zk_v1_reference.py): `zk1:` values (§2), the keyset seals (§4, §4b,
 §4c), recovery wraps (§5), `zks1` (§6), endorsement v1 (§7). zk-v2
 (docs/vault/zk-v2/zk_v2_reference.py) stays defined and DORMANT: its KEM is the registry
-entry "ecdh-es+mlkem1024", disabled by policy (docs/design/crypto-agility.md § The decision).
+entry "ecdh-es+mlkem1024", disabled by policy (docs/architecture/vault-crypto.md § Policy).
 
 Encodings as zk-v1: b64u = base64url WITHOUT padding; P-256 points X9.62 uncompressed
 (65 bytes); strings UTF-8; JSON compact. Readers PARSE JSON, never byte-compare it.
@@ -50,7 +50,7 @@ that name through one registry (`apps/common/crypto_registry.py`,
      KEK = HKDF-SHA256(Z, salt = E_pub || Q, info). Every key stored before v3 is P-256, so
    it stays readable; by policy it is migrated away, and in the end state no stored wrap
    or entry is ecdh-es (a Secure Enclave / TPM machine holds an RSA key too, sealed at rest
-   by its hardware key; docs/design/crypto-agility.md § Hardware-bound machines).
+   by its hardware key; docs/architecture/vault-crypto.md § Policy).
 
 2. THE ENVELOPE — every format below is one registry envelope plus its own binding fields:
      "rsa-oaep-4096":      {"alg","kid","wk","n","ct"}

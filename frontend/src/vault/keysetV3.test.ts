@@ -1,7 +1,7 @@
 // A person's keyset, v3 (zk-v3 §4): the RSA-4096 key beside the P-256 one — its binding, the v3
 // seal and the transitional stash — against the NORMATIVE vectors in
 // docs/vault/zk-v3/zk_v3_vectors.json, then the browser's writers by round trip; and the trust
-// path that decides whom a writer may seal RSA to (docs/design/crypto-agility.md § Who a writer
+// path that decides whom a writer may seal RSA to (docs/architecture/vault-crypto.md § Writers
 // seals RSA to).
 import { describe, expect, it } from 'vitest'
 import zkRaw from '../../../docs/vault/zk-v3/zk_v3_vectors.json?raw'

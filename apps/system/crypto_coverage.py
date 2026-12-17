@@ -1,7 +1,7 @@
 """The crypto coverage report: how many keys, wraps and sealed values each algorithm
 protects, per vault, and how many sit on an algorithm the policy no longer allows.
 
-This is what tells a rotation run what is left to do (docs/design/crypto-agility.md
+This is what tells a rotation run what is left to do (docs/architecture/vault-crypto.md
 § Coverage): switching algorithm is a `CRYPTO_POLICY` change, then rotations until the
 report's `disallowed` count is zero, then (and only then) enforcement of the new policy
 on reads' neighbours — writers and key registration.

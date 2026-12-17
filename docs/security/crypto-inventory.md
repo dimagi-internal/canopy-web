@@ -6,9 +6,8 @@ the crypto-agility decision of 10 December 2026: **no Ed25519 / X25519, no NIST 
 P-521, RSA-4096 wherever we can, be ready to switch algorithm or rotate keys, no post-quantum yet**.
 Keys that cannot be RSA-4096 stay as they are: Secure Enclave keys (P-256 only), most Windows TPM
 keys, and passkeys (the authenticator picks). The canopy-web and canopy rows' targets below follow
-that decision; the design is [`docs/design/crypto-agility.md`](../design/crypto-agility.md). The
-hybrid post-quantum design ([`docs/design/pq-hybrid-vault-wraps.md`](../design/pq-hybrid-vault-wraps.md))
-is deferred; its formats stay specified, readable and disabled by policy.
+that decision; the rules are [`docs/architecture/vault-crypto.md`](../architecture/vault-crypto.md). The
+hybrid post-quantum formats (zk-v2, chat-v2) stay specified, readable and disabled by policy.
 
 Every canopy-web public-key format now names its algorithm (or has one fixed by its prefix), and
 readers dispatch through one registry (`apps/common/crypto_registry.py`,

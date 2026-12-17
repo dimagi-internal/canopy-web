@@ -307,7 +307,7 @@ async function opened(ks: VaultKeysetOut, o: OpenedSeal, steppedUp: boolean): Pr
            ...(rsa ? { rsa } : {}) }
 }
 
-// ---- the person's RSA key (zk-v3 §4; docs/design/crypto-agility.md § A person's keys) ----------
+// ---- the person's RSA key (zk-v3 §4; docs/architecture/vault-crypto.md § A person's keys) ----------
 
 /** The RSA key a just-opened seal reaches: its own PKCS#8 when it is v3, else the stash. Checked
  *  against the keyset's kid, so a key the server swapped in is never taken as theirs. */

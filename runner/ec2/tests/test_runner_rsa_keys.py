@@ -1,4 +1,4 @@
-"""A cloud runner's RSA-4096 key in KMS (crypto agility, docs/design/crypto-agility.md § A
+"""A cloud runner's RSA-4096 key in KMS (crypto agility, docs/architecture/vault-crypto.md § A
 machine's keys; operator steps: docs/runbooks/runner-rsa-keys.md).
 
 Pinned here, against stand-ins for KMS (nothing leaves the machine):

@@ -1,5 +1,5 @@
 /**
- * Writers choose the algorithm PER RECIPIENT (docs/design/crypto-agility.md § Mixed recipient
+ * Writers choose the algorithm PER RECIPIENT (docs/architecture/vault-crypto.md § Writers
  * sets): the first alg of the recipient's policy list (`kem_algs`, which canopy-web resolves
  * from `CRYPTO_POLICY` for that kind of principal) that the recipient has a usable key for.
  *

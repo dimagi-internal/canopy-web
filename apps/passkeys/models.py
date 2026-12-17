@@ -82,7 +82,7 @@ class UserVaultKeyset(models.Model):
     #: How the CURRENT key was set up: {how: "first"|"succession"|"fresh", seal:
     #: "passkey"|"passphrase", at, browser}. What an admin confirming a new key is shown.
     key_setup = models.JSONField(default=dict, blank=True)
-    #: The person's RSA-4096 key (docs/design/crypto-agility.md § A person's keys), beside
+    #: The person's RSA-4096 key (docs/architecture/vault-crypto.md § A person's keys), beside
     #: the P-256 one: the public JWK {kty: "RSA", n, e} and its RFC 7638 thumbprint. Made in
     #: their browser at an unlock; its PKCS#8 is sealed with the P-256 scalar in every v3
     #: seal (`zk.check_seal`). {} / "" until made.

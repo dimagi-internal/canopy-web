@@ -5,7 +5,7 @@
 
 Exit status 1 with `--fail-on-disallowed` when anything is stored under an algorithm the
 policy in force does not allow: the gate a rotation run waits on before the policy is
-tightened (docs/design/crypto-agility.md § Rollout).
+tightened (docs/architecture/vault-crypto.md § Policy).
 """
 from __future__ import annotations
 

@@ -84,7 +84,7 @@ export interface Assessment {
   agentId: string
   kv: number
   /** Endorsed by a trusted key (or the writer's own member key): seal to these. `rsa`: its RSA
-   *  key, when that is trusted too (docs/design/crypto-agility.md § Who a writer seals RSA to). */
+   *  key, when that is trusted too (docs/architecture/vault-crypto.md § Writers). */
   sealTo: (Recipient & { rsa?: TrustedRsa; kemAlgs?: readonly string[]; readsV3?: boolean })[]
   /** Everyone else the server named, with why. */
   unconfirmed: (ZkRecipientOut & { why: string })[]

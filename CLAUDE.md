@@ -144,7 +144,7 @@ Topic docs state current behaviour, and only what the code cannot say. Read the 
 - Host sites and app entries → `docs/architecture/host-sites.md`; a site as system of record → `host-systems-of-record.md`; server-to-server relay → `host-relay.md`
 - **HCP** (`apps/contacts/hcp/`): read `docs/architecture/hcp-service.md` and `hcp-conformance.md` first. A grant is only the person's act; `HCP_SERVICE_AUDIENCE` is read only in `hcp_oauth.audience()`; discovery claims `HCP-v1-Core`, never Interop. Pinned by `tests/test_hcp_docs_evidence.py`, `tests/test_hcp_oauth_security.py`
 - Tenancy, principals, users and contacts → `docs/architecture/tenancy.md`; session ACL, artifacts, retention, deletion → `tenancy-session-access-and-retention.md`; sensitive conversations → `tenancy-sensitive-conversations.md`
-- Vaults → `docs/architecture/vault.md`; OAuth connections → `vault-connections.md`
+- Vaults → `docs/architecture/vault.md`; OAuth connections → `vault-connections.md`; algorithms, keys, rotation campaigns → `vault-crypto.md`
 - Runners, opted-in projects, which agents a box may hold, a runner leaving → `docs/architecture/runners.md`; routing, pins, the claim → `runner-routing.md`; flags, sensitive-data runners, schedules → `runner-flags-and-schedules.md`
 - A turn's credentials, keyless sign-in, the runner software → `docs/architecture/runner-credentials.md`; fleets, credential sets, readiness → `runner-fleets.md`; typing into a live laptop session → `runner-chat-delivery.md`
 - Chat sessions (status, drafts, liveness, push, presence, how the runner drives a chat) → `docs/architecture/chat-sessions.md`; recording, deletion, forking, transfer → `chat-sessions-recording-and-transfer.md`

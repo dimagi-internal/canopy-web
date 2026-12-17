@@ -1,6 +1,6 @@
 # Giving cloud runners and fleets their RSA-4096 keys (KMS)
 
-Every stored wrap of a vault key ends up RSA-4096 (`docs/design/crypto-agility.md` § A machine's
+Every stored wrap of a vault key ends up RSA-4096 (`docs/architecture/vault-crypto.md` § A machine's
 keys). A cloud runner or fleet keeps its ECDH key in AWS KMS, so its RSA key is in KMS too: an
 `RSA_4096` `ENCRYPT_DECRYPT` key beside each ECDH key in the same `<stack>-ecdh` stack
 (`runner/ec2/ecdh-kms.cfn.yaml`), which only that runner's instance role may `kms:Decrypt` with

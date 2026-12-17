@@ -339,7 +339,7 @@ class RunnerDeviceKey(models.Model):
     #: "aws-kms" or "software" (a 0600 file); "" = not said. Self-reported and
     #: shown to people only ("key held by AWS"); nothing trusts it.
     ecdh_store = models.CharField(max_length=16, blank=True, default="")
-    #: The machine's RSA-4096 key (docs/design/crypto-agility.md § A machine's keys): what
+    #: The machine's RSA-4096 key (docs/architecture/vault-crypto.md § A machine's keys): what
     #: vault keys are wrapped and values sealed to once it is approved, on EVERY machine — a
     #: Secure Enclave / TPM machine too, which keeps the RSA private key sealed at rest by its
     #: hardware key, so no stored wrap to it is P-256. Approved on its own, like the ECDH key.

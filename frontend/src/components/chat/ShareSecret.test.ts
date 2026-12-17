@@ -60,7 +60,7 @@ describe("sealForChat", () => {
   });
 });
 
-// RSA writers (docs/design/crypto-agility.md § Writers): RSA-4096 to a key whose RSA half is
+// RSA writers (docs/architecture/vault-crypto.md § Writers): RSA-4096 to a key whose RSA half is
 // approved, zks3 when the machine's CLI reads zk-v3. The vectors' RSA key stands in for the
 // machine's: no RSA key is generated here.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the vectors file, read as JSON

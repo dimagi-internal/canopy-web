@@ -5,7 +5,7 @@ read; this module says which of them a new wrap, sealed entry, conversation key 
 endorsement may use, per kind of principal, and which is preferred. Switching algorithm
 is a settings change (`CRYPTO_POLICY`) plus a rotation run; the coverage report
 (`apps/system/crypto_coverage.py`, `manage.py crypto_coverage`) shows what is still
-stored under an alg the policy no longer allows. Design: docs/design/crypto-agility.md.
+stored under an alg the policy no longer allows. Design: docs/architecture/vault-crypto.md.
 
 Policy is enforced where canopy-web ACCEPTS a write (`vault_engine.parse_wraps`,
 `zk_seal.check_sealed_value`, `conversation_keys`, `private_attachments`); reading is
@@ -36,10 +36,10 @@ CONVERSATION, SERVICE = "conversation", "service"
 PRINCIPALS = (PERSON, DEVICE_HARDWARE, DEVICE_SOFTWARE, DEVICE_KMS, CONVERSATION, SERVICE)
 DEVICES = (DEVICE_HARDWARE, DEVICE_SOFTWARE, DEVICE_KMS)
 
-#: The policy in force until settings say otherwise: the decision (crypto-agility.md § The decision), in its
+#: The policy in force until settings say otherwise: the decision (vault-crypto.md § Policy), in its
 #: MIGRATION form. RSA-4096 is preferred for every principal — a Secure Enclave / TPM
 #: machine too, which holds an RSA key sealed at rest by its hardware key, so that no
-#: stored wrap is P-256 (crypto-agility.md § Hardware-bound machines); ecdh-es is still
+#: stored wrap is P-256 (vault-crypto.md § Policy); ecdh-es is still
 #: allowed for every principal because every key stored today is P-256 and must keep
 #: working until it is rotated; the hybrid post-quantum KEM is allowed nowhere (dormant).
 DEFAULT_POLICY: dict[str, dict[str, list[str]]] = {
@@ -61,7 +61,7 @@ DEFAULT_POLICY: dict[str, dict[str, list[str]]] = {
     },
 }
 
-#: The policy the rollout ENDS on (docs/design/crypto-agility.md § Rollout, "enforce"):
+#: The policy the rollout ENDS on (docs/architecture/vault-crypto.md § Policy, "enforce"):
 #: every STORED wrap and sealed entry is RSA-4096, for every principal. A vault is only as
 #: strong as its weakest stored wrap, so a hardware-bound machine takes RSA too (its P-256
 #: key protects the RSA key on the machine, and never yields ciphertext canopy-web stores).

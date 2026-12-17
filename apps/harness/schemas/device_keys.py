@@ -53,7 +53,7 @@ class RunnerDeviceKeyIn(Schema):
     #: Where the ECDH private key lives ("secure-enclave", "tpm", "aws-kms",
     #: "software"), for people to read on Settings. Self-reported; display only.
     ecdh_store: str = Field(default="", max_length=16)
-    #: The machine's RSA-4096 public key {kty: "RSA", n, e} (docs/design/crypto-agility.md
+    #: The machine's RSA-4096 public key {kty: "RSA", n, e} (docs/architecture/vault-crypto.md
     #: § A machine's keys), beside the ECDH key: what vault keys are wrapped to once a person
     #: approves it. Adding one to an active key waits for ONE approval ("adding an RSA key"),
     #: while the box keeps reading with its approved ECDH key.

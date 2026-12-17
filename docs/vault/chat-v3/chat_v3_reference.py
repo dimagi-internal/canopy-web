@@ -8,7 +8,7 @@ sealedFiles.ts, canopy-web's shape checks, the canopy CLI) must agree with
 `apps/canopy_sessions/private_attachments.py`, pinned by docs/vault/chat-v1/) with the
 registry envelope of zk-v3 §2 (docs/vault/zk-v3/zk_v3_reference.py) in place of the fixed
 "ecdh-es" one, and every info string made by zk-v3's v3_info. chat-v2 (hybrid) stays
-defined and dormant. Design: docs/design/crypto-agility.md.
+defined and dormant. Design: docs/architecture/vault-crypto.md.
 
 1. THE CONVERSATION KEY is a P-256 key (as v1) or an RSA-4096 key (zk-v3 §0). Its public
    half is `SessionKey.public_jwk`, an EC or RSA JWK; messages are sealed with the alg

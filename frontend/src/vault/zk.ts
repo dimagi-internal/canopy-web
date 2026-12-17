@@ -23,7 +23,7 @@
  *
  * The primitives here are zk-v1's and zk-v2's. A product READER does not call them by
  * alg: it opens every wrap, sealed value and endorsement through the algorithm registry
- * (./registry.ts, docs/design/crypto-agility.md), which dispatches on the stored `alg` —
+ * (./registry.ts, docs/architecture/vault-crypto.md), which dispatches on the stored `alg` —
  * "rsa-oaep-4096" (zk-v3), "ecdh-es" (here), the dormant hybrid (here) — and reads `zks3`.
  */
 

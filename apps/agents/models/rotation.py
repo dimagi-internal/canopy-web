@@ -1,4 +1,4 @@
-"""Agent models: rotation campaigns (docs/design/crypto-agility.md § Rotation campaigns).
+"""Agent models: rotation campaigns (docs/architecture/vault-crypto.md § Rotation campaigns).
 
 A campaign is one admin's decision to give a set of vaults (and, optionally, sensitive
 conversations) a fresh key: for an algorithm move, or for any other reason (a compromise,

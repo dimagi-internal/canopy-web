@@ -1,7 +1,7 @@
 """The algorithm registry: every public-key step canopy-web reads names its algorithm, and
 every reader dispatches on that name HERE, never on a hard-coded P-256.
 
-Design: docs/design/crypto-agility.md. Byte formats: docs/vault/zk-v3/zk_v3_reference.py
+Design: docs/architecture/vault-crypto.md. Byte formats: docs/vault/zk-v3/zk_v3_reference.py
 (the registry envelope, `rsa-oaep-4096`, `zks3`, endorsement v3) and
 docs/vault/chat-v3/chat_v3_reference.py (`cc3`, `cf3`, `cfb3`); the older formats keep
 their own references (zk-v1, chat-v1; zk-v2 and chat-v2 are dormant). The browser's twin
