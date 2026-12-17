@@ -31,6 +31,12 @@ vi.mock('@/vault/connectionShare', async (orig) => ({
   shareFormat: (...a: unknown[]) => shareFormat(...a),
 }))
 
+const endorseReaders = vi.fn()
+vi.mock('@/vault/endorsements', async (orig) => ({
+  ...(await orig<typeof import('@/vault/endorsements')>()),
+  endorseReaders: (...a: unknown[]) => endorseReaders(...a),
+}))
+
 const pinPerson = vi.fn()
 vi.mock('@/vault/trust', async (orig) => ({
   ...(await orig<typeof import('@/vault/trust')>()),
@@ -38,7 +44,7 @@ vi.mock('@/vault/trust', async (orig) => ({
 }))
 
 import { ShareConnectionPage, safeReturnTo } from './ShareConnectionPage'
-import { ShareRefused } from '@/vault/connectionShare'
+import { NOT_VOUCHED, ShareRefused } from '@/vault/connectionShare'
 import { ApiError } from '@/api/problem'
 
 const T1 = 'A'.repeat(43)
@@ -179,9 +185,43 @@ describe('ShareConnectionPage', () => {
     const box = screen.getByLabelText('Eva') as HTMLInputElement
     expect(box.checked).toBe(true)
     expect(box.disabled).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+    // Its first share is what finishes connecting it, and the page says whose account it is.
+    expect(screen.getByRole('heading', { name: 'Finish connecting Eva' })).toBeTruthy()
+    expect(screen.getByTestId('finishing').textContent).toContain("Eva isn't connected until you press Finish")
+    expect(screen.getByText(/Eva uses Eva's Salesforce account/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Finish connecting Eva' }))
     await waitFor(() => expect(buildShare).toHaveBeenCalled())
     expect(buildShare.mock.calls[0][2]).toEqual({ agents: ['12'], myComputers: [], canopyWeb: false })
+  })
+
+  it("vouches for an agent's left-out machines in place, keeping what was ticked", async () => {
+    getShareState.mockResolvedValue({ ...STATE, owner_agent: { id: '12', slug: 'eva', name: 'Eva' } })
+    leftOut.mockReturnValue([{ target: T2, runner_name: 'eva-cloud', agent_id: '12', why: NOT_VOUCHED }])
+    endorseReaders.mockResolvedValue(2)
+    await unlocked()
+    expect(screen.getByTestId('left-out').textContent).toContain('eva-cloud')
+    leftOut.mockReturnValue([])
+    fireEvent.click(screen.getByRole('button', { name: 'Vouch for this machine' }))
+    await waitFor(() => expect(endorseReaders).toHaveBeenCalledWith('eva', '12', ME, [
+      expect.objectContaining({ kind: 'member', target: '7' }),
+      expect.objectContaining({ kind: 'device', target: T2 }),
+    ]))
+    await waitFor(() => expect(screen.queryByTestId('left-out')).toBeNull())
+    expect(getShareState).toHaveBeenCalledTimes(2)
+    expect(putShare).not.toHaveBeenCalled()
+  })
+
+  it('many agents: a search adds one instead of a wall of checkboxes', async () => {
+    const many = Array.from({ length: 10 }, (_, i) => ({ id: String(100 + i), slug: `a${i}`, name: `Agent ${i}` }))
+    getShareState.mockResolvedValue({ ...STATE, agents: [...STATE.agents, ...many] })
+    await unlocked()
+    expect(screen.queryByLabelText('Hal')).toBeNull()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Add an agent' }), { target: { value: 'ha' } })
+    fireEvent.click(screen.getByRole('button', { name: '+ Hal' }))
+    expect((screen.getByLabelText('Hal') as HTMLInputElement).checked).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+    await waitFor(() => expect(buildShare).toHaveBeenCalled())
+    expect(buildShare.mock.calls[0][2]).toEqual(expect.objectContaining({ agents: ['40'] }))
   })
 
   it('Not now leaves it unshared and says so', async () => {
@@ -484,7 +524,7 @@ describe('ShareConnectionPage: project screens and apps', () => {
   it('one click, one passkey prompt, and sharing asks for no other', async () => {
     await unlocked()
     expect(screen.queryByRole('button', { name: BUTTON })).toBeNull()
-    expect(screen.getByRole('heading', { name: 'Share your Salesforce account (Server Label)' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Who can use your Salesforce account (Server Label)' })).toBeTruthy()
     fireEvent.click(screen.getByLabelText('Eva'))
     fireEvent.click(screen.getByRole('button', { name: 'Share' }))
     await waitFor(() => expect(putShare).toHaveBeenCalledTimes(1))

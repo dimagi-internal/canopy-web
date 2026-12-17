@@ -25,6 +25,12 @@ vi.mock('@/vault/connectionShare', async (orig) => ({
   buildShare: (...a: unknown[]) => buildShare(...a),
 }))
 
+const endorseReaders = vi.fn()
+vi.mock('@/vault/endorsements', async (orig) => ({
+  ...(await orig<typeof import('@/vault/endorsements')>()),
+  endorseReaders: (...a: unknown[]) => endorseReaders(...a),
+}))
+
 const reportConnect = vi.fn()
 vi.mock('@/vault/connectReport', async (orig) => ({
   ...(await orig<typeof import('@/vault/connectReport')>()),
@@ -51,6 +57,7 @@ const READY_TRUST = {
   keys: new Map([[T, {}]]),
   assessments: new Map([['12', { endorsers: [], sealTo: [{ kind: 'device', target: T }] }]]),
 }
+const UNVOUCHED_TRUST = { ...READY_TRUST, assessments: new Map([['12', { endorsers: [], sealTo: [] }]]) }
 const ASK_TRUST = {
   ...READY_TRUST,
   assessments: new Map([['12', { sealTo: [], endorsers: [{ by: '9', email: 'ada@dimagi.com', jkt: T, status: 'new', covers: [`device:${T}`] }] }]]),
@@ -82,6 +89,7 @@ beforeEach(() => {
   trustFor.mockResolvedValue(READY_TRUST)
   buildShare.mockResolvedValue({ share: { sig: 's' }, leftOut: [] })
   putShare.mockResolvedValue({})
+  endorseReaders.mockResolvedValue(2)
 })
 afterEach(() => {
   cleanup()
@@ -303,9 +311,43 @@ describe('ConnectedPage, an agent’s connection', () => {
     trustFor.mockResolvedValue(ASK_TRUST)
     arrive()
     expect(await screen.findByText(/It needs a decision from you first/)).toBeTruthy()
-    expect(href('Open the Share screen')).toBe('/w/dimagi/connections/c1/share?return_to=%2Fsettings%2Fconnections')
+    expect(href('Finish connecting Eva')).toBe('/w/dimagi/connections/c1/share?return_to=%2Fsettings%2Fconnections')
     expect(buildShare).not.toHaveBeenCalled()
     expect(putShare).not.toHaveBeenCalled()
+  })
+
+  it('machines nobody vouched for: asks the owner to vouch right here, then finishes', async () => {
+    getShareState.mockResolvedValue(AGENT_STATE)
+    trustFor.mockResolvedValueOnce(UNVOUCHED_TRUST).mockResolvedValue(READY_TRUST)
+    arrive()
+    expect(await screen.findByRole('heading', { name: 'Almost connected' })).toBeTruthy()
+    expect(screen.getByTestId('unvouched').textContent).toContain('eva-cloud')
+    expect(reportConnect).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'needs_vouch', machines: ['eva-cloud'] }))
+    expect(putShare).not.toHaveBeenCalled()
+    // Nothing else is vouched for, so there is nothing to finish without them.
+    expect(screen.queryByRole('button', { name: 'Finish without them' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: "These are Eva's machines: finish" }))
+    expect(await screen.findByText(STORED)).toBeTruthy()
+    expect(endorseReaders).toHaveBeenCalledWith('eva', '12', ME, [
+      expect.objectContaining({ kind: 'member', target: '7' }),
+      expect.objectContaining({ kind: 'device', target: T }),
+    ])
+    expect(putShare).toHaveBeenCalledTimes(1)
+  })
+
+  it('with one machine vouched for already, it can finish without the others', async () => {
+    const U = 'C'.repeat(43)
+    getShareState.mockResolvedValue({ ...AGENT_STATE, candidates: [
+      ...AGENT_STATE.candidates, { kind: 'device', target: U, agent_id: '12', runner_name: 'eva-fleet', mine: false, public_jwk: {} },
+    ] })
+    trustFor.mockResolvedValue({ ...READY_TRUST, keys: new Map([[T, {}], [U, {}]]) })
+    arrive()
+    expect(await screen.findByRole('heading', { name: 'Almost connected' })).toBeTruthy()
+    expect(screen.getByTestId('unvouched').textContent).toContain('eva-fleet')
+    fireEvent.click(screen.getByRole('button', { name: 'Finish without them' }))
+    expect(await screen.findByText(STORED)).toBeTruthy()
+    expect(endorseReaders).not.toHaveBeenCalled()
+    expect(putShare).toHaveBeenCalledTimes(1)
   })
 
   it('no machine to seal to links to Share rather than guessing', async () => {
@@ -345,7 +387,7 @@ describe('ConnectedPage, an agent’s connection', () => {
     arrive()
     expect(await screen.findByText(/It needs a decision from you first/)).toBeTruthy()
     expect(buildShare).not.toHaveBeenCalled()
-    expect(href('Open the Share screen')).toContain('/connections/c1/share')
+    expect(href('Finish connecting Eva')).toContain('/connections/c1/share')
   })
 
   it('project screens on but not nameable goes to Share, never turning them off silently', async () => {

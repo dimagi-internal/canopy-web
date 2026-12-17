@@ -370,7 +370,7 @@ function Sharing({ c, returnTo, canChange = true, onChanged, owner }: {
   )
   const href = sharePath(c, returnTo)
   if (c.state === 'unshared' && owner) {
-    // An unfinished first connect is never listed, so this is a reconnect that didn't finish.
+    // An unfinished first connect shows as Not finished (its row), so this is a reconnect that didn't finish.
     const name = owner.name || owner.slug
     return (
       <>

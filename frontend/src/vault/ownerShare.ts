@@ -1,8 +1,10 @@
 import { putShare, type ShareStateOut } from '@/api/connections'
+import type { RsaJwk } from './registry'
 import {
-  buildShare, changedEndorser, chooseRecipients, leftOut, openForOwner, trustFor, vouchersToDecide,
+  buildShare, changedEndorser, chooseRecipients, leftOut, NOT_VOUCHED, openForOwner, trustFor, vouchersToDecide,
   type OpenedAccount, type ShareChoice, type Trust,
 } from './connectionShare'
+import { endorseReaders } from './endorsements'
 import type { Unlocked } from './userKey'
 
 // What the Share screen and the Connected screen both do with an owner's connection: open it
@@ -100,4 +102,56 @@ export function ownerAgentMachines(state: ShareStateOut): string[] {
   if (!owner) return []
   const names = state.candidates.filter((c) => c.kind === 'device' && c.agent_id === owner).map((c) => c.runner_name)
   return [...new Set(names)].filter(Boolean).sort()
+}
+
+type Candidate = ShareStateOut['candidates'][number]
+
+/** A chosen agent's machine that a share would leave out only because nobody this browser trusts
+ *  has vouched that it is that agent's: the one gap its owner can close here, with their own key
+ *  (`vouchForMachines`), as the Security tab and the secret card do. Each machine once per agent. */
+export interface Unvouched { agentId: string; agentName: string; runnerName: string; target: string; row: Candidate }
+
+export function unvouchedMachines(state: ShareStateOut, choice: ShareChoice, trust: Trust): Unvouched[] {
+  const names = new Map(state.agents.map((a) => [a.id, a.name || a.slug]))
+  if (state.owner_agent) names.set(state.owner_agent.id, state.owner_agent.name || state.owner_agent.slug)
+  const out: Unvouched[] = []
+  for (const d of leftOut(state, choice, trust)) {
+    if (d.why !== NOT_VOUCHED || !d.agent_id || !choice.agents.includes(d.agent_id)) continue
+    const row = state.candidates.find((c) => c.kind === 'device' && c.target === d.target && c.agent_id === d.agent_id)
+    if (row) out.push({ agentId: d.agent_id, agentName: names.get(d.agent_id) ?? '', runnerName: d.runner_name, target: d.target, row })
+  }
+  return out
+}
+
+/** The only reason `reviewShare` asks is machines nobody has vouched for: return them, so the page
+ *  can ask the owner to vouch right there. Null when anything else needs a person (a changed key,
+ *  a voucher to decide, canopy-web's key, a reconnect that would sign something different, or a
+ *  machine left out for another reason). */
+export function onlyUnvouched(state: ShareStateOut, choice: ShareChoice, trust: Trust, before: Signed): Unvouched[] | null {
+  if (changedEndorser(trust, choice) || vouchersToDecide(trust, choice).length > 0) return null
+  if (canopyWebKeyChanged(state, before, choice)) return null
+  if (wasReconnected(state, before) && !sameAsBefore(choice, before)) return null
+  const unvouched = unvouchedMachines(state, choice, trust)
+  return unvouched.length > 0 && unvouched.length === leftOut(state, choice, trust).length ? unvouched : null
+}
+
+/** The owner confirms these machines are their agents': sign an endorsement of each with their own
+ *  key, as the agent's Security tab does. From then on everything sealed to that agent reaches
+ *  them too. The caller reads the share state again: its `endorsements` now name them. */
+export async function vouchForMachines(state: ShareStateOut, key: Unlocked, machines: Unvouched[]): Promise<void> {
+  const slugs = new Map(state.agents.map((a) => [a.id, a.slug]))
+  if (state.owner_agent) slugs.set(state.owner_agent.id, state.owner_agent.slug)
+  const byAgent = new Map<string, Unvouched[]>()
+  for (const m of machines) byAgent.set(m.agentId, [...(byAgent.get(m.agentId) ?? []), m])
+  for (const [agentId, rows] of byAgent) {
+    const slug = slugs.get(agentId)
+    if (!slug) throw new Error('That agent is no longer one you administer.')
+    await endorseReaders(slug, agentId, key, [
+      { kind: 'member', target: key.userId, publicJwk: key.publicJwk },
+      ...rows.map(({ row: c }) => ({
+        kind: 'device' as const, target: c.target, publicJwk: c.public_jwk as { x?: string; y?: string },
+        ...(c.rsa_kid && c.rsa_public_jwk ? { rsa: { publicJwk: c.rsa_public_jwk as unknown as RsaJwk, kid: c.rsa_kid } } : {}),
+      })),
+    ])
+  }
 }

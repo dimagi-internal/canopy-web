@@ -9,7 +9,7 @@ import {
 } from '@/api/connections'
 import { getCsrfToken } from '@/api/base'
 import { ApiError } from '@/api/problem'
-import { ConnectOutcome, Scopes, SharingStatus, detailLine, disconnected, listed, missingScopes } from '@/components/settings/ConnectionsPanel'
+import { ConnectOutcome, Scopes, SharingStatus, detailLine, disconnected, listed, missingScopes, sharePath } from '@/components/settings/ConnectionsPanel'
 import { Button } from 'canopy-ui/ui'
 import { AccountRow } from '@/pages/agents/AccountRow'
 import { roleAllows } from '@/lib/workspaceRoles'
@@ -247,10 +247,16 @@ function ConnectionRow({
   const lent = !!c.granted_from
   const where = c.workspace_name || c.workspace
   const missing = c.usable ? missingScopes(c) : ''
+  // A first connect whose owner never finished it (stored it for the agent): Finish, on the
+  // connection's own page, before the sweep removes it.
+  const unfinished = !lent && !!c.unfinished
+  const name = agent.name || agent.slug
   // Connecting an agent means it has the account: its own that isn't usable by it is a reconnect
-  // that didn't finish. (An unfinished first connect isn't listed at all.)
-  const needsReconnect = c.usable && (c.needs_reconnect || missing !== '' || (!lent && c.state === 'unshared'))
-  const pill: { label: string; tone: 'success' | 'warning' } = !c.usable
+  // that didn't finish.
+  const needsReconnect = c.usable && !unfinished && (c.needs_reconnect || missing !== '' || (!lent && c.state === 'unshared'))
+  const pill: { label: string; tone: 'success' | 'warning' } = unfinished
+    ? { label: 'Not finished', tone: 'warning' }
+    : !c.usable
     ? { label: 'Not working', tone: 'warning' }
     : needsReconnect
       ? { label: 'Reconnect needed', tone: 'warning' }
@@ -266,6 +272,11 @@ function ConnectionRow({
       action={
         !lent ? (
           <>
+            {unfinished && canChange && (
+              <Link to={sharePath(c, returnTo)} className="inline-flex items-center rounded bg-primary px-3 py-1 text-[12px] font-medium text-primary-foreground hover:bg-primary/90">
+                Finish
+              </Link>
+            )}
             {needsReconnect && <ConnectForm label="Reconnect" {...start} />}
             <Button size="sm" variant="outline" disabled={busy} onClick={onDisconnect}>
               {busy ? 'Working…' : 'Disconnect'}
@@ -279,7 +290,13 @@ function ConnectionRow({
         {lent && <> · Lent by {c.granted_from}</>}
       </p>
       <Scopes c={c} />
-      {!c.usable ? (
+      {unfinished ? (
+        <p className="text-warning" data-testid="unfinished">
+          {`Signed in as ${c.account_label}, but ${name} can't use it until `}
+          {canChange ? 'you finish connecting it' : `${c.connected_by_email || 'the person who connected it'} finishes connecting it`}
+          . If nobody does, it is removed an hour after the sign-in.
+        </p>
+      ) : !c.usable ? (
         <p className="text-warning">
           {lent
             ? `${c.granted_from} is no longer in ${where}, where this was made, so it no longer works.`
@@ -295,7 +312,7 @@ function ConnectionRow({
           {!c.needs_reconnect && missing && <p className="text-warning">Reconnect to allow: {missing}</p>}
         </>
       )}
-      {!lent && c.usable && c.provider_calls && (
+      {!lent && !unfinished && c.usable && c.provider_calls && (
         <AgentScreenShares
           connectionId={c.id}
           agentName={agent.name || agent.slug}

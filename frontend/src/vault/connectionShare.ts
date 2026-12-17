@@ -695,6 +695,9 @@ async function trustV3(state: ShareStateOut, me: Unlocked, owner: OwnerKey,
   return { owner: ownerRsa, server, computers, vouches }
 }
 
+/** Why `leftOut` names an agent's machine its owner can vouch for (`ownerShare.vouchForMachines`). */
+export const NOT_VOUCHED = 'not vouched for by anyone you trust'
+
 interface Decision { sealTo: Map<string, Recipient>; computers: string[]; agentDevices: Set<string>; leftOut: Map<string, LeftOut> }
 
 function decide(state: ShareStateOut, choice: ShareChoice, trust: Trust): Decision {
@@ -715,7 +718,7 @@ function decide(state: ShareStateOut, choice: ShareChoice, trust: Trust): Decisi
     const vouched = lent && !!trust.assessments.get(c.agent_id)?.sealTo.some((r) => r.target === c.target)
     const why = !key ? 'its key does not match its thumbprint'
       : own && !c.mine ? 'it is not one of your computers'
-        : lent && !vouched ? 'not vouched for by anyone you trust'
+        : lent && !vouched ? NOT_VOUCHED
           : ''
     if (why || !key) {
       out.set(c.target, { target: c.target, runner_name: c.runner_name, agent_id: c.agent_id, why })

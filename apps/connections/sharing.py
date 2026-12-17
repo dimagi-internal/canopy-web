@@ -148,7 +148,8 @@ def share_state(conn: Connection, user) -> dict:
         {**e, "agent_id": str(a.pk)} for a in agents for e in zk_endorse.endorsements(a)
         if e["kind"] == "device" and e["target"] in devices])
     return {
-        "id": conn.pk, "binding": conn.binding, "provider": conn.provider, "account_id": conn.account_id,
+        "id": conn.pk, "binding": conn.binding, "provider": conn.provider,
+        "title": services.audience_title(conn.provider, conn.app.audience), "account_id": conn.account_id,
         "account_label": conn.account_label, "state": conn.state,
         "sealed": conn.sealed, "sealed_sig": conn.sealed_sig, "sealed_digest": conn.sealed_digest,
         "access_sealed": conn.access_sealed, "access_sig": conn.access_sig,

@@ -225,6 +225,7 @@ def test_share_state_is_the_owners_only(world):
     conn = world.evas()
     mine = client(world.person).get(f"/api/connections/{conn.pk}/share")
     assert mine.status_code == 200, mine.json()
+    assert mine.json()["title"]  # the app's own name, e.g. "Google (AI)", for the page to say
     # Another admin of eva sees it exists but holds no key to share it.
     other = client(world.ada).get(f"/api/connections/{conn.pk}/share")
     assert other.status_code == 403 and other.json()["error"] == "not_the_owner_key"

@@ -744,9 +744,14 @@ def test_the_unfinished_sweep_leaves_shared_rows_reconnects_and_people_alone(wor
     assert keeper.sweep()["unfinished"] == 0 and Connection.objects.filter(pk=shared.pk).exists()
 
 
-def test_an_unfinished_connect_is_not_in_the_agents_list(world, client):
-    _unfinished(world)
+def test_an_unfinished_connect_is_listed_for_its_admins_to_finish(world, client):
+    conn = _unfinished(world)
     client.force_login(world.person)
     r = client.get(f"/api/agents/{world.eva.slug}/connections", HTTP_X_CANOPY_WORKSPACE="w")
     assert r.status_code == 200, r.content
-    assert r.json()["connections"] == []
+    [row] = r.json()["connections"]
+    assert row["id"] == str(conn.pk) and row["unfinished"] is True and row["state"] == "unshared"
+    # Once shared it is an ordinary connection.
+    Connection.objects.filter(pk=conn.pk).update(statement_version=1, state=Connection.ACTIVE)
+    [row] = client.get(f"/api/agents/{world.eva.slug}/connections", HTTP_X_CANOPY_WORKSPACE="w").json()["connections"]
+    assert row["unfinished"] is False
