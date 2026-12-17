@@ -2,12 +2,16 @@ import { describe, expect, it } from 'vitest'
 import { avatarFor } from './avatar'
 
 describe('avatarFor', () => {
-  it.each([
-    ['takes initials from a two-part display name', 'alice@x.com', 'Alice Chen', 'AC'],
-    ['falls back to the email local-part when there is no name', 'bob.ali@x.com', '', 'BA'],
-    ['produces a single initial for a one-word identity', 'ace@x.com', 'ACE', 'A'],
-  ])('%s', (_, email, name, initials) => {
-    expect(avatarFor(email, name).initials).toBe(initials)
+  it('takes initials from a two-part display name', () => {
+    expect(avatarFor('alice@x.com', 'Alice Chen').initials).toBe('AC')
+  })
+
+  it('falls back to the email local-part when there is no name', () => {
+    expect(avatarFor('bob.ali@x.com', '').initials).toBe('BA')
+  })
+
+  it('produces a single initial for a one-word identity', () => {
+    expect(avatarFor('ace@x.com', 'ACE').initials).toBe('A')
   })
 
   it('is deterministic: the same email is always the same color', () => {
