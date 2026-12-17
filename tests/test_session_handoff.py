@@ -739,3 +739,5 @@ def test_a_plain_folder_snapshot_is_described_as_files_not_a_branch():
     # The agent's first command finds the report beside the files, or in the git dir.
     assert ".canopy-handoff.json" in handoff.WAIT_COMMAND
     assert "--absolute-git-dir" in handoff.WAIT_COMMAND
+    # It waits up to 180 s, so the prompt says to raise the Bash timeout past the sleep-cap.
+    assert "seq 180" in handoff.WAIT_COMMAND and "200000" in handoff.WAIT_TIMEOUT_NOTE
