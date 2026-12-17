@@ -11,6 +11,7 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
+from apps.workspaces import request_memo
 from apps.workspaces.models import Workspace
 
 from .. import canopy_release, clis
@@ -33,6 +34,9 @@ def serves_of(capabilities) -> dict:
 
 #: Columns only `runner_sync` writes (an F() increment); `Runner.save` leaves them out.
 _BUMPED_ONLY = frozenset({"sync_version", "keeper_version"})
+
+
+_OPT_IN_TABLES = frozenset({"project_opt_ins"})
 
 
 class Runner(models.Model):
@@ -502,7 +506,10 @@ class Runner(models.Model):
     def _opt_in(self) -> ProjectOptIn:
         opt_in = getattr(self, self.OPT_IN_CACHE, None)
         if opt_in is None:
-            opt_in = ProjectOptIn.for_user_id(self.owner_id)
+            # Once per owner per request: routing asks it of every box in the fleet.
+            opt_in = request_memo.memo(("opt_in", self.owner_id),
+                                       lambda: ProjectOptIn.for_user_id(self.owner_id),
+                                       tables=_OPT_IN_TABLES)
             setattr(self, self.OPT_IN_CACHE, opt_in)
         return opt_in
 

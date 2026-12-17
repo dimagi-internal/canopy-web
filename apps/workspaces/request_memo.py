@@ -19,6 +19,7 @@ Opened per HTTP request by `RequestMemoMiddleware` and per MCP message by
 from __future__ import annotations
 
 import contextvars
+import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -27,8 +28,11 @@ from django.db import connection
 
 _state: contextvars.ContextVar[_State | None] = contextvars.ContextVar("workspaces_request_memo", default=None)
 
-_TABLES = ('"workspaces_workspace"', '"workspaces_workspacemembership"')
-_WRITES = ("INSERT", "UPDATE", "DELETE")
+#: What a key depends on unless it says otherwise: the tree and each person's roles.
+WORKSPACE_TABLES = frozenset({"workspaces_workspace", "workspaces_workspacemembership"})
+_WRITES = ("INSERT", "UPDATE", "DELETE", "WITH")
+_NAME = re.compile(r'"([a-z0-9_]+)"')
+_CTE_WRITE = re.compile(r'\b(?:INSERT\s+INTO|UPDATE\s+"|DELETE\s+FROM)', re.IGNORECASE)
 
 
 class _State:
@@ -38,22 +42,35 @@ class _State:
 
     def __init__(self) -> None:
         self.kept: dict = {}
-        self.off = False
+        self.deps: dict = {}
+        #: Every table a write in this scope named: keeping is off for each, for good.
+        self.written: set = set()
         self.watch = _watcher(self)
 
+    def forget(self, tables) -> None:
+        for key in [k for k, deps in self.deps.items() if deps & tables]:
+            self.kept.pop(key, None)
+            self.deps.pop(key, None)
 
-def _writes_membership(sql: str) -> bool:
-    head = sql.lstrip()[:6].upper()
-    return head in _WRITES and any(t in sql for t in _TABLES)
+
+def _written_tables(sql: str) -> set:
+    """Every name a writing statement quotes (its table, and any it joins or a CTE
+    reads: more than it writes, never less). Nothing for a read."""
+    head = (sql.lstrip().split(None, 1) or [""])[0].upper()
+    if head not in _WRITES or (head == "WITH" and not _CTE_WRITE.search(sql)):
+        return set()
+    return set(_NAME.findall(sql))
 
 
 def _watcher(state: _State):
     def watch(execute, sql, params, many, context):
-        if _writes_membership(sql):
-            # Off for the rest of the scope, not just emptied: the write may yet be rolled
-            # back, and an answer read after it would then name a row that never was.
-            state.off = True
-            state.kept.clear()
+        tables = _written_tables(sql)
+        if tables:
+            # Off for those tables for the rest of the scope, not just emptied: the write
+            # may yet be rolled back, and an answer read after it would then name a row
+            # that never was.
+            state.written |= tables
+            state.forget(tables)
         return execute(sql, params, many, context)
 
     return watch
@@ -62,42 +79,49 @@ def _watcher(state: _State):
 MISSING = object()
 
 
-def _live() -> _State | None:
+def _live(tables) -> _State | None:
     state = _state.get()
-    if state is None or state.off or state.watch not in connection.execute_wrappers:
+    if state is None or state.watch not in connection.execute_wrappers or state.written & tables:
         return None
     return state
 
 
-def memo(key, read: Callable[[], Any]) -> Any:
-    """`read()` the first time `key` is asked in this scope, its answer after. Outside a
-    scope, or on a thread the scope does not watch, `read()` every time. Callers treat
-    the answer as read-only."""
-    state = _live()
+def memo(key, read: Callable[[], Any], *, tables: frozenset = WORKSPACE_TABLES) -> Any:
+    """`read()` the first time `key` is asked in this scope, its answer after. `tables`
+    are what `read` reads: a write to any of them in this scope drops the answer and
+    turns keeping off for them. Outside a scope, or on a thread the scope does not
+    watch, `read()` every time. Callers treat the answer as read-only."""
+    state = _live(tables)
     if state is None:
         return read()
     if key not in state.kept:
-        state.kept[key] = read()
+        value = read()
+        if state.written & tables:  # read() itself wrote one of them
+            return value
+        state.kept[key] = value
+        state.deps[key] = tables
     return state.kept[key]
 
 
-def lookup(key) -> Any:
+def lookup(key, *, tables: frozenset = WORKSPACE_TABLES) -> Any:
     """What this scope kept for `key`, or `MISSING`: for a caller that reads many keys
     in one query (`store` each)."""
-    state = _live()
+    state = _live(tables)
     return MISSING if state is None else state.kept.get(key, MISSING)
 
 
-def store(key, value) -> None:
-    state = _live()
+def store(key, value, *, tables: frozenset = WORKSPACE_TABLES) -> None:
+    state = _live(tables)
     if state is not None:
         state.kept[key] = value
+        state.deps[key] = tables
 
 
 def clear() -> None:
     state = _state.get()
     if state is not None:
         state.kept.clear()
+        state.deps.clear()
 
 
 @contextmanager

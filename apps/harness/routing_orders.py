@@ -143,12 +143,14 @@ def agents_following_runner(runner: Runner, among=None) -> set:
             if any(r.id == runner.id for r in inh.runners)}
 
 
-def agents_following_runners(runners) -> dict:
-    """{runner pk: `agents_following_runner(runner)`} for many boxes, from one read of
-    the orders listing them and ONE `inherited_orders` for every agent below them —
-    what a fleet listing asks, instead of rebuilding every inherited order per box."""
+def agents_following_runners(runners, among=None) -> dict:
+    """{runner pk: `agents_following_runner(runner, among)`} for many boxes, from one
+    read of the orders listing them and ONE `inherited_orders` for every agent below
+    them — what a fleet listing asks, instead of rebuilding every inherited order per box."""
     runners = [r for r in runners if not r.directed_only()]
     out: dict = {r.pk: set() for r in runners}
+    if among is not None and not among:
+        return out
     listed: dict = {}
     for rid, ws in (WorkspaceRunnerOrder.objects.filter(runner__in=runners, enabled=True)
                     .values_list("runner_id", "workspace_id")):
@@ -158,8 +160,10 @@ def agents_following_runners(runners) -> dict:
     below = wsvc.descendant_map(set().union(*listed.values()), teams=True)
     scope = {rid: ws | set().union(*(below.get(w, set()) for w in ws)) for rid, ws in listed.items()}
     by_ws: dict = {}
-    for aid, ws in Agent.objects.filter(workspace_id__in=set().union(*scope.values())).values_list(
-            "id", "workspace_id"):
+    agents = Agent.objects.filter(workspace_id__in=set().union(*scope.values()))
+    if among is not None:
+        agents = agents.filter(id__in=among)
+    for aid, ws in agents.values_list("id", "workspace_id"):
         by_ws.setdefault(ws, set()).add(aid)
     inherited = inherited_orders(set().union(*by_ws.values()) if by_ws else ())
     for rid, ws in scope.items():
@@ -681,8 +685,15 @@ def blocking_turn(turn: Turn) -> Turn | None:
     return None
 
 
+def queued_agent_ids() -> set:
+    """The agents with queued work: the only ones a box's target needs to name."""
+    return set(Turn.objects.filter(status=Turn.QUEUED, agent__isnull=False)
+               .values_list("agent_id", flat=True).distinct())
+
+
 def runner_target_q(runner: Runner, exclude_slugs: list[str] | None = None,
-                    *, ignore_serves: bool = False) -> Q:
+                    *, ignore_serves: bool = False, queued_agents: set | None = None,
+                    following: set | None = None) -> Q:
     """Which queued turns this runner can TARGET under directed routing:
     agents via RunnerAssignment (the one source of truth —
     capabilities.agents does not route agent turns), repos via
@@ -698,6 +709,10 @@ def runner_target_q(runner: Runner, exclude_slugs: list[str] | None = None,
 
     A directed-only box (`Runner.directed_only`) targets only the sessions bound
     to it; the claim adds the turns pinned to it. Nothing routed reaches it.
+
+    `queued_agents` and `following` are for a caller asking this of many boxes at
+    once (`queued_agent_ids`, `agents_following_runners`): read once for the fleet
+    rather than once per box. Omitted, each is read here.
     """
     if runner.directed_only():
         return Q(chat_session__isnull=False, chat_session__runner_binding__runner=runner)
@@ -706,9 +721,12 @@ def runner_target_q(runner: Runner, exclude_slugs: list[str] | None = None,
     # via some OTHER enabled row on the same agent.
     agent_leg = Q(agent__runner_assignments__runner=runner, agent__runner_assignments__enabled=True)
     # Only agents with queued work can be targeted, so only they need asking.
-    queued_agents = set(Turn.objects.filter(status=Turn.QUEUED, agent__isnull=False)
-                        .values_list("agent_id", flat=True).distinct())
-    following = agents_following_runner(runner, among=queued_agents)
+    if queued_agents is None:
+        queued_agents = queued_agent_ids()
+    if following is None:
+        following = agents_following_runner(runner, among=queued_agents)
+    else:
+        following = following & queued_agents
     if following:
         agent_leg |= Q(agent_id__in=following)
     if exclude_slugs:

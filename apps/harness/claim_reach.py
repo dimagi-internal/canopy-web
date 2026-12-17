@@ -28,6 +28,7 @@ from .models import (
 from .routing import (
     EXECUTING,
     agent_tenant_q,
+    agents_following_runners,
     assignment_rows_for,
     blocking_turn,
     cannot_serve,
@@ -41,6 +42,7 @@ from .routing import (
     profile_q,
     project_session_covers,
     project_session_waits_why,
+    queued_agent_ids,
     repo_order_for,
     routed_agent as routed_agent_of,
     runner_target_q,
@@ -179,11 +181,15 @@ def _coverage(ids, runners, defaults: dict, priorities: dict,
                                   chat_session__agent__isnull=True)
               .values_list("chat_session__workspace_id", flat=True))
     )
+    # Read once for every box below, not once per box (each was 2 queries x the fleet).
+    queued = queued_agent_ids()
+    following = agents_following_runners(runners, among=queued)
     for r in runners:
         # Same coarse target predicate the claim path uses (assignments +
         # projects + binding-sticky sessions), plus the pin arm — a turn
         # pinned to an offline standby must read "offline", not "config".
-        q = runner_target_q(r, ignore_serves=ignore_serve) | Q(pinned_runner=r)
+        q = runner_target_q(r, ignore_serves=ignore_serve, queued_agents=queued,
+                            following=following.get(r.pk, set())) | Q(pinned_runner=r)
         covered = set()
         for t in (
             Turn.objects.filter(pk__in=ids).filter(q)

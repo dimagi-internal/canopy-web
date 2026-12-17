@@ -70,6 +70,7 @@ from .routing_orders import (  # noqa: F401
     may_ride,
     order_for,
     profile_q,
+    queued_agent_ids,
     repo_order_allows,
     repo_order_for,
     ridable_sessions,
