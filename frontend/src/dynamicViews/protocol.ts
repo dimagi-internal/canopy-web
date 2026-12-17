@@ -254,7 +254,9 @@ export type FrameMessage =
   | { channel: typeof CHANNEL; type: 'page-action-result'; id: number; ok: boolean; data?: unknown; error?: string }
   | { channel: typeof CHANNEL; type: 'page-ask'; text: string }
   | { channel: typeof CHANNEL; type: 'resize'; height: number }
-  | { channel: typeof CHANNEL; type: 'error'; message: string }
+  /** `source` (file:line:col) and `stack` come from a bundle page's own script error, so the
+   *  next one is diagnosable from the host's console. */
+  | { channel: typeof CHANNEL; type: 'error'; message: string; source?: string; stack?: string }
 
 /** What a view's promise rejects with: `message` the sentence, `error` and `connect_url` when the page sent them. */
 export function frameRejection(msg: { error: string; code?: string; connect_url?: string }): Error & { error?: string; connect_url?: string } {
