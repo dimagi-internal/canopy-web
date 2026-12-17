@@ -295,39 +295,68 @@ def agents_granted(agent_memory_on, grants_on_turn):
     yield
 
 
-def _shard_of(files: dict[str, int], shards: int) -> dict[str, int]:
-    """Each test file's shard, balanced by how many tests it holds: largest file
-    first onto the lightest shard. Deterministic from the collection alone, so
-    every shard (and every xdist worker inside one) computes the same split, and
-    their union is the whole suite by construction — no file can fall between
-    shards the way a hand-kept list can."""
-    load = [0] * shards
+_SHARD_WEIGHTS = "tests/fixtures/shard_weights.json"
+#: Top-level directories with no backend tests (addopts ignores the last four).
+_NOT_THE_SUITE = {"frontend", "packages", "deploy", "runner", "sdk"}
+
+
+def _is_test_file(name: str) -> bool:
+    return name.endswith(".py") and (name.startswith("test_") or name.endswith("_tests.py") or name == "tests.py")
+
+
+def _shard_of(weights: dict[str, float], shards: int) -> dict[str, int]:
+    """Each test file's shard, balanced by its measured seconds: heaviest first onto the
+    lightest shard. Deterministic from the file list alone, so every shard (and every xdist
+    worker inside one) computes the same split, and their union is the whole suite."""
+    load = [0.0] * shards
     out: dict[str, int] = {}
-    for path, n in sorted(files.items(), key=lambda kv: (-kv[1], kv[0])):
+    for path, w in sorted(weights.items(), key=lambda kv: (-kv[1], kv[0])):
         i = load.index(min(load))
         out[path] = i
-        load[i] += n
+        load[i] += w
     return out
 
 
-def pytest_collection_modifyitems(config, items):
-    """`PYTEST_SHARD=i/N` (CI's `Backend pytest` matrix) keeps only shard i of N.
-
-    The suite is ~5 minutes on one runner even with `-n auto`; split across N
-    runners it is ~5/N, which is most of the merge queue's wait. Unset (local
-    runs), nothing changes."""
+def _shard_plan(root) -> dict[str, float]:
+    """Every test file under `root` with its weight (`_SHARD_WEIGHTS`; refreshed by
+    scripts/refresh_test_shard_weights.py). A file with no measurement weighs the median."""
+    import json
     import os
+    import statistics
+
+    measured = json.loads((root / _SHARD_WEIGHTS).read_text())
+    default = statistics.median(measured.values())
+    files: dict[str, float] = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        top = dirpath == str(root)
+        dirnames[:] = [d for d in dirnames if not d.startswith(".") and not (top and d in _NOT_THE_SUITE)
+                       and d not in ("node_modules", "__pycache__")]
+        for name in filenames:
+            if _is_test_file(name):
+                rel = os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/")
+                files[rel] = measured.get(rel, default)
+    return files
+
+
+def pytest_ignore_collect(collection_path, config):
+    """`PYTEST_SHARD=i/N` (CI's `Backend pytest` matrix) collects only shard i of N.
+
+    The split is by file and decided BEFORE collection, so a shard imports only its own
+    test modules. Unset (local runs), nothing changes. A file the plan does not know (one
+    outside its walk) is placed by a hash of its path, so no file can fall between shards."""
+    import os
+    import zlib
 
     spec = os.environ.get("PYTEST_SHARD")
-    if not spec:
-        return
+    if not spec or not _is_test_file(collection_path.name):
+        return None
     index, total = (int(x) for x in spec.split("/"))
-    files: dict[str, int] = {}
-    for item in items:
-        files[item.nodeid.split("::")[0]] = files.get(item.nodeid.split("::")[0], 0) + 1
-    shard = _shard_of(files, total)
-    keep = [it for it in items if shard[it.nodeid.split("::")[0]] == index - 1]
-    drop = [it for it in items if shard[it.nodeid.split("::")[0]] != index - 1]
-    if drop:
-        config.hook.pytest_deselected(items=drop)
-    items[:] = keep
+    plan = getattr(config, "_canopy_shards", None)
+    if plan is None:
+        plan = config._canopy_shards = _shard_of(_shard_plan(config.rootpath), total)
+    try:
+        rel = collection_path.relative_to(config.rootpath).as_posix()
+    except ValueError:
+        return None
+    shard = plan.get(rel, zlib.crc32(rel.encode()) % total)
+    return True if shard != index - 1 else None

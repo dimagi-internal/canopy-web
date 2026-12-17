@@ -16,7 +16,6 @@ from starlette.routing import Mount
 from apps.agents.models import Agent, AgentTask
 from apps.host_grants import host_gateway, self_host
 from apps.mcp import delegation
-from apps.mcp.server import mcp
 from apps.tokens.models import AppCredential, AppCredentialAgent
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow, declare, editors_run
@@ -76,7 +75,10 @@ def self_host_world():
 def mcp_app():
     """canopy's own MCP, mounted the way `config/asgi.py` mounts it: the real
     DPoP gate in front of the real server (stateless here only so a test can
-    enter its lifespan)."""
+    enter its lifespan). Imported here, not at the top: building the server builds the
+    whole OpenAPI schema, which every pytest process would otherwise pay at startup."""
+    from apps.mcp.server import mcp
+
     inner = mcp.http_app(path="/", transport="streamable-http", stateless_http=True, json_response=True)
     app = Starlette(routes=[Mount("/api/mcp", app=delegation.gate(inner))])
     return inner, app
