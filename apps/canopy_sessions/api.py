@@ -274,7 +274,9 @@ def _filtered_sessions(
             raise HttpError(422, str(exc)) from exc
     # `_activity` is transcript_read.last_activity_at's rule in SQL, so a window and a
     # cursor can be applied to it.
-    rows = transcript_read.with_activity(transcript_read.with_opening(rows)).distinct()
+    # No DISTINCT: the read rule is a semi-join (`access.readable_sessions`) and every
+    # filter above is on the session or a single-valued relation, so a row is never repeated.
+    rows = transcript_read.with_activity(transcript_read.with_opening(rows))
     # While filtering on a reaper/settle decision, the window is when it was decided.
     at = "reaped_at" if lineage is not None and lineage.windows_decision else "_activity"
     if since is not None:

@@ -904,8 +904,14 @@ def readable_sessions(user, *, workspace_slugs=None, brain: bool = False):
     slugs = _tenant_slugs(user)
     if workspace_slugs is not None:
         slugs &= set(workspace_slugs)
-    return (Session.objects.filter(Q(workspace_id__in=slugs) | _guest_app_q(user))
-            .filter(visible_session_q(user, brain=brain)).distinct())
+    legs = (Session.objects.filter(Q(workspace_id__in=slugs) | _guest_app_q(user))
+            .filter(visible_session_q(user, brain=brain)))
+    # A semi-join, not the legs' joins plus DISTINCT: the legs OR across participants,
+    # bindings and agents, so joined in place one session came back once per matching
+    # row and DISTINCT ran over every column a caller annotates — the session list's
+    # correlated subqueries (opening, last message, state, driving turn) were computed
+    # for each duplicate, then compared. Here each session is one row, matched by id.
+    return Session.objects.filter(pk__in=legs.values("pk"))
 
 
 def _guest_app_q(user) -> Q:
