@@ -236,7 +236,7 @@ def test_the_machines_a_sealed_aws_grant_seals_to_carry_the_trees_charters(world
     """The approver's browser seals a grant's session only to machines someone it trusts vouched
     for. A fleet machine is vouched for by its tree's charter, never per device, so the machines
     it is handed carry the live charters, the agent's tree, and each signer's vault key while it
-    is still the one that signed (canopy-web#3341: grants were sealed past every fleet box)."""
+    is still the one that signed; without them a grant is sealed past every fleet box."""
     from apps.agents import aws_sealed
 
     assert _approve(world).status_code == 200

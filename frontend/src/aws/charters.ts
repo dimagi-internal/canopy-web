@@ -6,8 +6,8 @@
  * after comparing the fleet key's fingerprint (`zk.signCharter`). Keepers hand such a machine the
  * agent's vault on that charter, and the box's own AWS broker accepts it for read-only keys
  * (`runner/ec2/aws_broker.chartered`). A fleet machine never gets a per-device endorsement, so
- * `trust.assess` alone left every fleet box out of a sealed grant: the keys went to laptops and the
- * box doing the work could not open them (canopy-web#3341).
+ * `trust.assess` alone would leave every fleet box out of a sealed grant, and the box doing the
+ * work could not open its keys.
  *
  * The same rule as an endorsement, checked HERE (`trust.ts`): a charter counts only when its
  * signature verifies under the signer's key, that key's thumbprint is recomputed, and the signer
