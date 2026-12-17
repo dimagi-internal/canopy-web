@@ -36,6 +36,7 @@ from collections import Counter
 
 from django.db import connection
 
+from apps.common import slow_plans
 from apps.common.log_redact import path_template
 
 logger = logging.getLogger("canopy.slow_requests")
@@ -112,9 +113,14 @@ class SlowRequestLogMiddleware:
         sites: dict = {}
 
         def count(execute, sql, params, many, context):
-            t = time.perf_counter()
-            try:
+            if slow_plans.explaining():  # our own EXPLAIN of a slow statement: not the request's
                 return execute(sql, params, many, context)
+            t = time.perf_counter()
+            ok = False
+            try:
+                result = execute(sql, params, many, context)
+                ok = True
+                return result
             finally:
                 took = time.perf_counter() - t
                 db["n"] += 1
@@ -123,6 +129,9 @@ class SlowRequestLogMiddleware:
                 spent[sql] += took
                 if sql not in sites and (shapes[sql] == SITE_AT or took * 1000 >= SITE_SLOW_MS):
                     sites[sql] = call_site()
+                if ok and not many and took * 1000 >= slow_plans.PLAN_MS > 0:
+                    slow_plans.maybe_log(sql, params, took * 1000,
+                                         f"{path_template(request.path, request)} {query_shape(sql)}@{sites.get(sql, '')}")
 
         start = time.perf_counter()
         with connection.execute_wrapper(count):
