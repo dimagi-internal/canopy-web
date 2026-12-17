@@ -245,6 +245,13 @@ fails on any other path and `tests/test_no_implicit_enrolment.py` pins `ensure_m
   still a machine (`views_debug.is_machine`) except that it may use canopy's own chat panel as the account
   (`embed_api._test_account_session`), so an agent can drive the account's pages and an app's panel as a member
   would. Any other minted session is refused the panel.
+* **Google's ID-token sign-in is for adopted test accounts only.** allauth's One Tap route
+  (`/accounts/google/login/token/`) takes a Google-signed ID token for canopy's own client with no trip through
+  Google's page. A runner holding a Google token a person delegated to an agent (`google_mint.start_delegated`, on
+  canopy's client) could mint one, so `auth_adapter.pre_social_login` admits only an adopted test account by it
+  (`models.is_adopted_test_person`), and then through the same gate, invites and landing as a Google callback. That
+  is how its agent signs in as it with Google: the owner delegates the account's Google sign-in to the agent once,
+  and the agent refreshes it for a fresh ID token each run. A person always signs in through Google's page.
 
 There is no other way in. A host site's visitor is a **contact**, never a member, and `access_request_domains` means
 "may ask", never "may join". A request cannot probe tenants: a workspace whose domains do not match yours and one

@@ -495,3 +495,10 @@ def is_made_test_person(user) -> bool:
     adopted one is a real account whose Google sign-in and invites are what is being tested."""
     pk = getattr(user, "pk", None)
     return bool(pk) and TestPerson.objects.filter(user_id=pk, adopted=False).exists()
+
+
+def is_adopted_test_person(user) -> bool:
+    """Is `user` an ADOPTED test account (a real account an owner adopted for an agent)? The one
+    account the Google ID-token sign-in admits (`apps/common/auth_adapter.py`)."""
+    pk = getattr(user, "pk", None)
+    return bool(pk) and TestPerson.objects.filter(user_id=pk, adopted=True).exists()

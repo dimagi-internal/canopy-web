@@ -9,7 +9,12 @@
 {% block messages %}{% endblock messages %}{% block menu %}{% endblock menu %}
 {% block content %}
   <h1>Access restricted</h1>
-  {% if reason == "not_workspace" %}
+  {% if reason == "token_test_only" %}
+  <p>
+    Sign in to Canopy through Google's own sign-in page. Signing in with a Google token posted straight to Canopy
+    is only for test accounts an owner adopted for an agent.
+  </p>
+  {% elif reason == "not_workspace" %}
   <p>
     {% if email %}<code>{{ email }}</code> is{% else %}This is{% endif %} a personal Google account,
     not one managed by your organisation's Google Workspace.

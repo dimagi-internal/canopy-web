@@ -508,3 +508,75 @@ def test_the_generic_approvals_route_never_files_an_adoption(w, adoptee):
     r = _bearer(w["login"]).post("/api/approvals/", {"kind": "workspace.test_account.adopt", "params": {
         "workspace": "family", "user_id": adoptee.pk, "agent": "scout", "vault_name": "X_PAT"}}, content_type=J)
     assert r.status_code == 422 and "its own route" in r.json()["detail"]
+
+
+# ---- Google ID-token sign-in (/accounts/google/login/token/): adopted test accounts only ----
+
+@pytest.fixture
+def google_token(settings, monkeypatch):
+    """A Google-signed ID token for canopy's client, as Google's certs would verify it: the
+    claims are what `_verify_and_decode` returns, so the flow after it is allauth's real one."""
+    from allauth.socialaccount.providers.google import views as gviews
+
+    settings.SOCIALACCOUNT_PROVIDERS = {"google": {"APP": {"client_id": "canopy-client", "secret": "s", "key": ""},
+                                                   "SCOPE": ["profile", "email"]}}
+    claims = {}
+    monkeypatch.setattr(gviews, "_verify_and_decode", lambda app, credential, verify_signature=True: dict(claims))
+
+    def sign_in(email, next_=""):
+        claims.clear()
+        claims.update({"iss": "https://accounts.google.com", "aud": "canopy-client", "sub": f"g-{email}",
+                       "email": email, "email_verified": True, "hd": email.rpartition("@")[2]})
+        c = Client()
+        c.cookies["g_csrf_token"] = "x"
+        r = c.post("/accounts/google/login/token/", {"credential": "id-token", "g_csrf_token": "x", "next": next_})
+        return c, r
+
+    return sign_in
+
+
+@pytest.fixture
+def google_linked(adopted):
+    """The adopted account has signed in with Google before (a real account, like production's)."""
+    from allauth.socialaccount.models import SocialAccount
+
+    SocialAccount.objects.create(user=adopted["tp"].user, provider="google", uid=f"g-{ADOPTEE}",
+                                 extra_data={"email": ADOPTEE})
+    return adopted
+
+
+def _signed_in_as(c) -> int | None:
+    uid = c.session.get("_auth_user_id")
+    return int(uid) if uid else None
+
+
+def test_an_adopted_test_account_signs_in_with_a_google_id_token(w, google_linked, google_token):
+    adopted = google_linked
+    c, r = google_token(ADOPTEE, next_="/w/family/apps/home/")
+    assert r.status_code == 302, r.content[:400]
+    assert r["Location"] == "/w/family/apps/home/"
+    assert _signed_in_as(c) == adopted["tp"].user_id
+
+
+def test_a_next_off_this_site_is_ignored(w, google_linked, google_token):
+    adopted = google_linked
+    c, r = google_token(ADOPTEE, next_="https://evil.example/")
+    assert r.status_code == 302 and "evil.example" not in r["Location"]
+    assert _signed_in_as(c) == adopted["tp"].user_id
+
+
+def test_a_person_never_signs_in_with_a_google_id_token(w, google_token):
+    """A runner holding a Google token a person delegated to an agent could mint this token: it
+    must never open the person's canopy account."""
+    c, r = google_token("mom@example.com")
+    assert r.status_code == 403 and b"only for test accounts" in r.content
+    assert _signed_in_as(c) is None
+
+
+def test_a_made_test_person_or_a_released_account_never_signs_in_with_one(w, tp, google_linked, google_token):
+    adopted = google_linked
+    c, r = google_token(tp.user.email)
+    assert r.status_code == 403 and _signed_in_as(c) is None
+    wtp.release(adopted["tp"])
+    c, r = google_token(ADOPTEE)
+    assert r.status_code == 403 and _signed_in_as(c) is None
