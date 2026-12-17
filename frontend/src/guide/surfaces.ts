@@ -100,7 +100,7 @@ export const SURFACES: SurfaceDescriptor[] = [
     group: 'AWS access for agents (administrators)',
     flat: 'global: the labs AWS account is one bill shared by every workspace\'s apps (superusers)',
     title: 'AWS billing',
-    use: 'When you want the labs AWS bill\'s trend: each month\'s total, split per app, uploaded from Ada\'s ada-aws-spend report.',
+    use: 'When you want the labs AWS bill\'s trend: each month\'s total, split per app.',
   },
   {
     path: '/home',
