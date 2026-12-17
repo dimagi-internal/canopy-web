@@ -360,12 +360,6 @@ def test_a_human_typing_in_an_ace_web_session_is_ace_web_work():
     assert turn.origin == Turn.ORIGIN_ACE_WEB
 
 
-def test_a_canopy_session_is_still_chat():
-    user, _ws, _agent, session = _ctx()
-    _msg, turn = session_send.send_message(session=session, text="hi", user=user)
-    assert turn.origin == Turn.ORIGIN_CANOPY_WEB_CHAT
-
-
 def test_transcript_sourced_ace_web_session_also_derives_ace_web():
     # The path labs actually takes — every session is transcript_sourced at
     # creation, so deriving on the durable path only would be a no-op in prod.

@@ -28,21 +28,12 @@ def test_unknown_route_returns_404():
 
 
 @pytest.mark.django_db
-def test_scalar_docs_serves_html():
-    client = Client()
-    response = client.get("/api/docs/")
+@pytest.mark.parametrize("path, marker", [("/api/docs/", b"api-reference"), ("/api/redoc/", b"redoc")])
+def test_api_docs_serve_html(path, marker):
+    response = Client().get(path)
     assert response.status_code == 200
     assert response["Content-Type"].startswith("text/html")
-    assert b"api-reference" in response.content
-
-
-@pytest.mark.django_db
-def test_redoc_docs_serves_html():
-    client = Client()
-    response = client.get("/api/redoc/")
-    assert response.status_code == 200
-    assert response["Content-Type"].startswith("text/html")
-    assert b"redoc" in response.content
+    assert marker in response.content
 
 
 @pytest.mark.django_db

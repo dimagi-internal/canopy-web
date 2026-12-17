@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from canopy_runner import transcript
 
 
@@ -89,11 +91,22 @@ def test_session_tail_missing_transcript_returns_reason_not_raise(tmp_path):
     assert reason == "no-transcript"
 
 
-def test_read_recent_messages_skips_malformed_lines(tmp_path):
+@pytest.mark.parametrize(
+    "bad_line",
+    [
+        "NOT JSON",
+        # Valid JSON, but "message" is a str — .get() on it would raise.
+        '{"type":"user","message":"not-a-dict"}',
+        # Valid JSON, but not an object at all — payload.get(...) would raise.
+        "[1,2,3]",
+    ],
+    ids=["malformed", "message-not-a-dict", "bare-list"],
+)
+def test_read_recent_messages_skips_a_bad_line_and_keeps_its_neighbours(tmp_path, bad_line):
     f = tmp_path / "x.jsonl"
     f.write_text(
         '{"type":"user","message":{"content":"ok"}}\n'
-        "NOT JSON\n"
+        f"{bad_line}\n"
         '{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}\n',
         "utf-8",
     )
@@ -128,35 +141,6 @@ def test_older_messages_are_truncated_but_the_newest_is_whole(tmp_path):
     msgs = transcript.read_recent_messages(f, limit=8)
     assert len(msgs[0]["text"]) == transcript.MAX_MSG_CHARS
     assert len(msgs[1]["text"]) == 9000
-
-
-def test_read_recent_messages_skips_wrong_shape_message_field(tmp_path):
-    # Valid JSON, but "message" is a str instead of a dict — .get() on it
-    # would raise AttributeError if not guarded. Surrounding good messages
-    # must still come through.
-    f = tmp_path / "x.jsonl"
-    f.write_text(
-        '{"type":"user","message":{"content":"ok"}}\n'
-        '{"type":"user","message":"not-a-dict"}\n'
-        '{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}\n',
-        "utf-8",
-    )
-    msgs = transcript.read_recent_messages(f, limit=8)
-    assert [m["text"] for m in msgs] == ["ok", "hi"]
-
-
-def test_read_recent_messages_skips_bare_json_list_line(tmp_path):
-    # A line that is valid JSON but not an object at all (a bare list) —
-    # payload.get(...) would raise AttributeError if not guarded.
-    f = tmp_path / "x.jsonl"
-    f.write_text(
-        '{"type":"user","message":{"content":"ok"}}\n'
-        "[1,2,3]\n"
-        '{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}\n',
-        "utf-8",
-    )
-    msgs = transcript.read_recent_messages(f, limit=8)
-    assert [m["text"] for m in msgs] == ["ok", "hi"]
 
 
 def test_session_tail_wrong_shape_only_returns_empty_transcript_not_raise(tmp_path):

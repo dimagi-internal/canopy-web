@@ -239,28 +239,15 @@ async def test_cannot_touch_a_turn_it_did_not_claim():
     await comm.disconnect()
 
 
-async def test_cancel_frame_reaches_the_runner():
-    from channels.layers import get_channel_layer
-
-    from apps.realtime import groups
-
-    user, ws, agent, runner = await database_sync_to_async(_setup)()
-    comm = await _connect(runner.id, user)
-    await comm.connect()
-
-    layer = get_channel_layer()
-    await layer.group_send(groups.runner_group(runner.id), {
-        "type": "runner.cancel", "turn_id": "t-456",
-    })
-    frame = await comm.receive_json_from(timeout=2)
-    assert frame == {"type": "cancel", "turn_id": "t-456", "v": 0}
-    await comm.disconnect()
-
-
-async def test_check_inbox_frame_reaches_the_runner():
+@pytest.mark.parametrize("event, frame", [
+    ({"type": "runner.cancel", "turn_id": "t-456"}, {"type": "cancel", "turn_id": "t-456", "v": 0}),
     # The Gmail doorbell (apps/inbound/services.ring) publishes this type; a
     # missing handler here doesn't just drop the frame — Channels raises on an
     # unhandled type, so the doorbell would also cost the runner its socket.
+    ({"type": "runner.check_inbox", "mailbox": "hal@dimagi-ai.com"},
+     {"type": "check_inbox", "mailbox": "hal@dimagi-ai.com", "v": 0}),
+], ids=["cancel", "check_inbox"])
+async def test_a_group_event_reaches_the_runner_as_its_frame(event, frame):
     from channels.layers import get_channel_layer
 
     from apps.realtime import groups
@@ -269,12 +256,8 @@ async def test_check_inbox_frame_reaches_the_runner():
     comm = await _connect(runner.id, user)
     await comm.connect()
 
-    layer = get_channel_layer()
-    await layer.group_send(groups.runner_group(runner.id), {
-        "type": "runner.check_inbox", "mailbox": "hal@dimagi-ai.com",
-    })
-    frame = await comm.receive_json_from(timeout=2)
-    assert frame == {"type": "check_inbox", "mailbox": "hal@dimagi-ai.com", "v": 0}
+    await get_channel_layer().group_send(groups.runner_group(runner.id), event)
+    assert (await comm.receive_json_from(timeout=2)) == frame
     await comm.disconnect()
 
 
