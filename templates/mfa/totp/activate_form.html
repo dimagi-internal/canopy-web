@@ -1,0 +1,34 @@
+{% extends "mfa/totp/base.html" %}
+{% comment %}
+  Turn on an authenticator app (allauth.mfa's ActivateTOTPView): scan, or type the key, then
+  prove it with a code. The key is shown in groups of four for typing; copied, it is whole.
+{% endcomment %}
+{% block head_title %}Set up an authenticator app{% endblock head_title %}
+{% block shell_class %} shell-wide{% endblock shell_class %}
+{% block content %}
+  <h1>Set up an authenticator app</h1>
+  <p class="lede">Use Google Authenticator, 1Password, Authy or any app that makes 6-digit codes.</p>
+  <ol class="steps">
+    <li>
+      <p>Scan this QR code with the app.</p>
+      <img class="qr" src="{{ totp_svg_data_uri }}" alt="QR code for your authenticator app" width="184" height="184">
+    </li>
+    <li>
+      <p>Can’t scan it? Enter this key in the app instead.</p>
+      <div class="secret">
+        <code id="totp-secret" data-value="{{ form.secret }}" aria-label="Authenticator key">{% for chunk in form.secret|make_list %}{{ chunk }}{% if forloop.counter|divisibleby:4 and not forloop.last %} {% endif %}{% endfor %}</code>
+        <button type="button" class="btn btn-secondary copy-btn" data-copy="totp-secret">Copy</button>
+      </div>
+    </li>
+    <li>
+      <p>Enter the 6-digit code the app shows.</p>
+      <form method="post" action="{% url 'mfa_activate_totp' %}">
+        {% csrf_token %}
+        {% include "allauth/_errors.html" %}
+        {% include "allauth/_field.html" with field=form.code label="Code from the app" nohelp=True %}
+        <div class="actions"><button type="submit" class="btn btn-primary" data-busy-label="Turning on…">Turn on</button></div>
+      </form>
+    </li>
+  </ol>
+  <p class="footnote"><a href="{% url 'mfa_index' %}">Cancel</a></p>
+{% endblock content %}

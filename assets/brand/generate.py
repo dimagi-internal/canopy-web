@@ -20,6 +20,7 @@ Outputs (all committed, first-class):
     frontend/public/icons/badge-96.png     push-notification badge (glyph on transparent)
     frontend/src/brand/CanopyMark.tsx      the mark as a React component (currentColor)
     site/public/favicon.svg, site/src/assets/mark.svg   the public site's copies
+    templates/allauth/mark.svg             the sign-in pages' logo (the favicon tile)
 
 Rasters go through `rsvg-convert`, so every PNG is rendered from the same SVG the web
 uses rather than from a second drawing of the shape. `.icns` needs macOS `iconutil`;
@@ -120,6 +121,8 @@ def main() -> None:
         _write(SITE / "public" / "favicon.svg", favicon)
         _write(SITE / "src" / "assets" / "mark.svg", mark.svg(116, 46, "currentColor"))
     _write(WEB_COMPONENT, component())
+    # The sign-in pages' logo (templates/allauth/layouts/base.html includes it).
+    _write(REPO / "templates" / "allauth" / "mark.svg", favicon.replace("<svg ", '<svg aria-hidden="true" focusable="false" ', 1))
 
     w, h = MENUBAR_PT
     for scale, suffix in [(1, ""), (2, "@2x"), (3, "@3x")]:

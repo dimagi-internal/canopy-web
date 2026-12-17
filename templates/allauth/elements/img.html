@@ -1,0 +1,1 @@
+<img src="{{ attrs.src }}"{% if 'qr' in attrs.tags %} class="qr"{% endif %} alt="{% if 'qr' in attrs.tags %}QR code for your authenticator app{% else %}{{ attrs.alt }}{% endif %}">

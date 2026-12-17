@@ -15,8 +15,9 @@ this app): `apps/common` asks through allauth's MFA adapter, `MFA_ADAPTER` namin
 password with no factor lets whoever first signs in with it enrol THEIR authenticator.
 The same hole reopens if the person later removes their last factor, so removing the
 last one — the authenticator app here (`CanopyMFAAdapter`), a passkey in
-`apps/passkeys/api.py::delete_passkey` — is refused while the account has a usable
-password. An admin clearing a locked-out person's factors (`reset_second_factors`, the
+`apps/passkeys/api.py::delete_passkey` — is refused while the account has a password that
+can sign in (`has_sign_in_password`: not one kept, unused, for an address that signs in with
+Google only). An admin clearing a locked-out person's factors (`reset_second_factors`, the
 admin's "Reset two-step sign-in") is deliberate and not held to that rule.
 
 Recovery codes are a backup for EITHER factor — a passkey-only person may generate them
@@ -35,6 +36,7 @@ from allauth.mfa.recovery_codes.forms import GenerateRecoveryCodesForm as BaseGe
 from django import forms
 from django.db import transaction
 
+from apps.common.auth_domains import must_sign_in_with_google
 from apps.events.models import SettingChange
 from apps.passkeys import services, vault_log
 from apps.passkeys.models import Passkey, UserVaultKeyset
@@ -51,16 +53,23 @@ def has_second_factor(user, *, except_totp: int | None = None, except_passkey: i
     return totp.exists() or passkeys.exists()
 
 
+def has_sign_in_password(user) -> bool:
+    """`user` has a password that can sign in. One stored for an address that signs in with
+    its organisation's Google account only (`auth_domains.must_sign_in_with_google`) cannot —
+    it is kept, unused — so it needs no factor behind it, and is no reason to keep one."""
+    return user.has_usable_password() and not must_sign_in_with_google(user.email or "")
+
+
 def is_last_factor_of_password_account(authenticator: Authenticator) -> bool:
     if authenticator.type != Authenticator.Type.TOTP:
         return False
     user = authenticator.user
-    return user.has_usable_password() and not has_second_factor(user, except_totp=authenticator.pk)
+    return has_sign_in_password(user) and not has_second_factor(user, except_totp=authenticator.pk)
 
 
 def is_last_passkey_factor_of_password_account(passkey: Passkey) -> bool:
     user = passkey.user
-    return user.has_usable_password() and not has_second_factor(user, except_passkey=passkey.pk)
+    return has_sign_in_password(user) and not has_second_factor(user, except_passkey=passkey.pk)
 
 
 LAST_FACTOR_MESSAGE = ("This is your only second factor, and your account has a password. "

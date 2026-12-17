@@ -1,116 +1,57 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Access denied · Canopy</title>
-  <style>
-    :root {
-      --stone-50: #fafaf9;
-      --stone-100: #f5f5f4;
-      --stone-200: #e7e5e4;
-      --stone-500: #78716c;
-      --stone-700: #44403c;
-      --stone-900: #1c1917;
-      --orange: #ea580c;
-    }
-    html, body { height: 100%; margin: 0; }
-    body {
-      background: var(--stone-50);
-      color: var(--stone-900);
-      font-family: "DM Sans", system-ui, -apple-system, Segoe UI, sans-serif;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 2rem;
-    }
-    .card {
-      background: white;
-      border: 1px solid var(--stone-200);
-      border-radius: 12px;
-      padding: 2.5rem;
-      max-width: 28rem;
-      width: 100%;
-      box-shadow: 0 1px 2px rgba(0,0,0,0.04);
-    }
-    h1 { margin: 0 0 0.5rem; font-size: 1.5rem; }
-    p { color: var(--stone-700); line-height: 1.5; margin: 0 0 1rem; }
-    p.muted { color: var(--stone-500); font-size: 0.875rem; }
-    code {
-      background: var(--stone-100);
-      padding: 1px 6px;
-      border-radius: 4px;
-      font-size: 0.95em;
-    }
-    a { color: var(--orange); }
-    a.btn {
-      display: inline-block;
-      background: var(--orange);
-      color: white;
-      text-decoration: none;
-      padding: 0.625rem 1.125rem;
-      border-radius: 8px;
-      font-weight: 500;
-      margin-top: 0.5rem;
-    }
-    a.btn:hover { filter: brightness(0.95); }
-    .contact {
-      margin-top: 1.5rem;
-      padding-top: 1.25rem;
-      border-top: 1px solid var(--stone-200);
-    }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h1>Access restricted</h1>
-    {% if reason == "not_workspace" %}
-    <p>
-      {% if email %}<code>{{ email }}</code> is{% else %}This is{% endif %} a personal Google account,
-      not one managed by your organisation's Google Workspace.
-      Canopy accepts <code>@{{ allowed_domain }}</code> addresses only from the organisation's own Google accounts.
-    </p>
-    <p>
-      Sign in with your work Google account for that address instead.
-    </p>
-    {% elif password %}
-    <p>
-      {% if email %}<code>{{ email }}</code> has{% else %}This account has{% endif %} no access to Canopy right now:
-      it is not on the <code>@{{ allowed_domain }}</code> allowlist and belongs to no workspace or live invite.
-    </p>
-    <p>
-      If you expected access, ask a workspace admin to invite this address again.
-    </p>
-    {% else %}
-    <p>
-      Canopy is currently limited to <code>@{{ allowed_domain }}</code> accounts.
-      {% if email %}You signed in as <code>{{ email }}</code>, which isn't on the allowlist.{% endif %}
-    </p>
-    <p>
-      Invited to a workspace? Sign in with the Google account the invite was sent to.
-    </p>
-    {% endif %}
-    {% comment %}
-      {% url %}, not a literal path: canopy is mounted at /canopy on a hostname
-      it shares with connect-labs (root) and ace (/ace), so a hardcoded
-      /accounts/… href sent the user into a sibling tenant's auth surface.
-    {% endcomment %}
-    {% comment %}
-      prompt=select_account: a plain retry gets the same refused account straight
-      back, because Google signs in with whichever account the browser already
-      holds and never shows a chooser. `next` returns an invitee to their invite.
-    {% endcomment %}
-    {% if password %}
-    <a class="btn" href="{% url 'account_login' %}">Back to sign in</a>
-    {% else %}
-    <a class="btn" href="{% url 'google_login' %}?auth_params=prompt%3Dselect_account{% if next %}&amp;next={{ next|urlencode:'' }}{% endif %}">Try another account</a>
-    {% endif %}
-    <div class="contact">
-      <p class="muted">
-        Need access? Email
-        <a href="mailto:jjackson@dimagi.com?subject=Canopy%20access%20request">jjackson@dimagi.com</a>.
-      </p>
-    </div>
-  </div>
-</body>
-</html>
+{% extends "allauth/layouts/base.html" %}
+{% load allauth %}
+{% comment %}
+  The login gate's refusal (apps/common/auth_adapter.py): a Google account, or a password
+  account, with no standing here. In the sign-in pages' frame (templates/allauth/layouts/base.html).
+{% endcomment %}
+{% block head_title %}Access restricted{% endblock head_title %}
+{# Refused: never signed in. Also rendered from inside the social adapter, whose request may carry no message store. #}
+{% block messages %}{% endblock messages %}{% block menu %}{% endblock menu %}
+{% block content %}
+  <h1>Access restricted</h1>
+  {% if reason == "not_workspace" %}
+  <p>
+    {% if email %}<code>{{ email }}</code> is{% else %}This is{% endif %} a personal Google account,
+    not one managed by your organisation's Google Workspace.
+    Canopy accepts <code>@{{ allowed_domain }}</code> addresses only from the organisation's own Google accounts.
+  </p>
+  <p>
+    Sign in with your work Google account for that address instead.
+  </p>
+  {% elif password %}
+  <p>
+    {% if email %}<code>{{ email }}</code> has{% else %}This account has{% endif %} no access to Canopy right now:
+    it is not on the <code>@{{ allowed_domain }}</code> allowlist and belongs to no workspace or live invite.
+  </p>
+  <p>
+    If you expected access, ask a workspace admin to invite this address again.
+  </p>
+  {% else %}
+  <p>
+    Canopy is currently limited to <code>@{{ allowed_domain }}</code> accounts.
+    {% if email %}You signed in as <code>{{ email }}</code>, which isn't on the allowlist.{% endif %}
+  </p>
+  <p>
+    Invited to a workspace? Sign in with the Google account the invite was sent to.
+  </p>
+  {% endif %}
+  {% comment %}
+    {% url %}, not a literal path: canopy is mounted at /canopy on a hostname
+    it shares with connect-labs (root) and ace (/ace), so a hardcoded
+    /accounts/… href sent the user into a sibling tenant's auth surface.
+  {% endcomment %}
+  {% comment %}
+    prompt=select_account: a plain retry gets the same refused account straight
+    back, because Google signs in with whichever account the browser already
+    holds and never shows a chooser. `next` returns an invitee to their invite.
+  {% endcomment %}
+  {% if password %}
+  <div class="actions"><a class="btn btn-primary" href="{% url 'account_login' %}">Back to sign in</a></div>
+  {% else %}
+  {% url 'google_login' as google_url %}{% setvar google_href %}{{ google_url }}?auth_params=prompt%3Dselect_account{% if next %}&amp;next={{ next|urlencode:'' }}{% endif %}{% endsetvar %}
+  <div class="actions">{% include "allauth/_google_button.html" with href=google_href label="Try another Google account" %}</div>
+  {% endif %}  <p class="footnote">
+    Need access? Email
+    <a href="mailto:jjackson@dimagi.com?subject=Canopy%20access%20request">jjackson@dimagi.com</a>.
+  </p>
+{% endblock content %}

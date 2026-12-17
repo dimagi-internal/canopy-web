@@ -1,0 +1,33 @@
+{% extends "mfa/recovery_codes/base.html" %}
+{% load static %}
+{% block head_title %}Recovery codes{% endblock head_title %}
+{% block shell_class %} shell-wide{% endblock shell_class %}
+{% block content %}
+  <h1>Recovery codes</h1>
+  <p class="lede">Each code signs you in once if you lose your passkey or authenticator app. Keep them somewhere safe, like a password manager.</p>
+  <p class="hint" style="margin:0 0 12px">{{ unused_codes|length }} of {{ total_count }} codes left.</p>
+  {% if can_view_codes %}
+    <ol class="codes" id="recovery_codes" data-value="{% for code in unused_codes %}{{ code }}{% if not forloop.last %}&#10;{% endif %}{% endfor %}" aria-label="Unused recovery codes">
+      {% for code in unused_codes %}<li>{{ code }}</li>{% endfor %}
+    </ol>
+  {% endif %}
+  <div class="actions-row">
+    {% if can_download_codes %}<a class="btn btn-secondary" href="{% url 'mfa_download_recovery_codes' %}">Download</a>{% endif %}
+    {% if can_view_codes %}<button type="button" class="btn btn-secondary copy-btn" data-copy="recovery_codes">Copy</button>{% endif %}
+  </div>
+  {% if MFA_RECOVERY_CODES_SHOW_ONCE and can_view_codes %}
+    <div class="field field-check" style="margin-top:16px"><input type="checkbox" id="codes_saved"><label for="codes_saved">I have saved my recovery codes</label></div>
+  {% endif %}
+  {% if can_generate_codes %}
+    <p class="footnote"><a href="{% url 'mfa_generate_recovery_codes' %}">Generate new codes</a> · <a href="{% url 'mfa_index' %}">Done</a></p>
+  {% else %}
+    <p class="footnote"><a href="{% url 'mfa_index' %}">Done</a></p>
+  {% endif %}
+{% endblock content %}
+{% block extra_body %}
+  {% if MFA_RECOVERY_CODES_SHOW_ONCE and can_view_codes %}
+    <script src="{% static 'mfa/js/recovery_codes.js' %}"></script>
+    <script src="{% static 'account/js/onload.js' %}"></script>
+    <script data-allauth-onload="allauth.recoveryCodes.forms.viewForm" type="application/json">{"ids": {"saveConfirmation": "codes_saved", "recoveryCodes": "recovery_codes"}}</script>
+  {% endif %}
+{% endblock extra_body %}

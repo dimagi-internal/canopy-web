@@ -388,10 +388,26 @@ class CustomAccountAdapter(DefaultAccountAdapter):
 
     def get_reauthentication_methods(self, user):
         methods = super().get_reauthentication_methods(user)
+        google = None
         if user.is_authenticated and user.socialaccount_set.filter(provider="google").exists():
-            methods.append({"id": "google", "description": "Sign in with Google again",
-                            "url": reverse("canopy_reauthenticate_google")})
+            google = {"id": "google", "description": "Sign in with Google again",
+                      "url": reverse("canopy_reauthenticate_google")}
+        if user.is_authenticated and must_sign_in_with_google(user.email or ""):
+            # A password stored before the Google-only rule is kept, unused: it never opens a
+            # session, so it never re-proves one either. Google first — it is how they sign in
+            # (allauth sends a re-authentication to the first method).
+            methods = [m for m in methods if m["id"] != "reauthenticate"]
+            return [google, *methods] if google else methods
+        if google:
+            methods.append(google)
         return methods
+
+    def reauthenticate(self, user, password):
+        # The password form itself, should anything reach it: a Google-only address's
+        # stored password proves nothing (`get_reauthentication_methods`).
+        if must_sign_in_with_google(user.email or ""):
+            return False
+        return super().reauthenticate(user, password)
 
     def get_client_ip(self, request):
         # The ONE reader of X-Forwarded-For (tests/test_client_ip_is_read_once.py): behind

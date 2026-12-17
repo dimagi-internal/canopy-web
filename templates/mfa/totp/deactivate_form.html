@@ -1,0 +1,15 @@
+{% extends "mfa/totp/base.html" %}
+{% block head_title %}Turn off the authenticator app{% endblock head_title %}
+{% block content %}
+  <h1>Turn off the authenticator app?</h1>
+  <p class="lede">Sign-in will stop asking for its codes. You can set it up again any time.</p>
+  <form method="post" action="{% url 'mfa_deactivate_totp' %}">
+    {% csrf_token %}
+    {% include "allauth/_errors.html" %}
+    {% for field in form.hidden_fields %}{{ field }}{% endfor %}
+    <div class="actions">
+      <button type="submit" class="btn btn-danger" data-busy-label="Turning off…">Turn off</button>
+      <a class="btn btn-secondary" href="{% url 'mfa_index' %}">Keep it on</a>
+    </div>
+  </form>
+{% endblock content %}

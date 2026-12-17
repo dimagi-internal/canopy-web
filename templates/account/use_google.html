@@ -1,4 +1,5 @@
 {% extends "allauth/layouts/base.html" %}
+{% load allauth %}
 {% comment %}
   An address at an allowlisted domain signs in with its organisation's Google account, never a
   password (apps/common/auth_domains.py::must_sign_in_with_google). A password sign-in, "set a
@@ -8,13 +9,14 @@
 {% block head_title %}Sign in with Google{% endblock head_title %}
 {% block content %}
   <h1>Sign in with Google</h1>
-  <p data-testid="use-google-message">{{ message }}</p>
+  <p class="lede" data-testid="use-google-message">{{ message }}</p>
   {% if user.is_authenticated %}
-    <p>You are signed in already: there is no password to set up.</p>
-    <a class="btn" href="{{ settings_url }}">Back to Settings</a>
+    <p>You’re signed in already: there’s no password to set up.</p>
+    <div class="actions"><a class="btn btn-secondary" href="{{ settings_url }}">Back to Settings</a></div>
   {% else %}
     {% url 'google_login' as google_url %}
-    <a class="btn" data-testid="google-sign-in"
-       href="{{ google_url }}?auth_params=prompt%3Dselect_account{% if next %}&amp;next={{ next|urlencode:'' }}{% endif %}">Continue with Google</a>
+    {% setvar google_href %}{{ google_url }}?auth_params=prompt%3Dselect_account{% if next %}&amp;next={{ next|urlencode:'' }}{% endif %}{% endsetvar %}
+    {% include "allauth/_google_button.html" with href=google_href testid="google-sign-in" %}
+    <p class="footnote"><a href="{% url 'account_login' %}">Back to sign in</a></p>
   {% endif %}
 {% endblock content %}
