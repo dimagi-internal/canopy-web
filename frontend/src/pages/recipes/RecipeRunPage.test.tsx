@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { openMenu } from '@/testing/interact'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NEW_RUN, OLD_RUN, RECIPE, RUN } from './__fixtures__/recipes'
@@ -31,7 +32,7 @@ function page() {
 }
 
 async function openMore() {
-  fireEvent.click(await screen.findByTestId('run-more'))
+  await openMenu(await screen.findByTestId('run-more'))
   await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Delete…' })).toBeTruthy())
 }
 

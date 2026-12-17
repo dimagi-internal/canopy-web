@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { enabled } from '@/testing/interact'
 import { MemoryRouter } from 'react-router-dom'
 import type { AccountMenuEntry } from '@/api/accountMenu'
 
@@ -64,9 +65,9 @@ describe('PersonalMenuPanel (Settings → Personal menu)', () => {
     expect(screen.getAllByRole('button', { name: 'Choose…' })).toHaveLength(2)        // the same for both
     fireEvent.click(screen.getAllByRole('button', { name: 'Choose…' })[1])
     expect(await screen.findByTestId('choose-children')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Move Home up' }))
+    fireEvent.click(await enabled(screen.getByRole('button', { name: 'Move Home up' })))
     await waitFor(() => expect(setAccountMenuOrder).toHaveBeenCalledWith([home.id, voice.id]))
-    fireEvent.click(screen.getByRole('button', { name: 'Take Home out of your menu' }))
+    fireEvent.click(await enabled(screen.getByRole('button', { name: 'Take Home out of your menu' })))
     await waitFor(() => expect(takeOutOfMenu).toHaveBeenCalledWith(home.id))
   })
 })

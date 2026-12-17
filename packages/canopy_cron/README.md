@@ -1,25 +1,18 @@
 # canopy-cron
 
-The Django-free **cron slot math** for canopy-web's scheduled agent turns
-(imported by `apps/harness/schedule_services.py` and `apps/harness/schedule_clock.py`).
+The Django-free **cron slot math** for canopy-web's scheduled turns, brain targets and project
+check-ins (imported by `apps/harness/schedule_clock.py`, `apps/harness/schedule_services.py`,
+`apps/huddles/checkins.py` and `apps/brain/targets.py`).
 
 ## Why this is a package
 
-The scheduler is split across two processes, and the split runs straight through
-the cron math:
-
-- The **server** (`apps/harness`) holds the schedule config and previews the next
-  fire times — `next_slots` is what makes a raw cron expression trustworthy in
-  the editor without a docs trip.
-- The **runner** (`runner/canopy_runner`) evaluates the cron and POSTs the due
-  slot — `due_slot` exists for it. The runner is Django-free by construction
-  (`dependencies = []`) and can never import `apps.*`.
-
-So the module belongs to neither side. Left in `apps/harness`, the runner would
-have to reimplement `due_slot` — and a second cron implementation is exactly the
-"the UI says Fridays but it fires Thursdays" divergence the scheduled-turns
-design exists to prevent. Both sides now import the same functions, and a fix to
-the DST handling can only land in one place.
+Every place that reads a cron expression asks the same functions: the server's clock that fires
+due schedules (`due_slot`, `apps/harness/schedule_clock.py`), the editor's preview of the next fire
+times (`next_slots`), and edit-time validation. One implementation means the preview and the firing
+cannot disagree ("the UI says Fridays but it fires Thursdays"), and a DST fix lands in one place.
+It stays Django-free so it is tested with plain pytest, and so the runner packaging, which still
+installs it by path (`runner/canopy_runner/pyproject.toml`), needs no Django. The runner fires no
+schedule itself.
 
 ## What's in here
 
@@ -29,6 +22,7 @@ the DST handling can only land in one place.
   Three weeks offline yields the newest occurrence only (the supersede rule
   applied at firing time).
 - `canopy_cron.next_slots` — preview the next N fire times.
+- `canopy_cron.slots_between` — every fire time in a half-open window `[start, end)`.
 
 All datetimes in and out are timezone-aware UTC; the local wall-clock
 interpretation happens inside, against the schedule's IANA zone.

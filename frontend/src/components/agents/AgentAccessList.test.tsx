@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { enabled } from '@/testing/interact'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -157,9 +158,9 @@ describe('AgentAccessList', () => {
     const row = (await screen.findAllByTestId('access-line'))[0]
     fireEvent.change(within(row).getByLabelText('Role for ann@dimagi.com'), { target: { value: 'editor' } })
     await waitFor(() => expect(changeAccessLine).toHaveBeenCalledWith('ace', 1, { role: 'editor' }))
-    fireEvent.click(within(row).getByLabelText('Needs approval before anything goes out for ann@dimagi.com'))
+    fireEvent.click(await enabled(within(row).getByLabelText('Needs approval before anything goes out for ann@dimagi.com')))
     await waitFor(() => expect(changeAccessLine).toHaveBeenCalledWith('ace', 1, { manual_only: true }))
-    fireEvent.click(within(row).getByRole('button', { name: 'Remove ann@dimagi.com' }))
+    fireEvent.click(await enabled(within(row).getByRole('button', { name: 'Remove ann@dimagi.com' })))
     await waitFor(() => expect(removeAccessLine).toHaveBeenCalledWith('ace', 1))
     await waitFor(() => expect(getAccessList.mock.calls.length).toBeGreaterThan(3))
   })
