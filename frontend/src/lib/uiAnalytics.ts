@@ -12,6 +12,10 @@
  *   - the person is their canopy user id (`/api/me/`'s `user_id`), never an email or name;
  *   - an event carries feature names and ids (workspace slug, app key, page name), never content.
  *
+ * Only the route a navigation SETTLES on is a page view: a route left within `SETTLE_MS` is a
+ * client-side redirect hop (`/agents/hal` → `/w/{workspace}/agents/{slug}` → `…/overview`), so
+ * its view is held and the next navigation replaces it, keeping its referrer (#3358).
+ *
  * No Umami script runs on canopy's origin: this module POSTs the beacon itself, so the
  * analytics host can never execute code in canopy. No session replay, no heatmaps.
  *
@@ -40,6 +44,9 @@ interface Target {
   userId: string
 }
 
+/** A route left sooner than this after it was reached is a redirect hop, not a page view. */
+export const SETTLE_MS = 1000
+
 /** Beacons held until the config is known (the first page view lands before `/api/me/` answers). */
 const QUEUE_LIMIT = 20
 
@@ -49,6 +56,9 @@ let queue: Beacon[] = []
 /** The template of the page the person is on: the next page view's referrer, and every event's url. */
 let currentTemplate = ''
 let lastPathname: string | null = null
+/** A page view waiting for its navigation to settle. */
+let pending: { template: string; referrer: string } | null = null
+let timer: ReturnType<typeof setTimeout> | null = null
 
 /** Turn analytics on for this browser (a config and a user id) or off for good (null). */
 export function configureUiAnalytics(config: UiAnalyticsConfig | null | undefined, userId: number | null | undefined): void {
@@ -158,20 +168,41 @@ function send(beacon: Beacon): void {
   }
 }
 
-/** One page view. `pathname` only decides whether this is a new page (a query-only change,
- *  such as an app writing its params into the URL, is not); it is never sent. */
+function clearTimer(): void {
+  if (timer != null) clearTimeout(timer)
+  timer = null
+}
+
+/** Send the held page view now (its navigation settled, or the page is going away). */
+export function flushPageview(): void {
+  clearTimer()
+  const held = pending
+  if (!held) return
+  pending = null
+  currentTemplate = held.template
+  send({ url: held.template, referrer: held.referrer })
+}
+
+/** One navigation. `pathname` only decides whether this is a new page (a query-only change,
+ *  such as an app writing its params into the URL, is not); it is never sent. The view is
+ *  sent once the route has settled for `SETTLE_MS`; a redirect hop before then replaces it. */
 export function trackPageview(template: string, pathname: string): void {
   if (pathname === lastPathname) return
   const first = lastPathname == null
   lastPathname = pathname
-  const referrer = first ? safeReferrer(document.referrer, window.location.origin) : currentTemplate
-  currentTemplate = template
-  send({ url: template, referrer })
+  const referrer = pending
+    ? pending.referrer
+    : first
+      ? safeReferrer(document.referrer, window.location.origin)
+      : currentTemplate
+  clearTimer()
+  pending = { template, referrer }
+  timer = setTimeout(flushPageview, SETTLE_MS)
 }
 
 /** A named event on the current page. `data` is feature names and ids only — never content. */
 export function trackEvent(name: string, data: EventData): void {
-  send({ url: currentTemplate || '/{unmatched}', referrer: '', name, data })
+  send({ url: pending?.template ?? (currentTemplate || '/{unmatched}'), referrer: '', name, data })
 }
 
 /** Page views for every navigation of a data router (`router.subscribe`). */
@@ -183,10 +214,17 @@ export function trackRouter(router: {
     trackPageview(routeTemplate(state.matches), state.location.pathname)
   view(router.state)
   router.subscribe(view)
+  // A page left before it settled is still a page view: send it on the way out.
+  window.addEventListener('pagehide', flushPageview)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushPageview()
+  })
 }
 
 /** For tests: forget everything. */
 export function resetUiAnalyticsForTests(): void {
+  clearTimer()
+  pending = null
   target = null
   off = false
   queue = []

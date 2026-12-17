@@ -4,7 +4,9 @@ import { matchRoutes, type RouteObject } from 'react-router-dom'
 import { routeTable } from '../router'
 import {
   appViewEvents,
+  SETTLE_MS,
   configureUiAnalytics,
+  flushPageview,
   resetUiAnalyticsForTests,
   routeTemplate,
   safeReferrer,
@@ -82,10 +84,14 @@ describe('beacons', () => {
   let fetchMock: ReturnType<typeof vi.fn>
   beforeEach(() => {
     resetUiAnalyticsForTests()
+    vi.useFakeTimers()
     fetchMock = vi.fn(() => Promise.resolve(new Response('{}')))
     vi.stubGlobal('fetch', fetchMock)
   })
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
 
   it('sends nothing when analytics is off, or the visitor is signed out', () => {
     trackPageview('/w/{workspace}/apps', '/w/marshellis/apps')
@@ -99,9 +105,11 @@ describe('beacons', () => {
 
   it('holds the first page view until configured, then sends templates, the user id and nothing else', () => {
     trackPageview('/w/{workspace}/sessions/{id}', `/w/marshellis/sessions/${SESSION}`)
+    vi.advanceTimersByTime(SETTLE_MS)
     expect(fetchMock).not.toHaveBeenCalled()
     configureUiAnalytics(CONFIG, 42)
     trackPageview('/w/{workspace}/apps/{appKey}/{page}', '/w/marshellis/apps/home/today')
+    vi.advanceTimersByTime(SETTLE_MS)
     trackAppView(null, { workspace: 'marshellis', app: 'home', page: 'today', surface: 'member' })
 
     const calls = sent(fetchMock)
@@ -126,6 +134,33 @@ describe('beacons', () => {
     configureUiAnalytics(CONFIG, 42)
     trackPageview('/w/{workspace}/apps/{appKey}/{page}', '/w/marshellis/apps/home/today')
     trackPageview('/w/{workspace}/apps/{appKey}/{page}', '/w/marshellis/apps/home/today')
+    vi.advanceTimersByTime(SETTLE_MS)
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('counts one view for a click that redirects, on the route it settles on (#3358)', () => {
+    configureUiAnalytics(CONFIG, 42)
+    trackPageview('/w/{workspace}/apps', '/w/marshellis/apps')
+    vi.advanceTimersByTime(SETTLE_MS)
+    // One click on /agents/hal: three client-side hops, the second with the same template twice.
+    trackPageview('/agents/{path}', '/agents/hal')
+    vi.advanceTimersByTime(50)
+    trackPageview('/w/{workspace}/agents/{slug}', '/w/dimagi/agents/hal')
+    vi.advanceTimersByTime(50)
+    trackPageview('/w/{workspace}/agents/{slug}', '/w/connect/agents/hal')
+    vi.advanceTimersByTime(50)
+    trackPageview('/w/{workspace}/agents/{slug}/overview', '/w/connect/agents/hal/overview')
+    vi.advanceTimersByTime(SETTLE_MS)
+    const views = sent(fetchMock).map((c) => c.body.payload)
+    expect(views.map((p) => p.url)).toEqual(['/w/{workspace}/apps', '/w/{workspace}/agents/{slug}/overview'])
+    expect(views[1].referrer).toBe('/w/{workspace}/apps')
+  })
+
+  it('sends a held view when the page goes away before it settled', () => {
+    configureUiAnalytics(CONFIG, 42)
+    trackPageview('/home', '/home')
+    flushPageview()
+    vi.advanceTimersByTime(SETTLE_MS)
+    expect(sent(fetchMock).map((c) => c.body.payload.url)).toEqual(['/home'])
   })
 })

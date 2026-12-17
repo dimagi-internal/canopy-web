@@ -170,7 +170,11 @@ app events. Tests: `lib/uiAnalytics.test.ts` and `tests/test_ui_analytics.py`.
   Every route parameter is templated, including the workspace. An optional
   segment that is absent is dropped. A page the router does not match is sent
   as `/{unmatched}`. A change to the query string alone, such as an app writing
-  its params into the URL, does not count as a page view.
+  its params into the URL, does not count as a page view. Only the route a
+  navigation **settles** on counts: a route left within `SETTLE_MS` (1 s) is a
+  client-side redirect hop, so its view is held and replaced by the next one,
+  which keeps its referrer. A held view is sent when the page is hidden or
+  closed. Someone who clicks through two pages in under a second counts once.
 - **`app-open`** `{workspace, app, surface}`: the first page of an app that a
   given frame shows.
 - **`app-page`** `{workspace, app, page, surface}`: every app page the frame
