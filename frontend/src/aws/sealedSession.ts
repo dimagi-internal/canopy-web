@@ -8,7 +8,9 @@
  *   2. ask STS for the agent's session, straight from this browser (`sts.ts`);
  *   3. seal the session to the agent's machines — only device keys endorsed by someone this browser
  *      trusts (`trust.assess`), decided BEFORE the touch, so a canopy-web that names a key of its own
- *      gets nothing and nobody is asked to trust anyone while a challenge ticks. RSA-4096 to a machine
+ *      gets nothing and nobody is asked to trust anyone while a challenge ticks. A fleet machine counts
+ *      when a trusted person's fleet charter for the agent's tree names its key (`charters.ts`): fleet
+ *      boxes are vouched for per tree, never per device. RSA-4096 to a machine
  *      whose RSA key carries an endorsement v3 by someone trusted (`zks3`), else P-256; `zks1` while a
  *      machine's CLI cannot read zk-v3 (`writers.sealTo`);
  *   4. send the assertion with the sealed session (`attachment`): the server approves and stores it
@@ -26,6 +28,7 @@ import { sealTo, type WriteTarget } from '@/vault/writers'
 import type { PublicJwk } from '@/vault/zk'
 import { openSealedValue } from '@/vault/registry'
 import { assumeRole, type AwsKey, type StsRequest } from './sts'
+import { charteredMachines, type ChartersIn } from './charters'
 
 export class SealedSessionError extends Error {}
 
@@ -36,15 +39,21 @@ export const selfOf = (ks: VaultKeysetOut): Self => ({ userId: ks.user_id, publi
 /** The machines to seal to, or the people the approver must decide about first. */
 export async function machinesToSealTo(machines: ZkRecipientsOut, self: Self, accept: Set<string>):
     Promise<{ to: WriteTarget[] } | { people: Endorser[] }> {
-  const a = await assess(machines, { self, pins: loadPins(), accept })
-  const changed = changedKey(a)
+  const pins = loadPins()
+  const a = await assess(machines, { self, pins, accept })
+  // Fleet machines are vouched for by their tree's charter, not per device (`charters.ts`).
+  const fleet = await charteredMachines(machines as unknown as ChartersIn, { self, pins, accept })
+  const changed = changedKey(a) ?? fleet.people.find((p) => p.status === 'changed')
   if (changed) {
     throw new SealedSessionError(`${changed.email}'s vault key changed since this browser last saw it. `
       + 'Confirm the new key with them before sealing anything to the machines they vouch for.')
   }
-  const devices = a.sealTo.filter((r) => r.kind === 'device')
+  const devices: WriteTarget[] = a.sealTo.filter((r) => r.kind === 'device')
+  const have = new Set(devices.map((d) => d.target))
+  devices.push(...fleet.to.filter((d) => !have.has(d.target)))
   if (devices.length) return { to: devices }
-  const people = newEndorsers(a)
+  const people = [...newEndorsers(a)]
+  for (const p of fleet.people) if (p.status === 'new' && !people.some((q) => q.by === p.by)) people.push(p)
   if (people.length) return { people }
   throw new SealedSessionError('No machine that runs this agent has a key anyone you trust has vouched for, so '
     + 'its keys cannot be sealed to it. An admin of the agent vouches for its machines on the agent\'s vault page.')

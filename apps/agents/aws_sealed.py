@@ -119,9 +119,36 @@ def agent_devices(agent) -> dict:
     """The machines that run `agent`, as `ZkRecipientsOut` (devices only) with the endorsements
     of their keys, so the browser verifies each against a key it trusts before sealing."""
     devices = [r for r in zk_endorse.recipients(agent) if r["kind"] == "device"]
+    tree_root, charters = fleet_charters_of(agent)
     return {"agent": agent.slug, "agent_id": str(agent.pk), "kv": agent.zk_kv, "recipients": devices,
             "endorsements": [e for e in zk_endorse.endorsements(agent) if e["kind"] == "device"],
-            "declared": [], "stored": []}
+            "declared": [], "stored": [], "tree_root": tree_root, "charters": charters}
+
+
+def fleet_charters_of(agent) -> tuple[str, list[dict]]:
+    """(the agent's tree root, the live fleet charters of that tree) for a browser that seals to
+    its machines. A fleet machine is vouched for by its tree's charter, not one endorsement per
+    machine (the box's AWS broker accepts it the same way, `runner/ec2/aws_broker.chartered`), so
+    without these a sealed session skips every fleet box. Public data: the signed statement, the
+    signer, and the signer's vault key when it is still the one that signed (`by_public_jwk`, else
+    None). The browser verifies each signature itself and trusts only a signer it already trusts."""
+    from apps.harness import fleet_charters, fleets  # noqa: PLC0415 — harness imports agents
+    from apps.harness.models import FleetCharter  # noqa: PLC0415 — as above
+
+    root = fleets.tree_root(agent.workspace_id)
+    rows = list(FleetCharter.objects.filter(tree_root=root, withdrawn_at__isnull=True)
+                .select_related("signer").order_by("created_at"))
+    keys = dict(UserVaultKeyset.objects.filter(user_id__in={c.signer_id for c in rows})
+                .values_list("user_id", "public_jwk")) if rows else {}
+    out = []
+    for c in rows:
+        jwk = keys.get(c.signer_id)
+        if jwk and device_keys.thumbprint(jwk) != c.signer_jkt:
+            jwk = None  # signed with a key the signer has since replaced: nothing to verify it with
+        out.append({"statement": fleet_charters.msg_of(c), "by": str(c.signer_id),
+                    "by_email": getattr(c.signer, "email", "") or "", "by_jkt": c.signer_jkt,
+                    "by_public_jwk": jwk or None, "sig": c.sig})
+    return root, out
 
 
 def _check(value: str, what: str, devices=(), members=()) -> set[tuple[str, str]]:
