@@ -628,6 +628,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
           if (Number.isFinite(msg.height)) setHeight(Math.min(Math.max(Math.round(msg.height), 80), 20000))
           return
         case 'error':
+          if (msg.source || msg.stack) console.warn('[canopy] page error', msg.source ?? '', msg.stack ?? '')
           onError?.(String(msg.message ?? 'the view failed'))
           return
       }

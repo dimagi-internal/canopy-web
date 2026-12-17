@@ -281,8 +281,43 @@
     }
   }
 
-  function reportError(e) {
-    toHost({ type: 'error', message: e && e.message ? e.message : String(e) })
+  function reportError(e, where) {
+    var msg = { type: 'error', message: e && e.message ? e.message : String(e) }
+    if (where) msg.source = where
+    if (e && typeof e.stack === 'string') msg.stack = e.stack.slice(0, 2000)
+    toHost(msg)
+  }
+
+  // Only errors from THIS page's own scripts are the page's to report. The window's `error` and
+  // `unhandledrejection` events also fire for code that runs here without being the page's: a
+  // browser extension's main-world script (CSP does not stop those), which in this sandboxed,
+  // opaque-origin frame fails as soon as it touches localStorage ("Failed to read the
+  // 'localStorage' property … sandboxed") even when the bundle never reads storage. The page's own scripts are this bundle's files and
+  // canopy's client (the CSP allows nothing else), so anything else is logged here, not drawn.
+  // Script FILES only: the CSP admits no inline page script or handler attribute, and Chrome
+  // attributes injected code that has no URL (an extension's executeScript) to the document,
+  // so an error "from" an .html file is never the page's own.
+  var HERE = (function () { try { return new URL(location.href) } catch (e) { return null } })()
+  function ownScript(url) {
+    if (!url || !HERE) return false
+    var u
+    try { u = new URL(url, HERE.href) } catch (e) { return false }
+    if (u.protocol !== HERE.protocol || u.host !== HERE.host || !/\.m?js$/i.test(u.pathname)) return false
+    return u.pathname.indexOf(ROOT) === 0 || /\/app-bundles\/client\.js$/.test(u.pathname)
+  }
+  var STACK_URL = /\b([a-z][a-z0-9+.-]*:\/\/[^\s)'"]+?)(?::\d+){1,2}(?=[\s)]|$)/gim
+  // A rejection carries no filename: judge it by the URLs in its stack. A reason with no stack
+  // URL at all (a string, a plain object) cannot be placed, so it is reported as the page's.
+  function ownRejection(reason) {
+    var stack = reason && typeof reason.stack === 'string' ? reason.stack : ''
+    var urls = []
+    stack.replace(STACK_URL, function (_, u) { urls.push(u); return _ })
+    if (!urls.length) return true
+    for (var i = 0; i < urls.length; i++) if (ownScript(urls[i])) return true
+    return false
+  }
+  function ignored(what, detail) {
+    try { console.warn('[canopy] not reporting an error from outside this page (' + what + '):', detail) } catch (e) { /* no console */ }
   }
 
   function runPageAction(id, name, args) {
@@ -373,8 +408,15 @@
   document.addEventListener('pointerdown', gesture, { capture: true, passive: true })
   document.addEventListener('keydown', gesture, { capture: true, passive: true })
 
-  window.addEventListener('error', function (ev) { reportError(ev.error || ev.message) })
-  window.addEventListener('unhandledrejection', function (ev) { reportError(ev.reason) })
+  window.addEventListener('error', function (ev) {
+    var where = ev.filename ? ev.filename + ':' + (ev.lineno || 0) + ':' + (ev.colno || 0) : ''
+    if (!ownScript(ev.filename)) return ignored(where || 'no source file', ev.error || ev.message)
+    reportError(ev.error || ev.message, where)
+  })
+  window.addEventListener('unhandledrejection', function (ev) {
+    if (!ownRejection(ev.reason)) return ignored('rejection', ev.reason)
+    reportError(ev.reason)
+  })
 
   var last = -1
   function report() {
