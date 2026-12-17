@@ -52,6 +52,7 @@ cd frontend && npm run gen:api                   # regenerate TS types (backend 
 
 - **Always pass `--nomigrations` locally** (as CI does), or every worker replays the migration history first. Leave the whole suite to CI, which splits it across machines.
 - **Changed an `apps/**/schemas.py` or `api.py` — a route docstring included (it is the OpenAPI description) — regenerate and commit `generated.ts`**; the required `Backend tests` check fails on a stale one. Maintainer rationale goes in `#` comments.
+- **Frontend tests (vitest, Node 22):** wait for what the person sees, never only a mock call; poll with fake timers; shared helpers in `frontend/src/testing/`; check new interaction tests under `VITEST_SLOW_MOCKS_MS=300` → `docs/architecture/testing.md` § Frontend tests.
 - **Every PR: `gh pr merge <n> --auto`, with NO strategy flag** (the merge queue owns it; `--squash` leaves auto-merge unarmed). Confirm with `gh pr view <n> --json autoMergeRequest`.
 - **A queue failure ejects the PR and disarms auto-merge** (checks green, `autoMergeRequest: null`): read `gh run view <queue-run> --log-failed`, then re-arm with `gh pr merge <n> --auto` → `docs/architecture/deploy.md` § CI and merging.
 - **Confirm what deployed** — deploys aren't ordered by commit: `gh run list --workflow="Deploy to Labs (AWS)" --limit 3 --json headSha,conclusion`, then check the feature is live → `docs/architecture/deploy.md`.

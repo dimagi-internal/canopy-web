@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { leavePage } from '@/lib/leavePage'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 import type { RunnerPairingOut } from '@/api/runnerPairings'
+
+vi.mock('@/lib/leavePage')
 
 const getRunnerPairing = vi.fn<(code: string) => Promise<RunnerPairingOut>>()
 const approveRunnerPairing = vi.fn()
@@ -61,7 +64,6 @@ function renderPage() {
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
-  vi.unstubAllGlobals()
 })
 
 describe('PairRunnerPage', () => {
@@ -88,8 +90,8 @@ describe('PairRunnerPage', () => {
   })
 
   it('approves with the chosen workspace and name, then goes to the computer', async () => {
-    const assign = vi.fn()
-    vi.stubGlobal('location', { ...window.location, assign })
+    const assign = vi.mocked(leavePage)
+    assign.mockClear()
     getRunnerPairing.mockResolvedValue(pairing())
     approveRunnerPairing.mockResolvedValue({
       status: 'approved', redirect_url: 'http://127.0.0.1:53682/paired?pairing=x&secret=y',
@@ -104,8 +106,8 @@ describe('PairRunnerPage', () => {
   })
 
   it('asks who the runner works for, starting on "just me" for a computer already yours for Claude Code', async () => {
-    const assign = vi.fn()
-    vi.stubGlobal('location', { ...window.location, assign })
+    const assign = vi.mocked(leavePage)
+    assign.mockClear()
     getRunnerPairing.mockResolvedValue(pairing({ private_default: true }))
     approveRunnerPairing.mockResolvedValue({
       status: 'approved', redirect_url: 'http://127.0.0.1:53682/paired?pairing=x&secret=y',
@@ -124,8 +126,8 @@ describe('PairRunnerPage', () => {
   })
 
   it('reconnects a runner of yours whose sign-in died, with no name or workspace to pick', async () => {
-    const assign = vi.fn()
-    vi.stubGlobal('location', { ...window.location, assign })
+    const assign = vi.mocked(leavePage)
+    assign.mockClear()
     getRunnerPairing.mockResolvedValue(pairing({ reconnect_name: 'jj-mbp-cdp' }))
     approveRunnerPairing.mockResolvedValue({
       status: 'approved', redirect_url: 'http://127.0.0.1:53682/paired?pairing=x&secret=y',

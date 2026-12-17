@@ -38,6 +38,8 @@ describe('RunnerPrivate', () => {
     render(<RunnerPrivate runner={shared} onChange={onChange} />)
     fireEvent.click(justMe())
     await waitFor(() => expect(setRunnerPrivate).toHaveBeenCalledWith('r1', true))
+    // The save settles inside this test, not in the next one (a shared onChange).
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ ...shared, private: true }))
   })
 
   it('puts it back to serving your agents, and never offers a role to act as', async () => {
@@ -49,6 +51,8 @@ describe('RunnerPrivate', () => {
     expect(screen.queryByRole('radio', { name: 'Editor' })).toBeNull()
     fireEvent.click(myAgents())
     await waitFor(() => expect(setRunnerPrivate).toHaveBeenCalledWith('r1', false))
+    // The save settles inside this test, not in the next one (a shared onChange).
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(shared))
   })
 
   it('does nothing when the current choice is chosen again', () => {

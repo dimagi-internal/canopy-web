@@ -2,7 +2,7 @@
 // The canopy page's answers to what a frame asks of it outside the sandbox: a new tab, its URL
 // parameters, the clipboard, a download, and the gestures that let a drop write (frameOut.ts, gestures.ts).
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { DynamicViewFrame, type BrowserHost } from './DynamicViewFrame'
 import { BrowserGate } from '@/ext/extensionBridge'
@@ -97,7 +97,7 @@ describe('DynamicViewFrame outside the frame', () => {
     await send({ type: 'clipboard', id: 2, text: 'hi' })
     await act(async () => { await Promise.resolve() })
     expect(writeText).toHaveBeenCalledWith('hi')
-    expect(answer(2)).toMatchObject({ ok: true })
+    await waitFor(() => expect(answer(2)).toMatchObject({ ok: true }))
   })
 })
 
@@ -135,11 +135,11 @@ describe('canopy.browser in the extension panel', () => {
     expect(answer(1)).toMatchObject({ ok: false, error: 'This needs a click.', code: 'needs_click' })
     await send({ type: 'browser', id: 2, request: { op: 'request', capability: 'read_open_thread', args: {} } })
     await settle()
-    expect(answer(2)).toMatchObject({ ok: true })
+    await waitFor(() => expect(answer(2)).toMatchObject({ ok: true }))
     click(frame)
     await send({ type: 'browser', id: 3, request: { op: 'request', capability: 'fill_compose', args: { body: 'hi' } } })
     await settle()
-    expect(answer(3)).toMatchObject({ ok: true })
+    await waitFor(() => expect(answer(3)).toMatchObject({ ok: true }))
     expect(sent).toEqual(['read_open_thread', 'fill_compose'])
     expect(link.open).not.toHaveBeenCalled()
   })
@@ -165,7 +165,7 @@ describe('canopy.browser in the extension panel', () => {
     click(frame)
     await send({ type: 'google', id: 5, op: 'gmail.fill_compose', args: { bodyText: 'hi' } })
     await settle()
-    expect(answer(5)).toMatchObject({ ok: true })
+    await waitFor(() => expect(answer(5)).toMatchObject({ ok: true }))
     expect(sent).toEqual(['fill_compose'])
   })
 

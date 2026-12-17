@@ -172,8 +172,8 @@ describe('ChatSessionsPanel — Run on picker', () => {
     const select = (await screen.findByTestId('run-on-select')) as HTMLSelectElement
     await waitFor(() => expect(getAgentPinnableRunners).toHaveBeenCalledWith('echo', expect.anything()))
 
-    const options = Array.from(select.options).map((o) => o.textContent)
-    expect(options).toEqual(['Auto', '● Laptop', '○ Cloud'])
+    // The options render after the runners load, a render after the call.
+    await waitFor(() => expect(Array.from(select.options).map((o) => o.textContent)).toEqual(['Auto', '● Laptop', '○ Cloud']))
     expect(select.value).toBe('')
   })
 
@@ -200,6 +200,8 @@ describe('ChatSessionsPanel — Run on picker', () => {
     fireEvent.click(await screen.findByText('Echo'))
     const select = (await screen.findByTestId('run-on-select')) as HTMLSelectElement
     await waitFor(() => expect(getAgentPinnableRunners).toHaveBeenCalled())
+    // Pick the runner once the person can see it in the list.
+    await waitFor(() => expect(Array.from(select.options).map((o) => o.value)).toContain('r1'))
 
     fireEvent.change(select, { target: { value: 'r1' } })
     await act(async () => {

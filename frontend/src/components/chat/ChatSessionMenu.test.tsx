@@ -3,8 +3,11 @@ import type { ComponentProps } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { openMenu as openTrigger } from '@/testing/interact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { leavePage } from '@/lib/leavePage'
 
 import { ChatSessionMenu } from './ChatSessionMenu'
+
+vi.mock('@/lib/leavePage')
 
 afterEach(() => {
   cleanup()
@@ -147,8 +150,8 @@ describe('ChatSessionMenu — Slack thread', () => {
   })
 
   it('opens the thread natively in Slack, the web client only when there is no app link', async () => {
-    const assign = vi.fn()
-    vi.stubGlobal('location', { ...window.location, assign })
+    const assign = vi.mocked(leavePage)
+    assign.mockClear()
     const open = vi.spyOn(window, 'open').mockImplementation(() => null)
     const app_url = 'slack://channel?team=T1&id=C1&message=1.2&thread_ts=1.2'
     render(<ChatSessionMenu {...baseProps({ slackThread: { channel: 'C1', channel_name: 'canopy-support', url: 'https://app.slack.com/x', app_url } })} />)
@@ -163,7 +166,6 @@ describe('ChatSessionMenu — Slack thread', () => {
     expect(screen.queryByText('Open Slack thread in the browser')).toBeNull()
     fireEvent.click(screen.getByTestId('slack-thread-app-link'))
     expect(open).toHaveBeenCalledWith('https://app.slack.com/x', '_blank', 'noopener,noreferrer')
-    vi.unstubAllGlobals()
     open.mockRestore()
   })
 

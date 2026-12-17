@@ -103,7 +103,7 @@ describe('AccountMenuItems', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Hal' }))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })) })
     expect(setEntryChildren).toHaveBeenCalledWith(VOICE.id, [HAL.id])
-    expect(screen.getByRole('link', { name: 'Hal' })).toBeTruthy()
+    expect(await screen.findByRole('link', { name: 'Hal' })).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'ACE' })).toBeNull()
   })
 

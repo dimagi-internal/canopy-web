@@ -222,7 +222,7 @@ describe('Settings — pause', () => {
       fireEvent.click(screen.getByTestId('runner-recheck'))
     })
     expect(recheckRunnerCredentials).toHaveBeenCalledWith('r1')
-    expect(screen.getByTestId('runner-recheck-result').textContent).toContain('within 5 minutes')
+    expect((await screen.findByTestId('runner-recheck-result')).textContent).toContain('within 5 minutes')
   })
 
   it('refreshes a laptop whose cap pause Check again lifted', async () => {
@@ -264,7 +264,7 @@ describe('Settings — pause', () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId('runner-pause-confirm'))
     })
-    expect(screen.getByTestId('runner-pause-error').textContent).toContain('404')
+    expect((await screen.findByTestId('runner-pause-error')).textContent).toContain('404')
   })
 
   it('is absent on a runner the caller did not pair — POST /pause would 404', () => {

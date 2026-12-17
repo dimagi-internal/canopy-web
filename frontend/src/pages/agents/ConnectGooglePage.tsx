@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 
 import { getGoogleDelegation, startGoogleDelegation, type GoogleMintOut } from '@/api/agents'
 import { followMint, mintOutcome, type MintOutcome } from '@/pages/agents/googleMint'
+import { leavePage } from '@/lib/leavePage'
 
 // A person connects THEIR OWN Google account to an agent, as a credential they
 // delegate to it (`google-delegated-<account>`, apps/agents/credentials/google_mint.py).
@@ -166,7 +167,7 @@ export function ConnectGooglePage() {
         return
       }
       // A TOP-LEVEL navigation: only leaving the page can render Google's consent screen.
-      window.location.assign(ready.authorize_url)
+      leavePage(ready.authorize_url)
     } catch (err) {
       setProgress(null)
       setError(err instanceof Error ? err.message : 'Could not start the Google sign-in')

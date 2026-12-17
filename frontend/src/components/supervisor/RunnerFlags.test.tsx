@@ -59,6 +59,8 @@ describe('RunnerFlags', () => {
     render(<RunnerFlags runner={{ ...runner, flags: ['sensitive_data'] } as unknown as RunnerOut} onChange={onChange} />)
     fireEvent.click(screen.getByRole('switch', { name: /Sensitive data/ }))
     await waitFor(() => expect(setRunnerFlags).toHaveBeenCalledWith('r1', []))
+    // The save settles inside this test, not in the next one (a shared onChange).
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ ...runner, flags: [] }))
   })
 
   it('shows the server error', async () => {

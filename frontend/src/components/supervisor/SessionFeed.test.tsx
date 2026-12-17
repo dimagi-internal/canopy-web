@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import type { ChatSession } from '@/api/chat'
+import { CLOSE_POLL_MS } from '@/components/chat/closeAction'
+import { passTime } from '@/testing/timers'
 
 const listSessions = vi.fn()
 const sendMessage = vi.fn()
@@ -66,6 +68,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  vi.useRealTimers()
 })
 
 describe('SessionFeed', () => {
@@ -129,13 +132,19 @@ describe('SessionFeed', () => {
       .mockResolvedValueOnce([s('a', { status: 'active' })])
       .mockResolvedValue([])
     closeSession.mockResolvedValue({ ok: true, closing: true, reason: '' })
+    vi.useFakeTimers()
     renderFeed()
-    fireEvent.click(await screen.findByTestId('feed-done-a'))
+    await passTime(0)
+    fireEvent.click(screen.getByTestId('feed-done-a'))
+    await passTime(0)
     expect(closeSession).toHaveBeenCalledWith('a')
     // Not hidden on faith: it stays, marked, until the runner confirms.
-    expect((await screen.findByTestId('feed-done-a')).textContent).toBe('Closing in emdash…')
-    await waitFor(() => expect(screen.queryByTestId('feed-card-a')).toBeNull(), { timeout: 5000 })
-    expect(await screen.findByTestId('feed-empty')).toBeTruthy()
+    expect(screen.getByTestId('feed-done-a').textContent).toBe('Closing in emdash…')
+    // The close poll re-reads until the runner has deleted the task.
+    await passTime(CLOSE_POLL_MS)
+    await passTime(CLOSE_POLL_MS)
+    expect(screen.queryByTestId('feed-card-a')).toBeNull()
+    expect(screen.getByTestId('feed-empty')).toBeTruthy()
   })
 
   it('a refused close keeps the card and says why', async () => {

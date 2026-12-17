@@ -3,9 +3,12 @@
 // The External accounts tab is ONE list: a row per account, every row alike
 // (service name | status and one short detail | one action).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { leavePage } from '@/lib/leavePage'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { AuthContext } from '@/auth/AuthProvider'
+
+vi.mock('@/lib/leavePage')
 
 const m = vi.hoisted(() => ({
   getAgentSharedVaults: vi.fn(async () => []),
@@ -162,8 +165,8 @@ describe('External accounts list', () => {
     const url = 'https://accounts.google.com/o/oauth2/v2/auth?state=s'
     m.startGoogleMint.mockResolvedValue({ id: 'm1', runner: 'cloud-1', status: 'requested', authorize_url: '' })
     m.getGoogleMint.mockResolvedValue({ id: 'm1', status: 'awaiting', authorize_url: url })
-    const assign = vi.fn()
-    vi.stubGlobal('location', { ...window.location, assign })
+    const assign = vi.mocked(leavePage)
+    assign.mockClear()
     m.getAgentCredentialStatus.mockResolvedValue([])
     show()
     const row = await screen.findByTestId('credential-status-mailbox')
@@ -174,7 +177,6 @@ describe('External accounts list', () => {
     expect(screen.getByTestId('google-mint-progress').textContent).toContain('eva@dimagi-ai.com')
     expect(m.startGoogleMint).toHaveBeenCalledWith('eva')
     expect(assign).not.toHaveBeenCalled()
-    vi.unstubAllGlobals()
   })
 
   it('connected Google says Reconnect, not Connect', async () => {

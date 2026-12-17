@@ -47,6 +47,7 @@ import {
   type ReadRequest,
   type ViewScope,
 } from './protocol'
+import { leavePage } from '@/lib/leavePage'
 
 export interface FrameView {
   code: string
@@ -549,7 +550,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
           const ask = checkConnect(req, agents)
           if (typeof ask === 'string') return reply(false, null, ask)
           // Google's screen and canopy's share screen, passkey and all, are what stand behind this.
-          window.location.assign(lendStartPath(ask, ctx.workspace, window.location.pathname))
+          leavePage(lendStartPath(ask, ctx.workspace, window.location.pathname))
           return
         }
         case 'connection-call': {
@@ -592,7 +593,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
             // Only on a click in this view; Google's own consent screen is the ask, and it comes back here.
             if (!pageClickedFrame(frame.current)) return
             to.url.searchParams.set('return_to', connectReturnTo(window.location.pathname, window.location.search, base))
-            window.location.assign(to.url.toString())
+            leavePage(to.url.toString())
           }
           else if (to.kind === 'external' && window.confirm(to.url.toLowerCase().startsWith('mailto:')
             ? `Open your email app to write to ${to.url.slice(7).split('?')[0]}?`

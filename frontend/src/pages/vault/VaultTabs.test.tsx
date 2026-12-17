@@ -111,7 +111,8 @@ describe('vault page', () => {
     await waitFor(() => expect(ops.grantWorkspaceVaultPending).toHaveBeenCalled())
     const only = ops.grantWorkspaceVaultPending.mock.calls[0][2]
     expect(waiting.filter(only).map((t) => t.runner)).toEqual(['r2'])
-    expect(c.reload).toHaveBeenCalled()
+    // The tab reloads once the grant comes back, not when it is sent.
+    await waitFor(() => expect(c.reload).toHaveBeenCalled())
   })
 
   it('lists machines that reach it through what it serves, each with its own Give access', async () => {

@@ -229,7 +229,7 @@ describe('BrainPage', () => {
     expect(within(card).queryByRole('button', { name: 'Accept' })).toBeNull()
     const ask = await within(card).findByRole('button', { name: 'Ask Ada to fix this' })
     expect(getFixPlan).toHaveBeenCalledWith('dimagi', 1)
-    expect(within(card).getByText(/Starts a conversation between you and Ada/)).toBeTruthy()
+    expect(await within(card).findByText(/Starts a conversation between you and Ada/)).toBeTruthy()
     expect(within(card).getByText('Jonathan asked you to fix finding 1.')).toBeTruthy()
     askFix.mockResolvedValue({ output: { ...OUTPUTS[0], status: 'accepted', fixer: { slug: 'ada', name: 'Ada' },
       fix_session: '/w/dimagi/sessions/f1' }, session_id: 'f1', session_url: 'https://x/w/dimagi/sessions/f1' })

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 // SettingsPage is a routed page and now reads the query string — the GitHub
 // OAuth callback returns the browser to /settings?github=… — so it needs a
 // Router here, which is what every other page test in this repo already does.
@@ -107,7 +107,7 @@ describe('SettingsPage presence toggle', () => {
     expect(setPresencePreference).toHaveBeenCalledWith(false)
     expect((checkbox as HTMLInputElement).checked).toBe(false)
     // The event actually fired (same-tab path)...
-    expect(shell.result.current).toBe(1)
+    await waitFor(() => expect(shell.result.current).toBe(1))
   })
 
   it('does not dispatch the signal, and reverts the checkbox, if the PATCH fails', async () => {
@@ -128,8 +128,8 @@ describe('SettingsPage presence toggle', () => {
       await Promise.resolve()
     })
 
+    await waitFor(() => expect((checkbox as HTMLInputElement).checked).toBe(true)) // reverted
     expect(handler).not.toHaveBeenCalled()
-    expect((checkbox as HTMLInputElement).checked).toBe(true) // reverted
 
     window.removeEventListener(PRESENCE_PREFERENCE_CHANGED_EVENT, handler)
   })

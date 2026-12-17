@@ -62,8 +62,8 @@ describe('LearningPanel', () => {
     render(<LearningPanel />)
     const project = (await screen.findByRole('checkbox', { name: 'Allow project learning' })) as HTMLInputElement
     expect(project.checked).toBe(false)
-    expect(screen.getByText('A removed chat')).toBeTruthy()
-    expect(screen.getByText('project-readers')).toBeTruthy()
+    expect(await screen.findByText('A removed chat')).toBeTruthy()
+    expect(await screen.findByText('project-readers')).toBeTruthy()
     fireEvent.click(project)
     await waitFor(() =>
       // only the classes: the scope stays as the server has it
