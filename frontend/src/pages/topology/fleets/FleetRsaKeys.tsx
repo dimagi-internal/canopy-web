@@ -40,10 +40,12 @@ export function FleetRsaKeys({ fleet, onSaved }: {
 
   return (
     <section>
-      <h3 className="text-[15px] font-semibold text-foreground">RSA keys</h3>
+      <h3 className="text-[15px] font-semibold text-foreground">RSA-4096 keys: replacing the P-256 keys above</h3>
       <p className="mb-2 mt-0.5 text-[12px] text-muted-foreground">
-        Each organisation&apos;s RSA-4096 key, held in AWS KMS beside its ECDH key. Compare the fingerprint
-        with the one <code>fleet.sh up</code> printed from KMS before you approve it.
+        Same job as the fleet key above: opening the vaults this fleet is approved for. Canopy is moving every
+        vault to RSA-4096, so until that finishes the fleet holds both keys and each organisation has two
+        fingerprints, which are meant to differ. Both keys live in AWS KMS. Compare the fingerprint here with
+        the RSA one <code>fleet.sh keys</code> (or <code>fleet.sh up</code>) printed from KMS before you approve it.
       </p>
       <table className="w-full text-[13px]" data-testid="fleet-rsa-keys">
         <thead className="text-left text-[12px] text-muted-foreground">

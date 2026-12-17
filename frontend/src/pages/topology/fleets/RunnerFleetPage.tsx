@@ -128,12 +128,14 @@ function Fleet({ fleet, machines, replacements, workspace, refresh, onSaved }: R
       </section>
 
       {fleet.status === 'active' && <FleetCharter fleetId={fleet.id} />}
+      {/* Right under the approval: the same job, the newer key. Apart, two different fingerprints
+          for one organisation read as a mismatch. */}
+      <FleetRsaKeys fleet={fleet} onSaved={onSaved} />
       {fleet.status === 'active' && <FleetAgents fleetId={fleet.id} />}
 
       <section><FleetSettings fleet={fleet} onSaved={onSaved} /></section>
 
       <Organisations fleet={fleet} refresh={refresh} />
-      <FleetRsaKeys fleet={fleet} onSaved={onSaved} />
       <History replacements={replacements.filter((r) => !isOpen(r))} />
     </div>
   )
