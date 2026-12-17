@@ -13,9 +13,10 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import render
 from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 
 from apps.workspaces.login_gate import email_admitted_outside_domain
-from apps.workspaces.models import is_made_test_person
+from apps.workspaces.models import is_adopted_test_person, is_made_test_person
 
 from .auth_domains import allowed_email_domains, email_in_allowlist, must_sign_in_with_google
 from .client_ip import client_ip
@@ -24,6 +25,20 @@ from .mfa_enforcement import signed_in_recently
 from .password_auth import signup_invite, use_google_page
 
 logger = logging.getLogger(__name__)
+
+#: allauth's Google ID-token sign-in (`/accounts/google/login/token/`, Google's One Tap): a
+#: Google-signed ID token for canopy's own client, posted straight to canopy with no redirect
+#: through Google. Anyone holding a Google refresh token minted for canopy's client can mint
+#: one, and agents' runners hold such tokens for people who delegated their Google account to
+#: an agent (`apps/agents/credentials/google_mint.py`). So this way in admits only an adopted
+#: test account (`testpeople.adopt`, approved by the workspace's owner with a passkey), whose
+#: agent signs in as it exactly this way; a person signs in through Google's own page.
+TOKEN_SIGN_IN_URL_NAME = "google_login_by_token"
+
+
+def _by_id_token(request) -> bool:
+    match = getattr(request, "resolver_match", None)
+    return getattr(match, "url_name", "") == TOKEN_SIGN_IN_URL_NAME
 
 class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
     def on_authentication_error(
@@ -90,6 +105,10 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
 
     def pre_social_login(self, request, sociallogin):
         email = (sociallogin.account.extra_data.get("email") or "").strip().lower()
+        if _by_id_token(request):
+            if not (email and is_adopted_test_person(get_user_model().objects.filter(email__iexact=email).first())):
+                self._refuse(request, sociallogin, email, reason=self.TOKEN_TEST_ONLY)
+            self._token_next(request, sociallogin)
         if email and is_made_test_person(get_user_model().objects.filter(email__iexact=email).first()):
             # A test person canopy made (apps/workspaces/testpeople.py) is signed in to only by its
             # token: a Google account at its address is never let in as it. An ADOPTED test account
@@ -194,6 +213,16 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
     #: Why a sign-in was refused, for the page (`templates/auth/domain_rejected.html`).
     NOT_ALLOWED = "not_allowed"
     NOT_WORKSPACE = "not_workspace"
+    TOKEN_TEST_ONLY = "token_test_only"
+
+    @staticmethod
+    def _token_next(request, sociallogin) -> None:
+        """The ID-token sign-in has no OAuth state to carry where to go next, so it takes
+        `next` from the form, a path on this site only (as allauth's own `next` is)."""
+        nxt = (request.POST.get("next") or "").strip()
+        if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()},
+                                                    require_https=request.is_secure()):
+            sociallogin.state = {**(sociallogin.state or {}), "next": nxt}
 
     @staticmethod
     def _refuse(request, sociallogin, email, *, reason=NOT_ALLOWED):
