@@ -533,9 +533,9 @@ def sweep(*, force: bool = False) -> int:
 
     Needed because the failure it catches produces no event at all: a runner
     whose laptop closes simply stops heartbeating, and a dead runner cannot
-    report its own death. So this rides `sessions_reported` — every OTHER
-    runner's ~10s report — at most once per SWEEP_EVERY_SECONDS across the
-    fleet (a cache lock, so all web workers share it). "Could be going stale":
+    report its own death. So this runs on canopy-web's off-request clock
+    (`ticks`, from SlackConfig.ready) — at most once per SWEEP_EVERY_SECONDS
+    across the fleet (a cache lock, so all web workers share it). "Could be going stale":
     the turn is not finished, or an offline ping is still outstanding.
     """
     from django.core.cache import cache

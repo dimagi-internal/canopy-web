@@ -8,7 +8,14 @@ class SlackConfig(AppConfig):
 
     def ready(self) -> None:
         # Posts agent replies back into the Slack thread (apps/slack/relay.py).
+        # The clock for the one change nothing reports: a runner that died. Off-request
+        # (it rode every runner's ~10s report); it keeps its own fleet-wide lock.
+        from apps.common import ticks  # noqa: PLC0415 — app registry: only once apps are ready
         from apps.slack import signals  # noqa: F401
+
+        from .status import SWEEP_EVERY_SECONDS, sweep  # noqa: PLC0415 — app registry: only once apps are ready
+
+        ticks.register("slack.status_sweep", sweep, SWEEP_EVERY_SECONDS, dedupe=False)
 
         # Moving an agent revokes and re-homes its channel ingests (agent_move.py).
         # Registered from here, as apps/mail does, so the move needs no Slack import.

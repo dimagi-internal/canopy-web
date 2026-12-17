@@ -35,9 +35,9 @@ logger = logging.getLogger(__name__)
 
 #: At most one fleet-wide sweep this often, across every web worker (a cache
 #: lock, not a per-process one). Matches `slack.status.SWEEP_EVERY_SECONDS`,
-#: and for the same reason: the sweep rides `sessions_reported`, which every
-#: runner fires every ~10s, so an unthrottled sweep runs N times per 10s and
-#: each run costs a `turn_reach` fleet query PER unfinished session. The thing
+#: and for the same reason: each run costs a `turn_reach` fleet query PER
+#: unfinished session. It runs on canopy-web's off-request clock (`ticks`, from
+#: CanopySessionsConfig.ready), every web process, under this one lock. The thing
 #: it is watching for — a laptop that closed — does not need answering faster
 #: than this.
 SWEEP_EVERY_SECONDS = 15
@@ -145,8 +145,9 @@ def sweep(*, force: bool = False) -> int:
 
     The clock for the one change that produces no event at all: a runner whose
     laptop closes simply stops heartbeating, and a dead runner cannot report its
-    own death. So this rides `sessions_reported` — every OTHER runner's ~10s
-    report — exactly as Slack's own sweep does, and for the same reason.
+    own death. So it runs on a clock (`ticks`), exactly as Slack's own sweep does —
+    never on a runner's report, which would pay for the whole fleet's re-derivation
+    inside that one runner's request.
 
     Scoped to non-terminal turns: a settled status cannot go stale.
 
