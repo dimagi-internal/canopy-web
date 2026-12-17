@@ -12,10 +12,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from apps.agents.models import AgentProject
+from apps.workspaces import request_memo
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import MAX_DEPTH, Workspace
 
 from .models import PROJECT, WorkspaceLearningReads
+
+_TABLES = frozenset({WorkspaceLearningReads._meta.db_table})
 
 
 @dataclass(frozen=True)
@@ -58,8 +61,11 @@ def is_on(slug: str) -> bool:
 
 
 def any_on() -> bool:
-    """Is any workspace on? One indexed read: nothing is on anywhere unless some workspace sets it on."""
-    return WorkspaceLearningReads.objects.filter(on=True).exists()
+    """Is any workspace on? One indexed read: nothing is on anywhere unless some workspace sets it on.
+    Once per request: every leg of the session read rule asks it."""
+    return request_memo.memo("learning_reads.any_on",
+                             lambda: WorkspaceLearningReads.objects.filter(on=True).exists(),
+                             tables=_TABLES)
 
 
 def on_slugs() -> set[str]:

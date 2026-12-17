@@ -177,7 +177,16 @@ def _project_readers(session) -> set[int]:
 
 
 def pieces(session) -> dict:
-    """Every leg's people for this session, each already inside the tenant."""
+    """Every leg's people for this session, each already inside the tenant. Read once per
+    session inside `access.read_once` (a detail read asks it from several places); each
+    caller gets its own copy."""
+    from . import access  # noqa: PLC0415 — access imports this module's neighbours at load
+
+    kept = access.once(("audience", session.pk), lambda: _pieces(session))
+    return {k: (v.copy() if isinstance(v, (set, dict)) else v) for k, v in kept.items()}
+
+
+def _pieces(session) -> dict:
     members = wsvc.member_user_ids(session.workspace_id)
     within = lambda ids: set(ids) & members  # noqa: E731
     coaches = _coaches(session)
