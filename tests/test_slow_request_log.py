@@ -86,3 +86,28 @@ def test_the_shape_is_identifiers_only():
     assert shape == "SELECT harness_runner[id,kind]"
     update = 'UPDATE "django_session" SET "expire_date" = %s WHERE "django_session"."session_key" = %s'
     assert request_timing.query_shape(update) == "UPDATE django_session[session_key]"
+
+
+def test_names_the_one_slow_statement_and_where_it_ran(monkeypatch, caplog):
+    """`slowest=` tells one 800ms query apart from many fast ones, with its call site
+    read at once (it ran only once, far below SITE_AT)."""
+    from django.contrib.auth import get_user_model
+
+    users = get_user_model().objects
+
+    def view(request):
+        for i in range(4):
+            users.filter(pk=i).first()
+        users.filter(email="secret@example.com").exists()
+        return HttpResponse(status=200)
+
+    mw = SlowRequestLogMiddleware(view)
+    monkeypatch.setattr(request_timing, "THRESHOLD_MS", 1)
+    times = iter([0.0] + [0.0, 0.001] * 4 + [0.0, 0.8] + [2.5])
+    monkeypatch.setattr(request_timing.time, "perf_counter", lambda: next(times))
+    monkeypatch.setattr(request_timing, "call_site", lambda: "where/it.py:7")
+    with caplog.at_level(logging.WARNING, logger="canopy.slow_requests"):
+        mw(RequestFactory().get("/api/me/"))
+    slowest = caplog.text.split("slowest=", 1)[1].strip()
+    assert slowest == "1xSELECT auth_user[email]:800ms@where/it.py:7;4xSELECT auth_user[id]:4ms"
+    assert "secret" not in caplog.text

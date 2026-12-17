@@ -18,6 +18,10 @@ code that ran it (`workspaces/services.py:309<agents/holding.py:40`: innermost a
 frames first, file and line only), read once when a statement reaches `SITE_AT` runs —
 so the line says not only what repeated but who asked.
 
+`slowest=` names the statements that took the most time in all, with the ms each spent.
+Many queries at ~1ms each is a count problem (`repeats=`); one query at 800ms is an index
+or a column problem, and this is what tells the two apart.
+
 A request that merely WAITED behind a slow one is not slow inside Django and is
 not logged — which is the point: the lines that appear are the culprits.
 """
@@ -44,6 +48,10 @@ REPEATS_SHOWN = 3
 REPEATS_MIN = 3
 #: A statement's call site is read when it has run this many times (once per statement).
 SITE_AT = 10
+#: A statement this slow has its call site read at once, however often it ran.
+SITE_SLOW_MS = 50
+#: How many statements `slowest=` names (by total time spent in each).
+SLOWEST_SHOWN = 3
 #: How many app frames a call site names.
 SITE_FRAMES = 6
 _SKIP = ("/apps/common/", "/apps/events/audit.py", "/apps/brain/lineage.py")
@@ -81,6 +89,16 @@ def _repeats(shapes: Counter, sites: dict | None = None) -> str:
     return ";".join(f"{n}x{s}" + (f"@{sites[s]}" if sites.get(s) else "") for n, s in top) or "-"
 
 
+def _slowest(spent: Counter, runs: Counter, sites: dict) -> str:
+    """The statements that took the most time in all (`2x SELECT …:340ms@site`), so a
+    request whose time is in ONE slow query — not in many fast ones — says which."""
+    top = spent.most_common(SLOWEST_SHOWN)
+    return ";".join(
+        f"{runs[sql]}x{query_shape(sql)}:{s * 1000:.0f}ms" + (f"@{sites[sql]}" if sites.get(sql) else "")
+        for sql, s in top
+    ) or "-"
+
+
 class SlowRequestLogMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
@@ -90,6 +108,7 @@ class SlowRequestLogMiddleware:
             return self.get_response(request)
         db = {"n": 0, "s": 0.0}
         shapes: Counter = Counter()
+        spent: Counter = Counter()
         sites: dict = {}
 
         def count(execute, sql, params, many, context):
@@ -97,10 +116,12 @@ class SlowRequestLogMiddleware:
             try:
                 return execute(sql, params, many, context)
             finally:
+                took = time.perf_counter() - t
                 db["n"] += 1
-                db["s"] += time.perf_counter() - t
+                db["s"] += took
                 shapes[sql] += 1
-                if shapes[sql] == SITE_AT:
+                spent[sql] += took
+                if sql not in sites and (shapes[sql] == SITE_AT or took * 1000 >= SITE_SLOW_MS):
                     sites[sql] = call_site()
 
         start = time.perf_counter()
@@ -116,9 +137,10 @@ class SlowRequestLogMiddleware:
                 if sql in sites:
                     site_of.setdefault(shape, sites[sql])  # the most-run statement of the shape
             logger.warning(
-                "SLOW_REQUEST %s %s status=%s ms=%d db_queries=%d db_ms=%d repeats=%s",
+                "SLOW_REQUEST %s %s status=%s ms=%d db_queries=%d db_ms=%d repeats=%s slowest=%s",
                 request.method, path_template(request.path, request),
                 getattr(response, "status_code", "?"),
                 ms, db["n"], db["s"] * 1000, _repeats(by_shape, site_of),
+                _slowest(spent, shapes, sites),
             )
         return response
