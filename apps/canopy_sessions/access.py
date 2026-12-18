@@ -385,12 +385,19 @@ def _brain_project_q(user) -> Q:
     workspace has "Learning reads" off (`brain.learning_reads`). Never `may_pull`, never a write: `role_for` gives it a
     viewer, the role every read-only leg gets. A person reading as themselves only: never a request
     held to a reach (an agent turn's caller token, a turn scoped to one grantor), and never an agent's
-    login (`readers.project_q`); an agent reads a project's sessions through a brain run."""
+    login (`readers.project_q`); an agent reads a project's sessions through a brain run.
+
+    Built once per caller inside `read_once`, like `_own_legs_q`: building it reads every live
+    consent, every workspace and the consenting people's roles and judges them in Python, and a
+    list asked it for the rule and again for its brain-only marks (prod: ~100 ms a build)."""
     from apps.brain import learning_reads, readers  # noqa: PLC0415 — brain imports this module
 
     if not learning_reads.any_on() or reach_of(user) is not None:
         return Q(pk__in=[])
-    return readers.project_q(user)
+    uid = getattr(user, "pk", None)
+    if uid is None:
+        return readers.project_q(user)
+    return once(("brain_project", uid), lambda: readers.project_q(user))
 
 
 def read_through_brain_only(user, session) -> bool:
