@@ -135,6 +135,19 @@ def test_a_suggest_link_can_do_both(board):
     assert Feedback.objects.count() == 2
 
 
+def test_a_guest_link_is_rate_limited_but_a_member_is_not(board, member, monkeypatch):
+    from apps.storyboards import api as board_api
+
+    monkeypatch.setattr(board_api, "GUEST_NOTES_PER_HOUR", 2)
+    board.capability = Storyboard.CAP_COMMENT
+    board.save()
+    t = board.ensure_share_token()
+    url = f"/api/storyboards/{board.slug}/feedback?t={t}"
+    assert [_post(Client(), url, COMMENT).status_code for _ in range(3)] == [200, 200, 429]
+    assert _post(member, f"/api/storyboards/{board.slug}/feedback", COMMENT).status_code == 200
+    assert Feedback.objects.count() == 3
+
+
 def test_feedback_without_a_token_404s_before_it_can_403(board):
     """No token means no read access, so the board is invisible — you must not
     learn its capability by probing."""

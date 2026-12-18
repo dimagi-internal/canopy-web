@@ -26,7 +26,9 @@ from ninja.errors import HttpError
 from apps.api.auth import session_auth
 from apps.api.errors import refusals
 from apps.api.route_gates import gate
+from apps.common.client_ip import client_ip
 from apps.common.csrf import csrf_rejected
+from apps.common.rate_limit import over
 from apps.feedback import reactions
 from apps.feedback import rounds as frounds
 from apps.harness import artifact_origin
@@ -57,6 +59,11 @@ from apps.workspaces import services as wsvc
 
 #: A round's number is an IntegerField; past int32 the database refuses the lookup.
 RoundNumber = Annotated[int, Path(le=2**31 - 1)]
+
+
+#: A share-link guest's notes per hour from one address, and on one board from everyone.
+GUEST_NOTES_PER_HOUR = 120
+GUEST_NOTES_PER_BOARD_HOUR = 600
 
 router = Router(tags=["storyboards"])
 
@@ -466,6 +473,13 @@ def leave_feedback(request: HttpRequest, slug: str, payload: AnonFeedbackIn, ws:
     # subdomain could post a note in their name.
     if is_member and not board.grants(needed, token) and csrf_rejected(request):
         raise HttpError(403, "CSRF check failed")
+    # A share-link guest is anonymous: limits a person never meets, per address and per
+    # board. A member (an agent included, on its own login) is exempt.
+    if not is_member:
+        ip = client_ip(request) or "unknown"
+        if (over(f"board-feedback:ip:{ip}", GUEST_NOTES_PER_HOUR, 3600)
+                | over(f"board-feedback:board:{board.pk}", GUEST_NOTES_PER_BOARD_HOUR, 3600)):
+            raise HttpError(429, "Too many notes from this link. Try again later.")
 
     if payload.narrative_slug:
         known = Entry.objects.filter(

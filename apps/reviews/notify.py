@@ -31,6 +31,17 @@ def review_path(review: ReviewRequest) -> str:
     return scoped_path(review.workspace_id, f"/review/{review.pk}/")
 
 
+#: The most of a caller-chosen name that goes into a subject line.
+NAME_MAX = 60
+
+
+def _one_line(name: str | None) -> str:
+    """A caller-chosen name as a subject may carry it: one line, whitespace collapsed,
+    at most `NAME_MAX` characters."""
+    flat = " ".join((name or "").split())
+    return flat if len(flat) <= NAME_MAX else flat[: NAME_MAX - 1].rstrip() + "…"
+
+
 def notify_suggestion(
     review: ReviewRequest, name: str | None, count: int, *, submitter_email: str | None = None
 ) -> dict:
@@ -44,7 +55,7 @@ def notify_suggestion(
             from apps.workspaces.links import base_url
             from apps.workspaces.notifications import _button
 
-            who = (name or "").strip() or submitter_email or "A guest reviewer"
+            who = _one_line(name) or submitter_email or "A guest reviewer"
             what = narrative_title(review.request_json, review.narrative_slug) or review.run_id
             link = f"{base_url()}{review_path(review)}"
             subject = f"{who} suggested edits to “{what}”"
