@@ -164,3 +164,42 @@ def test_a_due_rotation_campaign_costs_each_vault_only_its_own_payload():
     assert put_big == put_small
     # Measured 5 a vault (wraps, three value reads, the claim). It was ~30 a vault.
     assert get_big - get_small <= 5 * (vaults_big - vaults_small), (get_small, get_big)
+
+
+def test_a_box_resolving_an_agent_costs_the_same_however_large_the_fleet():
+    """`/credentials/resolve` as a box runs it (bearer + its own device proof), on the
+    prod-shaped fleet with three vaults layered under every agent. Which machines may hold
+    each delegated entry is asked on one read of the fleet (each machine alone read its
+    runner's flags: 42 reads at 5 x 4), and every layer's members, copy and values are read
+    together, so the cost does not grow with machines, agents or layers."""
+    from canopy_sdk.jose import make_dpop_proof
+    from django.test import Client
+
+    from apps.agents.models import Agent
+    from tests.fixtures.keeper_fleet import keeper_fleet_across_workspaces
+    from tests.token_helpers import pat_token
+
+    def cost(box, p):
+        agent = Agent.objects.get(slug=f"{p}0-0")
+        pat, path = pat_token(box.owner), f"/api/agents/{agent.slug}/credentials/resolve"
+
+        def call():
+            return Client().get(path, HTTP_AUTHORIZATION=f"Bearer {pat}",
+                                HTTP_DPOP=make_dpop_proof(box.device_sign, "GET", f"http://testserver{path}"))
+
+        assert call().status_code == 200
+        with CaptureQueriesContext(connection) as q:
+            res = call()
+        body = res.json()
+        # Three root layers and the workspace's Shared vault, each opened with the box's copy.
+        assert res.status_code == 200 and len(body["vaults"]) == 4 and body["delegated"]
+        assert all(v["wrap"] for v in body["vaults"])
+        return len(q)
+
+    # Both fleets made first, so each resolve reads the same fleet around it.
+    small_box = keeper_fleet_across_workspaces(2, 3, p="s", root_vaults=3)
+    big_box = keeper_fleet_across_workspaces(5, 4, p="b", root_vaults=3)
+    small, big = cost(small_box, "s"), cost(big_box, "b")
+    assert small == big, (small, big)
+    # Measured 67 (108 at 5 x 4 before, growing with every machine and layer).
+    assert big <= 72, big

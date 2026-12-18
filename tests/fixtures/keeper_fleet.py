@@ -48,7 +48,8 @@ def keeper_fleet(n: int, *, shared: bool, p: str = "a") -> Runner:
     return first[0]
 
 
-def keeper_fleet_across_workspaces(n_ws: int, per_ws: int, *, p: str = "x", rotation_due: bool = False) -> Runner:
+def keeper_fleet_across_workspaces(n_ws: int, per_ws: int, *, p: str = "x", rotation_due: bool = False,
+                                   root_vaults: int = 0) -> Runner:
     """The keeper's poll as prod sees it: one cloud box under a parent workspace keeping
     every agent of `n_ws` child workspaces (`per_ws` each), each workspace with its own
     workspace vault (owners' link, attached to the workspace) the box holds a copy of,
@@ -66,7 +67,9 @@ def keeper_fleet_across_workspaces(n_ws: int, per_ws: int, *, p: str = "x", rota
     wsvc.ensure_member(root, boss, WorkspaceMembership.OWNER)
     box = Runner.objects.create(name=f"{p}-box", kind=Runner.CLOUD, owner=boss, workspace=root,
                                 last_heartbeat_at=timezone.now(), status=Runner.ONLINE)
-    box_key, _, _ = a_machine(box, boss)
+    box_key, box_sign, _ = a_machine(box, boss)
+    # The box's own device key and its signing key, for a test that resolves as the box.
+    box.device_key, box.device_sign = box_key, box_sign
     fake = FakeGitHub(pr={f"dimagi-internal/{p}{j}-{i}": 422 for j in range(n_ws) for i in range(per_ws)})
     with mock.patch.object(delegations.requests, "get", fake.get), \
             mock.patch.object(delegations.requests, "post", fake.post):
@@ -109,6 +112,14 @@ def keeper_fleet_across_workspaces(n_ws: int, per_ws: int, *, p: str = "x", rota
             shared.kv = 1
             shared.save(update_fields=["kv"])
             VaultKeyWrap.objects.create(vault=shared, kv=1, kind="device", device_key=box_key, wrap={"w": 1})
+    # `root_vaults` more vaults attached at the root: every agent's turn reads each as a
+    # layer under its own (prod's agents read several), and the box holds a copy of each.
+    for k in range(root_vaults):
+        layer = workspace_vaults.create(root, f"Layer {k}", by=boss)
+        workspace_vaults.attach(layer, workspace=root, by=boss)
+        layer.kv = 1
+        layer.save(update_fields=["kv"])
+        VaultKeyWrap.objects.create(vault=layer, kv=1, kind="device", device_key=box_key, wrap={"w": 1})
     own = workspace_vaults.create_for_runner(box, by=boss)
     own.kv = 1
     own.save(update_fields=["kv"])

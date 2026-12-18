@@ -33,6 +33,7 @@ never zks2 (its keys have no ML-KEM half).
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 
@@ -286,11 +287,19 @@ def sealed_targets(value: str) -> set[tuple[str, str]]:
     anything else (or a value too malformed to read — it was checked on write)."""
     if not is_sealed(value):
         return set()
+    return set(_sealed_targets(value))
+
+
+@functools.lru_cache(maxsize=256)
+def _sealed_targets(value: str) -> frozenset[tuple[str, str]]:
+    """`sealed_targets` of one sealed value, parsed once: a keeper's poll asks it of
+    every delegated entry for every machine (base64 and JSON of a whole envelope, each
+    time). A value is immutable text, so its answer never changes."""
     try:
         body = _body(value)
-        return {(r["kind"], r["target"]) for r in body["r"]}
+        return frozenset((r["kind"], r["target"]) for r in body["r"])
     except (ValueError, KeyError, TypeError, ZkError):
-        return set()
+        return frozenset()
 
 
 def sealed_kv(value: str) -> int | None:

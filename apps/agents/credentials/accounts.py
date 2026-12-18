@@ -230,10 +230,11 @@ def machines_that_can_open(entry) -> list[str]:
                       .values_list("runner__name", flat=True)))
 
 
-def waiting_machines(entry, agent) -> list:
+def waiting_machines(entry, agent, facts=None) -> list:
     """Machines that run `agent` and could open `entry`, but it was not sealed to them
-    yet: a machine that holds it re-seals it to them (`reseal`)."""
-    return [k for k in entry_devices(entry, agent) if not holds(entry.value_zk, k)]
+    yet: a machine that holds it re-seals it to them (`reseal`). `facts`:
+    `device_keys.serving_facts`, when asking of several entries."""
+    return [k for k in entry_devices(entry, agent, facts) if not holds(entry.value_zk, k)]
 
 
 def unsigned_waiting(agent) -> set[str]:
@@ -257,14 +258,18 @@ def resolve_payload(agent, device_key) -> dict:
     if device_key is None or not device_key.ecdh_jkt:
         return {}
     out = {}
+    facts = None
     for entry in delegated_entries(agent):
         if not serves(entry, agent):
             continue
         if not holds(entry.value_zk, device_key):
             continue
+        # Which machines run the agent, read once for every entry: asked of each key
+        # alone, each machine cost a read of its runner's flags.
+        facts = facts or device_keys.serving_facts([agent])
         # Sealed to it once is not enough: it must still be a machine this entry's person
         # lets hold it (a laptop of someone else's never is, whatever it was sealed to).
-        if device_key.pk not in {k.pk for k in entry_devices(entry, agent)}:
+        if device_key.pk not in {k.pk for k in entry_devices(entry, agent, facts)}:
             continue
         out[entry.name] = {
             "value_zk": entry.value_zk,
@@ -272,7 +277,7 @@ def resolve_payload(agent, device_key) -> dict:
             "identity": entry.identity or {},
             "delegated_by_email": entry.delegated_by.email if entry.delegated_by_id else "",
             "waiting": [{"kind": "device", "target": k.ecdh_jkt, "public_jwk": k.ecdh_public_jwk,
-                         "runner_name": k.runner.name} for k in waiting_machines(entry, agent)],
+                         "runner_name": k.runner.name} for k in waiting_machines(entry, agent, facts)],
         }
     return out
 
