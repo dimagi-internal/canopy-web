@@ -29,7 +29,7 @@ from collections import defaultdict
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Max, Q
+from django.db.models import Max, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -365,16 +365,26 @@ def _chat_candidates(horizon) -> set:
     from apps.harness.models import Turn
 
     def ids(qs):
-        return set(qs.values_list("session_id", flat=True).distinct())
+        # `.order_by()`: these models order by a column of their own (`Message` by `turn_index`), and
+        # Django adds an ordering column to a DISTINCT's select, so without it the DISTINCT was over
+        # (session, that column) — one row per message, not per session. Prod: 551k rows a call.
+        return set(qs.order_by().values_list("session_id", flat=True).distinct())
 
-    out = ids(Message.objects.filter(created_at__lt=horizon))
+    # Messages are the big table, most of it older than any horizon: ask each session for its OLDEST
+    # message, one probe of `message_session_created_idx` (session, -created_at) a session, rather
+    # than reading every old message to learn which sessions they belong to (prod: 4 s and 58k blocks
+    # a call). A LIMIT 1 subquery, not an EXISTS: Postgres turns an EXISTS into a semi-join, which is
+    # that same scan of every old message.
+    oldest = Message.objects.filter(session_id=OuterRef("pk")).order_by("created_at").values("created_at")[:1]
+    out = set(Session.objects.order_by().annotate(_oldest=Subquery(oldest)).filter(_oldest__lt=horizon)
+              .values_list("pk", flat=True))
     out |= ids(Attachment.objects.filter(created_at__lt=horizon))
     out |= ids(Draft.objects.filter(updated_at__lt=horizon).exclude(body=""))
     out |= ids(PageAction.objects.filter(created_at__lt=horizon))
     out |= ids(TransferRequest.objects.filter(created_at__lt=horizon).exclude(brief=""))
     out |= set(
         _expired_turns(Turn.objects.filter(chat_session__isnull=False))
-        .filter(aged_at__lt=horizon).values_list("chat_session_id", flat=True).distinct()
+        .filter(aged_at__lt=horizon).order_by().values_list("chat_session_id", flat=True).distinct()
     )
     # Not yet emptied and archived: a candidate for the idle close.
     out |= set(
