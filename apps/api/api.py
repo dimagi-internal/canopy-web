@@ -348,7 +348,6 @@ from apps.attention.api import router as attention_router  # noqa: E402
 from apps.agents.api_login_requests import router as agent_login_requests_router  # noqa: E402
 from apps.approvals.api_act_as import router as act_as_router  # noqa: E402
 from apps.beta_requests.api import router as beta_requests_router  # noqa: E402
-from apps.aws_billing.api import router as aws_billing_router  # noqa: E402
 from apps.canopy_sessions.api import me_router as my_sessions_router  # noqa: E402
 from apps.canopy_sessions.api import router as canopy_sessions_router  # noqa: E402
 from apps.canopy_sessions.app_views_api import router as app_views_router  # noqa: E402
@@ -476,7 +475,6 @@ api.add_router("/slack-config", slack_config_router)
 api.add_router("/slack-ingests", slack_ingests_router)
 api.add_router("/storyboards", storyboards_router)
 api.add_router("", beta_requests_router)
-api.add_router("", aws_billing_router)  # the labs AWS bill's trend (superusers; Ada uploads)
 api.add_router("/embed", embed_router)
 api.add_router("/embed", embed_grant_router)  # the panel's "can read as you · Stop"
 api.add_router("", host_grants_me_router)  # /api/me/host-grants/

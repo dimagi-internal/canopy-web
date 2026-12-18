@@ -96,13 +96,6 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When you set up or replace the key a labs AWS role is reached with, so canopy-web only carries it sealed.',
   },
   {
-    path: '/aws-billing',
-    group: 'AWS access for agents (administrators)',
-    flat: 'global: the labs AWS account is one bill shared by every workspace\'s apps (superusers)',
-    title: 'AWS billing',
-    use: 'When you want the labs AWS bill\'s trend: each month\'s total, split per app.',
-  },
-  {
     path: '/home',
     flat: 'personal/global: what is waiting on you across every workspace you are in — read once per organisation and shown side by side',
     title: 'Home',

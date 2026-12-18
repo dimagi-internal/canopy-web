@@ -123,7 +123,6 @@ INSTALLED_APPS = [
     "apps.feedback",
     "apps.storyboards",
     "apps.beta_requests",
-    "apps.aws_billing",
     "apps.realtime",
     "apps.canopy_sessions",
     "apps.brain",

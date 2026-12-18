@@ -72,7 +72,6 @@ import { SettingsLayout } from './pages/SettingsLayout'
 import { MemberPage } from './pages/MemberPage'
 import { HcpClientsPage } from './pages/HcpClientsPage'
 import { AwsSealedKeysPage } from './pages/AwsSealedKeysPage'
-import { AwsBillingPage } from './pages/AwsBillingPage'
 import { AgentsPage } from './pages/AgentsPage'
 import { KnowledgeBasePage } from './pages/projects/KnowledgeBasePage'
 import { McpServersPage } from './pages/projects/McpServersPage'
@@ -303,8 +302,6 @@ export const routeTable: RouteObject[] = [
       { path: '/hcp-clients', element: <HcpClientsPage /> },
       // /aws-keys — the labs roles' own AWS keys, sealed in a superuser's browser (global, not a workspace's).
       { path: '/aws-keys', element: <AwsSealedKeysPage /> },
-      // /aws-billing — the labs AWS bill's monthly trend per app (superusers; one account spans every workspace).
-      { path: '/aws-billing', element: <AwsBillingPage /> },
       // What is waiting on you, across every workspace — the app's front page.
       { path: '/home', element: <HomeRoute /> },
       // What the runner's menu bar opens: it knows no workspace.
