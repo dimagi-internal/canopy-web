@@ -30,6 +30,7 @@ from apps.approvals import services as approvals
 from apps.approvals.models import ApprovalRequest
 from apps.common import redact
 from apps.harness.models import Turn
+from apps.workspaces.testing import a_workspace
 from tests.token_helpers import pat_client
 
 from tests.fixtures.stored_agents import (
@@ -204,6 +205,18 @@ def test_an_agents_own_draft_files_an_approval_and_publishes_nothing(w, agent):
     assert req.params == {"agent": SLUG, "revision": 2, "root_sha256": body["root_sha256"]}
     agent.refresh_from_db()
     assert agent.live_revision.number == 1
+
+
+def test_a_draft_is_never_stamped_with_a_strangers_turn(w, agent):
+    """The turn headers are the caller's say-so: an id of a turn the caller has no part
+    in (another tenant's agent) is ignored, never recorded as the draft's author turn."""
+    stranger = Agent.objects.create(slug="far-away", name="Far", workspace=a_workspace("elsewhere"),
+                                    owner=w["outsider"])
+    theirs = Turn.objects.create(agent=stranger, origin="api", prompt="x", idempotency_key="far",
+                                 status=Turn.RUNNING)
+    r = _draft(pat_client(w["bot"]), HTTP_X_CANOPY_TURN_ID=str(theirs.pk))
+    assert r.status_code == 201, r.content
+    assert r.json()["author"]["turn_id"] is None
 
 
 @pytest.mark.parametrize("who", ["bot_pat", "turn_header", "owner_turn_header"])
