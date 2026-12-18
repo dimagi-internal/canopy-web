@@ -789,6 +789,50 @@ def _nudge_updater(expected_sha: str, *, now: float | None = None) -> bool:
     return True
 
 
+#: Agents whose `gog-token` canopy-web says changed (the `credentials_changed` frame),
+#: waiting for this box to have no turn in flight. Added on the socket's thread, drained
+#: on the chores thread, hence the lock.
+_CREDENTIALS_PENDING: set[str] = set()
+_CREDENTIALS_PENDING_LOCK = threading.Lock()
+
+
+def _note_credentials_changed(slug: str) -> bool:
+    """The `credentials_changed` doorbell: an agent this box may run has a new Google
+    login in its vault. Remember it and run the credentials pass now if the box is idle,
+    so the box copies the new token into gog within a minute instead of at the next
+    30-minute timer. Returns whether the pass was started."""
+    with _CREDENTIALS_PENDING_LOCK:
+        _CREDENTIALS_PENDING.add(slug or "?")
+    return _refresh_credentials_if_idle()
+
+
+def _refresh_credentials_if_idle() -> bool:
+    """Start the update unit — whose credentials pass copies each agent's vault token into
+    gog (`bootstrap_agents.sh --credentials-only`) — once nothing is in flight here. The
+    pass skips a busy runner (it touches the keyring a running turn uses), so starting it
+    mid-turn would do nothing; the chores thread calls this on every poll tick until it
+    runs. The 30-minute timer stays the backstop for a frame this box never heard.
+    Never raises."""
+    if _in_flight_ids():
+        return False
+    with _CREDENTIALS_PENDING_LOCK:
+        if not _CREDENTIALS_PENDING:
+            return False
+        agents = ", ".join(sorted(_CREDENTIALS_PENDING))
+        _CREDENTIALS_PENDING.clear()
+    try:
+        if os.environ.get("CANOPY_RUNNER_INSTANCE", "").strip():
+            _request_update()
+        else:
+            _start_update_unit()
+    except Exception as exc:  # noqa: BLE001
+        _log(f"credentials refresh for {agents}: could not start canopy-runner-update.service: "
+             f"{exc} (the 30-minute timer will run it)")
+        return False
+    _log(f"credentials refresh: started canopy-runner-update.service for a new Google login ({agents})")
+    return True
+
+
 def _heartbeat_body(active_turn_ids: list[str], **extra) -> dict:
     """THE heartbeat payload — one stamping point, for all four call sites.
 
@@ -17543,6 +17587,7 @@ class _WsChores:
         with self._chore("credentials"):
             _maybe_reread_credentials()
             _credential_tick()
+            _refresh_credentials_if_idle()
         with self._chore("job cap"):
             _job_cap_tick()
         with self._chore("inbox"):
@@ -17787,6 +17832,8 @@ def run_over_ws(runner_id: str) -> bool:
                         chores.ring_stream()
                     elif mtype == "update_available":
                         _nudge_updater(str(msg.get("expected_sha") or ""))
+                    elif mtype == "credentials_changed":
+                        _note_credentials_changed(str(msg.get("agent") or ""))
                     elif mtype == "prepare":
                         # A conversation on a site's page was opened: make its working copy
                         # now, on a thread of its own (git must never block this socket).

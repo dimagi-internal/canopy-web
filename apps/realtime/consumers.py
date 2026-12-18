@@ -263,6 +263,17 @@ class RunnerConsumer(AsyncJsonWebsocketConsumer):
             "expected_sha": message.get("expected_sha"),
         })
 
+    async def runner_credentials_changed(self, message):
+        # runner.{id} group_send type="runner.credentials_changed" — an agent this box
+        # may run has a new `gog-token` (apps/realtime/signals.py). The runner runs
+        # its credentials pass as soon as it has no turn in flight, instead of at its
+        # 30-minute timer. Required beyond forwarding: Channels raises on an
+        # unhandled group-message type, which would cost the runner its socket.
+        await self._doorbell({
+            "type": "credentials_changed",
+            "agent": message.get("agent"),
+        })
+
     async def runner_menu_answer(self, message):
         # runner.{id} group_send type="runner.menu_answer" — a human answered, from
         # the web, the dialog an agent is blocked on. The runner presses the key in
