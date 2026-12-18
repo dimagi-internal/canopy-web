@@ -123,3 +123,67 @@ def test_names_the_cpu_its_own_thread_used(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger="canopy.slow_requests"):
         mw(RequestFactory().get("/api/me/"))
     assert "ms=900 " in caplog.text and " cpu_ms=40 repeats=" in caplog.text
+
+
+# ---- the sampled profile (apps/common/request_profile.py) --------------------------------
+
+def _slow_view(request):
+    """A view with some Python work and a value in scope that must never be logged."""
+    secret = "tok-secret-value"  # noqa: F841 — a local the profile must not carry
+    sum(i * i for i in range(20_000))
+    return HttpResponse(status=200)
+
+
+def test_a_sampled_slow_request_logs_its_top_functions_by_name_only(monkeypatch, caplog):
+    from apps.common import request_profile
+
+    monkeypatch.setattr(request_timing, "THRESHOLD_MS", 1)
+    monkeypatch.setattr(request_profile, "EVERY", 1)
+    times = iter([0.0, 2.5])
+    monkeypatch.setattr(request_timing.time, "perf_counter", lambda: next(times))
+    mw = SlowRequestLogMiddleware(_slow_view)
+    path = "/api/harness/runners/117ee3fb-979c-41d3-988f-58420bc422f3/vault-keeper"
+    with caplog.at_level(logging.WARNING, logger="canopy.slow_requests"):
+        mw(RequestFactory().get(path, {"t": "query-secret"}))
+    lines = caplog.text.splitlines()
+    slow = next(ln for ln in lines if "SLOW_REQUEST" in ln)
+    prof = next(ln for ln in lines if "SLOW_PROFILE" in ln)
+    assert slow.endswith(" profiled=1")
+    # The route template, never the concrete path; the view by its file, line and name.
+    assert "SLOW_PROFILE GET /api/harness/runners/<x>/vault-keeper ms=2500 cum=" in prof
+    assert "117ee3fb" not in prof
+    assert "test_slow_request_log.py:" in prof and "(_slow_view)=" in prof and " self=" in prof
+    cum = prof.split(" cum=", 1)[1].split(" self=", 1)[0]
+    assert 1 <= len(cum.split(";")) <= request_profile.SHOWN
+    # Code identity only: no local, argument or query value reaches the line.
+    assert "tok-secret-value" not in caplog.text and "query-secret" not in caplog.text
+    assert "\n" not in prof.strip()
+
+
+def test_sampling_is_off_by_default_and_skips_other_routes(monkeypatch, caplog):
+    from apps.common import request_profile
+
+    monkeypatch.setattr(request_profile, "EVERY", 0)
+    assert not request_profile.chosen("/api/harness/runners/x/vault-keeper")
+    monkeypatch.setattr(request_profile, "EVERY", 2)
+    assert not request_profile.chosen("/api/me/")
+    picks = [request_profile.chosen("/api/harness/runners/x/vault-keeper") for _ in range(6)]
+    assert picks.count(True) == 3  # one in two
+
+    monkeypatch.setattr(request_profile, "EVERY", 0)
+    monkeypatch.setattr(request_timing, "THRESHOLD_MS", 1)
+    times = iter([0.0, 2.5])
+    monkeypatch.setattr(request_timing.time, "perf_counter", lambda: next(times))
+    with caplog.at_level(logging.WARNING, logger="canopy.slow_requests"):
+        SlowRequestLogMiddleware(_slow_view)(RequestFactory().get("/api/harness/runners/x/vault-keeper"))
+    assert "SLOW_PROFILE" not in caplog.text and "profiled=1" not in caplog.text
+
+
+def test_where_names_a_function_by_its_place_only():
+    from apps.common.request_profile import where
+
+    assert where("/app/apps/agents/credentials/zk.py", 338, "prime") == "apps/agents/credentials/zk.py:338(prime)"
+    assert where("/v/lib/python3.13/site-packages/django/db/models/query.py", 124, "__iter__") == \
+        "django/db/models/query.py:124(__iter__)"
+    assert where("/usr/lib/python3.13/json/decoder.py", 351, "raw_decode") == "decoder.py:351(raw_decode)"
+    assert where("~", 0, "<built-in method builtins.isinstance>") == "{builtins.isinstance}"

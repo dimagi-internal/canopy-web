@@ -41,7 +41,7 @@ from collections import Counter
 
 from django.db import connection
 
-from apps.common import slow_plans
+from apps.common import request_profile, slow_plans
 from apps.common.log_redact import path_template
 
 logger = logging.getLogger("canopy.slow_requests")
@@ -138,9 +138,16 @@ class SlowRequestLogMiddleware:
                     slow_plans.maybe_log(sql, params, took * 1000,
                                          f"{path_template(request.path, request)} {query_shape(sql)}@{sites.get(sql, '')}")
 
+        # One in N requests to the chosen routes runs under cProfile (off by default;
+        # apps/common/request_profile.py), so a slow one can say where its CPU went.
+        prof = request_profile.start() if request_profile.chosen(request.path) else None
         start, cpu_start = time.perf_counter(), time.thread_time()
-        with connection.execute_wrapper(count):
-            response = self.get_response(request)
+        try:
+            with connection.execute_wrapper(count):
+                response = self.get_response(request)
+        finally:
+            if prof is not None:
+                prof.disable()
         ms = (time.perf_counter() - start) * 1000
         cpu_ms = (time.thread_time() - cpu_start) * 1000
         if ms >= THRESHOLD_MS:
@@ -151,11 +158,16 @@ class SlowRequestLogMiddleware:
                 by_shape[shape] += n
                 if sql in sites:
                     site_of.setdefault(shape, sites[sql])  # the most-run statement of the shape
+            route = path_template(request.path, request)
             logger.warning(
-                "SLOW_REQUEST %s %s status=%s ms=%d db_queries=%d db_ms=%d cpu_ms=%d repeats=%s slowest=%s",
-                request.method, path_template(request.path, request),
+                "SLOW_REQUEST %s %s status=%s ms=%d db_queries=%d db_ms=%d cpu_ms=%d repeats=%s slowest=%s%s",
+                request.method, route,
                 getattr(response, "status_code", "?"),
                 ms, db["n"], db["s"] * 1000, cpu_ms, _repeats(by_shape, site_of),
                 _slowest(spent, shapes, sites),
+                # A profiled request ran slower (cProfile's own cost): a measurement leaves it out.
+                " profiled=1" if prof is not None else "",
             )
+            if prof is not None:
+                request_profile.log(prof, request.method, route, ms)
         return response
