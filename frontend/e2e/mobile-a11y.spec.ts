@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 
 // Guards for two defects found by driving the DEPLOYED app as an installed PWA on a
 // Pixel 7 — neither of which any existing check could see, because both are about
@@ -9,7 +9,18 @@ import { test, expect } from '@playwright/test'
 // A batch view rather than `?waiting=me`: the desktop specs act on these asks, and
 // a batch keeps every card (and so its reply box and buttons) whatever ran first.
 const ADA_BATCH = '/w/dimagi/agents/ada/tasks?batch=fleet-audit-2026-07-14'
+const QUESTION = 'hal: should the 81 be archived or deleted?'
 const SURFACES = ['/supervisor?tab=waiting', ADA_BATCH, '/w/dimagi/agents/ada/tasks?waiting=me']
+
+// A task's peek, which is where its decisions and answer box are: opened from the batch and
+// waited for until the task inside it has loaded.
+async function openQuestion(page: Page) {
+  await page.goto(ADA_BATCH)
+  await page.getByText(QUESTION, { exact: true }).click()
+  const panel = page.getByTestId('task-peek')
+  await expect(panel.getByRole('textbox', { name: 'Answer' })).toBeVisible()
+  return panel
+}
 
 test.describe('mobile', () => {
   // Gate is the real 3:1 bar.
@@ -30,9 +41,13 @@ test.describe('mobile', () => {
     // `bg-input placeholder:text-foreground-subtle` rendered the answer box on a
     // question card as a dead grey blob: contrast 1.00, the hint literally unreadable.
     // Four inputs shipped that combination. This fails if any comes back.
-    for (const path of SURFACES) {
-      await page.goto(path)
-      await page.waitForTimeout(1500)
+    for (const path of [...SURFACES, 'peek']) {
+      if (path === 'peek') await openQuestion(page)
+      else {
+        await page.goto(path)
+        await expect(page.locator('main h1').first()).toBeVisible()
+        await expect(page.getByText('Loading…')).toHaveCount(0)
+      }
       const bad = await page.evaluate((MIN_CONTRAST) => {
         // Resolve ANY CSS colour (this theme is authored in oklch, which
         // getComputedStyle returns verbatim) to sRGB by letting the canvas
@@ -80,27 +95,28 @@ test.describe('mobile', () => {
   })
 
   test('task action controls are thumb-sized', async ({ page }) => {
-    // Measured 25-27px tall on the deployed app — the action row on a card is the
-    // surface the product exists for and was the least tappable thing on it.
-    // 44px is the floor Apple and Google both publish. Phone width only: from
-    // `sm` up the row is deliberately compact (`sm:min-h-0`), and the desktop
-    // project runs this file too.
+    // 44px is the floor Apple and Google both publish. Phone width only: from `sm` up the
+    // controls are deliberately compact (`sm:min-h-0`), and the desktop project runs this
+    // file too. The actions are a row's done toggle and, in the peek, the decisions and the
+    // answer box with its button.
     test.skip(test.info().project.name !== 'mobile', 'a phone-width check')
-    await page.goto(ADA_BATCH)
-    await page.waitForTimeout(1500)
+    const panel = await openQuestion(page)
     const small = await page.evaluate(() => {
       const out: string[] = []
-      // Every button and reply box on a task card (cards carry `data-status`).
-      document
-        .querySelectorAll('[data-status] button, [data-status] input')
-        .forEach((el) => {
-          const r = el.getBoundingClientRect()
-          if (r.height > 0 && r.height < 44) {
-            out.push(`${el.textContent || el.getAttribute('aria-label')} ${Math.round(r.width)}x${Math.round(r.height)}`)
-          }
-        })
+      const controls = [
+        ...document.querySelectorAll('[data-task] [data-testid^="toggle-"]'),
+        ...document.querySelectorAll('[data-testid="task-decision"] button, [data-testid="task-peek"] textarea'),
+        ...[...document.querySelectorAll('[data-testid="task-peek"] button')].filter((b) => b.textContent === 'Answer'),
+      ]
+      controls.forEach((el) => {
+        const r = el.getBoundingClientRect()
+        if (r.height > 0 && r.height < 44) {
+          out.push(`${el.textContent || el.getAttribute('aria-label')} ${Math.round(r.width)}x${Math.round(r.height)}`)
+        }
+      })
       return out
     })
+    await expect(panel).toBeVisible()
     expect(small, 'task action controls under 44px on a phone').toEqual([])
   })
 })

@@ -53,7 +53,7 @@ cd frontend && npx playwright test e2e/chat-runner.spec.ts --project=desktop
 E2E_API_PORT=8011 npx playwright test e2e/chat-runner.spec.ts   # when :8000 is taken
 ```
 
-CI runs it in the merge queue as `Browser suite (chat)`, on Postgres.
+CI runs it in the merge queue in the browser suite's chat shard, on Postgres.
 
 ## Passkeys and the vault key (`vault-new-key.spec.ts`)
 
@@ -71,7 +71,7 @@ over. Registering a passkey counts as a step-up for that session, so each person
 session (`<name>-later`) for coming back without one. `backend.sh` pins `PASSKEY_RP_ID` and
 `PASSKEY_ORIGINS` because the dev proxy rewrites Host.
 
-CI runs it in the merge queue in the same `Browser suite (chat)` job.
+CI runs it in the merge queue in the same chat shard.
 
 ## Connecting an agent to Salesforce (`agent-connect.spec.ts`)
 
@@ -89,7 +89,7 @@ cloud machine. Eva's and Iris's admins start with a vault key sealed by a passph
 the machine; the test adds the passkey to that key under Settings. Bea's admin starts with a key
 nobody can open, replaces it with one a passkey alone holds, then the passkey stops giving PRF.
 
-CI runs it in the merge queue in the same `Browser suite (chat)` job.
+CI runs it in the merge queue in the same chat shard.
 
 ## Checking a deployment (`prod-check.cjs`)
 

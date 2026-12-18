@@ -187,15 +187,15 @@ test.describe('/supervisor', () => {
     expect((posted as { origin_ref?: { thread_key?: string } }).origin_ref?.thread_key).toBe('emdash:cloud-runner')
   })
 
-  test('a runner shows not-ready and opens a detail view with the reason', async ({ page }) => {
+  test("a runner shows not-ready and opens its page with the reason", async ({ page }) => {
     await page.goto('/supervisor?tab=runners')
     // the seeded runner is not-ready → the list shows the marker
     const notReady = page.locator('[data-testid^="runner-notready-"]').first()
     await expect(notReady).toBeVisible()
-    // tap the runner row → detail view with the reason
+    // tap the runner row → the runner's own page, saying why
     await page.getByTestId('runner-e2e-mbp').click()
-    await expect(page.getByTestId('runner-detail-back')).toBeVisible()
-    await expect(page.getByTestId('runner-detail-ready')).toHaveText('not ready')
+    await expect(page).toHaveURL(/\/w\/dimagi\/runners\/[^/]+\/overview$/)
+    await expect(page.getByText('not ready').first()).toBeVisible()
     await expect(page.getByTestId('runner-detail-why')).toContainText('emdash CDP unreachable')
   })
 })

@@ -233,7 +233,12 @@ refusals, the vault, passkeys or secrets.
 
 ## Browser suite
 
-`Browser suite (chat)` (`.github/workflows/ci.yml`, job `test-e2e-chat`) runs the Playwright specs in `frontend/e2e/` that drive a real browser against the real API on Postgres, with `frontend/e2e/fake_runner.py` answering chat turns: `chat-runner.spec.ts`, `vault-new-key.spec.ts`, `agent-connect.spec.ts` and `bundle-pages.spec.ts`. It runs only in the merge queue, and it is one of the three checks the `main protection` ruleset requires, so it decides whether a PR merges. What each spec covers and how its stand-ins work: `frontend/e2e/README.md`.
+The browser suite (`.github/workflows/ci.yml`, job `test-e2e`) runs the Playwright specs in `frontend/e2e/`, which drive a real browser against the real API on Postgres, in two shards side by side, each on its own database:
+
+- **chat**: `chat-runner.spec.ts` (with `frontend/e2e/fake_runner.py` answering turns), `vault-new-key.spec.ts`, `agent-connect.spec.ts` and `bundle-pages.spec.ts`, on the `desktop` project.
+- **app**: every other spec, on `desktop` and on `mobile` (a Pixel 7: `supervisor`, `mobile-a11y` and `phone-lists` run there). A new spec in `frontend/e2e/` runs in this shard unless the chat shard names it: `E2E_IGNORE` (read by `frontend/playwright.config.ts`) leaves the chat shard's files out.
+
+The suite runs only in the merge queue. Its gate job is named `Browser suite (chat)`, one of the three checks the `main protection` ruleset requires, and it passes only when both shards pass, so the suite decides whether a PR merges. What each spec covers and how its stand-ins work: `frontend/e2e/README.md`. `mp-shot.spec.ts` is a screenshot harness that asserts nothing and never runs in CI.
 
 ### What blocks a merge, and what does not
 
@@ -267,8 +272,10 @@ A quarantined test must have its `flaky-test` issue (a failing quarantined test 
 The retry runs in a fresh worker against the same database, so a test must not depend on what its first attempt left behind.
 
 - **A test that changes what it was seeded with** (replaces a person's vault key, registers a passkey, connects an agent) runs as `seeded('<name>')` (`frontend/e2e/fixtures.ts`): the first attempt uses `<name>`, the retry its copy `<name>-r1`. `seed.py` and `seed_connect.py` make `SEEDED_ATTEMPTS` copies of each such person; raising the retries means raising it.
+- **A test that decides an ask or finishes a task** does it to its own seeded task, never one another test reads: `seededTitle('<title>')` gives `<title>`, then `<title> (r1)` on the retry (`seed.py`'s `TASK_ATTEMPTS`). Find a task by its exact title, never by its key, which is numbered as the seed runs.
 - **A test that makes its own data** (a new chat session, an app with a unique key) needs nothing.
 - **Open extra browser contexts with the `signedIn` fixture**, never a bare `newContext` on the browser: its contexts close when the test ends, where a leaked one keeps its pages polling for every later test in the worker.
+- **Read a write's result only once it is saved**: wait for what the person sees change (the peek stops asking) or for the write's response, never navigate straight after the click.
 - **Wait on a signal, never a pause**: a web-first assertion, or `expect.poll` on the API. A poll's callback must not throw on a value that is not there yet (read it with `?.`): a throw ends the poll instead of retrying it. `waitForTimeout` stays only where the pause is the scenario (how long a connection is dropped).
 
 The suite runs with one worker: the specs share one database, one API process and one fake runner, which claims turns one at a time, so parallel workers would mostly queue behind it.
@@ -280,6 +287,11 @@ cd frontend && npx playwright test e2e/chat-runner.spec.ts --project=desktop
 npx playwright test e2e/vault-new-key.spec.ts --project=desktop --repeat-each=10   # hunting a flake
 CI=1 npx playwright test e2e/bundle-pages.spec.ts --project=desktop                # CI's retries, reporters and traces
 python3 e2e/ci_report.py e2e-report/results.json                                  # CI's verdict on that run
+```
+
+```bash
+E2E_IGNORE='(chat-runner|vault-new-key|agent-connect|bundle-pages)\.spec\.ts' \
+  CI=1 npx playwright test --project=desktop --project=mobile                     # the app shard, as CI runs it
 ```
 
 Playwright starts the API (`frontend/e2e/backend.sh`) and the dev server itself. The API runs on Postgres: a throwaway `pgvector/pgvector` container when Docker is up, or `E2E_DATABASE_URL`; SQLite is the last resort, and on it the browser's reads and the runner's writes collide ("database is locked"), so a failure there is not evidence of a flake.

@@ -188,6 +188,29 @@ AgentTask.objects.create(
     ask_body="Long since declined.", status=AgentTask.DECLINED, ask_closed_at=_tz.now(),
 )
 
+# ── Tasks a browser test changes: one per test, one copy per attempt ─────────
+#
+# A test that decides an ask or finishes a task cannot run again on the same row, and the
+# rows other tests read must stay as seeded. So each such test gets its own task, and a CI
+# retry (`seeded()` in e2e/fixtures.ts) takes the next copy: "<title>", then "<title> (r1)".
+TASK_ATTEMPTS = 2  # = SEEDED_ATTEMPTS below and in e2e/fixtures.ts
+ada_agent.tasks.filter(ext_id__startswith="e2e-").delete()
+a.tasks.filter(ext_id__startswith="e2e-").delete()
+for _r in range(TASK_ATTEMPTS):
+    _sfx, _tag = ("", "") if _r == 0 else (f" (r{_r})", f"-r{_r}")
+    for _ext, _kind, _title, _body in [
+        ("e2e-start", AgentTask.ASK_REVIEW, "e2e: a review to start now", "Start it now."),
+        ("e2e-answer", AgentTask.ASK_QUESTION, "e2e: a question to answer", "Archive or delete?"),
+        ("e2e-decline", AgentTask.ASK_REVIEW, "e2e: a review to decline", "Decline it."),
+    ]:
+        AgentTask.objects.create(
+            agent=ada_agent, ext_id=_ext + _tag, ask_kind=_kind, origin="api",
+            idempotency_key=_ext + _tag, title=_title + _sfx, ask_body=_body,
+            on_approve=[{"target_agent": "hal", "prompt": "/hal:turn", "origin": "email"}],
+        )
+    AgentTask.objects.create(agent=a, ext_id="e2e-done" + _tag, title="e2e: a task to mark done" + _sfx,
+                             status="in_progress", owner="Matt", assigned="Echo")
+
 # ── Multiplayer: a SECOND human, and one chat session they both open ──────────
 #
 # Presence and the co-edited draft are only meaningful between two DIFFERENT
@@ -223,6 +246,13 @@ mp_session = CanopySession.objects.create(
     status=CanopySession.ACTIVE, origin=CanopySession.ORIGIN_WEB,
 )
 SessionParticipant.objects.create(session=mp_session, user=mp_user, role=SessionParticipant.EDITOR)
+# A participant still sends only as far as the agent's access list lets them, so the second
+# person is on Hal's: without it their composer is refused, and every multiplayer test that
+# types as them fails on the refusal instead of testing the room.
+from apps.agents import roles as _agent_roles
+from apps.agents.models import AgentGrant
+AgentGrant.objects.filter(agent=_hal, kind=AgentGrant.PERSON, user=mp_user).delete()
+AgentGrant.objects.create(agent=_hal, kind=AgentGrant.PERSON, user=mp_user, role=_agent_roles.READ_WRITE)
 
 # The supervisor feed: sessions that finished a turn and are waiting for the next
 # prompt. One web chat (its reply lives in Message rows) and one emdash task
