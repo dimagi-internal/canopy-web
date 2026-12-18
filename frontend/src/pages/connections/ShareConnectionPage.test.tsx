@@ -7,10 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const getShareState = vi.fn()
 const putShare = vi.fn()
+const setTeamTools = vi.fn()
 vi.mock('@/api/connections', async (orig) => ({
   ...(await orig<typeof import('@/api/connections')>()),
   getShareState: (id: string) => getShareState(id),
   putShare: (id: string, body: unknown) => putShare(id, body),
+  setTeamTools: (...a: unknown[]) => setTeamTools(...a),
 }))
 
 const unlock = vi.fn()
@@ -79,6 +81,14 @@ function open(query = '?return_to=%2Fsettings%2Fconnections') {
   )
 }
 const BUTTON = 'Unlock with your passkey'
+/** Whether `name` is on the "Who can use it" list (a row with Remove, or the owner's fixed row). */
+const has = (name: string) => !!screen.queryByRole('button', { name: `Remove ${name}` })
+  || !!screen.queryByText(name, { selector: '[data-testid="shared-with"] span' })
+/** Add `name` from the picker, or remove it from the list. */
+const pick = (name: string) => {
+  const remove = screen.queryByRole('button', { name: `Remove ${name}` })
+  fireEvent.click(remove ?? screen.getByRole('button', { name: `Add agent ${name}` }))
+}
 const unlocked = async () => {
   open()
   fireEvent.click(await screen.findByRole('button', { name: BUTTON }))
@@ -108,7 +118,7 @@ describe('ShareConnectionPage', () => {
     // machines by name and fingerprint; agents by name
     expect(screen.getByText('jj-laptop')).toBeTruthy()
     expect(screen.getByText('AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA')).toBeTruthy()
-    expect(screen.getByLabelText('Eva')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add agent Eva' })).toBeTruthy()
   })
 
   it('shows only the checked id as the main line when the label is empty', async () => {
@@ -127,7 +137,7 @@ describe('ShareConnectionPage', () => {
   it('says why no agent is offered: only agents you administer, in the workspace it was made in', async () => {
     getShareState.mockResolvedValue({ ...STATE, agents: [] })
     await unlocked()
-    const why = screen.getByTestId('no-agents').textContent ?? ''
+    const why = screen.getByTestId('share-with-empty').textContent ?? ''
     expect(why).toContain('in the dimagi workspace')
     expect(why).toContain('connect again from that workspace')
     expect(why).toContain('ask its admin')
@@ -138,11 +148,11 @@ describe('ShareConnectionPage', () => {
     openForOwner.mockResolvedValue({ account: ACCOUNT, statement })
     getShareState.mockResolvedValue({ ...STATE, state: 'active', statement })
     await unlocked()
-    fireEvent.click(screen.getByLabelText('Eva'))
-    const share = screen.getByRole('button', { name: 'Share' }) as HTMLButtonElement
+    pick('Eva')
+    const share = screen.getByRole('button', { name: 'Save with passkey' }) as HTMLButtonElement
     expect(share.disabled).toBe(false)
     fireEvent.click(share)
-    await waitFor(() => expect(putShare).toHaveBeenCalledWith('c1', { sig: 's' }))
+    await waitFor(() => expect(putShare).toHaveBeenCalledWith('c1', { sig: 's', teams: [] }))
     expect(buildShare.mock.calls[0][2]).toEqual({ agents: [], myComputers: [], canopyWeb: false })
   })
 
@@ -153,7 +163,7 @@ describe('ShareConnectionPage', () => {
     trustFor.mockResolvedValueOnce({ ...TRUST, assessments: new Map([['12', verdict('pinned')]]) })
     await unlocked()
     expect(screen.queryByTestId('vouchers')).toBeNull() // nothing chosen yet
-    fireEvent.click(screen.getByLabelText('Eva'))
+    pick('Eva')
     const offer = await screen.findByRole('button', { name: 'Trust ada@dimagi.com’s vouching' })
     expect(screen.getByTestId('vouchers').textContent).toContain('AAAA AAAA')
     fireEvent.click(offer)
@@ -164,27 +174,27 @@ describe('ShareConnectionPage', () => {
 
   it('sends a signed statement and a re-sealed envelope with the chosen agents', async () => {
     await unlocked()
-    fireEvent.click(screen.getByLabelText('Eva'))
+    pick('Eva')
     fireEvent.click(screen.getByLabelText(/jj-laptop/))
-    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
-    await waitFor(() => expect(putShare).toHaveBeenCalledWith('c1', { sig: 's' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save with passkey' }))
+    await waitFor(() => expect(putShare).toHaveBeenCalledWith('c1', { sig: 's', teams: [] }))
     expect(buildShare).toHaveBeenCalledWith(STATE, ME, { agents: ['12'], myComputers: [T1], canopyWeb: false }, TRUST)
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/settings/connections'))
   })
 
   it('disables Share until a person-owned connection has someone chosen', async () => {
     await unlocked()
-    expect((screen.getByRole('button', { name: 'Share' }) as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(screen.getByLabelText('Hal'))
-    expect((screen.getByRole('button', { name: 'Share' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: 'Save with passkey' }) as HTMLButtonElement).disabled).toBe(true)
+    pick('Hal')
+    expect((screen.getByRole('button', { name: 'Save with passkey' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('pre-checks and fixes the owning agent of an agent-owned connection', async () => {
     getShareState.mockResolvedValue({ ...STATE, owner_agent: { id: '12', slug: 'eva', name: 'Eva' } })
     await unlocked()
-    const box = screen.getByLabelText('Eva') as HTMLInputElement
-    expect(box.checked).toBe(true)
-    expect(box.disabled).toBe(true)
+    // The owner agent is on the list and cannot be removed.
+    expect(has('Eva')).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Remove Eva' })).toBeNull()
     // Its first share is what finishes connecting it, and the page says whose account it is.
     expect(screen.getByRole('heading', { name: 'Finish connecting Eva' })).toBeTruthy()
     expect(screen.getByTestId('finishing').textContent).toContain("Eva isn't connected until you press Finish")
@@ -219,11 +229,11 @@ describe('ShareConnectionPage', () => {
     const many = Array.from({ length: 10 }, (_, i) => ({ id: String(100 + i), slug: `a${i}`, name: `Agent ${i}` }))
     getShareState.mockResolvedValue({ ...STATE, agents: [...STATE.agents, ...many] })
     await unlocked()
-    expect(screen.queryByLabelText('Hal')).toBeNull()
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Add an agent' }), { target: { value: 'ha' } })
-    fireEvent.click(screen.getByRole('button', { name: '+ Hal' }))
-    expect((screen.getByLabelText('Hal') as HTMLInputElement).checked).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+    expect(screen.queryByRole('button', { name: 'Add agent Hal' })).toBeNull()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Add a team or an agent' }), { target: { value: 'ha' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add agent Hal' }))
+    expect(has('Hal')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Save with passkey' }))
     await waitFor(() => expect(buildShare).toHaveBeenCalled())
     expect(buildShare.mock.calls[0][2]).toEqual(expect.objectContaining({ agents: ['40'] }))
     // Let the share finish (it leaves the page): left in flight, its putShare lands in the next test.
@@ -242,7 +252,7 @@ describe('ShareConnectionPage', () => {
   it('names a machine left out and why', async () => {
     leftOut.mockReturnValue([{ target: T2, runner_name: 'eva-cloud', agent_id: '12', why: 'not vouched for by anyone you trust' }])
     await unlocked()
-    fireEvent.click(screen.getByLabelText('Eva'))
+    pick('Eva')
     expect(screen.getByTestId('left-out').textContent).toContain('eva-cloud')
     expect(screen.getByTestId('left-out').textContent).toContain('not vouched for by anyone you trust')
   })
@@ -284,10 +294,10 @@ describe('ShareConnectionPage', () => {
       statement: { agents: ['40'], my_computers: [T1], endorsers: [], version: 2 },
     })
     await unlocked()
-    expect((screen.getByLabelText('Hal') as HTMLInputElement).checked).toBe(true)
-    expect((screen.getByLabelText('Eva') as HTMLInputElement).checked).toBe(false)
+    expect(has('Hal')).toBe(true)
+    expect(has('Eva')).toBe(false)
     expect((screen.getByLabelText(/jj-laptop/) as HTMLInputElement).checked).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save with passkey' }))
     await waitFor(() => expect(buildShare.mock.calls[0][2]).toEqual({ agents: ['40'], myComputers: [T1], canopyWeb: false }))
     expect(screen.queryByText(/was reconnected/)).toBeNull()
   })
@@ -299,7 +309,7 @@ describe('ShareConnectionPage', () => {
     })
     await unlocked()
     expect(screen.getByText('This connection was reconnected. If you did not just do that, stop and tell an admin.')).toBeTruthy()
-    expect((screen.getByRole('button', { name: 'Share' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: 'Save with passkey' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('does not warn on a first connect (no statement yet)', async () => {
@@ -317,15 +327,15 @@ describe('ShareConnectionPage', () => {
       const link = screen.getByRole('link', { name: 'Reconnect' }) as HTMLAnchorElement
       expect(link.getAttribute('href')).toContain('/auth/connections/salesforce/dimagi/start/')
       expect(screen.queryByText(code)).toBeNull()
-      expect(screen.queryByRole('button', { name: 'Share' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Save with passkey' })).toBeNull()
     })
 
   it('says a person whose key changed changed, and does not offer Share', async () => {
     changedEndorser.mockReturnValue({ email: 'sam@dimagi.com', status: 'changed', jkt: T2 })
     await unlocked()
-    fireEvent.click(screen.getByLabelText('Eva'))
+    pick('Eva')
     expect(screen.getByText(/sam@dimagi\.com.*vault key changed/)).toBeTruthy()
-    expect((screen.getByRole('button', { name: 'Share' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Save with passkey' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('keeps the plaintext out of the page', async () => {
@@ -343,17 +353,17 @@ describe('ShareConnectionPage: fixes', () => {
   it.each(['statement_stale', 'zk_value_changed'])(
     'on %s reloads the state, opens again with the key in hand and keeps the ticks', async (code) => {
       await unlocked()
-      fireEvent.click(screen.getByLabelText('Eva'))
+      pick('Eva')
       const fresh = { ...STATE, sealed_digest: 'new' }
       putShare.mockRejectedValueOnce(apiError(409, code))
       getShareState.mockResolvedValueOnce(fresh)
-      fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Save with passkey' }))
       expect(await screen.findByText('This connection changed in another tab or computer. Loading it again.')).toBeTruthy()
       await waitFor(() => expect(openForOwner).toHaveBeenCalledTimes(2))
       expect(openForOwner.mock.calls[1]).toEqual([fresh, ME])
       expect(unlock).toHaveBeenCalledTimes(1)
-      expect((screen.getByLabelText('Eva') as HTMLInputElement).checked).toBe(true)
-      fireEvent.click(await enabled(screen.getByRole('button', { name: 'Share' })))
+      expect(has('Eva')).toBe(true)
+      fireEvent.click(await enabled(screen.getByRole('button', { name: 'Save with passkey' })))
       await waitFor(() => expect(putShare).toHaveBeenCalledTimes(2))
       expect(buildShare.mock.calls[1][0]).toBe(fresh)
     })
@@ -366,7 +376,7 @@ describe('ShareConnectionPage: fixes', () => {
     await unlocked()
     expect(screen.getByTestId('dropped').textContent).toContain('agent 99')
     expect(screen.getByTestId('dropped').textContent).toContain('BBBB')
-    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save with passkey' }))
     await waitFor(() => expect(buildShare).toHaveBeenCalled())
     expect(buildShare.mock.calls[0][2]).toEqual({ agents: ['12'], myComputers: [T1], canopyWeb: false })
   })
@@ -377,16 +387,16 @@ describe('ShareConnectionPage: fixes', () => {
       account: ACCOUNT, statement: { agents: ['12'], my_computers: [T1], endorsers: [], version: 2 },
     })
     await unlocked()
-    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save with passkey' }))
     await waitFor(() => expect(buildShare).toHaveBeenCalled())
     expect(buildShare.mock.calls[0][2]).toEqual({ agents: ['12'], myComputers: [], canopyWeb: false })
   })
 
   it.each(['no-scalar', 'bad-owner-key'])('%s asks to unlock again, not to Reconnect', async (code) => {
     await unlocked()
-    fireEvent.click(screen.getByLabelText('Eva'))
+    pick('Eva')
     buildShare.mockRejectedValueOnce(new ShareRefused(code, 'd'))
-    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save with passkey' }))
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe('Unlock your vault key and try again.')
     expect(screen.queryByRole('link', { name: 'Reconnect' })).toBeNull()
@@ -453,10 +463,10 @@ describe('ShareConnectionPage: a lend with limits', () => {
 
   it('ticks the agent the page asked for, and only one the owner may lend to', async () => {
     await open_({}, '?return_to=%2Fsettings&agent=eva')
-    expect((screen.getByLabelText('Eva') as HTMLInputElement).checked).toBe(true)
+    expect(has('Eva')).toBe(true)
     cleanup()
     await open_({}, '?return_to=%2Fsettings&agent=nobody')
-    expect((screen.getByLabelText('Eva') as HTMLInputElement).checked).toBe(false)
+    expect(has('Eva')).toBe(false)
   })
 })
 
@@ -490,7 +500,7 @@ describe('ShareConnectionPage: project screens and apps', () => {
     expect(screen.queryByLabelText('Project screens and apps')).toBeNull()
     expect(screen.queryByTestId('canopy-web-unavailable')).toBeNull()
     expect(screen.getByTestId('lend-limits').textContent).toMatch(/only for work you start/)
-    expect((screen.getByLabelText('Eva') as HTMLInputElement).checked).toBe(true)
+    expect(has('Eva')).toBe(true)
   })
 
 
@@ -531,8 +541,8 @@ describe('ShareConnectionPage: project screens and apps', () => {
     await unlocked()
     expect(screen.queryByRole('button', { name: BUTTON })).toBeNull()
     expect(screen.getByRole('heading', { name: 'Who can use your Salesforce account (Server Label)' })).toBeTruthy()
-    fireEvent.click(screen.getByLabelText('Eva'))
-    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+    pick('Eva')
+    fireEvent.click(screen.getByRole('button', { name: 'Save with passkey' }))
     await waitFor(() => expect(putShare).toHaveBeenCalledTimes(1))
     expect(unlock).toHaveBeenCalledTimes(1)
   })
@@ -592,7 +602,7 @@ describe('ShareConnectionPage: project screens and apps', () => {
   it('nothingToShare is false with only canopy-web ticked, and the choice carries it', async () => {
     withServer()
     await unlocked()
-    const share = screen.getByRole('button', { name: 'Share' }) as HTMLButtonElement
+    const share = screen.getByRole('button', { name: 'Save with passkey' }) as HTMLButtonElement
     expect(share.disabled).toBe(true)
     fireEvent.click(box() as HTMLInputElement)
     expect(share.disabled).toBe(false)
@@ -606,7 +616,7 @@ describe('ShareConnectionPage: project screens and apps', () => {
     buildShare.mockRejectedValue(new ShareRefused('server-key', 'The key canopy-web gave does not match its fingerprint: nothing was sent.'))
     await unlocked()
     fireEvent.click(box() as HTMLInputElement)
-    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save with passkey' }))
     expect((await screen.findByRole('alert')).textContent).toContain('does not match its fingerprint')
     expect(screen.queryByRole('link', { name: 'Reconnect' })).toBeNull()
   })
@@ -681,5 +691,65 @@ describe('ShareConnectionPage: project screens and apps', () => {
     withServer({ available: false, on: false })
     await unlocked()
     expect(screen.queryByTestId('canopy-web-unreachable')).toBeNull()
+  })
+})
+
+
+describe('ShareConnectionPage: teams', () => {
+  const BOARD = {
+    slug: 'board-1a2b', name: 'Board', shared: false, tool_classes: ['read'], waiting: [], left: [],
+    agents: [{ id: '50', slug: 'adv-one', name: 'Advisor One' }, { id: '51', slug: 'adv-two', name: 'Advisor Two' }],
+  }
+  const WITH_TEAM = {
+    ...STATE, owner_agent: { id: '12', slug: 'eva', name: 'Eva' },
+    agents: [...STATE.agents, ...BOARD.agents], teams: [BOARD],
+  }
+
+  beforeEach(() => {
+    buildShare.mockResolvedValue({ share: { sig: 's' }, leftOut: [] })
+    putShare.mockResolvedValue({})
+    leftOut.mockReturnValue([])
+    shareFormat.mockReturnValue(null)
+  })
+  afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+  it('adding a team lends it to all its agents and names the team in the share', async () => {
+    getShareState.mockResolvedValue(WITH_TEAM)
+    await unlocked()
+    fireEvent.click(screen.getByRole('button', { name: 'Add team Board' }))
+    expect(screen.getByTestId('shared-with-team-board-1a2b').textContent).toContain('Advisor One')
+    // Its agents come with it: no longer offered one by one.
+    expect(screen.queryByRole('button', { name: 'Add agent Advisor One' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Finish connecting Eva' }))
+    await waitFor(() => expect(putShare).toHaveBeenCalledWith('c1', { sig: 's', teams: ['board-1a2b'] }))
+    expect(buildShare.mock.calls[0][2]).toEqual({ agents: ['12', '50', '51'], myComputers: [], canopyWeb: false })
+  })
+
+  it('a shared team shows who waits, and its tools change at once', async () => {
+    const statement = { agents: ['12', '50'], my_computers: [] }
+    openForOwner.mockResolvedValue({ account: ACCOUNT, statement })
+    getShareState.mockResolvedValue({
+      ...WITH_TEAM, state: 'active', statement,
+      teams: [{ ...BOARD, shared: true, waiting: ['51'] }],
+    })
+    setTeamTools.mockResolvedValue({})
+    await unlocked()
+    const row = screen.getByTestId('shared-with-team-board-1a2b')
+    expect(row.textContent).toContain('1 new agent join when you save')
+    expect(row.textContent).toContain('joins when you save')
+    fireEvent.change(screen.getByRole('combobox', { name: 'What Board may do' }), { target: { value: '1' } })
+    await waitFor(() => expect(setTeamTools).toHaveBeenCalledWith('c1', 'board-1a2b', ['read', 'change']))
+    expect(putShare).not.toHaveBeenCalled()
+  })
+
+  it('removing a team takes its agents out of the share', async () => {
+    const statement = { agents: ['12', '50', '51'], my_computers: [] }
+    openForOwner.mockResolvedValue({ account: ACCOUNT, statement })
+    getShareState.mockResolvedValue({ ...WITH_TEAM, state: 'active', statement, teams: [{ ...BOARD, shared: true }] })
+    await unlocked()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Board' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save with passkey' }))
+    await waitFor(() => expect(putShare).toHaveBeenCalledWith('c1', { sig: 's', teams: [] }))
+    expect(buildShare.mock.calls[0][2]).toEqual({ agents: ['12'], myComputers: [], canopyWeb: false })
   })
 })

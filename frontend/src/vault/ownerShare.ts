@@ -27,9 +27,12 @@ export async function openOwned(state: ShareStateOut, key: Unlocked, accept?: Se
 }
 
 /** Seal and send a share of `state` to `choice`; `trust` is the one the owner was shown. */
-export async function putOwnerShare(state: ShareStateOut, key: Unlocked, choice: ShareChoice, trust: Trust): Promise<void> {
+/** `teams`: the teams it is shared with from now on (the statement must already list their agents); left out, a
+ *  share that does not speak of teams keeps them as they are (a reconnect's automatic re-share). */
+export async function putOwnerShare(state: ShareStateOut, key: Unlocked, choice: ShareChoice, trust: Trust,
+                                    teams?: string[]): Promise<void> {
   const { share } = await buildShare(state, key, choice, trust)
-  await putShare(state.id, share)
+  await putShare(state.id, teams === undefined ? share : { ...share, teams })
 }
 
 /** `v` 3: a connections v3 statement, which names canopy-web by its RSA recipient kid. */

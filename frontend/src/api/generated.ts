@@ -693,6 +693,30 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/connections/{connection_id}/teams/{team}/tools": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Which MCP tools a team a connection is shared with is given
+         * @description Set the classes of the connection's MCP tools that the agents of `team`, which it is shared with, are
+         *     given: the team share's own (what an agent lent through it later starts with) and each grant made through
+         *     it now. Needs a viewer who may see the connection, is in the team and administers each of those agents; no
+         *     passkey, as for one agent (`set_grant_tools`). 404 when it is not shared with `team` or the viewer may not
+         *     change it, 422 `bad_tool_classes`. Recorded `grant_tools_changed` per agent.
+         */
+        readonly put: operations["set_team_tools"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/connections/{connection_id}/server-use": {
         readonly parameters: {
             readonly query?: never;
@@ -25441,6 +25465,11 @@ export interface components {
              * @description Each agent it is lent to (not its owner agent) and the MCP tool classes that agent is given, by slug. Empty for one shared with this agent.
              */
             readonly agent_tools?: readonly components["schemas"]["AgentToolsOut"][];
+            /**
+             * Team Shares
+             * @description The teams it is shared with, with the agents waiting for the next share. Empty for one shared with this agent.
+             */
+            readonly team_shares?: readonly components["schemas"]["TeamShareOut"][];
         };
         /** ConnectionStatementOut */
         readonly ConnectionStatementOut: {
@@ -25537,6 +25566,45 @@ export interface components {
              * @description What it allows, in words.
              */
             readonly label: string;
+        };
+        /** TeamShareOut */
+        readonly TeamShareOut: {
+            /**
+             * Team
+             * @description The team's slug; `elsewhere` for a viewer who is not in it.
+             */
+            readonly team: string;
+            /**
+             * Name
+             * @description The team's name; "a team elsewhere" for a viewer who is not in it.
+             */
+            readonly name: string;
+            /**
+             * Agents
+             * @description Slugs of its agents lent it now.
+             */
+            readonly agents?: readonly string[];
+            /**
+             * Waiting
+             * @description Slugs of its agents not lent it yet: they joined since the last share.
+             */
+            readonly waiting?: readonly string[];
+            /**
+             * Waiting Count
+             * @description How many are waiting, also for a viewer not in the team.
+             * @default 0
+             */
+            readonly waiting_count: number;
+            /**
+             * Left
+             * @description Slugs of agents lent it through the team that have left it.
+             */
+            readonly left?: readonly string[];
+            /**
+             * Tool Classes
+             * @description What its agents are given when lent it through the team.
+             */
+            readonly tool_classes?: readonly string[];
         };
         /** TemporaryAccessOut */
         readonly TemporaryAccessOut: {
@@ -26237,6 +26305,16 @@ export interface components {
              * @description The agents the owner may lend it to.
              */
             readonly agents: readonly components["schemas"]["ShareAgentOut"][];
+            /**
+             * Agent Tools
+             * @description Each agent it is lent to now (not its owner agent) and the MCP tool classes that agent is given, by slug.
+             */
+            readonly agent_tools?: readonly components["schemas"]["AgentToolsOut"][];
+            /**
+             * Teams
+             * @description The teams the owner may share it with: those they are in that its app reaches (docs/architecture/vault-connections.md).
+             */
+            readonly teams?: readonly components["schemas"]["ShareTeamOut"][];
             /** @description canopy-web as a reader of this connection. */
             readonly server: components["schemas"]["ShareServerOut"];
             /**
@@ -26265,6 +26343,41 @@ export interface components {
              * @default
              */
             readonly connections_v3_min_cli: string;
+        };
+        /** ShareTeamOut */
+        readonly ShareTeamOut: {
+            /**
+             * Slug
+             * @description The team's slug, as a share names it in `teams`.
+             */
+            readonly slug: string;
+            /** Name */
+            readonly name: string;
+            /**
+             * Agents
+             * @description The team's agents (not the connection's own agent). Sharing with the team lends it to every one of them.
+             */
+            readonly agents: readonly components["schemas"]["ShareAgentOut"][];
+            /**
+             * Shared
+             * @description The connection is shared with this team now.
+             */
+            readonly shared: boolean;
+            /**
+             * Tool Classes
+             * @description What the team's agents are given when lent it through the team.
+             */
+            readonly tool_classes: readonly string[];
+            /**
+             * Waiting
+             * @description Agent ids of the team the signed statement does not list yet: they joined since the last share and get nothing until it is shared again.
+             */
+            readonly waiting?: readonly string[];
+            /**
+             * Left
+             * @description Agent ids lent it through the team that have left it: no longer handed it.
+             */
+            readonly left?: readonly string[];
         };
         /**
          * ZkEndorsementOut
@@ -26361,6 +26474,11 @@ export interface components {
              * @description `sealed_digest` as read: the write replaces exactly that.
              */
             readonly expect: string;
+            /**
+             * Teams
+             * @description Slugs of the teams it is shared with from now on (a team left out stops being shared with). The statement must list every agent of each that the signer administers. Omitted: the teams stay as they are and are not checked (a reconnect's automatic re-share).
+             */
+            readonly teams?: readonly string[] | null;
         };
         /** ToolClassesIn */
         readonly ToolClassesIn: {
@@ -66437,6 +66555,33 @@ export interface operations {
             readonly path: {
                 readonly connection_id: string;
                 readonly agent: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ToolClassesIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConnectionOut"];
+                };
+            };
+        };
+    };
+    readonly set_team_tools: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly connection_id: string;
+                readonly team: string;
             };
             readonly cookie?: never;
         };

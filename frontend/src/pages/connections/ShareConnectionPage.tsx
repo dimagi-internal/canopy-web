@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Button } from 'canopy-ui/ui'
-import { connectionStartPath, getShareState, type ShareStateOut } from '@/api/connections'
+import { connectionStartPath, getShareState, setGrantTools, setTeamTools, type ShareStateOut } from '@/api/connections'
+import { SharedWithList, type SharedWithRow } from '@/components/sharing/SharedWithList'
+import { ShareWithPicker, type ShareRecipient } from '@/components/sharing/ShareWithPicker'
+import { presetOf, TOOL_PRESETS } from '@/connections/toolPresets'
 import { ApiError } from '@/api/problem'
 import {
   changedEndorser, leftOut as leftOutOf, shareFormat, ShareRefused, signedComputers, trustFor, vouchersToDecide,
@@ -40,8 +43,6 @@ export function accountWords(provider: string, label?: string | null, opts: { ti
   return label ? `${whose} ${title} account (${label})` : `${whose} ${title} account`
 }
 
-/** More agents than this and the list becomes a search: a workspace's every agent is a wall. */
-export const AGENT_SEARCH_OVER = 8
 const RECONNECTED = 'This connection was reconnected. If you did not just do that, stop and tell an admin.'
 const CHANGED = 'This connection changed in another tab or computer. Loading it again.'
 const RELOCK = 'Unlock your vault key and try again.'
@@ -102,8 +103,9 @@ export function ShareConnectionPage(): JSX.Element | null {
   const [notYours, setNotYours] = useState(false)
   const [notOwnerKey, setNotOwnerKey] = useState('')
   const [busy, setBusy] = useState(false)
-  const [query, setQuery] = useState('')
+  // Agents named on their own, and teams (every agent of each is named in the statement).
   const [agents, setAgents] = useState<Set<string>>(new Set())
+  const [teams, setTeams] = useState<Set<string>>(new Set())
   const [computers, setComputers] = useState<Set<string>>(new Set())
   const [canopyWebTicked, setCanopyWebTicked] = useState(false)
 
@@ -132,11 +134,14 @@ export function ShareConnectionPage(): JSX.Element | null {
   const server = state?.server
   const canopyWebShown = (!!server?.available || !!server?.rsa) && !!server?.provider_calls
   const canopyWebEnabled = canopyWebShown && !!server?.statements_enabled
+  // Every agent of a chosen team, as the statement must list them (the server checks it).
+  const teamAgents = useMemo(() => new Set((state?.teams ?? []).filter((t) => teams.has(t.slug))
+    .flatMap((t) => t.agents.map((a) => a.id))), [state, teams])
   const choice: ShareChoice = useMemo(() => ({
-    agents: [...new Set([...(ownerAgent ? [ownerAgent] : []), ...agents])].sort(),
+    agents: [...new Set([...(ownerAgent ? [ownerAgent] : []), ...agents, ...teamAgents])].sort(),
     myComputers: ownerAgent ? [] : [...computers].sort(),
     canopyWeb: canopyWebEnabled && canopyWebTicked,
-  }), [agents, computers, ownerAgent, canopyWebEnabled, canopyWebTicked])
+  }), [agents, teamAgents, computers, ownerAgent, canopyWebEnabled, canopyWebTicked])
   const leftOut = useMemo(() => (state && opened ? leftOutOf(state, choice, opened.trust) : []), [state, opened, choice])
   const changed = useMemo(() => (opened ? changedEndorser(opened.trust, choice) : undefined), [opened, choice])
   const vouchers = useMemo(() => (opened ? vouchersToDecide(opened.trust, choice) : []), [opened, choice])
@@ -171,7 +176,7 @@ export function ShareConnectionPage(): JSX.Element | null {
 
   /** Open `s` with `key` and seed the choices: `keep` (what is ticked now) or else what the
    *  verified statement last named, cut down to the agents and computers listed below. */
-  async function openWith(s: ShareStateOut, key: Unlocked, keep?: ShareChoice) {
+  async function openWith(s: ShareStateOut, key: Unlocked, keep?: ShareChoice, keepTeams?: Set<string>) {
     const { account, statement, trust } = await openOwned(s, key, accepted.current)
     const listedAgents = new Set(s.agents.map((a) => a.id))
     const listedMachines = new Set(s.candidates.filter((c) => c.kind === 'device' && !c.agent_id && c.mine).map((c) => c.target))
@@ -185,9 +190,15 @@ export function ShareConnectionPage(): JSX.Element | null {
       ...wantAgents.filter((a) => !listedAgents.has(a)).map((a) => `agent ${a} (you no longer administer it)`),
       ...wantComputers.filter((c) => !listedMachines.has(c)).map((c) => `computer ${fingerprint(c)} (no longer one of yours)`),
     ]
+    // Agents that come with a team are the team's, not named on their own; one that left a team it was lent
+    // through is dropped (shown under the team until saved).
+    const wantTeams = keepTeams ?? new Set((s.teams ?? []).filter((t) => t.shared).map((t) => t.slug))
+    const viaTeams = new Set((s.teams ?? []).filter((t) => wantTeams.has(t.slug))
+      .flatMap((t) => [...t.agents.map((a) => a.id), ...(t.left ?? [])]))
     me.current = key
     setState(s)
-    setAgents(new Set(wantAgents.filter((a) => listedAgents.has(a))))
+    setTeams(new Set(wantTeams))
+    setAgents(new Set(wantAgents.filter((a) => listedAgents.has(a) && !viaTeams.has(a))))
     setComputers(new Set(wantComputers.filter((c) => listedMachines.has(c))))
     setDropped(lost)
     setOpened({ account, statement, trust })
@@ -223,14 +234,14 @@ export function ShareConnectionPage(): JSX.Element | null {
     setError('')
     setNotice('')
     try {
-      await putOwnerShare(s, key, choice, o.trust)
+      await putOwnerShare(s, key, choice, o.trust, [...teams].sort())
       me.current = null
       navigate(returnTo)
     } catch (e) {
       if (e instanceof ApiError && (e.code === 'statement_stale' || e.code === 'zk_value_changed')) {
         setNotice(CHANGED)
         try {
-          await openWith(await getShareState(s.id), key, choice)
+          await openWith(await getShareState(s.id), key, choice, teams)
         } catch (again) {
           if (again instanceof ShareRefused) setUnsafe(true)
           else setError(again instanceof Error ? again.message : 'Could not read this connection.')
@@ -273,7 +284,7 @@ export function ShareConnectionPage(): JSX.Element | null {
     try {
       const key = me.current ?? await vault.unlock()
       await vouchForMachines(s, key, unvouched)
-      await openWith(await getShareState(s.id), key, choice)
+      await openWith(await getShareState(s.id), key, choice, teams)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not vouch for these machines.')
     } finally {
@@ -302,15 +313,87 @@ export function ShareConnectionPage(): JSX.Element | null {
   const words = accountWords(state.provider, state.account_label, { title: state.title, owner: ownerName })
   // An agent's first connect: nothing lists it as connected until this is saved.
   const finishing = !!ownerName && state.state === 'unshared' && !opened?.statement
-  const searching = state.agents.length > AGENT_SEARCH_OVER
-  const q = query.trim().toLowerCase()
-  const shownAgents = searching
-    ? state.agents.filter((a) => a.id === ownerAgent || agents.has(a.id))
-    : state.agents
-  const matches = searching && q
-    ? state.agents.filter((a) => a.id !== ownerAgent && !agents.has(a.id)
-        && `${a.name} ${a.slug}`.toLowerCase().includes(q)).slice(0, 8)
-    : []
+  const saved = !!opened?.statement
+  const toolsOf = new Map((state.agent_tools ?? []).map((t) => [t.agent, t.tool_classes]))
+  const agentById = new Map(state.agents.map((a) => [a.id, a]))
+  const toolSelect = (label: string, classes: readonly string[], change: (classes: string[]) => Promise<unknown>) => {
+    const at = presetOf(classes)
+    return (
+      <select
+        aria-label={`What ${label} may do`}
+        className="rounded border border-border bg-background px-1 py-0.5 text-[12px]"
+        value={at}
+        disabled={busy}
+        onChange={(e) => void changeTools(() => change([...TOOL_PRESETS[Number(e.target.value)].classes]))}
+      >
+        {at < 0 && <option value={-1} disabled>{classes.join(', ') || 'Nothing'}</option>}
+        {TOOL_PRESETS.map((p, i) => <option key={p.label} value={i}>{p.label}</option>)}
+      </select>
+    )
+  }
+  const NEW_TOOLS = <span className="text-[12px] text-muted-foreground">Read only, once saved</span>
+  const rows: SharedWithRow[] = [
+    ...(state.owner_agent ? [{ key: state.owner_agent.id, kind: 'agent' as const, name: state.owner_agent.name || state.owner_agent.slug, note: 'its owner', fixed: true }] : []),
+    ...(state.teams ?? []).filter((t) => teams.has(t.slug)).map((t): SharedWithRow => {
+      const waiting = new Set(t.waiting ?? [])
+      return {
+        key: t.slug, kind: 'team', name: t.name,
+        note: t.shared ? (waiting.size ? `${waiting.size} new ${waiting.size === 1 ? 'agent' : 'agents'} join when you save` : undefined) : 'shared when you save',
+        warn: waiting.size > 0 || !t.shared,
+        control: t.shared ? toolSelect(t.name, t.tool_classes, (c) => setTeamTools(state.id, t.slug, c)) : NEW_TOOLS,
+        members: [
+          ...t.agents.map((a) => ({ key: a.id, kind: 'agent' as const, name: a.name, note: waiting.has(a.id) ? 'joins when you save' : undefined, warn: waiting.has(a.id) })),
+          ...(t.left ?? []).filter((id) => !agents.has(id)).map((id) => ({
+            key: id, kind: 'agent' as const, name: agentById.get(id)?.name ?? 'An agent', note: 'left the team: no longer has it', warn: true })),
+        ],
+      }
+    }),
+    ...[...agents].filter((id) => id !== ownerAgent).map((id): SharedWithRow => {
+      const a = agentById.get(id)
+      const classes = a ? toolsOf.get(a.slug) : undefined
+      return {
+        key: id, kind: 'agent', name: a?.name ?? id,
+        note: classes ? undefined : 'shared when you save', warn: !classes,
+        control: a && classes ? toolSelect(a.name, classes, (c) => setGrantTools(state.id, a.slug, c)) : NEW_TOOLS,
+      }
+    }),
+  ]
+  const choices: ShareRecipient[] = [
+    ...(state.teams ?? []).filter((t) => !teams.has(t.slug)).map((t) => ({
+      kind: 'team' as const, id: t.slug, name: t.name, group: 'Teams',
+      detail: t.agents.length ? t.agents.map((a) => a.name).join(', ') : 'no agents yet',
+    })),
+    ...state.agents.filter((a) => a.id !== ownerAgent && !agents.has(a.id) && !teamAgents.has(a.id))
+      .map((a) => ({ kind: 'agent' as const, id: a.id, name: a.name, group: 'Agents' })),
+  ]
+  const add = (c: ShareRecipient) => {
+    if (c.kind === 'team') {
+      const members = new Set((state.teams ?? []).find((t) => t.slug === c.id)?.agents.map((a) => a.id) ?? [])
+      setTeams(new Set([...teams, c.id]))
+      // Its agents now come with the team.
+      setAgents(new Set([...agents].filter((a) => !members.has(a))))
+    } else {
+      setAgents(new Set([...agents, c.id]))
+    }
+  }
+  const remove = (r: SharedWithRow) => {
+    if (r.kind === 'team') toggle(teams, setTeams, r.key)
+    else toggle(agents, setAgents, r.key)
+  }
+  /** What an agent or a team may do changes at once, with no passkey (a guardrail, not the account's limit). */
+  async function changeTools(run: () => Promise<unknown>) {
+    setBusy(true)
+    setError('')
+    try {
+      await run()
+      const fresh = await getShareState(id)
+      setState(fresh)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not change what it may do.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <div className="max-w-2xl space-y-4" data-testid="share-connection">
@@ -371,56 +454,26 @@ export function ShareConnectionPage(): JSX.Element | null {
             {ownerName ? `${ownerName} uses ${words}. You can also lend it to other agents you administer.` : 'Choose who may use it.'}
           </p>
 
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-semibold text-foreground">Agents</legend>
-            {state.agents.length === 0 && (
-              <p data-testid="no-agents" className="text-[13px] text-muted-foreground">
-                You administer no agents in the {workspace} workspace. A connection is lent only to agents you
-                administer in the workspace it was made in: for an agent in another workspace, connect again from
-                that workspace; for one you don't administer, ask its admin.
-              </p>
-            )}
-            {shownAgents.map((a) => {
-              const fixed = a.id === ownerAgent
-              return (
-                <label key={a.id} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    aria-label={a.name}
-                    checked={fixed || agents.has(a.id)}
-                    disabled={fixed || busy}
-                    onChange={() => toggle(agents, setAgents, a.id)}
-                  />
-                  <span>{a.name}</span>
-                  {fixed && <span className="text-[12px] text-muted-foreground">(its owner)</span>}
-                </label>
-              )
-            })}
-            {searching && (
-              <div className="space-y-1">
-                <input
-                  type="search"
-                  aria-label="Add an agent"
-                  placeholder="Add an agent: type a name"
-                  value={query}
-                  disabled={busy}
-                  onChange={(e) => setQuery(e.target.value)}
-                  className="w-full max-w-sm rounded-md border border-input bg-input px-2 py-1 text-sm text-foreground"
-                />
-                {matches.map((a) => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    className="block text-left text-sm text-primary hover:underline"
-                    onClick={() => { toggle(agents, setAgents, a.id); setQuery('') }}
-                  >
-                    + {a.name}
-                  </button>
-                ))}
-                {q && matches.length === 0 && <p className="text-[12px] text-muted-foreground">No other agent matches.</p>}
-              </div>
-            )}
-          </fieldset>
+          <section className="space-y-2" aria-labelledby="who-can-use-it">
+            <h3 id="who-can-use-it" className="text-sm font-semibold text-foreground">Who can use it</h3>
+            <SharedWithList rows={rows} onRemove={remove} disabled={busy} empty={saved ? 'No agent can use it.' : 'No agent can use it yet.'} />
+            <ShareWithPicker
+              choices={choices}
+              onAdd={add}
+              disabled={busy}
+              label="Add a team or an agent"
+              empty={state.agents.length === 0 && (state.teams ?? []).length === 0
+                ? `You administer no agents in the ${workspace} workspace. A connection is lent only to agents you `
+                  + "administer in the workspace it was made in: for an agent in another workspace, connect again from "
+                  + "that workspace; for one you don't administer, ask its admin."
+                : 'Everyone you could share it with already has it.'}
+              testId="share-with"
+            />
+            <p className="text-[12px] text-muted-foreground">
+              Sharing with a team lends it to every agent in the team. An agent that joins the team later waits until
+              you save here again; one that leaves stops at once.
+            </p>
+          </section>
 
           {!ownerAgent && (
             <fieldset className="space-y-2">
@@ -485,11 +538,14 @@ export function ShareConnectionPage(): JSX.Element | null {
           )}
 
           {format && (
-            <p data-testid="share-format" className="text-[13px] text-muted-foreground">
+            <details className="text-[13px] text-muted-foreground">
+              <summary className="cursor-pointer">Details</summary>
+              <p data-testid="share-format" className="text-[13px] text-muted-foreground">
               {format.v === 3
                 ? `${RSA_SHARE}${format.why ? ` ${format.why}` : ''}`
                 : `${CLASSICAL_SHARE}, not RSA-4096${format.why ? `, because ${format.why}` : ''}. Share again once that changes to move it to RSA-4096.`}
             </p>
+            </details>
           )}
           {leftOut.length > 0 && (
             <ul data-testid="left-out" className="space-y-1 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
@@ -544,7 +600,7 @@ export function ShareConnectionPage(): JSX.Element | null {
           <p className="text-[13px] text-muted-foreground">{state.state === 'unshared' && !finishing ? NOT_SHARED : null}</p>
           <div className="flex gap-2">
             <Button onClick={() => void share(state, opened)} disabled={busy || nothingToShare || !!changed}>
-              {finishing ? `Finish connecting ${ownerName}` : 'Share'}
+              {finishing ? `Finish connecting ${ownerName}` : 'Save with passkey'}
             </Button>
             <Button variant="outline" onClick={() => navigate(returnTo)} disabled={busy}>{finishing ? 'Cancel' : 'Not now'}</Button>
           </div>

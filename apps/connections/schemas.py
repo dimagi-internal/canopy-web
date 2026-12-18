@@ -172,6 +172,24 @@ class ConnectionOut(StrictModel):
         description="Each agent it is lent to (not its owner agent) and the MCP tool classes that agent is given, "
                     "by slug. Empty for one shared with this agent.",
     )
+    team_shares: list[TeamShareOut] = Field(
+        default_factory=list,
+        description="The teams it is shared with, with the agents waiting for the next share. Empty for one "
+                    "shared with this agent.",
+    )
+
+
+class TeamShareOut(StrictModel):
+    team: str = Field(description="The team's slug; `elsewhere` for a viewer who is not in it.")
+    name: str = Field(description="The team's name; \"a team elsewhere\" for a viewer who is not in it.")
+    agents: list[str] = Field(default_factory=list, description="Slugs of its agents lent it now.")
+    waiting: list[str] = Field(default_factory=list,
+                               description="Slugs of its agents not lent it yet: they joined since the last share.")
+    waiting_count: int = Field(default=0, description="How many are waiting, also for a viewer not in the team.")
+    left: list[str] = Field(default_factory=list,
+                            description="Slugs of agents lent it through the team that have left it.")
+    tool_classes: list[str] = Field(default_factory=list,
+                                    description="What its agents are given when lent it through the team.")
 
 
 class AgentToolsOut(StrictModel):
@@ -424,6 +442,20 @@ class ShareAgentOut(StrictModel):
     name: str
 
 
+class ShareTeamOut(StrictModel):
+    slug: str = Field(description="The team's slug, as a share names it in `teams`.")
+    name: str
+    agents: list[ShareAgentOut] = Field(description="The team's agents (not the connection's own agent). Sharing "
+                                                    "with the team lends it to every one of them.")
+    shared: bool = Field(description="The connection is shared with this team now.")
+    tool_classes: list[str] = Field(description="What the team's agents are given when lent it through the team.")
+    waiting: list[str] = Field(default_factory=list,
+                               description="Agent ids of the team the signed statement does not list yet: they "
+                                           "joined since the last share and get nothing until it is shared again.")
+    left: list[str] = Field(default_factory=list,
+                            description="Agent ids lent it through the team that have left it: no longer handed it.")
+
+
 class ShareServerRsaOut(StrictModel):
     kid: str = Field(description="The RSA-4096 recipient key's thumbprint: what a v3 statement's `canopy_web` names.")
     public_jwk: dict[str, Any] = Field(description="The recipient key (RSA public JWK) a v3 entry is sealed to, "
@@ -494,6 +526,12 @@ class ShareStateOut(StrictModel):
                                           "each envelope, each with its `agent_id` and its signer's "
                                           "`by_public_jwk`, whose thumbprint is what `endorsers` lists.")
     agents: list[ShareAgentOut] = Field(description="The agents the owner may lend it to.")
+    agent_tools: list[AgentToolsOut] = Field(
+        default_factory=list, description="Each agent it is lent to now (not its owner agent) and the MCP tool "
+                                          "classes that agent is given, by slug.")
+    teams: list[ShareTeamOut] = Field(default_factory=list,
+                                      description="The teams the owner may share it with: those they are in that "
+                                                  "its app reaches (docs/architecture/vault-connections.md).")
     server: ShareServerOut = Field(description="canopy-web as a reader of this connection.")
     expires_at: datetime | None = Field(
         default=None, description="When this lend ends and it is disconnected; null when it has no time limit.")
@@ -521,6 +559,11 @@ class ShareIn(StrictModel):
                                                                 "when there is one.")
     access_sig: dict[str, Any] | None = None
     expect: str = Field(max_length=64, description="`sealed_digest` as read: the write replaces exactly that.")
+    teams: list[str] | None = Field(default=None, max_length=50,
+                                    description="Slugs of the teams it is shared with from now on (a team left out "
+                                                "stops being shared with). The statement must list every agent of "
+                                                "each that the signer administers. Omitted: the teams stay as they "
+                                                "are and are not checked (a reconnect's automatic re-share).")
 
 
 # ---- a machine's material, lease and write-back (routes 7-12) ----------------------

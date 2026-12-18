@@ -548,7 +548,7 @@ AUDITED = frozenset({"connected", "disconnected", "shared", "granted", "grant_re
                      "lease_expired_unwritten",
                      "reconnect_required", "resealed", "revoked", "revoke_unconfirmed", "app_configured",
                      "app_removed", "connection_call", "surface_shared", "surface_unshared",
-                     "grant_tools_changed"})
+                     "grant_tools_changed", "team_shared", "team_unshared"})
 
 
 @dataclass(frozen=True)
@@ -1134,6 +1134,20 @@ def record_grant_tools_changed(subject: Subject, grantee, *, by, classes: str) -
     person's connection still leaves an Event in the borrowing agent's workspace."""
     _record_for_grantee(subject, "grant_tools_changed", grantee, by=by, classes=classes,
                         summary=f"{subject.owner}'s {subject.provider} tools for {grantee.slug}: {classes}")
+
+
+def record_team_share(subject: Subject, team, kind: str, *, by) -> None:
+    """`team_shared` | `team_unshared`: in the owner's workspace with the team concealed (a team is not named
+    outside it, docs/architecture/teams.md), and in the team itself by name."""
+    verb = "shared with" if kind == "team_shared" else "no longer shared with"
+    summary = f"{subject.owner}'s {subject.provider} {verb} {team.slug}"
+    if subject.workspace is not None and subject.workspace.pk != team.pk:
+        record(subject, kind, by=by, team=teams.ELSEWHERE,
+               summary=summary.replace(team.slug, f"a team {teams.ELSEWHERE}"))
+    if subject.workspace is None or subject.workspace.pk != team.pk:
+        record(dataclasses.replace(subject, workspace=team), kind, by=by, team=team.slug, summary=summary)
+    else:
+        record(subject, kind, by=by, team=team.slug, summary=summary)
 
 
 def record_grant_revoked(subject: Subject, grantee, *, by, **context) -> None:
