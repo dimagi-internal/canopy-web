@@ -51,6 +51,10 @@ and the following hold for every test without asking:
 - **No network:** DNS, GitHub plugin and release reads and passkey waits are stubbed for every test
   (the `_no_live_*` fixtures in `conftest.py`); a test of one of those patches its own seam.
 - **A migration test puts the schema back** after walking the graph (`needs_migrations`).
+- **A world built once per module still starts every test fresh.** The two-tenant sweep builds its
+  world once per module and worker inside a transaction (`_shared_world` in
+  `tests/test_two_tenant_isolation.py`); each test runs in its own savepoint over it, rolled back
+  at the end. Use that shape only for a world no test changes outside its own transaction.
 - Patch a clock, `time.sleep` or a module attribute with `monkeypatch`, so it is undone at
   teardown. A fake that a background thread could also call acts only on the test's own thread.
 

@@ -18,6 +18,8 @@ The module exposes:
   * `mcp`            — the FastMCP instance (auth attached)
   * `build_http_app()` — builds the Streamable-HTTP ASGI app (called
     once from config/asgi.py at mount time)
+  * `warm()`         — builds the REST-route tools, which are otherwise built
+    on first use (config/asgi.py calls it at startup)
 """
 from __future__ import annotations
 
@@ -86,14 +88,22 @@ mcp.add_provider(PageActionProvider())
 
 # Every REST route, as a tool (`apps/mcp/api_tools.py`). After the static tools
 # for the same reason as the page provider: a hand-written tool keeps its name.
-from .api_tools import build_provider as _build_api_provider  # noqa: E402
+# Built on first use, not at import (seconds of schema work); `warm()` builds it.
+from .api_tools import LazyAPIProvider  # noqa: E402
 
-mcp.add_provider(_build_api_provider())
+api_provider = LazyAPIProvider()
+mcp.add_provider(api_provider)
 
 # No per-agent tools. This server is canopy the PRODUCT (board, sessions,
 # turns, runners, mail, every REST route, page actions). It never runs an
 # agent on someone's behalf: to use an agent, install its plugin from the
 # workspace marketplace and run it in your own Claude Code (`/get-started`).
+
+
+def warm() -> None:
+    """Build the REST-route tools now — what a serving process does before its first
+    request (`config/asgi.py`), so no `tools/list` waits on the build."""
+    api_provider.warm()
 
 
 def build_http_app():

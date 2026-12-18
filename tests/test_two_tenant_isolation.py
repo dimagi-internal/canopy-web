@@ -93,29 +93,32 @@ def _send(client, method, url, query, body, files):
     return getattr(client, method)(full, body if body is not None else {}, content_type="application/json")
 
 
-def _writes_b_scoped_table(queries) -> bool:
+def _b_scoped_tables_written(queries) -> frozenset[str]:
     tables = tw.b_scoped_tables()
-    return any((m := _WRITE.match(q["sql"])) and m.group(1) in tables for q in queries)
+    return frozenset(m.group(1) for q in queries if (m := _WRITE.match(q["sql"])) and m.group(1) in tables)
 
 
 def _try(client, world, method, url, query, body, files):
     """Send one request inside a savepoint that is rolled back; return (status, body text,
     B's fingerprint as the request left it — None when it wrote no table a B row can live
-    in). The fingerprint is most of the sweep's cost, and most variants are refusals that
-    write nothing but the caller's own session row."""
+    in —, and the B-scoped tables it wrote). The fingerprint is most of the sweep's cost, and
+    most variants are refusals that write nothing but the caller's own session row. It is
+    taken of what those writes can reach (`tw.b_snapshot(..., tables=)`): a table no
+    statement wrote holds what it held."""
     out = {}
     with contextlib.suppress(_Rollback):
         with transaction.atomic():
             with CaptureQueriesContext(connection) as queries:
                 resp = _send(client, method, url, query, body, files)
             out["status"], out["text"], out["after"] = resp.status_code, _body(resp), None
-            if _writes_b_scoped_table(queries.captured_queries):
+            out["written"] = written = _b_scoped_tables_written(queries.captured_queries)
+            if written:
                 try:
-                    out["after"] = tw.b_snapshot(world)
+                    out["after"] = tw.b_snapshot(world, tables=written)
                 except Exception as exc:  # a broken transaction: the request left no readable state
                     out["after"] = {"<unreadable after request>": type(exc).__name__}
             raise _Rollback
-    return out["status"], out["text"], out["after"]
+    return out["status"], out["text"], out["after"], out["written"]
 
 
 def _ops():
@@ -141,17 +144,35 @@ def _drive_in_memory(monkeypatch, settings):
     settings.CANOPY_DRIVE_ROOT_FOLDER_ID = drive.root_id
 
 
+@pytest.fixture(scope="module")
+def _shared_world(django_db_setup, django_db_blocker):
+    """The world, built once per module (and xdist worker) in a transaction rolled back when the
+    module is done. Each test runs in its own savepoint on top of it (pytest-django's `django_db`),
+    rolled back when the test ends, so every test still starts from exactly this world — building
+    it per test was half the sweep's time. B's fingerprint in that state is taken once, by the
+    first test that needs it, for the same reason."""
+    with django_db_blocker.unblock(), contextlib.suppress(_Rollback), transaction.atomic():
+        yield {"world": tw.make_world(), "b_before": None}
+        raise _Rollback
+
+
 @pytest.fixture()
-def world():
-    return tw.make_world()
+def world(_shared_world):
+    return _shared_world["world"]
+
+
+def _b_before(shared) -> dict:
+    """B's fingerprint as every test starts (the shared world, every variant rolled back)."""
+    if shared["b_before"] is None:
+        shared["b_before"] = tw.b_snapshot(shared["world"])
+    return shared["b_before"]
 
 
 @pytest.mark.parametrize("method,path,op", _ops())
-def test_a_reference_to_b_reaches_nothing_of_b(world, method, path, op):
+def test_a_reference_to_b_reaches_nothing_of_b(_shared_world, world, method, path, op):
     comps = tw.schema()["components"]["schemas"]
     client = _client(world["alice"])
     *_, refs = tw.request_parts(method, path, op, comps, world, {})
-    before = None  # taken once, after a rollback, and only if some variant wrote near B
     problems = []
     variants = [(None, {})]
     for ref in dict.fromkeys(refs):
@@ -160,12 +181,13 @@ def test_a_reference_to_b_reaches_nothing_of_b(world, method, path, op):
             variants.append((f"{ref} alone", {ref: "b", tw.OTHERS: tw.OMIT}))
     for variant, sides in variants:
         url, query, body, files, _ = tw.request_parts(method, path, op, comps, world, sides)
-        status, text, after = _try(client, world, method, url, query, body, files)
+        status, text, after, written = _try(client, world, method, url, query, body, files)
         changed = []
         if after is not None:
-            # Every variant is rolled back, so the state now IS the state it started from.
-            before = before or tw.b_snapshot(world)
-            changed = tw.changed(before, after)
+            # Every variant is rolled back, so the state it started from is the shared world's —
+            # compared on the part of the fingerprint the request's writes could reach.
+            reach = tw.b_labels(written)
+            changed = tw.changed({k: v for k, v in _b_before(_shared_world).items() if k in reach}, after)
         if _REPORT:
             with open(_REPORT, "a") as fh:
                 detail = text[:300].replace("\n", " ") if status in (400, 404, 409, 422) else ""
