@@ -264,13 +264,14 @@ export function ShareConnectionPage(): JSX.Element | null {
     }
   }
 
-  /** The owner confirms the left-out machines are those agents': vouch with a fresh passkey touch
-   *  (vouching needs a recent one), then read the connection again with the same choices. */
+  /** The owner confirms the left-out machines are those agents': vouch with the key this page
+   *  already opened (a step-up that has lapsed is asked again by the API client's middleware),
+   *  then read the connection again with the same choices. */
   async function vouch(s: ShareStateOut) {
     setBusy(true)
     setError('')
     try {
-      const key = await vault.unlock()
+      const key = me.current ?? await vault.unlock()
       await vouchForMachines(s, key, unvouched)
       await openWith(await getShareState(s.id), key, choice)
     } catch (e) {

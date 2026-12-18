@@ -211,6 +211,8 @@ describe('ShareConnectionPage', () => {
     await waitFor(() => expect(screen.queryByTestId('left-out')).toBeNull())
     expect(getShareState).toHaveBeenCalledTimes(2)
     expect(putShare).not.toHaveBeenCalled()
+    // The key this page opened vouches: no second passkey.
+    expect(unlock).toHaveBeenCalledTimes(1)
   })
 
   it('many agents: a search adds one instead of a wall of checkboxes', async () => {

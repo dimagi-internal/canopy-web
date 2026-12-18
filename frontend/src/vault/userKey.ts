@@ -251,8 +251,46 @@ export async function stepUpAndUnlock(ks: VaultKeysetOut): Promise<Unlocked | nu
 /** The passkeys whose PRF output opens this keyset: a touch meant to unlock it asks only these. */
 export const prfCreds = (ks: VaultKeysetOut): string[] => prfSeals(ks).map((s) => s.cred)
 
+// ---- "a passkey opened this person's vault key in this browser" (no secret: who and when) ----
+//
+// The Connect tap for an agent opens the vault key before leaving for the provider only to find out
+// early that it will open on the way back; once a passkey has done that here recently, it skips the
+// touch, so a connect costs one passkey touch, not two. Any passkey that fails to open it forgets
+// this, so the next Connect tap checks again.
+
+const OPENED_HERE = 'canopy.vault.passkeyOpenedHere'
+const OPENED_FOR_MS = 30 * 24 * 3600 * 1000
+
+function localStore(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage
+  } catch {
+    return null
+  }
+}
+
+/** A passkey opened `userId`'s vault key in this browser in the last 30 days, and none has failed since. */
+export function passkeyOpenedHere(userId: string | number | null | undefined, now = Date.now()): boolean {
+  if (userId == null || userId === '') return false
+  try {
+    const v = JSON.parse(localStore()?.getItem(OPENED_HERE) ?? 'null') as { user?: string; at?: number } | null
+    return !!v && v.user === String(userId) && typeof v.at === 'number' && now - v.at < OPENED_FOR_MS
+  } catch {
+    return false
+  }
+}
+
+function rememberPasskeyOpened(userId: string): void {
+  try { localStore()?.setItem(OPENED_HERE, JSON.stringify({ user: String(userId), at: Date.now() })) } catch { /* private mode */ }
+}
+
+function forgetPasskeyOpened(): void {
+  try { localStore()?.removeItem(OPENED_HERE) } catch { /* private mode */ }
+}
+
 /** Reported like `openScalar`'s: only the browser sees why the touch did not open the key. */
 function reportUnlockFailure(error: string, outcome: 'failed' | 'cancelled' | 'unsupported' = 'failed') {
+  if (outcome !== 'cancelled') forgetPasskeyOpened()
   reportVaultClient({ stage: 'unlock_passkey', method: 'passkey', outcome, error, asked: ['passkey'] })
 }
 
@@ -279,7 +317,9 @@ export async function unlockWithTouch(ks: VaultKeysetOut, touch: PrfAssertion,
     return null
   }
   try {
-    return opened(ks, await openPasskeySeal(seal, ks.user_id, touch.prf, ks), steppedUpBy === 'step-up')
+    const me = await opened(ks, await openPasskeySeal(seal, ks.user_id, touch.prf, ks), steppedUpBy === 'step-up')
+    rememberPasskeyOpened(ks.user_id)
+    return me
   } catch (e) {
     reportUnlockFailure(sealError(e))
     throw e
