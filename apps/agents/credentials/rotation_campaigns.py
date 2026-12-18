@@ -41,7 +41,7 @@ import logging
 from dataclasses import dataclass, field
 
 from django.conf import settings
-from django.core.mail import send_mail
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -62,6 +62,7 @@ from ..models import (
     Vault,
     VaultSecret,
 )
+
 # A module reference, not names: `zk` imports vault_engine, which imports this module.
 from . import vault_members, zk
 
@@ -488,24 +489,30 @@ def _admins(vault: Vault) -> list:
 
 
 def announce_drops(item: RotationItem) -> None:
-    """Email the vault's owners and admins (and each dropped person) whom the rotation left out
-    and how they get back in. Best effort."""
+    """Raise the `vault_rotation_dropped` alert: whom the rotation left out and how they get
+    back in. The vault's owners and admins are told by the alert's blocking fan-out; each
+    dropped person who is not one of them is told here, once (settle runs once per item).
+    No email of its own. Best effort."""
     if not item.dropped or item.kind != RotationItem.VAULT:
         return
     try:
+        from apps.attention.alerts import (  # noqa: PLC0415 — this app loads before the alert framework
+            notify_users,
+            raise_now,
+        )
+
+        from .. import alerts_vault_rotation as source  # noqa: PLC0415 — the source imports this module
+
         vault = Vault.objects.select_related("agent", "workspace").get(pk=item.vault_id)
-        what = vault_label(vault)
-        lines = [f"- {d['label']} ({'machine' if d['kind'] == 'device' else 'person'}): {d['detail']}. "
-                 f"To restore: {d['restore']}." for d in item.dropped]
-        body = (f"{what}'s vault key was changed for the rotation campaign '{item.campaign.reason}'. "
-                f"The new key could not be given to:\n\n" + "\n".join(lines)
-                + f"\n\nThey can no longer read anything written from now on. The vault: {vault_link(vault)}\n\n"
-                "You are getting this because you are an owner or admin of the vault, or one of the above.\n")
-        people = {u.email for u in _admins(vault) if u.email}
-        people |= {d["label"] for d in item.dropped if d["kind"] == "member" and "@" in d["label"]}
-        if people:
-            send_mail(f"Canopy vault · {what}: {len(item.dropped)} left out of the new key", body, None,
-                      sorted(people), fail_silently=True)
+        raised = source.raise_for(item, vault)
+        if raised is None:
+            return  # every dropped holder is already back in, or gone
+        alert = raise_now(source.KIND, raised)
+        admins = {u.pk for u in _admins(vault)}
+        out = {int(d["target"]) for d in source.still_out(item, vault) if d["kind"] == "member"}
+        people = get_user_model().objects.filter(pk__in=out - admins, is_active=True)
+        if alert is not None and people:
+            notify_users(alert, people)
     except Exception:  # noqa: BLE001 — a failed notice must not fail the rotation
         logger.exception("rotation campaign: announcing drops failed")
 

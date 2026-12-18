@@ -35,6 +35,7 @@ export const KIND_LABEL: Record<string, string> = {
   vault_key_missing: 'Vault key',
   vault_read_anomaly: 'Vault read',
   vault_grant_waiting: 'Vault key wait',
+  vault_rotation_dropped: 'Vault rotation',
   agent_cant_run: 'Agent routing',
   agent_token_expiring: 'Agent login',
   approval_request: 'Approval',
