@@ -27,9 +27,18 @@ from django.utils import timezone
 from ninja import Router, Status
 
 from apps.api.auth import session_auth
-from apps.api.errors import TYPE_FORBIDDEN, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError
+from apps.api.errors import (
+    TYPE_CONFLICT,
+    TYPE_FORBIDDEN,
+    TYPE_NOT_FOUND,
+    TYPE_RATE_LIMIT,
+    TYPE_VALIDATION,
+    ProblemError,
+)
 from apps.api.route_gates import gate
+from apps.common.client_ip import client_ip
 from apps.common.csrf import csrf_rejected
+from apps.common.rate_limit import over
 from apps.feedback import reactions
 from apps.harness import artifact_origin
 from apps.reviews.notify import notify_suggestion, review_path
@@ -58,6 +67,14 @@ from .schemas import (
 )
 
 log = logging.getLogger(__name__)
+
+#: A share-link guest's suggestions per hour from one address. A person sends a few; an
+#: agent works as a member and is exempt.
+GUEST_SUGGESTS_PER_HOUR = 60
+#: Emails a guest's suggestions may trigger per hour, per review and per address.
+GUEST_MAILS_PER_HOUR = 12
+#: Suggestions one review keeps (they live in one JSON column).
+MAX_SUGGESTIONS = 500
 
 router = Router(auth=session_auth, tags=["reviews"])
 
@@ -712,6 +729,24 @@ def suggest_review(request: HttpRequest, rid: UUID, payload: ReviewSuggestIn) ->
             detail="This review has been resolved; suggestions are closed.",
         )
 
+    # A share-link guest is anonymous: it gets limits a person never meets. A member is
+    # exempt from the rate limits; everyone shares the cap on stored suggestions.
+    guest = via_token and not as_member
+    ip = client_ip(request) or "unknown"
+    if guest and over(f"review-suggest:ip:{ip}", GUEST_SUGGESTS_PER_HOUR, 3600):
+        raise ProblemError(429, "Too many requests", type_=TYPE_RATE_LIMIT,
+                           detail="Too many suggestions from this address. Try again later.")
+    if len(review.suggestions_json or []) >= MAX_SUGGESTIONS:
+        raise ProblemError(409, "This review holds as many suggestions as it can", type_=TYPE_CONFLICT,
+                           detail="Ask the review's owner to read the ones already sent.")
+    # Past the mail limits a guest's suggestion is still kept, but nobody is emailed
+    # (no notification, no cc): the share link must not be a way to send mail.
+    # Both counters are bumped, hence `|`, not `or`.
+    mail_ok = not guest or not (
+        over(f"review-suggest-mail:review:{review.pk}", GUEST_MAILS_PER_HOUR, 3600)
+        | over(f"review-suggest-mail:ip:{ip}", GUEST_MAILS_PER_HOUR, 3600)
+    )
+
     name = payload.name
     if not (name or "").strip() and request.user.is_authenticated:
         name = request.user.email or None
@@ -729,7 +764,10 @@ def suggest_review(request: HttpRequest, rid: UUID, payload: ReviewSuggestIn) ->
         review, name=name, email=email, response_json=payload.response_json, count=count,
         by_user=request.user if request.user.is_authenticated else None,
     )
-    notify_suggestion(review, name, count, submitter_email=email)
+    if mail_ok:
+        notify_suggestion(review, name, count, submitter_email=email)
+    else:
+        log.info("review %s: guest suggestion kept, notification skipped (mail limit)", review.pk)
     return ReviewSuggestOut(ok=True, suggestion_count=count)
 
 
