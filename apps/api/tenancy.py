@@ -21,10 +21,28 @@ import re
 
 from django.http import HttpRequest, HttpResponse
 
+from apps.agents import app_entries
 from apps.api.errors import problem_response
 from apps.workspaces import services as wsvc
 
 _WS_RE = re.compile(r"^/api/w/(?P<ws>[^/]+)(?P<rest>/.*)$")
+
+
+#: The only tenant routes a guest reaches through ``/api/w/{ws}/``: the chat routes canopy's own panel calls.
+_GUEST_PANEL_PREFIX = "/canopy-sessions/"
+
+
+def _guest_in_own_panel(request: HttpRequest, ws: str, rest: str) -> bool:
+    """A guest (an app member) whose token is canopy's own panel on a page of an app of `ws` that their
+    scope names, calling a chat route. The panel addresses its workspace as ``/api/w/{ws}/canopy-sessions/``;
+    the handlers below decide the rest (a guest starts a chat only with that app's agent)."""
+    if not rest.startswith(_GUEST_PANEL_PREFIX) or not getattr(request, "own_panel", False):
+        return False
+    page_app = getattr(request, "page_app", "") or ""
+    if not page_app:
+        return False
+    slug, key = app_entries.split(page_app)
+    return slug == ws and app_entries.may_open(request.user, slug, key)
 
 
 def _problem_404(detail: str) -> HttpResponse:
@@ -48,7 +66,7 @@ class WorkspaceResolveMiddleware:
             user = getattr(request, "user", None)
             if user is not None and user.is_authenticated:
                 ws = m.group("ws")
-                if not wsvc.is_member(user, ws):
+                if not (wsvc.is_member(user, ws) or _guest_in_own_panel(request, ws, m.group("rest"))):
                     return _problem_404(f"workspace '{ws}' not found")
                 request.workspace_slug = ws  # type: ignore[attr-defined]
                 flat = "/api" + m.group("rest")  # strip /w/{ws} → reroute to flat mount
