@@ -18,6 +18,7 @@ from __future__ import annotations
 from django.db import transaction
 from django.db.models.signals import post_save
 from django.dispatch import receiver
+from django.utils import timezone
 
 from apps.harness import sensitivity
 from apps.harness.models import Runner, Turn
@@ -149,21 +150,19 @@ def _on_waiting_saved(sender, instance: AgentWaitingSnapshot, **kwargs):
 
 @receiver(sessions_reported, dispatch_uid="realtime_sessions_reported")
 def _on_sessions_reported(sender, runner, **kwargs):
-    """A runner reported its open sessions -> push the owner's visible sessions to
-    their supervisor group. One broadcast reaches every device the user has open
-    (phone + desktop + menubar) instead of each polling. Already post-commit (the
-    sender fires inside its own on_commit), so publish directly."""
+    """A runner reported a change to its open sessions -> ring the owner's supervisor
+    group. The frame is a doorbell, not the list: the one client that reads it (/ide,
+    `useIdeData.frameChange`) only asks whether something changed and then refetches
+    its own list, throttled. So it names the runner and when, and no list is built:
+    building every visible session on every report, for every box, every ~10s, was
+    the report's main cost. Already post-commit (the sender fires inside its own
+    on_commit), so publish directly."""
     # A report identical to the last (`changed=False`) changes nothing a viewer sees.
     if not runner.owner_id or not kwargs.get("changed", True):
         return
-    # Local imports keep this module import-cycle-free and the serialization co-located
-    # with where the GET /sessions endpoint reads the same rows.
-    from apps.harness.schemas import EmdashSessionOut
-    from apps.harness.session_sync import list_visible_sessions
-
-    sessions = list_visible_sessions(runner.owner)
     frame = {
         "type": "supervisor.sessions",
-        "sessions": [EmdashSessionOut.from_orm(s).model_dump(mode="json") for s in sessions],
+        "runner": str(runner.pk),
+        "changed_at": timezone.now().isoformat(),
     }
     groups.publish(groups.supervisor_user_group(runner.owner_id), frame)

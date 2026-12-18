@@ -355,8 +355,10 @@ never as idle (`sessionDisplay`).
   (`canopy_transcript/rows.py::compose_index`; overflow spends the record's last slot on
   a marker row). `Session.ordinal_scheme` versions this
   (`transcript_ingest.ORDINAL_SCHEME`); a stale session is reset automatically on its next write.
-- The runner reports sessions change-driven; `harness.signals.sessions_reported` fans the
-  owner's sessions out as `supervisor.sessions` frames.
+- The runner reports sessions change-driven; on a report that changed something,
+  `harness.signals.sessions_reported` rings the owner's supervisor group with a
+  `supervisor.sessions` doorbell (`runner`, `changed_at`), not the list: /ide refetches its
+  own list on it, throttled (`useIdeData.frameChange`).
 - **A page turn's reply streams while it is written.** A stored assistant row arrives only
   when the reply is finished, so the cloud runner also posts the reply being written, whole
   so far, to `POST /api/harness/turns/{id}/live-text` (`cloud_runner._LiveText`, from ACP's
