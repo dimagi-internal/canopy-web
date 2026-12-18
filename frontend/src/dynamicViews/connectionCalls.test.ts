@@ -347,6 +347,10 @@ describe('the lease slides', () => {
       operation_id: 'hour', expires_at: new Date(state.now + 900_000).toISOString(), hard_limit_at: new Date(state.now + 3_600_000).toISOString(),
       writes: [], max_writes: 20000, idle_seconds: 900, hard_limit_seconds: 3600,
     })
+    // 600 writes one after another are a count, not a race: a plain counter answers them, so the
+    // slow-runner model (a mock answering 300 ms late) does not make this three minutes of waiting.
+    let sent = 0
+    client.request = async () => { sent += 1; return { status: 200, body: { ok: true } } }
     await calls.handle(WRITE)
     state.active = false
     for (let i = 0; i < 600; i++) await calls.handle(WRITE) // past 500 on one click
@@ -355,7 +359,7 @@ describe('the lease slides', () => {
     state.now += 1_200_000 // 33 minutes in
     await expect(calls.handle(WRITE)).rejects.toThrow('This needs a click.') // 1200 s idle ends it
     expect(client.openOperation).toHaveBeenCalledTimes(1)
-    expect(client.request).toHaveBeenCalledTimes(602)
+    expect(sent).toBe(602)
   })
 
   it('does not trust the browser clock against the server clock', async () => {
@@ -445,6 +449,14 @@ describe('the page queue', () => {
     return { ...out, track: out, request }
   }
   const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+  /** Answer `count` calls one at a time, each once the queue has sent it: a freed place is
+   *  taken when the answer settles, which is not always within a few microtasks. */
+  async function answerAll(h: ReturnType<typeof held>, count: number) {
+    for (let i = 0; i < count; i++) {
+      await vi.waitFor(() => expect(h.track.releases.length).toBeGreaterThan(0))
+      h.track.releases.shift()!()
+    }
+  }
   // A different read each time: the same GET again would be answered from the first.
   let n = 0
   const nextRead = () => ({ ...READ, query: { q: `q${n++}` } })
@@ -457,10 +469,7 @@ describe('the page queue', () => {
     const all = Promise.all(Array.from({ length: 30 }, () => calls.handle(nextRead())))
     await flush()
     expect(h.request).toHaveBeenCalledTimes(8)
-    while (h.track.releases.length) {
-      h.track.releases.shift()!()
-      await flush()
-    }
+    await answerAll(h, 30)
     await expect(all).resolves.toHaveLength(30)
     expect(h.request).toHaveBeenCalledTimes(30)
     expect(h.track.most).toBe(8)
@@ -471,11 +480,7 @@ describe('the page queue', () => {
     const h = held()
     client.request = h.request as unknown as ConnectionClient['request']
     const all = Promise.all(Array.from({ length: 12 }, (_, i) => calls.handle({ ...READ, query: { q: String(i) } })))
-    await flush()
-    while (h.track.releases.length) {
-      h.track.releases.shift()!()
-      await flush()
-    }
+    await answerAll(h, 12)
     await all
     expect(h.request.mock.calls.map((c: unknown[]) => (c[1] as { query: { q: string } }).query.q)).toEqual(Array.from({ length: 12 }, (_, i) => String(i)))
   })
@@ -528,7 +533,9 @@ describe('the page queue', () => {
     client.request = h.request as unknown as ConnectionClient['request']
     for (let i = 0; i < 8; i++) void calls.handle(nextRead()).catch(() => undefined)
     const fresh = calls.handle(WRITE)
-    await flush()
+    // The write opens its lease first and only then joins the queue: `begin` hands back that same
+    // opening, so once it settles the write is waiting behind the eight reads.
+    await calls.begin()
     expect(h.request).toHaveBeenCalledTimes(8)
     state.now += 121_000 // the window closes while it waits
     h.track.releases.shift()!()

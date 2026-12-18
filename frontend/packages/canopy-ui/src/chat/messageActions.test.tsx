@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ChatPanel, editTarget } from "./ChatPanel";
@@ -31,7 +31,8 @@ describe("Copy", () => {
     render(<MessageItem message={msg({})} />);
     await act(async () => { fireEvent.click(screen.getByTestId("message-action-copy")); });
     expect(writeText).toHaveBeenCalledWith("**bold** reply");
-    expect(screen.getByTestId("message-action-copy").getAttribute("aria-label")).toBe("Copied");
+    // "Copied" once the clipboard has said yes, not as the click lands.
+    await waitFor(() => expect(screen.getByTestId("message-action-copy").getAttribute("aria-label")).toBe("Copied"));
   });
 
   it("copies a tool call as its command and output, without toggling the row", async () => {

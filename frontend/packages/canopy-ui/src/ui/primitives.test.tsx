@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { copyText, useCopy } from '../lib/copy'
@@ -107,13 +107,14 @@ describe('copy', () => {
     const onCopyFailed = vi.fn()
     render(<CopyButton text="v" onCopyFailed={onCopyFailed} />)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy' })) })
-    expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy()
+    // "Copied" once the clipboard has said yes, not as the click lands.
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy()
 
     cleanup()
     writeText.mockRejectedValueOnce(new Error('denied'))
     render(<CopyButton text="v" onCopyFailed={onCopyFailed} />)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy' })) })
-    expect(onCopyFailed).toHaveBeenCalled()
+    await waitFor(() => expect(onCopyFailed).toHaveBeenCalled())
     expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
   })
 })

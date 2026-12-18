@@ -84,7 +84,7 @@ beforeEach(() => {
   )
 })
 
-afterEach(() => {
+afterEach(async () => {
   // UNMOUNT FIRST, and this is the fix for a real flake rather than tidiness.
   // Without it every component stays mounted for the rest of the file, and its
   // in-flight promises keep running: a previous test's session create would
@@ -95,9 +95,27 @@ afterEach(() => {
   // it was attributed to never made. This file was the only one in the repo
   // rendering components without cleanup.
   cleanup()
+  // Unmounting does not stop what is already in flight, so wait for it: a send whose create
+  // answers late (a loaded runner) would otherwise make its follow-up calls on the NEXT test's
+  // `fetch`, into that test's `calls`.
+  await requestsSettled()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
+
+/** Wait until every request made through the current `fetch` mock has been answered and no new
+ *  one has started for a macrotask: a create's follow-ups start in the microtasks after it. */
+async function requestsSettled() {
+  const f = globalThis.fetch as unknown as { mock?: { calls: unknown[]; settledResults: Array<{ type: string }> } }
+  if (!f.mock) return
+  const mock = f.mock
+  for (;;) {
+    const seen = mock.calls.length
+    await vi.waitFor(() => expect(mock.settledResults.every((r) => r.type !== 'incomplete')).toBe(true))
+    await new Promise((r) => setTimeout(r, 0))
+    if (mock.calls.length === seen) return
+  }
+}
 
 /**
  * The session-CREATE request, if one was made.
@@ -550,7 +568,9 @@ describe('a contact behind the frame', () => {
       />,
     )
     await say()
-    await waitFor(() => expect(created()).toBeDefined())
+    // The whole send, not just its create: nothing on the way asks for the permission.
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/send'))).toBe(true))
+    expect(created()).toBeDefined()
     expect(requestToken).not.toHaveBeenCalledWith({ grant: true })
     expect(calls.some((c) => c.url.includes('host-grant'))).toBe(false)
     expect(screen.queryByTestId('page-grant-confirm')).toBeNull()
@@ -1278,7 +1298,10 @@ describe('the act-as-you permission', () => {
     return { asked, requestToken, get, confirmElsewhere: () => { confirmed = true },
              // The agent's turn tried to act as the person (canopy's `host_grants.ask`).
              // and canopy pushed it down the conversation's socket.
-             agentAsks: () => {
+             // Only once the conversation is open (the chat shows the message that started the
+             // turn): before that there is no socket for canopy to push down.
+             agentAsks: async () => {
+               await screen.findByText('what am I looking at?')
                requested = true
                act(() => socketOpts.onUnknownEvent?.({ event: 'host_grant.requested', data: { grant_id: 7 } }))
              } }
@@ -1308,7 +1331,7 @@ describe('the act-as-you permission', () => {
     // Most turns never act as the person: no prompt until one does.
     expect(screen.queryByTestId('page-grant-confirm')).toBeNull()
 
-    agentAsks()
+    await agentAsks()
     // Pushed, not polled: the prompt opens on the socket's frame, with the agent's reason.
     const prompt = await screen.findByTestId('page-grant-confirm')
     expect(prompt.textContent).toMatch(/Hal needs your permission to interact with this page and data on Connect Labs/)
@@ -1334,15 +1357,15 @@ describe('the act-as-you permission', () => {
     await screen.findByPlaceholderText(/^Type a message/)
     await say('what am I looking at?')
     await waitFor(() => expect(created()).toBeDefined())
-    agentAsks()
+    await agentAsks()
     await screen.findByTestId('page-grant-confirm')
 
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
-    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/api/embed/host-grant')
-      && c.init?.method === 'DELETE')).toBe(true))
+    // The prompt goes once canopy has taken the permission back, not as the click lands.
+    await waitFor(() => expect(screen.queryByTestId('page-grant-confirm')).toBeNull())
+    expect(calls.some((c) => c.url.endsWith('/api/embed/host-grant') && c.init?.method === 'DELETE')).toBe(true)
     expect(get).not.toHaveBeenCalled()
     expect(screen.queryByTestId('page-grant-line')).toBeNull()
-    expect(screen.queryByTestId('page-grant-confirm')).toBeNull()
   })
 
   it('in the Runner app, confirms in the browser and the panel follows it', async () => {
@@ -1356,7 +1379,7 @@ describe('the act-as-you permission', () => {
       await screen.findByPlaceholderText(/^Type a message/)
       await say('what am I looking at?')
       await waitFor(() => expect(created()).toBeDefined())
-      agentAsks()
+      await agentAsks()
       await screen.findByTestId('page-grant-confirm')
 
       fireEvent.click(screen.getByRole('button', { name: 'Confirm in your browser' }))
@@ -1383,7 +1406,7 @@ describe('the act-as-you permission', () => {
     await screen.findByPlaceholderText(/^Type a message/)
     await say('what am I looking at?')
     await waitFor(() => expect(created()).toBeDefined())
-    agentAsks()
+    await agentAsks()
     await screen.findByTestId('page-grant-confirm')
     fireEvent.click(screen.getByRole('button', { name: 'Confirm with passkey' }))
     fireEvent.click(await screen.findByTestId('page-grant-try-browser'))

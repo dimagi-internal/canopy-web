@@ -49,7 +49,12 @@ describe('canopy.mountApp', () => {
   it('mints at the host on ready and hands canopy the token and params, to canopy only', async () => {
     const { fromFrame, posted } = harness({ height: '600px' })
     await fromFrame({ source: SOURCE, type: 'ready' })
-    const init = posted.find((p) => p.message.type === 'init')!
+    // The host mints before it answers, so init comes once the mint settles.
+    const init = await vi.waitFor(() => {
+      const found = posted.find((p) => p.message.type === 'init')
+      expect(found).toBeDefined()
+      return found!
+    })
     expect(init.targetOrigin).toBe(CANOPY)
     expect(init.message).toMatchObject({ token: 'site-tok', params: { program: 'p1' }, fill: true })
     const [url, request] = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
@@ -82,6 +87,8 @@ describe('canopy.mountApp', () => {
   it('sends new params after the handshake, and destroy removes the frame', async () => {
     const { fromFrame, posted, handle, el } = harness()
     await fromFrame({ source: SOURCE, type: 'ready' })
+    // The handshake is done once the host has answered with init (after its mint).
+    await vi.waitFor(() => expect(posted.some((p) => p.message.type === 'init')).toBe(true))
     handle.setParams({ program: 'p2', n: 2, gone: null })
     expect(posted.at(-1)).toEqual({ message: { source: SOURCE, type: 'params', params: { program: 'p2', n: '2' } }, targetOrigin: CANOPY })
     handle.destroy()

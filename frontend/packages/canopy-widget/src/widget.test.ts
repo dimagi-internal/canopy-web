@@ -76,7 +76,15 @@ function widgetHarness(overrides: Record<string, unknown> = {}) {
 
   const sent = (type: string) => posted.filter((p) => p.message.type === type)
 
-  return { widget, host, root, iframe, posted, sent, fromFrame }
+  /** Wait until the host has posted `count` messages of `type`. Its answer to `ready` or a
+   *  `token-request` comes after the mint (and an action's after the handler) settles, which on
+   *  a loaded runner is later than the `setTimeout(0)` `fromFrame` waits. */
+  async function posts(type: string, count = 1) {
+    await vi.waitFor(() => expect(sent(type).length).toBeGreaterThanOrEqual(count))
+    return sent(type)
+  }
+
+  return { widget, host, root, iframe, posted, sent, posts, fromFrame }
 }
 
 beforeEach(() => {
@@ -218,11 +226,11 @@ describe('open/close', () => {
 
 describe('the credential path', () => {
   it('mints on ready and posts the token to the canopy origin, never *', async () => {
-    const { fromFrame, sent } = widgetHarness()
+    const { fromFrame, posts } = widgetHarness()
 
     await fromFrame({ source: SOURCE, type: 'ready' })
 
-    const [init_] = sent('init')
+    const [init_] = await posts('init')
     expect(init_.message.token).toBe('delegated-tok')
     expect(init_.targetOrigin).toBe(CANOPY)
     expect(init_.targetOrigin).not.toBe('*')
@@ -272,11 +280,15 @@ describe('the credential path', () => {
   })
 
   it('never asks the host for an act-as-you permission on load, only when the frame says so', async () => {
-    const { fromFrame, sent } = widgetHarness()
+    const { fromFrame, sent, posts } = widgetHarness()
     await fromFrame({ source: SOURCE, type: 'ready' })
+    await posts('init')
     await fromFrame({ source: SOURCE, type: 'token-request', id: 'r1' })
+    await posts('token', 1)
     await fromFrame({ source: SOURCE, type: 'token-request', id: 'r2', grant: true })
+    await posts('token', 2)
     await fromFrame({ source: SOURCE, type: 'token-request', id: 'r3', grant: 'yes' })
+    await posts('token', 3)
 
     const bodies = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[1].body)
     expect(bodies).toEqual(['{}', '{}', '{"grant":true}', '{}'])
@@ -397,30 +409,31 @@ describe('the credential path', () => {
   })
 
   it('answers a refresh request with a fresh mint, keyed by id', async () => {
-    const { fromFrame, sent } = widgetHarness()
+    const { fromFrame, posts } = widgetHarness()
     await fromFrame({ source: SOURCE, type: 'token-request', id: 'r1' })
 
-    const [token] = sent('token')
+    const [token] = await posts('token')
     expect(token.message).toMatchObject({ id: 'r1', token: 'delegated-tok' })
   })
 
   it('tells the frame when minting fails, instead of leaving it on a spinner', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 403, json: async () => ({}) })))
-    const { fromFrame, sent } = widgetHarness()
+    const { fromFrame, sent, posts } = widgetHarness()
 
     await fromFrame({ source: SOURCE, type: 'ready' })
 
+    const [error] = await posts('token-error')
     expect(sent('init')).toHaveLength(0)
-    expect(sent('token-error')[0].message.message).toContain('403')
+    expect(error.message.message).toContain('403')
   })
 
   it('treats a 200 with no token as a failure', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })))
-    const { fromFrame, sent } = widgetHarness()
+    const { fromFrame, posts } = widgetHarness()
 
     await fromFrame({ source: SOURCE, type: 'ready' })
 
-    expect(sent('token-error')[0].message.message).toContain('no token')
+    expect((await posts('token-error'))[0].message.message).toContain('no token')
   })
 })
 
@@ -506,7 +519,7 @@ describe('context', () => {
 
 describe('actions', () => {
   it('runs a registered action and returns its result', async () => {
-    const { widget, fromFrame, sent } = widgetHarness()
+    const { widget, fromFrame, posts } = widgetHarness()
     const onUpdateState = vi.fn().mockResolvedValue({ saved: true })
     widget.registerAction('updateState', onUpdateState)
 
@@ -519,7 +532,7 @@ describe('actions', () => {
     })
 
     expect(onUpdateState).toHaveBeenCalledWith({ status: 'reviewed' })
-    expect(sent('action-result')[0].message).toMatchObject({ id: 'a1', result: { saved: true } })
+    expect((await posts('action-result'))[0].message).toMatchObject({ id: 'a1', result: { saved: true } })
   })
 
   it('errors on an unknown action instead of silently doing nothing', async () => {
@@ -538,7 +551,7 @@ describe('actions', () => {
   })
 
   it('declares the action list on init, with schemas', async () => {
-    const { widget, fromFrame, sent } = widgetHarness()
+    const { widget, fromFrame, posts } = widgetHarness()
     widget.registerAction('b', vi.fn())
     widget.registerAction('a', vi.fn(), {
       description: 'Dismiss things',
@@ -547,7 +560,7 @@ describe('actions', () => {
 
     await fromFrame({ source: SOURCE, type: 'ready' })
 
-    const declared = sent('init')[0].message.actions as Array<Record<string, unknown>>
+    const declared = (await posts('init'))[0].message.actions as Array<Record<string, unknown>>
     // Sorted, so a host registering in a different order across renders does
     // not hand the agent a different-looking tool list each time.
     expect(declared.map((a) => a.name)).toEqual(['a', 'b'])
@@ -931,9 +944,9 @@ describe('snapping a docked rail into the page', () => {
 
   it('reserves the rail\'s width on the page while open, and gives it back on close', async () => {
     const storage = memoryStorage()
-    const { widget, fromFrame, sent } = widgetHarness({ mode: 'docked', width: 560, open: true, storage })
+    const { widget, fromFrame, sent, posts } = widgetHarness({ mode: 'docked', width: 560, open: true, storage })
     await fromFrame({ source: SOURCE, type: 'ready' })
-    expect(sent('init')[0].message).toMatchObject({ snappable: true, snapped: false })
+    expect((await posts('init'))[0].message).toMatchObject({ snappable: true, snapped: false })
     document.documentElement.style.paddingRight = '3px' // the page's own value
 
     await fromFrame({ source: SOURCE, type: 'snap', snapped: true })
@@ -1022,7 +1035,7 @@ describe('snapping a docked rail into the page', () => {
     overlay.widget.snap()
     expect(overlay.widget.isSnapped()).toBe(false)
     await overlay.fromFrame({ source: SOURCE, type: 'ready' })
-    expect(overlay.sent('init')[0].message.snappable).toBe(false)
+    expect((await overlay.posts('init'))[0].message.snappable).toBe(false)
 
     const off = widgetHarness({ mode: 'docked', snappable: false, open: true })
     off.widget.snap()
@@ -1052,12 +1065,12 @@ describe('the page state channel', () => {
     // when the user opens the panel, which can be much later. Without the
     // replay the agent would know the view only if the user happened to filter
     // the page after opening the chat.
-    const { widget, fromFrame, sent } = widgetHarness()
+    const { widget, fromFrame, posts } = widgetHarness()
 
     widget.setPageState({ visible_ids: [7] })
     await fromFrame({ source: SOURCE, type: 'ready' })
 
-    const pushes = sent('state')
+    const pushes = await posts('state')
     expect(pushes.at(-1)?.message.state).toEqual({ visible_ids: [7] })
   })
 
@@ -1065,10 +1078,11 @@ describe('the page state channel', () => {
     // `init` is the one message carrying the token and the one whose shape the
     // frame validates strictly. The view is a separate fact and rides its own
     // frame rather than growing a field on the credential message.
-    const { widget, fromFrame, posted } = widgetHarness()
+    const { widget, fromFrame, posted, posts } = widgetHarness()
     widget.setPageState({ visible_ids: [7] })
 
     await fromFrame({ source: SOURCE, type: 'ready' })
+    await posts('state')
 
     const kinds = posted.map((p) => p.message.type)
     expect(kinds.indexOf('init')).toBeLessThan(kinds.indexOf('state'))
@@ -1142,16 +1156,16 @@ describe('theming', () => {
   })
 
   it('hands the validated theme to the frame in init', async () => {
-    const { fromFrame, sent } = widgetHarness({ theme: { mode: 'light', accent: '#2563eb' } })
+    const { fromFrame, posts } = widgetHarness({ theme: { mode: 'light', accent: '#2563eb' } })
     await fromFrame({ source: SOURCE, type: 'ready' })
-    const [init] = sent('init')
+    const [init] = await posts('init')
     expect(init.message.theme).toEqual({
       mode: 'light', accent: '#2563eb', accentForeground: '#ffffff',
     })
   })
 
   it('re-themes live: the launcher at once, the frame once it is listening', async () => {
-    const { widget, host, fromFrame, sent } = widgetHarness({ theme: { mode: 'dark' } })
+    const { widget, host, fromFrame, sent, posts } = widgetHarness({ theme: { mode: 'dark' } })
     widget.setTheme({ mode: 'light', accent: '#16a34a' })
     // Not posted before `ready` — init will carry it, and nothing is listening.
     expect(sent('theme')).toHaveLength(0)
@@ -1159,7 +1173,7 @@ describe('theming', () => {
     expect(host.style.getPropertyValue('--canopy-accent')).toBe('#16a34a')
 
     await fromFrame({ source: SOURCE, type: 'ready' })
-    expect(sent('init')[0].message.theme).toMatchObject({ mode: 'light', accent: '#16a34a' })
+    expect((await posts('init'))[0].message.theme).toMatchObject({ mode: 'light', accent: '#16a34a' })
 
     widget.setTheme({ mode: 'dark' })
     expect(sent('theme').at(-1)!.message.theme).toEqual({ mode: 'dark' })
@@ -1240,7 +1254,7 @@ describe('the host hiding its launcher for a page', () => {
 
 describe('ask', () => {
   it('opens the panel and holds a question until the frame has started, then sends it after the page state', async () => {
-    const { widget, fromFrame, sent, posted } = widgetHarness()
+    const { widget, fromFrame, sent, posts, posted } = widgetHarness()
     widget.setPageState({ resource: 'labs-targeting://pmc' })
 
     widget.ask('  Explain the answer on this page.  ')
@@ -1251,7 +1265,7 @@ describe('ask', () => {
 
     await fromFrame({ source: SOURCE, type: 'ready' })
 
-    expect(sent('ask').map((p) => p.message.text)).toEqual(['Explain the answer on this page.'])
+    expect((await posts('ask')).map((p) => p.message.text)).toEqual(['Explain the answer on this page.'])
     expect(sent('ask')[0].targetOrigin).toBe(CANOPY)
     // init, then the view, then the question: the conversation it starts sees the page.
     const order = posted.map((p) => p.message.type)
@@ -1285,9 +1299,9 @@ describe('expanding the panel', () => {
 
   it('expands at the frame’s request, answers display, and remembers it per site', async () => {
     const storage = memoryStorage()
-    const { widget, root, fromFrame, sent } = widgetHarness({ storage })
+    const { widget, root, fromFrame, sent, posts } = widgetHarness({ storage })
     await fromFrame({ source: SOURCE, type: 'ready' })
-    expect(sent('init')[0].message.expandable).toBe(true)
+    expect((await posts('init'))[0].message.expandable).toBe(true)
     expect(sent('init')[0].message.expanded).toBe(false)
 
     await fromFrame({ source: SOURCE, type: 'expand', expanded: true })
@@ -1333,9 +1347,9 @@ describe('expanding the panel', () => {
   })
 
   it('cannot expand when the host turned it off, and says so in init', async () => {
-    const { widget, fromFrame, sent } = widgetHarness({ expandable: false })
+    const { widget, fromFrame, posts } = widgetHarness({ expandable: false })
     await fromFrame({ source: SOURCE, type: 'ready' })
-    expect(sent('init')[0].message.expandable).toBe(false)
+    expect((await posts('init'))[0].message.expandable).toBe(false)
     await fromFrame({ source: SOURCE, type: 'expand', expanded: true })
     expect(widget.isExpanded()).toBe(false)
   })
@@ -1354,13 +1368,13 @@ describe('the conversation open in the panel', () => {
   const ID = '0f8fad5b-d9cb-469f-a165-70867728950e'
 
   it('openSession waits for the frame, then asks it to open that conversation', async () => {
-    const { widget, sent, fromFrame, root } = widgetHarness()
+    const { widget, sent, posts, fromFrame, root } = widgetHarness()
     widget.openSession(ID)
     expect((root.querySelector('.panel') as HTMLElement).dataset.open).toBe('true')
     expect(sent('open-session')).toHaveLength(0)
 
     await fromFrame({ source: SOURCE, type: 'ready' })
-    expect(sent('open-session').map((p) => p.message.id)).toEqual([ID])
+    expect((await posts('open-session')).map((p) => p.message.id)).toEqual([ID])
     expect(sent('open-session')[0].targetOrigin).toBe(CANOPY)
 
     widget.openSession(ID)

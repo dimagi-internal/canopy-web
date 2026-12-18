@@ -210,19 +210,32 @@ before merging. A check that is only microtask-ordered with instant mocks (a cal
 right after an `act`) can trip it too; wrapping it in `waitFor` is the cheap, safe answer. A
 fake-timer test drives time itself, so the model leaves it alone.
 
-**In CI it warns and never blocks.** `PR frontend checks` runs the model on the test files the
-PR adds or edits (40 or fewer; a sweep across the suite is skipped), after the same files have
-passed with instant mocks, and turns each test that fails only under the model into a warning
-on the PR and a line in the job summary. Why not block: run across the whole suite (December
-2026), the model failed 43 tests in 12 files, and nearly all of them race nothing. They settle a
-fake frame's message with one `setTimeout(0)` (`canopy-widget`'s `widget`, `mountApp` and
-`signOff` tests), flush a bridge or a clipboard copy by microtasks (`canopy-ui`'s `bridge`,
-`messageActions`, `primitives`, `useSessionSocket.http`, where a fix needs a published version
-bump), or check a page drawn in stages (`EmbedApp`, `ChatPage.refusal`, `connectionCalls`). With
-mocks answering on a real 300 ms timer, which of them fail also changes from run to run, so a
-blocking step would fail PRs at random. One was a real leak, fixed: a `ShareConnectionPage` test
-left its share in flight and its `putShare` landed in the next test. Treat a warning on your
-own new test as a race until you have shown it is only microtask order.
+**In CI it blocks.** `PR frontend checks` runs the model on the test files the PR adds or
+edits (40 or fewer; a sweep across the suite is skipped), after the same files have passed with
+instant mocks; each test that fails only under the model fails the job, with an annotation on the
+PR and a line in the job summary. It warned only, at first: run across the whole suite (December
+2026) the model failed 43 tests in 12 files, which of them failed changed from run to run, and a
+blocking step would have failed PRs at random. Those were fixed at their causes, and the whole
+suite then passed under the model three runs in a row, so the step graduated to blocking. What
+they were, as the patterns to avoid:
+
+- **A check right after a `setTimeout(0)` or a few microtasks**, for something that waits on a
+  mock (the `canopy-widget` frame harnesses, `canopy-ui`'s bridge, copy and HTTP-send tests, the
+  connection queue): wait for the effect itself (`vi.waitFor` on the message posted, `findBy`
+  on the label), not for a tick.
+- **A test that ends while its component still has requests in flight**, which then land in the
+  next test (`EmbedApp`: its `afterEach` waits for the `fetch` mock's calls to settle after
+  `cleanup()`; `ShareConnectionPage` before it).
+- **Driving a step before the page could have reached it**: a socket frame pushed before the
+  conversation it belongs to is open, a write timed against a lease still opening.
+- **A real flicker** (`ChatPage.refusal`): the Turn Context preview was cleared while it re-asked,
+  so when the session's details landed after it the read-only label and its one action went away
+  for a round trip, leaving a composer that wrote into a caller's conversation.
+  `usePreviewRefusal` now keeps the last answer for the session until the new one lands, and a
+  test pins it.
+
+A test that only counts many calls in sequence (`connectionCalls`' 600 writes) may answer them
+with a plain function: there is nothing to race, and 300 ms each would not fit the timeout.
 
 ### Guards worth knowing
 
