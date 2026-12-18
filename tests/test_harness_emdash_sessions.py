@@ -671,3 +671,42 @@ def test_the_feed_names_the_agent_and_keeps_project_meaningful():
     theirs = rows["ddd"]
     assert theirs["agent"] is None
     assert theirs["project"] == "canopy-web"
+
+
+def _report_with_human_titles(n, tag):
+    """`n` reported sessions, each titled by a person (not its task, not its opening)."""
+    from django.db import connection
+    from django.test import Client
+    from django.test.utils import CaptureQueriesContext
+
+    from apps.canopy_sessions.models import Message
+
+    jj = _user(f"jj-{tag}")
+    ws = _ws(f"dimagi-{tag}", jj)
+    runner = _runner(jj, ws)
+    for i in range(n):
+        session = Session.objects.create(workspace=ws, created_by=jj, title=f"Chosen name {i}")
+        Message.objects.create(session=session, turn_index=0, role=Message.USER,
+                               plaintext=f"opening words {i}", typed=True)
+        RunnerBinding.objects.create(session=session, runner=runner, session_key=f"task-{i}",
+                                     thread_key=f"emdash:task-{i}", host=runner.host)
+    c = Client(); c.force_login(jj)
+    def reported(at):  # a report that differs from the last runs in full (no replay)
+        return [{"emdash_task": f"task-{i}", "project": "canopy-web",
+                 "last_interacted_at": at} for i in range(n)]
+
+    _report(c, runner.id, reported("2026-12-18T01:00:00Z"))  # settle; measure the next one
+    with CaptureQueriesContext(connection) as ctx:
+        assert _report(c, runner.id, reported("2026-12-18T01:00:10Z")).status_code == 200
+    return [q["sql"] for q in ctx.captured_queries]
+
+
+def test_the_retitle_check_reads_openings_once_per_report_not_per_session():
+    """Every ~10s report re-asks, for each session a person named, whether its title was
+    generated. That read is batched for the report and takes no savepoint per session."""
+    few, many = _report_with_human_titles(2, "few"), _report_with_human_titles(8, "many")
+    opening_reads = [len([q for q in sqls if "canopy_sessions_message" in q]) for sqls in (few, many)]
+    assert opening_reads[0] == opening_reads[1], opening_reads
+    savepoints = [len([q for q in sqls if q.upper().startswith("SAVEPOINT")]) for sqls in (few, many)]
+    assert savepoints[0] == savepoints[1], savepoints
+    assert all(s.title.startswith("Chosen name") for s in Session.objects.all())
