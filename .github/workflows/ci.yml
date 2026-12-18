@@ -79,7 +79,7 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -147,7 +147,7 @@ jobs:
       # backend change at all, all slipped past it. Costs ~10s on a 2-minute
       # job: the uv env above is reused, and only the codegen package is
       # fetched.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: matrix.shard == 1
         with:
           node-version: "20"
@@ -200,7 +200,7 @@ jobs:
       # which rebalances the shards when one runs well behind the others.
       - name: Keep the shard's test times
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-junit-${{ matrix.shard }}
           path: backend-junit-${{ matrix.shard }}.xml
@@ -218,7 +218,7 @@ jobs:
     if: github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -371,7 +371,7 @@ jobs:
         ports: ["5432:5432"]
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -486,7 +486,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -522,7 +522,7 @@ jobs:
         env:
           DJANGO_SETTINGS_MODULE: config.settings.test
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
 
@@ -576,7 +576,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The npm guard diffs against the PR base; the SDK guard against the
           # merge commit's first parent.
@@ -669,7 +669,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -690,7 +690,7 @@ jobs:
           fi
           echo "files=$SRC" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.changed.outputs.mode != 'none'
         with:
           node-version: '22'
@@ -700,7 +700,7 @@ jobs:
       - name: Install dependencies
         if: steps.changed.outputs.mode != 'none'
         working-directory: frontend
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       # The type-check half of `npm run build`, without the bundling.
       - name: Type check
@@ -864,7 +864,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # base..head needs both ends in the clone.
           fetch-depth: 0
@@ -929,7 +929,7 @@ jobs:
         ports: ["5432:5432"]
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -942,7 +942,7 @@ jobs:
       - name: Sync dependencies
         run: uv sync --extra dev
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
           cache: 'npm'
@@ -953,7 +953,7 @@ jobs:
       - name: Install dependencies
         working-directory: frontend
         run: |
-          npm ci
+          npm ci --ignore-scripts
           for attempt in 1 2 3; do
             npx playwright install --with-deps chromium && exit 0
             echo "::warning::playwright install failed (attempt $attempt of 3)"
@@ -995,7 +995,7 @@ jobs:
 
       - name: Keep the report and traces of a failure or a flake
         if: always() && (failure() || steps.verdict.outputs.flaky == 'true')
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-report
           path: |
@@ -1012,9 +1012,9 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -1022,7 +1022,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: frontend
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Build
         if: matrix.shard == 1
@@ -1036,7 +1036,7 @@ jobs:
       # The public product site (site/, Astro) — static pages served at / to
       # signed-out visitors. Built here so a broken page fails the PR, not the deploy.
       # Astro needs Node 22; a second setup-node caches the site's own lockfile.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: matrix.shard == 1
         with:
           node-version: '22'
@@ -1046,4 +1046,4 @@ jobs:
       - name: Build the public site
         if: matrix.shard == 1
         working-directory: site
-        run: npm ci && npm run build
+        run: npm ci --ignore-scripts && npm run build

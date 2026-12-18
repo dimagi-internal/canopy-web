@@ -12,7 +12,7 @@ COPY frontend/package*.json ./
 # Copied separately from the rest of frontend/ so the dependency layer still
 # caches on package.json alone in the common case.
 COPY frontend/packages ./packages
-RUN npm ci
+RUN npm ci --ignore-scripts
 COPY frontend/ ./
 # Path prefix for the deployment (e.g. /canopy/ as a labs tenant). Defaults to
 # "/" (root / GCP). Drives Vite base → import.meta.env.BASE_URL.
@@ -50,7 +50,7 @@ RUN if [ -n "$CARRY_ASSETS_FROM" ]; then \
 FROM public.ecr.aws/docker/library/node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS site-build
 WORKDIR /app/site
 COPY site/package*.json ./
-RUN npm ci
+RUN npm ci --ignore-scripts
 COPY site/ ./
 RUN npm run build
 
