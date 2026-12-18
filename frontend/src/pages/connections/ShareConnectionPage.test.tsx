@@ -224,6 +224,8 @@ describe('ShareConnectionPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Share' }))
     await waitFor(() => expect(buildShare).toHaveBeenCalled())
     expect(buildShare.mock.calls[0][2]).toEqual(expect.objectContaining({ agents: ['40'] }))
+    // Let the share finish (it leaves the page): left in flight, its putShare lands in the next test.
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/settings/connections'))
   })
 
   it('Not now leaves it unshared and says so', async () => {

@@ -717,6 +717,50 @@ jobs:
           if [ -z "$FILES" ]; then echo "No source files changed."; exit 0; fi
           npx vitest related --run --passWithNoTests $FILES
 
+      # The slow-runner model (docs/architecture/testing.md § Frontend tests) on the test
+      # files this PR adds or edits: every mocked API answers 300 ms late, so a test that
+      # races a busy component fails here every time instead of once in fifty merge-queue
+      # runs. Warnings on the PR, never a failure: a check that is only ordered by microtasks
+      # with instant mocks trips the model too, and a whole-suite run trips it in a dozen
+      # files that race nothing (testing.md says why and what to do with a warning).
+      - name: Vitest slow-runner model (test files this PR changed; warns, never blocks)
+        if: steps.changed.outputs.mode == 'related'
+        continue-on-error: true
+        timeout-minutes: 4
+        working-directory: frontend
+        env:
+          FILES: ${{ steps.changed.outputs.files }}
+          VITEST_SLOW_MOCKS_MS: '300'
+        run: |
+          TESTS=$(printf '%s\n' $FILES | grep -E '\.test\.tsx?$' | tr '\n' ' ' || true)
+          if [ -z "$TESTS" ]; then echo "No test files changed."; exit 0; fi
+          # A sweep across the suite (a rename, a helper migration) is not a new interaction
+          # test, and slowed down it would not fit this job's time.
+          if [ "$(echo $TESTS | wc -w)" -gt 40 ]; then
+            echo "::notice::$(echo $TESTS | wc -w) test files changed; the slow-runner model runs on 40 or fewer. Run it locally: VITEST_SLOW_MOCKS_MS=300 npx vitest run <files>"
+            exit 0
+          fi
+          npx vitest run --passWithNoTests --reporter=default --reporter=json \
+            --outputFile.json=slow-mocks.json $TESTS || true
+          [ -f slow-mocks.json ] || { echo "::warning::The slow-runner run wrote no report."; exit 0; }
+          python3 - <<'PY'
+          import json, os
+          report = json.load(open("slow-mocks.json"))
+          failed = [(f["name"].split("/frontend/", 1)[-1], a["fullName"])
+                    for f in report["testResults"] for a in f["assertionResults"] if a["status"] == "failed"]
+          lines = ["### Slow-runner model (`VITEST_SLOW_MOCKS_MS=300`)", ""]
+          if not failed:
+              lines.append("Every changed test file passes with every mock answering 300 ms late.")
+          for path, name in failed:
+              print(f"::warning file=frontend/{path},title=Fails only when mocks answer late::{name}: "
+                    "passes with instant mocks, fails when they answer 300 ms late. Usually a race "
+                    "with a busy component (wait for what the person would see, not the mock call); "
+                    "see docs/architecture/testing.md, Frontend tests.")
+              lines.append(f"- `{path}` › {name}")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write("\n".join(lines) + "\n")
+          PY
+
       # Scans every source file, so `vitest related` never selects it.
       - name: Vitest (design-token ratchet)
         if: steps.changed.outputs.mode == 'related'

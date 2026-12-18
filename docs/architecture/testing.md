@@ -144,6 +144,13 @@ They need Node 22 or later, as CI and the `Dockerfile` use (`vite.config.ts` ref
   `turnContextWords.test.ts`, `scopedPathLiterals.test.ts`, `dataTableConvention.test.ts`)
   live at the top of `frontend/src/`. `vitest related` never selects them; the PR job runs the
   design-token ratchet by name and the merge queue runs them all.
+- A scan that parses source (`uiVocabulary`, `turnContextWords`) first asks a cheap question of the
+  whole file, raw and with its escapes read: could any rule's word be in it? Only the files that
+  say yes are parsed. The prefilter must stay a superset of the rules, and each file has a
+  self-test that spells every word every way a literal can (escapes, line continuations, case,
+  JSX text and attributes) and fails if the prefilter would skip one; a new rule's words go into
+  the prefilter and the self-test with it. A line scan (`designTokens`) splits only the files its
+  pattern matches as a whole (multiline, so a per-line match is always a whole-file match).
 - Helpers shared by tests live in `frontend/src/testing/` and are imported as
   `@/testing/<module>`. Nothing in the app imports them.
 
@@ -151,7 +158,7 @@ They need Node 22 or later, as CI and the `Dockerfile` use (`vite.config.ts` ref
 
 | module | for |
 |---|---|
-| `render.tsx` | `renderApp(ui, { at, path, me, workspaces })`: the component inside a router (mounted under `path` so `useParams` reads `at`), the real auth context as a signed-in person (`me: null` for a visitor), and the real workspace context over a fixed list (`StaticWorkspaceProvider`); `withApp` for `rerender` |
+| `render.tsx` | `renderApp(ui, { at, path, me, workspaces })`: the component inside a router (mounted under `path` so `useParams` reads `at`), the real auth context as a signed-in person (`me: null` for a visitor), and the real workspace context over a fixed list (`StaticWorkspaceProvider`); `withApp` for `rerender`. `renderWithRouter(ui, { at, path })` / `withRouter`: the router alone, for a component that reads no person or workspace (several or nested routes: pass the `<Routes>` tree as `ui`, with `at` only) |
 | `factories.ts` | `makeRunner`, `makeAgent`, `makeSession`, `makeWorkspace`, `makeMe`: whole API rows typed against the generated schema, overridden per test |
 | `interact.ts` | `enabled(el)`: wait until a control disabled while busy is enabled again; `openMenu(trigger)`: open a Base UI menu or popover and wait for it to say so |
 | `timers.ts` | `passTime(ms)`: under `vi.useFakeTimers()`, move the clock and let what falls due run (polls, retries) |
@@ -159,6 +166,9 @@ They need Node 22 or later, as CI and the `Dockerfile` use (`vite.config.ts` ref
 
 ### Mocks and fixtures
 
+- **No hand-built router.** Render through `renderWithRouter` or `renderApp`, not a file's own
+  `MemoryRouter`; only a test that drives the router itself (`createMemoryRouter`,
+  `router.navigate`) builds one.
 - **Providers are rendered, not mocked.** Give a page its person, workspaces and role through
   `renderApp`; a `vi.mock` of `@/auth/AuthProvider` or `@/workspace/WorkspaceProvider` answers
   whatever the test says, including combinations the app cannot produce. A role test passes
@@ -198,6 +208,20 @@ under it every time instead of once in fifty CI runs: run a new interaction test
 before merging. A check that is only microtask-ordered with instant mocks (a call count read
 right after an `act`) can trip it too; wrapping it in `waitFor` is the cheap, safe answer. A
 fake-timer test drives time itself, so the model leaves it alone.
+
+**In CI it warns and never blocks.** `PR frontend checks` runs the model on the test files the
+PR adds or edits (40 or fewer; a sweep across the suite is skipped), after the same files have
+passed with instant mocks, and turns each test that fails only under the model into a warning
+on the PR and a line in the job summary. Why not block: run across the whole suite (December
+2026), the model failed 43 tests in 12 files, and nearly all of them race nothing. They settle a
+fake frame's message with one `setTimeout(0)` (`canopy-widget`'s `widget`, `mountApp` and
+`signOff` tests), flush a bridge or a clipboard copy by microtasks (`canopy-ui`'s `bridge`,
+`messageActions`, `primitives`, `useSessionSocket.http`, where a fix needs a published version
+bump), or check a page drawn in stages (`EmbedApp`, `ChatPage.refusal`, `connectionCalls`). With
+mocks answering on a real 300 ms timer, which of them fail also changes from run to run, so a
+blocking step would fail PRs at random. One was a real leak, fixed: a `ShareConnectionPage` test
+left its share in flight and its `putShare` landed in the next test. Treat a warning on your
+own new test as a race until you have shown it is only microtask order.
 
 ### Guards worth knowing
 
