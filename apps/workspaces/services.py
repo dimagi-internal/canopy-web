@@ -835,21 +835,44 @@ def effective_memberships(ws, *, include_guests: bool = False) -> list[Workspace
     rows carry `inherited = False`.
     """
     ws = ws if hasattr(ws, "pk") else Workspace.objects.get(slug=ws)
-    direct = ws.memberships.select_related("user").order_by("joined_at")
+    return effective_memberships_of([ws], include_guests=include_guests)[ws.pk]
+
+
+def effective_memberships_of(workspaces, *, include_guests: bool = False) -> dict[str, list[WorkspaceMembership]]:
+    """`effective_memberships` of each of `workspaces` (Workspace rows or slugs; a slug
+    that names none is left out), by slug: one read of their direct rows and one of every
+    ancestor's, for all of them, not a few per workspace."""
+    given = list(workspaces)
+    wss = {w.pk: w for w in given if hasattr(w, "pk")}
+    slugs = [w for w in given if not hasattr(w, "pk") and w not in wss]
+    if slugs:
+        wss.update(Workspace.objects.in_bulk(slugs))
+    if not wss:
+        return {}
+    direct = (WorkspaceMembership.objects.filter(workspace_id__in=list(wss)).select_related("user")
+              .order_by("joined_at"))
     if not include_guests:
         direct = direct.exclude(role=_GUEST)  # fail-safe: who is IN a workspace never counts a guest
-    rows = {m.user_id: m for m in direct}
-    for m in rows.values():
+    out: dict[str, dict] = {slug: {} for slug in wss}
+    for m in direct:
         m.inherited = False
-    ancestors = ws.role_ancestor_slugs()
-    if ancestors:
-        upstream = (
-            WorkspaceMembership.objects.filter(
-                workspace_id__in=ancestors, role__in=WorkspaceMembership.INHERITS_DOWN,
-            ).select_related("user").order_by("joined_at")
-        )
+        out[m.workspace_id][m.user_id] = m
+    ancestors = {slug: ws.role_ancestor_slugs() for slug, ws in wss.items()}
+    every = {a for chain in ancestors.values() for a in chain}
+    upstream = list(
+        WorkspaceMembership.objects.filter(
+            workspace_id__in=every, role__in=WorkspaceMembership.INHERITS_DOWN,
+        ).select_related("user").order_by("joined_at")
+    ) if every else []
+    for slug, ws in wss.items():
+        if not ancestors[slug]:
+            continue
+        rows = out[slug]
+        mine_above = set(ancestors[slug])
         best: dict[int, WorkspaceMembership] = {}
         for up in upstream:
+            if up.workspace_id not in mine_above:
+                continue
             held = best.get(up.user_id)
             if held is None or _better(held.role, up.role) != held.role:
                 best[up.user_id] = up
@@ -865,7 +888,7 @@ def effective_memberships(ws, *, include_guests: bool = False) -> list[Workspace
             synthetic.inherited = True
             synthetic.inherited_from = up.workspace_id  # the ancestor the grant lives on
             rows[user_id] = synthetic
-    return list(rows.values())
+    return {slug: list(rows.values()) for slug, rows in out.items()}
 
 
 def member_user_ids(ws) -> set[int]:

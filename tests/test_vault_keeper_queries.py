@@ -88,3 +88,51 @@ def test_the_keeper_route_costs_the_same_however_many_agents_the_box_holds():
     assert n_big == n_small, (n_small, n_big)
     # Measured: 58.
     assert n_big <= 65, n_big
+
+
+def _route_cost(box, client):
+    """Queries of the keeper's two routes, called as a box's owner calls them over HTTP:
+    the request memo, the route's `read_once` blocks and every prime, as on prod."""
+    url = f"/api/harness/runners/{box.pk}/vault-keeper"
+    with CaptureQueriesContext(connection) as q:
+        res = client.get(url)
+    assert res.status_code == 200, res.content
+    n_get, body = len(q), res.json()
+    report = {"refusals": [{"vault": body["agents"][0]["agent"], "user_id": str(box.owner_id),
+                            "reason": "key_changed", "current_jkt": "x"}]}
+    with CaptureQueriesContext(connection) as q:
+        res = client.put(f"{url}/refusals", data=report, content_type="application/json")
+    assert res.status_code == 200, res.content
+    return n_get, len(q), body
+
+
+def test_the_keeper_routes_cost_the_same_however_many_workspaces_vaults_and_licenses():
+    """Prod's shape (`keeper_fleet_across_workspaces`): agents in several workspaces, a
+    workspace vault in each, the box's own runner vault, and a licensed person's private
+    runner per agent. Each agent's roster, each workspace's members, each vault's
+    attachments, members and machines, and each license's caller-list check are read
+    once for all of them, so the routes cost the same at 2 x 3 as at 5 x 4."""
+    from django.test import Client
+
+    from tests.fixtures.keeper_fleet import keeper_fleet_across_workspaces
+    from apps.passkeys.testing import grant_step_up
+
+    def cost(box):
+        c = Client()
+        c.force_login(box.owner)
+        grant_step_up(c)
+        return _route_cost(box, c)
+
+    # Both fleets made first, so each poll reads the same fleet around it.
+    small_box = keeper_fleet_across_workspaces(2, 3, p="s")
+    big_box = keeper_fleet_across_workspaces(5, 4, p="b")
+    get_small, put_small, small = cost(small_box)
+    get_big, put_big, big = cost(big_box)
+    # Every agent's vault and every workspace vault (and the box's own) is listed, and
+    # every agent's delegated token.
+    assert len(small["agents"]) == 2 * 3 + 2 + 1 and len(big["agents"]) == 5 * 4 + 5 + 1
+    assert len(big["delegated"]) == 5 * 4
+    assert (get_big, put_big) == (get_small, put_small)
+    # Measured: GET 89 and PUT 62 queries (456 a poll on prod before, growing with each
+    # agent, workspace and license).
+    assert get_big <= 95 and put_big <= 68, (get_big, put_big)
