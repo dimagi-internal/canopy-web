@@ -407,26 +407,28 @@ describe('UI vocabulary (docs/ui-vocabulary.md)', () => {
       }
       return out
     }
-    const wraps: [string, (t: string) => string][] = [
-      ['a.ts', (t) => `export const s = '${t}'`],
-      ['a.ts', (t) => `export const s = "${t}"`],
-      ['a.ts', (t) => `export const s = \`${t}\``],
-      ['a.ts', (t) => `export const s = \`${t}\${x}tail\``],
-      ['a.ts', (t) => `export const s = \`head\${x}${t}\${y}tail\``],
-      ['a.ts', (t) => `export const s = \`head\${x}${t}\``],
-      ['a.tsx', (t) => `export const A = () => <p>${t}</p>`],
-      ['a.tsx', (t) => `export const A = () => <p>{x}${t}<b /></p>`],
-      ['a.tsx', (t) => `export const A = () => <p>${t}{x}</p>`],
-      ['a.tsx', (t) => `export const A = () => <p title="${t}" />`],
+    // Where a text can sit. `spell`: also spelled with escapes (a quoted string, a template's
+    // head and tail; the other string forms read escapes the same way).
+    const wraps: [string, (t: string) => string, boolean][] = [
+      ['a.ts', (t) => `export const s = '${t}'`, true],
+      ['a.ts', (t) => `export const s = "${t}"`, false],
+      ['a.ts', (t) => `export const s = \`${t}\``, false],
+      ['a.ts', (t) => `export const s = \`${t}\${x}tail\``, true],
+      ['a.ts', (t) => `export const s = \`head\${x}${t}\${y}tail\``, false],
+      ['a.ts', (t) => `export const s = \`head\${x}${t}\``, true],
+      // JSX text and JSX attributes take no escapes.
+      ['a.tsx', (t) => `export const A = () => <p>${t}</p>`, false],
+      ['a.tsx', (t) => `export const A = () => <p>{x}${t}<b /></p>`, false],
+      ['a.tsx', (t) => `export const A = () => <p>${t}{x}</p>`, false],
+      ['a.tsx', (t) => `export const A = () => <p title="${t}" />`, false],
     ]
     // Every form, one per statement, in one file per kind (one parse each, not one per form).
     const forms: Record<string, { code: string; line: number }[]> = { 'a.ts': [], 'a.tsx': [] }
     for (const base of texts) {
       for (const text of variants(base)) {
-        for (const [path, wrap] of wraps) {
-          // Case and escapes are independent: every case as it is, every escape in the doc's own
-          // case. JSX text and JSX attributes take no escapes; they are spelled only as they are.
-          for (const form of path.endsWith('x') || text !== base ? [text] : spellings(text)) {
+        for (const [path, wrap, spell] of wraps) {
+          // Case and escapes are independent: every case as it is, every escape in the doc's own case.
+          for (const form of spell && text === base ? spellings(text) : [text]) {
             const list = forms[path]
             const prev = list[list.length - 1]
             list.push({ code: wrap(form), line: prev ? prev.line + prev.code.split('\n').length : 1 })
