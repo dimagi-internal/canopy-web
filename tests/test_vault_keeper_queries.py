@@ -136,3 +136,29 @@ def test_the_keeper_routes_cost_the_same_however_many_workspaces_vaults_and_lice
     # Measured: GET 89 and PUT 62 queries (456 a poll on prod before, growing with each
     # agent, workspace and license).
     assert get_big <= 95 and put_big <= 68, (get_big, put_big)
+
+
+def test_a_due_rotation_campaign_costs_each_vault_only_its_own_payload():
+    """While a campaign rotation is due on every vault, the keeper's poll carries each
+    vault's wraps and values and marks its item claimed: those are a vault's own (three
+    reads and one write). Its eligibility, policy and live item come from the poll's one
+    shared read, not again per vault (prod's poll read each vault's item twice over)."""
+    from django.test import Client
+
+    from tests.fixtures.keeper_fleet import keeper_fleet_across_workspaces
+    from apps.passkeys.testing import grant_step_up
+
+    def cost(box):
+        c = Client()
+        c.force_login(box.owner)
+        grant_step_up(c)
+        return _route_cost(box, c)
+
+    small_box = keeper_fleet_across_workspaces(2, 3, p="s", rotation_due=True)
+    big_box = keeper_fleet_across_workspaces(5, 4, p="b", rotation_due=True)
+    get_small, put_small, _ = cost(small_box)
+    get_big, put_big, _ = cost(big_box)
+    vaults_small, vaults_big = 2 * 3 + 2 + 1, 5 * 4 + 5 + 1
+    assert put_big == put_small
+    # Measured 5 a vault (wraps, three value reads, the claim). It was ~30 a vault.
+    assert get_big - get_small <= 5 * (vaults_big - vaults_small), (get_small, get_big)

@@ -116,7 +116,7 @@ def work(runner) -> list[dict]:
                     "pins": pins_of(vault), "pins_path": f"{base}/pins",
                     "grant_path": f"{base}/wraps", "withdrawn": withdrawn_of(agent.workspace_id),
                     "successions": successions_of(vault, succ),
-                    "rotate": (_rotation(vault, zk.state(agent, include_values=True), f"{base}/rotate", campaign,
+                    "rotate": (_rotation(vault, zk.state(agent, include_values=True, facts=facts), f"{base}/rotate", campaign,
                                          runner) if due else None)})
     # The agents any held workspace vault serves that anyone signed an endorsement under
     # (one read for all of them; most have none, and each one asked costs its members and

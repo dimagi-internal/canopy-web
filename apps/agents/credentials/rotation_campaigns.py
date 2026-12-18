@@ -382,6 +382,15 @@ def vault_of(store) -> Vault | None:
     return store._vault_row
 
 
+def live_item_of(store) -> RotationItem | None:
+    """`live_item` of the store's vault, read once per store. A caller that read it for many
+    vaults at once (`live_items`, a keeper's poll) sets `store._live_item` first."""
+    if not hasattr(store, "_live_item"):
+        vault = vault_of(store)
+        store._live_item = live_item(vault=vault) if vault is not None else None
+    return store._live_item
+
+
 def floor_of(store) -> dict:
     """The vault's `kem_floor` (`{}`: none), read once per store."""
     cached = getattr(store, "_kem_floor", None)
@@ -398,8 +407,7 @@ def kem_lists(store) -> dict[str, list[str]]:
     the campaign's target, so every client that rotates writes what the campaign allows."""
     out = {p: list(algs) for p, algs in crypto_policy.policy()["kem"].items()}
     floor = floor_of(store)
-    vault = vault_of(store)
-    item = live_item(vault=vault) if vault is not None else None
+    item = live_item_of(store)
     target = (item.campaign.target_policy.get("kem") or {}) if is_due(item) else {}
     for p in out:
         if floor.get(p):
@@ -432,8 +440,7 @@ def refuse_writes(store, what: str) -> None:
 
 def rotation_out(store) -> dict | None:
     """What a client reading the vault is told (`ZkStateOut.rotation`), or None."""
-    vault = vault_of(store)
-    item = live_item(vault=vault) if vault is not None else None
+    item = live_item_of(store)
     if item is None:
         return None
     return {"campaign": str(item.campaign_id), "entry": str(item.pk), "reason": item.campaign.reason,
