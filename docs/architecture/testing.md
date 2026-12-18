@@ -89,8 +89,14 @@ in a fresh random order (`-p randomly`, seed printed at the top of the log). `PY
 splits by whole files before collection, balanced by each file's measured seconds
 (`tests/fixtures/shard_weights.json`); a file with no measurement weighs the median, so a stale
 weights file only skews the balance. When one shard runs well behind the others, refresh the
-weights from a queue run's `backend-junit-*` artifacts with
-`scripts/refresh_test_shard_weights.py`. The job's `--durations` lists what holds a shard up.
+weights from the last green queue runs' `backend-junit-*` artifacts (kept 14 days):
+
+```bash
+uv run python scripts/refresh_test_shard_weights.py --from-ci 10   # needs gh, signed in
+```
+
+Each file weighs the median of its per-run seconds over the runs that ran it, so one slow run
+does not move the plan. The job's `--durations` lists what holds a shard up.
 
 ### Flakes
 
