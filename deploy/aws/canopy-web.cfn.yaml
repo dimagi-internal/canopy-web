@@ -575,9 +575,10 @@ Resources:
             - { Name: CONNECTIONS_SERVER_RSA_KMS_KEY, Value: !Ref ConnectionsServerRsaKmsKey }
             - { Name: CONNECTIONS_SERVER_RSA_SIGN_KMS_KEY, Value: !Ref ConnectionsServerRsaSignKmsKey }
             - { Name: CONNECTIONS_SERVER_STATEMENTS, Value: !Ref ConnectionsServerStatements }
-            # The vault's downgrade guard (vault_engine.downgrade_refused). "true" only once
-            # GET /api/crypto/downgrade-readiness says ready; every deploy applies this value.
-            - { Name: CRYPTO_REFUSE_DOWNGRADE, Value: "false" }
+            # The vault's downgrade guard (vault_engine.downgrade_refused): never a P-256 copy
+            # to a holder with an RSA key. Every active runner's CLI writes RSA (canopy >= 0.2.989);
+            # "false" turns it off again at the next deploy.
+            - { Name: CRYPTO_REFUSE_DOWNGRADE, Value: "true" }
             # Workspace email domains (apps/mail): off until canopy-mail.cfn.yaml is
             # deployed and its Outputs are passed in as the Mail* parameters.
             - { Name: MAIL_ENABLED, Value: !Ref MailEnabled }
