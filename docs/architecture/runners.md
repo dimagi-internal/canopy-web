@@ -217,9 +217,35 @@ makes the agent's user and starts the turn's relay as it in a unit that cannot s
 config or any runner's home; the turn's environment goes to a file only that user can read, which the relay
 removes before it starts anything. The runner reads the turn's folders through an ACL. A runner uses it only
 with `RUNNER_TURN_USERS=1` (`cloud_runner.TURN_USERS`), and `--setup-runners` installs it only on a box whose
-env says so. A spawn the broker refuses runs the turn as the runner's child. Leave it off: the agent's
-worktree, `~/.claude`, plugins, the canopy CLI, gog, the AWS broker and the egress rules belong to the
-runner's user, so every turn falls back.
+env says so. A spawn the broker refuses runs the turn as the runner's child.
+
+What a turn user has (`turn_broker.shared_overlay`, `plugin_share`): its own HOME; the box's shared toolchain
+(below) first on PATH, with a command the runner named by a path in its own home swapped for the shared copy;
+Playwright's shared browsers; and the runner's plugins read-only at the paths the runner has them (its plugin
+cache, plugins' built `node-deps`, uv's Pythons; never `plugins/data/<plugin>/` itself). The plugins come
+through a hard-link farm root makes under `/var/lib/canopy-turns/<runner>/share/`, by `cp -al` run as the
+runner: a mount's source is never a path in the runner's home, where it could swap in a link to another home.
+Still leave it off: the agent's worktree (a turn's cwd must be inside its own folder, and the runner's clones
+are in its home), `~/.claude` (the Claude login and sessions), gog and the egress rules belong to the runner's
+user, so every turn falls back.
+
+### The shared toolchain (`canopy-shared-env`)
+
+Without it every runner user keeps its own uv, gog, Claude Code, ACP adapter, tsx, canopy CLI and Playwright
+browsers (~10 GB a home, the same bytes in each), and a turn user can see none of them.
+`runner/ec2/shared_env.py` (root, a timer) builds them ONCE under `/opt/canopy-shared`, from public sources
+only (release checksums checked), with every package manager and install script run as an unprivileged
+build user (`canopy-shared-build`). Each build is a generation, `gens/<id>/`, made `current` only when whole
+and passing its audit (root-owned, nothing group/other-writable, no setuid, no hard link out of the tree);
+the previous one is kept. Same inputs as `current`: nothing is built. Browsers go in `ms-playwright/` for the
+Playwright versions runners' plugins pin, and root installs the Ubuntu packages they need (`install-deps`'s
+names, run by root's own apt-get). `shared_env.py --check` says what is current and whether it is sound.
+
+On only with `RUNNER_SHARED_ENV=1` in box.env (`cloud_runner.install_shared_env`). Then each runner puts the
+generation's `tools/` (all of it but the canopy CLI, which a runner keeps in step with its own plugin) first
+on PATH, `bootstrap_agents.sh` stops updating a Claude Code of its own, and the runner reads root's
+`/opt/canopy-web` instead of keeping and fetching an updater clone of its own. The copies already in runners'
+homes are left where they are: removing them is the step after a box has run on the shared toolchain.
 
 ## Opted-in projects (`ProjectOptIn`)
 

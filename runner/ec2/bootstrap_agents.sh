@@ -420,6 +420,13 @@ step3_agents() {
 # runner unit's PATH, so this copy shadows the frozen one. Only on drift: an
 # `npm view` is one registry call, an install is ~30s.
 ensure_claude_current() {
+  # On a box with the shared toolchain (RUNNER_SHARED_ENV=1, `shared_env.py`), root keeps
+  # Claude Code current in one read-only copy that is first on this runner's PATH: an
+  # install into ~/.local here would only be a second copy that nothing runs.
+  if [[ -n "${CANOPY_SHARED_TOOLS:-}" && -x "${CANOPY_SHARED_TOOLS}/claude" ]]; then
+    ok "Claude Code $("${CANOPY_SHARED_TOOLS}/claude" --version 2>/dev/null | awk '{print $1}') from the box's shared toolchain"
+    return 0
+  fi
   command -v npm >/dev/null 2>&1 || { warn "npm not on PATH — cannot update Claude Code"; return 0; }
   local latest have
   latest="$(npm view @anthropic-ai/claude-code version 2>/dev/null || true)"

@@ -3645,6 +3645,16 @@ def runner_env(runner: dict, runners: list[dict], box: dict, *, uid: int, locked
         "CANOPY_TURN_ENV_ROOT": str(TURN_ENV_BASE / str(uid)),
     }
     env["CANOPY_EGRESS_PORT"] = str(egress_port(uid))
+    if shared_env_on(box):
+        # The box's root-owned toolchain (`shared_env.py`) goes before ~/.local/bin, for
+        # what it holds (`tools/`: Claude Code, the ACP adapter, tsx, uv, gog), so this
+        # runner stops keeping copies of its own; `bootstrap_agents.sh` stops updating them.
+        # Its canopy CLI is not on this PATH: a runner's CLI tracks its own plugin.
+        env["PATH"] = f"{SHARED_ENV_PREFIX}/current/tools:{env['PATH']}"
+        env["CANOPY_SHARED_TOOLS"] = f"{SHARED_ENV_PREFIX}/current/tools"
+        # And the updater's clone is root's (`--install-runners` makes it readable), not a
+        # copy in every home that only this runner fetches (`ensure_updater_clone`).
+        env["CANOPY_WEB_REPO_DIR"] = CANOPY_WEB_REPO_DIR   # root's own, as root computes this
     if locked:
         # Every tool the runner runs reads these (urllib, git, node, websocket-client);
         # one that ignores them is rejected by CANOPY-EGRESS rather than let out.
@@ -4647,11 +4657,59 @@ def install_turn_broker(box: dict, *, run=subprocess.run) -> bool:
                 TURN_BROKER_DIR.mkdir(mode=0o755, exist_ok=True)
                 (TURN_BROKER_DIR / "turn_broker.py").write_text(got.stdout)
                 os.chmod(TURN_BROKER_DIR / "turn_broker.py", 0o755)
+                # What it reads the box's shared toolchain with, from the same sha (or none).
+                se = _git_root("show", f"{ref}:runner/ec2/shared_env.py", run=run)
+                if se.returncode == 0 and se.stdout.strip():
+                    (TURN_BROKER_DIR / "shared_env.py").write_text(se.stdout)
+                    os.chmod(TURN_BROKER_DIR / "shared_env.py", 0o644)
                 res = run(["/usr/bin/python3", str(TURN_BROKER_DIR / "turn_broker.py"), "--install"],
                           capture_output=True, text=True, timeout=120)
                 return res.returncode == 0
     except Exception as exc:  # noqa: BLE001 — never block a box's setup on the broker
         _log(f"turn broker: not installed ({exc})")
+    return False
+
+
+#: The box's shared toolchain (`shared_env.py`): one root-owned, read-only copy of the
+#: tools every runner and turn user needs, instead of one in every home. Off unless the
+#: box's env says RUNNER_SHARED_ENV=1.
+SHARED_ENV_PREFIX = pathlib.Path(os.environ.get("CANOPY_SHARED_PREFIX", "/opt/canopy-shared"))
+SHARED_ENV_DIR = RUNNER_HOME / "shared-env"
+_ADAPTER_PIN = re.compile(r'^ADAPTER_VERSION = "([0-9][0-9A-Za-z.+-]*)"', re.M)
+
+
+def shared_env_on(box: dict) -> bool:
+    return str(box.get("RUNNER_SHARED_ENV") or "").strip().lower() not in ("", "0", "false", "no")
+
+
+def install_shared_env(box: dict, *, run=subprocess.run) -> bool:
+    """ROOT: `runner/ec2/shared_env.py` at this runner's sha into SHARED_ENV_DIR, with the ACP
+    adapter version that sha pins (`shared_env.json`), then its `--install` (a timer that
+    builds the toolchain under SHARED_ENV_PREFIX). Off, the timer is stopped and the built
+    toolchain left where it is: nothing reads it, and turning it back on needs no rebuild.
+    Never raises: a box without it runs as before."""
+    try:
+        if not shared_env_on(box):
+            run(["systemctl", "disable", "--now", "canopy-shared-env.timer"], capture_output=True)
+            return False
+        if not (pathlib.Path(CANOPY_WEB_REPO_DIR) / ".git").is_dir():
+            return False
+        for ref in _broker_refs(run):
+            got = _git_root("show", f"{ref}:runner/ec2/shared_env.py", run=run)
+            client = _git_root("show", f"{ref}:runner/canopy_acp/canopy_acp/client.py", run=run)
+            pin = _ADAPTER_PIN.search(client.stdout or "") if client.returncode == 0 else None
+            if got.returncode != 0 or not got.stdout.strip() or pin is None:
+                continue
+            SHARED_ENV_DIR.mkdir(mode=0o755, exist_ok=True)
+            (SHARED_ENV_DIR / "shared_env.py").write_text(got.stdout)
+            os.chmod(SHARED_ENV_DIR / "shared_env.py", 0o755)
+            (SHARED_ENV_DIR / "shared_env.json").write_text(json.dumps({"adapter_version": pin.group(1)}) + "\n")
+            os.chmod(SHARED_ENV_DIR / "shared_env.json", 0o644)
+            res = run(["/usr/bin/python3", str(SHARED_ENV_DIR / "shared_env.py"), "--install"],
+                      capture_output=True, text=True, timeout=120)
+            return res.returncode == 0
+    except Exception as exc:  # noqa: BLE001 — never block a box's setup on the shared toolchain
+        _log(f"shared env: not installed ({exc})")
     return False
 
 
@@ -9499,8 +9557,8 @@ def _guard_shared_clone(repo_dir: pathlib.Path) -> None:
     """Refuse commits, and worktrees, in a clone turns can find but must not work in. Its
     hooks are its own: worktrees come from WORK_DIR/repos/.clones, never from here."""
     hooks = repo_dir / ".git" / "hooks"
-    if not hooks.is_dir():
-        return
+    if not hooks.is_dir() or not os.access(hooks, os.W_OK):
+        return   # none, or root's read-only clone, which no turn can commit in anyway
     try:
         for name, body in (("pre-commit", _SHARED_CLONE_HOOK), ("post-checkout", _SHARED_CLONE_WORKTREE_HOOK)):
             hook = hooks / name
@@ -10973,6 +11031,11 @@ def ensure_updater_clone() -> bool:
     stay on its build-day code while looking current enough. Reported as
     the `updater_clone` check, so a box that cannot update says so."""
     repo = pathlib.Path(CANOPY_WEB_REPO_DIR)
+    if (repo / ".git").is_dir() and not os.access(repo / ".git", os.W_OK):
+        # Root's clone, read-only to this runner (a box with the shared toolchain points its
+        # runners at it, `runner_env`): the box's updater moves it, and no runner keeps one.
+        _set_check("updater_clone", "ok", f"{repo} (the box's, kept current by its updater)")
+        return True
     if (repo / ".git").is_dir():
         # Move origin/main, which is what the shim runs (as root, on a box of
         # several runners): only refs/heads/main, by an explicit refspec. The
@@ -18039,6 +18102,7 @@ def _runners_cli(argv: list[str]) -> int:
                                                 for u, on in sorted(applied.items())))
         _log("setup-runners: " + ", ".join(f"{u['id']} ({u['user']}, {u['name']})" for u in runners))
         install_aws_broker()
+        install_shared_env(box)
         install_turn_broker(box)
         enable_sysstat()
         # A runner added to Runners later: start it, and pair it.
