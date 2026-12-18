@@ -187,19 +187,36 @@ def _stored_or_409(agent: Agent) -> None:
                            detail="Its definition is its git repository.", members={"error": "not_stored"})
 
 
-def _authoring_turn(request: HttpRequest) -> Turn | None:
+def _authoring_turn(request: HttpRequest, agent: Agent) -> Turn | None:
     """The turn a request says it comes from: `X-Canopy-Parent-Turn` (the canopy CLI's),
-    `X-Canopy-Turn-Id`, or the turn a turn's own token was issued for."""
+    `X-Canopy-Turn-Id`, or the turn a turn's own token was issued for.
+
+    The headers are the caller's say-so, so a turn they name counts only when it is the
+    caller's to name: a turn of the agent being edited, of an agent whose login is the
+    caller, or of an agent in one of the caller's workspaces. Any other id is ignored, so
+    a draft is never stamped with a stranger's turn. The token's own turn is canopy's word."""
+    issued = str((getattr(request, "auth_credential", None) or {}).get("turn_id") or "").strip()
     candidates = [((request_context.current().get("parent") or {}).get("turn") or ""),
-                  request.META.get(acting_person.TURN_HEADER, ""),
-                  str((getattr(request, "auth_credential", None) or {}).get("turn_id") or "")]
+                  request.META.get(acting_person.TURN_HEADER, ""), issued]
+    member_slugs: set[str] | None = None
     for raw in candidates:
         try:
             tid = uuid.UUID(str(raw).strip())
         except ValueError:
             continue
-        turn = Turn.objects.filter(pk=tid).first()
-        if turn is not None:
+        turn = Turn.objects.select_related("agent").filter(pk=tid).first()
+        if turn is None:
+            continue
+        if str(tid) == issued or turn.agent_id == agent.pk:
+            return turn
+        owner = turn.agent
+        if owner is None:
+            continue
+        if owner.user_id is not None and owner.user_id == request.user.pk:
+            return turn
+        if member_slugs is None:
+            member_slugs = set(wsvc.request_member_slugs(request))
+        if owner.workspace_id in member_slugs:
             return turn
     return None
 
@@ -507,7 +524,7 @@ def draft_agent_definition(request: HttpRequest, slug: str, payload: DefinitionD
     try:
         rev = services.create_draft(agent, base=payload.base, changes=changes, message=payload.message,
                                     by=request.user, by_agent=by_agent,
-                                    turn=_authoring_turn(request) if by_agent else None,
+                                    turn=_authoring_turn(request, agent) if by_agent else None,
                                     asks_approval=by_agent and isinstance(admin_agent, str))
     except services.Refused as exc:
         raise _problem(exc) from None
