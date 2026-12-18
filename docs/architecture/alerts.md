@@ -125,6 +125,27 @@ Home must not become a list people learn to ignore. Each rule is code or a test:
   or a person holds it. Handing any alert to a person notifies that person once,
   whatever its severity (`alerts._assign`).
 
+## Notices, not alerts
+
+An alert is a problem with a closing action. A message that reports something that
+went as intended, with nothing to fix in the usual case, is a **notice**. It stays
+outside this system, because an alert raised every time would only ever be dismissed.
+These are notices on purpose. Each names why:
+
+- **A keeper granted someone a vault's key** (`vault_keeper._announce`): the keeper
+  carries out a membership an owner, an admin or a link rule already made. Its managers
+  are told so nobody gets a vault unheard. A wrong grant is undone the way any wrong
+  membership is (remove them, change the key), not from an alert.
+- **An admission rule rejected a turn** (`admission/notices._owner_notice`): a rule a
+  workspace admin set did what it says, once per message. The work it owes is the
+  "Waiting on you" review ask it parks on the board (a task, see above), recorded as an
+  `AdmissionNotice`. The email tells that person the ask is there.
+- **A runner refresh finished** (`runner_refresh.finished`). A refresh that never
+  finishes is the `runner_refresh` alert.
+- **A Claude usage cap or an API-key fallback** (`credential_notify`): it recovers by
+  itself or is only informational, so it is under the raise bar.
+- **A runner invitation** (`device_key_notify.notify_invitation`): a message to a person.
+
 ## Read API
 
 `apps/attention/alerts_api.py` (`list_alerts`, `act_on_alert`, `undismiss_alert`,
