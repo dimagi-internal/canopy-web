@@ -7416,6 +7416,54 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/workspaces/{slug}/test-people/{user_id}/google": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Connect an adopted test account's own Google account to the agent that manages it
+         * @description The agent that manages an ADOPTED test account starts that account's own Google sign-in for
+         *     itself, with no person: `google-delegated-<account>`, sealed only to the cloud runners that run
+         *     the agent, in force while the account is still its adopted test account (released or lapsed: it
+         *     stops, and release deletes it). It adds nothing to what the agent already holds: the account's
+         *     canopy token is in its vault. `services` defaults to `["gmail"]`.
+         *
+         *     Poll `GET .../google/{mint_id}` until `authorize_url` is set, open it in a browser that is NOT
+         *     signed in to canopy as anyone else, and sign in to Google as the test account; Google returns to
+         *     canopy and the runner finishes. 409 `no_mint_runner` when no cloud runner that runs the agent is online.
+         */
+        readonly post: operations["start_test_account_google"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspaces/{slug}/test-people/{user_id}/google/{mint_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * How connecting an adopted test account's Google account is going
+         * @description `status`, `authorize_url` and, once it ends, `outcome` — never a code or a token.
+         */
+        readonly get: operations["get_test_account_google"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/agents/{slug}/syncs/": {
         readonly parameters: {
             readonly query?: never;
@@ -37402,6 +37450,86 @@ export interface components {
             /** Expires In Days */
             readonly expires_in_days?: number | null;
         };
+        /**
+         * GoogleMintOut
+         * @description One "Connect Google mailbox" sign-in, as the person waiting on it sees it.
+         *
+         *     `status`: `requested` (the runner is preparing the link), `awaiting` (open
+         *     `authorize_url` with a top-level navigation), `completing` (Google answered; the
+         *     runner is finishing), `done` or `failed`. `outcome` is how it ended (ok, denied,
+         *     wrong-account, …). Never a code or a token: the token is exchanged and encrypted
+         *     on the runner, and canopy never holds it.
+         */
+        readonly GoogleMintOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            readonly status: "requested" | "awaiting" | "completing" | "done" | "failed";
+            /**
+             * Outcome
+             * @default
+             */
+            readonly outcome: string;
+            /**
+             * Authorize Url
+             * @default
+             */
+            readonly authorize_url: string;
+            /**
+             * Runner
+             * @default
+             */
+            readonly runner: string;
+            /**
+             * Account
+             * @default
+             */
+            readonly account: string;
+            /**
+             * Expected Account
+             * @default
+             */
+            readonly expected_account: string;
+            /**
+             * Delegated
+             * @default false
+             */
+            readonly delegated: boolean;
+            /**
+             * Session Minutes
+             * @default 0
+             */
+            readonly session_minutes: number;
+            /**
+             * Detail
+             * @default
+             */
+            readonly detail: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            readonly updated_at: string;
+        };
+        /**
+         * TestAccountGoogleIn
+         * @description Which Google services an adopted test account's sign-in grants its managing agent.
+         */
+        readonly TestAccountGoogleIn: {
+            /** Services */
+            readonly services?: readonly string[];
+        };
         /** AgentSyncOut */
         readonly AgentSyncOut: {
             /** Id */
@@ -41365,78 +41493,6 @@ export interface components {
              * @default
              */
             readonly holder: string;
-        };
-        /**
-         * GoogleMintOut
-         * @description One "Connect Google mailbox" sign-in, as the person waiting on it sees it.
-         *
-         *     `status`: `requested` (the runner is preparing the link), `awaiting` (open
-         *     `authorize_url` with a top-level navigation), `completing` (Google answered; the
-         *     runner is finishing), `done` or `failed`. `outcome` is how it ended (ok, denied,
-         *     wrong-account, …). Never a code or a token: the token is exchanged and encrypted
-         *     on the runner, and canopy never holds it.
-         */
-        readonly GoogleMintOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            readonly id: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            readonly status: "requested" | "awaiting" | "completing" | "done" | "failed";
-            /**
-             * Outcome
-             * @default
-             */
-            readonly outcome: string;
-            /**
-             * Authorize Url
-             * @default
-             */
-            readonly authorize_url: string;
-            /**
-             * Runner
-             * @default
-             */
-            readonly runner: string;
-            /**
-             * Account
-             * @default
-             */
-            readonly account: string;
-            /**
-             * Expected Account
-             * @default
-             */
-            readonly expected_account: string;
-            /**
-             * Delegated
-             * @default false
-             */
-            readonly delegated: boolean;
-            /**
-             * Session Minutes
-             * @default 0
-             */
-            readonly session_minutes: number;
-            /**
-             * Detail
-             * @default
-             */
-            readonly detail: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            readonly created_at: string;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            readonly updated_at: string;
         };
         /** GoogleMintStartIn */
         readonly GoogleMintStartIn: {
@@ -76125,6 +76181,57 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    readonly start_test_account_google: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly user_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["TestAccountGoogleIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["GoogleMintOut"];
+                };
+            };
+        };
+    };
+    readonly get_test_account_google: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+                readonly user_id: number;
+                readonly mint_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["GoogleMintOut"];
+                };
             };
         };
     };
