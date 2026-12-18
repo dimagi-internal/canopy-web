@@ -261,10 +261,19 @@ def serving_facts(agents):
     """`routing.ServingFacts` over every runner not retired, for asking
     `keys_for_agent` (or the setup checklist) of many agents with one read of
     the fleet."""
+    from apps.agents.credentials.vault_members import read_once_memo  # noqa: PLC0415 — agents imports harness
+
     from .routing import ServingFacts
 
-    runners = (Runner.objects.exclude(status=Runner.RETIRED)
-               .select_related("owner").prefetch_related("declared_flags", "enrollments"))
+    # Inside `read_once` (a keeper's poll builds several of these, one per set of agents)
+    # the fleet is read once: its runners, flags, enrollments and machines come primed.
+    memo = read_once_memo()
+    runners = memo.get("serving-runners") if memo is not None else None
+    if runners is None:
+        runners = list(Runner.objects.exclude(status=Runner.RETIRED)
+                       .select_related("owner").prefetch_related("declared_flags", "enrollments"))
+        if memo is not None:
+            memo["serving-runners"] = runners
     return ServingFacts(runners, agents)
 
 
