@@ -25,6 +25,13 @@ updates:
       - dependency-name: "*"
     allow:
       - dependency-name: "canopy-agent-factory"
+    # A release waits out a cooldown before Dependabot proposes it, so a compromised
+    # version is usually yanked first. Our own package is exempt: it ships from
+    # dimagi-internal/canopy, and waiting on it would only slow us down.
+    cooldown:
+      default-days: 7
+      exclude:
+        - "canopy-agent-factory"
     commit-message:
       prefix: "deps"
     labels:
@@ -42,6 +49,9 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+    # A new action release waits a week before it is proposed (see the uv entry).
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "ci"
     labels:
@@ -63,6 +73,9 @@ updates:
     groups:
       base-images:
         patterns: ["*"]
+    # Shorter than the others: a new digest is mostly Debian security fixes.
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "deps"
     labels:

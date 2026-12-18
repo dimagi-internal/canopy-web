@@ -79,7 +79,7 @@ jobs:
       built_at: ${{ steps.p.outputs.built_at }}
       publish: ${{ steps.p.outputs.publish }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # `git log -1 -- <paths>` needs real history (see deploy-labs.yml).
           fetch-depth: 0
@@ -126,7 +126,7 @@ jobs:
       APPLE_API_KEY_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_API_KEY_ID || '' }}
       APPLE_API_ISSUER_ID: ${{ github.event_name != 'pull_request' && secrets.APPLE_API_ISSUER_ID || '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Install uv
@@ -150,7 +150,7 @@ jobs:
             cat "$RUNNER_TEMP/dist/macos-${{ matrix.arch }}.json"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: runner-macos-${{ matrix.arch }}
           path: |
@@ -178,7 +178,7 @@ jobs:
       TRUSTED_SIGNING_ACCOUNT: ${{ github.event_name != 'pull_request' && secrets.TRUSTED_SIGNING_ACCOUNT || '' }}
       TRUSTED_SIGNING_PROFILE: ${{ github.event_name != 'pull_request' && secrets.TRUSTED_SIGNING_PROFILE || '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Install uv
@@ -258,7 +258,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "### Windows x86_64`n``````json`n$(Get-Content "$env:RUNNER_TEMP\dist\windows-x86_64.json" -Raw)``````" >> $env:GITHUB_STEP_SUMMARY
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: runner-windows-x86_64
           path: |
@@ -283,8 +283,8 @@ jobs:
           - arch: x86_64
             runner: macos-15-intel
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: runner-macos-${{ matrix.arch }}
           path: ${{ runner.temp }}/dist
@@ -300,8 +300,8 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: runner-windows-x86_64
           path: ${{ runner.temp }}/dist
@@ -339,15 +339,15 @@ jobs:
       MACOS_OK: ${{ needs.smoke-macos.result == 'success' }}
       WINDOWS_OK: ${{ needs.smoke-windows.result == 'success' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Only what passed its smoke test is downloaded, so only that is uploaded.
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: env.MACOS_OK == 'true'
         with:
           pattern: runner-macos-*
           path: dist
           merge-multiple: true
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: env.WINDOWS_OK == 'true'
         with:
           pattern: runner-windows-*

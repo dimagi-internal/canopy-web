@@ -68,7 +68,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       publish: ${{ steps.v.outputs.publish }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: v
         run: |
           v=$(node -p "require('./frontend/packages/canopy-client/package.json').version")
@@ -92,8 +92,8 @@ jobs:
       contents: write   # the release tag
       id-token: write   # required for OIDC Trusted Publishing
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
@@ -112,7 +112,7 @@ jobs:
       - name: Install workspace + test
         working-directory: frontend
         run: |
-          npm ci
+          npm ci --ignore-scripts
           npx vitest run packages/canopy-client
 
       # Publish the BUILD, not the source. 0.1.0 shipped raw TypeScript and
