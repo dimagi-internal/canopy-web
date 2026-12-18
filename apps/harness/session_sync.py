@@ -666,15 +666,19 @@ def stamp_turn_session(turn_id, runner: Runner, session_key: str) -> bool:
     return stamped
 
 
-@transaction.atomic
+#: `_title_is_derived`'s `opening` when the caller has not read it: read it here.
+_UNREAD = object()
 
-def _title_is_derived(session, thread_key: str) -> bool:
+
+def _title_is_derived(session, thread_key: str, opening=_UNREAD) -> bool:
     """True when a session's title was generated rather than chosen by a human.
 
     Generated titles are safe to replace with the emdash task name; a title
     somebody typed is not. Two generators exist: `_thread_session`'s raw
     thread_key fallback, and `autotitle.maybe_autotitle`, which names a session
-    after the first message a person typed (`autotitle.title_from`).
+    after the first message a person typed (`autotitle.title_from`). `opening` is
+    that message's text when the caller read it for a whole report
+    (`_openings_of`), None when there is none.
     """
     from apps.canopy_sessions.autotitle import title_from  # noqa: PLC0415 — cycle: autotitle -> transcript_read -> harness
     from apps.canopy_sessions.transcript_read import first_typed  # noqa: PLC0415 — cycle: transcript_read -> harness
@@ -682,10 +686,30 @@ def _title_is_derived(session, thread_key: str) -> bool:
     title = (session.title or "").strip()
     if not title or title == thread_key:
         return True
-    first = first_typed(session)
-    if first is None or not first.plaintext:
+    if opening is _UNREAD:
+        first = first_typed(session)
+        opening = first.plaintext if first is not None else None
+    if not opening:
         return False
-    return title == title_from(first.plaintext)
+    return title == title_from(opening)
+
+
+def _openings_of(candidates) -> dict | None:
+    """The first typed message's text of each candidate session whose title differs from
+    its task (the only ones the report's retitle check reads), in ONE query — not one
+    per session per ~10s report. None if that read fails: the loop then reads per row."""
+    from apps.canopy_sessions.transcript_read import with_opening  # noqa: PLC0415 — cycle: transcript_read -> harness
+
+    ids = [b.session_id for (task, _), b in candidates.items()
+           if b.session.content_deleted_at is None and b.session.title != task[:200]]
+    if not ids:
+        return {}
+    try:
+        with transaction.atomic():
+            return dict(with_opening(Session.objects.filter(pk__in=ids)).values_list("pk", "_opening"))
+    except Exception:  # noqa: BLE001 — a title must never cost liveness
+        logger.warning("could not read openings for a report's retitle check", exc_info=True)
+        return None
 
 
 def _reported_project(s) -> str:
@@ -1068,6 +1092,7 @@ def replace_reported_sessions(
                         .filter(Q(runner=runner) | host_match_all)
                         .order_by("pk")):
                 candidates.setdefault((row.session_key, row.emdash_project), row)
+        openings = _openings_of(candidates)
         for s in deduped:
             # Find this runner's binding for the task WITHOUT depending on the live
             # `runner` FK — the clear step below nulls it for anything that fell off the
@@ -1172,11 +1197,21 @@ def replace_reported_sessions(
                 # retitle failure from rolling the whole report back.
                 # The cheap comparison first: in the steady state the title already
                 # IS the task name, and `_title_is_derived` reads a message to decide.
+                # The opening was read for the whole report (`_openings_of`); only a
+                # retitle that will happen takes a savepoint.
                 try:
                     if (binding.session.content_deleted_at is None
                             and binding.session.title != s.emdash_task[:200]):
-                        with transaction.atomic():
-                            if _title_is_derived(binding.session, binding.thread_key or ""):
+                        opening = (openings.get(binding.session_id, _UNREAD)
+                                   if openings is not None else _UNREAD)
+                        if opening is _UNREAD:
+                            with transaction.atomic():
+                                derived = _title_is_derived(binding.session, binding.thread_key or "")
+                        else:
+                            derived = _title_is_derived(binding.session, binding.thread_key or "",
+                                                        opening=opening)
+                        if derived:
+                            with transaction.atomic():
                                 binding.session.title = s.emdash_task[:200]
                                 binding.session.save(update_fields=["title"])
                 except Exception:  # noqa: BLE001 — a title must never cost liveness
