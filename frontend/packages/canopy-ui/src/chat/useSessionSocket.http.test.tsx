@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, renderHook } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useSessionSocket } from './useSessionSocket'
@@ -84,12 +84,12 @@ describe('sending over HTTP', () => {
   it('a failed send puts the words back and says why', async () => {
     const { hook } = contact(vi.fn().mockRejectedValue(new Error('canopy said 429')))
     act(() => hook.result.current.updateDraft('keep me'))
-    await act(async () => {
+    act(() => {
       hook.result.current.sendChat()
-      await Promise.resolve()
     })
+    // The refusal lands when the POST answers, which is not the next microtask.
+    await waitFor(() => expect(hook.result.current.lastError).toBe('canopy said 429'))
     expect(hook.result.current.state.active_draft?.body).toBe('keep me')
-    expect(hook.result.current.lastError).toBe('canopy said 429')
     expect(hook.result.current.awaitingReply).toBe(false)
   })
 

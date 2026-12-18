@@ -168,6 +168,31 @@ describe("a conversation confined to its caller, opened by someone who has the w
     expect(panelProps.putBack?.text).toBe('look')
   })
 
+  it('keeps the label and its one action while it asks again, instead of flickering to a composer that writes here', async () => {
+    // The preview answers first; the session's details land after it, which changes what the
+    // preview is asked against (your role), so it is asked again. Until that answer lands the page
+    // must still say whose conversation this is, and a send must still start a session of your own.
+    let sessionArrives!: (s: typeof SESSION) => void
+    getSession.mockReturnValue(new Promise((resolve) => { sessionArrives = resolve }))
+    const reasked: Array<(v: typeof CALLERS) => void> = []
+    getSessionContext.mockResolvedValueOnce(CALLERS)
+      .mockImplementation(() => new Promise((resolve) => { reasked.push(resolve) }))
+    continueSession.mockResolvedValue({ id: 's2', workspace: 'w1' })
+    pageWithSessions()
+    await screen.findByTestId('caller-conversation-label')
+    expect(panelProps.sendAs?.label).toBe('Work on this myself')
+
+    await act(async () => sessionArrives(SESSION))
+    await waitFor(() => expect(reasked).toHaveLength(1))
+    expect(screen.getByTestId('caller-conversation-label')).toBeTruthy()
+    expect(panelProps.sendAs?.label).toBe('Work on this myself')
+    expect(screen.queryByTestId('composer-refusal')).toBeNull()
+    act(() => panelProps.onSend?.('look'))
+    await screen.findByText('opened')
+    expect(continueSession).toHaveBeenCalledWith('s1', 'look')
+    expect(sendChat).not.toHaveBeenCalled()
+  })
+
   it('a page that was out of date learns it from the refused send, and keeps the words', async () => {
     getSessionContext.mockResolvedValue(ALLOWED)
     pageWithSessions()

@@ -720,12 +720,12 @@ jobs:
       # The slow-runner model (docs/architecture/testing.md § Frontend tests) on the test
       # files this PR adds or edits: every mocked API answers 300 ms late, so a test that
       # races a busy component fails here every time instead of once in fifty merge-queue
-      # runs. Warnings on the PR, never a failure: a check that is only ordered by microtasks
-      # with instant mocks trips the model too, and a whole-suite run trips it in a dozen
-      # files that race nothing (testing.md says why and what to do with a warning).
-      - name: Vitest slow-runner model (test files this PR changed; warns, never blocks)
+      # runs. It BLOCKS: the whole suite passes under the model (December 2026, three
+      # whole-suite runs in a row), so a failure here is the PR's own test racing something
+      # (or only microtask-ordered, which `waitFor` fixes as cheaply). Each failing test is
+      # also a PR annotation and a line in the job summary.
+      - name: Vitest slow-runner model (test files this PR changed)
         if: steps.changed.outputs.mode == 'related'
-        continue-on-error: true
         timeout-minutes: 4
         working-directory: frontend
         env:
@@ -740,9 +740,10 @@ jobs:
             echo "::notice::$(echo $TESTS | wc -w) test files changed; the slow-runner model runs on 40 or fewer. Run it locally: VITEST_SLOW_MOCKS_MS=300 npx vitest run <files>"
             exit 0
           fi
+          status=0
           npx vitest run --passWithNoTests --reporter=default --reporter=json \
-            --outputFile.json=slow-mocks.json $TESTS || true
-          [ -f slow-mocks.json ] || { echo "::warning::The slow-runner run wrote no report."; exit 0; }
+            --outputFile.json=slow-mocks.json $TESTS || status=$?
+          [ -f slow-mocks.json ] || { echo "::error::The slow-runner run wrote no report."; exit 1; }
           python3 - <<'PY'
           import json, os
           report = json.load(open("slow-mocks.json"))
@@ -752,7 +753,7 @@ jobs:
           if not failed:
               lines.append("Every changed test file passes with every mock answering 300 ms late.")
           for path, name in failed:
-              print(f"::warning file=frontend/{path},title=Fails only when mocks answer late::{name}: "
+              print(f"::error file=frontend/{path},title=Fails when mocks answer late::{name}: "
                     "passes with instant mocks, fails when they answer 300 ms late. Usually a race "
                     "with a busy component (wait for what the person would see, not the mock call); "
                     "see docs/architecture/testing.md, Frontend tests.")
@@ -760,6 +761,7 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
               out.write("\n".join(lines) + "\n")
           PY
+          exit $status
 
       # Scans every source file, so `vitest related` never selects it.
       - name: Vitest (design-token ratchet)

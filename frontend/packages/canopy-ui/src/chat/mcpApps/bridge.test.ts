@@ -46,6 +46,15 @@ function setup(opts: { canAct?: boolean; handlers?: Partial<AppBridgeHandlers>;
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
+/** The bridge's answer to request `id`, once it has sent one: a request that reaches the host
+ *  is answered when the host's handler settles, which is not always by the next macrotask. */
+const answer = (sent: Sent[], id: number) =>
+  vi.waitFor(() => {
+    const found = sent.find((m) => m.id === id);
+    expect(found).toBeDefined();
+    return found!;
+  });
+
 afterEach(() => {
   document.body.innerHTML = "";
   vi.restoreAllMocks();
@@ -104,9 +113,9 @@ describe("AppBridge", () => {
     const { sent, handlers, fromProxy } = setup();
     fromProxy({ jsonrpc: "2.0", id: 7, method: "tools/call",
                 params: { name: "workflow_action_preview_view", arguments: { run_id: 5 } } });
-    await flush();
+    expect(await answer(sent, 7)).toMatchObject({ id: 7, result: { isError: false } });
     expect(handlers.callTool).toHaveBeenCalledWith("workflow_action_preview_view", { run_id: 5 });
-    expect(sent[0]).toMatchObject({ id: 7, result: { isError: false } });
+    expect(sent).toHaveLength(1);
   });
 
   it("a viewer who may not act gets no serverTools and every act refused", async () => {
@@ -156,10 +165,9 @@ describe("AppBridge", () => {
     const { sent, fromProxy } = setup({ handlers: { requestDisplayMode } });
     fromProxy({ jsonrpc: "2.0", id: 1, method: "ui/request-display-mode", params: { mode: "fullscreen" } });
     fromProxy({ jsonrpc: "2.0", id: 2, method: "ui/request-display-mode", params: { mode: "pip" } });
-    await flush();
+    expect(await answer(sent, 1)).toMatchObject({ result: { mode: "fullscreen" } });
+    expect(await answer(sent, 2)).toMatchObject({ result: { mode: "inline" } });
     expect(requestDisplayMode).toHaveBeenCalledWith("fullscreen");
-    expect(sent.find((m) => m.id === 1)).toMatchObject({ result: { mode: "fullscreen" } });
-    expect(sent.find((m) => m.id === 2)).toMatchObject({ result: { mode: "inline" } });
   });
 
   it("tells an initialized View its host context changed, and nothing before", async () => {
@@ -211,9 +219,8 @@ describe("AppBridge", () => {
     expect(bridge.hostCapabilities().serverResources).toEqual({ subscribe: true });
     // Before the View is initialized nothing is relayed, subscribed or not.
     fromProxy({ jsonrpc: "2.0", id: 1, method: "resources/subscribe", params: { uri: "labs-result://r1" } });
-    await flush();
+    expect(await answer(sent, 1)).toMatchObject({ result: {} });
     expect(subscribeResource).toHaveBeenCalledWith("labs-result://r1");
-    expect(sent.find((m) => m.id === 1)).toMatchObject({ result: {} });
     bridge.notifyResourceUpdated("labs-result://r1");
     expect(sent.some((m) => m.method === "notifications/resources/updated")).toBe(false);
 
@@ -225,7 +232,7 @@ describe("AppBridge", () => {
                                params: { uri: "labs-result://r1" } }]);
 
     fromProxy({ jsonrpc: "2.0", id: 2, method: "resources/unsubscribe", params: { uri: "labs-result://r1" } });
-    await flush();
+    await answer(sent, 2);
     expect(unsubscribeResource).toHaveBeenCalledWith("labs-result://r1");
     expect(bridge.subscriptions()).toEqual([]);
     bridge.notifyResourceUpdated("labs-result://r1");

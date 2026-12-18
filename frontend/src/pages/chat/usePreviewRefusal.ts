@@ -15,27 +15,34 @@ export type PreviewRefusal = RefusalWords & { caller: string }
  * read. A failed read never blocks the composer: the server still decides on send.
  *
  * `refresh` re-asks when something that could change the answer changes (your role here,
- * the session's content, its CLI).
+ * the session's content, its CLI). While it re-asks, the last answer for this session stays:
+ * clearing it first made the page flicker whenever the session's details landed after the
+ * preview — the refusal notice and a caller's read-only label
+ * went away for a round trip, leaving an open composer that sent into the conversation the
+ * preview had just said you could not write in. A different session starts with no answer.
  */
 export function usePreviewRefusal(sessionId: string | undefined, refresh: unknown): PreviewRefusal | null {
-  const [refusal, setRefusal] = useState<PreviewRefusal | null>(null)
+  const [answer, setAnswer] = useState<{ sessionId: string; refusal: PreviewRefusal | null } | null>(null)
   useEffect(() => {
-    setRefusal(null)
     if (!sessionId) return
     let cancelled = false
     getSessionContext(sessionId)
       .then((out) => {
         if (cancelled) return
         const ctx = out.turn_context
-        setRefusal(ctx && ctx.access === 'refused' && ctx.refusal
-          ? { ...ctx.refusal, caller: out.session_context?.caller ?? '' } : null)
+        setAnswer({
+          sessionId,
+          refusal: ctx && ctx.access === 'refused' && ctx.refusal
+            ? { ...ctx.refusal, caller: out.session_context?.caller ?? '' } : null,
+        })
       })
       .catch(() => {
-        /* the server decides on send; a preview that could not be read refuses nothing */
+        // The server decides on send; a preview that could not be read refuses nothing.
+        if (!cancelled) setAnswer({ sessionId, refusal: null })
       })
     return () => {
       cancelled = true
     }
   }, [sessionId, refresh])
-  return refusal
+  return answer && answer.sessionId === sessionId ? answer.refusal : null
 }

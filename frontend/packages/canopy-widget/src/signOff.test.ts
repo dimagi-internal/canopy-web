@@ -48,7 +48,12 @@ describe('canopy.signOff', () => {
   it('hands the frame a token from the host on ready, to canopy only', async () => {
     const { fromFrame, posted } = harness()
     await fromFrame({ source: SOURCE, type: 'ready' })
-    const init = posted.find((p) => p.message.type === 'init')!
+    // The host mints before it answers, so init comes once the mint settles.
+    const init = await vi.waitFor(() => {
+      const found = posted.find((p) => p.message.type === 'init')
+      expect(found).toBeDefined()
+      return found!
+    })
     expect(init.message.token).toBe('frame-tok')
     expect(init.targetOrigin).toBe(CANOPY)
     const [, request] = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
