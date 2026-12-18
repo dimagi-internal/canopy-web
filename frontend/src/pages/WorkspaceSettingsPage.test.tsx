@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
+import { Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { WorkspaceOut } from '@/api/workspaces'
 import { makeWorkspace } from '@/testing/factories'
-import { renderApp } from '@/testing/render'
+import { renderApp, renderWithRouter } from '@/testing/render'
 
 const role: { current: string; kind: WorkspaceOut['kind'] } = { current: 'owner', kind: 'workspace' }
 
@@ -134,25 +134,23 @@ describe('SettingsRedirect', () => {
     ['/w/connect/inbound', 'inbound', '/w/connect/settings/inbound'],
     ['/w/connect/host-sites', 'host-sites', '/w/connect/settings/host-sites'],
   ])('sends %s to its section', (from, to, expected) => {
-    render(
-      <MemoryRouter initialEntries={[from]}>
-        <Routes>
-          <Route path={`/w/:workspace/${to}`} element={<SettingsRedirect to={to} />} />
-          <Route path="/w/:workspace/settings/*" element={<Where />} />
-        </Routes>
-      </MemoryRouter>,
+    renderWithRouter(
+      <Routes>
+        <Route path={`/w/:workspace/${to}`} element={<SettingsRedirect to={to} />} />
+        <Route path="/w/:workspace/settings/*" element={<Where />} />
+      </Routes>,
+      { at: from },
     )
     expect(screen.getByTestId('where').textContent).toBe(expected)
   })
 
   it('carries the query across, since a link can arrive with one', () => {
-    render(
-      <MemoryRouter initialEntries={['/w/connect/inbound?mailbox=ace']}>
-        <Routes>
-          <Route path="/w/:workspace/inbound" element={<SettingsRedirect to="inbound" />} />
-          <Route path="/w/:workspace/settings/*" element={<Where />} />
-        </Routes>
-      </MemoryRouter>,
+    renderWithRouter(
+      <Routes>
+        <Route path="/w/:workspace/inbound" element={<SettingsRedirect to="inbound" />} />
+        <Route path="/w/:workspace/settings/*" element={<Where />} />
+      </Routes>,
+      { at: '/w/connect/inbound?mailbox=ace' },
     )
     expect(screen.getByTestId('where').textContent).toBe('/w/connect/settings/inbound?mailbox=ace')
   })

@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { makeMe, makeWorkspace } from '@/testing/factories'
-import { renderApp } from '@/testing/render'
+import { renderApp, renderWithRouter } from '@/testing/render'
 
 const m = vi.hoisted(() => ({
   listAgentConnections: vi.fn(),
@@ -288,22 +287,14 @@ describe('AgentConnectionsPanel', () => {
 
   it('never prints query-string text it does not know', async () => {
     m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [] })
-    render(
-      <MemoryRouter initialEntries={['/x?connection=%3Cb%3Eevil&status=error&reason=Send%20money']}>
-        <AgentConnectionsPanel />
-      </MemoryRouter>,
-    )
+    renderWithRouter(<AgentConnectionsPanel />, { at: '/x?connection=%3Cb%3Eevil&status=error&reason=Send%20money' })
     expect(await screen.findByText('Connecting the service failed. Try again.')).toBeTruthy()
     expect(screen.queryByText(/evil|money/)).toBeNull()
   })
 
   it('names the wrong_account refusal (an admin signed in as themselves for the agent)', async () => {
     m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [] })
-    render(
-      <MemoryRouter initialEntries={['/x?connection=salesforce&status=error&reason=wrong_account']}>
-        <AgentConnectionsPanel />
-      </MemoryRouter>,
-    )
+    renderWithRouter(<AgentConnectionsPanel />, { at: '/x?connection=salesforce&status=error&reason=wrong_account' })
     expect(await screen.findByText(/^Salesforce was signed in with an account this connection may not use — sign in as the agent’s own account/)).toBeTruthy()
     expect(screen.queryByText(/failed\. Try again/)).toBeNull()
   })
@@ -314,11 +305,7 @@ describe('AgentConnectionsPanel', () => {
       providers: [PROVIDER],
       connections: [conn({ workspace: 'w', needs_reconnect: true })],
     })
-    render(
-      <MemoryRouter initialEntries={['/a']}>
-        <AgentConnectionsPanel agent={{ slug: 'eva', workspace: 'elsewhere' }} />
-      </MemoryRouter>,
-    )
+    renderWithRouter(<AgentConnectionsPanel agent={{ slug: 'eva', workspace: 'elsewhere' }} />, { at: '/a' })
     const btn = await screen.findByRole('button', { name: 'Reconnect' })
     expect((btn.closest('form') as HTMLFormElement).getAttribute('action')).toMatch(/\/auth\/connections\/salesforce\/w\/start\/$/)
   })
