@@ -40,3 +40,10 @@ class TestPersonOut(StrictModel):
     adopted: bool = False
     created_at: dt.datetime
     expires_at: dt.datetime
+
+
+class TestAccountGoogleIn(StrictModel):
+    """Which Google services an adopted test account's sign-in grants its managing agent."""
+
+    #: gog's service names: gmail (default), calendar, drive, docs, sheets, slides, forms.
+    services: list[str] = Field(default_factory=lambda: ["gmail"], max_length=8)

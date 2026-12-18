@@ -173,7 +173,25 @@ def lending_agent(agent, user, account: str) -> Agent | None:
     return same[0]
 
 
-def start_delegated(agent, *, user, account: str, services=None, session_minutes: int = 0) -> AgentGoogleMint:
+def manages_test_account(agent, person) -> bool:
+    """Is `person` an ADOPTED test account that `agent` manages (its token is in `agent`'s vault,
+    `testpeople.adopt`) and that has not lapsed? Such an account's own Google sign-in may be given
+    to that agent by the agent itself: it adds nothing to what the agent already holds for it."""
+    from apps.workspaces.models import TestPerson  # noqa: PLC0415 — read only here, on a sign-in
+
+    pk = getattr(person, "pk", None)
+    return bool(pk) and TestPerson.objects.filter(user_id=pk, adopted=True, agent_slug=agent.slug,
+                                                  expires_at__gt=timezone.now()).exists()
+
+
+def may_delegate(agent, person) -> bool:
+    """May a credential `person` delegated be in force for `agent`: one of its admins, or a test
+    account it manages (`manages_test_account`)."""
+    return agent.is_admin(person) or manages_test_account(agent, person)
+
+
+def start_delegated(agent, *, user, account: str, services=None, session_minutes: int = 0,
+                    requested_by=None) -> AgentGoogleMint:
     """A new sign-in for `user`'s OWN Google `account`, or that of an agent they own
     (`lending_agent`), to delegate to `agent`; supersedes
     their unfinished one for it. Refused unless they are one of the agent's admins — a
@@ -188,7 +206,11 @@ def start_delegated(agent, *, user, account: str, services=None, session_minutes
         raise MintRefused(422, "bad_services", str(exc)) from exc
     if not 0 <= int(session_minutes or 0) <= MAX_SESSION_MINUTES:
         raise MintRefused(422, "bad_session", f"a session lasts 1 to {MAX_SESSION_MINUTES} minutes")
-    if not agent.is_admin(user):
+    test_account = manages_test_account(agent, user)
+    if test_account and account != (user.email or "").strip().lower():
+        raise MintRefused(422, "not_the_test_account",
+                          f"a test account delegates only its own Google account ({user.email})")
+    if not (test_account or agent.is_admin(user)):
         raise MintRefused(403, "not_an_admin", (
             f"only {agent.slug}'s owner or one of its admins can delegate an account of their own to it: "
             f"a delegated credential is used only while its person is an admin. Ask {agent.slug}'s owner "
@@ -212,7 +234,7 @@ def start_delegated(agent, *, user, account: str, services=None, session_minutes
         for old in AgentGoogleMint.objects.select_for_update().filter(agent=agent, delegated_by=user).exclude(
                 status__in=AgentGoogleMint.FINISHED):
             _fail(old, "superseded", "superseded by a newer sign-in")
-        mint = AgentGoogleMint.objects.create(agent=agent, runner=runners[0], requested_by=user,
+        mint = AgentGoogleMint.objects.create(agent=agent, runner=runners[0], requested_by=requested_by or user,
                                               delegated_by=user, delegated_by_agent=lender, expected_account=account,
                                               services=services, login_hint=account,
                                               session_minutes=int(session_minutes or 0))
@@ -390,8 +412,8 @@ def _finish_delegated(runner, mint: AgentGoogleMint, *, value_zk: str, account: 
     agent, person = mint.agent, mint.delegated_by
     if not services.runner_may_hold_agent(runner, agent):
         return _fail(mint, "no-runner", f"{runner.name} may no longer hold {agent.slug}")
-    if not agent.is_admin(person):
-        return _fail(mint, "not-admin", f"{person.email} is no longer an admin of {agent.slug}")
+    if not may_delegate(agent, person):
+        return _fail(mint, "not-admin", f"{person.email} is no longer an admin of {agent.slug}, nor its test account")
     lender = mint.delegated_by_agent
     try:
         now = lending_agent(agent, person, mint.expected_account)

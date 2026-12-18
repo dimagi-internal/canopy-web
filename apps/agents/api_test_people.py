@@ -6,6 +6,8 @@ requesting agent's vault (never returned). See docs/architecture/access.md § Ge
 workspace."""
 from __future__ import annotations
 
+import uuid
+
 from django.http import HttpRequest
 from ninja import Router, Status
 from ninja.errors import HttpError
@@ -18,7 +20,11 @@ from apps.workspaces import services as wsvc
 from apps.workspaces.models import TestPerson, Workspace, WorkspaceMembership
 
 from . import testpeople
-from .schemas.testpeople import TestPersonIn, TestPersonOut, TestPersonRenewIn
+from .credentials import google_mint
+from .credentials.oauth_api import mint_out, mint_problem
+from .models import Agent
+from .schemas import GoogleMintOut
+from .schemas.testpeople import TestAccountGoogleIn, TestPersonIn, TestPersonOut, TestPersonRenewIn
 
 router = Router(tags=["workspaces"])
 
@@ -124,3 +130,51 @@ def delete_test_person(request: HttpRequest, slug: str, user_id: int) -> Status:
     _may(request, ws)
     testpeople.remove(_one(ws, user_id), by=request.user)
     return Status(204, None)
+
+
+def _managed(request: HttpRequest, ws: Workspace, user_id: int) -> tuple[TestPerson, Agent]:
+    """An adopted test account here and the agent that manages it, for that agent's own login or one
+    of its admins; 404 for anyone else (its Google sign-in is the managing agent's business)."""
+    tp = _one(ws, user_id)
+    agent = Agent.objects.filter(slug=tp.agent_slug).first() if tp.adopted else None
+    if agent is None or not (testpeople.own_agent(request.user) == agent or agent.is_admin(request.user)):
+        raise HttpError(404, "no adopted test account here that you manage")
+    return tp, agent
+
+
+@router.post("/{slug}/test-people/{user_id}/google", response=GoogleMintOut,
+             summary="Connect an adopted test account's own Google account to the agent that manages it")
+# the managing agent's own login, or an admin of it; the token is exchanged and sealed on a runner
+@gate("agent-login", "agent-admin", kind="action")
+def start_test_account_google(request: HttpRequest, slug: str, user_id: int,
+                              payload: TestAccountGoogleIn) -> GoogleMintOut:
+    """The agent that manages an ADOPTED test account starts that account's own Google sign-in for
+    itself, with no person: `google-delegated-<account>`, sealed only to the cloud runners that run
+    the agent, in force while the account is still its adopted test account (released or lapsed: it
+    stops, and release deletes it). It adds nothing to what the agent already holds: the account's
+    canopy token is in its vault. `services` defaults to `["gmail"]`.
+
+    Poll `GET .../google/{mint_id}` until `authorize_url` is set, open it in a browser that is NOT
+    signed in to canopy as anyone else, and sign in to Google as the test account; Google returns to
+    canopy and the runner finishes. 409 `no_mint_runner` when no cloud runner that runs the agent is online."""
+    ws = _workspace(request, slug)
+    tp, agent = _managed(request, ws, user_id)
+    try:
+        mint = google_mint.start_delegated(agent, user=tp.user, account=tp.user.email, services=payload.services,
+                                           requested_by=request.user)
+    except google_mint.MintRefused as exc:
+        raise mint_problem(exc) from exc
+    return mint_out(mint)
+
+
+@router.get("/{slug}/test-people/{user_id}/google/{mint_id}", response=GoogleMintOut,
+            summary="How connecting an adopted test account's Google account is going")
+@gate("agent-login", "agent-admin")
+def get_test_account_google(request: HttpRequest, slug: str, user_id: int, mint_id: uuid.UUID) -> GoogleMintOut:
+    """`status`, `authorize_url` and, once it ends, `outcome` — never a code or a token."""
+    ws = _workspace(request, slug)
+    tp, agent = _managed(request, ws, user_id)
+    mint = google_mint.get(agent, mint_id, delegated_by=tp.user)
+    if mint is None:
+        raise HttpError(404, "no such sign-in")
+    return mint_out(mint)

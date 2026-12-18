@@ -595,3 +595,73 @@ def test_releasing_an_adopted_account_withdraws_the_google_sign_in_given_for_it(
     atp.remove(adopted["tp"])
     assert not AgentCredential.objects.filter(agent=w["agent"], name=name).exists()
     assert AgentCredential.objects.filter(pk=keep.pk).exists()
+
+
+# ---- the managing agent gives itself the test account's Google sign-in --------------------------
+
+
+@pytest.fixture
+def mintable(monkeypatch, settings):
+    """A runner that can finish the sign-in, without a real box: `start_delegated` only picks it."""
+    from apps.agents.credentials import google_mint
+    from apps.harness.models import Runner
+
+    settings.SOCIALACCOUNT_PROVIDERS = {
+        "google": {"APP": {"client_id": "cid.apps.googleusercontent.com", "secret": "GOCSPX-x"}}}
+    box = Runner.objects.create(name="cloud-1", kind=Runner.CLOUD, status=Runner.ONLINE,
+                                last_heartbeat_at=timezone.now(), capabilities={"google_mint": True})
+    monkeypatch.setattr(google_mint, "eligible_runners", lambda agent, person=None: [box])
+    monkeypatch.setattr(google_mint, "_owed", lambda mint: None)
+    return box
+
+
+def _google(client, user_id, ws="family", **body):
+    return client.post(f"/api/workspaces/{ws}/test-people/{user_id}/google", {"services": ["gmail", "drive"], **body},
+                       content_type=J)
+
+
+def test_the_managing_agent_starts_its_test_accounts_own_google_sign_in(w, adopted, mintable):
+    from apps.agents.models import AgentGoogleMint
+
+    user = adopted["tp"].user
+    r = _google(_bearer(w["login"]), user.pk)
+    assert r.status_code == 200, r.content
+    mint = AgentGoogleMint.objects.get(pk=r.json()["id"])
+    # The account's own credential, delegated by the account, asked for by the agent's login.
+    assert (mint.delegated_by, mint.requested_by, mint.expected_account) == (user, w["login"], ADOPTEE)
+    assert mint.services == ["gmail", "drive"]
+    got = _bearer(w["login"]).get(f"/api/workspaces/family/test-people/{user.pk}/google/{mint.pk}")
+    assert got.status_code == 200 and got.json()["delegated"] is True
+
+
+def test_nobody_else_starts_it(w, adopted, mintable):
+    stranger = a_member(w["ws"], email="aunt@example.com", role=M.ADMIN)
+    assert _google(_bearer(stranger), adopted["tp"].user_id).status_code == 404  # not the agent, nor its admin
+    assert _google(_bearer(adopted["tp"].user), adopted["tp"].user_id).status_code == 404  # nor the account itself
+
+
+def test_never_for_a_made_test_person(w, tp, mintable):
+    assert _google(_bearer(w["login"]), tp.user_id).status_code == 404  # made, not adopted: no Google account
+
+
+def test_it_is_in_force_only_while_the_account_is_still_the_agents_test_account(w, adopted):
+    from apps.agents.credentials import accounts, google_mint
+    from apps.agents.models import VaultEntryAccount
+
+    tp = adopted["tp"]
+    entry = AgentCredential.objects.create(agent=w["agent"], name=google_mint.delegated_entry_name(ADOPTEE),
+                                           account=VaultEntryAccount.DELEGATED, delegated_by=tp.user,
+                                           provider="google", value_zk="zks1.x")
+    assert not w["agent"].is_admin(tp.user)
+    assert google_mint.manages_test_account(w["agent"], tp.user) and accounts.serves(entry, w["agent"])
+    tp.expires_at = timezone.now() - dt.timedelta(minutes=1)
+    tp.save(update_fields=["expires_at"])
+    assert not google_mint.may_delegate(w["agent"], tp.user) and not accounts.serves(entry, w["agent"])
+
+
+def test_a_test_account_delegates_only_its_own_google_account(w, adopted, mintable):
+    from apps.agents.credentials import google_mint
+
+    with pytest.raises(google_mint.MintRefused) as exc:
+        google_mint.start_delegated(w["agent"], user=adopted["tp"].user, account="mom@example.com")
+    assert exc.value.code == "not_the_test_account"

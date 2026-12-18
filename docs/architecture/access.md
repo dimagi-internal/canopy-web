@@ -250,8 +250,15 @@ fails on any other path and `tests/test_no_implicit_enrolment.py` pins `ensure_m
   Google's page. A runner holding a Google token a person delegated to an agent (`google_mint.start_delegated`, on
   canopy's client) could mint one, so `auth_adapter.pre_social_login` admits only an adopted test account by it
   (`models.is_adopted_test_person`), and then through the same gate, invites and landing as a Google callback. That
-  is how its agent signs in as it with Google: the owner delegates the account's Google sign-in to the agent once,
-  and the agent refreshes it for a fresh ID token each run. A person always signs in through Google's page.
+  is how its agent signs in as it with Google: the account's Google sign-in is delegated to the agent once, and the
+  agent refreshes it for a fresh ID token each run. A person always signs in through Google's page.
+* **The managing agent connects its test account's Google itself.** `POST /api/workspaces/{slug}/test-people/
+  {user_id}/google` (the agent's own login, or an admin of it) starts the account's OWN Google sign-in, delegated
+  by the account to the agent that manages it (`google_mint.manages_test_account`); the agent consents in its own
+  browser as the account. No person is needed because it opens nothing the agent does not already hold: the
+  account's canopy token is in its vault. It is sealed only to cloud runners that run the agent (the account owns
+  no runner), in force only while the account is still that agent's adopted test account (`accounts.serves`), and
+  deleted when it is released.
 
 There is no other way in. A host site's visitor is a **contact**, never a member, and `access_request_domains` means
 "may ask", never "may join". A request cannot probe tenants: a workspace whose domains do not match yours and one
