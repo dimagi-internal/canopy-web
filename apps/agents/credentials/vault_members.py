@@ -109,23 +109,52 @@ def _people(ws: str) -> tuple[list, dict]:
     return out
 
 
+def _prime_people(slugs) -> None:
+    """Inside `read_once`, `_people` of all of `slugs` at once: one read of their members
+    (`wsvc.effective_memberships_of`) and one of everyone's roles, not a few per workspace."""
+    memo = _read_once.get()
+    if memo is None:
+        return
+    todo = {s for s in slugs if s and ("workspace_members", s) not in memo}
+    if not todo:
+        return
+    members = wsvc.effective_memberships_of(todo)
+    roles = wsvc.member_roles_of({m.user.pk: m.user for ms in members.values() for m in ms}.values())
+    for slug, ms in members.items():
+        memo[("workspace_members", slug)] = (ms, roles)
+
+
 def _rosters(agents) -> dict[int, list[dict]]:
     """`access.roster(agent)` for each of `agents`, by agent id: each workspace's members
-    and every agent's access list are read once for all of them, not once per agent."""
+    and every agent's access list are read once for all of them, not once per agent.
+    Inside `read_once` each agent's roster is worked out once for the block."""
+    memo = _read_once.get()
+    kept = {a.pk: memo[("roster", a.pk)] for a in agents if memo is not None and ("roster", a.pk) in memo}
     by_ws: dict[str, list] = {}
-    for agent in {a.pk: a for a in agents}.values():
+    for agent in {a.pk: a for a in agents if a.pk not in kept}.values():
         by_ws.setdefault(agent.workspace_id, []).append(agent)
-    out = {}
+    if not by_ws:
+        return kept
+    _prime_people(by_ws)
+    people = {ws: _people(ws) for ws in by_ws}
+    users = {m.user.pk: m.user for members, _ in people.values() for m in members}
+    roles = {uid: r for _, ws_roles in people.values() for uid, r in ws_roles.items()}
+    # One standing of everyone with every agent: an agent's access list and admins are
+    # read once for all of them, whatever workspace each is in.
+    standings = Standings(list(users.values()), [a for ws_agents in by_ws.values() for a in ws_agents], roles=roles)
+    out = dict(kept)
     for ws, ws_agents in by_ws.items():
-        members, roles = _people(ws)
-        standings = Standings([m.user for m in members], ws_agents, roles=roles)
         for agent in ws_agents:
-            out[agent.pk] = access.roster(agent, members, standings)
+            out[agent.pk] = access.roster(agent, people[ws][0], standings)
+            if memo is not None:
+                memo[("roster", agent.pk)] = out[agent.pk]
     return out
 
 
-def _linked(link: VaultLink, out: dict[int, Membership], rosters: dict, licenses: dict) -> None:
-    """`rosters` and `licenses`: by agent id, for every agent link being read (`_members_of`)."""
+def _linked(link: VaultLink, out: dict[int, Membership], rosters: dict, licenses: dict,
+            attached: dict) -> None:
+    """`rosters` and `licenses`: by agent id, for every agent being read; `attached`: by vault
+    id, each vault's attachments and the agents they name (`_members_of`)."""
     if link.kind == VaultLink.AGENT:
         source = f"agent:{link.agent.slug}"
         for row in rosters[link.agent_id]:
@@ -140,28 +169,30 @@ def _linked(link: VaultLink, out: dict[int, Membership], rosters: dict, licenses
             _add(out, lic.user, link.role, f"license:{link.agent.slug}")
         return
     if link.kind == VaultLink.ATTACHED:
-        _attached(link, list(VaultAttachment.objects.filter(vault=link.vault).select_related("project")), out)
+        rows, agents = attached[link.vault_id]
+        _attached(link, rows, out, agents=agents, rosters=rosters)
         return
     wanted = {"owner"} if link.kind == VaultLink.WORKSPACE_OWNERS else {"owner", "admin"}
     source = f"{link.kind}:{link.workspace.slug}"
-    for m in wsvc.effective_memberships(link.workspace):
+    for m in _people(link.workspace_id)[0]:
         if m.role in wanted:
             # A workspace's owners own its vault, as an agent's owner owns the agent's.
             _add(out, m.user, OWNER if m.role == "owner" else link.role, source)
 
 
-def _attached(link: VaultLink, rows: list[VaultAttachment], out: dict[int, Membership]) -> None:
+def _attached(link: VaultLink, rows: list[VaultAttachment], out: dict[int, Membership], *,
+              agents: list | None = None, rosters: dict | None = None) -> None:
     """Everyone with full access to an agent attached by itself or through a workspace, as
     the link's role: an agent's admins run that agent, they do not manage the workspace's
-    vault (its owners do, through their own link)."""
-    agents = _agents_by_name(rows)
+    vault (its owners do, through their own link). `agents` and `rosters`: what
+    `_members_of` read for every vault at once."""
+    agents = _agents_by_name(rows) if agents is None else agents
     # One read of each workspace's members and of everyone's standing, for every agent:
     # a vault attached to a whole workspace serves dozens, and a roster each re-read
     # them per agent.
-    people = {ws: wsvc.effective_memberships(ws) for ws in {a.workspace_id for a in agents}}
-    standings = access.Standings([m.user for ms in people.values() for m in ms], agents) if agents else None
+    rosters = _rosters(agents) if rosters is None and agents else (rosters or {})
     for agent in agents:
-        for row in access.roster(agent, people[agent.workspace_id], standings):
+        for row in rosters[agent.pk]:
             if row["access"] == access.FULL:
                 _add(out, _UserRef(row["user_id"], row["email"]), link.role, f"attached:{agent.slug}")
     _project_people(link, [r.project for r in rows if r.project_id], out)
@@ -218,15 +249,68 @@ def _agents_by_name(rows: list[VaultAttachment]) -> list[Agent]:
     ids = {r.agent_id for r in rows if r.agent_id}
     roots = {r.workspace_id for r in rows if r.workspace_id}
     tree = roots | wsvc.descendant_slugs(roots) if roots else set()
-    return list(Agent.objects.filter(Q(pk__in=ids) | Q(workspace_id__in=tree)).select_related("workspace"))
+    return list(Agent.objects.filter(Q(pk__in=ids) | Q(workspace_id__in=tree)).select_related("workspace", "owner"))
+
+
+def attachments(vault: Vault) -> list[VaultAttachment]:
+    """The vault's attachments (project and runner read with them); inside `read_once`
+    read once, for every vault `prime` was given at once."""
+    memo = _read_once.get()
+    key = ("attachments", vault.pk)
+    if memo is not None and key in memo:
+        return memo[key]
+    rows = list(VaultAttachment.objects.filter(vault=vault).select_related("project", "runner"))
+    if memo is not None:
+        memo[key] = rows
+    return rows
+
+
+def _attachments_of(vaults: list[Vault]) -> dict[int, tuple[list, list[Agent]]]:
+    """{vault id: (its attachments, the agents they name by themselves or through a
+    workspace)} — `_agents_by_name` for many vaults in one read of the agents, and the
+    attachments kept for `attachments`."""
+    memo = _read_once.get()
+    rows: dict[int, list] = {v.pk: [] for v in vaults}
+    want = [v for v in vaults if memo is None or ("attachments", v.pk) not in memo]
+    for row in (VaultAttachment.objects.filter(vault__in=want).select_related("project", "runner")
+                if want else ()):
+        rows[row.vault_id].append(row)
+    for v in vaults:
+        if memo is not None:
+            if v in want:
+                memo[("attachments", v.pk)] = rows[v.pk]
+            rows[v.pk] = memo[("attachments", v.pk)]
+    roots = {r.workspace_id for rs in rows.values() for r in rs if r.workspace_id}
+    below = wsvc.descendant_map(roots) if roots else {}
+    trees = {v.pk: {ws for r in rows[v.pk] if r.workspace_id for ws in {r.workspace_id} | set(below.get(r.workspace_id, ()))}
+             for v in vaults}
+    ids = {v.pk: {r.agent_id for r in rows[v.pk] if r.agent_id} for v in vaults}
+    every_id = set().union(*ids.values()) if ids else set()
+    every_ws = set().union(*trees.values()) if trees else set()
+    found = (list(Agent.objects.filter(Q(pk__in=every_id) | Q(workspace_id__in=every_ws)).select_related("workspace", "owner"))
+             if every_id or every_ws else [])
+    return {v.pk: (rows[v.pk], [a for a in found if a.pk in ids[v.pk] or a.workspace_id in trees[v.pk]])
+            for v in vaults}
 
 
 def attached_agents(vault: Vault) -> list[Agent]:
     """Every agent a WORKSPACE vault serves: its direct attachments, every agent in
     an attached workspace or below it, and the member agents of an attached project
-    that lie in the vault's tree (`project_agents`)."""
-    rows = list(VaultAttachment.objects.filter(vault=vault).select_related("project"))
-    agents = {a.pk: a for a in _agents_by_name(rows)}
+    that lie in the vault's tree (`project_agents`). Inside `read_once`, read once (for
+    every vault `prime` was given at once)."""
+    memo = _read_once.get()
+    key = ("attached_agents", vault.pk)
+    if memo is not None and key in memo:
+        return list(memo[key])
+    rows = attachments(vault)
+    found = _attached_agents(vault, rows, _agents_by_name(rows))
+    if memo is not None:
+        memo[key] = found
+    return list(found)
+
+
+def _attached_agents(vault: Vault, rows: list, named: list[Agent]) -> list[Agent]:
+    agents = {a.pk: a for a in named}
     projects = [r.project for r in rows if r.project_id]
     if projects:
         vtree = vault_tree(vault)
@@ -245,6 +329,12 @@ class _UserRef:
 _read_once: contextvars.ContextVar[dict | None] = contextvars.ContextVar("vault_members_read_once", default=None)
 #: Inside `read_once`, each agent's vault (`vault_for_agent`) is read once.
 _vault_of: contextvars.ContextVar[dict | None] = contextvars.ContextVar("vault_members_vault_of", default=None)
+
+
+def read_once_memo() -> dict | None:
+    """What the current `read_once` block keeps (None outside one), for another module to
+    keep its own per-block answers beside the members (`workspace_vaults.facts_of`)."""
+    return _read_once.get()
 
 
 @contextmanager
@@ -300,10 +390,22 @@ def _members_of(vaults: list[Vault]) -> dict[int, dict[int, Membership]]:
     everyone = [row.user for rows in direct.values() for row in rows]
     roles = wsvc.member_roles_of(everyone) if everyone else {}
     links: dict[int, list] = {v.pk: [] for v in vaults}
-    for link in VaultLink.objects.filter(vault__in=vaults).select_related("agent__workspace", "workspace", "vault"):
+    for link in VaultLink.objects.filter(vault__in=vaults).select_related("agent__workspace", "agent__owner", "workspace", "vault"):
         links[link.vault_id].append(link)
     agents = [link.agent for rows in links.values() for link in rows if link.kind == VaultLink.AGENT]
-    rosters = _rosters(agents) if agents else {}
+    # The vaults with an attached link: their attachments and the agents those name, for
+    # all of them at once (`attached_agents` answers from the same read after).
+    with_attached = [v for v in vaults if any(link.kind == VaultLink.ATTACHED for link in links[v.pk])]
+    attached = _attachments_of(with_attached) if with_attached else {}
+    memo = _read_once.get()
+    if memo is not None:
+        for v in with_attached:
+            memo.setdefault(("attached_agents", v.pk), _attached_agents(v, *attached[v.pk]))
+    every = agents + [a for _, named in attached.values() for a in named]
+    _prime_people({a.workspace_id for a in every}
+                  | {link.workspace_id for rows in links.values() for link in rows
+                     if link.kind in (VaultLink.WORKSPACE_OWNERS, VaultLink.WORKSPACE_ADMINS)})
+    rosters = _rosters(every) if every else {}
     licenses: dict[int, list] = {}
     if agents:
         for lic in AgentLicense.objects.filter(agent__in=agents, status=AgentLicense.ACTIVE).select_related("user"):
@@ -316,7 +418,7 @@ def _members_of(vaults: list[Vault]) -> dict[int, dict[int, Membership]]:
             if vault.workspace_id in roles.get(row.user_id, {}):
                 _add(out, row.user, row.role, "direct")
         for link in links[vault.pk]:
-            _linked(link, out, rosters, licenses)
+            _linked(link, out, rosters, licenses, attached)
         found[vault.pk] = out
     agents_logins = not_a_person({uid for out in found.values() for uid in out})
     for out in found.values():

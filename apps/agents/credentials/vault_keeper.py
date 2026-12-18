@@ -118,9 +118,21 @@ def work(runner) -> list[dict]:
                     "successions": successions_of(vault, succ),
                     "rotate": (_rotation(vault, zk.state(agent, include_values=True), f"{base}/rotate", campaign,
                                          runner) if due else None)})
+    # The agents any held workspace vault serves that anyone signed an endorsement under
+    # (one read for all of them; most have none, and each one asked costs its members and
+    # its machines), and their keys and endorsements read once, on one read of the fleet.
+    served_by = {w.vault.pk: vault_members.attached_agents(w.vault) for w in held_ws}
+    every = {a.pk: a for agents_of in served_by.values() for a in agents_of}
+    signed = (set(AgentVaultEndorsement.objects.filter(agent_id__in=every).values_list("agent_id", flat=True)
+                  .distinct()) if every else set())
+    ws_facts = None
+    if signed:
+        ws_facts = device_keys.serving_facts([every[pk] for pk in signed])
+        zk.prime([every[pk] for pk in signed], ws_facts)
     for w in held_ws:
         v = w.vault
-        pending = workspace_vaults.pending_targets(v)
+        facts_v = workspace_vaults.facts_of(v)
+        pending = workspace_vaults.pending_targets(v, facts_v)
         campaign = items.get(v.pk)
         campaign = campaign if rotation_campaigns.is_due(campaign) else None
         if not pending and not v.keeper_rotate and campaign is None:
@@ -128,16 +140,8 @@ def work(runner) -> list[dict]:
         # A workspace vault has no endorsements of its own: a machine is vouched for by
         # the endorsement its approver made for an agent this vault serves, verified
         # against THAT agent's id (each row carries it).
-        # One read of the fleet for every agent it serves, not one per agent (Shared is
-        # attached to a whole workspace: dozens of them).
-        # Only the agents anyone signed under (one read): most have no endorsement at all,
-        # and each one asked costs its members and its machines.
-        served = vault_members.attached_agents(v)
-        signed = set(AgentVaultEndorsement.objects.filter(agent__in=served)
-                     .values_list("agent_id", flat=True).distinct())
-        agents = [a for a in served if a.pk in signed]
-        facts = device_keys.serving_facts(agents) if agents else None
-        ends = [{**e, "agent_id": str(a.pk)} for a in agents for e in zk_endorse.endorsements(a, facts)]
+        agents =[a for a in served_by[v.pk] if a.pk in signed]
+        ends = [{**e, "agent_id": str(a.pk)} for a in agents for e in zk_endorse.endorsements(a, ws_facts)]
         base = f"/api/harness/runners/{runner.pk}/vault-keeper/vaults/{v.pk}"
         out.append({"agent": v.name, "agent_id": workspace_vaults.binding_id(v), "kv": v.kv,
                     "device_key": str(w.device_key_id), "wrap": w.wrap, "pending": pending,
@@ -145,7 +149,8 @@ def work(runner) -> list[dict]:
                     "pins": pins_of(v), "pins_path": f"{base}/pins", "grant_path": f"{base}/wraps",
                     "withdrawn": withdrawn_of(v.workspace_id),
                     "successions": successions_of(v, succ),
-                    "rotate": (_rotation(v, workspace_vaults.state(v, include_values=True), f"{base}/rotate",
+                    "rotate": (_rotation(v, workspace_vaults.state(v, include_values=True, facts=facts_v),
+                                         f"{base}/rotate",
                                          campaign, runner)
                                if v.keeper_rotate or campaign is not None else None)})
     return out
@@ -191,11 +196,16 @@ def _held_workspace(runner) -> list[VaultKeyWrap]:
     """This box's device wraps at each workspace vault's current kv — only while it
     may hold that key now (`workspace_vaults.device_may_hold`) and its person is an
     owner or admin of the vault."""
-    return [w for w in (VaultKeyWrap.objects
-                        .filter(kind="device", device_key__runner=runner,
-                                device_key__status=RunnerDeviceKey.ACTIVE, vault__kv__gt=0)
-                        .select_related("vault", "device_key__runner"))
-            if w.kv == w.vault.kv and workspace_vaults.device_may_hold(w.vault, w.device_key)
+    current = [w for w in (VaultKeyWrap.objects
+                           .filter(kind="device", device_key__runner=runner,
+                                   device_key__status=RunnerDeviceKey.ACTIVE, vault__kv__gt=0)
+                           .select_related("vault", "device_key__runner"))
+               if w.kv == w.vault.kv]
+    # Every vault's members, attachments and agents, and one read of the fleet for all of
+    # them (inside the route's `read_once`): one vault at a time each re-read all of it.
+    workspace_vaults.prime_facts([w.vault for w in current])
+    return [w for w in current
+            if workspace_vaults.device_may_hold(w.vault, w.device_key)
             and vault_members.device_works_for_an_admin(w.vault, w.device_key)]
 
 

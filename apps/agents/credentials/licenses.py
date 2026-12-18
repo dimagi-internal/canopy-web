@@ -107,14 +107,29 @@ def active(agent, user) -> AgentLicense | None:
             # Most pairs a keeper asks about hold no license: one read of the active ones
             # answers them all, and only a pair that holds one asks the caller list.
             memo[_ROWS] = {(lic.agent_id, lic.user_id): lic
-                           for lic in AgentLicense.objects.filter(status=AgentLicense.ACTIVE)}
+                           for lic in AgentLicense.objects.filter(status=AgentLicense.ACTIVE)
+                           .select_related("agent__owner", "agent__workspace", "user")}
         lic = memo[_ROWS].get(key)
-        memo[key] = lic if lic is not None and _decision(agent, user).access == access.FULL else None
+        memo[key] = lic if lic is not None and _held_decision(memo, lic).access == access.FULL else None
     return memo[key]
 
 
-#: `read_once`'s key for the active licenses it read.
+def _held_decision(memo: dict, lic: AgentLicense):
+    """`_decision` for a pair that holds an active license, inside `read_once`: everyone's
+    standing with every licensed agent is read once for all of them (`Standings`), where
+    each pair read its holder's roles, the agent's access list and its admins again."""
+    if _STANDINGS not in memo:
+        rows = list(memo[_ROWS].values())
+        memo[_STANDINGS] = access.Standings({r.user_id: r.user for r in rows}.values(),
+                                            list({r.agent_id: r.agent for r in rows}.values()))
+    standings = memo[_STANDINGS]
+    return turn_context.for_asker(lic.agent, lic.user, verified=True, channel=Turn.ORIGIN_LOCAL,
+                                  standing=standings.of(lic.user, lic.agent), lines=standings.lines_of(lic.agent))
+
+
+#: `read_once`'s keys for the active licenses it read, and their holders' standings.
 _ROWS = "active-rows"
+_STANDINGS = "standings"
 
 
 def _active(agent, user) -> AgentLicense | None:

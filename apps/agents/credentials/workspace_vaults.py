@@ -146,9 +146,9 @@ def isolation_boundary(runner: Runner) -> tuple:
 
 def attached_runners(vault: Vault) -> list[Runner]:
     """Every live runner this vault serves, oldest attachment first."""
-    return [a.runner for a in (VaultAttachment.objects.filter(vault=vault, runner__isnull=False)
-                               .exclude(runner__status=Runner.RETIRED)
-                               .select_related("runner").order_by("created_at", "pk"))]
+    rows = sorted((a for a in vault_members.attachments(vault)
+                   if a.runner_id and a.runner.status != Runner.RETIRED), key=lambda a: (a.created_at, a.pk))
+    return [a.runner for a in rows]
 
 
 def serving_runners(vault: Vault) -> list[Runner]:
@@ -327,6 +327,10 @@ class _Facts:
         self._runners: list | None = None
         self._serving = None
         self._serves: dict = {}
+        #: Filled by `prime_facts` for many vaults at once; None = read on first use.
+        self._eligible_devices: list | None = None
+        self._keysets: list | None = None
+        self._current: list | None = None
 
     @property
     def members(self) -> set:
@@ -367,6 +371,64 @@ class _Facts:
         return self.serves_an_agent(device_key.runner)
 
 
+def facts_of(vault: Vault) -> _Facts:
+    """The vault's `_Facts`: inside `vault_members.read_once`, one for the whole block (made by
+    `prime_facts` for every vault a keeper holds, sharing one read of the fleet); otherwise
+    a fresh one, as before."""
+    memo = vault_members.read_once_memo()
+    if memo is None:
+        return _Facts(vault)
+    key = ("workspace-vault-facts", vault.pk)
+    if key not in memo:
+        memo[key] = _Facts(vault)
+    return memo[key]
+
+
+def prime_facts(vaults) -> None:
+    """Inside `vault_members.read_once`, make every one of `vaults`' `_Facts` at once: their
+    members and attached agents read together (`vault_members.prime`), and ONE read of the
+    fleet for every agent any of them serves, where each vault read the whole fleet again."""
+    memo = vault_members.read_once_memo()
+    vaults = [v for v in {v.pk: v for v in vaults}.values() if ("workspace-vault-facts", v.pk) not in (memo or {})]
+    if memo is None or not vaults:
+        return
+    vault_members.prime(vaults)
+    agents = {a.pk: a for v in vaults for a in attached_agents(v)}
+    serving = device_keys.serving_facts(list(agents.values())) if agents else None
+    every_facts = []
+    for v in vaults:
+        facts = facts_of(v)
+        if serving is not None:
+            facts._serving = serving
+        every_facts.append(facts)
+    # Who may hold each one's key (machines and people with a vault key) and its copies at
+    # the current kv: one read of each for every vault.
+    served = {f.vault.pk: ({r.pk for r in f.serving.runners if f.serves_an_agent(r)} if f.agents else set())
+              | {r.pk for r in f.runners} for f in every_facts}
+    runners = set().union(*served.values())
+    keys = list(RunnerDeviceKey.objects.filter(runner_id__in=runners, status=RunnerDeviceKey.ACTIVE,
+                                               ecdh_approved_at__isnull=False).exclude(ecdh_jkt="")
+                .select_related("runner")) if runners else []
+    people = set().union(*(f.members for f in every_facts))
+    keysets = list(UserVaultKeyset.objects.filter(user_id__in=people).select_related("user")) if people else []
+    current: dict = {f.vault.pk: [] for f in every_facts}
+    kv = {f.vault.pk: f.vault.kv for f in every_facts}
+    for w in VaultKeyWrap.objects.filter(vault_id__in=list(kv), kv__in=set(kv.values())):
+        if w.kv == kv[w.vault_id]:
+            current[w.vault_id].append(w)
+    for f in every_facts:
+        mine = served[f.vault.pk]
+        f._eligible_devices = [k for k in keys if k.runner_id in mine and _works_for(k, f.members)]
+        f._keysets = [ks for ks in keysets if ks.user_id in f.members]
+        f._current = current[f.vault.pk]
+
+
+def _works_for(key, person_ids) -> bool:
+    """`vault_members.devices_working_for`, of one key already read."""
+    owner = key.runner.owner_id
+    return owner in person_ids if owner is not None else key.approved_by_id in person_ids
+
+
 def read_facts(vault: Vault, *, members: set | None = None) -> _Facts:
     """One read's `_Facts` for `vault`; `members`: its member ids, when already read."""
     facts = _Facts(vault)
@@ -379,6 +441,8 @@ def eligible_device_keys(vault: Vault, facts: _Facts | None = None) -> list:
     """Active keys with an approved ECDH key, on a runner that serves an agent this
     vault is attached to, whose person is a member of the vault."""
     facts = facts or _Facts(vault)
+    if facts._eligible_devices is not None:
+        return list(facts._eligible_devices)
     served = {r.pk for r in facts.serving.runners if facts.serves_an_agent(r)}
     served |= {r.pk for r in facts.runners}
     return list(vault_members.devices_working_for(
@@ -391,7 +455,7 @@ def device_may_hold(vault: Vault, device_key, facts: _Facts | None = None) -> bo
     """May this ONE machine hold the vault's key now? Its person is a member and its
     runner serves an agent the vault is attached to, or is a runner the vault serves —
     `eligible_device_keys`, asked of one key instead of listing every runner."""
-    return (facts or _Facts(vault)).may_hold(device_key)
+    return (facts or facts_of(vault)).may_hold(device_key)
 
 
 def copies(vault: Vault, facts: _Facts | None = None) -> tuple[set[int], list[str]]:
@@ -409,13 +473,14 @@ def copies(vault: Vault, facts: _Facts | None = None) -> tuple[set[int], list[st
 
 
 def pending_targets(vault: Vault, facts: _Facts | None = None) -> list[dict]:
-    return engine.pending_targets(_store(vault, facts), has_key=bool(vault.kv))
+    facts = facts or facts_of(vault)
+    return engine.pending_targets(_store(vault, facts), has_key=bool(vault.kv), current=facts._current)
 
 
-def state(vault: Vault, *, include_values: bool = False) -> dict:
+def state(vault: Vault, *, include_values: bool = False, facts: _Facts | None = None) -> dict:
     """The agent-vault `ZkStateOut` shape, so the browser and the CLI drive either:
     `agent` is the vault's name and `agent_id` its binding id."""
-    store = _store(vault)
+    store = _store(vault, facts)
     wraps = engine.wrap_rows(store)
     out = {"agent": vault.name, "agent_id": binding_id(vault), "enabled": vault.kv > 0, "kv": vault.kv,
            "wraps": wraps, "pending": engine.pending_targets(store, has_key=bool(vault.kv)),
@@ -446,8 +511,9 @@ def _store(vault: Vault, facts: _Facts | None = None) -> "engine.Store":
 
     def members() -> list:
         if "members" not in eligible:
-            eligible["members"] = list(UserVaultKeyset.objects.filter(user_id__in=facts.members)
-                                       .select_related("user"))
+            eligible["members"] = (list(facts._keysets) if facts._keysets is not None else
+                                   list(UserVaultKeyset.objects.filter(user_id__in=facts.members)
+                                        .select_related("user")))
         return eligible["members"]
 
     def save_kv(kv: int) -> None:

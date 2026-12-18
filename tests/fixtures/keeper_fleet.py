@@ -46,3 +46,59 @@ def keeper_fleet(n: int, *, shared: bool, p: str = "a") -> Runner:
             AgentVaultWrap.objects.create(agent=agent, kind=AgentVaultWrap.DEVICE, device_key=key, kv=1, wrap="w")
             a_machine(runner, owner)  # approved after the token was sealed: it waits for a keeper
     return first[0]
+
+
+def keeper_fleet_across_workspaces(n_ws: int, per_ws: int, *, p: str = "x") -> Runner:
+    """The keeper's poll as prod sees it: one cloud box under a parent workspace keeping
+    every agent of `n_ws` child workspaces (`per_ws` each), each workspace with its own
+    workspace vault (owners' link, attached to the workspace) the box holds a copy of,
+    the box's own runner vault, and for every agent a person holding an ACTIVE license on
+    a private runner of theirs (so the fleet's serving check asks the license and the
+    caller list). Every agent has a delegated token sealed to the box and a second
+    machine waiting for a copy."""
+    from apps.agents.credentials import workspace_vaults
+    from apps.agents.models import AgentLicense, VaultKeyWrap
+
+    root = a_workspace(f"{p}root")
+    boss = User.objects.create_user(f"{p}boss", f"{p}boss@dimagi.com", "pw")
+    wsvc.ensure_member(root, boss, WorkspaceMembership.OWNER)
+    box = Runner.objects.create(name=f"{p}-box", kind=Runner.CLOUD, owner=boss, workspace=root,
+                                last_heartbeat_at=timezone.now(), status=Runner.ONLINE)
+    box_key, _, _ = a_machine(box, boss)
+    fake = FakeGitHub(pr={f"dimagi-internal/{p}{j}-{i}": 422 for j in range(n_ws) for i in range(per_ws)})
+    with mock.patch.object(delegations.requests, "get", fake.get), \
+            mock.patch.object(delegations.requests, "post", fake.post):
+        for j in range(n_ws):
+            ws = a_workspace(f"{p}w{j}", parent=root)
+            for i in range(per_ws):
+                tag = f"{p}{j}-{i}"
+                owner = User.objects.create_user(f"{tag}o", f"{tag}o@dimagi.com", "pw")
+                wsvc.ensure_member(ws, owner, WorkspaceMembership.OWNER)
+                user = User.objects.create_user(f"{tag}u", f"{tag}u@dimagi.com", "pw")
+                wsvc.ensure_member(ws, user, WorkspaceMembership.EDITOR)
+                agent = Agent.objects.create(slug=tag, name=tag, workspace=ws, owner=owner,
+                                             repo_url=f"git@github.com:dimagi-internal/{tag}.git", zk_kv=1)
+                AgentAdmin.objects.create(agent=agent, user=boss)
+                AgentAdmin.objects.create(agent=agent, user=user)
+                RunnerAssignment.objects.create(agent=agent, runner=box, rank=0)
+                AgentVaultWrap.objects.create(agent=agent, kind=AgentVaultWrap.DEVICE, device_key=box_key,
+                                              kv=1, wrap={"w": 1})
+                # A person using the agent on their own machine, by an active license.
+                laptop = Runner.objects.create(name=f"{tag}-laptop", kind=Runner.COMPUTER, owner=user,
+                                               workspace=ws, private=True, status=Runner.ONLINE,
+                                               last_heartbeat_at=timezone.now())
+                a_machine(laptop, user)
+                AgentLicense.objects.create(agent=agent, user=user, status=AgentLicense.ACTIVE,
+                                            basis="admin", issued_at=timezone.now())
+                delegations.set_github(agent, owner, "github_pat_x")
+                a_machine(box, boss)  # approved after the token was sealed: it waits for a keeper
+            shared = workspace_vaults.create(ws, "Shared", by=boss)
+            workspace_vaults.attach(shared, workspace=ws, by=boss)
+            shared.kv = 1
+            shared.save(update_fields=["kv"])
+            VaultKeyWrap.objects.create(vault=shared, kv=1, kind="device", device_key=box_key, wrap={"w": 1})
+    own = workspace_vaults.create_for_runner(box, by=boss)
+    own.kv = 1
+    own.save(update_fields=["kv"])
+    VaultKeyWrap.objects.create(vault=own, kv=1, kind="device", device_key=box_key, wrap={"w": 1})
+    return box
