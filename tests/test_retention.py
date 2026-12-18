@@ -314,3 +314,24 @@ def test_the_command_dry_runs_by_default(world, capsys):
     assert "dry run" in capsys.readouterr().out
     old.refresh_from_db()
     assert old.prompt
+
+
+def test_the_candidates_are_read_one_row_per_session_not_per_message(world):
+    """`_chat_candidates` runs every sweep. It read every message older than the horizon to learn
+    which sessions they belong to, and its DISTINCT ran over (session, turn_index) — `Message`'s
+    ordering, which Django adds to a DISTINCT's select — so one row per old MESSAGE came back (prod:
+    551k rows and 4 s a call, the database's heaviest statement). One row per session now, and the
+    same sessions."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    old = [a_chat(world, age_days=40, n_messages=6) for _ in range(3)]
+    a_chat(world, age_days=1, n_messages=6)                          # nothing past the horizon
+    a_turn(world.hal, age_days=40, chat_session=old[0])
+    a_turn(world.hal, age_days=40, chat_session=old[0])
+    with CaptureQueriesContext(connection) as ctx:
+        got = services._chat_candidates(days_ago(30))
+    assert got == {s.pk for s in old}
+    reads = [q["sql"] for q in ctx.captured_queries if "DISTINCT" in q["sql"] or "canopy_sessions_message" in q["sql"]]
+    assert reads and not any('"turn_index"' in sql or '"created_at" FROM' in sql.split(" WHERE ")[0]
+                             for sql in reads), reads
