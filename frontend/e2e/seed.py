@@ -89,13 +89,16 @@ AgentSkill.objects.create(
 
 # An open emdash session the runner reported — drives /supervisor's Open sessions
 # section. status ONLINE + a fresh heartbeat so GET /api/harness/sessions includes it.
+# Nothing heartbeats this laptop during the suite (the fake runner is its own runner), and
+# a runner reads stale 90 s after its last beat, so its beat is set to hold for the whole
+# run: otherwise whether /supervisor shows it online depends on how long earlier specs took.
 from apps.harness.models import Runner
 from apps.canopy_sessions.models import Session as CanopySession, RunnerBinding, SessionParticipant
 from django.utils import timezone as _tz
 _runner = Runner.objects.create(
     name="e2e-mbp", kind=Runner.EMDASH, host="e2e-host", owner=user, workspace=ws,
-    status=Runner.ONLINE, last_heartbeat_at=_tz.now(), capabilities={"projects": ["canopy-web"]},
-    ready=False, ready_note="emdash CDP unreachable",
+    status=Runner.ONLINE, last_heartbeat_at=_tz.now() + dt.timedelta(hours=6),
+    capabilities={"projects": ["canopy-web"]}, ready=False, ready_note="emdash CDP unreachable",
 )
 # harness.EmdashSession was absorbed into canopy_sessions: the session itself, plus a
 # RunnerBinding holding the live runner pointer (`emdash_task` → `session_key`). This
