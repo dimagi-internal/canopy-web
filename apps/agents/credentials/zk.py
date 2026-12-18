@@ -344,6 +344,10 @@ def prime(agents, facts) -> None:
     for a in agents:
         mine = [k for k in keys if k.runner_id in serving[a.pk]]
         facts.once(("serving-keys", a.pk), lambda mine=mine: mine)
+    # Every agent's vault and its members in one go (inside `read_once`): the agents a
+    # workspace vault serves are not the box's own, so nothing primed them before.
+    vault_members.prime_vaults(agents)
+    vault_members.prime([v for v in (vault_members.vault_for_agent(a) for a in agents) if v is not None])
     ids = {a.pk: member_ids(a, facts) for a in agents}
     keysets = list(UserVaultKeyset.objects.filter(user_id__in=set().union(*ids.values())).select_related("user"))
     for a in agents:

@@ -162,3 +162,12 @@ from config.asgi_prefix import StripScriptName  # noqa: E402
 _script_name = os.environ.get("CANOPY_STRIP_PREFIX", "") or os.environ.get("FORCE_SCRIPT_NAME", "")
 if _script_name:
     application = StripScriptName(application, _script_name)
+
+# Everything loaded so far (Django's apps, URL patterns, the MCP tool catalogues) lives
+# for the life of the process. Freeze it out of the collector, so a full collection
+# scans only what requests made: on one vCPU a full pass over the whole heap stalled a
+# request in flight by ~100ms (a keeper's poll measured 134ms, 262ms when one landed).
+import gc  # noqa: E402
+
+gc.collect()
+gc.freeze()

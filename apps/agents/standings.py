@@ -36,6 +36,25 @@ def standing_of(user, agent) -> Membership:
     return Membership(wsvc.member_role(user, agent.workspace_id))
 
 
+def _agent_facts(agents) -> tuple[dict, dict]:
+    """Each agent's grant lines and its admins, {agent id: ...}. Inside a `read_once` block
+    (a keeper's poll builds a `Standings` for each set of agents it asks about) each agent's
+    are read once for the block; outside one, read now. Read-only: callers do not mutate."""
+    from .credentials.vault_members import read_once_memo  # noqa: PLC0415 — vault_members imports this module
+
+    memo = read_once_memo()
+    lines = memo.setdefault("standing-lines", {}) if memo is not None else {}
+    admins = memo.setdefault("standing-admins", {}) if memo is not None else {}
+    missing = [a for a in agents if a.pk not in lines]
+    if missing:
+        lines.update(grants.lines_for_many(missing))
+        fresh: dict[int, dict[int, AgentAdmin]] = {a.pk: {} for a in missing}
+        for g in AgentAdmin.objects.filter(agent__in=fresh).select_related("granted_by"):
+            fresh[g.agent_id][g.user_id] = g
+        admins.update(fresh)
+    return {a.pk: lines[a.pk] for a in agents}, {a.pk: admins[a.pk] for a in agents}
+
+
 class Standings:
     """`standing_of` for many people and many agents, read at once: every role of
     every person (`wsvc.member_roles_of`) and every agent's grants, in a fixed
@@ -50,14 +69,14 @@ class Standings:
     def __init__(self, users, agents, *, roles: dict | None = None) -> None:
         # `roles`: `wsvc.member_roles_of(users)`, when the caller already read it for them.
         self._roles = wsvc.member_roles_of(users) if roles is None else roles
-        self._lines = grants.lines_for_many(agents)
+        agents = list(agents)
+        lines, admins = _agent_facts(agents)
+        self._lines = lines
         subtree = {ln.subject_workspace_id for lines in self._lines.values() for ln in lines
                    if ln.kind == grants.AgentGrant.WORKSPACE and ln.include_below}
         self._below = ({s: frozenset(v) for s, v in wsvc.descendant_map(subtree).items()}
                        if subtree else {})
-        self.grants: dict[int, dict[int, AgentAdmin]] = {a.pk: {} for a in agents}
-        for g in AgentAdmin.objects.filter(agent__in=self.grants).select_related("granted_by"):
-            self.grants[g.agent_id][g.user_id] = g
+        self.grants: dict[int, dict[int, AgentAdmin]] = admins
 
     def lines_of(self, agent) -> list:
         """The agent's access list (its own lines and the workspace defaults it inherits)."""

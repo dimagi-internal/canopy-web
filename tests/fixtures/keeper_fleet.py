@@ -59,7 +59,7 @@ def keeper_fleet_across_workspaces(n_ws: int, per_ws: int, *, p: str = "x", rota
     from apps.agents.credentials import workspace_vaults
     from django.db.models import Q
 
-    from apps.agents.models import AgentLicense, RotationCampaign, RotationItem, Vault, VaultKeyWrap
+    from apps.agents.models import AgentLicense, AgentVaultEndorsement, RotationCampaign, RotationItem, Vault, VaultKeyWrap
 
     root = a_workspace(f"{p}root")
     boss = User.objects.create_user(f"{p}boss", f"{p}boss@dimagi.com", "pw")
@@ -94,6 +94,16 @@ def keeper_fleet_across_workspaces(n_ws: int, per_ws: int, *, p: str = "x", rota
                                             basis="admin", issued_at=timezone.now())
                 delegations.set_github(agent, owner, "github_pat_x")
                 a_machine(box, boss)  # approved after the token was sealed: it waits for a keeper
+            # Agents this box does not keep, that the workspace vault serves and someone
+            # vouched a machine under (prod: the vault's endorsements come from them).
+            for i in range(per_ws):
+                other = Agent.objects.create(slug=f"{p}{j}-x{i}", name=f"{p}{j}-x{i}", workspace=ws, owner=boss,
+                                             repo_url=f"git@github.com:dimagi-internal/{p}{j}-x{i}.git", zk_kv=1)
+                ou = User.objects.create_user(f"{p}{j}-x{i}u", f"{p}{j}-x{i}u@dimagi.com", "pw")
+                wsvc.ensure_member(ws, ou, WorkspaceMembership.EDITOR)
+                AgentAdmin.objects.create(agent=other, user=ou)
+                AgentVaultEndorsement.objects.create(agent=other, kind="device", target=box_key.ecdh_jkt,
+                                                     key_jkt="k", endorser=boss, endorser_jkt="e", sig="s")
             shared = workspace_vaults.create(ws, "Shared", by=boss)
             workspace_vaults.attach(shared, workspace=ws, by=boss)
             shared.kv = 1
