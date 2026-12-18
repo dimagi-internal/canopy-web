@@ -47,9 +47,11 @@ Parameters:
   # between these bounds; the Service resource names no DesiredCount, so a stack
   # update never resets a scaled count. A brand-new stack starts with MinTasks=0
   # until secrets + image exist, then is updated to the default.
+  # The deploy passes only ImageTag, so a live stack keeps its own MinTasks/MaxTasks:
+  # changing a default here needs the parameter set on the stack as well.
   MinTasks:
     Type: Number
-    Default: 2
+    Default: 3
     Description: Fewest web tasks Application Auto Scaling keeps running.
   MaxTasks:
     Type: Number
@@ -465,9 +467,11 @@ Resources:
     DeletionPolicy: Retain
     Properties:
       Family: labs-jj-canopy-web
-      # 1 vCPU / 2 GB per task, at least two tasks (ScalableTarget below): the
-      # fleet's runner polling is spread across tasks instead of saturating one,
-      # and CPU-based scaling adds tasks before any one runs hot.
+      # 1 vCPU / 2 GB per task, at least three tasks (ScalableTarget below): the
+      # fleet's runner polling is spread across tasks instead of saturating one.
+      # Each task is one uvicorn process, so a heavy request stalls everything
+      # else on its task; scaling tracks the AVERAGE, which a single pinned task
+      # does not move, so the floor is what gives a spike somewhere else to land.
       Cpu: "1024"
       Memory: "2048"
       NetworkMode: awsvpc
@@ -667,7 +671,7 @@ Resources:
       # a CFN deploy does not silently reset it after it was enabled by hand.
       EnableExecuteCommand: true
 
-  # --- Autoscaling: two 1-vCPU tasks at rest, up to MaxTasks on CPU ---
+  # --- Autoscaling: MinTasks 1-vCPU tasks at rest, up to MaxTasks on CPU ---
   # Registers with the existing ECS service-linked role
   # (AWSServiceRoleForApplicationAutoScaling_ECSService). The deploy role needs
   # application-autoscaling + the target-tracking alarm grants
