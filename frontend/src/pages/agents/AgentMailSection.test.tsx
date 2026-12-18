@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 const { fetchInbox, fetchMailThread, getAgentMailbox, sendMail, ctx } = vi.hoisted(() => ({
   ctx: { canEdit: false },
@@ -49,11 +49,7 @@ const detail = (html = '') => ({
 })
 
 function renderMail() {
-  return render(
-    <MemoryRouter initialEntries={['/w/connect/agents/echo/mail']}>
-      <Routes><Route path="/w/:workspace/agents/:slug/mail" element={<AgentMailSection />} /></Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<AgentMailSection />, { at: '/w/connect/agents/echo/mail', path: '/w/:workspace/agents/:slug/mail' })
 }
 
 describe('AgentMailSection', () => {

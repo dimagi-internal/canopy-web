@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
 
 import type { InvitePreviewOut, WorkspaceOut } from '@/api/workspaces'
 import { ApiError } from '@/api/problem'
@@ -27,6 +27,7 @@ vi.mock('@/auth/AuthProvider', () => ({
 }))
 
 const { InviteAcceptPage } = await import('./InviteAcceptPage')
+const { renderWithRouter } = await import('@/testing/render')
 
 function preview(overrides: Partial<InvitePreviewOut> = {}): InvitePreviewOut {
   return {
@@ -41,14 +42,13 @@ function preview(overrides: Partial<InvitePreviewOut> = {}): InvitePreviewOut {
 }
 
 function renderPage(initialEntry = '/invite/tok-abc') {
-  return render(
-    <MemoryRouter initialEntries={[initialEntry]}>
-      <Routes>
-        <Route path="/invite/:token" element={<InviteAcceptPage />} />
-        <Route path="/w/:workspace" element={<div>WORKSPACE HOME</div>} />
-        <Route path="/w/:workspace/apps/:appKey" element={<div>APP HOME</div>} />
-      </Routes>
-    </MemoryRouter>,
+  return renderWithRouter(
+    <Routes>
+      <Route path="/invite/:token" element={<InviteAcceptPage />} />
+      <Route path="/w/:workspace" element={<div>WORKSPACE HOME</div>} />
+      <Route path="/w/:workspace/apps/:appKey" element={<div>APP HOME</div>} />
+    </Routes>,
+    { at: initialEntry },
   )
 }
 

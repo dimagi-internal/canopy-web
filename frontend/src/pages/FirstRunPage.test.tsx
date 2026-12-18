@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
 
 const listRequestableWorkspaces = vi.fn()
 const requestWorkspaceAccess = vi.fn()
@@ -25,15 +25,15 @@ vi.mock('@/auth/AuthProvider', () => ({
 }))
 
 const { FirstRunPage } = await import('./FirstRunPage')
+const { renderWithRouter } = await import('@/testing/render')
 
 function renderPage() {
-  return render(
-    <MemoryRouter initialEntries={['/']}>
-      <Routes>
-        <Route path="/" element={<FirstRunPage />} />
-        <Route path="/w/:workspace" element={<p>workspace home</p>} />
-      </Routes>
-    </MemoryRouter>,
+  return renderWithRouter(
+    <Routes>
+      <Route path="/" element={<FirstRunPage />} />
+      <Route path="/w/:workspace" element={<p>workspace home</p>} />
+    </Routes>,
+    { at: '/' },
   )
 }
 
@@ -46,13 +46,7 @@ afterEach(() => {
 
 describe('FirstRunPage — create an agent', () => {
   function renderNewWorkspace() {
-    return render(
-      <MemoryRouter initialEntries={['/new-workspace']}>
-        <Routes>
-          <Route path="/new-workspace" element={<FirstRunPage alwaysOfferForm />} />
-        </Routes>
-      </MemoryRouter>,
-    )
+    return renderWithRouter(<FirstRunPage alwaysOfferForm />, { at: '/new-workspace', path: '/new-workspace' })
   }
 
   it('a member links to creating an agent in the workspace they are in', async () => {

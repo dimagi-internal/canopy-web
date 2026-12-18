@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 // The review a failed plain job raises has no Start now; it offers Run now.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
 
 const detail = (over: Record<string, unknown>) => ({
   id: 1, key: 'HAL-9', url: '', workspace: 'connect', ext_id: '', kind: 'work',
@@ -31,6 +30,7 @@ vi.mock('./useDirectory', () => ({
 vi.mock('@/widget/useResource', () => ({ TASK_RESOURCE: 'tasks', useResource: () => {} }))
 
 const { TaskDetailView } = await import('./TaskDetailView')
+const { renderWithRouter } = await import('@/testing/render')
 
 afterEach(() => {
   cleanup()
@@ -40,14 +40,14 @@ afterEach(() => {
 describe('TaskDetailView decision', () => {
   it("offers Run now and no Start now on a failed job's review", async () => {
     getTask.mockResolvedValue(detail({ job_schedule_id: 7 }))
-    render(<MemoryRouter><TaskDetailView taskKey="HAL-9" /></MemoryRouter>)
+    renderWithRouter(<TaskDetailView taskKey="HAL-9" />)
     expect(await screen.findByText('Run now')).toBeTruthy()
     expect(screen.queryByText('Start now')).toBeNull()
   })
 
   it('keeps Start now on an ordinary review', async () => {
     getTask.mockResolvedValue(detail({ job_schedule_id: null }))
-    render(<MemoryRouter><TaskDetailView taskKey="HAL-9" /></MemoryRouter>)
+    renderWithRouter(<TaskDetailView taskKey="HAL-9" />)
     expect(await screen.findByText('Start now')).toBeTruthy()
     expect(screen.queryByText('Run now')).toBeNull()
   })

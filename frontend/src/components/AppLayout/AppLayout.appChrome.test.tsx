@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { act, cleanup, screen } from '@testing-library/react'
+import { makeMe } from '@/testing/factories'
 import type { WorkspaceOut } from '@/api/workspaces'
 
 // The shell around an installed app's page: the whole width, and a top bar the page may let fold away
@@ -11,24 +11,13 @@ const listWorkspaces = vi.fn<() => Promise<WorkspaceOut[]>>()
 vi.mock('@/api/workspaces', () => ({ listWorkspaces }))
 
 const { AppLayout } = await import('./AppLayout')
-const { AuthContext } = await import('@/auth/AuthProvider')
+const { renderApp } = await import('@/testing/render')
 const { ThemeProvider } = await import('@/theme/ThemeProvider')
 const { setAppChrome } = await import('@/workspaceApps/appChrome')
 
 function renderAt(path: string) {
   listWorkspaces.mockResolvedValue([])
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <ThemeProvider>
-        <AuthContext.Provider value={{ status: 'authenticated', user: {
-          name: 'J', email: 'jj@dimagi.com', avatar_url: '', can_create_workspace: true,
-          memory_enabled: false, memory_paused: false, passkeys_here: true, google_only: false,
-        } }}>
-          <AppLayout />
-        </AuthContext.Provider>
-      </ThemeProvider>
-    </MemoryRouter>,
-  )
+  return renderApp(<ThemeProvider><AppLayout /></ThemeProvider>, { at: path, me: makeMe({ name: 'J' }) })
 }
 
 afterEach(() => {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
+import { Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const getRunner = vi.fn()
@@ -9,15 +10,14 @@ vi.mock('@/api/harness', () => ({ getRunner: (id: string) => getRunner(id) }))
 import { RunnerRedirect } from './RunnerRedirect'
 
 function at(path: string) {
-  render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/runners/:runnerId" element={<RunnerRedirect />} />
-        <Route path="/runners/:runnerId/:tab" element={<RunnerRedirect />} />
-        <Route path="/w/:workspace/runners/:runnerId/:tab" element={<p>runner page</p>} />
-        <Route path="/supervisor" element={<p>supervisor</p>} />
-      </Routes>
-    </MemoryRouter>,
+  renderWithRouter(
+    <Routes>
+      <Route path="/runners/:runnerId" element={<RunnerRedirect />} />
+      <Route path="/runners/:runnerId/:tab" element={<RunnerRedirect />} />
+      <Route path="/w/:workspace/runners/:runnerId/:tab" element={<p>runner page</p>} />
+      <Route path="/supervisor" element={<p>supervisor</p>} />
+    </Routes>,
+    { at: path },
   )
 }
 

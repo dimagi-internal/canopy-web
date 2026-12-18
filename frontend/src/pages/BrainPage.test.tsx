@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { enabled } from '@/testing/interact'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 
 const getBrainState = vi.fn()
 const getBrainLinks = vi.fn()
@@ -147,13 +147,7 @@ function setup(owner = false, url = '/w/dimagi/brain?tab=setup') {
     projects: [{ handle: 'kc', name: 'KC', read: true }, { handle: 'mbw', name: 'MBW', read: true }],
     can_manage: owner, targets: [] }])
   runTargetNow.mockResolvedValue({ ...RUN, id: 4, state: 'open' })
-  return render(
-    <MemoryRouter initialEntries={[url]}>
-      <Routes>
-        <Route path="/w/:workspace/brain" element={<BrainPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<BrainPage />, { at: url, path: '/w/:workspace/brain' })
 }
 
 afterEach(() => {

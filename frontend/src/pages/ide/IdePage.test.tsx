@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { Route, Routes, useLocation } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 
 import { IdePage } from './IdePage'
 
@@ -47,14 +48,15 @@ function Where() {
 }
 
 async function open(path: string) {
-  render(
-    <MemoryRouter initialEntries={[path]}>
+  renderWithRouter(
+    <>
       <Routes>
         <Route path="/ide" element={<IdePage />} />
         <Route path="/ide/:id" element={<IdePage />} />
       </Routes>
       <Where />
-    </MemoryRouter>,
+    </>,
+    { at: path },
   )
   await screen.findByTestId('ide-row-a')
 }

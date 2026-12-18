@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { act, cleanup, fireEvent, screen } from '@testing-library/react'
+import { useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getSkillHistory } from '@/api/agents'
 import { currentPageState } from '@/widget/pageState'
@@ -30,6 +30,7 @@ vi.mock('react-router-dom', async (orig) => ({
 }))
 
 const { AgentHistorySection } = await import('./AgentHistorySection')
+const { renderWithRouter } = await import('@/testing/render')
 
 function Where() {
   const l = useLocation()
@@ -37,10 +38,9 @@ function Where() {
 }
 
 function renderAt(search = '') {
-  render(
-    <MemoryRouter initialEntries={[`/w/connect/agents/ace/history${search}`]}>
-      <Routes><Route path="/w/:workspace/agents/:slug/history" element={<><AgentHistorySection /><Where /></>} /></Routes>
-    </MemoryRouter>,
+  renderWithRouter(
+    <><AgentHistorySection /><Where /></>,
+    { at: `/w/connect/agents/ace/history${search}`, path: '/w/:workspace/agents/:slug/history' },
   )
 }
 

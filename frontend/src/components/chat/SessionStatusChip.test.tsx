@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { MemoryRouter } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 import { turnView, type SessionState, type TurnStatus } from 'canopy-ui/chat'
 
 import { SessionStatusChip } from './SessionStatusChip'
@@ -57,15 +57,13 @@ describe('SessionStatusChip', () => {
 describe('SessionStatusChip on a runner fleet', () => {
   it('says the fleet and the machine, linked to the machine’s page', () => {
     const view = turnView({ state: state(), runnerFallback: 'dimagi-fleet-1-0728ee16060fbf524' })
-    render(
-      <MemoryRouter>
-        <SessionStatusChip
-          view={view}
-          boundRunner="dimagi-fleet-1-0728ee16060fbf524"
-          runsIn="Canopy cloud"
-          fleet={{ id: 'f1', name: 'dimagi-fleet-1', workspace: 'dimagi', instance_id: 'i-0728ee16060fbf524' }}
-        />
-      </MemoryRouter>,
+    renderWithRouter(
+      <SessionStatusChip
+        view={view}
+        boundRunner="dimagi-fleet-1-0728ee16060fbf524"
+        runsIn="Canopy cloud"
+        fleet={{ id: 'f1', name: 'dimagi-fleet-1', workspace: 'dimagi', instance_id: 'i-0728ee16060fbf524' }}
+      />,
     )
     const link = screen.getByTestId('chat-runner-fleet')
     expect(link.textContent).toBe('· dimagi-fleet-1 · on 0728ee')

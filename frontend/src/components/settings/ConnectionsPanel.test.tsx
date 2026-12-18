@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 const { listMyConnections, disconnectMine, turnOffServerUse, endTemporaryAccess, setGrantTools } = vi.hoisted(() => ({
   listMyConnections: vi.fn(),
@@ -32,7 +32,7 @@ function conn(over: Record<string, unknown> = {}) {
   }
 }
 const at = (url: string) =>
-  render(<MemoryRouter initialEntries={[url]}><ConnectionsPanel /></MemoryRouter>)
+  renderWithRouter(<ConnectionsPanel />, { at: url })
 
 beforeEach(() => { vi.clearAllMocks(); disconnectMine.mockResolvedValue({ outcome: 'revoking', machine_revokes: true }) })
 afterEach(cleanup)

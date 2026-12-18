@@ -3,8 +3,8 @@
 // Retention as a workspace setting: everyone sees the policy, only a manager
 // gets the controls, and the page says plainly whether anything is deleted yet.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 import type { RetentionOut, RetentionPreviewOut } from '@/api/workspaces'
 
@@ -48,13 +48,7 @@ function policy(over: Partial<RetentionOut> = {}): RetentionOut {
 
 function show() {
   listAgents.mockResolvedValue({ items: [], total: 0, offset: 0, limit: 0 })
-  return render(
-    <MemoryRouter initialEntries={['/w/connect/settings/retention']}>
-      <Routes>
-        <Route path="/w/:workspace/settings/retention" element={<WorkspaceRetentionPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<WorkspaceRetentionPage />, { at: '/w/connect/settings/retention', path: '/w/:workspace/settings/retention' })
 }
 
 afterEach(() => {

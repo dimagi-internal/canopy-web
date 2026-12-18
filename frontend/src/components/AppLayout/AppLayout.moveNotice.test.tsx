@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import type { WorkspaceOut } from '@/api/workspaces'
+import { makeMe } from '@/testing/factories'
 import type { AgentRosterRow } from '@/api/agents'
 
 const listWorkspaces = vi.fn<() => Promise<WorkspaceOut[]>>()
@@ -44,7 +45,7 @@ function mount() {
       <AuthContext.Provider
         value={{
           status: 'authenticated',
-          user: { name: 'J', email: 'jj@dimagi.com', avatar_url: '', can_create_workspace: true, memory_enabled: false, memory_paused: false, passkeys_here: true, google_only: false },
+          user: makeMe({ name: 'J' }),
         }}
       >
         <RouterProvider router={router} />

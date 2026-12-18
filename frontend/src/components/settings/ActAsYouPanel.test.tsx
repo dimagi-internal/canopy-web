@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const list = vi.fn()
@@ -16,15 +16,11 @@ vi.mock('@/api/actAs', () => ({
   stopActAsRequest: (id: string) => stopCanopy(id),
 }))
 
-import { MemoryRouter } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 import { ActAsYouPanel } from './ActAsYouPanel'
 
 function renderPanel() {
-  return render(
-    <MemoryRouter>
-      <ActAsYouPanel />
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<ActAsYouPanel />)
 }
 
 afterEach(() => {

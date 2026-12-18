@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
 
 const turn = (over: Record<string, unknown> = {}) => ({
   id: 't1', agent_slug: 'hal', project: '', target: 'hal', workspace_slug: 'connect',
@@ -32,6 +32,7 @@ vi.mock('@/api/logs', () => ({
 }))
 
 const { default: ActivityPage } = await import('./ActivityPage')
+const { renderWithRouter } = await import('@/testing/render')
 
 afterEach(() => {
   cleanup()
@@ -41,7 +42,7 @@ afterEach(() => {
 })
 
 function at(url: string) {
-  render(<MemoryRouter initialEntries={[url]}><ActivityPage /></MemoryRouter>)
+  renderWithRouter(<ActivityPage />, { at: url })
 }
 
 describe('ActivityPage logs', () => {
@@ -108,13 +109,12 @@ describe('ActivityPage — a run links to its session', () => {
 
 describe('ActivityPage — whose operator view', () => {
   function mounted(url: string) {
-    render(
-      <MemoryRouter initialEntries={[url]}>
-        <Routes>
-          <Route path="/activity" element={<ActivityPage />} />
-          <Route path="/w/:workspace/activity" element={<ActivityPage />} />
-        </Routes>
-      </MemoryRouter>,
+    renderWithRouter(
+      <Routes>
+        <Route path="/activity" element={<ActivityPage />} />
+        <Route path="/w/:workspace/activity" element={<ActivityPage />} />
+      </Routes>,
+      { at: url },
     )
   }
 

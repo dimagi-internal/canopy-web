@@ -5,7 +5,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { openMenu } from '@/testing/interact'
-import { MemoryRouter } from 'react-router-dom'
 
 const api = vi.hoisted(() => ({
   attachWorkspaceVault: vi.fn(), detachWorkspaceVault: vi.fn(), addWorkspaceVaultMember: vi.fn(),
@@ -37,6 +36,7 @@ vi.mock('@/api/workspaces', () => ({
 }))
 
 const { VaultMachinesTab, VaultMakeKey, VaultPeopleTab, VaultSecretsTab, VaultServedTab } = await import('./VaultTabs')
+const { renderWithRouter, withRouter } = await import('@/testing/render')
 
 const SHARED = {
   vault_id: 'v1', workspace: 'dimagi', name: 'Shared', kv: 1, secrets: ['gog-oauth-client'],
@@ -65,9 +65,9 @@ describe('vault page', () => {
     const c = ctx({ attachments: [
       { id: 3, agent: null, workspace: 'dimagi' }, { id: 4, agent: null, workspace: null, runner: 'r1', runner_name: 'cloud-ec2-2' },
     ] })
-    render(<MemoryRouter>
-      <VaultServedTab {...c} kind="workspaces" /><VaultServedTab {...c} kind="agents" /><VaultServedTab {...c} kind="projects" />
-    </MemoryRouter>)
+    renderWithRouter(
+      <><VaultServedTab {...c} kind="workspaces" /><VaultServedTab {...c} kind="agents" /><VaultServedTab {...c} kind="projects" /></>,
+    )
     await waitFor(() => expect(screen.getByTestId('ws-vault-serves-workspaces').textContent).toContain('Dimagi and below'))
     expect(screen.getByTestId('ws-vault-serves-agents').textContent).toContain('No agent gets this vault on its own.')
     for (const k of ['workspaces', 'agents', 'projects']) {
@@ -78,10 +78,10 @@ describe('vault page', () => {
   it('says which of a project\u2019s member agents it serves and which it cannot, and attaches "project:ws/handle"', async () => {
     api.getWorkspaceVaultZk.mockResolvedValue({ pending: [] })
     api.attachWorkspaceVault.mockResolvedValue(SHARED)
-    render(<MemoryRouter><VaultServedTab kind="projects" {...ctx({ attachments: [
+    renderWithRouter(<VaultServedTab kind="projects" {...ctx({ attachments: [
       { id: 5, agent: null, workspace: null, project: 'dimagi/canopy-support', served: ['ada', 'hal'], not_served: ['lab'],
         project_outside_tree: false },
-    ] })} /></MemoryRouter>)
+    ] })} />)
     const row = screen.getByTestId('ws-vault-project-5').textContent
     expect(screen.getByTestId('ws-vault-serves-projects').textContent).toContain('Canopy support')
     expect(row).toContain('serves ada, hal')
@@ -102,7 +102,7 @@ describe('vault page', () => {
         { id: 5, runner: 'r2', runner_name: 'demo-a', access: 'waiting', key_place: 'kms-broker' },
         { id: 6, runner: 'r3', runner_name: 'demo-b', access: 'none', key_place: '' },
       ] })
-    render(<MemoryRouter><VaultMachinesTab {...c} /></MemoryRouter>)
+    renderWithRouter(<VaultMachinesTab {...c} />)
     expect(screen.getByTestId('ws-vault-runner-4').textContent).toContain('key held by AWS')
     expect(screen.getByTestId('ws-vault-access-4').textContent).toBe('has access')
     expect(screen.getByTestId('ws-vault-runner-5').textContent).toContain('key held by AWS')
@@ -126,7 +126,7 @@ describe('vault page', () => {
     ops.grantWorkspaceVaultPending.mockResolvedValue({})
     api.getWorkspaceVaultZk.mockResolvedValue({ pending })
     const c = ctx({ attachments: [{ id: 4, runner: 'r1', runner_name: 'cloud-ec2-2', access: 'waiting', key_place: 'aws-kms' }] })
-    render(<MemoryRouter><VaultMachinesTab {...c} /></MemoryRouter>)
+    renderWithRouter(<VaultMachinesTab {...c} />)
     const list = await screen.findByTestId('ws-vault-waiting-machines')
     // The attached runner keeps its own row; the person is granted on the key tab.
     expect(list.textContent).toContain('DIM-W153')
@@ -148,11 +148,11 @@ describe('vault page', () => {
     api.getWorkspaceVaultZk.mockResolvedValueOnce({ pending: [] }).mockResolvedValueOnce({
       pending: [{ kind: 'device', target: 'k1', public_jwk: {}, runner: 'r1', runner_name: 'cloud-ec2-2-marshellis' }] })
     const c = ctx({ attachments: [] })
-    const { rerender } = render(<MemoryRouter><VaultMachinesTab {...c} /></MemoryRouter>)
+    const { rerender } = renderWithRouter(<VaultMachinesTab {...c} />)
     await waitFor(() => expect(api.getWorkspaceVaultZk).toHaveBeenCalledTimes(1))
     expect(screen.queryByTestId('ws-vault-waiting-machines')).toBeNull()
     const attached = ctx({ attachments: [{ id: 31, workspace: 'marshellis', runner: null }] })
-    rerender(<MemoryRouter><VaultMachinesTab {...attached} /></MemoryRouter>)
+    rerender(withRouter(<VaultMachinesTab {...attached} />))
     const list = await screen.findByTestId('ws-vault-waiting-machines')
     expect(list.textContent).toContain('cloud-ec2-2-marshellis')
   })
@@ -162,7 +162,7 @@ describe('vault page', () => {
     ops.grantMyMachinesWorkspaceVault.mockResolvedValue(1)
     api.getMyWorkspaceVaultZk.mockResolvedValue({ kv: 1, pending, wraps: [{ kind: 'member', target: '2', kv: 1 }] })
     const c = ctx({ you: 'member', attachments: [] })
-    render(<MemoryRouter><VaultMachinesTab {...c} /></MemoryRouter>)
+    renderWithRouter(<VaultMachinesTab {...c} />)
     const list = await screen.findByTestId('ws-vault-waiting-machines')
     expect(list.textContent).toContain('lilianna-desktop-chj4eun')
     expect(list.textContent).toContain('give them one yourself')
@@ -179,7 +179,7 @@ describe('vault page', () => {
   it('a member with no copy sees their machine waiting, and who gives it one, with no button', async () => {
     const pending = [{ kind: 'device', target: 'k5', public_jwk: {}, runner: 'r5', runner_name: 'lilianna-desktop-chj4eun' }]
     api.getMyWorkspaceVaultZk.mockResolvedValue({ kv: 1, pending, wraps: [] })
-    render(<MemoryRouter><VaultMachinesTab {...ctx({ you: 'member', attachments: [] })} /></MemoryRouter>)
+    renderWithRouter(<VaultMachinesTab {...ctx({ you: 'member', attachments: [] })} />)
     const list = await screen.findByTestId('ws-vault-waiting-machines')
     expect(list.textContent).toContain('an admin of the vault, or a keeper')
     expect(screen.queryByTestId('ws-vault-give-k5')).toBeNull()
@@ -195,7 +195,7 @@ describe('vault page', () => {
     ops.grantWorkspaceVaultPending.mockResolvedValue({})
     api.getWorkspaceVaultZk.mockClear()
     api.getWorkspaceVaultZk.mockResolvedValue({ pending })
-    render(<MemoryRouter><VaultMachinesTab {...ctx({ attachments: [] })} /></MemoryRouter>)
+    renderWithRouter(<VaultMachinesTab {...ctx({ attachments: [] })} />)
     fireEvent.click(await screen.findByTestId('ws-vault-give-all-machines'))
     await waitFor(() => expect(ops.grantWorkspaceVaultPending).toHaveBeenCalled())
     const only = ops.grantWorkspaceVaultPending.mock.calls[0][2]
@@ -204,17 +204,17 @@ describe('vault page', () => {
 
   it('makes its key in the browser with one unlock', async () => {
     const c = ctx({ kv: 0 })
-    render(<MemoryRouter><VaultMakeKey {...c} /></MemoryRouter>)
+    renderWithRouter(<VaultMakeKey {...c} />)
     fireEvent.click(screen.getByTestId('vault-make-key'))
     await waitFor(() => expect(ops.makeWorkspaceVaultKey).toHaveBeenCalledWith('v1', ME))
     expect(c.reload).toHaveBeenCalled()
   })
 
   it('names who gets a copy only once they set up a vault key', () => {
-    render(<MemoryRouter><VaultMakeKey {...ctx({ kv: 0, members: [
+    renderWithRouter(<VaultMakeKey {...ctx({ kv: 0, members: [
       { user_id: 1, email: 'lead@dimagi.com', role: 'owner', sources: [], has_vault_key: true, has_copy: false },
       { user_id: 12, email: 'amie@dimagi.com', role: 'admin', sources: [], has_vault_key: false, has_copy: false },
-    ] })} /></MemoryRouter>)
+    ] })} />)
     expect(screen.getByTestId('vault-no-key-later').textContent).toBe(
       'amie@dimagi.com has not set up a vault key yet, so gets a copy once they do.')
   })
@@ -222,7 +222,7 @@ describe('vault page', () => {
   it('gives an agent, project or workspace picked from real lists in the vault\u2019s tree, saying first what it gives', async () => {
     api.attachWorkspaceVault.mockResolvedValue({ ...SHARED, adds: ['ann@dimagi.com', 'bo@dimagi.com'] })
     api.getWorkspaceVaultZk.mockResolvedValue({ pending: [] })
-    render(<MemoryRouter><VaultServedTab kind="agents" {...ctx({ attachments: [] })} /></MemoryRouter>)
+    renderWithRouter(<VaultServedTab kind="agents" {...ctx({ attachments: [] })} />)
     expect(screen.queryByRole('textbox')).toBeNull()
     await openMenu(screen.getByLabelText('Give an agent Shared'))
     expect(await screen.findByText('Ace')).toBeTruthy()
@@ -234,12 +234,12 @@ describe('vault page', () => {
     expect(confirm.mock.calls[0][0]).toContain('It gets: gog-oauth-client.')
     expect(confirm.mock.calls[0][0]).toContain('2 people become members of this vault and can open it: ann@dimagi.com, bo@dimagi.com.')
     cleanup()
-    render(<MemoryRouter><VaultServedTab kind="projects" {...ctx({ attachments: [] })} /></MemoryRouter>)
+    renderWithRouter(<VaultServedTab kind="projects" {...ctx({ attachments: [] })} />)
     await openMenu(screen.getByLabelText('Give a project Shared'))
     fireEvent.click(await screen.findByText('Canopy support'))
     await waitFor(() => expect(api.attachWorkspaceVault).toHaveBeenCalledWith('v1', { project: 'dimagi/canopy-support', adds_people: 2 }))
     cleanup()
-    render(<MemoryRouter><VaultServedTab kind="workspaces" {...ctx({ attachments: [] })} /></MemoryRouter>)
+    renderWithRouter(<VaultServedTab kind="workspaces" {...ctx({ attachments: [] })} />)
     await openMenu(await screen.findByLabelText('Give a whole workspace Shared'))
     fireEvent.click(await screen.findByText('Connect'))
     await waitFor(() => expect(api.attachWorkspaceVault).toHaveBeenCalledWith('v1', { workspace: 'connect', adds_people: 2 }))
@@ -253,7 +253,7 @@ describe('vault page', () => {
       { kind: 'member', target: '9', label: 'ann@dimagi.com' },
     ] })
     const c = ctx({ attachments: [] })
-    render(<MemoryRouter><VaultServedTab kind="agents" {...c} /></MemoryRouter>)
+    renderWithRouter(<VaultServedTab kind="agents" {...c} />)
     await openMenu(screen.getByLabelText('Give an agent Shared'))
     fireEvent.click(await screen.findByText('otto'))
     const give = await screen.findByTestId('ws-vault-give-machines')
@@ -269,7 +269,7 @@ describe('vault page', () => {
   it('gives nothing when the reader backs out of the confirm', async () => {
     confirm.mockReturnValueOnce(false)
     api.attachWorkspaceVault.mockResolvedValue({ ...SHARED, adds: [] })
-    render(<MemoryRouter><VaultServedTab kind="agents" {...ctx({ attachments: [] })} /></MemoryRouter>)
+    renderWithRouter(<VaultServedTab kind="agents" {...ctx({ attachments: [] })} />)
     await openMenu(screen.getByLabelText('Give an agent Shared'))
     fireEvent.click(await screen.findByText('otto'))
     await waitFor(() => expect(confirm).toHaveBeenCalled())
@@ -277,7 +277,7 @@ describe('vault page', () => {
   })
 
   it('does not offer what it already serves', async () => {
-    render(<MemoryRouter><VaultServedTab kind="agents" {...ctx({ attachments: [{ id: 7, agent: 'ace', workspace: null }] })} /></MemoryRouter>)
+    renderWithRouter(<VaultServedTab kind="agents" {...ctx({ attachments: [{ id: 7, agent: 'ace', workspace: null }] })} />)
     expect(screen.getByTestId('ws-vault-serves-agents').textContent).toContain('Ace')
     await openMenu(screen.getByLabelText('Give an agent Shared'))
     expect(await screen.findByText('otto')).toBeTruthy()
@@ -285,7 +285,7 @@ describe('vault page', () => {
   })
 
   it('names the machines holding a copy of the key', () => {
-    render(<MemoryRouter><VaultMachinesTab {...ctx({ holders: { has_key: true, people: [], keepers: ['cloud-ec2-live'] } })} /></MemoryRouter>)
+    renderWithRouter(<VaultMachinesTab {...ctx({ holders: { has_key: true, people: [], keepers: ['cloud-ec2-live'] } })} />)
     expect(screen.getByTestId('ws-vault-keepers').textContent).toContain('cloud-ec2-live')
   })
 
@@ -362,7 +362,7 @@ describe('vault page', () => {
   })
 
   it('shows no controls to someone who only uses a vault', () => {
-    render(<MemoryRouter><VaultServedTab kind="workspaces" {...ctx({ you: 'member' })} /></MemoryRouter>)
+    renderWithRouter(<VaultServedTab kind="workspaces" {...ctx({ you: 'member' })} />)
     expect(screen.queryByTestId('ws-vault-attach-workspaces')).toBeNull()
     expect(screen.queryByTestId('ws-vault-detach-3')).toBeNull()
     cleanup()

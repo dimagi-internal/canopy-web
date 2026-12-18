@@ -4,8 +4,8 @@
 // it is, where it stands, the ideas (and adding yours), the people — and none
 // of the agent's process: no task numbers unless asked, no approve/decline/nudge.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 const { getProjectTeam, addIdea, actOnTask } = vi.hoisted(() => ({
   getProjectTeam: vi.fn<(slug: string, ref: string) => Promise<unknown>>(),
@@ -99,15 +99,13 @@ function team(over: Record<string, unknown> = {}) {
 }
 
 function show(showRefs = false) {
-  return render(
-    <MemoryRouter>
-      <ProjectOverview
-        agent="hal"
-        projectRef="P5"
-        pageHref={(id) => `/w/connect/agents/hal/projects/P5/people/${id}`}
-        showRefs={showRefs}
-      />
-    </MemoryRouter>,
+  return renderWithRouter(
+    <ProjectOverview
+      agent="hal"
+      projectRef="P5"
+      pageHref={(id) => `/w/connect/agents/hal/projects/P5/people/${id}`}
+      showRefs={showRefs}
+    />,
   )
 }
 

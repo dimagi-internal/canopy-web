@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import type { AgentTurnOut } from '@/api/agents'
 
 const listTurnMessages = vi.fn(async () => ({
@@ -32,13 +32,7 @@ const base: AgentTurnOut = {
 }
 
 function renderCard(turn: AgentTurnOut) {
-  return render(
-    <MemoryRouter initialEntries={['/w/connect/agents/ace/turns']}>
-      <Routes>
-        <Route path="/w/:workspace/agents/:slug/turns" element={<TurnCard turn={turn} />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<TurnCard turn={turn} />, { at: '/w/connect/agents/ace/turns', path: '/w/:workspace/agents/:slug/turns' })
 }
 
 describe('TurnCard', () => {

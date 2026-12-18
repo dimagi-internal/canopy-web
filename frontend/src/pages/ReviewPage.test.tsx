@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { cleanup, screen, waitFor } from '@testing-library/react'
+import { renderApp } from '@/testing/render'
+import { Route, Routes, useLocation } from 'react-router-dom'
 import { ReviewPage } from './ReviewPage'
 
 /**
@@ -10,7 +11,6 @@ import { ReviewPage } from './ReviewPage'
  * destination API). A findings review keeps its own page.
  */
 
-vi.mock('@/auth/AuthProvider', () => ({ useAuth: () => ({ status: 'anonymous' }) }))
 const dest = vi.hoisted(() => ({ url: null as string | null }))
 vi.mock('../api/reviews', async (orig) => ({
   ...(await orig<object>()),
@@ -31,13 +31,12 @@ function Where() {
 }
 
 function renderAt(path: string) {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/w/:workspace/review/:id/" element={<ReviewPage />} />
-        <Route path="*" element={<Where />} />
-      </Routes>
-    </MemoryRouter>,
+  return renderApp(
+    <Routes>
+      <Route path="/w/:workspace/review/:id/" element={<ReviewPage />} />
+      <Route path="*" element={<Where />} />
+    </Routes>,
+    { at: path, me: null },
   )
 }
 

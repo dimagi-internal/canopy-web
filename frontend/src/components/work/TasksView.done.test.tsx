@@ -4,8 +4,9 @@
 // with Undo) through the re-read that would drop it, until the list's own query
 // changes. The status picker is a plain select here; its menu is canopy-ui's.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 const api = vi.hoisted(() => ({
   listTasks: vi.fn<(q?: unknown, ws?: string) => Promise<unknown[]>>(async () => []),
@@ -36,10 +37,6 @@ vi.mock('./bits', async (orig) => ({
     </select>
   ),
 }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspaceList: () => [{ slug: 'dim', role: 'owner' }],
-  useActiveWorkspace: () => 'dim',
-}))
 
 const { TasksView } = await import('./TasksView')
 const { resourceChanged } = await import('@/widget/pageInvalidation')
@@ -58,13 +55,10 @@ function task(over: Record<string, unknown> = {}) {
 }
 
 function show(search = '') {
-  return render(
-    <MemoryRouter initialEntries={[`/w/dim/tasks${search}`]}>
-      <Routes>
-        <Route path="/w/:workspace/tasks" element={<TasksView workspace="dim" tabs />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderApp(<TasksView workspace="dim" tabs />, {
+    at: `/w/dim/tasks${search}`, path: '/w/:workspace/tasks',
+    workspaces: [makeWorkspace({ slug: 'dim', role: 'owner' })],
+  })
 }
 
 afterEach(() => {

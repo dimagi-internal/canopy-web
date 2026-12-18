@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
+import { Route, Routes } from 'react-router-dom'
 import { ThemeProvider } from '@/theme/ThemeProvider'
 import NarrativeReviewPage from './NarrativeReviewPage'
 import * as api from '@/api/storyboards'
@@ -45,14 +46,13 @@ const payload = (over: Record<string, unknown> = {}) => ({
 })
 
 function renderPage() {
-  return render(
-    <MemoryRouter initialEntries={['/w/connect/narrative/verified-monitoring?b=rf-surveys&t=tok']}>
-      <ThemeProvider>
+  return renderWithRouter(
+    <ThemeProvider>
       <Routes>
         <Route path="/w/:workspace/narrative/:slug" element={<NarrativeReviewPage />} />
       </Routes>
-      </ThemeProvider>
-    </MemoryRouter>,
+    </ThemeProvider>,
+    { at: '/w/connect/narrative/verified-monitoring?b=rf-surveys&t=tok' },
   )
 }
 

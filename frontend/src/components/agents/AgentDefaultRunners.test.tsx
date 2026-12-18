@@ -4,8 +4,8 @@
 // The row must say so — routing nobody can see on the agent is the
 // failure that design had to avoid — and offer the two ways out of it.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 import type { AgentDefaultOrderOut } from '@/api/agents'
 
@@ -24,10 +24,8 @@ const runner = (name: string, i: number) => ({
 })
 
 function renderIt() {
-  return render(
-    <MemoryRouter>
-      <AgentDefaultRunners agentSlug="jarvis" agentName="Jarvis" workspace="connect" fleet={[]} />
-    </MemoryRouter>,
+  return renderWithRouter(
+    <AgentDefaultRunners agentSlug="jarvis" agentName="Jarvis" workspace="connect" fleet={[]} />,
   )
 }
 

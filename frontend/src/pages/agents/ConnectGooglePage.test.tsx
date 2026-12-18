@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const start = vi.fn()
@@ -18,13 +18,7 @@ afterEach(() => {
 })
 
 function at(url: string) {
-  render(
-    <MemoryRouter initialEntries={[url]}>
-      <Routes>
-        <Route path="/w/:workspace/agents/:slug/connect/google" element={<ConnectGooglePage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  renderWithRouter(<ConnectGooglePage />, { at: url, path: '/w/:workspace/agents/:slug/connect/google' })
 }
 
 describe('ConnectGooglePage', () => {

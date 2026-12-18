@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 const authState = vi.hoisted(() => ({ value: { status: 'anonymous', user: null } as { status: string; user: unknown } }))
 const listAgents = vi.hoisted(() => vi.fn())
@@ -19,11 +19,7 @@ vi.mock('@/workspace/WorkspaceProvider', () => ({
 const { GetStartedPage } = await import('./GetStartedPage')
 
 function renderPage(entry = '/get-started') {
-  return render(
-    <MemoryRouter initialEntries={[entry]}>
-      <GetStartedPage />
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<GetStartedPage />, { at: entry })
 }
 
 // The agent commands; the runner's pairing command (#runner) names a base URL, not an agent.

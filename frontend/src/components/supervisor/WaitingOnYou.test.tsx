@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, fireEvent, screen } from '@testing-library/react'
 
 const listMyTasks = vi.fn()
 vi.mock('@/api/agents', async (orig) => ({
@@ -28,6 +27,7 @@ vi.mock('@/auth/AuthProvider', () => ({
 }))
 
 const { WaitingOnYou, loadWaitingOnYou, waitingOnBoard } = await import('./WaitingOnYou')
+const { renderWithRouter } = await import('@/testing/render')
 
 afterEach(() => {
   cleanup()
@@ -70,7 +70,7 @@ function task(over: object = {}) {
   } as never
 }
 
-const show = (ui: React.ReactElement) => render(<MemoryRouter initialEntries={['/supervisor?tab=waiting']}>{ui}</MemoryRouter>)
+const show = (ui: React.ReactElement) => renderWithRouter(ui, { at: '/supervisor?tab=waiting' })
 
 describe('WaitingOnYou', () => {
   it("counts a task on the board it is on: its agent's, else the one that filed it", () => {

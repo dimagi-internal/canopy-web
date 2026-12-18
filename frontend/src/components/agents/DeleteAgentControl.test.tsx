@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 
 vi.mock('@/api/agents', () => ({ deleteAgent: vi.fn(async () => undefined) }))
 
@@ -17,13 +18,12 @@ afterEach(() => {
 
 describe('DeleteAgentControl', () => {
   it('stays disabled until the slug is typed, then deletes and returns to Agents', async () => {
-    render(
-      <MemoryRouter initialEntries={['/w/scouts/agents/scout/settings']}>
-        <Routes>
-          <Route path="/w/:workspace/agents/scout/settings" element={<DeleteAgentControl slug="scout" name="Scout" workspace="scouts" />} />
-          <Route path="/w/:workspace/agents" element={<p>agents list</p>} />
-        </Routes>
-      </MemoryRouter>,
+    renderWithRouter(
+      <Routes>
+        <Route path="/w/:workspace/agents/scout/settings" element={<DeleteAgentControl slug="scout" name="Scout" workspace="scouts" />} />
+        <Route path="/w/:workspace/agents" element={<p>agents list</p>} />
+      </Routes>,
+      { at: '/w/scouts/agents/scout/settings' },
     )
     const button = screen.getByRole('button', { name: 'Delete Scout' }) as HTMLButtonElement
     expect(button.disabled).toBe(true)

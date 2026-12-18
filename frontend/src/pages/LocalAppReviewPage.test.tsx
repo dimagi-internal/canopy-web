@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const getSubmission = vi.fn()
@@ -39,11 +39,7 @@ const SUB = {
 }
 
 function open(path = '/w/dimagi/apps/personal/review/9') {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes><Route path="/w/:workspace/apps/personal/review/:id" element={<LocalAppReviewPage />} /></Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<LocalAppReviewPage />, { at: path, path: '/w/:workspace/apps/personal/review/:id' })
 }
 
 describe('LocalAppDiff', () => {

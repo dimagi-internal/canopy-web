@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import type { Attention, AttentionRow } from '@/api/attention'
 import type { ChatSession } from '@/api/chat'
 import { makeSession } from '@/testing/factories'
@@ -71,7 +71,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-const show = (path = '/home') => render(<MemoryRouter initialEntries={[path]}><HomePage /></MemoryRouter>)
+const show = (path = '/home') => renderWithRouter(<HomePage />, { at: path })
 
 /** A session row as `/api/me/sessions/` returns it — only the fields Home reads. */
 const session = (over: Partial<ChatSession>): ChatSession => makeSession({

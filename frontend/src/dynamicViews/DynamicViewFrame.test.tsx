@@ -2,8 +2,8 @@
 // The canopy page's answers to what a frame asks of it outside the sandbox: a new tab, its URL
 // parameters, the clipboard, a download, and the gestures that let a drop write (frameOut.ts, gestures.ts).
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { act, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { DynamicViewFrame, type BrowserHost } from './DynamicViewFrame'
 import { BrowserGate } from '@/ext/extensionBridge'
 import { ModeStore } from '@/ext/modeStore'
@@ -21,7 +21,7 @@ afterEach(() => {
 function setup(browser?: BrowserHost, host?: AppHost) {
   const setParams = vi.fn()
   const app = { context: CONTEXT, load: async () => ({}), call: async () => null, go: vi.fn(), setParams, canopyReads: true, canConnect: true }
-  const view = render(<MemoryRouter><DynamicViewFrame view={{ code: '', sources: [] }} scope={SCOPE} app={app} browser={browser} host={host} /></MemoryRouter>)
+  const view = renderWithRouter(<DynamicViewFrame view={{ code: '', sources: [] }} scope={SCOPE} app={app} browser={browser} host={host} />)
   const frame = view.container.querySelector('iframe')!
   const answers: unknown[] = []
   vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation((msg: unknown) => void answers.push(msg))
@@ -181,7 +181,7 @@ describe('canopy.browser in the extension panel', () => {
 describe('a bundle page reloading itself', () => {
   function bundle() {
     const app = { context: CONTEXT, load: async () => ({}), call: async () => null, go: vi.fn(), setParams: vi.fn(), canopyReads: true, canConnect: true }
-    const view = render(<MemoryRouter><DynamicViewFrame view={{ code: '', sources: [], bundle: { src: '/apps/w/sales/bundle/motions.html' } } as never} scope={SCOPE} app={app} /></MemoryRouter>)
+    const view = renderWithRouter(<DynamicViewFrame view={{ code: '', sources: [], bundle: { src: '/apps/w/sales/bundle/motions.html' } } as never} scope={SCOPE} app={app} />)
     const frame = () => view.container.querySelector('iframe')!
     const send = async (f: HTMLIFrameElement, data: Record<string, unknown>) => {
       await act(async () => {

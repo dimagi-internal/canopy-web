@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 
 const addProjectService = vi.fn()
 const removeProjectService = vi.fn()
@@ -39,8 +39,8 @@ describe('ProjectServices vaults', () => {
       vault_id: 'v1', workspace: 'dimagi', name: 'Google', secrets: ['GOOGLE_PROVISIONER_KEY'], served: ['ada'],
       not_served: ['lab'], project_outside_tree: false,
     }]
-    render(<MemoryRouter><ProjectServices detail={detail({ may_edit: false, services: [], vaults })} workspace="dimagi"
-      handle="canopy-support" onChanged={() => {}} /></MemoryRouter>)
+    renderWithRouter(<ProjectServices detail={detail({ may_edit: false, services: [], vaults })} workspace="dimagi"
+      handle="canopy-support" onChanged={() => {}} />)
     const box = screen.getByTestId('project-vaults').textContent
     expect(box).toContain('Google')
     expect(box).toContain('GOOGLE_PROVISIONER_KEY')

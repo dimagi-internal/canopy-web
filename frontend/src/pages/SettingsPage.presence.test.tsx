@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@t
 // SettingsPage is a routed page and now reads the query string — the GitHub
 // OAuth callback returns the browser to /settings?github=… — so it needs a
 // Router here, which is what every other page test in this repo already does.
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { Route, Routes, useLocation } from 'react-router-dom'
 import type { PresencePreferenceOut } from '@/api/presence'
 
 // NOTE ON CONVENTION: canopy-web has no @testing-library/jest-dom and no
@@ -55,16 +55,16 @@ vi.mock('@/auth/AuthProvider', async (importOriginal) => ({
 const { SettingsPage } = await import('./SettingsPage')
 const { PRESENCE_PREFERENCE_CHANGED_EVENT } = await import('@/presence/events')
 const { usePresenceReconnectNonce } = await import('@/presence/usePresenceReconnectNonce')
+const { withRouter } = await import('@/testing/render')
 
 // Settings is sections (`/settings/:section`); Presence is in Account.
 function AtSettings({ path }: { path: string }) {
-  return (
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route path="/settings/:section" element={<><SettingsPage /><Where /></>} />
-      </Routes>
-    </MemoryRouter>
+  return withRouter(
+    <Routes>
+      <Route path="/settings" element={<SettingsPage />} />
+      <Route path="/settings/:section" element={<><SettingsPage /><Where /></>} />
+    </Routes>,
+    { at: path },
   )
 }
 function Where() {

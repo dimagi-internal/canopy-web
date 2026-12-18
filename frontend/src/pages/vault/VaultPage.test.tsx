@@ -3,8 +3,9 @@
 // A workspace vault's page (VaultPage.tsx) on the shared VaultView: the same summary line and
 // sections an agent's vault has, and the old tab addresses open the section they became.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 
 const api = vi.hoisted(() => ({ getWorkspaceVault: vi.fn(), getWorkspaceVaultZk: vi.fn(), getWorkspaceVaultLog: vi.fn(),
   getMyWorkspaceVaultZk: vi.fn().mockResolvedValue({ kv: 1, pending: [], wraps: [] }) }))
@@ -34,13 +35,12 @@ function show(at = '/w/dimagi/vaults/v1', vault: object = VAULT) {
     { at: '2026-11-06T15:00:00Z', kind: 'change', who: 'jj@dimagi.com', what: 'Attached otto', where: 'browser', turn_id: '' },
     { at: '2026-11-06T14:00:00Z', kind: 'read', who: 'eva', what: 'read salesforce', where: 'cloud-ec2-live', turn_id: 'abcdef123' },
   ])
-  return render(
-    <MemoryRouter initialEntries={[at]}>
-      <Routes>
-        <Route path="/w/:workspace/vaults/:vaultId" element={<VaultPage />} />
-        <Route path="/w/:workspace/vaults/:vaultId/:tab" element={<VaultPage />} />
-      </Routes>
-    </MemoryRouter>,
+  return renderWithRouter(
+    <Routes>
+      <Route path="/w/:workspace/vaults/:vaultId" element={<VaultPage />} />
+      <Route path="/w/:workspace/vaults/:vaultId/:tab" element={<VaultPage />} />
+    </Routes>,
+    { at },
   )
 }
 

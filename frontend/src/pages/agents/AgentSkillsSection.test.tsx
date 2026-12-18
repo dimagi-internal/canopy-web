@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
+import { Outlet, Route, Routes } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { listAgentSkills, type AgentSkillOut } from '@/api/agents'
@@ -24,14 +25,13 @@ function Workspace() {
 }
 
 function renderSection() {
-  render(
-    <MemoryRouter initialEntries={['/skills']}>
-      <Routes>
-        <Route element={<Workspace />}>
-          <Route path="skills" element={<AgentSkillsSection />} />
-        </Route>
-      </Routes>
-    </MemoryRouter>,
+  renderWithRouter(
+    <Routes>
+      <Route element={<Workspace />}>
+        <Route path="skills" element={<AgentSkillsSection />} />
+      </Route>
+    </Routes>,
+    { at: '/skills' },
   )
 }
 

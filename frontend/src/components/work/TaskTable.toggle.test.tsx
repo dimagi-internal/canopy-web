@@ -5,14 +5,9 @@
 // still a long-press, a right-click or the chevron away. A recurring template never
 // completes: it shows the repeat icon and no toggle.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
-
-vi.mock('@/auth/AuthProvider', () => ({ useAuth: () => ({ status: 'authenticated', user: { email: 'jj@dimagi.com' } }) }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspaceList: () => [{ slug: 'dim', role: 'owner' }],
-  useActiveWorkspace: () => 'dim',
-}))
+import { act, cleanup, fireEvent, screen } from '@testing-library/react'
+import { makeMe, makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 const { TaskTable } = await import('./TaskTable')
 
@@ -33,10 +28,9 @@ const directory = { people: [], agents: [], labels: [], projects: [] }
 function show(rows: unknown[], props: Record<string, unknown> = {}) {
   const onPatch = vi.fn()
   const onUndo = vi.fn()
-  render(
-    <MemoryRouter>
-      <TaskTable tasks={rows as never} directory={directory as never} onPatch={onPatch} onUndo={onUndo} canEdit={() => true} {...props} />
-    </MemoryRouter>,
+  renderApp(
+    <TaskTable tasks={rows as never} directory={directory as never} onPatch={onPatch} onUndo={onUndo} canEdit={() => true} {...props} />,
+    { me: makeMe({ email: 'jj@dimagi.com' }), workspaces: [makeWorkspace({ slug: 'dim', role: 'owner' })] },
   )
   return { onPatch, onUndo }
 }

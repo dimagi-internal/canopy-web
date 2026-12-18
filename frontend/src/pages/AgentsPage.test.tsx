@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 const listAgentRoster = vi.hoisted(() => vi.fn())
 const role = vi.hoisted(() => ({ current: 'member' }))
@@ -30,11 +30,7 @@ function agent(over: Record<string, unknown> = {}) {
 }
 
 function show() {
-  return render(
-    <MemoryRouter initialEntries={['/w/dimagi/agents']}>
-      <Routes><Route path="/w/:workspace/agents" element={<AgentsPage />} /></Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<AgentsPage />, { at: '/w/dimagi/agents', path: '/w/:workspace/agents' })
 }
 
 describe('AgentsPage', () => {

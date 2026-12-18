@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { enabled } from '@/testing/interact'
-import { MemoryRouter } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 import type { AccountMenuEntry } from '@/api/accountMenu'
 
 const listMenuAvailable = vi.fn()
@@ -35,7 +35,7 @@ const home: AccountMenuEntry = {
   id: 'workspace:marshellis:home', label: 'Home', path: '/w/marshellis/apps/home', source: 'Home', group: 'Marshellis',
   children: [kid('week'), kid('guide')], child_menu: null, choosable: true, chosen: false,
 }
-const draw = () => render(<MemoryRouter><PersonalMenuPanel /></MemoryRouter>)
+const draw = () => renderWithRouter(<PersonalMenuPanel />)
 
 describe('PersonalMenuPanel (Settings → Personal menu)', () => {
   it("offers canopy's apps beside workspace apps, grouped by where each comes from, and adds one", async () => {

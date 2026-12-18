@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { useLocation } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Huddle } from '@/api/huddles'
 import live from './__fixtures__/work-fleet-20261006.json'
@@ -20,13 +21,7 @@ function Where() {
 }
 
 function renderAt(search = '') {
-  return render(
-    <MemoryRouter initialEntries={[`/w/dimagi/huddles/work-fleet-20261006${search}`]}>
-      <Routes>
-        <Route path="/w/:workspace/huddles/:id" element={<><HuddleConversation huddle={h} /><Where /></>} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<><HuddleConversation huddle={h} /><Where /></>, { at: `/w/dimagi/huddles/work-fleet-20261006${search}`, path: '/w/:workspace/huddles/:id' })
 }
 
 describe('the model', () => {

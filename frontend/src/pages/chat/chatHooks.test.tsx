@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react'
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { withRouter } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionMenu, TurnStatus } from 'canopy-ui/chat'
 
@@ -49,7 +49,7 @@ vi.mock('react-router-dom', async (orig) => ({
   useNavigate: () => nav.navigate,
 }))
 
-const wrapper = ({ children }: { children: ReactNode }) => <MemoryRouter>{children}</MemoryRouter>
+const wrapper = ({ children }: { children: ReactNode }) => withRouter(<>{children}</>)
 
 const meta = (over: Partial<ChatSessionDetail> = {}): ChatSessionDetail =>
   ({

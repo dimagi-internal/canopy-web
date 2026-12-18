@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
 
 import type { RunnerFleetMachineOut, RunnerFleetOut, RunnerFleetReplacementOut, RunnerLeaveOut } from '@/api/runnerFleets'
 
@@ -20,6 +20,7 @@ vi.mock('@/vault/operations', () => ({ giveAccess, unlockVaultKey: vi.fn() }))
 
 const { RunnerFleetPage } = await import('./RunnerFleetPage')
 const { RunnerFleetMachinePage } = await import('./RunnerFleetMachinePage')
+const { renderWithRouter } = await import('@/testing/render')
 
 const OLD = 'i-0647a7c4aaaaaaaa0'
 const NEW = 'i-03be19f02aaaaaaa0'
@@ -49,13 +50,12 @@ const replacement = (over: Partial<RunnerFleetReplacementOut> = {}) => ({
 }) as RunnerFleetReplacementOut
 
 function show(path = '') {
-  return render(
-    <MemoryRouter initialEntries={[`/w/dimagi/settings/topology/fleets/f1${path}`]}>
-      <Routes>
-        <Route path="/w/:workspace/settings/topology/fleets/:fleetId" element={<RunnerFleetPage />} />
-        <Route path="/w/:workspace/settings/topology/fleets/:fleetId/machines/:instanceId" element={<RunnerFleetMachinePage />} />
-      </Routes>
-    </MemoryRouter>,
+  return renderWithRouter(
+    <Routes>
+      <Route path="/w/:workspace/settings/topology/fleets/:fleetId" element={<RunnerFleetPage />} />
+      <Route path="/w/:workspace/settings/topology/fleets/:fleetId/machines/:instanceId" element={<RunnerFleetMachinePage />} />
+    </Routes>,
+    { at: `/w/dimagi/settings/topology/fleets/f1${path}` },
   )
 }
 

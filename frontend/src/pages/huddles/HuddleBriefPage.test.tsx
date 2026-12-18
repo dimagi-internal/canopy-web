@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 // A huddle run on a priorities brief (canopy `huddle plan --priorities-file`):
@@ -38,11 +37,11 @@ const huddle = {
 vi.mock('@/api/huddles', () => ({ getHuddle: vi.fn(async () => huddle), listHuddles: vi.fn(async () => []) }))
 vi.mock('@/components/activity/TurnTranscript', () => ({ TurnTranscript: () => <div>transcript</div> }))
 const { HuddlePage } = await import('./HuddlePage')
+const { renderWithRouter } = await import('@/testing/render')
 afterEach(cleanup)
 
 function renderAt(view: string) {
-  return render(<MemoryRouter initialEntries={[`/w/connect/huddles/${H}?view=${view}`]}>
-    <Routes><Route path="/w/:workspace/huddles/:id" element={<HuddlePage />} /></Routes></MemoryRouter>)
+  return renderWithRouter(<HuddlePage />, { at: `/w/connect/huddles/${H}?view=${view}`, path: '/w/:workspace/huddles/:id' })
 }
 
 it("shows Jonathan's priorities, numbered, with their dates", async () => {

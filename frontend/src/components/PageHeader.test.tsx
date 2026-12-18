@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { MemoryRouter } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 import { PageHeader, PageHeaderNested } from './PageHeader'
 import { ObjectPage } from './objectPage/ObjectPage'
 
@@ -54,13 +54,11 @@ describe('PageHeader', () => {
   })
 
   it('leaves an ObjectPage with exactly one H1 however many sections its tab heads', () => {
-    render(
-      <MemoryRouter>
-        <ObjectPage title="Settings" context="dimagi" tabsLabel="Workspace settings" tabs={[{ to: 'members', label: 'Members' }]}>
-          <PageHeader title="Members" count={62} />
-          <PageHeader title="Pending invites" count={2} />
-        </ObjectPage>
-      </MemoryRouter>,
+    renderWithRouter(
+      <ObjectPage title="Settings" context="dimagi" tabsLabel="Workspace settings" tabs={[{ to: 'members', label: 'Members' }]}>
+        <PageHeader title="Members" count={62} />
+        <PageHeader title="Pending invites" count={2} />
+      </ObjectPage>,
     )
     const h1s = screen.getAllByRole('heading', { level: 1 })
     expect(h1s).toHaveLength(1)

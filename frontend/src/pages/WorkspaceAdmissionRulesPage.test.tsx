@@ -4,8 +4,8 @@
 // refused, only a manager gets the controls, the rule an owner's notice links
 // to is highlighted, and each rule says how often it has fired.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 import type { AdmissionRuleOut, AdmissionRulesOut } from '@/api/workspaces'
 
@@ -67,13 +67,7 @@ function policy(over: Partial<AdmissionRulesOut> = {}): AdmissionRulesOut {
 
 function show(path = '/w/connect/settings/admission-rules') {
   listAgents.mockResolvedValue({ items: [{ slug: 'hal', name: 'Hal', workspace: 'connect' }], total: 1 })
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/w/:workspace/settings/admission-rules" element={<WorkspaceAdmissionRulesPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<WorkspaceAdmissionRulesPage />, { at: path, path: '/w/:workspace/settings/admission-rules' })
 }
 
 afterEach(() => {

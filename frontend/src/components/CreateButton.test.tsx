@@ -1,18 +1,18 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MemoryRouter } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 import { CreateButton } from './CreateButton'
 
 afterEach(cleanup)
 
 describe('CreateButton', () => {
   it('is a link to a create page when given `to`, with the same look as the button', () => {
-    render(
-      <MemoryRouter>
+    renderWithRouter(
+      <>
         <CreateButton to="/w/dimagi/agents/new">New agent</CreateButton>
         <CreateButton onClick={() => {}}>New project</CreateButton>
-      </MemoryRouter>,
+      </>,
     )
     const link = screen.getByRole('link', { name: 'New agent' })
     const button = screen.getByRole('button', { name: 'New project' })

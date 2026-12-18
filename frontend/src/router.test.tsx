@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
 import type { WorkspaceOut } from '@/api/workspaces'
+import { makeMe } from '@/testing/factories'
 
 // vi.mock is hoisted above these declarations by vitest's transform, but the
 // factory isn't *called* until the mocked modules are actually imported —
@@ -20,8 +20,9 @@ vi.mock('./pages/home/HomePage', () => ({ HomePage: () => <p>Home page</p> }))
 
 const { RootRedirect, TenantRedirect, HomeRoute } = await import('./router')
 const { Routes, Route } = await import('react-router-dom')
-const { AuthContext } = await import('@/auth/AuthProvider')
 const { WorkspaceProvider } = await import('@/workspace/WorkspaceProvider')
+// Dynamic too: the helper imports the workspace provider, and so the mocked API above.
+const { renderApp } = await import('@/testing/render')
 
 /**
  * Pins the branch's headline fix: a zero-workspace user used to render `null`
@@ -30,25 +31,10 @@ const { WorkspaceProvider } = await import('@/workspace/WorkspaceProvider')
  * fix-wave report for the revert-and-observe evidence.
  */
 function renderWithEmptyWorkspaces(node: React.ReactElement) {
-  return render(
-    <MemoryRouter initialEntries={['/']}>
-      <AuthContext.Provider
-        value={{
-          status: 'authenticated',
-          user: {
-            name: 'Jonathan Jackson',
-            email: 'jj@dimagi.com',
-            avatar_url: '',
-            can_create_workspace: true,
-            memory_enabled: false,
-            memory_paused: false, passkeys_here: true, google_only: false,
-          },
-        }}
-      >
-        <WorkspaceProvider urlSlug={null}>{node}</WorkspaceProvider>
-      </AuthContext.Provider>
-    </MemoryRouter>,
-  )
+  return renderApp(<WorkspaceProvider urlSlug={null}>{node}</WorkspaceProvider>, {
+    at: '/',
+    me: makeMe({ name: 'Jonathan Jackson', email: 'jj@dimagi.com' }),
+  })
 }
 
 describe('the first-run screen renders for a zero-workspace user', () => {
@@ -83,26 +69,15 @@ describe('a one-app member lands in their app', () => {
   })
 
   function renderAt(path: string, landing: string | null) {
-    return render(
-      <MemoryRouter initialEntries={[path]}>
-        <AuthContext.Provider
-          value={{
-            status: 'authenticated',
-            user: {
-              name: 'Addy', email: 'addy@example.org', avatar_url: '', can_create_workspace: false,
-              memory_enabled: false, memory_paused: false, passkeys_here: true, google_only: false, landing,
-            },
-          }}
-        >
-          <WorkspaceProvider urlSlug={null}>
-            <Routes>
-              <Route path="/" element={<RootRedirect />} />
-              <Route path="/home" element={<HomeRoute />} />
-              <Route path="/w/:workspace/apps/:appKey/" element={<p>The home app</p>} />
-            </Routes>
-          </WorkspaceProvider>
-        </AuthContext.Provider>
-      </MemoryRouter>,
+    return renderApp(
+      <WorkspaceProvider urlSlug={null}>
+        <Routes>
+          <Route path="/" element={<RootRedirect />} />
+          <Route path="/home" element={<HomeRoute />} />
+          <Route path="/w/:workspace/apps/:appKey/" element={<p>The home app</p>} />
+        </Routes>
+      </WorkspaceProvider>,
+      { at: path, me: makeMe({ name: 'Addy', email: 'addy@example.org', can_create_workspace: false, landing }) },
     )
   }
 

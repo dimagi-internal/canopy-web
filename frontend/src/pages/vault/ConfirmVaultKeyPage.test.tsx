@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 const api = vi.hoisted(() => ({ getPersonVaultWaits: vi.fn(), getKeyset: vi.fn() }))
 vi.mock('@/api/vault', () => api)
@@ -27,13 +27,7 @@ const DATA = {
 }
 
 function renderPage() {
-  return render(
-    <MemoryRouter initialEntries={['/w/dimagi/people/38/confirm-vault-key']}>
-      <Routes>
-        <Route path="/w/:workspace/people/:userId/confirm-vault-key" element={<ConfirmVaultKeyPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<ConfirmVaultKeyPage />, { at: '/w/dimagi/people/38/confirm-vault-key', path: '/w/:workspace/people/:userId/confirm-vault-key' })
 }
 
 describe('ConfirmVaultKeyPage', () => {

@@ -2,8 +2,8 @@
 //
 // Every control that configures an agent, behind tabs with their own
 // addresses — and every old `settings#anchor` link still lands on its control.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/api/agents', async (orig) => ({
@@ -47,6 +47,7 @@ vi.mock('react-router-dom', async (orig) => ({
 
 const { AgentSettingsSection } = await import('./AgentSettingsSection')
 const { CredentialsRedirect } = await import('./CredentialsRedirect')
+const { renderWithRouter } = await import('@/testing/render')
 
 beforeEach(() => getAgentSetup.mockResolvedValue([]))
 afterEach(() => cleanup())
@@ -59,13 +60,12 @@ function Where() {
 const BASE = '/w/connect/agents/hal/settings'
 
 function at(path: string, extra?: React.ReactNode) {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/w/:workspace/agents/:slug/settings" element={<><Where />{extra}<AgentSettingsSection /></>} />
-        <Route path="/w/:workspace/agents/:slug/settings/:tab" element={<><Where />{extra}<AgentSettingsSection /></>} />
-      </Routes>
-    </MemoryRouter>,
+  return renderWithRouter(
+    <Routes>
+      <Route path="/w/:workspace/agents/:slug/settings" element={<><Where />{extra}<AgentSettingsSection /></>} />
+      <Route path="/w/:workspace/agents/:slug/settings/:tab" element={<><Where />{extra}<AgentSettingsSection /></>} />
+    </Routes>,
+    { at: path },
   )
 }
 
@@ -172,15 +172,14 @@ describe('AgentSettingsSection', () => {
   it('sends the old Credentials address here, keeping the query', () => {
     // The Google mailbox mint returns with ?google=ok and the banner reads it,
     // so the query has to survive the hop.
-    render(
-      <MemoryRouter initialEntries={['/w/connect/agents/hal/credentials?google=ok']}>
-        <Routes>
-          <Route path="/w/:workspace/agents/:slug">
-            <Route path="credentials" element={<CredentialsRedirect />} />
-            <Route path="settings" element={<Where />} />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
+    renderWithRouter(
+      <Routes>
+        <Route path="/w/:workspace/agents/:slug">
+          <Route path="credentials" element={<CredentialsRedirect />} />
+          <Route path="settings" element={<Where />} />
+        </Route>
+      </Routes>,
+      { at: '/w/connect/agents/hal/credentials?google=ok' },
     )
     expect(where()).toBe('/w/connect/agents/hal/settings?google=ok#credentials')
   })

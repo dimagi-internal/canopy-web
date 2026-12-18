@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const list = vi.fn()
@@ -26,13 +27,12 @@ const ROW = {
 }
 
 function page() {
-  return render(
-    <MemoryRouter initialEntries={['/w/connect/meetings']}>
-      <Routes>
-        <Route path="/w/:workspace/meetings" element={<MeetingsPage />} />
-        <Route path="/w/:workspace/meetings/:id" element={<p>opened</p>} />
-      </Routes>
-    </MemoryRouter>,
+  return renderWithRouter(
+    <Routes>
+      <Route path="/w/:workspace/meetings" element={<MeetingsPage />} />
+      <Route path="/w/:workspace/meetings/:id" element={<p>opened</p>} />
+    </Routes>,
+    { at: '/w/connect/meetings' },
   )
 }
 

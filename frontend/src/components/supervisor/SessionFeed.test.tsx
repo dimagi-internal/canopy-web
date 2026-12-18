@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import type { ChatSession } from '@/api/chat'
 import { CLOSE_POLL_MS } from '@/components/chat/closeAction'
 import { passTime } from '@/testing/timers'
@@ -40,11 +40,7 @@ const s = (id: string, fields: Partial<ChatSession> = {}): ChatSession =>
   })
 
 const renderFeed = () =>
-  render(
-    <MemoryRouter>
-      <SessionFeed agents={[makeAgent()]} />
-    </MemoryRouter>,
-  )
+  renderWithRouter(<SessionFeed agents={[makeAgent()]} />)
 
 // jsdom here exposes a `localStorage` whose methods are missing (see
 // NoteComposer.test.tsx), so a plain map stands in, fresh for every test.
@@ -200,13 +196,11 @@ describe('SessionFeed', () => {
       s('d1', { runner_online: false, runner_status: 'degraded', runner_name: 'haldimagi-mbp-cdp', feed_status: 'parked' }),
       s('d2', { runner_online: false, runner_status: 'degraded', runner_name: 'haldimagi-mbp-cdp', feed_status: 'parked', waiting_on_you: true }),
     ])
-    render(
-      <MemoryRouter>
-        <SessionFeed
-          agents={[{ slug: 'hal', name: 'Hal' } as never]}
-          runners={[{ id: 'r-1', name: 'haldimagi-mbp-cdp', workspace: 'dimagi', status_note: '', ready_note: 'emdash CDP unreachable on :9224 — not claiming', paused_note: '' }]}
-        />
-      </MemoryRouter>,
+    renderWithRouter(
+      <SessionFeed
+        agents={[{ slug: 'hal', name: 'Hal' } as never]}
+        runners={[{ id: 'r-1', name: 'haldimagi-mbp-cdp', workspace: 'dimagi', status_note: '', ready_note: 'emdash CDP unreachable on :9224 — not claiming', paused_note: '' }]}
+      />,
     )
     const line = await screen.findByTestId('feed-parked-haldimagi-mbp-cdp')
     // Says WHAT is held up — a dialog, a queued turn — never a bare "waiting".

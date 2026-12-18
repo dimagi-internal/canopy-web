@@ -2,12 +2,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { openMenu } from '@/testing/interact'
-import { MemoryRouter } from 'react-router-dom'
 
 import type { AgentOut } from '@/api/agents'
 import type { ChatSession } from '@/api/chat'
 import type { RunnerOut } from '@/api/harness'
-import { makeAgent } from '@/testing/factories'
+import { makeAgent, makeRunner, makeSession } from '@/testing/factories'
 
 const createSession = vi.fn<(args: unknown) => Promise<ChatSession>>()
 const getAgentPinnableRunners = vi.fn(() => Promise.resolve([]))
@@ -21,6 +20,7 @@ const operator = { current: true }
 vi.mock('@/workspace/useOperatorCheck', () => ({ useOperatorCheck: () => () => operator.current }))
 
 const { NewChatMenu } = await import('./NewChatMenu')
+const { renderWithRouter, withRouter } = await import('@/testing/render')
 
 const ace = makeAgent({ id: 2, slug: 'ace', name: 'ACE', display_name: 'ACE', workspace: 'dimagi' })
 const hal = makeAgent({ workspace: 'dimagi' })
@@ -34,12 +34,8 @@ afterEach(() => {
 describe('NewChatMenu — Run on is for operators', () => {
   it("does not list runner names to a member asking an agent: Auto, with the Ask button", async () => {
     operator.current = false
-    createSession.mockResolvedValue({ id: 'new', workspace: 'dimagi' } as ChatSession)
-    render(
-      <MemoryRouter>
-        <NewChatMenu agents={[ace]} runners={[]} target={{ kind: 'agent', agent: ace }} label="" title="New" onError={vi.fn()} onCreated={vi.fn()} />
-      </MemoryRouter>,
-    )
+    createSession.mockResolvedValue(makeSession({ id: 'new', workspace: 'dimagi' }))
+    renderWithRouter(<NewChatMenu agents={[ace]} runners={[]} target={{ kind: 'agent', agent: ace }} label="" title="New" onError={vi.fn()} onCreated={vi.fn()} />)
     await openMenu(screen.getByTitle('New'))
     await screen.findByTestId('run-on-picker')
     expect(screen.queryByTestId('run-on-select')).toBeNull()
@@ -51,20 +47,18 @@ describe('NewChatMenu — Run on is for operators', () => {
 
 describe('NewChatMenu with a target (/ide per-project +)', () => {
   it('opens on the Run-on step for that agent and starts a session with it', async () => {
-    createSession.mockResolvedValue({ id: 'new', workspace: 'dimagi' } as ChatSession)
+    createSession.mockResolvedValue(makeSession({ id: 'new', workspace: 'dimagi' }))
     const onCreated = vi.fn()
-    render(
-      <MemoryRouter>
-        <NewChatMenu
-          agents={[ace, hal]}
-          runners={[]}
-          target={{ kind: 'agent', agent: ace }}
-          label=""
-          title="New session with ace"
-          onError={vi.fn()}
-          onCreated={onCreated}
-        />
-      </MemoryRouter>,
+    renderWithRouter(
+      <NewChatMenu
+        agents={[ace, hal]}
+        runners={[]}
+        target={{ kind: 'agent', agent: ace }}
+        label=""
+        title="New session with ace"
+        onError={vi.fn()}
+        onCreated={onCreated}
+      />,
     )
     await openMenu(screen.getByLabelText('New session with ace'))
     expect(await screen.findByTestId('run-on-picker')).toBeTruthy()
@@ -76,19 +70,17 @@ describe('NewChatMenu with a target (/ide per-project +)', () => {
   })
 
   it('starts a repo session for a project target', async () => {
-    createSession.mockResolvedValue({ id: 'new', workspace: 'dimagi' } as ChatSession)
-    render(
-      <MemoryRouter>
-        <NewChatMenu
-          agents={[]}
-          runners={[]}
-          target={{ kind: 'project', project: { slug: 'canopy-web', workspace: 'dimagi' } }}
-          label=""
-          title="New session with canopy-web"
-          onError={vi.fn()}
-          onCreated={vi.fn()}
-        />
-      </MemoryRouter>,
+    createSession.mockResolvedValue(makeSession({ id: 'new', workspace: 'dimagi' }))
+    renderWithRouter(
+      <NewChatMenu
+        agents={[]}
+        runners={[]}
+        target={{ kind: 'project', project: { slug: 'canopy-web', workspace: 'dimagi' } }}
+        label=""
+        title="New session with canopy-web"
+        onError={vi.fn()}
+        onCreated={vi.fn()}
+      />,
     )
     await openMenu(screen.getByLabelText('New session with canopy-web'))
     fireEvent.click(await screen.findByText('Start session'))
@@ -100,11 +92,9 @@ describe('NewChatMenu with a target (/ide per-project +)', () => {
 
 describe('NewChatMenu agent CLI choice', () => {
   async function open(agent: AgentOut) {
-    render(
-      <MemoryRouter>
-        <NewChatMenu agents={[agent]} runners={[]} target={{ kind: 'agent', agent }} label=""
-                     title="New chat" onError={vi.fn()} onCreated={vi.fn()} />
-      </MemoryRouter>,
+    renderWithRouter(
+      <NewChatMenu agents={[agent]} runners={[]} target={{ kind: 'agent', agent }} label=""
+                   title="New chat" onError={vi.fn()} onCreated={vi.fn()} />,
     )
     await openMenu(screen.getByLabelText('New chat'))
   }
@@ -116,7 +106,7 @@ describe('NewChatMenu agent CLI choice', () => {
   })
 
   it('starts the chat on the CLI picked, the default sending none', async () => {
-    createSession.mockResolvedValue({ id: 'new', workspace: 'dimagi' } as ChatSession)
+    createSession.mockResolvedValue(makeSession({ id: 'new', workspace: 'dimagi' }))
     await open({ ...ace, clis: ['claude-code', 'codex'] } as AgentOut)
     const select = (await screen.findByTestId('new-chat-cli')) as HTMLSelectElement
     expect(Array.from(select.options).map((o) => o.text)).toEqual(['Claude Code (default)', 'Codex'])
@@ -132,11 +122,9 @@ describe('NewChatMenu says what Auto does', () => {
     getAgentPinnableRunners.mockResolvedValueOnce([
       { runner_id: 'r1', runner_name: 'jj-mbp', kind: 'emdash', online: true, ready: true, rank: null },
     ] as never)
-    render(
-      <MemoryRouter>
-        <NewChatMenu agents={[ace]} runners={[]} target={{ kind: 'agent', agent: ace }} label=""
-                     title="New chat" onError={vi.fn()} onCreated={vi.fn()} />
-      </MemoryRouter>,
+    renderWithRouter(
+      <NewChatMenu agents={[ace]} runners={[]} target={{ kind: 'agent', agent: ace }} label=""
+                   title="New chat" onError={vi.fn()} onCreated={vi.fn()} />,
     )
     await openMenu(screen.getByLabelText('New chat'))
     expect((await screen.findByTestId('run-on-auto')).textContent).toBe('Auto: Goes to cloud-2, from ACE\'s runner order')
@@ -148,20 +136,18 @@ describe('NewChatMenu says what Auto does', () => {
 })
 
 describe('NewChatMenu keeps the "Run on" list still while it is open', () => {
-  const box = (id: string, name: string) => ({
+  const box = (id: string, name: string) => makeRunner({
     id, name, status: 'online', can_administer: true,
     capabilities: { sessions: true, projects: ['canopy-web'] },
     repo_workspaces: { 'canopy-web': ['dimagi'] },
-  }) as unknown as RunnerOut
+  })
 
   it('a re-polled fleet in another order neither reorders the options nor moves the pick', async () => {
-    createSession.mockResolvedValue({ id: 'new', workspace: 'dimagi' } as ChatSession)
+    createSession.mockResolvedValue(makeSession({ id: 'new', workspace: 'dimagi' }))
     const target = { kind: 'project' as const, project: { slug: 'canopy-web', workspace: 'dimagi' } }
-    const menu = (runners: RunnerOut[]) => (
-      <MemoryRouter>
-        <NewChatMenu agents={[]} runners={runners} target={target} label="" title="New session"
-                     onError={vi.fn()} onCreated={vi.fn()} />
-      </MemoryRouter>
+    const menu = (runners: RunnerOut[]) => withRouter(
+      <NewChatMenu agents={[]} runners={runners} target={target} label="" title="New session"
+                   onError={vi.fn()} onCreated={vi.fn()} />,
     )
     // /api/runners/ comes back in heartbeat order, which changes poll to poll.
     const { rerender } = render(menu([box('z', 'cloud-zdr-1'), box('j', 'jj-mbp-cdp'), box('e', 'cloud-ec2-live')]))
@@ -182,11 +168,7 @@ describe('NewChatMenu keeps the "Run on" list still while it is open', () => {
 
 describe('NewChatMenu as the one agent picker', () => {
   it('is the same picker behind a plain "New session" (Sessions, the feed, /ide)', async () => {
-    render(
-      <MemoryRouter>
-        <NewChatMenu agents={[ace, hal]} runners={[]} onError={vi.fn()} />
-      </MemoryRouter>,
-    )
+    renderWithRouter(<NewChatMenu agents={[ace, hal]} runners={[]} onError={vi.fn()} />)
     await openMenu(screen.getByRole('button', { name: /New session/ }))
     expect(await screen.findByText('Which agent?')).toBeTruthy()
     fireEvent.click(screen.getByText('Hal'))
@@ -195,13 +177,9 @@ describe('NewChatMenu as the one agent picker', () => {
 
 
   it('asks which agent, and its button names the agent it starts with', async () => {
-    createSession.mockResolvedValue({ id: 'new', workspace: 'dimagi' } as ChatSession)
+    createSession.mockResolvedValue(makeSession({ id: 'new', workspace: 'dimagi' }))
     const onCreated = vi.fn()
-    render(
-      <MemoryRouter>
-        <NewChatMenu agents={[ace, hal]} runners={[]} label="Ask an agent" onError={vi.fn()} onCreated={onCreated} />
-      </MemoryRouter>,
-    )
+    renderWithRouter(<NewChatMenu agents={[ace, hal]} runners={[]} label="Ask an agent" onError={vi.fn()} onCreated={onCreated} />)
     await openMenu(screen.getByRole('button', { name: /Ask an agent/ }))
     expect(await screen.findByText('Which agent?')).toBeTruthy()
     fireEvent.click(screen.getByText('Hal'))
@@ -218,17 +196,15 @@ describe('NewChatMenu offers a runner fleet as one choice', () => {
   })
 
   async function openAce() {
-    render(
-      <MemoryRouter>
-        <NewChatMenu agents={[ace]} runners={[]} target={{ kind: 'agent', agent: ace }} label=""
-                     title="New chat" onError={vi.fn()} onCreated={vi.fn()} />
-      </MemoryRouter>,
+    renderWithRouter(
+      <NewChatMenu agents={[ace]} runners={[]} target={{ kind: 'agent', agent: ace }} label=""
+                   title="New chat" onError={vi.fn()} onCreated={vi.fn()} />,
     )
     await openMenu(screen.getByLabelText('New chat'))
   }
 
   it('lists the fleet once, never its spare or leaving machines, and starts on the fleet', async () => {
-    createSession.mockResolvedValue({ id: 'new', workspace: 'dimagi' } as ChatSession)
+    createSession.mockResolvedValue(makeSession({ id: 'new', workspace: 'dimagi' }))
     getAgentPinnableRunners.mockResolvedValueOnce([
       member('m1', '0728ee16060fbf524'),
       member('m2', '064104f5fb1d50fe9'),
@@ -249,7 +225,7 @@ describe('NewChatMenu offers a runner fleet as one choice', () => {
   })
 
   it('lists its machines in service only when asked, to pick one yourself', async () => {
-    createSession.mockResolvedValue({ id: 'new', workspace: 'dimagi' } as ChatSession)
+    createSession.mockResolvedValue(makeSession({ id: 'new', workspace: 'dimagi' }))
     getAgentPinnableRunners.mockResolvedValueOnce([
       member('m1', '0728ee16060fbf524'),
       member('m3', '022d62f0457d97855', { in_service: false }),

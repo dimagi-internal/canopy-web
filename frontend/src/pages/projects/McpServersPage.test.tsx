@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen } from '@testing-library/react'
 
 const listMcpServers = vi.fn()
 vi.mock('@/api/agents', async (orig) => ({
@@ -10,6 +9,7 @@ vi.mock('@/api/agents', async (orig) => ({
 }))
 
 const { McpServersPage } = await import('./McpServersPage')
+const { renderWithRouter } = await import('@/testing/render')
 
 afterEach(() => {
   cleanup()
@@ -25,13 +25,7 @@ const GW = {
 }
 
 const at = (ws: string) =>
-  render(
-    <MemoryRouter initialEntries={[`/w/${ws}/mcp`]}>
-      <Routes>
-        <Route path="/w/:workspace/mcp" element={<McpServersPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  renderWithRouter(<McpServersPage />, { at: `/w/${ws}/mcp`, path: '/w/:workspace/mcp' })
 
 describe('McpServersPage', () => {
   it('lists the servers below the workspace, naming the one each lives in, and adds only on request', async () => {

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
 
 const getTeam = vi.fn()
 vi.mock('@/api/workspaces', () => ({ getTeam }))
 
 const { TeamPage } = await import('./TeamPage')
+const { renderWithRouter } = await import('@/testing/render')
 
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
@@ -21,11 +21,7 @@ function team(over: Record<string, unknown> = {}) {
 }
 
 function show(path = '/w/strategy-board-1a2b/team') {
-  render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes><Route path="/w/:workspace/team" element={<TeamPage />} /></Routes>
-    </MemoryRouter>,
-  )
+  renderWithRouter(<TeamPage />, { at: path, path: '/w/:workspace/team' })
 }
 
 describe('TeamPage', () => {

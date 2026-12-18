@@ -3,8 +3,8 @@
 // The one vault frame (VaultView, VaultSection): a summary line, then sections that start
 // closed unless something needs the reader or the address points at them.
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, fireEvent, screen } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 import { VaultView, type VaultFacts } from './VaultView'
 
@@ -12,10 +12,9 @@ const FACTS: VaultFacts = { secrets: 7, people: 3, machines: 2 }
 const part = (name: string, over: Record<string, unknown> = {}) => ({ summary: `${name} summary`, body: <p>{name} body</p>, ...over })
 
 function view(facts = FACTS, over: Partial<Parameters<typeof VaultView>[0]> = {}, at = '/') {
-  return render(
-    <MemoryRouter initialEntries={[at]}>
-      <VaultView facts={facts} secrets={part('secrets')} access={{ ...part('access'), tabs: [{ kind: 'people', body: <p>access body</p> }] }} encryptionKey={part('key')} {...over} />
-    </MemoryRouter>,
+  return renderWithRouter(
+    <VaultView facts={facts} secrets={part('secrets')} access={{ ...part('access'), tabs: [{ kind: 'people', body: <p>access body</p> }] }} encryptionKey={part('key')} {...over} />,
+    { at },
   )
 }
 

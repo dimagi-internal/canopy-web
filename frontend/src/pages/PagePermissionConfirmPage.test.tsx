@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // Confirming a page's act-as-you permission in the browser, for a panel that cannot
 // use a passkey (the Canopy Runner app opens this page there).
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({ getMyHostGrant: vi.fn(), confirmMyHostGrant: vi.fn(), stopMyHostGrant: vi.fn() }))
@@ -21,13 +21,7 @@ const GRANT = {
 }
 
 function open() {
-  return render(
-    <MemoryRouter initialEntries={['/confirm/page-permission/7']}>
-      <Routes>
-        <Route path="/confirm/page-permission/:grantId" element={<PagePermissionConfirmPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<PagePermissionConfirmPage />, { at: '/confirm/page-permission/7', path: '/confirm/page-permission/:grantId' })
 }
 
 describe('PagePermissionConfirmPage', () => {

@@ -3,8 +3,8 @@
 // A project has one page, at its address. The agent's alias for it (P3) and the
 // older /w/:ws/projects/:agent/:ref address both look it up and go there.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
 
 const getProject = vi.fn()
 vi.mock('@/api/agents', async (orig) => ({
@@ -15,6 +15,7 @@ vi.mock('@/api/agents', async (orig) => ({
 const { AgentProjectPage } = await import('./AgentProjectPage')
 const { ProjectPageRedirect } = await import('@/router')
 const { ApiError: AgentApiError } = await import('@/api/problem')
+const { renderWithRouter } = await import('@/testing/render')
 
 afterEach(() => {
   cleanup()
@@ -22,16 +23,15 @@ afterEach(() => {
 })
 
 function at(path: string) {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/w/:workspace/agents/:slug/projects/:ref" element={<AgentProjectPage />} />
-        <Route path="/w/:workspace/agents/:slug/projects/:ref/people/:person" element={<p>contributor page</p>} />
-        <Route path="/w/:workspace/projects/:agent/:ref" element={<ProjectPageRedirect />} />
-        <Route path="/w/:workspace/projects/:agent/:ref/people/:person" element={<ProjectPageRedirect />} />
-        <Route path="/w/:workspace/projects/:handle" element={<p>project page</p>} />
-      </Routes>
-    </MemoryRouter>,
+  return renderWithRouter(
+    <Routes>
+      <Route path="/w/:workspace/agents/:slug/projects/:ref" element={<AgentProjectPage />} />
+      <Route path="/w/:workspace/agents/:slug/projects/:ref/people/:person" element={<p>contributor page</p>} />
+      <Route path="/w/:workspace/projects/:agent/:ref" element={<ProjectPageRedirect />} />
+      <Route path="/w/:workspace/projects/:agent/:ref/people/:person" element={<ProjectPageRedirect />} />
+      <Route path="/w/:workspace/projects/:handle" element={<p>project page</p>} />
+    </Routes>,
+    { at: path },
   )
 }
 

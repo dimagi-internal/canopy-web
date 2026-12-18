@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentHealthOut, WorkspaceHealthOut } from '@/api/workspaces'
@@ -68,11 +68,7 @@ const { WorkspaceHealthPage, whoCanUse } = await import('./WorkspaceHealthPage')
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 function renderPage() {
-  render(
-    <MemoryRouter initialEntries={['/w/dimagi/health']}>
-      <Routes><Route path="/w/:workspace/health" element={<WorkspaceHealthPage />} /></Routes>
-    </MemoryRouter>,
-  )
+  renderWithRouter(<WorkspaceHealthPage />, { at: '/w/dimagi/health', path: '/w/:workspace/health' })
 }
 
 /** The page, once every checklist is in. */

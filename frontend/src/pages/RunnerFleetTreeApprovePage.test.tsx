@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 import type { RunnerFleetTreeOut } from '@/api/runnerFleetTrees'
 
@@ -46,13 +46,7 @@ function tree(over: Partial<RunnerFleetTreeOut> = {}): RunnerFleetTreeOut {
 }
 
 function renderPage() {
-  return render(
-    <MemoryRouter initialEntries={[`/w/marshellis/runner-fleet-trees/${ID}`]}>
-      <Routes>
-        <Route path="/w/:workspace/runner-fleet-trees/:treeId" element={<RunnerFleetTreeApprovePage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<RunnerFleetTreeApprovePage />, { at: `/w/marshellis/runner-fleet-trees/${ID}`, path: '/w/:workspace/runner-fleet-trees/:treeId' })
 }
 
 afterEach(() => {

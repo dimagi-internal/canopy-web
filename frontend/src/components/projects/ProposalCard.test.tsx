@@ -6,8 +6,8 @@
 // comment thread — each the existing task action or backing route, pinned to
 // the proposal's own workspace.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 import type { ProposedProjectOut, ProposedTaskOut } from '@/api/agents'
 
@@ -51,11 +51,7 @@ function proposal(over: Partial<ProposedProjectOut> = {}): ProposedProjectOut {
 }
 
 function show(p: ProposedProjectOut, onChanged = () => {}) {
-  return render(
-    <MemoryRouter>
-      <ProposalCard proposal={p} onChanged={onChanged} />
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<ProposalCard proposal={p} onChanged={onChanged} />)
 }
 
 afterEach(() => {
@@ -123,11 +119,7 @@ function proposedTask(over: Partial<ProposedTaskOut> = {}): ProposedTaskOut {
 }
 
 function showTask(t: ProposedTaskOut, onChanged = () => {}) {
-  return render(
-    <MemoryRouter>
-      <ProposalCard task={t} onChanged={onChanged} />
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<ProposalCard task={t} onChanged={onChanged} />)
 }
 
 describe('ProposalCard — a proposed task', () => {

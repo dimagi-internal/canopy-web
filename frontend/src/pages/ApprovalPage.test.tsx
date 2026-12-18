@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const get = vi.fn()
@@ -47,13 +47,7 @@ const CARD = {
 }
 
 function open(path = '/w/connect/approvals/7', route = '/w/:workspace/approvals/:approvalId') {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path={route} element={<ApprovalPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<ApprovalPage />, { at: path, path: route })
 }
 
 describe('ApprovalPage', () => {

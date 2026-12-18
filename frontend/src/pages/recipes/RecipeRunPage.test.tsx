@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { openMenu } from '@/testing/interact'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NEW_RUN, OLD_RUN, RECIPE, RUN } from './__fixtures__/recipes'
 
@@ -21,13 +22,12 @@ vi.mock('@/api/recipes', () => ({
 import RecipeRunPage from './RecipeRunPage'
 
 function page() {
-  return render(
-    <MemoryRouter initialEntries={[`/w/connect/recipes/rfi-outreach/runs/${RUN.ext_id}`]}>
-      <Routes>
-        <Route path="/w/:workspace/recipes/:slug/runs/:extId" element={<RecipeRunPage />} />
-        <Route path="/w/:workspace/recipes/:slug" element={<p>recipe page</p>} />
-      </Routes>
-    </MemoryRouter>,
+  return renderWithRouter(
+    <Routes>
+      <Route path="/w/:workspace/recipes/:slug/runs/:extId" element={<RecipeRunPage />} />
+      <Route path="/w/:workspace/recipes/:slug" element={<p>recipe page</p>} />
+    </Routes>,
+    { at: `/w/connect/recipes/rfi-outreach/runs/${RUN.ext_id}` },
   )
 }
 

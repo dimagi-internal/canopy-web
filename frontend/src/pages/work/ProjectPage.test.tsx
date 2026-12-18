@@ -4,8 +4,8 @@
 // the tasks and the progress without the controls, an editor posts an update,
 // publishes an agent's draft, and adds a milestone; a milestone filters the tasks.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 const api = vi.hoisted(() => ({
   getProjectByAddress: vi.fn(),
@@ -123,13 +123,7 @@ function shownIds(): string[] {
 }
 
 function show() {
-  return render(
-    <MemoryRouter initialEntries={['/w/dimagi/projects/idm-talk']}>
-      <Routes>
-        <Route path="/w/:workspace/projects/:handle" element={<ProjectPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<ProjectPage />, { at: '/w/dimagi/projects/idm-talk', path: '/w/:workspace/projects/:handle' })
 }
 
 describe('ProjectPage', () => {
