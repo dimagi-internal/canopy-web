@@ -22,6 +22,11 @@ so the line says not only what repeated but who asked.
 Many queries at ~1ms each is a count problem (`repeats=`); one query at 800ms is an index
 or a column problem, and this is what tells the two apart.
 
+`cpu_ms=` is the CPU this request's own thread used. Wall time far above `db_ms` +
+`cpu_ms` is time spent waiting for the GIL, a lock or I/O that is not a query; wall time
+close to `cpu_ms` is Python work. Locally the two are close, so a large gap only on prod
+names contention rather than code.
+
 A request that merely WAITED behind a slow one is not slow inside Django and is
 not logged — which is the point: the lines that appear are the culprits.
 """
@@ -133,10 +138,11 @@ class SlowRequestLogMiddleware:
                     slow_plans.maybe_log(sql, params, took * 1000,
                                          f"{path_template(request.path, request)} {query_shape(sql)}@{sites.get(sql, '')}")
 
-        start = time.perf_counter()
+        start, cpu_start = time.perf_counter(), time.thread_time()
         with connection.execute_wrapper(count):
             response = self.get_response(request)
         ms = (time.perf_counter() - start) * 1000
+        cpu_ms = (time.thread_time() - cpu_start) * 1000
         if ms >= THRESHOLD_MS:
             by_shape: Counter = Counter()
             site_of: dict = {}
@@ -146,10 +152,10 @@ class SlowRequestLogMiddleware:
                 if sql in sites:
                     site_of.setdefault(shape, sites[sql])  # the most-run statement of the shape
             logger.warning(
-                "SLOW_REQUEST %s %s status=%s ms=%d db_queries=%d db_ms=%d repeats=%s slowest=%s",
+                "SLOW_REQUEST %s %s status=%s ms=%d db_queries=%d db_ms=%d cpu_ms=%d repeats=%s slowest=%s",
                 request.method, path_template(request.path, request),
                 getattr(response, "status_code", "?"),
-                ms, db["n"], db["s"] * 1000, _repeats(by_shape, site_of),
+                ms, db["n"], db["s"] * 1000, cpu_ms, _repeats(by_shape, site_of),
                 _slowest(spent, shapes, sites),
             )
         return response

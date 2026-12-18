@@ -111,3 +111,15 @@ def test_names_the_one_slow_statement_and_where_it_ran(monkeypatch, caplog):
     slowest = caplog.text.split("slowest=", 1)[1].strip()
     assert slowest == "1xSELECT auth_user[email]:800ms@where/it.py:7;4xSELECT auth_user[id]:4ms"
     assert "secret" not in caplog.text
+
+
+def test_names_the_cpu_its_own_thread_used(monkeypatch, caplog):
+    """Wall time against the thread's CPU tells waiting (GIL, a lock) from work."""
+    mw = SlowRequestLogMiddleware(lambda r: HttpResponse(status=200))
+    monkeypatch.setattr(request_timing, "THRESHOLD_MS", 1)
+    walls, cpus = iter([0.0, 0.9]), iter([5.0, 5.04])
+    monkeypatch.setattr(request_timing.time, "perf_counter", lambda: next(walls))
+    monkeypatch.setattr(request_timing.time, "thread_time", lambda: next(cpus))
+    with caplog.at_level(logging.WARNING, logger="canopy.slow_requests"):
+        mw(RequestFactory().get("/api/me/"))
+    assert "ms=900 " in caplog.text and " cpu_ms=40 repeats=" in caplog.text
