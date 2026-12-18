@@ -2,7 +2,7 @@ import { expect, passkeyStopsGivingPrf, readAuth, seeded, sessionCookie, test, w
 import type { APIRequestContext, BrowserContext, Page, Route } from '@playwright/test'
 
 // An admin connects an AGENT to Salesforce from the agent's External accounts tab, as a person
-// meets it: the Connect tap opens their vault key (a real passkey ceremony against a Chromium
+// meets it: the Connect tap opens their vault key where no passkey has lately (a real passkey ceremony against a Chromium
 // virtual authenticator with PRF), the real start view sends the browser to Salesforce, the real
 // callback seals the sign-in to the admin's key, and the Connected page opens that key again and
 // stores the sign-in for the agent's machine in the browser's real crypto.
@@ -20,7 +20,8 @@ import type { APIRequestContext, BrowserContext, Page, Route } from '@playwright
 
 const PASSPHRASE = 'connect e2e passphrase'
 const START = '/auth/connections/salesforce/dimagi/start/'
-const ARRIVAL_REFUSED = "Your browser didn't open the passkey prompt by itself (some phones and password managers only do it after a tap). Tap Try again."
+/** Where a passkey opened the vault key lately, the Connect tap skips its own check (`passkeyOpenedHere`). */
+const OPENED_HERE = 'canopy.vault.passkeyOpenedHere'
 
 async function admin(signedIn: (file: string) => Promise<BrowserContext>, name: string): Promise<Page> {
   const page = await (await signedIn(name)).newPage()
@@ -105,7 +106,7 @@ test('connecting Eva: the tap opens the vault key, Salesforce signs her in, and 
   const connected = page.getByTestId('connected')
   await expect(connected.getByRole('status')).toHaveText(
     `Connected Eva as ${eva}@dimagi-ai.com. Eva can use it now.`, { timeout: 30_000 })
-  await expect(connected).toContainText(`It's on Eva's machines: ${eva}-cloud.`)
+  await expect(connected).toContainText(`It's on Eva's computer: ${eva}-cloud.`)
   await expect(connected.getByRole('heading')).toHaveText('Connected')
   await expect(page.getByRole('alert')).toHaveCount(0)
   // `just_connected` is read once and taken off the address, so a reload never prompts.
@@ -121,8 +122,7 @@ test('connecting Eva: the tap opens the vault key, Salesforce signs her in, and 
 
   await expect.poll(async () => {
     const events = await connectEvents(request, eva)
-    return has(events, { kind: 'ok', step: 'preflight', trigger: 'tap' })
-      && has(events, { kind: 'ok', step: 'store', trigger: 'arrival' })
+    return has(events, { kind: 'ok', step: 'store', trigger: 'arrival' })
   }, { timeout: 10_000 }).toBe(true)
 
   // Back on the tab, Eva's row is connected.
@@ -153,6 +153,8 @@ test("a passkey that gives no PRF: the tap stops before Salesforce and says why"
   const started: string[] = []
   page.on('request', (r) => { if (r.url().includes('/auth/connections/')) started.push(r.url()) })
   await openAccounts(page, bea)
+  // A browser where no passkey has opened the key lately: the tap checks before the provider.
+  await page.evaluate((k) => localStorage.removeItem(k), OPENED_HERE)
   await page.getByRole('button', { name: 'Connect Salesforce' }).click()
 
   const alert = page.getByTestId('agent-connection-provider-salesforce').getByRole('alert')
@@ -169,14 +171,14 @@ test("a passkey that gives no PRF: the tap stops before Salesforce and says why"
   expect(list.connections).toEqual([])
 })
 
-test('the browser will not open the passkey on arrival: the page says so, and Try again connects Iris', async ({ signedIn, request }) => {
+test('the browser will not open the passkey on arrival: one step left, and Finish connects Iris', async ({ signedIn, request }) => {
   test.setTimeout(90_000)
   const name = seeded('connect-retry')
   const iris = seeded('iris')
   const page = await admin(signedIn, name)
   await passkeyHoldsVaultKey(page, name)
   // What some phones and password managers do: no passkey prompt without a tap on that page. The
-  // Connected page's own try is refused once; the Try again tap goes to the real authenticator.
+  // Connected page's own try is refused once; the Finish tap goes to the real authenticator.
   await page.addInitScript(() => {
     if (!/\/connections\/[^/]+\/connected/.test(location.pathname)) return
     const real = navigator.credentials.get.bind(navigator.credentials)
@@ -193,10 +195,10 @@ test('the browser will not open the passkey on arrival: the page says so, and Tr
   await page.getByRole('button', { name: 'Connect Salesforce' }).click()
   await page.waitForURL(/\/w\/dimagi\/connections\/[^/]+\/connected/)
   const connected = page.getByTestId('connected')
-  await expect(connected.getByRole('heading')).toHaveText('Not connected', { timeout: 30_000 })
+  await expect(connected.getByRole('heading')).toHaveText('One step left', { timeout: 30_000 })
   await expect(connected.getByRole('status')).toHaveText(
-    `Connecting Iris didn't finish, so Iris can't use ${iris}@dimagi-ai.com.`)
-  await expect(connected.getByRole('alert')).toHaveText(ARRIVAL_REFUSED)
+    `Signed in as ${iris}@dimagi-ai.com. Finish to lock it in your vault for Iris, with your passkey.`)
+  await expect(connected.getByRole('alert')).toHaveCount(0)
   await expect.poll(async () => has(await connectEvents(request, iris),
     { kind: 'cancelled', step: 'unlock', trigger: 'arrival' }), { timeout: 10_000 }).toBe(true)
   // Unfinished: listed for Iris's admins to finish (Not finished), never as connected.
@@ -204,7 +206,7 @@ test('the browser will not open the passkey on arrival: the page says so, and Tr
   expect((before.connections as { unfinished: boolean; state: string }[]).map((c) => [c.unfinished, c.state]))
     .toEqual([[true, 'unshared']])
 
-  await connected.getByRole('button', { name: 'Try again' }).click()
+  await connected.getByRole('button', { name: 'Finish' }).click()
   await expect(connected.getByRole('status')).toHaveText(
     `Connected Iris as ${iris}@dimagi-ai.com. Iris can use it now.`, { timeout: 30_000 })
   await expect(connected.getByRole('heading')).toHaveText('Connected')

@@ -18,8 +18,13 @@ const m = vi.hoisted(() => ({
   role: { current: null as string | null },
   unlock: vi.fn(),
   reportConnect: vi.fn(),
+  passkeyOpenedHere: vi.fn<(user: unknown) => boolean>(() => false),
 }))
 vi.mock('@/vault/useVaultUnlock', () => ({ useVaultUnlock: () => ({ unlock: m.unlock, element: null }) }))
+vi.mock('@/vault/userKey', async (orig) => ({
+  ...(await orig<typeof import('@/vault/userKey')>()),
+  passkeyOpenedHere: (u: unknown) => m.passkeyOpenedHere(u),
+}))
 vi.mock('@/vault/connectReport', async (orig) => ({
   ...(await orig<typeof import('@/vault/connectReport')>()),
   reportConnect: (r: unknown) => m.reportConnect(r),
@@ -108,6 +113,17 @@ describe('AgentConnectionsPanel', () => {
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
     expect(m.unlock).toHaveBeenCalledWith()
     expect(m.reportConnect).toHaveBeenCalledWith(expect.objectContaining({ key: 'salesforce', agent: 'eva', step: 'preflight', outcome: 'ok' }))
+    submit.mockRestore()
+  })
+
+  it('where a passkey opened the vault key lately, the Connect tap goes straight to the provider', async () => {
+    m.passkeyOpenedHere.mockReturnValueOnce(true)
+    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
+    m.listAgentConnections.mockResolvedValue({ providers: [PROVIDER], connections: [] })
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect Salesforce' }))
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
+    expect(m.unlock).not.toHaveBeenCalled()
     submit.mockRestore()
   })
 

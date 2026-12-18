@@ -38,7 +38,7 @@ vi.mock('@/vault/connectReport', async (orig) => ({
   reportConnect: (r: unknown) => reportConnect(r),
 }))
 
-import { ConnectedPage } from './ConnectedPage'
+import { ConnectedPage, computersLine } from './ConnectedPage'
 import { ApiError } from '@/api/problem'
 
 const T = 'B'.repeat(43)
@@ -78,6 +78,7 @@ function open(query = BACK, strict = false) {
 const arrive = (strict = false) => open(`${BACK}&just_connected=1`, strict)
 const href = (name: string | RegExp) => screen.getByRole('link', { name }).getAttribute('href')
 const STORED = 'Connected Eva as jj@dimagi.com. Eva can use it now.'
+const TAP = 'Signed in as jj@dimagi.com. Finish to lock it in your vault for Eva, with your passkey.'
 
 beforeEach(() => {
   getShareState.mockResolvedValue(STATE)
@@ -184,21 +185,23 @@ describe('ConnectedPage, an agent’s connection', () => {
   it('names the machines once it has finished, and asks for nothing else', async () => {
     getShareState.mockResolvedValue(AGENT_STATE)
     arrive()
-    expect(await screen.findByText("It's on Eva's machines: eva-cloud.")).toBeTruthy()
+    expect(await screen.findByText("It's on Eva's computer: eva-cloud.")).toBeTruthy()
     expect(screen.getByRole('heading').textContent).toBe('Connected')
     expect(unlock).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('link', { name: /Share/ })).toBeNull()
     expect(screen.queryByRole('button')).toBeNull()
   })
 
-  it('an unfinished connect says it failed, never that it is connected', async () => {
+  it('a browser that wants a tap before the passkey prompt: one step left, never connected or failed', async () => {
     getShareState.mockResolvedValue(AGENT_STATE)
     unlock.mockRejectedValueOnce(new DOMException('not allowed', 'NotAllowedError'))
     arrive()
-    expect(await screen.findByText("Connecting Eva didn't finish, so Eva can't use jj@dimagi.com.")).toBeTruthy()
-    expect(screen.getByRole('heading').textContent).toBe('Not connected')
+    expect(await screen.findByText(TAP)).toBeTruthy()
+    expect(screen.getByRole('heading').textContent).toBe('One step left')
     expect(screen.queryByRole('link', { name: 'Done' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Finish' })).toBeTruthy()
+    expect(href('Cancel')).toBe('/settings/connections')
   })
 
   it('agent stores automatically on arrival with no click', async () => {
@@ -248,18 +251,15 @@ describe('ConnectedPage, an agent’s connection', () => {
 
   it("a reload without just_connected doesn't prompt", async () => {
     open()
-    expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Finish' })).toBeTruthy()
     expect(unlock).not.toHaveBeenCalled()
     expect(href('Cancel')).toBe('/settings/connections')
   })
 
-  it("a refused or dismissed passkey shows Try again, and the button works", async () => {
+  it("a passkey prompt the browser wouldn't open by itself: Finish opens it, and stores", async () => {
     unlock.mockRejectedValueOnce(new DOMException('not allowed', 'NotAllowedError'))
     arrive()
-    const button = await screen.findByRole('button', { name: 'Try again' })
-    expect(screen.getByText("Connecting Eva didn't finish, so Eva can't use jj@dimagi.com.")).toBeTruthy()
-    // The browser's actual answer, never a bare "didn't finish".
-    expect(screen.getByRole('alert').textContent).toMatch(/didn't open the passkey prompt by itself/)
+    const button = await screen.findByRole('button', { name: 'Finish' })
     expect(href('Cancel')).toBe('/settings/connections')
     expect(putShare).not.toHaveBeenCalled()
     fireEvent.click(button)
@@ -270,7 +270,7 @@ describe('ConnectedPage, an agent’s connection', () => {
   it('reports how each attempt ended, with the step it reached', async () => {
     unlock.mockRejectedValueOnce(new DOMException('not allowed', 'NotAllowedError'))
     arrive()
-    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Finish' }))
     await screen.findByText(STORED)
     expect(reportConnect.mock.calls.map(([r]) => {
       const { key, agent, step, trigger, outcome, machines } = r as Record<string, unknown>
@@ -285,8 +285,11 @@ describe('ConnectedPage, an agent’s connection', () => {
     unlock.mockRejectedValueOnce(new DOMException('no', 'NotAllowedError'))
     unlock.mockRejectedValueOnce(new DOMException('no', 'NotAllowedError'))
     arrive()
-    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Finish' }))
     expect(await screen.findByText(/The passkey prompt closed before it finished/)).toBeTruthy()
+    expect(screen.getByRole('heading').textContent).toBe('Not connected')
+    expect(screen.getByText("Connecting Eva didn't finish, so Eva can't use jj@dimagi.com.")).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
   })
 
   it('a failure shows its sentence and the button to try again', async () => {
@@ -313,18 +316,23 @@ describe('ConnectedPage, an agent’s connection', () => {
     expect(putShare).not.toHaveBeenCalled()
   })
 
-  it('machines nobody vouched for: asks the owner to vouch right here, then finishes', async () => {
+  it('machines nobody vouched for: the owner confirms them right here, with no second passkey, then it finishes', async () => {
     getShareState.mockResolvedValue(AGENT_STATE)
     trustFor.mockResolvedValueOnce(UNVOUCHED_TRUST).mockResolvedValue(READY_TRUST)
     arrive()
-    expect(await screen.findByRole('heading', { name: 'Almost connected' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'One step left' })).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toBe(
+      'Signed in as jj@dimagi.com. Confirm the computers Eva runs on, so Eva can use it there. You do this once per computer.')
     expect(screen.getByTestId('unvouched').textContent).toContain('eva-cloud')
     expect(reportConnect).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'needs_vouch', machines: ['eva-cloud'] }))
     expect(putShare).not.toHaveBeenCalled()
     // Nothing else is vouched for, so there is nothing to finish without them.
     expect(screen.queryByRole('button', { name: 'Finish without them' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: "These are Eva's machines: finish" }))
+    expect(href('Cancel')).toBe('/settings/connections')
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm and finish' }))
     expect(await screen.findByText(STORED)).toBeTruthy()
+    // The key the arrival opened confirms and stores: one passkey touch in all.
+    expect(unlock).toHaveBeenCalledTimes(1)
     expect(endorseReaders).toHaveBeenCalledWith('eva', '12', ME, [
       expect.objectContaining({ kind: 'member', target: '7' }),
       expect.objectContaining({ kind: 'device', target: T }),
@@ -339,21 +347,22 @@ describe('ConnectedPage, an agent’s connection', () => {
     ] })
     trustFor.mockResolvedValue({ ...READY_TRUST, keys: new Map([[T, {}], [U, {}]]) })
     arrive()
-    expect(await screen.findByRole('heading', { name: 'Almost connected' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'One step left' })).toBeTruthy()
     expect(screen.getByTestId('unvouched').textContent).toContain('eva-fleet')
     fireEvent.click(screen.getByRole('button', { name: 'Finish without them' }))
     expect(await screen.findByText(STORED)).toBeTruthy()
+    expect(unlock).toHaveBeenCalledTimes(1)
     expect(endorseReaders).not.toHaveBeenCalled()
     expect(putShare).toHaveBeenCalledTimes(1)
   })
 
-  it('no machine to seal to links to Share rather than guessing', async () => {
+  it('no machine to seal to says so, with Try again and Cancel', async () => {
     getShareState.mockResolvedValue({ ...AGENT_STATE, candidates: [] })
     trustFor.mockResolvedValue({ ...READY_TRUST, assessments: new Map([['12', { endorsers: [], sealTo: [] }]]) })
     arrive()
-    expect(await screen.findByText("Connecting Eva didn't finish, so Eva can't use jj@dimagi.com. None of Eva's machines are ready. Try again once one is online.")).toBeTruthy()
+    expect(await screen.findByText("Connecting Eva didn't finish, so Eva can't use jj@dimagi.com. None of Eva's computers are ready. Try again once one is online.")).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
-    expect(href('Open the Share screen')).toContain('/connections/c1/share')
+    expect(href('Cancel')).toBe('/settings/connections')
     expect(buildShare).not.toHaveBeenCalled()
   })
 
@@ -419,7 +428,7 @@ describe('ConnectedPage, an agent’s connection', () => {
   it('the arrival try never opens the passphrase dialog; the button may', async () => {
     unlock.mockRejectedValueOnce(new DOMException('no', 'NotAllowedError'))
     arrive()
-    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Finish' }))
     await screen.findByText(STORED)
     expect(unlock.mock.calls[0][0]).toEqual({ passkeyOnly: true })
     expect(unlock.mock.calls[1][0]).toEqual({ passkeyOnly: false })
@@ -449,6 +458,31 @@ describe('ConnectedPage, an agent’s connection', () => {
     arrive()
     expect(await screen.findByText(STORED)).toBeTruthy()
     expect(screen.queryByText(/couldn't be reached/)).toBeNull()
+  })
+
+  it('Try again after a failed store reuses the key already open: no second passkey', async () => {
+    putShare.mockRejectedValueOnce(new Error('The server said no.'))
+    arrive()
+    await screen.findByText('The server said no.')
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByText(STORED)
+    expect(unlock).toHaveBeenCalledTimes(1)
+  })
+
+  it('a confirm that fails keeps the question, saying why', async () => {
+    trustFor.mockResolvedValueOnce(UNVOUCHED_TRUST).mockResolvedValue(READY_TRUST)
+    endorseReaders.mockRejectedValueOnce(new Error('Could not confirm who can read this agent'))
+    arrive()
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm and finish' }))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Could not confirm who can read this agent')
+    expect(screen.getByRole('heading').textContent).toBe('One step left')
+    expect(putShare).not.toHaveBeenCalled()
+  })
+
+  it('past three computers it counts them instead of listing', async () => {
+    expect(computersLine('Eva', ['a', 'b', 'c', 'd'])).toBe("It's on 4 of Eva's computers.")
+    expect(computersLine('Eva', ['a', 'b'])).toBe("It's on Eva's computers: a, b.")
+    expect(computersLine('Eva', [])).toBe('')
   })
 })
 

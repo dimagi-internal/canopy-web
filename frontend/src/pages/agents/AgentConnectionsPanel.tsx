@@ -18,6 +18,7 @@ import { useAuth } from '@/auth/AuthProvider'
 import { AgentScreenShares } from './AgentScreenShares'
 import { useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
+import { passkeyOpenedHere } from '@/vault/userKey'
 import { failureMessage, outcomeOf, reportConnect } from '@/vault/connectReport'
 
 /**
@@ -36,10 +37,12 @@ import { failureMessage, outcomeOf, reportConnect } from '@/vault/connectReport'
  * supports one, so the account attached is the one the admin types in — the
  * agent's — not whichever session their browser happens to hold.
  *
- * Before the POST, the Connect tap opens the admin's vault key (with the tap's own
- * gesture, so the passkey prompt shows). The Connected page needs that key again to
- * finish the connect; a key that won't open here would leave the sign-in made and
- * the agent unconnected, so it stops here instead, saying why, before the provider.
+ * The Connected page opens the admin's vault key once, on the way back, to finish the
+ * connect. A key that won't open there would leave the sign-in made and the agent
+ * unconnected, so in a browser where no passkey has opened it lately
+ * (`passkeyOpenedHere`) the Connect tap opens it first (with the tap's own gesture, so
+ * the prompt shows) and stops before the provider, saying why, if it won't. Where one
+ * has, the tap goes straight to the provider: one passkey touch for the whole connect.
  *
  * An agent connects with its OWN workspace's app (its admin sets it up under
  * the workspace's Settings → Connections), so the start URL names that workspace.
@@ -191,15 +194,20 @@ interface StartForm {
   provider: string
 }
 
-/** Starts an agent's connect: opens the vault key first (see the module comment), then a
- *  full-page form POST carrying the CSRF token. */
+/** Starts an agent's connect: a full-page form POST carrying the CSRF token, after checking the
+ *  vault key opens when this browser hasn't seen a passkey open it lately (see the module comment). */
 export function ConnectForm({ label, action, returnTo, agent, provider, primary = false }: { label: string; primary?: boolean } & StartForm) {
   const vault = useVaultUnlock()
+  const userId = useAuth().user?.user_id
   const [checking, setChecking] = useState(false)
   const [error, setError] = useState('')
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const form = e.currentTarget
+    if (passkeyOpenedHere(userId)) {
+      form.submit()
+      return
+    }
     setChecking(true)
     setError('')
     try {
