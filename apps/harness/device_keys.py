@@ -19,9 +19,11 @@ refused inside the window it would otherwise be fresh for.
 """
 from __future__ import annotations
 
+import functools
 import time
 from urllib.parse import urlsplit
 
+from canopy_sdk.contract import jwk_thumbprint
 from django.conf import settings
 from django.core.cache import cache
 from django.utils import timezone
@@ -70,10 +72,25 @@ def normalize_public_jwk(jwk) -> dict:
     return {k: jwk[k] for k in ("crv", "kty", "x", "y")}
 
 
-def thumbprint(jwk: dict) -> str:
-    from canopy_sdk.contract import jwk_thumbprint
+#: The JWK members an RFC 7638 thumbprint can depend on (EC, OKP and RSA keys).
+_THUMB_MEMBERS = ("kty", "crv", "x", "y", "e", "n")
 
+
+def thumbprint(jwk: dict) -> str:
+    """The key's RFC 7638 thumbprint. Computed once per key: a keeper's poll asks it of
+    every eligible machine for every agent (canonical JSON and a SHA-256 each time,
+    thousands of times a poll), and it depends only on the key's own members."""
+    if isinstance(jwk, dict):
+        members = tuple(jwk.get(m) for m in _THUMB_MEMBERS)
+        if all(v is None or isinstance(v, str) for v in members):
+            return _thumbprint_of(members)
     return jwk_thumbprint(jwk)
+
+
+@functools.lru_cache(maxsize=2048)
+def _thumbprint_of(members: tuple) -> str:
+    """`jwk_thumbprint` of the key with these members (a bad key raises, and is not kept)."""
+    return jwk_thumbprint({m: v for m, v in zip(_THUMB_MEMBERS, members, strict=True) if v is not None})
 
 
 def strip_to_flat(path: str) -> str:
@@ -184,6 +201,9 @@ def runner_serves_agent(runner, agent, facts=None) -> bool:
     `facts` (`routing.ServingFacts`) answers from one read of many runners and
     agents; without it, the facts of this one pair are read."""
     if facts is not None:
+        if (runner.kind == Runner.COMPUTER and runner.owner_id
+                and runner.status != Runner.RETIRED and not facts.owner_may_reach(runner.owner_id, agent)):
+            return False  # someone else's agent on a person's own computer: the commonest pair
         # Asked of the same pair by several checks in one request (each vault a keeper
         # holds asks every agent it serves): answered once per `facts`.
         return facts.once(("serves", runner.pk, agent.pk), lambda: _runner_serves_agent(runner, agent, facts))
@@ -199,9 +219,14 @@ def _runner_serves_agent(runner, agent, facts) -> bool:
         # A computer used in plain Claude Code runs nothing of the fleet and holds
         # no claimed turn: its key serves exactly what its owner may use there —
         # an agent they administer, or one they hold an active license for.
-        return runner.owner is not None and (
-            (facts.is_admin(runner.owner, agent) if facts else agent.is_admin(runner.owner))
-            or private_runner_licensed(runner, agent, facts))
+        if runner.owner is None:
+            return False
+        if facts is None:
+            return agent.is_admin(runner.owner) or private_runner_licensed(runner, agent, None)
+        # The answer is the owner's, not the machine's: asked once per (owner, agent)
+        # however many of their computers hold a key (a poll asks every key x agent).
+        return facts.once(("computer-serves", runner.owner_id, runner.private, agent.pk),
+                          lambda: facts.is_admin(runner.owner, agent) or private_runner_licensed(runner, agent, facts))
     facts = facts or ServingFacts([runner], [agent])
     if runner_routes_agent(runner, agent, facts):
         return True

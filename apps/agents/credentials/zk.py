@@ -346,10 +346,18 @@ def prime(agents, facts) -> None:
     # Every key of the fleet in one read, then "does this runner serve this agent" asked
     # only of the runners that hold one: of every runner, it was runners x agents checks.
     keys = list(_serving_keys_qs(facts.runners))
-    with_keys = [r for r in facts.runners if r.pk in {k.runner_id for k in keys}]
-    serving = {a.pk: {r.pk for r in with_keys if device_keys.runner_serves_agent(r, a, facts)} for a in agents}
+    keyed = {k.runner_id for k in keys}
+    with_keys = [r for r in facts.runners if r.pk in keyed]
+    # Keys grouped by runner, people's keysets by person: matching each agent against
+    # every key (or keyset) of the fleet was agents x keys, the poll's largest own cost.
+    # (Each list keeps the read's order, as the one-agent `serving_keys` does.)
+    at = {k.pk: i for i, k in enumerate(keys)}
+    by_runner: dict = {}
+    for k in keys:
+        by_runner.setdefault(k.runner_id, []).append(k)
     for a in agents:
-        mine = [k for k in keys if k.runner_id in serving[a.pk]]
+        mine = sorted((k for r in with_keys if device_keys.runner_serves_agent(r, a, facts) for k in by_runner[r.pk]),
+                      key=lambda k: at[k.pk])
         facts.once(("serving-keys", a.pk), lambda mine=mine: mine)
     # Every agent's vault and its members in one go (inside `read_once`): the agents a
     # workspace vault serves are not the box's own, so nothing primed them before.
@@ -357,8 +365,12 @@ def prime(agents, facts) -> None:
     vault_members.prime([v for v in (vault_members.vault_for_agent(a) for a in agents) if v is not None])
     ids = {a.pk: member_ids(a, facts) for a in agents}
     keysets = list(UserVaultKeyset.objects.filter(user_id__in=set().union(*ids.values())).select_related("user"))
+    order = {ks.pk: i for i, ks in enumerate(keysets)}
+    by_user: dict = {}
+    for ks in keysets:
+        by_user.setdefault(ks.user_id, []).append(ks)
     for a in agents:
-        rows = [ks for ks in keysets if ks.user_id in ids[a.pk]]
+        rows = sorted((ks for uid in ids[a.pk] for ks in by_user.get(uid, ())), key=lambda ks: order[ks.pk])
         facts.once(("eligible-members", a.pk), lambda rows=rows: rows)
     ends: dict = {a.pk: [] for a in agents}
     for e in AgentVaultEndorsement.objects.filter(agent__in=agents).select_related("endorser"):
