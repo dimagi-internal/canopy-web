@@ -7,6 +7,7 @@ from django.db.models import Q, prefetch_related_objects
 from apps.agents.holding import runner_may_hold_agent
 from apps.agents.models import Agent, AgentLicense
 from apps.agents.standings import Standings
+from apps.workspaces import permissions as perms
 
 from .models import (
     Runner,
@@ -154,11 +155,17 @@ class ServingFacts:
         return self.standings().is_admin(owner, agent)
 
     def owner_may_reach(self, owner_id: int, agent) -> bool:
-        """Could the owner of a COMPUTER be served `agent` on it at all: they hold a role in
-        the agent's workspace (an admin must) or an ACTIVE license row for it. False rules the
+        """Could the owner of a COMPUTER be served `agent` on it at all: they could be its
+        admin (`Agent.is_admin`'s legs) or hold an ACTIVE license row for it. False rules the
         pair out without asking the rule; True only means ask it. A fleet's poll asks every
         computer about every agent, and nearly every pair is someone else's agent."""
-        if self.standings().role(owner_id, agent.workspace_id) is not None:
+        standings = self.standings()
+        role = standings.role(owner_id, agent.workspace_id)
+        # `Agent.is_admin`'s own legs, from what was read: a member who is the agent's owner,
+        # a workspace owner, or holds an explicit grant. Being a member is not enough: on prod
+        # everyone is a member of the root, so a role alone pruned nothing.
+        if role is not None and (agent.owner_id == owner_id or perms.role_allows(role, perms.OWN)
+                                 or owner_id in standings.grants[agent.pk]):
             return True
         if self._licensed is None:
             owners = {r.owner_id for r in self.runners if r.owner_id}

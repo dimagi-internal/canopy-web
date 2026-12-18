@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import prefetch_related_objects
 
 from apps.harness import device_keys, runner_requirements
 from apps.harness.models import Runner, RunnerDeviceKey
@@ -159,6 +160,12 @@ def serving_runners(vault: Vault) -> list[Runner]:
     runners = attached_runners(vault)
     if not runners:
         return []
+    # Each runner's flags and enrollments (its boundary) in one read for all of them, kept
+    # on the runner objects `attachments` hands out for the rest of the request: one
+    # query per runner per vault before (prod: 8-9 `runnerflag` reads a keeper poll).
+    bare = [r for r in runners if "declared_flags" not in getattr(r, "_prefetched_objects_cache", {})]
+    if bare:
+        prefetch_related_objects(bare, "declared_flags", "enrollments")
     first = isolation_boundary(runners[0])
     return [r for r in runners if isolation_boundary(r) == first]
 
@@ -398,6 +405,12 @@ def prime_facts(vaults) -> None:
     if memo is None or not vaults:
         return
     vault_members.prime(vaults)
+    # Every attached runner's flags and enrollments (`serving_runners`' boundary) in one
+    # read for all the vaults, on the runner objects their memoized attachments hold.
+    attached = [a.runner for v in vaults for a in vault_members.attachments(v)
+                if a.runner_id and "declared_flags" not in getattr(a.runner, "_prefetched_objects_cache", {})]
+    if attached:
+        prefetch_related_objects(attached, "declared_flags", "enrollments")
     agents = {a.pk: a for v in vaults for a in attached_agents(v)}
     serving = device_keys.serving_facts(list(agents.values())) if agents else None
     every_facts = []

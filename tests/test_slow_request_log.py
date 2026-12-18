@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 
 import pytest
 from django.http import HttpResponse
@@ -130,7 +132,9 @@ def test_names_the_cpu_its_own_thread_used(monkeypatch, caplog):
 def _slow_view(request):
     """A view with some Python work and a value in scope that must never be logged."""
     secret = "tok-secret-value"  # noqa: F841 — a local the profile must not carry
-    sum(i * i for i in range(20_000))
+    end = time.monotonic() + 0.05  # long enough for the sampler to see it
+    while time.monotonic() < end:
+        sum(i * i for i in range(2_000))
     return HttpResponse(status=200)
 
 
@@ -187,3 +191,30 @@ def test_where_names_a_function_by_its_place_only():
         "django/db/models/query.py:124(__iter__)"
     assert where("/usr/lib/python3.13/json/decoder.py", 351, "raw_decode") == "decoder.py:351(raw_decode)"
     assert where("~", 0, "<built-in method builtins.isinstance>") == "{builtins.isinstance}"
+
+
+def test_the_profile_is_of_the_requests_own_thread_only():
+    """Another thread busy beside the request never shows in its profile (cProfile, since
+    Python 3.12, recorded every thread: a fleet tick read as the poll's own work)."""
+    from apps.common import request_profile
+
+    stop = threading.Event()
+
+    def _busy_elsewhere():
+        while not stop.is_set():
+            sum(i * i for i in range(2_000))
+
+    other = threading.Thread(target=_busy_elsewhere)
+    other.start()
+    try:
+        prof = request_profile.start()
+        end = time.monotonic() + 0.05
+        while time.monotonic() < end:
+            sum(i * i for i in range(2_000))
+        prof.disable()
+    finally:
+        stop.set()
+        other.join()
+    cum, own, _ = request_profile.summary(prof)
+    assert "_busy_elsewhere" not in cum + own
+    assert "test_the_profile_is_of_the_requests_own_thread_only" in cum
