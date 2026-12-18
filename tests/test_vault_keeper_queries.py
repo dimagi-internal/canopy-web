@@ -203,3 +203,62 @@ def test_a_box_resolving_an_agent_costs_the_same_however_large_the_fleet():
     assert small == big, (small, big)
     # Measured 67 (108 at 5 x 4 before, growing with every machine and layer).
     assert big <= 72, big
+
+
+def test_a_poll_asks_a_persons_computer_only_about_agents_its_owner_can_reach():
+    """A fleet's poll asks every machine with a key about every agent. A person's own
+    computer serves only what its owner administers or holds a license for, so a pair
+    whose owner has no role in the agent's workspace and no license is ruled out before
+    the rule is asked (prod's sampled profile: ~11k such pairs a poll, the poll's largest
+    pure-CPU cost). Ruling them out changes no answer: the poll is the same with the
+    shortcut off."""
+    from unittest import mock
+
+    from django.test import Client
+
+    from apps.harness import device_keys
+    from apps.harness.routing_serving import ServingFacts
+    from apps.passkeys.testing import grant_step_up
+    from tests.fixtures.keeper_fleet import keeper_fleet_across_workspaces
+
+    box = keeper_fleet_across_workspaces(3, 3, p="r")
+    c = Client()
+    c.force_login(box.owner)
+    grant_step_up(c)
+    url = f"/api/harness/runners/{box.pk}/vault-keeper"
+    asked = []
+    rule = device_keys._runner_serves_agent
+
+    def spy(runner, agent, facts):
+        asked.append((runner, agent))
+        return rule(runner, agent, facts)
+
+    with mock.patch.object(device_keys, "_runner_serves_agent", spy):
+        fast = c.get(url)
+    computers = [(r, a) for r, a in asked if r.kind == Runner.COMPUTER]
+    # Each laptop's owner is a member of its own workspace only (and licensed there).
+    assert computers and all(a.workspace_id == r.workspace_id for r, a in computers)
+    with mock.patch.object(ServingFacts, "owner_may_reach", lambda self, owner_id, agent: True):
+        slow = c.get(url)
+    assert fast.status_code == slow.status_code == 200
+    assert fast.json() == slow.json()
+
+
+def test_a_roleset_closes_each_set_once_and_answers_the_same():
+    from apps.agents import roles
+
+    first = roles.ROLES.close({roles.WRITE})
+    assert roles.ROLES.close([roles.WRITE]) is first
+    assert first == roles.ROLES._close({roles.WRITE})
+
+
+def test_a_thumbprint_is_the_sdks_whether_or_not_it_was_asked_before():
+    from canopy_sdk.contract import jwk_thumbprint
+
+    from apps.harness import device_keys
+
+    jwk = {"kty": "EC", "crv": "P-256", "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+           "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0", "kid": "ignored"}
+    assert device_keys.thumbprint(jwk) == device_keys.thumbprint(dict(jwk)) == jwk_thumbprint(jwk)
+    with pytest.raises(Exception):
+        device_keys.thumbprint({"kty": "EC", "crv": "P-256", "x": "only-x"})

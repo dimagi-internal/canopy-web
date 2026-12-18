@@ -151,7 +151,7 @@
 "apps/harness/credential_notify.py" = ["PLC0415"]  # 3
 "apps/harness/device_key_notify.py" = ["PLC0415"]  # 5
 "apps/harness/device_key_out.py" = ["PLC0415"]  # 2
-"apps/harness/device_keys.py" = ["PLC0415"]  # 10
+"apps/harness/device_keys.py" = ["PLC0415"]  # 9
 "apps/harness/dispatch.py" = ["PLC0415"]  # 1
 "apps/harness/drills.py" = ["PLC0415"]  # 8
 "apps/harness/initiator.py" = ["PLC0415"]  # 1

@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.db.models import Q, prefetch_related_objects
 
 from apps.agents.holding import runner_may_hold_agent
-from apps.agents.models import Agent
+from apps.agents.models import Agent, AgentLicense
 from apps.agents.standings import Standings
 
 from .models import (
@@ -114,6 +114,7 @@ class ServingFacts:
         self._assigned: set | None = None
         self._standings = None
         self._live: set | None = None
+        self._licensed: set | None = None
         self._once: dict = {}
 
     def once(self, key, read):
@@ -151,6 +152,19 @@ class ServingFacts:
     def is_admin(self, owner, agent) -> bool:
         """`agent.is_admin(owner)` for the owner of one of these runners."""
         return self.standings().is_admin(owner, agent)
+
+    def owner_may_reach(self, owner_id: int, agent) -> bool:
+        """Could the owner of a COMPUTER be served `agent` on it at all: they hold a role in
+        the agent's workspace (an admin must) or an ACTIVE license row for it. False rules the
+        pair out without asking the rule; True only means ask it. A fleet's poll asks every
+        computer about every agent, and nearly every pair is someone else's agent."""
+        if self.standings().role(owner_id, agent.workspace_id) is not None:
+            return True
+        if self._licensed is None:
+            owners = {r.owner_id for r in self.runners if r.owner_id}
+            self._licensed = set(AgentLicense.objects.filter(status=AgentLicense.ACTIVE, user_id__in=owners)
+                                 .values_list("user_id", "agent_id"))
+        return (owner_id, agent.pk) in self._licensed
 
     def may_hold(self, runner: Runner, agent) -> bool:
         """`runner_may_hold_agent`, with every owner's standing read once."""

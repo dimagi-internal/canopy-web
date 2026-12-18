@@ -87,7 +87,16 @@ class Standings:
         return Membership(mine.get(agent.workspace_id), user.pk in self.grants[agent.pk], mine,
                         self._lines[agent.pk], self._below)
 
+    def role(self, user_id: int, workspace_id) -> str | None:
+        """The person's role in the workspace (direct or inherited), from what was read."""
+        return self._roles[user_id].get(workspace_id)
+
     def is_admin(self, user, agent) -> bool:
         """`agent.is_admin(user)`, from what was read."""
+        if self.role(user.pk, agent.workspace_id) is None:
+            # Not a member of the agent's workspace: never its admin (`Agent.is_admin` fails
+            # closed on a missing role). Most pairs a fleet asks are this one, answered
+            # without building their standing.
+            return False
         st = self.of(user, agent)
         return agent.is_admin(user, role=st.role, granted=st.granted)

@@ -101,18 +101,30 @@ def recipients(agent, facts=None) -> list[dict]:
     from apps.harness import canopy_release  # noqa: PLC0415 — harness imports agents
 
     kem = crypto_policy.policy()["kem"]
-    out = [{"kind": "device", "target": k.ecdh_jkt, "label": f"{k.runner.name} · {k.label or k.kind}",
-            "public_jwk": k.ecdh_public_jwk, "key_jkt": device_keys.thumbprint(k.ecdh_public_jwk),
-            **({"rsa_public_jwk": k.rsa_public_jwk, "rsa_kid": k.rsa_kid} if k.rsa_ready else {}),
-            "kem_algs": kem[crypto_policy.device_principal(k)],
-            "reads_v3": canopy_release.reads_vault_v3(k.runner.health)}
-           for k in zk.eligible_device_keys(agent, facts)]
-    out += [{"kind": "member", "target": str(ks.user_id), "label": ks.user.email,
-             "public_jwk": ks.public_jwk, "key_jkt": device_keys.thumbprint(ks.public_jwk),
-             **({"rsa_public_jwk": ks.rsa_public_jwk, "rsa_kid": ks.rsa_kid, "rsa_binding": ks.rsa_binding}
-                if ks.rsa_kid else {}), "kem_algs": kem[crypto_policy.PERSON]}
-            for ks in zk.eligible_members(agent, facts)]
-    return out
+
+    def device(k) -> dict:
+        return {"kind": "device", "target": k.ecdh_jkt, "label": f"{k.runner.name} · {k.label or k.kind}",
+                "public_jwk": k.ecdh_public_jwk, "key_jkt": device_keys.thumbprint(k.ecdh_public_jwk),
+                **({"rsa_public_jwk": k.rsa_public_jwk, "rsa_kid": k.rsa_kid} if k.rsa_ready else {}),
+                "kem_algs": kem[crypto_policy.device_principal(k)],
+                "reads_v3": canopy_release.reads_vault_v3(k.runner.health)}
+
+    def member(ks) -> dict:
+        return {"kind": "member", "target": str(ks.user_id), "label": ks.user.email,
+                "public_jwk": ks.public_jwk, "key_jkt": device_keys.thumbprint(ks.public_jwk),
+                **({"rsa_public_jwk": ks.rsa_public_jwk, "rsa_kid": ks.rsa_kid, "rsa_binding": ks.rsa_binding}
+                   if ks.rsa_kid else {}), "kem_algs": kem[crypto_policy.PERSON]}
+
+    if facts is None:
+        return ([device(k) for k in zk.eligible_device_keys(agent)]
+                + [member(ks) for ks in zk.eligible_members(agent)])
+    # A key's entry is the key's, whichever agent it is a recipient of: with `facts` (a
+    # keeper's poll, every agent x every eligible key) each is built once, and each
+    # agent's list gets its own copy.
+    return ([dict(facts.once(("recipient", "device", k.pk), lambda k=k: device(k)))
+             for k in zk.eligible_device_keys(agent, facts)]
+            + [dict(facts.once(("recipient", "member", ks.pk), lambda ks=ks: member(ks)))
+               for ks in zk.eligible_members(agent, facts)])
 
 
 def _live(recips: list[dict]) -> set[tuple[str, str, str, str]]:

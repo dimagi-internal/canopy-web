@@ -39,6 +39,8 @@ class RoleSet:
         for p, deps in self._implies.items():
             for d in (p, *deps):
                 self._check(d, wildcard=True)
+        #: What each set of permissions asked of `close` closed to (the vocabulary is fixed).
+        self._closed: dict[frozenset, frozenset[str]] = {}
         self._roles = {role: self.close(perms) for role, perms in roles.items()}
         #: Weakest first. Defaults to fewest permissions first (a chain for the built-ins).
         self.order = tuple(order) if order is not None else tuple(
@@ -69,7 +71,18 @@ class RoleSet:
         raise UnknownPermission(f"unknown {self.name} permission {permission!r}")
 
     def close(self, permissions: Iterable[str]) -> frozenset[str]:
-        """`permissions` plus everything they imply, transitively."""
+        """`permissions` plus everything they imply, transitively. A set already asked is
+        answered from what it closed to (a roster closes every person's lines, thousands a
+        request, from a handful of distinct sets)."""
+        key = permissions if isinstance(permissions, frozenset) else frozenset(permissions)
+        closed = self._closed.get(key)
+        if closed is None:
+            if len(self._closed) >= 4096:  # `use:<site>` names are open-ended: stay bounded
+                self._closed.clear()
+            closed = self._closed[key] = self._close(key)
+        return closed
+
+    def _close(self, permissions: Iterable[str]) -> frozenset[str]:
         out: set[str] = set()
         todo = [self._check(p, wildcard=True) for p in permissions]
         while todo:
