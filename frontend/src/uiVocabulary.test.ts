@@ -232,13 +232,22 @@ function unescaped(code: string): string {
 /**
  * Every word a rule can match, as one pattern built once. Each rule's match in a piece of text
  * contains one of these with the same word boundaries, and the text sits in the file between
- * delimiters that are not word characters (quotes, backticks, `>`, `{`, `}`), so the file (raw,
- * or with its escapes read) contains it too. `TURN_VERB` only removes text, at word boundaries,
- * so what is left still matches `\bturns?\b` where the original did.
+ * delimiters that are not word characters (quotes, backticks, `>`, `<`, `{`, `}`), so the file
+ * (raw, or with its escapes read) contains it too. `TURN_VERB` only removes text, at word
+ * boundaries, so what is left still matches `\bturns?\b` where the original did.
+ *
+ * The labels are a whole text (`^Chat$`, `^Auto$` once trimmed), so their word is followed by
+ * nothing but white space and the end of the text: a closing quote or backtick, a `${`, or the
+ * `<` / `{` that ends a JSX text. "manual mode" and "runs auto" are the prose forms.
  */
-const RULE_WORDS = /\bnew chat\b|\bturns?\b|\bknowledge base\b|\bchats?\b|\bconversations?\b|\bmanual\b|\bauto\b|\bguests?\b|canopy_web_chat|canopy_scheduler|ace_web|site_message/i
-/** `{x.status}` / `{x.origin}` needs JSX, so a `.tsx` file, and the property name in the code. */
-const ENUM_NAMES = /\b(?:status|origin)\b/
+const RULE_WORDS = new RegExp([
+  String.raw`\bnew chat\b`, String.raw`\bturns?\b`, String.raw`\bknowledge base\b`, String.raw`\bguests?\b`,
+  String.raw`\b(?:chats?|conversations?|manual|auto)\s*(?:['"\x60<{$]|mode\b)`, String.raw`\bruns? (?:manual|auto)\b`,
+  'canopy_web_chat', 'canopy_scheduler', 'ace_web', 'site_message',
+].join('|'), 'i')
+/** `{x.status}` / `{x.origin}` needs JSX, so a `.tsx` file, and the property name in the code
+ *  right before the `}` that closes the expression (white space or a comment between). */
+const ENUM_NAMES = /\b(?:status|origin)\s*(?:\}|\/[/*])/
 
 /** Could any rule hit in this file? A cheap superset of `readHits`, so only the files that might
  *  are parsed (parsing is nearly all of this test's time). The self-test below proves it on
@@ -376,14 +385,14 @@ describe('UI vocabulary (docs/ui-vocabulary.md)', () => {
   it('parses only files a rule could hit, and skips none it would hit (escapes, case, every kind of text)', () => {
     const skipped = sources.filter(([path, code]) => !mayHit(path, code)).length
     // The point of the prefilter: a good share of the sources are never parsed.
-    expect(skipped).toBeGreaterThan(sources.length / 4)
+    expect(skipped).toBeGreaterThan(sources.length / 2)
 
     // Texts each rule hits, at the edges of the text and inside it, in several cases.
     const texts = [
       'New chat', 'start a new chat here', 'Turn log', 'the turn log', 'Turn', 'Turns', 'this turn ran', "this turn's prompt", 'turns',
       'No knowledge base', 'Chat', 'Chats', 'Conversation', 'Conversations', 'Manual', 'Auto', 'manual', 'auto', ' Auto ',
-      'runs in manual mode', 'it runs auto', 'no turn yet', 'a guest here', 'guests', 'canopy_web_chat', 'via site_message',
-      'turn it on, then this turn', 'in turn the turns',
+      'runs in manual mode', 'it runs auto', 'it runs auto, then stops', 'run manual, always', 'no turn yet', 'a guest here', 'guests', 'canopy_web_chat', 'via site_message',
+      'turn it on, then this turn', 'in turn the turns', 'Manual\\t', 'Chat\\n ', 'auto\\u0020', 'Turn\\x20',
     ]
     const variants = (t: string) => [t, t.toUpperCase(), t.toLowerCase(), t[0].toUpperCase() + t.slice(1)]
     // Ways to spell a text in a literal that the raw file does not show, one character at a time.
@@ -407,6 +416,7 @@ describe('UI vocabulary (docs/ui-vocabulary.md)', () => {
       ['a.ts', (t) => `export const s = \`head\${x}${t}\``],
       ['a.tsx', (t) => `export const A = () => <p>${t}</p>`],
       ['a.tsx', (t) => `export const A = () => <p>{x}${t}<b /></p>`],
+      ['a.tsx', (t) => `export const A = () => <p>${t}{x}</p>`],
       ['a.tsx', (t) => `export const A = () => <p title="${t}" />`],
     ]
     // Every form, one per statement, in one file per kind (one parse each, not one per form).
@@ -438,7 +448,8 @@ describe('UI vocabulary (docs/ui-vocabulary.md)', () => {
     expect(hitting).toBeGreaterThan(2000)
 
     // The raw status / origin, with the property name escaped or split from its dot.
-    for (const code of ['<p>{t.status}</p>', '<p>{t.st\\u0061tus}</p>', '<p>{t.\n  origin /* why */}</p>', '<p>{a.b.\\u{6f}rigin}</p>']) {
+    for (const code of ['<p>{t.status}</p>', '<p>{t.st\\u0061tus}</p>', '<p>{t.\n  origin /* why */}</p>', '<p>{a.b.\\u{6f}rigin}</p>',
+      '<p>{t.status // the raw value\n}</p>', '<>{t.origin\n}</>']) {
       const tsx = `export const A = () => ${code}`
       expect(readHits('a.tsx', tsx, { prefilter: false }).map((h) => h.rule), code).toEqual(['raw-enum'])
       expect(mayHit('a.tsx', tsx), code).toBe(true)
