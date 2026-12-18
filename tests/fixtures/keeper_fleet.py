@@ -48,7 +48,7 @@ def keeper_fleet(n: int, *, shared: bool, p: str = "a") -> Runner:
     return first[0]
 
 
-def keeper_fleet_across_workspaces(n_ws: int, per_ws: int, *, p: str = "x") -> Runner:
+def keeper_fleet_across_workspaces(n_ws: int, per_ws: int, *, p: str = "x", rotation_due: bool = False) -> Runner:
     """The keeper's poll as prod sees it: one cloud box under a parent workspace keeping
     every agent of `n_ws` child workspaces (`per_ws` each), each workspace with its own
     workspace vault (owners' link, attached to the workspace) the box holds a copy of,
@@ -57,7 +57,9 @@ def keeper_fleet_across_workspaces(n_ws: int, per_ws: int, *, p: str = "x") -> R
     caller list). Every agent has a delegated token sealed to the box and a second
     machine waiting for a copy."""
     from apps.agents.credentials import workspace_vaults
-    from apps.agents.models import AgentLicense, VaultKeyWrap
+    from django.db.models import Q
+
+    from apps.agents.models import AgentLicense, RotationCampaign, RotationItem, Vault, VaultKeyWrap
 
     root = a_workspace(f"{p}root")
     boss = User.objects.create_user(f"{p}boss", f"{p}boss@dimagi.com", "pw")
@@ -101,4 +103,12 @@ def keeper_fleet_across_workspaces(n_ws: int, per_ws: int, *, p: str = "x") -> R
     own.kv = 1
     own.save(update_fields=["kv"])
     VaultKeyWrap.objects.create(vault=own, kv=1, kind="device", device_key=box_key, wrap={"w": 1})
+    # A key-rotation campaign under way over every vault, as on prod: each poll asks each
+    # vault's live item (what to wrap to, whether to rotate). On prod the items wait for a
+    # holder (not due); `rotation_due` makes every vault due, so the keeper rotates each.
+    campaign = RotationCampaign.objects.create(reason=f"{p} rotation", mode=RotationCampaign.WHEN_READY)
+    lacking = [] if rotation_due else [{"kind": "member", "target": str(boss.pk)}]
+    for v in Vault.objects.filter(Q(workspace__parent=root) | Q(pk=own.pk)):
+        item = RotationItem.objects.create(campaign=campaign, kind=RotationItem.VAULT, vault=v, lacking=lacking)
+        Vault.objects.filter(pk=v.pk).update(rotation_item=item)
     return box

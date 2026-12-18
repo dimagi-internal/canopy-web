@@ -312,6 +312,10 @@ def eligible_members(vault: Vault) -> list:
                 .select_related("user"))
 
 
+#: `_Facts._live_item` not read yet (None is an answer: no live rotation item).
+_UNREAD = object()
+
+
 class _Facts:
     """What one read of a workspace vault asks about it again and again, read once: its
     members, the agents and runners it serves, and the fleet's serving facts. Without it
@@ -331,6 +335,7 @@ class _Facts:
         self._eligible_devices: list | None = None
         self._keysets: list | None = None
         self._current: list | None = None
+        self._live_item = _UNREAD
 
     @property
     def members(self) -> set:
@@ -413,6 +418,7 @@ def prime_facts(vaults) -> None:
     keysets = list(UserVaultKeyset.objects.filter(user_id__in=people).select_related("user")) if people else []
     current: dict = {f.vault.pk: [] for f in every_facts}
     kv = {f.vault.pk: f.vault.kv for f in every_facts}
+    items = engine.rotation_campaigns.live_items([f.vault for f in every_facts])
     for w in VaultKeyWrap.objects.filter(vault_id__in=list(kv), kv__in=set(kv.values())):
         if w.kv == kv[w.vault_id]:
             current[w.vault_id].append(w)
@@ -421,6 +427,7 @@ def prime_facts(vaults) -> None:
         f._eligible_devices = [k for k in keys if k.runner_id in mine and _works_for(k, f.members)]
         f._keysets = [ks for ks in keysets if ks.user_id in f.members]
         f._current = current[f.vault.pk]
+        f._live_item = items.get(f.vault.pk)
 
 
 def _works_for(key, person_ids) -> bool:
@@ -474,16 +481,22 @@ def copies(vault: Vault, facts: _Facts | None = None) -> tuple[set[int], list[st
 
 def pending_targets(vault: Vault, facts: _Facts | None = None) -> list[dict]:
     facts = facts or facts_of(vault)
-    return engine.pending_targets(_store(vault, facts), has_key=bool(vault.kv), current=facts._current)
+    store = _store(vault, facts)
+    if facts._live_item is not _UNREAD:
+        store._live_item = facts._live_item
+    return engine.pending_targets(store, has_key=bool(vault.kv), current=facts._current)
 
 
 def state(vault: Vault, *, include_values: bool = False, facts: _Facts | None = None) -> dict:
     """The agent-vault `ZkStateOut` shape, so the browser and the CLI drive either:
     `agent` is the vault's name and `agent_id` its binding id."""
     store = _store(vault, facts)
+    if facts is not None and facts._live_item is not _UNREAD:
+        store._live_item = facts._live_item
     wraps = engine.wrap_rows(store)
+    current = facts._current if facts is not None else None
     out = {"agent": vault.name, "agent_id": binding_id(vault), "enabled": vault.kv > 0, "kv": vault.kv,
-           "wraps": wraps, "pending": engine.pending_targets(store, has_key=bool(vault.kv)),
+           "wraps": wraps, "pending": engine.pending_targets(store, has_key=bool(vault.kv), current=current),
            "rotation_recommended": engine.rotation_recommended(wraps),
            "rotation": engine.rotation_campaigns.rotation_out(store),
            "values": None, "sealed": []}

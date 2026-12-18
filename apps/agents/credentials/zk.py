@@ -364,6 +364,11 @@ def prime(agents, facts) -> None:
             wraps[w.agent_id].append(w)
     for a in agents:
         facts.once(("current-wraps", a.pk), lambda rows=wraps[a.pk]: rows)
+    vaults = {a.pk: vault_members.vault_for_agent(a) for a in agents}
+    items = engine.rotation_campaigns.live_items(vaults.values())
+    for a in agents:
+        v = vaults[a.pk]
+        facts.once(("live-item", a.pk), lambda item=items.get(v.pk) if v is not None else None: item)
 
 
 def member_ids(agent, facts=None) -> set[int]:
@@ -574,6 +579,8 @@ def pending_targets(agent, facts=None) -> list[dict]:
     if facts is None:
         return engine.pending_targets(store, has_key=True)
     current = facts.once(("current-wraps", agent.pk), lambda: list(store.wraps().filter(kv=store.kv)))
+    # The vault's live rotation item, read for every agent at once by `prime`.
+    store._live_item = facts.once(("live-item", agent.pk), lambda: engine.rotation_campaigns.live_item_of(store))
     return engine.pending_targets(store, has_key=True, current=current)
 
 
@@ -594,15 +601,18 @@ def copies(agent) -> tuple[set[int], list[str]]:
     return people, machines
 
 
-def state(agent, *, include_values: bool = False) -> dict:
+def state(agent, *, include_values: bool = False, facts=None) -> dict:
     """Everything a member's client needs to grant, rotate or recover. Wraps
-    are public data; values are ciphertext and only included on request."""
+    are public data; values are ciphertext and only included on request.
+    `facts`: `device_keys.serving_facts`, when a keeper's poll asks it of several agents."""
 
-    store = _store(agent)
+    store = _store(agent, facts)
+    if facts is not None:
+        store._live_item = facts.once(("live-item", agent.pk), lambda: engine.rotation_campaigns.live_item_of(store))
     wraps = engine.wrap_rows(store)
     out = {
         "agent": agent.slug, "agent_id": str(agent.pk), "enabled": True,  # every agent is; kept for older clients
-        "kv": agent.zk_kv, "wraps": wraps, "pending": pending_targets(agent),
+        "kv": agent.zk_kv, "wraps": wraps, "pending": pending_targets(agent, facts),
         "rotation_recommended": engine.rotation_recommended(wraps),
         # A rotation campaign's instruction to whoever holds the key (`rotation_campaigns`).
         "rotation": engine.rotation_campaigns.rotation_out(store),
