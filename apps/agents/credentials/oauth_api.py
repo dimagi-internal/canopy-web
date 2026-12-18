@@ -120,6 +120,13 @@ def get_google_delegation(request: HttpRequest, slug: str, mint_id: uuid.UUID) -
 oauth_router = Router(auth=session_auth, tags=["agents"])
 
 
+def _own_login(user, slug) -> bool:
+    """Is `user` the login of the agent `slug`?"""
+    from ..models import Agent  # noqa: PLC0415 — as google_callback does, below
+
+    return bool(slug) and Agent.objects.filter(slug=slug, user_id=getattr(user, "pk", None)).exists()
+
+
 def _return_page(request: HttpRequest, *, ok: bool, heading: str, message: str, next_step: str,
                  agent_name: str = "", account: str = "") -> HttpResponse:
     """The page Google's return trip ends on when it cannot go back to the canopy page
@@ -196,8 +203,11 @@ def google_callback(request: HttpRequest, code: str = "", state: str = "", error
     if request.user.is_authenticated and str(claims.get("user")) != str(request.user.pk):
         raise HttpError(403, "this sign-in was started by a different user")
 
-    if request.user.is_authenticated:
+    if request.user.is_authenticated and not _own_login(request.user, claims.get("agent")):
         agent = agent_for_admin(request, claims["agent"])
+    elif request.user.is_authenticated:
+        # The agent's own login started a sign-in for a test account it manages (`start_test_account_google`).
+        agent = Agent.objects.get(slug=claims["agent"])
     else:
         agent = Agent.objects.filter(slug=claims.get("agent") or "").first()
         if agent is None:
@@ -208,7 +218,7 @@ def google_callback(request: HttpRequest, code: str = "", state: str = "", error
         raise HttpError(403, "this sign-in was started by a different user")
     if mint is not None and not request.user.is_authenticated:
         starter = mint.delegated_by or mint.requested_by
-        if starter is None or not agent.is_admin(starter):
+        if starter is None or not google_mint.may_delegate(agent, starter):
             raise HttpError(403, "whoever started this sign-in is no longer an admin of this agent")
     if mint is None:
         return back(agent, "expired")

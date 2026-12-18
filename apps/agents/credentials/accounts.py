@@ -204,17 +204,24 @@ def drop_ended_sessions(entries) -> list:
     return keep
 
 
+def _google_mint():
+    from . import google_mint  # cycle: google_mint -> accounts  # noqa: PLC0415
+    return google_mint
+
+
 def serves(entry, agent) -> bool:
     """May a resolve hand `entry` out now. Never on a date — except a SESSION, which
     ends when its person said (and at Google, which issued no refresh token). A delegated entry stops the moment its person is no longer an admin of
     the agent (the owner counts; `is_admin` fails closed on someone who left the
-    workspace). One delegated by another agent stops when that agent's owner changes."""
+    workspace) — or, for an adopted test account the agent manages, the moment it is released or
+    lapses (`google_mint.manages_test_account`). One delegated by another agent stops when that
+    agent's owner changes."""
     if not is_delegated(entry, agent):
         return True
     if session_ended(entry):
         return False
     person = entry.delegated_by
-    if person is None or not agent.is_admin(person):
+    if person is None or not _google_mint().may_delegate(agent, person):
         return False
     if entry.delegated_by_agent_id and entry.delegated_by_agent.owner_id != person.pk:
         return False
