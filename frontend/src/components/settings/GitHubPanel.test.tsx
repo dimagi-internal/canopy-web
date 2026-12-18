@@ -50,13 +50,12 @@ function conn(over: Record<string, unknown> = {}) {
 const RECHECK_MS = 1500
 
 /**
- * The re-check tests run on fake timers, driven with `passTime` (act + advanceTimersByTimeAsync).
- * They once used a bare `vi.advanceTimersByTimeAsync(1600)` and flaked under load (#784). The
- * advance was not wrapped in `act`, so committing the re-check's answer was left to React's
- * scheduler, which runs on a REAL macrotask (it captured `setImmediate` before the timers were
- * faked): whether it had run by the synchronous `getByText` was a race. `passTime` flushes React
- * inside `act`, and `passTime(0)` first lets the connection and first installation reads settle,
- * so the retry timer exists before the clock moves; the call counts below check each step.
+ * The re-check tests run on fake timers, driven with `passTime` (act + advanceTimersByTimeAsync),
+ * never a bare `vi.advanceTimersByTimeAsync`: outside `act`, committing the re-check's answer is
+ * left to React's scheduler, which runs on a REAL macrotask (it captured `setImmediate` before the
+ * timers were faked), and a synchronous `getByText` after the advance races it. `passTime(0)`
+ * first lets the connection and first installation reads settle, so the retry timer exists
+ * before the clock moves; the call counts below check each step.
  */
 function mount(search = '') {
   return renderWithRouter(<GitHubPanel />, { at: `/settings${search}` })

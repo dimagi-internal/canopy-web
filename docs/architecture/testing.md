@@ -144,12 +144,13 @@ They need Node 22 or later, as CI and the `Dockerfile` use (`vite.config.ts` ref
   `turnContextWords.test.ts`, `scopedPathLiterals.test.ts`, `dataTableConvention.test.ts`)
   live at the top of `frontend/src/`. `vitest related` never selects them; the PR job runs the
   design-token ratchet by name and the merge queue runs them all.
-- A scan that parses source (`uiVocabulary`, `turnContextWords`) first asks a cheap question of the
-  whole file, raw and with its escapes read: could any rule's word be in it? Only the files that
-  say yes are parsed. The prefilter must stay a superset of the rules, and each file has a
-  self-test that spells every word every way a literal can (escapes, line continuations, case,
-  JSX text and attributes) and fails if the prefilter would skip one; a new rule's words go into
-  the prefilter and the self-test with it. A line scan (`designTokens`) splits only the files its
+- A scan that parses source (`uiVocabulary.test.ts`, `turnContextWords.test.ts`) first asks a
+  cheap question of the whole file, raw and with its escapes read: could any rule's word be in
+  it? Only the files that say yes are parsed. The prefilter must stay a superset of the rules,
+  and each file has a self-test that spells every word every way a literal can (escapes, line
+  continuations, case, JSX text and attributes) and fails if the prefilter would skip one; a new
+  rule's words go into the prefilter and the self-test with it. A line scan
+  (`designTokens.test.ts`) splits only the files its
   pattern matches as a whole (multiline, so a per-line match is always a whole-file match).
 - Helpers shared by tests live in `frontend/src/testing/` and are imported as
   `@/testing/<module>`. Nothing in the app imports them.
