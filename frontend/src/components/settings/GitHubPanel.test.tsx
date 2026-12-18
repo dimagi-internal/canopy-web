@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
+import { passTime } from '@/testing/timers'
 
 // Mocked at the api module rather than at fetch: what is worth asserting here
 // is which STATE the panel renders for a given connection, and the transport is
@@ -45,25 +46,20 @@ function conn(over: Record<string, unknown> = {}) {
   }
 }
 
-/**
- * Long enough to cover the panel's 1.5s re-check of an empty installation list.
- *
- * REAL timers on purpose. These two tests used `vi.useFakeTimers()` plus
- * `advanceTimersByTimeAsync`, which was flaky: the retry is scheduled from
- * inside a promise callback, so whether the timer exists yet depends on
- * microtask flush order relative to the advance — it passed alone and in most
- * full runs, and failed intermittently under load. A test that fails once in
- * five runs is worse than a slow one, and it also makes every OTHER failure in
- * the suite suspect. ~1.6s twice is the price.
- */
-const WAIT = { timeout: 4000 }
+/** The panel's re-check of an empty installation list (`GitHubPanel.tsx`). */
+const RECHECK_MS = 1500
 
+/**
+ * The re-check tests run on fake timers, driven with `passTime` (act + advanceTimersByTimeAsync).
+ * They once used a bare `vi.advanceTimersByTimeAsync(1600)` and flaked under load (#784). The
+ * advance was not wrapped in `act`, so committing the re-check's answer was left to React's
+ * scheduler, which runs on a REAL macrotask (it captured `setImmediate` before the timers were
+ * faked): whether it had run by the synchronous `getByText` was a race. `passTime` flushes React
+ * inside `act`, and `passTime(0)` first lets the connection and first installation reads settle,
+ * so the retry timer exists before the clock moves; the call counts below check each step.
+ */
 function mount(search = '') {
-  return render(
-    <MemoryRouter initialEntries={[`/settings${search}`]}>
-      <GitHubPanel />
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<GitHubPanel />, { at: `/settings${search}` })
 }
 
 beforeEach(() => {
@@ -75,7 +71,7 @@ beforeEach(() => {
   instMock.mockResolvedValue(ONE_INSTALL)
 })
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.useRealTimers() })
 
 describe('GitHubPanel', () => {
   it('tells you GitHub is not set up rather than offering a button that cannot work', async () => {
@@ -104,14 +100,19 @@ describe('GitHubPanel', () => {
     // so `connected: true` with an empty installation list means a valid token
     // that can reach nothing. The panel must not say
     // "Connected as @jjackson" while nothing can be pushed.
+    vi.useFakeTimers()
     asMock.mockResolvedValue(conn({ connected: true, github_login: 'jjackson' }))
     // Empty BOTH times — a settled answer, not the post-install lag the
     // re-check exists for.
     instMock.mockResolvedValue([])
     mount()
-    // Real timers with a generous find, deliberately: see the note at the
-    // bottom of this file on why fake timers were removed here.
-    expect(await screen.findByText(/no repository access yet/i, undefined, WAIT)).toBeTruthy()
+    await passTime(0)
+    // The first empty answer is not believed yet.
+    expect(instMock).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/no repository access yet/i)).toBeNull()
+    await passTime(RECHECK_MS)
+    expect(instMock).toHaveBeenCalledTimes(2)
+    expect(screen.getByText(/no repository access yet/i)).toBeTruthy()
     expect(screen.getByText(/Choose repositories/)).toBeTruthy()
     // And it must NOT read as finished.
     expect(screen.queryByRole('button', { name: /^disconnect$/i })).toBeNull()
@@ -167,16 +168,21 @@ describe('GitHubPanel', () => {
     // from the install screen does not yet list the brand-new installation.
     // Believing that momentary empty answer shows an alarming state that is
     // not true.
+    vi.useFakeTimers()
     asMock.mockResolvedValue(conn({ connected: true, github_login: 'jjackson' }))
     instMock.mockResolvedValueOnce([]).mockResolvedValueOnce(ONE_INSTALL)
     mount()
-    // The populated second read wins, and the warning never appears. Asserting
-    // the END state rather than trying to catch the intermediate one: the gap
-    // between the first resolve and the retry is exactly the timing this test
-    // must not depend on.
-    expect(await screen.findByText('jjackson/demo', undefined, WAIT)).toBeTruthy()
+    await passTime(0)
+    expect(instMock).toHaveBeenCalledTimes(1)
     expect(screen.queryByText(/no repository access yet/i)).toBeNull()
+    // Not a moment early...
+    await passTime(RECHECK_MS - 1)
+    expect(instMock).toHaveBeenCalledTimes(1)
+    // ...and the populated second read wins; the warning never appeared.
+    await passTime(1)
     expect(instMock).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('jjackson/demo')).toBeTruthy()
+    expect(screen.queryByText(/no repository access yet/i)).toBeNull()
   })
 
   it('does not ask GitHub for installations when there is no usable grant', async () => {
