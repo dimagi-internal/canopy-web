@@ -29,9 +29,11 @@ import requests
 from django.db import transaction
 from django.utils import timezone
 
+from apps.workspaces import services as wsvc
+from apps.workspaces.models import TestPerson
 
 from ..definition import definition_key
-from ..models import Agent, AgentCredential, RepoIdentity
+from ..models import Agent, AgentAdmin, AgentCredential, RepoIdentity, VaultEntryAccount
 from . import accounts, keeper_doorbell, zk
 
 GITHUB_API = "https://api.github.com"
@@ -346,10 +348,16 @@ def clear_github(agent: Agent, user) -> bool:
     return bool(deleted)
 
 
-def status(agent: Agent, *, machines: bool = False, viewer=None) -> dict:
+_UNREAD = object()
+
+
+def status(agent: Agent, *, machines: bool = False, viewer=None, repos=None, entry=_UNREAD,
+           may_delegate: bool | None = None) -> dict:
     """Everything the settings screen shows. Never the token. `machines`: also which
     machines can open it — read for the agent's own GitHub panel only, never by the
-    health checks that ask this of every agent in a tree."""
+    health checks that ask this of every agent in a tree. `repos`, `entry` and `may_delegate`:
+    what `readiness_many` already read for this agent (its RepoIdentity repos, its GitHub entry,
+    whether the person who lent it may delegate to it)."""
     owner = agent.owner
     base = {
         "repo": agent_repo(agent),
@@ -359,17 +367,18 @@ def status(agent: Agent, *, machines: bool = False, viewer=None) -> dict:
         "token_steps": token_steps(agent_repo(agent)),
         "set": False,
         # Repos whose agentless project turns borrow this identity (RepoIdentity).
-        "identity_for_repos": list(
+        "identity_for_repos": list(repos) if repos is not None else list(
             RepoIdentity.objects.filter(agent=agent).values_list("repo_slug", flat=True)),
     }
     if machines:
         # Who could open a token `viewer` gave now: said before they paste one.
         base["eligible_machines"] = sorted({k.runner.name for k in accounts.delegated_devices(agent, viewer)})
     now = timezone.now()
-    entry = github_entry(agent)
+    if entry is _UNREAD:
+        entry = github_entry(agent)
     if entry is not None:
         about = (accounts.describe(entry, agent) if machines else
-                 {"in_force": accounts.serves(entry, agent), "label": accounts.label(entry, agent),
+                 {"in_force": accounts.serves(entry, agent, may_delegate=may_delegate), "label": accounts.label(entry, agent),
                   "delegated_by_email": entry.delegated_by.email if entry.delegated_by_id else "",
                   "identity": entry.identity or {}, "checks": entry.checks or [],
                   "machines": [], "waiting": []})
@@ -405,6 +414,45 @@ def readiness(agent: Agent) -> tuple[str, str]:
     this agent — the one verdict both the box's boot-time ask and every read of
     the runner's health give. Reads the stored checks; never calls GitHub."""
     return readiness_of(agent, status(agent))
+
+
+def readiness_many(agents) -> dict:
+    """`readiness` for each of `agents`, {agent.pk: (status, detail)}, in a fixed number of
+    queries however many there are: their repos, GitHub entries, and the lenders' roles
+    (`member_roles_of`), admin grants and managed test accounts read at once, and
+    `google_mint.may_delegate` answered from them. The fleet list asks this of every agent every box runs
+    (`api_runners_fleet.prime_github_readiness`); one at a time it was two reads and a
+    membership walk per agent."""
+    agents = list({a.pk: a for a in agents}.values())
+    if not agents:
+        return {}
+    repos: dict = {a.pk: [] for a in agents}
+    for agent_id, repo in RepoIdentity.objects.filter(agent__in=agents).values_list("agent_id", "repo_slug"):
+        repos[agent_id].append(repo)
+    # One per agent (`one_value_per_agent_secret`); its own, lent by itself, is not a delegation.
+    entries = {e.agent_id: e for e in AgentCredential.objects.filter(
+        agent__in=agents, account=VaultEntryAccount.DELEGATED, name=accounts.GITHUB_ENTRY, provider="github",
+    ).select_related("delegated_by", "delegated_by_agent") if e.delegated_by_agent_id != e.agent_id}
+    people = {e.delegated_by_id: e.delegated_by for e in entries.values() if e.delegated_by_id}
+    roles = wsvc.member_roles_of(people.values()) if people else {}
+    granted = set(AgentAdmin.objects.filter(agent__in=list(entries), user_id__in=list(people))
+                  .values_list("agent_id", "user_id")) if people else set()
+    tested = set(TestPerson.objects.filter(user_id__in=list(people), adopted=True, expires_at__gt=timezone.now())
+                 .values_list("user_id", "agent_slug")) if people else set()
+
+    def may_delegate(a):
+        """`google_mint.may_delegate` for the person who lent `a` its token, from the reads above."""
+        e = entries.get(a.pk)
+        if e is None or not e.delegated_by_id:
+            return None
+        uid = e.delegated_by_id
+        return (a.is_admin(e.delegated_by, role=roles.get(uid, {}).get(a.workspace_id),
+                           granted=(a.pk, uid) in granted)
+                or (uid, a.slug) in tested)
+
+    return {a.pk: readiness_of(a, status(a, repos=repos[a.pk], entry=entries.get(a.pk),
+                                         may_delegate=may_delegate(a)))
+            for a in agents}
 
 
 def readiness_of(agent: Agent, st: dict) -> tuple[str, str]:
