@@ -518,6 +518,9 @@ Resources:
             # (labs ops_db_connections shows canopy_web's). Max 30 per task x MaxTasks 4 = 120
             # of the instance's 829. Rollback: delete this line and deploy again.
             - { Name: DB_POOL, Value: "1" }
+            # Log every request over half a second (apps/common/request_timing.py), not only
+            # over one: at this scale nothing should take that long, and a line names why.
+            - { Name: CANOPY_SLOW_REQUEST_MS, Value: "500" }
             # Memory (HCP) is on for these canopy addresses only; empty = nobody
             # (only the owner's address for now). Contacts on trusted
             # sites are not offered it until HCP_CONTACT_OPT_IN is true.
