@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import type { DddNarrativeDetail, DddNarrativeVersion } from '@/api/ddd'
 import { NarrativeLanding } from './NarrativeLanding'
 import { cutRows } from './CutVideoList'
@@ -70,14 +70,8 @@ function show(v: DddNarrativeVersion) {
     current_version: { review_id: 'r3', version: 3, title: 'Chlorine', story: v.story, video_url: v.video_url, video_viewer_url: v.video_viewer_url, cuts: v.cuts },
     versions: [v],
   } satisfies DddNarrativeDetail
-  return render(
-    // Mounted where the app mounts it: under a workspace, whose links it draws.
-    <MemoryRouter initialEntries={['/w/connect/ddd/chlorine']}>
-      <Routes>
-        <Route path="/w/:workspace/ddd/:narrative" element={<NarrativeLanding slug="chlorine" />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  // Mounted where the app mounts it: under a workspace, whose links it draws.
+  return renderWithRouter(<NarrativeLanding slug="chlorine" />, { at: '/w/connect/ddd/chlorine', path: '/w/:workspace/ddd/:narrative' })
 }
 
 afterEach(cleanup)

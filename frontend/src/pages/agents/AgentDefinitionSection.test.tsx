@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { enabled } from '@/testing/interact'
-import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
+import { Outlet, Route, Routes } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 
 // The rules are the server's (apps/agent_definitions/tests); pinned here is that the page
 // offers Publish and Roll back only when the server says the viewer may, and that each
@@ -42,14 +43,13 @@ function setup(canPublish: boolean, revisions?: ReturnType<typeof rev>[]) {
   m.publishRevision.mockResolvedValue(rev(3, 'published'))
   m.rollbackTo.mockResolvedValue(rev(4, 'published'))
   const agent = { slug: 'scout', name: 'Scout', workspace: 'scouts' }
-  return render(
-    <MemoryRouter initialEntries={['/w/scouts/agents/scout/definition']}>
-      <Routes>
-        <Route path="/w/:workspace/agents/:slug" element={<Outlet context={{ agent }} />}>
-          <Route path="definition" element={<AgentDefinitionSection />} />
-        </Route>
-      </Routes>
-    </MemoryRouter>,
+  return renderWithRouter(
+    <Routes>
+      <Route path="/w/:workspace/agents/:slug" element={<Outlet context={{ agent }} />}>
+        <Route path="definition" element={<AgentDefinitionSection />} />
+      </Route>
+    </Routes>,
+    { at: '/w/scouts/agents/scout/definition' },
   )
 }
 

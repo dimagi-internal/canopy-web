@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
+import { makeMe } from '@/testing/factories'
 import type { WorkspaceOut } from '@/api/workspaces'
 
 // vi.mock is hoisted above these declarations by vitest's transform, but the
@@ -14,32 +14,15 @@ vi.mock('@/api/workspaces', () => ({ listWorkspaces }))
 
 
 const { AppLayout } = await import('./AppLayout')
-const { AuthContext } = await import('@/auth/AuthProvider')
 const { ThemeProvider } = await import('@/theme/ThemeProvider')
+const { renderApp } = await import('@/testing/render')
 
 function renderAs(status: 'authenticated' | 'anonymous') {
-  return render(
-    <MemoryRouter initialEntries={['/']}>
-      <ThemeProvider>
-        <AuthContext.Provider
-          value={
-            status === 'authenticated'
-              ? {
-                  status,
-                  user: {
-                    name: 'Jonathan Jackson',
-                    email: 'jj@dimagi.com',
-                    avatar_url: '',
-                    can_create_workspace: true, memory_enabled: false, memory_paused: false, passkeys_here: true, google_only: false,
-                  },
-                }
-              : { status, user: null }
-          }
-        >
-          <AppLayout />
-        </AuthContext.Provider>
-      </ThemeProvider>
-    </MemoryRouter>,
+  return renderApp(
+    <ThemeProvider>
+      <AppLayout />
+    </ThemeProvider>,
+    { at: '/', me: status === 'authenticated' ? makeMe({ name: 'Jonathan Jackson' }) : null },
   )
 }
 

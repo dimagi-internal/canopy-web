@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 const row = {
@@ -18,11 +17,11 @@ const checkin = {
 const listCheckins = vi.fn(async () => [checkin])
 vi.mock('@/api/checkins', () => ({ listCheckins }))
 const { HuddlesPage } = await import('./HuddlesPage')
+const { renderWithRouter } = await import('@/testing/render')
 afterEach(cleanup)
 
 it('links each huddle to its page', async () => {
-  render(<MemoryRouter initialEntries={['/w/connect/huddles']}>
-    <Routes><Route path="/w/:workspace/huddles" element={<HuddlesPage />} /></Routes></MemoryRouter>)
+  renderWithRouter(<HuddlesPage />, { at: '/w/connect/huddles', path: '/w/:workspace/huddles' })
   const link = await screen.findByRole('link', { name: /work-fleet-20261006/ })
   expect(link.getAttribute('href')).toBe('/w/connect/huddles/work-fleet-20261006')
   expect(screen.getByText(/in flight/i)).toBeTruthy()
@@ -30,14 +29,12 @@ it('links each huddle to its page', async () => {
 
 it('says what a huddle is when there are none', async () => {
   listHuddles.mockResolvedValueOnce([])
-  render(<MemoryRouter initialEntries={['/w/connect/huddles']}>
-    <Routes><Route path="/w/:workspace/huddles" element={<HuddlesPage />} /></Routes></MemoryRouter>)
+  renderWithRouter(<HuddlesPage />, { at: '/w/connect/huddles', path: '/w/:workspace/huddles' })
   expect(await screen.findByText(/no huddles yet/i)).toBeTruthy()
 })
 
 it('lists check-ins as links to their projects, where each one lives', async () => {
-  render(<MemoryRouter initialEntries={['/w/connect/huddles']}>
-    <Routes><Route path="/w/:workspace/huddles" element={<HuddlesPage />} /></Routes></MemoryRouter>)
+  renderWithRouter(<HuddlesPage />, { at: '/w/connect/huddles', path: '/w/:workspace/huddles' })
   const link = await screen.findByRole('link', { name: /Canopy support/ })
   expect(link.getAttribute('href')).toBe('/w/connect/agents/ada/projects/P7#project-checkins')
   expect(screen.getByText(/#canopy-support/)).toBeTruthy()

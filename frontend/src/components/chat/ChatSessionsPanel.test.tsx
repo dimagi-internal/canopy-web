@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { openMenu } from '@/testing/interact'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
 
 import type { AgentOut, AgentPinnableRunnerOut } from '@/api/agents'
 import type { RunnerOut } from '@/api/harness'
@@ -29,6 +29,7 @@ const operator = { current: true }
 vi.mock('@/workspace/useOperatorCheck', () => ({ useOperatorCheck: () => () => operator.current }))
 
 const { ChatSessionsPanel, forgetListed } = await import('./ChatSessionsPanel')
+const { renderWithRouter } = await import('@/testing/render')
 
 function agent(overrides: Partial<AgentOut> = {}): AgentOut {
   return makeAgent({ slug: 'echo', name: 'Echo', workspace: 'dimagi', ...overrides })
@@ -68,11 +69,7 @@ function fleetRunner(id: string, overrides: Partial<RunnerOut> = {}): RunnerOut 
 }
 
 function renderPanel(agents: AgentOut[]) {
-  return render(
-    <MemoryRouter>
-      <ChatSessionsPanel agents={agents} />
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<ChatSessionsPanel agents={agents} />)
 }
 
 // A promise plus its resolve/reject, so a test can control exactly when a
@@ -755,11 +752,12 @@ describe('ChatSessionsPanel — agent filter', () => {
   }
 
   function renderAt(url: string, agents: AgentOut[]) {
-    return render(
-      <MemoryRouter initialEntries={[url]}>
+    return renderWithRouter(
+      <>
         <ChatSessionsPanel agents={agents} />
         <Where />
-      </MemoryRouter>,
+      </>,
+      { at: url },
     )
   }
 

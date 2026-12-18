@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Route, Routes } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -82,11 +83,7 @@ afterEach(() => {
   forgetAll()
 })
 
-const page = () => render(
-  <MemoryRouter initialEntries={['/ide/s1']}>
-    <Routes><Route path="/ide/:id" element={<ChatPage compact />} /></Routes>
-  </MemoryRouter>,
-)
+const page = () => renderWithRouter(<ChatPage compact />, { at: '/ide/s1', path: '/ide/:id' })
 
 describe('the composer before you type', () => {
   it('refused: says why, how to fix it and who can, above the input, and holds the send', async () => {
@@ -134,13 +131,12 @@ describe("a conversation confined to its caller, opened by someone who has the w
     turn_context: { access: 'refused', refusal: { code: 'caller_conversation', why: "this is Otto's", how_to_fix: 'x' } },
   }
   const ALLOWED = { session_context: {}, withheld: '', turn_context: { access: 'full', refusal: null } }
-  const pageWithSessions = () => render(
-    <MemoryRouter initialEntries={['/ide/s1']}>
-      <Routes>
-        <Route path="/ide/:id" element={<ChatPage compact sessionPath={(s) => `/opened/${s.id}`} />} />
-        <Route path="/opened/:id" element={<p>opened</p>} />
-      </Routes>
-    </MemoryRouter>,
+  const pageWithSessions = () => renderWithRouter(
+    <Routes>
+      <Route path="/ide/:id" element={<ChatPage compact sessionPath={(s) => `/opened/${s.id}`} />} />
+      <Route path="/opened/:id" element={<p>opened</p>} />
+    </Routes>,
+    { at: '/ide/s1' },
   )
 
   it('labels it read-only and offers one action, which carries what was typed into a new session', async () => {

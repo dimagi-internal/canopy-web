@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const handoffReport = vi.fn()
@@ -39,7 +39,7 @@ describe('RunnerTransfers', () => {
 
   it('asks for this runner as the source and lists its problems', async () => {
     handoffReport.mockResolvedValue(report())
-    render(<MemoryRouter><RunnerTransfers runnerId="r1" /></MemoryRouter>)
+    renderWithRouter(<RunnerTransfers runnerId="r1" />)
     await waitFor(() => expect(screen.getByTestId('runner-transfers')).toBeTruthy())
     expect(handoffReport.mock.calls[0][0]).toMatchObject({ sourceRunner: 'r1' })
     expect(screen.getByText('Export audit').getAttribute('href')).toBe('/w/w1/sessions/s1234567890')
@@ -49,7 +49,7 @@ describe('RunnerTransfers', () => {
 
   it('shows nothing when no session moved off', async () => {
     handoffReport.mockResolvedValue(report({ total: 0, problems: [], problem_total: 0 }))
-    const { container } = render(<MemoryRouter><RunnerTransfers runnerId="r1" /></MemoryRouter>)
+    const { container } = renderWithRouter(<RunnerTransfers runnerId="r1" />)
     await waitFor(() => expect(handoffReport).toHaveBeenCalled())
     expect(container.textContent).toBe('')
   })

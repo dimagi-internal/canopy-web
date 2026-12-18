@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NEW_RUN, OLD_RUN, RECIPE } from './__fixtures__/recipes'
 
@@ -11,13 +11,7 @@ vi.mock('@/api/recipes', () => ({ getRecipe: (s: string) => get(s), listRecipeRu
 import RecipePage, { diffLines } from './RecipePage'
 
 function page() {
-  return render(
-    <MemoryRouter initialEntries={['/w/connect/recipes/rfi-outreach']}>
-      <Routes>
-        <Route path="/w/:workspace/recipes/:slug" element={<RecipePage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<RecipePage />, { at: '/w/connect/recipes/rfi-outreach', path: '/w/:workspace/recipes/:slug' })
 }
 
 beforeEach(() => {

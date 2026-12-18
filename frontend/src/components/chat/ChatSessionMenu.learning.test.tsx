@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { openMenu as openTrigger } from '@/testing/interact'
-import { MemoryRouter } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const getMySessionLearning = vi.fn()
@@ -40,7 +40,7 @@ async function openMenu() {
 describe('ChatSessionMenu — Learning…', () => {
   it('shows a participant the item, marked when removed, and opens the control', async () => {
     getMySessionLearning.mockResolvedValue({ session_id: 's1', excluded: true, projects: [] })
-    render(<MemoryRouter><ChatSessionMenu {...props} /></MemoryRouter>)
+    renderWithRouter(<ChatSessionMenu {...props} />)
     await waitFor(() => expect(getMySessionLearning).toHaveBeenCalledWith('s1'))
     await openMenu()
     const item = await screen.findByTestId('session-learning')
@@ -51,7 +51,7 @@ describe('ChatSessionMenu — Learning…', () => {
 
   it('hides it from anyone the route refuses (not in the session, or not a person)', async () => {
     getMySessionLearning.mockRejectedValue(new Error('Session not found'))
-    render(<MemoryRouter><ChatSessionMenu {...props} /></MemoryRouter>)
+    renderWithRouter(<ChatSessionMenu {...props} />)
     await waitFor(() => expect(getMySessionLearning).toHaveBeenCalled())
     await openMenu()
     expect(screen.queryByTestId('session-learning')).toBeNull()

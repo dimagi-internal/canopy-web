@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, expect, it, vi } from 'vitest'
 import live from './__fixtures__/work-fleet-20261006.json'
 
@@ -14,8 +14,7 @@ const { HuddlePage } = await import('./HuddlePage')
 afterEach(cleanup)
 
 function renderAt(search = '') {
-  return render(<MemoryRouter initialEntries={[`/w/dimagi/huddles/work-fleet-20261006${search}`]}>
-    <Routes><Route path="/w/:workspace/huddles/:id" element={<HuddlePage />} /></Routes></MemoryRouter>)
+  return renderWithRouter(<HuddlePage />, { at: `/w/dimagi/huddles/work-fleet-20261006${search}`, path: '/w/:workspace/huddles/:id' })
 }
 
 it('says what was decided, and why 3 ideas made 5 tasks', async () => {

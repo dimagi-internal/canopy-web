@@ -4,7 +4,7 @@
 // from here, an active one revoked, and only by someone who manages its runner.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 
 const { approveRunnerDeviceKey, revokeRunnerDeviceKey } = vi.hoisted(() => ({
   approveRunnerDeviceKey: vi.fn(),
@@ -188,10 +188,8 @@ describe('DeviceKeysTable', () => {
   it('shows a fleet as one row that links to its page, with no revoke, and says what waits', () => {
     const fleet = { id: 'f1', name: 'dimagi-fleet-1', workspace: 'dimagi', machines: 3, standby: 1 }
     const member = (id: string, waits: string[]) => ({ ...KEY, id, runner_name: id, status: 'active' as const, fleet, zk_pending_agents: waits })
-    render(
-      <MemoryRouter>
-        <DeviceKeysTable keys={[member('m1', ['ada']), member('m2', ['ada', 'hal']), member('m3', []), { ...KEY, id: 'k9', status: 'active' }]} onChange={vi.fn()} />
-      </MemoryRouter>,
+    renderWithRouter(
+      <DeviceKeysTable keys={[member('m1', ['ada']), member('m2', ['ada', 'hal']), member('m3', []), { ...KEY, id: 'k9', status: 'active' }]} onChange={vi.fn()} />,
     )
     const row = screen.getByTestId('device-key-fleet-f1')
     expect(row.textContent).toContain('dimagi-fleet-1')
@@ -209,10 +207,8 @@ describe('DeviceKeysTable', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     revokeRunnerDeviceKey.mockResolvedValue({ ...KEY, id: 'k9', status: 'revoked' })
     const fleet = { id: 'f1', name: 'dimagi-fleet-1', workspace: 'dimagi', machines: 1, standby: 0 }
-    render(
-      <MemoryRouter>
-        <DeviceKeysTable keys={[{ ...KEY, id: 'm1', status: 'active', fleet }, { ...KEY, id: 'k9', status: 'active' }]} onChange={vi.fn()} />
-      </MemoryRouter>,
+    renderWithRouter(
+      <DeviceKeysTable keys={[{ ...KEY, id: 'm1', status: 'active', fleet }, { ...KEY, id: 'k9', status: 'active' }]} onChange={vi.fn()} />,
     )
     fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
     await waitFor(() => expect(revokeRunnerDeviceKey).toHaveBeenCalledWith('k9'))

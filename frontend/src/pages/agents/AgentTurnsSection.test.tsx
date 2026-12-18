@@ -4,8 +4,7 @@
 // grades. "Sync" does not say that (a data sync? a repo sync?), so it is
 // "Status reports" — a section on the Turns page, at `#status-reports`.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen, waitFor, within } from '@testing-library/react'
 
 const { listAgentTurns, listAgentSyncs } = vi.hoisted(() => ({
   listAgentTurns: vi.fn<() => Promise<{ items: unknown[] }>>(),
@@ -21,14 +20,14 @@ vi.mock('react-router-dom', async (orig) => ({
 }))
 
 const { AgentTurnsSection } = await import('./AgentTurnsSection')
+const { renderWithRouter } = await import('@/testing/render')
 
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 function renderTurns(hash = '') {
-  render(
-    <MemoryRouter initialEntries={[`/w/connect/agents/echo/turns${hash}`]}>
-      <Routes><Route path="/w/:workspace/agents/:slug/turns" element={<AgentTurnsSection />} /></Routes>
-    </MemoryRouter>,
+  renderWithRouter(
+    <AgentTurnsSection />,
+    { at: `/w/connect/agents/echo/turns${hash}`, path: '/w/:workspace/agents/:slug/turns' },
   )
 }
 

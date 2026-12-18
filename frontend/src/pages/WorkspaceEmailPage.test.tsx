@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import * as agentsApi from '@/api/agents'
@@ -48,11 +48,7 @@ const { default: WorkspaceEmailPage } = await import('./WorkspaceEmailPage')
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 function renderPage() {
-  return render(
-    <MemoryRouter initialEntries={['/w/marshellis/settings/email']}>
-      <Routes><Route path="/w/:workspace/settings/email" element={<WorkspaceEmailPage />} /></Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<WorkspaceEmailPage />, { at: '/w/marshellis/settings/email', path: '/w/:workspace/settings/email' })
 }
 
 describe('WorkspaceEmailPage', () => {

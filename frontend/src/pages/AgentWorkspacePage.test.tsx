@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation, useOutletContext } from 'react-router-dom'
+import { cleanup, screen, waitFor } from '@testing-library/react'
+import { Route, Routes, useLocation, useOutletContext } from 'react-router-dom'
+import { renderApp } from '@/testing/render'
 
 const { getAgent, getAgentHold, countTasks } = vi.hoisted(() => ({
   getAgent: vi.fn(),
@@ -10,7 +11,6 @@ const { getAgent, getAgentHold, countTasks } = vi.hoisted(() => ({
 }))
 vi.mock('@/api/agents', () => ({ getAgent, getAgentHold }))
 vi.mock('@/api/work', () => ({ countTasks }))
-vi.mock('@/workspace/WorkspaceProvider', () => ({ useWorkspace: () => ({ workspaces: [] }) }))
 vi.mock('@/components/agents/AgentLeftNav', () => ({
   AgentLeftNav: ({ waiting }: { waiting?: number }) => <span data-testid="badge">{waiting ?? ''}</span>,
 }))
@@ -31,14 +31,13 @@ function Where() {
 }
 
 function show(entry: string) {
-  return render(
-    <MemoryRouter initialEntries={[entry]}>
-      <Routes>
-        <Route path="/w/:workspace/agents/:slug" element={<AgentWorkspacePage />}>
-          <Route path="*" element={<Where />} />
-        </Route>
-      </Routes>
-    </MemoryRouter>,
+  return renderApp(
+    <Routes>
+      <Route path="/w/:workspace/agents/:slug" element={<AgentWorkspacePage />}>
+        <Route path="*" element={<Where />} />
+      </Route>
+    </Routes>,
+    { at: entry, workspaces: [] },
   )
 }
 

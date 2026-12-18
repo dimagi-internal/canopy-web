@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { Route, Routes, useLocation } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 
 const { listTasks, listSessions, createSession, sendMessage, agent, waiting } = vi.hoisted(() => ({
   listTasks: vi.fn(),
@@ -42,13 +43,12 @@ function Where() {
 }
 
 function renderPage(entry = '/w/dimagi/agents/hal/overview') {
-  return render(
-    <MemoryRouter initialEntries={[entry]}>
-      <Routes>
-        <Route path="/w/:workspace/agents/:slug/overview" element={<><AgentOverviewSection /><Where /></>} />
-        <Route path="/w/:workspace/sessions/:id" element={<Where />} />
-      </Routes>
-    </MemoryRouter>,
+  return renderWithRouter(
+    <Routes>
+      <Route path="/w/:workspace/agents/:slug/overview" element={<><AgentOverviewSection /><Where /></>} />
+      <Route path="/w/:workspace/sessions/:id" element={<Where />} />
+    </Routes>,
+    { at: entry },
   )
 }
 

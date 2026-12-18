@@ -4,8 +4,8 @@
 // projects it leads or works on; "New project" is the Projects page's dialog
 // with the agent as its lead.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 const { agentProjects, workProjects, createWorkspaceProject, ctx } = vi.hoisted(() => ({
   agentProjects: vi.fn(async () => [] as unknown[]),
@@ -45,13 +45,7 @@ function project(over: Record<string, unknown> = {}) {
 }
 
 function show() {
-  return render(
-    <MemoryRouter initialEntries={['/w/connect/agents/eva/projects']}>
-      <Routes>
-        <Route path="/w/:workspace/agents/:slug/projects" element={<AgentProjectsSection />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<AgentProjectsSection />, { at: '/w/connect/agents/eva/projects', path: '/w/:workspace/agents/:slug/projects' })
 }
 
 afterEach(() => {

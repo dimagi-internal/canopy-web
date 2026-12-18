@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // What an agent asked for and nobody answered, on its Security tab.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 const vault = vi.hoisted(() => ({ listSecretRequests: vi.fn() }))
 vi.mock('@/api/vault', () => vault)
@@ -18,10 +18,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-const page = () => render(
-  <MemoryRouter initialEntries={['/w/family/agents/bailey/settings']}>
-    <Routes><Route path="/w/:workspace/*" element={<OpenSecretRequests slug="bailey" />} /></Routes>
-  </MemoryRouter>)
+const page = () => renderWithRouter(<OpenSecretRequests slug="bailey" />, { at: '/w/family/agents/bailey/settings', path: '/w/:workspace/*' })
 
 const req = (id: string, name: string, session_id: string | null) => ({
   id, secret_request_id: id, agent: 'bailey', name, reason: '', status: 'open', has_value: false,

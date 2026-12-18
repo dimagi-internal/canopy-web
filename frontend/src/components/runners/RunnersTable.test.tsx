@@ -3,8 +3,8 @@
 // A machine can run several runners; the table says what each serves
 // row is and, when a machine runs several, which machine they share.
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, screen, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 import type { TopologyRunnerOut } from '@/api/workspaces'
 import { RunnersTable } from './RunnersTable'
@@ -24,15 +24,13 @@ afterEach(cleanup)
 
 describe('RunnersTable runners on one machine', () => {
   it('says what each serves, and the machine only when it runs several', () => {
-    render(
-      <MemoryRouter>
-        <RunnersTable workspace="dimagi" runners={[
-          row('cloud-ec2-2-agent-eva', { machine: 'ec2-2-role', serves: 'agent:eva' }),
-          row('cloud-ec2-2-dimagi', { machine: 'ec2-2-role', serves: 'tree:dimagi' }),
-          row('cloud-ec2-9', { machine: 'ec2-9-role', serves: 'tree:dimagi' }),
-          row('jj-mbp', { kind: 'emdash' }),
-        ]} />
-      </MemoryRouter>,
+    renderWithRouter(
+      <RunnersTable workspace="dimagi" runners={[
+        row('cloud-ec2-2-agent-eva', { machine: 'ec2-2-role', serves: 'agent:eva' }),
+        row('cloud-ec2-2-dimagi', { machine: 'ec2-2-role', serves: 'tree:dimagi' }),
+        row('cloud-ec2-9', { machine: 'ec2-9-role', serves: 'tree:dimagi' }),
+        row('jj-mbp', { kind: 'emdash' }),
+      ]} />,
     )
     const cell = (name: string) => within(document.querySelector(`[data-runner="${name}"]`) as HTMLElement)
     expect(cell('cloud-ec2-2-agent-eva').getByTestId('runner-serves').textContent).toBe('· only agent eva')
@@ -55,12 +53,12 @@ describe('RunnersTable checks and detail', () => {
   })
 
   it('counts the checks in the row instead of listing every name', () => {
-    render(<MemoryRouter><RunnersTable workspace="dimagi" runners={[box]} /></MemoryRouter>)
+    renderWithRouter(<RunnersTable workspace="dimagi" runners={[box]} />)
     expect(screen.getByTestId('runner-checks').textContent).toBe('2 failing · 1 warning')
   })
 
   it('leads the detail with the way to change the runner, and links each check to its fix', () => {
-    render(<MemoryRouter><RunnersTable workspace="dimagi" runners={[box]} open="cloud-ec2-2" /></MemoryRouter>)
+    renderWithRouter(<RunnersTable workspace="dimagi" runners={[box]} open="cloud-ec2-2" />)
     const manage = screen.getByTestId('runner-manage')
     expect(manage.textContent).toContain('Manage runner')
     expect(manage.getAttribute('href')).toBe('/w/dimagi/runners/cloud-ec2-2')
@@ -80,7 +78,7 @@ describe('RunnersTable behind what shipped', () => {
         { name: 'canopy CLI', have: '0.2.931', want: '0.2.1010', since: null, days: null, releases: 79, how_far: '79 releases' },
       ],
     })
-    render(<MemoryRouter><RunnersTable workspace="dimagi" runners={[box]} open="dimagi-fleet-1" onOpen={() => {}} /></MemoryRouter>)
+    renderWithRouter(<RunnersTable workspace="dimagi" runners={[box]} open="dimagi-fleet-1" onOpen={() => {}} />)
     expect(screen.getByTestId('runner-behind-cell').textContent).toBe('9 days, 79 releases behind')
     const lines = screen.getAllByTestId('runner-behind-detail').map((e) => e.textContent)
     expect(lines[0]).toContain('runner code aaaaaaaaa → bbbbbbbbb, 9 days behind, seen behind since')
@@ -90,14 +88,12 @@ describe('RunnersTable behind what shipped', () => {
 
 describe("RunnersTable names a fleet's runner as its organisation does", () => {
   it('shows the display name, never the runner name that carries another fleet', () => {
-    render(
-      <MemoryRouter>
-        <RunnersTable workspace="marshellis" runners={[
-          row('dimagi-fleet-1-0c9d14aaaaaaaaaaa-marshellis', {
-            display_name: 'marshellis-fleet-1 · machine 0c9d14', machine: 'marshellis-fleet-1', workspace: 'marshellis',
-          }),
-        ]} />
-      </MemoryRouter>,
+    renderWithRouter(
+      <RunnersTable workspace="marshellis" runners={[
+        row('dimagi-fleet-1-0c9d14aaaaaaaaaaa-marshellis', {
+          display_name: 'marshellis-fleet-1 · machine 0c9d14', machine: 'marshellis-fleet-1', workspace: 'marshellis',
+        }),
+      ]} />,
     )
     const shown = screen.getByRole('button', { expanded: false }).textContent ?? ''
     expect(shown).toContain('marshellis-fleet-1 · machine 0c9d14')

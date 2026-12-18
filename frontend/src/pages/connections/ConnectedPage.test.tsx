@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { StrictMode } from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
+import { withRouter } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const getShareState = vi.fn()
@@ -69,13 +70,9 @@ function Where() {
 }
 const BACK = '?return_to=%2Fsettings%2Fconnections'
 function open(query = BACK, strict = false) {
-  const ui = (
-    <MemoryRouter initialEntries={[`/w/dimagi/connections/c1/connected${query}`]}>
-      <Routes>
-        <Route path="/w/:workspace/connections/:id/connected" element={<><ConnectedPage /><Where /></>} />
-      </Routes>
-    </MemoryRouter>
-  )
+  const ui = withRouter(<><ConnectedPage /><Where /></>, {
+    at: `/w/dimagi/connections/c1/connected${query}`, path: '/w/:workspace/connections/:id/connected',
+  })
   return render(strict ? <StrictMode>{ui}</StrictMode> : ui)
 }
 const arrive = (strict = false) => open(`${BACK}&just_connected=1`, strict)

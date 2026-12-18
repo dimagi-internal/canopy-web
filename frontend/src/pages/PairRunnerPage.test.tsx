@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { leavePage } from '@/lib/leavePage'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 import type { RunnerPairingOut } from '@/api/runnerPairings'
 
@@ -52,13 +52,7 @@ function pairing(over: Partial<RunnerPairingOut> = {}): RunnerPairingOut {
 }
 
 function renderPage() {
-  return render(
-    <MemoryRouter initialEntries={['/pair/ABCD-EFGH']}>
-      <Routes>
-        <Route path="/pair/:code" element={<PairRunnerPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<PairRunnerPage />, { at: '/pair/ABCD-EFGH', path: '/pair/:code' })
 }
 
 afterEach(() => {

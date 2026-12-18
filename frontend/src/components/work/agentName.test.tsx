@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 // One agent, one name on every surface: its own `name`, else its slug
 // title-cased. The Projects table showed "ACE" (the lead's chip, named from the
@@ -43,12 +43,9 @@ describe('agent names', () => {
   })
 
   it("names the lead agent and the other agents the same way, from the agent's own name", () => {
-    render(
-      <MemoryRouter initialEntries={['/w/connect/projects']}>
-        <Routes>
-          <Route path="/w/:workspace/projects" element={<><AgentName slug="ace" /><span data-testid="others"><AgentList slugs={['ace', 'connect-helper']} /></span></>} />
-        </Routes>
-      </MemoryRouter>,
+    renderWithRouter(
+      <><AgentName slug="ace" /><span data-testid="others"><AgentList slugs={['ace', 'connect-helper']} /></span></>,
+      { at: '/w/connect/projects', path: '/w/:workspace/projects' },
     )
     expect(screen.getAllByText('ACE').length).toBe(1)
     expect(screen.getByTestId('others').textContent).toBe('ACE, Connect Helper')

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 // A fixture huddle: two members × three rounds, one joint proposal per co-sign
@@ -55,14 +54,14 @@ let current: Record<string, unknown> = huddle
 vi.mock('@/api/huddles', () => ({ getHuddle: vi.fn(async () => current), listHuddles: vi.fn(async () => []) }))
 vi.mock('@/components/activity/TurnTranscript', () => ({ TurnTranscript: () => <div>transcript</div> }))
 const { HuddlePage } = await import('./HuddlePage')
+const { renderWithRouter } = await import('@/testing/render')
 afterEach(() => {
   cleanup()
   current = huddle
 })
 
 function renderAt() {
-  return render(<MemoryRouter initialEntries={['/w/connect/huddles/work-fleet-20261006?view=map']}>
-    <Routes><Route path="/w/:workspace/huddles/:id" element={<HuddlePage />} /></Routes></MemoryRouter>)
+  return renderWithRouter(<HuddlePage />, { at: '/w/connect/huddles/work-fleet-20261006?view=map', path: '/w/:workspace/huddles/:id' })
 }
 
 const row = (c: HTMLElement, key: string) => c.querySelector(`[data-message="${key}"]`) as HTMLElement

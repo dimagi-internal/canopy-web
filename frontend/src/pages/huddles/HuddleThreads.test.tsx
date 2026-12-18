@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import live from './__fixtures__/work-fleet-20261006.json'
 import { threads } from './__fixtures__/agreementThreads'
@@ -14,8 +14,7 @@ const { HuddlePage } = await import('./HuddlePage')
 afterEach(cleanup)
 
 async function renderAt(search = '') {
-  const r = render(<MemoryRouter initialEntries={[`/w/dimagi/huddles/work-fleet-20261006${search}`]}>
-    <Routes><Route path="/w/:workspace/huddles/:id" element={<HuddlePage />} /></Routes></MemoryRouter>)
+  const r = renderWithRouter(<HuddlePage />, { at: `/w/dimagi/huddles/work-fleet-20261006${search}`, path: '/w/:workspace/huddles/:id' })
   await screen.findByText('What was decided')
   return r
 }

@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { ReactElement } from 'react'
+import { makeMe } from '@/testing/factories'
 
-const render = (ui: ReactElement) => rtlRender(<MemoryRouter>{ui}</MemoryRouter>)
+const render = (ui: ReactElement) => renderApp(ui, { me: makeMe({ user_id: 1 }) })
 
 const getMyLearning = vi.fn()
 const setMyLearning = vi.fn()
@@ -24,10 +24,10 @@ vi.mock('@/api/learning', () => ({
 }))
 vi.mock('./LearningModeCard', () => ({ LearningModeCard: () => null }))
 vi.mock('./DirectSessionsCard', () => ({ DirectSessionsCard: () => null }))
-vi.mock('@/auth/AuthProvider', () => ({ useAuth: () => ({ status: 'authenticated', user: { user_id: 1 } }) }))
 vi.mock('@/api/workspaces', () => ({ listWorkspaces: vi.fn().mockResolvedValue([{ slug: 'dimagi' }]) }))
 
 const { LearningPanel } = await import('./LearningPanel')
+const { renderApp } = await import('@/testing/render')
 
 const klass = (name: string, on: boolean) => ({
   name,

@@ -4,8 +4,9 @@
 // health when one is set, how many need an update counted once at the top, and
 // "New project" makes one and opens its page.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 
 const api = vi.hoisted(() => ({
   listProjects: vi.fn(async () => [] as unknown[]),
@@ -42,13 +43,12 @@ const project = (over: Record<string, unknown>) => ({
 })
 
 const show = () =>
-  render(
-    <MemoryRouter initialEntries={['/w/dimagi/projects']}>
-      <Routes>
-        <Route path="/w/:workspace/projects" element={<ProjectsPage />} />
-        <Route path="/w/:workspace/projects/:handle" element={<p>project page</p>} />
-      </Routes>
-    </MemoryRouter>,
+  renderWithRouter(
+    <Routes>
+      <Route path="/w/:workspace/projects" element={<ProjectsPage />} />
+      <Route path="/w/:workspace/projects/:handle" element={<p>project page</p>} />
+    </Routes>,
+    { at: '/w/dimagi/projects' },
   )
 
 describe('ProjectsPage', () => {

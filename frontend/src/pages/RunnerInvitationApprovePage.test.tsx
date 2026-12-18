@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 import type { RunnerInvitationOut } from '@/api/runnerInvitations'
 
@@ -47,13 +47,7 @@ function invitation(over: Partial<RunnerInvitationOut> = {}): RunnerInvitationOu
 }
 
 function renderPage() {
-  return render(
-    <MemoryRouter initialEntries={[`/w/connect/runner-invitations/${ID}`]}>
-      <Routes>
-        <Route path="/w/:workspace/runner-invitations/:invitationId" element={<RunnerInvitationApprovePage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<RunnerInvitationApprovePage />, { at: `/w/connect/runner-invitations/${ID}`, path: '/w/:workspace/runner-invitations/:invitationId' })
 }
 
 afterEach(() => {

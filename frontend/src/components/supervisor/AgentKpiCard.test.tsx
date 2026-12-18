@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 
 import type { AgentOut, TurnMode } from '@/api/agents'
 import { makeAgent } from '@/testing/factories'
@@ -18,13 +19,12 @@ function agent(overrides: Partial<AgentOut> = {}): AgentOut {
 // Renders the card inside a router that also has a destination route, so a
 // stray navigation caused by the chip tap is observable rather than silent.
 const renderCard = (a: AgentOut, waiting = 0) =>
-  render(
-    <MemoryRouter initialEntries={['/supervisor']}>
-      <Routes>
-        <Route path="/supervisor" element={<AgentKpiCard agent={a} waiting={waiting} />} />
-        <Route path="/w/canopy/agents/echo" element={<div data-testid="agent-page" />} />
-      </Routes>
-    </MemoryRouter>,
+  renderWithRouter(
+    <Routes>
+      <Route path="/supervisor" element={<AgentKpiCard agent={a} waiting={waiting} />} />
+      <Route path="/w/canopy/agents/echo" element={<div data-testid="agent-page" />} />
+    </Routes>,
+    { at: '/supervisor' },
   )
 
 beforeEach(() => {

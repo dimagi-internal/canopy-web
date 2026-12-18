@@ -3,14 +3,14 @@
 // The two ways an agent runs, as its Settings shows them: in your own Claude Code
 // (no runner) and on its own (a runner). The lights are pure functions of the
 // reads, tested alone; the render checks what each card lists.
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentLicenseOut } from '@/api/agents'
 import type { RunnerDeviceKeyOut } from '@/api/deviceKeys'
 import type { RunnerOut } from '@/api/harness'
-import { makeRunner } from '@/testing/factories'
+import { makeMe, makeRunner } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 import type { ZkStateOut } from '@/api/vault'
 
 const api = vi.hoisted(() => ({
@@ -35,9 +35,7 @@ vi.mock('@/api/deviceKeys', () => ({
 }))
 vi.mock('@/api/schedules', () => ({ listSchedules: api.listSchedules }))
 vi.mock('@/api/vault', () => ({ getZkState: api.getZkState }))
-vi.mock('@/auth/AuthProvider', () => ({
-  useAuth: () => ({ status: 'authenticated', user: { email: 'me@dimagi.com' } }),
-}))
+const me = makeMe({ email: 'me@dimagi.com' })
 
 const { AgentHowItRuns, viewerReadiness, vaultReach } = await import('./AgentHowItRuns')
 
@@ -113,11 +111,8 @@ describe('AgentHowItRuns', () => {
     api.listSchedules.mockResolvedValue([{ enabled: true }, { enabled: false }, { enabled: true }])
     api.getZkState.mockResolvedValue({ enabled: true, kv: 1, wraps: [], pending: [{ kind: 'device', target: 'k9', runner: 'cloud-1' }] })
     api.getAgentDeviceKeys.mockResolvedValue([key('k9', 'cloud-1')])
-    render(<MemoryRouter initialEntries={['/w/connect/agents/hal/settings']}>
-      <Routes>
-        <Route path="/w/:workspace/agents/:slug/settings" element={<AgentHowItRuns slug="hal" name="Hal" isAdmin={admin} />} />
-      </Routes>
-    </MemoryRouter>)
+    renderApp(<AgentHowItRuns slug="hal" name="Hal" isAdmin={admin} />,
+      { at: '/w/connect/agents/hal/settings', path: '/w/:workspace/agents/:slug/settings', me })
   }
 
   it('shows both ways: the command and who uses it directly, and the runners it routes to', async () => {
@@ -153,7 +148,7 @@ describe('AgentHowItRuns', () => {
     api.getAgentDefaultOrder.mockResolvedValue({ own: false, runners: [] })
     api.getAgentRunnerRules.mockResolvedValue([])
     cleanup()
-    render(<MemoryRouter><AgentHowItRuns slug="hal" name="Hal" isAdmin={false} /></MemoryRouter>)
+    renderApp(<AgentHowItRuns slug="hal" name="Hal" isAdmin={false} />, { me })
     expect((await screen.findByTestId('no-runner')).textContent).toMatch(/only when someone uses it in Claude Code/)
   })
 })

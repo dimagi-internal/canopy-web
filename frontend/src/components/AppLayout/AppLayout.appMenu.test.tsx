@@ -3,8 +3,8 @@
 // tap (a phone has no hover) and lists them, grouped as the app groups them; the person chooses which items show; an
 // entry with nothing under it is a link; and what was loaded shows at once on the next open.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { act, cleanup, fireEvent, screen } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import type { AccountMenu, AccountMenuEntry, MenuEntryChildren } from '@/api/accountMenu'
 
 const getAccountMenu = vi.fn<() => Promise<AccountMenu>>()
@@ -45,7 +45,7 @@ afterEach(() => {
 })
 
 const draw = (onNavigate = () => undefined) =>
-  render(<MemoryRouter><AccountMenuItems onNavigate={onNavigate} /></MemoryRouter>)
+  renderWithRouter(<AccountMenuItems onNavigate={onNavigate} />)
 
 describe('AccountMenuItems', () => {
   it("opens an entry on a tap and links each item under it: an assistant's agents and pages alike", async () => {

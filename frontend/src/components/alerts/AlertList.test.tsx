@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 import type { Alert, AlertEvent } from '@/api/alerts'
 
@@ -51,7 +51,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-const show = (ui: React.ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter>)
+const show = (ui: React.ReactElement) => renderWithRouter(ui)
 
 describe('AlertList', () => {
   it('draws an approval request apart from alerts: its own chip, mark and a filled Approve', async () => {

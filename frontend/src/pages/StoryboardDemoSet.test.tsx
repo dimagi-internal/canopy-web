@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 import { ThemeProvider } from '@/theme/ThemeProvider'
 import StoryboardPage from './StoryboardPage'
 import * as api from '@/api/storyboards'
@@ -105,14 +106,13 @@ function board(over: Partial<api.Storyboard> = {}): api.Storyboard {
 }
 
 function renderAt(url = '/w/connect/storyboard/supply?t=tok') {
-  return render(
-    <MemoryRouter initialEntries={[url]}>
-      <ThemeProvider>
-        <Routes>
-          <Route path="/w/:workspace/storyboard/:slug" element={<StoryboardPage />} />
-        </Routes>
-      </ThemeProvider>
-    </MemoryRouter>,
+  return renderWithRouter(
+    <ThemeProvider>
+      <Routes>
+        <Route path="/w/:workspace/storyboard/:slug" element={<StoryboardPage />} />
+      </Routes>
+    </ThemeProvider>,
+    { at: url },
   )
 }
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { listMyConnections, getInstalledApp } = vi.hoisted(() => ({ listMyConnections: vi.fn(), getInstalledApp: vi.fn() }))
@@ -15,11 +15,7 @@ vi.mock('@/api/workspaceApps', async (orig) => ({
 
 import { AllowAccessPage, appOf, appUses, DEFAULT_GRANT_MINUTES, GRANT_CHOICES, LONGEST_GRANT_MINUTES } from './AllowAccessPage'
 
-const at = (url: string) => render(
-  <MemoryRouter initialEntries={[url]}>
-    <Routes><Route path="/w/:workspace/connections/:provider/allow" element={<AllowAccessPage />} /></Routes>
-  </MemoryRouter>,
-)
+const at = (url: string) => renderWithRouter(<AllowAccessPage />, { at: url, path: '/w/:workspace/connections/:provider/allow' })
 
 /** What the form would send, as the server reads it. */
 function sent(): Record<string, string> {

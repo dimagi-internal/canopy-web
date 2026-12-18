@@ -2,8 +2,8 @@
 // Approving a fleet for an organisation: `canopy fleet approve` hands the page the key it read
 // from KMS (`?kms=`), and the page approves only that key, with no fingerprint to compare.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 const api = { getFleetCharter: vi.fn(), getFleetCharterVaults: vi.fn(), signFleetCharter: vi.fn(), withdrawFleetCharter: vi.fn() }
 vi.mock('@/api/runnerFleets', () => api)
@@ -23,7 +23,7 @@ const offer = {
 
 function show(query = '') {
   api.getFleetCharter.mockResolvedValue([offer])
-  return render(<MemoryRouter initialEntries={[`/x${query}`]}><FleetCharter fleetId="f1" /></MemoryRouter>)
+  return renderWithRouter(<FleetCharter fleetId="f1" />, { at: `/x${query}` })
 }
 
 afterEach(() => cleanup())
@@ -51,7 +51,7 @@ describe('FleetCharter', () => {
 
   it('offers to write my approval again once it is mine', async () => {
     api.getFleetCharter.mockResolvedValue([{ ...offer, mine: { id: 'c' }, charters: [{ by_email: 'me@x' }] }])
-    render(<MemoryRouter initialEntries={['/x']}><FleetCharter fleetId="f1" /></MemoryRouter>)
+    renderWithRouter(<FleetCharter fleetId="f1" />, { at: '/x' })
     expect(await screen.findByTestId('fleet-charter-finish')).toBeTruthy()
     expect(screen.queryByTestId('fleet-charter-approve')).toBeNull()
   })
@@ -103,7 +103,7 @@ describe('FleetCharter writing into every vault', () => {
       { kind: 'agent', slug: 'other', vault_id: '', name: 'other', role: 'member', held: true, workspace: 'marshellis' },
     ])
     ops.changeAgentRecord.mockReset().mockResolvedValue(false)
-    render(<MemoryRouter initialEntries={['/x']}><FleetCharter fleetId="f1" /></MemoryRouter>)
+    renderWithRouter(<FleetCharter fleetId="f1" />, { at: '/x' })
     ;(await screen.findByTestId('fleet-charter-finish')).click()
     expect((await screen.findByTestId('fleet-charter-error')).textContent).toMatch(/could not be written into this vault: bailey/)
     expect(screen.getByTestId('fleet-charter-failed').textContent).toBe('bailey')
@@ -117,7 +117,7 @@ describe('FleetCharter writing into every vault', () => {
     ;(unlockVaultKey as ReturnType<typeof vi.fn>).mockResolvedValue({ scalar: new Uint8Array(1), userId: '1', publicJwk: {} })
     api.getFleetCharter.mockResolvedValue([{ ...offer, mine: { id: 'c' }, charters: [{ by_email: 'me@x' }] }])
     api.getFleetCharterVaults.mockRejectedValue(new Error('fleet not found'))
-    render(<MemoryRouter initialEntries={['/x']}><FleetCharter fleetId="f1" /></MemoryRouter>)
+    renderWithRouter(<FleetCharter fleetId="f1" />, { at: '/x' })
     ;(await screen.findByTestId('fleet-charter-finish')).click()
     expect((await screen.findByTestId('fleet-charter-error')).textContent).toMatch(/Could not list the vaults of dimagi: fleet not found/)
   })

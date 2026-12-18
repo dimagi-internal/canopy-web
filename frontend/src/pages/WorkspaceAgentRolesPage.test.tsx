@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentRoleOut, AgentRolesOut } from '@/api/agents'
@@ -37,13 +37,7 @@ function catalog(over: Partial<AgentRolesOut> = {}): AgentRolesOut {
 }
 
 function show() {
-  return render(
-    <MemoryRouter initialEntries={['/w/dimagi/settings/roles']}>
-      <Routes>
-        <Route path="/w/:workspace/settings/roles" element={<WorkspaceAgentRolesPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<WorkspaceAgentRolesPage />, { at: '/w/dimagi/settings/roles', path: '/w/:workspace/settings/roles' })
 }
 
 afterEach(() => {

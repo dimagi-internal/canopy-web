@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { openMenu as openTrigger } from '@/testing/interact'
-import { MemoryRouter } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 import { AppHeader, type HeaderPage } from './AppHeader'
 import { setAssistant } from '@/widget/assistant'
 
@@ -14,11 +14,7 @@ const PAGES: HeaderPage[] = ['Today', 'Meeting Logger', 'Email Logger', 'Compose
 const href = (slug: string) => `/w/apps/sales/${slug}`
 
 function draw(over: Partial<Parameters<typeof AppHeader>[0]> = {}) {
-  return render(
-    <MemoryRouter>
-      <AppHeader appName="Sales" appsHref="/w/apps" pages={PAGES} active="today" hrefFor={href} {...over} />
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<AppHeader appName="Sales" appsHref="/w/apps" pages={PAGES} active="today" hrefFor={href} {...over} />)
 }
 
 const tabs = () => within(screen.getByRole('navigation', { name: 'App pages' }))
@@ -111,9 +107,7 @@ describe('the app header', () => {
 describe('AppHeader: Add to my menu', () => {
   it('offers the star only when asked, says which way it goes, and toggles', () => {
     const onToggle = vi.fn()
-    const at = (pin: { pinned: boolean; onToggle: () => void } | null) => render(
-      <MemoryRouter><AppHeader appName="Home" appsHref="/apps" pages={[]} hrefFor={(s) => s} pin={pin} /></MemoryRouter>,
-    )
+    const at = (pin: { pinned: boolean; onToggle: () => void } | null) => renderWithRouter(<AppHeader appName="Home" appsHref="/apps" pages={[]} hrefFor={(s) => s} pin={pin} />)
     at(null)
     expect(screen.queryByTestId('app-menu-pin')).toBeNull()
     cleanup()

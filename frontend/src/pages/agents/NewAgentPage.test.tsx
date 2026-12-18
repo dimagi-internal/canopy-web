@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
+import { Route, Routes, useLocation } from 'react-router-dom'
 
 // Mocked at the api modules: the push, the token checks and the gates are the
 // server's (tests/test_agent_creation.py, tests/test_agent_delegations.py).
@@ -42,13 +43,12 @@ function Landed() {
 }
 
 function mount() {
-  return render(
-    <MemoryRouter initialEntries={['/w/scouts/agents/new']}>
-      <Routes>
-        <Route path="/w/:workspace/agents/new" element={<NewAgentPage />} />
-        <Route path="/w/:workspace/agents/:slug/settings" element={<Landed />} />
-      </Routes>
-    </MemoryRouter>,
+  return renderWithRouter(
+    <Routes>
+      <Route path="/w/:workspace/agents/new" element={<NewAgentPage />} />
+      <Route path="/w/:workspace/agents/:slug/settings" element={<Landed />} />
+    </Routes>,
+    { at: '/w/scouts/agents/new' },
   )
 }
 

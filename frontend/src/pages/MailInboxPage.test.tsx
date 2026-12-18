@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as mail from '@/api/mail'
@@ -44,11 +44,7 @@ beforeEach(() => {
 afterEach(cleanup)
 
 function renderPage(url = '/w/marshellis/mail') {
-  render(
-    <MemoryRouter initialEntries={[url]}>
-      <Routes><Route path="/w/:workspace/mail" element={<MailInboxPage />} /></Routes>
-    </MemoryRouter>,
-  )
+  renderWithRouter(<MailInboxPage />, { at: url, path: '/w/:workspace/mail' })
 }
 
 async function openFirst() {

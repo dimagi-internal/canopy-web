@@ -4,8 +4,8 @@
 // URL, saving a view, a bulk change that partly fails, the keyboard, a board
 // drop's neighbours and the calendar's day.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { useLocation } from 'react-router-dom'
 
 const api = vi.hoisted(() => ({
   listTasks: vi.fn<(q?: unknown, ws?: string) => Promise<unknown[]>>(async () => []),
@@ -35,6 +35,7 @@ vi.mock('@/workspace/WorkspaceProvider', () => ({
 
 const { TasksView } = await import('./TasksView')
 const { placement } = await import('./TaskBoard')
+const { renderWithRouter } = await import('@/testing/render')
 
 function task(over: Record<string, unknown> = {}) {
   return {
@@ -54,13 +55,9 @@ function Where() {
 }
 
 function show(search = '', props: Partial<Parameters<typeof TasksView>[0]> = {}) {
-  return render(
-    <MemoryRouter initialEntries={[`/w/dim/tasks${search}`]}>
-      <Routes>
-        <Route path="/w/:workspace/tasks" element={<><TasksView workspace="dim" tabs {...props} /><Where /></>} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<><TasksView workspace="dim" tabs {...props} /><Where /></>, {
+    at: `/w/dim/tasks${search}`, path: '/w/:workspace/tasks',
+  })
 }
 
 const where = () => new URLSearchParams(screen.getByTestId('where').textContent ?? '')

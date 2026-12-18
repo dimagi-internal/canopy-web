@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { leavePage } from '@/lib/leavePage'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 import type { SignOffOut } from '@/api/signOffs'
 
@@ -32,13 +32,7 @@ const ROW: SignOffOut = {
 }
 
 function renderPage() {
-  return render(
-    <MemoryRouter initialEntries={['/w/connect/sign-offs/so_1']}>
-      <Routes>
-        <Route path="/w/:workspace/sign-offs/:signOffId" element={<SignOffPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<SignOffPage />, { at: '/w/connect/sign-offs/so_1', path: '/w/:workspace/sign-offs/:signOffId' })
 }
 
 describe('SignOffPage', () => {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
+import { Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ListenDeps } from '@/listen/controller'
 import { memoryStore, socketFactory } from '@/listen/testing'
@@ -35,13 +36,12 @@ const sender: NoteSender = {
 }
 
 function show(d: ListenDeps, url = '/listen/voice?agent=hal&workspace=jonathan') {
-  return render(
-    <MemoryRouter initialEntries={[url]}>
-      <Routes>
-        <Route path="/listen/voice" element={<VoiceNotePage deps={d} sender={sender} />} />
-        <Route path="/listen" element={<p>Listen home</p>} />
-      </Routes>
-    </MemoryRouter>,
+  return renderWithRouter(
+    <Routes>
+      <Route path="/listen/voice" element={<VoiceNotePage deps={d} sender={sender} />} />
+      <Route path="/listen" element={<p>Listen home</p>} />
+    </Routes>,
+    { at: url },
   )
 }
 
@@ -76,16 +76,15 @@ describe('NoteScreen sending', () => {
   const doneNote = () => ({ view: VIEW, subscribe: () => () => undefined, dispose: () => undefined }) as unknown as VoiceNote
 
   function showNote(s: NoteSender) {
-    return render(
-      <MemoryRouter initialEntries={['/listen/voice']}>
-        <Routes>
-          <Route
-            path="/listen/voice"
-            element={<NoteScreen note={doneNote()} agent={{ slug: 'hal', workspace: 'jonathan' }} agentName="Hal" sender={s} onAgain={() => undefined} onRepair={() => undefined} />}
-          />
-          <Route path="/w/:workspace/sessions/:id" element={<p>Session page</p>} />
-        </Routes>
-      </MemoryRouter>,
+    return renderWithRouter(
+      <Routes>
+        <Route
+          path="/listen/voice"
+          element={<NoteScreen note={doneNote()} agent={{ slug: 'hal', workspace: 'jonathan' }} agentName="Hal" sender={s} onAgain={() => undefined} onRepair={() => undefined} />}
+        />
+        <Route path="/w/:workspace/sessions/:id" element={<p>Session page</p>} />
+      </Routes>,
+      { at: '/listen/voice' },
     )
   }
 

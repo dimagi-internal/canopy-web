@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { agreed, outOfBudget } from '../huddles/__fixtures__/agreementThreads'
 import { ENGINE_TERMS } from '../huddles/plainWords'
@@ -11,8 +11,7 @@ const { ThreadPage } = await import('./ThreadPage')
 afterEach(cleanup)
 
 async function renderAt(id: string) {
-  const r = render(<MemoryRouter initialEntries={[`/w/dimagi/threads/${id}`]}>
-    <Routes><Route path="/w/:workspace/threads/:id" element={<ThreadPage />} /></Routes></MemoryRouter>)
+  const r = renderWithRouter(<ThreadPage />, { at: `/w/dimagi/threads/${id}`, path: '/w/:workspace/threads/:id' })
   await screen.findByRole('heading', { level: 1 })
   return r
 }

@@ -1,25 +1,19 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
+import { renderApp } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SHARED } from './__fixtures__/recipes'
 
 const shared = vi.fn()
 vi.mock('@/api/recipes', () => ({ getSharedRecipeRun: (t: string, ws: string) => shared(t, ws) }))
-vi.mock('@/auth/AuthProvider', () => ({ useAuth: () => ({ status: 'anonymous', user: null }) }))
 
 import { ThemeProvider } from '@/theme/ThemeProvider'
 import RecipeSharePage from './RecipeSharePage'
 
 function page() {
-  return render(
-    <ThemeProvider>
-      <MemoryRouter initialEntries={['/w/connect/recipe-share/tok123']}>
-        <Routes>
-          <Route path="/w/:workspace/recipe-share/:token" element={<RecipeSharePage />} />
-        </Routes>
-      </MemoryRouter>
-    </ThemeProvider>,
+  return renderApp(
+    <ThemeProvider><RecipeSharePage /></ThemeProvider>,
+    { at: '/w/connect/recipe-share/tok123', path: '/w/:workspace/recipe-share/:token', me: null },
   )
 }
 

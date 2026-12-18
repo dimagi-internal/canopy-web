@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { enabled } from '@/testing/interact'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const getShareState = vi.fn()
@@ -69,13 +70,12 @@ function Where() {
   return <p data-testid="where">{l.pathname + l.search}</p>
 }
 function open(query = '?return_to=%2Fsettings%2Fconnections') {
-  return render(
-    <MemoryRouter initialEntries={[`/w/dimagi/connections/c1/share${query}`]}>
-      <Routes>
-        <Route path="/w/:workspace/connections/:id/share" element={<ShareConnectionPage />} />
-        <Route path="*" element={<Where />} />
-      </Routes>
-    </MemoryRouter>,
+  return renderWithRouter(
+    <Routes>
+      <Route path="/w/:workspace/connections/:id/share" element={<ShareConnectionPage />} />
+      <Route path="*" element={<Where />} />
+    </Routes>,
+    { at: `/w/dimagi/connections/c1/share${query}` },
   )
 }
 const BUTTON = 'Unlock with your passkey'
@@ -224,6 +224,8 @@ describe('ShareConnectionPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Share' }))
     await waitFor(() => expect(buildShare).toHaveBeenCalled())
     expect(buildShare.mock.calls[0][2]).toEqual(expect.objectContaining({ agents: ['40'] }))
+    // Let the share finish (it leaves the page): left in flight, its putShare lands in the next test.
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/settings/connections'))
   })
 
   it('Not now leaves it unshared and says so', async () => {

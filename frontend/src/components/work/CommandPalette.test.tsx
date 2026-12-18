@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { Route, Routes, useLocation } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 
 import type { ResolvedNavEntry } from '@/components/AppLayout/nav'
 
@@ -35,15 +36,16 @@ function Where() {
 }
 
 function show() {
-  render(
-    <MemoryRouter initialEntries={['/w/connect/agents']}>
+  renderWithRouter(
+    <>
       <input aria-label="Some box" />
       <Routes>
         <Route path="*" element={<Where />} />
       </Routes>
       <CommandPalette workspace="connect" nav={NAV} />
       <KeyboardHelp />
-    </MemoryRouter>,
+    </>,
+    { at: '/w/connect/agents' },
   )
 }
 

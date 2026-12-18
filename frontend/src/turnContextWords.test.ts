@@ -63,19 +63,20 @@ export function mayHit(code: string): boolean {
 
 /** Every piece of text in one file a person can read. */
 export function shownText(file: string, code: string): { line: number; text: string }[] {
-  const src = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+  // No parent pointers (a third of the parse): the visit passes each node's parent itself.
+  const src = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, false, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
   const out: { line: number; text: string }[] = []
-  const visit = (n: ts.Node) => {
+  const visit = (n: ts.Node, parent: ts.Node | undefined) => {
     let text: string | null = null
     if (n.kind === ts.SyntaxKind.JsxText) text = (n as ts.JsxText).text
     else if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) {
       const value = (n as ts.LiteralLikeNode).text
-      if ((n.parent && ts.isJsxAttribute(n.parent)) || /\s/.test(value.trim())) text = value
+      if ((parent && ts.isJsxAttribute(parent)) || /\s/.test(value.trim())) text = value
     }
-    if (text && text.trim()) out.push({ line: src.getLineAndCharacterOfPosition(n.getStart()).line + 1, text })
-    ts.forEachChild(n, visit)
+    if (text && text.trim()) out.push({ line: src.getLineAndCharacterOfPosition(n.getStart(src)).line + 1, text })
+    ts.forEachChild(n, (child) => visit(child, n))
   }
-  visit(src)
+  visit(src, undefined)
   return out
 }
 

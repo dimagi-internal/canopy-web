@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 // The checklist decides nothing — the server computes every step — so what is
 // worth pinning is that it renders what it is given: links for web steps, the
@@ -18,11 +18,7 @@ function step(key: string, status: string, over: Record<string, unknown> = {}) {
 }
 
 function mount(hideWhenDone = false) {
-  return render(
-    <MemoryRouter>
-      <AgentSetupChecklist slug="scout" hideWhenDone={hideWhenDone} />
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<AgentSetupChecklist slug="scout" hideWhenDone={hideWhenDone} />)
 }
 
 afterEach(() => {

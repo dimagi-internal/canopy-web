@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -70,11 +70,7 @@ afterEach(() => {
   sessionStorage.clear()
 })
 
-const page = () => render(
-  <MemoryRouter initialEntries={['/w/w1/sessions/s1']}>
-    <Routes><Route path="/w/:workspace/sessions/:id" element={<ChatPage />} /></Routes>
-  </MemoryRouter>,
-)
+const page = () => renderWithRouter(<ChatPage />, { at: '/w/w1/sessions/s1', path: '/w/:workspace/sessions/:id' })
 
 describe('a request to join, in the chat page', () => {
   it('shows its owner who asked, inline, with Add them and Decline', async () => {

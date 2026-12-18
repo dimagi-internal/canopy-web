@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RECIPE } from './__fixtures__/recipes'
 
@@ -10,13 +10,7 @@ vi.mock('@/api/recipes', () => ({ listRecipes: () => list() }))
 import RecipesPage from './RecipesPage'
 
 function page() {
-  return render(
-    <MemoryRouter initialEntries={['/w/connect/recipes']}>
-      <Routes>
-        <Route path="/w/:workspace/recipes" element={<RecipesPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<RecipesPage />, { at: '/w/connect/recipes', path: '/w/:workspace/recipes' })
 }
 
 afterEach(() => {

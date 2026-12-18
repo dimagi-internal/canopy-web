@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 
 import type { MyAddress, PersonAddress } from '@/api/people'
+import { makeMe } from '@/testing/factories'
 
 const listMyAddresses = vi.fn<() => Promise<PersonAddress[]>>()
 const addMyAddress = vi.fn<(body: object) => Promise<MyAddress>>()
@@ -18,20 +17,14 @@ vi.mock('@/api/people', () => ({
   sendMyAddressLink,
   confirmMyAddress,
 }))
-vi.mock('@/auth/AuthProvider', () => ({
-  useAuth: () => ({ status: 'authenticated', user: { email: 'gina@example.com' } }),
-}))
 
 const { ContactDetailsPanel } = await import('./ContactDetailsPanel')
+const { renderApp } = await import('@/testing/render')
 
 const WORK: PersonAddress = { id: 1, kind: 'email', label: 'work', value: 'gina@employer.org', created_at: null, confirmed: false }
 
 function show(at = '/settings/account') {
-  render(
-    <MemoryRouter initialEntries={[at]}>
-      <ContactDetailsPanel />
-    </MemoryRouter>,
-  )
+  renderApp(<ContactDetailsPanel />, { at, me: makeMe({ email: 'gina@example.com' }) })
 }
 
 afterEach(() => {

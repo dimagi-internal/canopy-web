@@ -4,8 +4,7 @@
 // All of it is canopy vaults now — a workspace vault for what agents share, each
 // agent's own vault, a runner's own login.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen, waitFor } from '@testing-library/react'
 
 const { listAgents } = vi.hoisted(() => ({ listAgents: vi.fn() }))
 
@@ -13,14 +12,12 @@ vi.mock('@/api/agents', () => ({ listAgents }))
 vi.mock('./WorkspaceVaultsSection', () => ({ WorkspaceVaultsSection: () => <div data-testid="workspace-vaults" /> }))
 
 const { WorkspaceSecretsPage } = await import('./WorkspaceSecretsPage')
+const { renderWithRouter } = await import('@/testing/render')
 
 function show() {
-  return render(
-    <MemoryRouter initialEntries={['/w/connect/settings/secrets']}>
-      <Routes>
-        <Route path="/w/:workspace/settings/secrets" element={<WorkspaceSecretsPage />} />
-      </Routes>
-    </MemoryRouter>,
+  return renderWithRouter(
+    <WorkspaceSecretsPage />,
+    { at: '/w/connect/settings/secrets', path: '/w/:workspace/settings/secrets' },
   )
 }
 

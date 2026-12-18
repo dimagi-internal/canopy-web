@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import StoryboardsPage from './StoryboardsPage'
 import * as api from '@/api/storyboards'
 
@@ -29,13 +29,7 @@ function item(over: Partial<api.StoryboardListItem> = {}): api.StoryboardListIte
 }
 
 function mount() {
-  return render(
-    <MemoryRouter initialEntries={['/w/connect/storyboards']}>
-      <Routes>
-        <Route path="/w/:workspace/storyboards" element={<StoryboardsPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<StoryboardsPage />, { at: '/w/connect/storyboards', path: '/w/:workspace/storyboards' })
 }
 
 afterEach(() => {

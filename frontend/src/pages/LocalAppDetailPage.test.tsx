@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const getApp = vi.fn()
@@ -50,10 +50,9 @@ const INSTALL = {
 }
 
 function open() {
-  return render(
-    <MemoryRouter initialEntries={['/w/dimagi/apps/personal/meeting-assistant']}>
-      <Routes><Route path="/w/:workspace/apps/personal/:key" element={<LocalAppDetailPage />} /></Routes>
-    </MemoryRouter>,
+  return renderWithRouter(
+    <LocalAppDetailPage />,
+    { at: '/w/dimagi/apps/personal/meeting-assistant', path: '/w/:workspace/apps/personal/:key' },
   )
 }
 

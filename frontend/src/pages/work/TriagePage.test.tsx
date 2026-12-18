@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { Route, Routes, useLocation } from 'react-router-dom'
 
 import type { TriageEntry } from '@/api/work'
 
@@ -25,6 +25,7 @@ vi.mock('@/components/work/TaskDetailView', () => ({
 }))
 
 const { TriagePage } = await import('./TriagePage')
+const { renderWithRouter } = await import('@/testing/render')
 
 const entry = (over: Partial<TriageEntry>): TriageEntry => ({
   kind: 'task', ref: 'CON-1', title: 'Send the EOI', why: 'They asked twice', proposed_by: 'eva', workspace: 'connect',
@@ -45,13 +46,12 @@ function Where() {
 
 async function show(rows = ROWS) {
   listTriage.mockResolvedValue(rows)
-  render(
-    <MemoryRouter initialEntries={['/w/connect/triage']}>
-      <Routes>
-        <Route path="/w/:workspace/triage" element={<><TriagePage /><Where /></>} />
-        <Route path="*" element={<Where />} />
-      </Routes>
-    </MemoryRouter>,
+  renderWithRouter(
+    <Routes>
+      <Route path="/w/:workspace/triage" element={<><TriagePage /><Where /></>} />
+      <Route path="*" element={<Where />} />
+    </Routes>,
+    { at: '/w/connect/triage' },
   )
   await screen.findByText('Send the EOI')
 }
@@ -153,13 +153,7 @@ describe('TriagePage', () => {
 
   it('says when nothing is waiting', async () => {
     listTriage.mockResolvedValue([])
-    render(
-      <MemoryRouter initialEntries={['/w/connect/triage']}>
-        <Routes>
-          <Route path="/w/:workspace/triage" element={<TriagePage />} />
-        </Routes>
-      </MemoryRouter>,
-    )
+    renderWithRouter(<TriagePage />, { at: '/w/connect/triage', path: '/w/:workspace/triage' })
     expect((await screen.findByTestId('triage-empty')).textContent).toContain('Nothing is waiting for a decision')
   })
 })

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, renderHook, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -48,6 +47,7 @@ vi.mock('@/api/chat', async (orig) => {
 const { ChatPage } = await import('./ChatPage')
 const { forgetAll, rememberListed, rememberMessages, rememberMeta } = await import('./chat/sessionCache')
 const { useSlashCommands } = await import('./chat/useSlashCommands')
+const { renderWithRouter } = await import('@/testing/render')
 
 beforeEach(() => {
   connected = false
@@ -62,11 +62,7 @@ afterEach(() => {
   forgetAll()
 })
 
-const page = () => render(
-  <MemoryRouter initialEntries={['/ide/s1']}>
-    <Routes><Route path="/ide/:id" element={<ChatPage compact />} /></Routes>
-  </MemoryRouter>,
-)
+const page = () => renderWithRouter(<ChatPage compact />, { at: '/ide/s1', path: '/ide/:id' })
 
 describe('opening a chat', () => {
   it('opens one a list named as ordinary at once, and paints the REST tail before the snapshot', async () => {

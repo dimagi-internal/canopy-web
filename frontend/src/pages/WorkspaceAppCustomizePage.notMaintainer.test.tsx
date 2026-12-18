@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { screen } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 vi.mock('@/api/workspaces', async (orig) => ({
   ...(await orig<object>()),
@@ -17,10 +17,9 @@ const app = { key: 'lib', name: 'Library', manifest: {} } as never
 
 describe('Customize, for a member who is not a maintainer', () => {
   it('names the page, the admins who can give the role, and the way back', async () => {
-    render(
-      <MemoryRouter initialEntries={['/w/connect/apps/lib/customize']}>
-        <Routes><Route path="/w/:workspace/apps/:appKey/customize" element={<NotAMaintainer workspace="connect" app={app} />} /></Routes>
-      </MemoryRouter>,
+    renderWithRouter(
+      <NotAMaintainer workspace="connect" app={app} />,
+      { at: '/w/connect/apps/lib/customize', path: '/w/:workspace/apps/:appKey/customize' },
     )
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Customize Library')
     expect(await screen.findByText('Olive Owner')).toBeTruthy()

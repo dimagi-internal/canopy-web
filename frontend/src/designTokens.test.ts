@@ -93,10 +93,19 @@ function allowed(path: string): boolean {
   return Object.keys(ALLOWED).some((p) => (p.endsWith('/') ? path.startsWith(p) : path === p))
 }
 
+/** Could `pattern` match any line of `text`? One search of the whole file, multiline so `^` and
+ *  `$` still hold at each line's ends: every match in a line is a match here, so a file this
+ *  says no to has no line that would match, and only the files that do are split into lines. */
+function mayMatch(pattern: RegExp, text: string): boolean {
+  return new RegExp(pattern.source, pattern.flags.replace(/[gym]/g, '') + 'm').test(text)
+}
+
+const PLAIN_COLOUR_ALL = new RegExp(PLAIN_COLOUR, 'g')
+
 function violations(pattern: RegExp): string[] {
   const out: string[] = []
   for (const [path, text] of sources) {
-    if (path === THIS_FILE || allowed(path)) continue
+    if (path === THIS_FILE || allowed(path) || !mayMatch(pattern, text)) continue
     text.split('\n').forEach((line, i) => {
       const m = line.match(pattern)
       if (m) out.push(`${path}:${i + 1}  ${m[0].trim()}`)
@@ -108,10 +117,11 @@ function violations(pattern: RegExp): string[] {
 function plainViolations(): string[] {
   const out: string[] = []
   for (const [path, text] of sources) {
-    if (path === THIS_FILE || allowed(path)) continue
+    if (path === THIS_FILE || allowed(path) || !mayMatch(PLAIN_COLOUR, text)) continue
     const rule = PLAIN_ALLOWED[path]
     text.split('\n').forEach((line, i) => {
-      for (const m of line.matchAll(new RegExp(PLAIN_COLOUR, 'g'))) {
+      // matchAll copies the regex, so the shared one keeps no state between lines.
+      for (const m of line.matchAll(PLAIN_COLOUR_ALL)) {
         if (rule?.allow.test(m[0])) continue
         out.push(`${path}:${i + 1}  ${m[0]}`)
       }
@@ -138,7 +148,7 @@ describe('design tokens', () => {
     const stale = Object.entries(PLAIN_ALLOWED)
       .filter(([path, { allow }]) => {
         const text = sources.find(([p]) => p === path)?.[1]
-        return !text || !text.split('\n').some((l) => [...l.matchAll(new RegExp(PLAIN_COLOUR, 'g'))].some((m) => allow.test(m[0])))
+        return !text || !text.split('\n').some((l) => [...l.matchAll(PLAIN_COLOUR_ALL)].some((m) => allow.test(m[0])))
       })
       .map(([path]) => path)
     expect(stale).toEqual([])
@@ -165,5 +175,18 @@ describe('design tokens', () => {
     expect(DARK_VARIANT.test('"text-sm dark:text-amber-400"')).toBe(true)
     expect(DARK_VARIANT.test('placeholder:x dark:placeholder:text-foreground')).toBe(true)
     expect(DARK_VARIANT.test('// treated as dark: there is no age')).toBe(false)
+  })
+
+  it('skips only files with no line a pattern would match', () => {
+    // A line-start match deep in a file, a match on the last line, a word boundary at a line's
+    // end: each found per line is found by the one search of the whole file.
+    const files = ['a\ndark:text-x', 'x\n  "dark:bg-y"', 'one\ntwo bg-amber-500', 'text-white\n', 'z\nborder-black']
+    for (const text of files) {
+      for (const pattern of [PALETTE_LITERAL, PLAIN_COLOUR, DARK_VARIANT]) {
+        const perLine = text.split('\n').some((l) => pattern.test(l))
+        if (perLine) expect(mayMatch(pattern, text), `${pattern} ${JSON.stringify(text)}`).toBe(true)
+      }
+    }
+    expect(mayMatch(DARK_VARIANT, 'a\ndark: there')).toBe(false)
   })
 })

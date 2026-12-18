@@ -3,8 +3,8 @@
 // The credential panels of an agent's Settings: its secrets and who can open
 // them (the Security tab), and its External accounts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 import { ApiError } from '@/api/problem'
 
 const { getAgentCredentialStatus, setAgentCredentials,
@@ -66,7 +66,7 @@ const { AgentSecurityPanel } = await import('./AgentSecurityPanel')
 
 const AGENT = { slug: 'echo', workspace: 'connect' }
 
-const inRouter = (ui: React.ReactNode) => render(<MemoryRouter>{ui}</MemoryRouter>)
+const inRouter = (ui: React.ReactElement) => renderWithRouter(ui)
 
 beforeEach(() => {
   getCredentialAlerts.mockResolvedValue([])

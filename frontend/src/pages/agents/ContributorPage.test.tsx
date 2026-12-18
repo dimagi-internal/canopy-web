@@ -3,8 +3,8 @@
 // A contributor page: what someone is trying to achieve, in their own words with
 // a link to where they said each thing, and their ideas — built versus open.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, screen, within } from '@testing-library/react'
+import { renderWithRouter } from '@/testing/render'
 
 const { getContributorPage } = vi.hoisted(() => ({
   getContributorPage: vi.fn<(slug: string, ref: string, person: string) => Promise<unknown>>(),
@@ -59,13 +59,7 @@ function page(over: Record<string, unknown> = {}) {
 }
 
 function show() {
-  return render(
-    <MemoryRouter initialEntries={['/w/connect/agents/hal/projects/P5/people/3']}>
-      <Routes>
-        <Route path="/w/:workspace/agents/:slug/projects/:ref/people/:person" element={<ContributorPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return renderWithRouter(<ContributorPage />, { at: '/w/connect/agents/hal/projects/P5/people/3', path: '/w/:workspace/agents/:slug/projects/:ref/people/:person' })
 }
 
 afterEach(() => {

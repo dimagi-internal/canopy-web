@@ -189,28 +189,71 @@ type Shown = { kind: 'jsx' | 'string' | 'enum'; prose: boolean; line: number; te
  * `{a.b.status}` / `{a.b.origin}` JSX child. Comments are not in the tree.
  */
 function shownText(path: string, code: string): Shown[] {
-  const src = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true, path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+  // No parent pointers (a third of the parse): the visit passes each node's parent itself.
+  const src = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, false, path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
   const out: Shown[] = []
-  const at = (n: ts.Node) => src.getLineAndCharacterOfPosition(n.getStart()).line + 1
-  const visit = (n: ts.Node) => {
+  const at = (n: ts.Node) => src.getLineAndCharacterOfPosition(n.getStart(src)).line + 1
+  const visit = (n: ts.Node, parent: ts.Node | undefined) => {
     if (n.kind === ts.SyntaxKind.JsxText) {
       const text = (n as ts.JsxText).text
       // A multi-line text: report the line its words start on.
       const lead = text.length - text.trimStart().length
-      if (text.trim()) out.push({ kind: 'jsx', prose: true, line: src.getLineAndCharacterOfPosition(n.getStart() + lead).line + 1, text })
+      if (text.trim()) out.push({ kind: 'jsx', prose: true, line: src.getLineAndCharacterOfPosition(n.getStart(src) + lead).line + 1, text })
     } else if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) {
       const text = (n as ts.LiteralLikeNode).text
       // A one-word string is a key, a test id or a class, not a sentence.
       const prose = /\s/.test(text.trim())
       if (text.trim()) out.push({ kind: 'string', prose, line: at(n), text })
     } else if (ts.isJsxExpression(n) && n.expression && ts.isPropertyAccessExpression(n.expression)
-      && ['status', 'origin'].includes(n.expression.name.text) && n.parent && (ts.isJsxElement(n.parent) || ts.isJsxFragment(n.parent))) {
+      && ['status', 'origin'].includes(n.expression.name.text) && parent && (ts.isJsxElement(parent) || ts.isJsxFragment(parent))) {
       out.push({ kind: 'enum', prose: false, line: at(n), text: n.getText(src) })
     }
-    ts.forEachChild(n, visit)
+    ts.forEachChild(n, (child) => visit(child, n))
   }
-  visit(src)
+  visit(src, undefined)
   return out
+}
+
+const ESCAPED: Record<string, string> = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v' }
+
+/** The file with every escape sequence read the way a string literal (or an identifier) reads it,
+ *  so each literal's value, each piece of JSX text and each property name is a substring of either
+ *  the raw file or this. */
+function unescaped(code: string): string {
+  return code.replace(/\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|([0-3][0-7]{0,2}|[4-7][0-7]?)|\r?\n|([\s\S]))/g,
+    (_m, u1?: string, u2?: string, x?: string, octal?: string, ch?: string) => {
+      const hex = u1 ?? u2 ?? x
+      if (hex) return String.fromCodePoint(parseInt(hex, 16))
+      if (octal) return String.fromCharCode(parseInt(octal, 8))
+      return ch === undefined ? '' : ESCAPED[ch] ?? ch
+    })
+}
+
+/**
+ * Every word a rule can match, as one pattern built once. Each rule's match in a piece of text
+ * contains one of these with the same word boundaries, and the text sits in the file between
+ * delimiters that are not word characters (quotes, backticks, `>`, `<`, `{`, `}`), so the file
+ * (raw, or with its escapes read) contains it too. `TURN_VERB` only removes text, at word
+ * boundaries, so what is left still matches `\bturns?\b` where the original did.
+ *
+ * The labels are a whole text (`^Chat$`, `^Auto$` once trimmed), so their word is followed by
+ * nothing but white space and the end of the text: a closing quote or backtick, a `${`, or the
+ * `<` / `{` that ends a JSX text. "manual mode" and "runs auto" are the prose forms.
+ */
+const RULE_WORDS = new RegExp([
+  String.raw`\bnew chat\b`, String.raw`\bturns?\b`, String.raw`\bknowledge base\b`, String.raw`\bguests?\b`,
+  String.raw`\b(?:chats?|conversations?|manual|auto)\s*(?:['"\x60<{$]|mode\b)`, String.raw`\bruns? (?:manual|auto)\b`,
+  'canopy_web_chat', 'canopy_scheduler', 'ace_web', 'site_message',
+].join('|'), 'i')
+/** `{x.status}` / `{x.origin}` needs JSX, so a `.tsx` file, and the property name in the code
+ *  right before the `}` that closes the expression (white space or a comment between). */
+const ENUM_NAMES = /\b(?:status|origin)\s*(?:\}|\/[/*])/
+
+/** Could any rule hit in this file? A cheap superset of `readHits`, so only the files that might
+ *  are parsed (parsing is nearly all of this test's time). The self-test below proves it on
+ *  escapes, line continuations, case and every kind of text the scan reads. */
+function mayHit(path: string, code: string): boolean {
+  return [code, unescaped(code)].some((t) => RULE_WORDS.test(t) || (path.endsWith('x') && ENUM_NAMES.test(t)))
 }
 
 const parsed = new Map<string, Hit[]>()
@@ -222,7 +265,8 @@ function rawHits(path: string, code: string): Hit[] {
   return parsed.get(key)!
 }
 
-function readHits(path: string, code: string): Hit[] {
+function readHits(path: string, code: string, { prefilter = true } = {}): Hit[] {
+  if (prefilter && !mayHit(path, code)) return []
   const lines = code.split('\n')
   const found = new Map<string, Hit>()
   const add = (rule: string, line: number, words: string) => {
@@ -337,5 +381,82 @@ describe('UI vocabulary (docs/ui-vocabulary.md)', () => {
     // word, and another rule in the same file, are still caught.
     const text = ['<SelectItem value="auto">Auto</SelectItem>', "const MODE = { auto: 'Auto' }", '<p>this turn</p>'].join(';\n')
     expect(hits('src/components/chat/NewChatMenu.tsx', text).map((h) => `${h.line} ${h.rule}`)).toEqual(['2 mode-label', '3 turn-prose'])
+  })
+  it('parses only files a rule could hit, and skips none it would hit (escapes, case, every kind of text)', () => {
+    const skipped = sources.filter(([path, code]) => !mayHit(path, code)).length
+    // The point of the prefilter: a good share of the sources are never parsed.
+    expect(skipped).toBeGreaterThan(sources.length / 2)
+
+    // Texts each rule hits, at the edges of the text and inside it, in several cases.
+    const texts = [
+      'New chat', 'start a new chat here', 'Turn log', 'the turn log', 'Turn', 'Turns', 'this turn ran', "this turn's prompt", 'turns',
+      'No knowledge base', 'Chat', 'Chats', 'Conversation', 'Conversations', 'Manual', 'Auto', 'manual', 'auto', ' Auto ',
+      'runs in manual mode', 'it runs auto', 'it runs auto, then stops', 'run manual, always', 'no turn yet', 'a guest here', 'guests', 'canopy_web_chat', 'via site_message',
+      'turn it on, then this turn', 'in turn the turns', 'Manual\\t', 'Chat\\n ', 'auto\\u0020', 'Turn\\x20',
+    ]
+    const variants = (t: string) => [t, t.toUpperCase(), t.toLowerCase(), t[0].toUpperCase() + t.slice(1)]
+    // Ways to spell a text in a literal that the raw file does not show, one character at a time.
+    const spellings = (t: string): string[] => {
+      const out = [t]
+      for (let i = 0; i < t.length; i++) {
+        const code = t.charCodeAt(i)
+        const hex = code.toString(16).padStart(4, '0')
+        for (const esc of [`\\u${hex}`, `\\u{${code.toString(16)}}`, `\\x${hex.slice(2)}`, `\\${code.toString(8)}`, `\\\n${t[i]}`, `\\${t[i]}`]) {
+          out.push(t.slice(0, i) + esc + t.slice(i + 1))
+        }
+      }
+      return out
+    }
+    // Where a text can sit. `spell`: also spelled with escapes (a quoted string, a template's
+    // head and tail; the other string forms read escapes the same way).
+    const wraps: [string, (t: string) => string, boolean][] = [
+      ['a.ts', (t) => `export const s = '${t}'`, true],
+      ['a.ts', (t) => `export const s = "${t}"`, false],
+      ['a.ts', (t) => `export const s = \`${t}\``, false],
+      ['a.ts', (t) => `export const s = \`${t}\${x}tail\``, true],
+      ['a.ts', (t) => `export const s = \`head\${x}${t}\${y}tail\``, false],
+      ['a.ts', (t) => `export const s = \`head\${x}${t}\``, true],
+      // JSX text and JSX attributes take no escapes.
+      ['a.tsx', (t) => `export const A = () => <p>${t}</p>`, false],
+      ['a.tsx', (t) => `export const A = () => <p>{x}${t}<b /></p>`, false],
+      ['a.tsx', (t) => `export const A = () => <p>${t}{x}</p>`, false],
+      ['a.tsx', (t) => `export const A = () => <p title="${t}" />`, false],
+    ]
+    // Every form, one per statement, in one file per kind (one parse each, not one per form).
+    const forms: Record<string, { code: string; line: number }[]> = { 'a.ts': [], 'a.tsx': [] }
+    for (const base of texts) {
+      for (const text of variants(base)) {
+        for (const [path, wrap, spell] of wraps) {
+          // Case and escapes are independent: every case as it is, every escape in the doc's own case.
+          for (const form of spell && text === base ? spellings(text) : [text]) {
+            const list = forms[path]
+            const prev = list[list.length - 1]
+            list.push({ code: wrap(form), line: prev ? prev.line + prev.code.split('\n').length : 1 })
+          }
+        }
+      }
+    }
+    let hitting = 0
+    const missed: string[] = []
+    for (const [path, list] of Object.entries(forms)) {
+      const hitLines = new Set(readHits(path, list.map((f) => f.code).join('\n'), { prefilter: false }).map((h) => h.line))
+      for (const f of list) {
+        if (!hitLines.has(f.line)) continue
+        hitting++
+        if (!mayHit(path, f.code)) missed.push(`${path}: ${f.code}`)
+      }
+    }
+    expect(missed).toEqual([])
+    expect(hitting).toBeGreaterThan(2000)
+
+    // The raw status / origin, with the property name escaped or split from its dot.
+    for (const code of ['<p>{t.status}</p>', '<p>{t.st\\u0061tus}</p>', '<p>{t.\n  origin /* why */}</p>', '<p>{a.b.\\u{6f}rigin}</p>',
+      '<p>{t.status // the raw value\n}</p>', '<>{t.origin\n}</>']) {
+      const tsx = `export const A = () => ${code}`
+      expect(readHits('a.tsx', tsx, { prefilter: false }).map((h) => h.rule), code).toEqual(['raw-enum'])
+      expect(mayHit('a.tsx', tsx), code).toBe(true)
+    }
+    // And a file with none of the words is skipped, not parsed.
+    expect(mayHit('a.tsx', "export const A = () => <p title='Run it'>{x.state} returned · autoFocus · turnId · chatId</p>")).toBe(false)
   })
 })

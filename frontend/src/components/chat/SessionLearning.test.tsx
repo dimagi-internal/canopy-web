@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { withRouter } from '@/testing/render'
 import { enabled } from '@/testing/interact'
 
 const getMySessionLearning = vi.fn()
@@ -33,11 +33,7 @@ afterEach(() => {
 })
 
 function Harness({ initial }: { initial: ReturnType<typeof state> }) {
-  return (
-    <MemoryRouter>
-      <SessionLearningPanel sessionId="s1" workspace="acme" state={initial} onChange={onChange} />
-    </MemoryRouter>
-  )
+  return withRouter(<SessionLearningPanel sessionId="s1" workspace="acme" state={initial} onChange={onChange} />)
 }
 const onChange = vi.fn()
 

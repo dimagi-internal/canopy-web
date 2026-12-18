@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { makeWorkspace } from '@/testing/factories'
+import { renderApp } from '@/testing/render'
 
 import { ApiError } from '@/api/problem'
 
@@ -21,9 +22,6 @@ vi.mock('@/api/work', async (orig) => ({
   deleteLabel: (...a: unknown[]) => deleteLabel(...a),
 }))
 let role = 'editor'
-vi.mock('@/workspace/WorkspaceProvider', () => ({
-  useWorkspaceRole: () => role,
-}))
 
 const { WorkspaceTaskSettingsPage } = await import('./WorkspaceTaskSettingsPage')
 
@@ -32,13 +30,11 @@ const SETTINGS = { workspace: 'connect', prefix: 'CON', status_names: { started:
 function show() {
   getTaskSettings.mockResolvedValue(SETTINGS)
   listLabels.mockResolvedValue([{ id: 3, workspace: 'connect', name: 'Bug', color: 'destructive', description: '', task_count: 2 }])
-  render(
-    <MemoryRouter initialEntries={['/w/connect/settings/tasks']}>
-      <Routes>
-        <Route path="/w/:workspace/settings/tasks" element={<WorkspaceTaskSettingsPage />} />
-      </Routes>
-    </MemoryRouter>,
-  )
+  renderApp(<WorkspaceTaskSettingsPage />, {
+    at: '/w/connect/settings/tasks',
+    path: '/w/:workspace/settings/tasks',
+    workspaces: [makeWorkspace({ slug: 'connect', role })],
+  })
 }
 
 afterEach(() => {

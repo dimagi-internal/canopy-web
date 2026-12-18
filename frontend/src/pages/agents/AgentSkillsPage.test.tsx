@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
+import { cleanup, screen } from '@testing-library/react'
+import { Outlet, Route, Routes } from 'react-router-dom'
+import { renderWithRouter } from '@/testing/render'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentOutletContext } from '@/pages/AgentWorkspacePage'
@@ -33,16 +34,15 @@ afterEach(cleanup)
 
 describe('AgentSkillsPage', () => {
   it('hands the agent workspace context through to the history tab', async () => {
-    render(
-      <MemoryRouter initialEntries={['/w/connect/agents/ace/skills/history']}>
-        <Routes>
-          <Route path="/w/:workspace/agents/:slug" element={<AgentWorkspace />}>
-            <Route path="skills" element={<AgentSkillsPage />}>
-              <Route path="history" element={<AgentHistorySection />} />
-            </Route>
+    renderWithRouter(
+      <Routes>
+        <Route path="/w/:workspace/agents/:slug" element={<AgentWorkspace />}>
+          <Route path="skills" element={<AgentSkillsPage />}>
+            <Route path="history" element={<AgentHistorySection />} />
           </Route>
-        </Routes>
-      </MemoryRouter>,
+        </Route>
+      </Routes>,
+      { at: '/w/connect/agents/ace/skills/history' },
     )
     expect(await screen.findByRole('button', { name: /Open One/ })).toBeTruthy()
   })
