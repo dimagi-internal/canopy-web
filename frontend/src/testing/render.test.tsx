@@ -5,7 +5,7 @@ import { afterEach, expect, it } from 'vitest'
 import { useAuth } from '@/auth/AuthProvider'
 import { useActiveWorkspace, useWorkspaceRole } from '@/workspace/WorkspaceProvider'
 import { makeMe, makeWorkspace } from './factories'
-import { renderApp } from './render'
+import { renderApp, renderWithRouter } from './render'
 
 afterEach(cleanup)
 
@@ -32,4 +32,13 @@ it('defaults to a signed-in person and no workspaces, and renders an anonymous v
   cleanup()
   renderApp(<Probe />, { me: null })
   expect(screen.getByTestId('probe').textContent).toBe('- anonymous - -')
+})
+
+it('renderWithRouter mounts under the route with no person or workspace provider', () => {
+  function RouterProbe() {
+    const { slug } = useParams()
+    return <p data-testid="router-probe">{[slug ?? '-', useAuth().status].join(' ')}</p>
+  }
+  renderWithRouter(<RouterProbe />, { at: '/w/connect/agents/hal', path: '/w/:workspace/agents/:slug' })
+  expect(screen.getByTestId('router-probe').textContent).toBe('hal loading')
 })
