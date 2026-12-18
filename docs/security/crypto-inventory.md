@@ -126,7 +126,7 @@ HNDL · algorithm or version field · rotation path · migration target and phas
 | canopy | `src/orchestrator/secret_cli.py:133-160`; `aws_sealed.py:1-13` | opens `zks1` chat secrets and sealed AWS keys | secrets on machines | transit | **high** | as `zks1` | per value | `zks2`. Q1-Q2 2027 |
 | canopy | `src/orchestrator/device_key.py:914-950` | DPoP, header fixed to `ES256` (`:944`) | machine requests to canopy-web | transit | low | JWS `alg` | re-enroll | ML-DSA when hardware allows. 2028-31 |
 | canopy | `src/orchestrator/vault_zk.py:248-391` | PRF / 2SKD / recovery seals (symmetric) | a person's keyset scalar on the CLI | rest | low | yes | re-seal | also carry the ML-KEM seed. Q1-Q2 2027 |
-| canopy | `src/orchestrator/canopy_web.py:21`; `sign_in_cli.py:110,150` | plaintext 0600 bearer token files | canopy-web PATs | rest (laptop) | low (no crypto) | n/a | PAT rotation | hygiene: OS keychain or DPoP-bound tokens |
+| canopy | `src/orchestrator/canopy_web.py:21` | plaintext 0600 bearer token files | canopy-web PATs | rest (laptop) | low (no crypto) | n/a | PAT rotation | hygiene: OS keychain or DPoP-bound tokens |
 
 ## Already fine
 
