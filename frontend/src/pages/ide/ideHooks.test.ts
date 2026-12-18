@@ -153,6 +153,14 @@ describe('useIdeData', () => {
     expect(harness.listRunners.mock.calls.length).toBe(fleet + 1)
   })
 
+  it('frameChange: a doorbell rings once per changed report, not on a repeat', () => {
+    const seen: FrameMemo = { status: new Map(), sessions: null }
+    const bell = (at: string) => ({ type: 'supervisor.sessions', runner: 'r1', changed_at: at })
+    expect(frameChange(bell('2026-12-18T05:00:00Z'), seen)).toBe('sessions')
+    expect(frameChange(bell('2026-12-18T05:00:00Z'), seen)).toBe('none')
+    expect(frameChange(bell('2026-12-18T05:00:10Z'), seen)).toBe('sessions')
+  })
+
   it('frameChange: a status change or a reconnect re-reads everything', () => {
     const seen: FrameMemo = { status: new Map(), sessions: null }
     expect(frameChange(runnerFrame('online'), seen)).toBe('all')

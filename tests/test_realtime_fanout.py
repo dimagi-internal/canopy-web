@@ -124,4 +124,29 @@ def test_sessions_fanout_to_runner_owner():
 
     msg = async_to_sync(layer.receive)("sup-chan")
     assert msg["type"] == "supervisor.sessions"
-    assert "echo-1" in [s["emdash_task"] for s in msg["sessions"]]
+    assert msg["runner"] == str(runner.pk)
+    assert msg["changed_at"]
+
+
+def test_the_sessions_doorbell_builds_no_session_list(monkeypatch):
+    """The frame is a doorbell (/ide refetches its own list), so a report builds no
+    visible-session list for it — that was every report's main cost."""
+    from django.utils import timezone
+
+    from apps.harness.schemas import ReportedSessionIn
+
+    def boom(*a, **k):
+        raise AssertionError("the doorbell must not build the session list")
+
+    monkeypatch.setattr(session_sync, "list_visible_sessions", boom)
+    user, ws, _agent = _fixtures()
+    runner = Runner.objects.create(
+        name="laptop", kind=Runner.EMDASH, owner=user, workspace=ws,
+        status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
+    )
+    layer = get_channel_layer()
+    async_to_sync(layer.group_add)(groups.supervisor_user_group(user.id), "sup-chan2")
+    session_sync.replace_reported_sessions(
+        runner, ws, [ReportedSessionIn(emdash_task="echo-2", project="echo", status="in_progress")])
+    msg = async_to_sync(layer.receive)("sup-chan2")
+    assert msg["type"] == "supervisor.sessions" and "sessions" not in msg

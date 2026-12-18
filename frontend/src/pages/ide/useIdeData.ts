@@ -34,17 +34,23 @@ export type IdeNote = { text: string; error: boolean; closing?: { id: string; do
 export type FrameChange = 'none' | 'sessions' | 'all'
 export interface FrameMemo { status: Map<string, string>; sessions: string | null }
 export function frameChange(raw: unknown, seen: FrameMemo): FrameChange {
-  const frame = (raw ?? {}) as { type?: unknown; runner?: { id?: unknown; status?: unknown }; runners?: unknown; sessions?: unknown }
+  const frame = (raw ?? {}) as {
+    type?: unknown; runner?: { id?: unknown; status?: unknown } | string; runners?: unknown
+    sessions?: unknown; changed_at?: unknown
+  }
   switch (frame.type) {
     case 'supervisor.runner': {
-      const id = String(frame.runner?.id ?? '')
-      const status = String(frame.runner?.status ?? '')
+      const runner = typeof frame.runner === 'object' ? frame.runner : undefined
+      const id = String(runner?.id ?? '')
+      const status = String(runner?.status ?? '')
       const before = seen.status.get(id)
       seen.status.set(id, status)
       return before === status ? 'none' : 'all'
     }
     case 'supervisor.sessions': {
-      const key = JSON.stringify(frame.sessions ?? null)
+      // A doorbell naming the runner and when its report changed; a server
+      // still sending the list rings on the list instead.
+      const key = JSON.stringify(frame.sessions ?? [frame.runner ?? null, frame.changed_at ?? null])
       if (key === seen.sessions) return 'none'
       seen.sessions = key
       return 'sessions'
