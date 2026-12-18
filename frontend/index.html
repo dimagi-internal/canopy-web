@@ -25,7 +25,12 @@
          that never had that build. Retry a few times (the next request will
          likely reach a task with the right build), then say so instead of
          staying black. Only before the app has mounted: a lazy chunk failing
-         later is src/pwa/staleChunk.ts's job. -->
+         later is src/pwa/staleChunk.ts's job.
+         Once the message shows, keep trying: reload when the browser says it is
+         back online, and every RETRY_MS while the app still has not mounted. A
+         page left on the message used to stay there forever — after a laptop
+         wakes from sleep the network is down for a few seconds, the load fails,
+         and nothing tried again (the Canopy Runner panel had no refresh at all). -->
     <script>
       (function () {
         var KEY = 'canopy:entry-reload'
@@ -50,16 +55,36 @@
             if (!r || !r.childNodes.length) location.reload()
           }, DELAYS[state.n])
         }
+        var RETRY_MS = 30000
+        var shown = false
+        function mounted() {
+          var root = document.getElementById('root')
+          // The message itself is a child of #root; only the app counts.
+          return !!(root && root.childNodes.length && !root.querySelector('[data-entry-fallback]'))
+        }
+        function retry() {
+          if (mounted()) return
+          // A fresh start: the quick retries run again on the reloaded page.
+          try { sessionStorage.removeItem(KEY) } catch (e) {}
+          location.reload()
+        }
         function show() {
+          if (shown) return
+          shown = true
           var render = function () {
             var root = document.getElementById('root')
             if (!root || root.childNodes.length) return
+            var text = navigator.onLine
+              ? 'Canopy could not load just now. It will try again on its own in a moment, or refresh to try now.'
+              : 'Canopy could not load: this device looks offline. It will load again as soon as the connection is back.'
             root.innerHTML =
-              '<p style="font-family:system-ui,sans-serif;max-width:28rem;margin:20vh auto;padding:0 1rem;line-height:1.5">' +
-              'Canopy is updating and could not load just now. Wait a minute, then refresh this page.</p>'
+              '<p data-entry-fallback style="font-family:system-ui,sans-serif;max-width:28rem;margin:20vh auto;padding:0 1rem;line-height:1.5">' +
+              text + '</p>'
           }
           if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', render)
           else render()
+          window.addEventListener('online', retry)
+          setInterval(function () { if (navigator.onLine) retry() }, RETRY_MS)
         }
         window.addEventListener('error', function (e) {
           var t = e.target
