@@ -31,8 +31,11 @@ logger = logging.getLogger("canopy.slow_requests")
 EVERY = int(os.environ.get("CANOPY_PROFILE_EVERY", "0") or 0)
 #: Which requests are eligible: their path contains this.
 MATCH = os.environ.get("CANOPY_PROFILE_MATCH", "/vault-keeper")
-#: How many functions each list names.
-SHOWN = 10
+#: How many of our own functions the cumulative list names (the library's — the ORM, the
+#: driver — are left out of it: their cumulative time is ours, spent through them).
+SHOWN = 25
+#: How many functions each self-time list names.
+SHOWN_SELF = 10
 
 # Frames that wrap every request (the handler, middleware, the API framework, the profiler
 # glue): at the top of every cumulative list, and saying nothing about this request.
@@ -76,21 +79,28 @@ def where(filename: str, line: int, func: str) -> str:
 
 
 def summary(prof: cProfile.Profile) -> tuple[str, str]:
-    """(`cum=`, `self=`) for a log line: the top functions by cumulative time (request
-    wrappers left out) and by self time, each `where=ms/calls`, `;`-joined."""
+    """(`cum=`, `self=`, `ownself=`) for a log line: the top functions by cumulative time
+    (our code only: request wrappers and libraries left out), by self time (anything), and
+    by self time among our code only, each `where=ms/calls`, `;`-joined."""
     stats = pstats.Stats(prof).stats  # {(file, line, func): (cc, nc, tottime, cumtime, callers)}
     rows = [(where(*key), nc, tt, ct) for key, (cc, nc, tt, ct, _) in stats.items()]
 
     def wrapper(name: str) -> bool:
         return any(w in name for w in _WRAPPERS) or "__call__" in name
 
-    cum = sorted((r for r in rows if not wrapper(r[0])), key=lambda r: -r[3])[:SHOWN]
-    own = sorted(rows, key=lambda r: -r[2])[:SHOWN]
+    def library(key) -> bool:
+        return key[0] == "~" or "/site-packages/" in key[0] or "/lib/python" in key[0]
+
+    ours = [(where(*key), nc, tt, ct) for key, (cc, nc, tt, ct, _) in stats.items() if not library(key)]
+    cum = sorted((r for r in ours if not wrapper(r[0])), key=lambda r: -r[3])[:SHOWN]
+    own = sorted(rows, key=lambda r: -r[2])[:SHOWN_SELF]
+    own_code = sorted(ours, key=lambda r: -r[2])[:SHOWN_SELF]
     return (";".join(f"{n}={ct * 1000:.1f}ms/{nc}" for n, nc, _, ct in cum),
-            ";".join(f"{n}={tt * 1000:.1f}ms/{nc}" for n, nc, tt, _ in own))
+            ";".join(f"{n}={tt * 1000:.1f}ms/{nc}" for n, nc, tt, _ in own),
+            ";".join(f"{n}={tt * 1000:.1f}ms/{nc}" for n, nc, tt, _ in own_code))
 
 
 def log(prof: cProfile.Profile, method: str, route: str, ms: float) -> None:
     """One `SLOW_PROFILE` line for a slow profiled request."""
-    cum, own = summary(prof)
-    logger.warning("SLOW_PROFILE %s %s ms=%d cum=%s self=%s", method, route, ms, cum, own)
+    cum, own, own_code = summary(prof)
+    logger.warning("SLOW_PROFILE %s %s ms=%d cum=%s self=%s ownself=%s", method, route, ms, cum, own, own_code)

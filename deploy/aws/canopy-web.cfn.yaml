@@ -524,7 +524,7 @@ Resources:
             # Profile one in N vault-keeper requests and log where a slow one's CPU went
             # (SLOW_PROFILE, apps/common/request_profile.py). On for a measurement only:
             # "0" (off) between measurements; set it to e.g. "10" for one, then back.
-            - { Name: CANOPY_PROFILE_EVERY, Value: "0" }
+            - { Name: CANOPY_PROFILE_EVERY, Value: "10" }
             # Memory (HCP) is on for these canopy addresses only; empty = nobody
             # (only the owner's address for now). Contacts on trusted
             # sites are not offered it until HCP_CONTACT_OPT_IN is true.
