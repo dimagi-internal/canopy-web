@@ -186,8 +186,8 @@ vault or conversation is in at most one active campaign (409 `rotation_campaign_
 - **`immediate`** makes every item required at once: canopy-web accepts no new value or copy at the current key
   (`rotation_campaigns.refuse_writes`, 409 `vault_rotation_required`; for a conversation
   `conversation_keys.RotationRequired`), and holders with no allowed key are dropped from the new key, never
-  given a disallowed copy, each recorded with the way back and the vault's owners and admins and each
-  dropped person emailed.
+  given a disallowed copy, each recorded with the way back and told through one `vault_rotation_dropped`
+  alert (the vault's owners and admins, and each dropped person; [`alerts.md`](alerts.md)).
 - **Never a downgrade.** While an item is due every copy must be an alg the target allows; afterwards the
   vault keeps the target as its floor (`Vault.kem_floor`, checked on every later copy, grant or sealed entry
   by `rotation_campaigns.check_floor`), so a dropped holder returns only on an allowed key.

@@ -86,6 +86,12 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   say, raises it at once and keeps what it said on the `ZkGrantNotice` row; holders get grant (a link)
   or dismiss, a machine its own person can grant is handed to them alone, and it resolves when the
   row closes. Rows zk_notify mailed itself before are never raised.
+- **`vault_rotation_dropped` is one alert per rotated vault that left holders out**
+  (`apps/agents/alerts_vault_rotation.py` docstring): a rotation campaign's post-rotation step
+  (`rotation_campaigns.announce_drops`) raises it at once instead of mailing. Owners and admins get
+  give access (a link) or dismiss, and each dropped person who is not an admin is told once. It
+  resolves when no dropped holder is still out (back in, or no longer entitled). Drops mailed
+  before it existed are never raised.
 - **`vault_read_anomaly` is one alert per (agent, anomaly kind)** (`apps/agents/alerts_vault_read.py`
   docstring: the kinds, who is told, the closing actions): raised at once by the vault path, no
   email of its own; a repeat tells no one again, a dismiss holds only while the same boxes do it,

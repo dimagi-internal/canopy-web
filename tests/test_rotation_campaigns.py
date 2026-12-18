@@ -19,14 +19,17 @@ from django.core.management import call_command
 from django.test import Client
 from django.utils import timezone
 
+from apps.agents import alerts_vault_rotation
 from apps.agents.credentials import rotation_campaigns as rc
 from apps.agents.credentials import vault_keeper, vault_members, zk
 from apps.agents.credentials.zk import ZkError
 from apps.agents.models import AgentCredential, AgentTask, RotationCampaign, RotationItem, Vault
+from apps.attention import alerts
+from apps.attention.models import Alert
 from apps.harness.models import Runner, RunnerDeviceKey
 from apps.passkeys.models import UserVaultKeyset
 from apps.system import crypto_coverage
-from tests.fixtures.crypto_agility import I, RSA_DEVICE_JWK, RSA_USER_JWK, add_machine, v3, zk_world
+from tests.fixtures.crypto_agility import RSA_DEVICE_JWK, RSA_USER_JWK, I, add_machine, v3, zk_world
 from tests.fixtures.vault_zk import ref
 
 pytestmark = pytest.mark.django_db
@@ -266,15 +269,41 @@ def test_immediate_drops_who_cannot_follow_records_why_and_tells_the_admins(v, d
     item = _item(c)
     assert item.state == "done" and [d["kind"] for d in item.dropped] == ["device"]
     assert item.dropped[0]["reason"] == "no_rsa_key" and "0.2.989" in item.dropped[0]["restore"]
-    assert any("left out of the new key" in m.subject for m in mail.outbox)
+    # The admins are told by ONE unified alert, not an email of the rotation's own.
+    alert = Alert.objects.get(kind=alerts_vault_rotation.KIND)
+    assert alert.subject_key == f"vault_rotation:{item.pk}" and alert.status == Alert.OPEN
+    assert alert.title == "eva's vault: 1 left out of the new key" and alert.severity == Alert.BLOCKING
+    assert "To restore:" in alert.body and "0.2.989" in alert.body and "/agents/eva/settings/security" in alert.url
+    assert not any("left out of the new key" in m.subject and "Canopy vault" in m.subject for m in mail.outbox)
+    assert [a.id for a in alerts.visible_actions(alert, v.user)] == ["give_access", "dismiss"]
+    alerts.tick()
+    told = [m for m in mail.outbox if m.subject == f"Canopy: {alert.title}"]
+    assert [m.to for m in told] == [[v.user.email]]
     # The vault's floor keeps the dropped machine out until it has an RSA key…
     vk3 = os.urandom(32)  # not the key, but the shape is all the gate sees
     with pytest.raises(ZkError) as e:
         zk.add_wraps(v.agent, kv=2, wraps=[_device(v, vk3, 2)], user=v.user)
     assert e.value.code == "crypto_alg_not_allowed"
-    # …and lets it back in on RSA once it has one (the restore path).
+    # …and lets it back in on RSA once it has one (the restore path), which closes the alert.
     _machine_rsa(v)
     assert zk.add_wraps(v.agent, kv=2, wraps=[_device(v, vk3, 2, rsa=True)], user=v.user) == 1
+    alerts.tick()
+    alert.refresh_from_db()
+    assert alert.status == Alert.RESOLVED and alert.resolved_reason == Alert.REASON_SOURCE
+
+
+def test_drops_announced_before_the_alert_existed_are_never_raised(v):
+    """Deploy safety: reconcile re-reads only items that already have the alert, so a
+    vault whose drops were emailed by the old path is not told a second time."""
+    c = _start(v, "immediate")
+    _person_rsa(v)
+    rc.assess_vault(_item(c))
+    _rotate(v, device=False)  # no settle: as if it settled (and emailed) before this deploy
+    item = _item(c)
+    assert [d["kind"] for d in item.dropped] == ["device"]
+    assert alerts_vault_rotation.raise_for(item, v.vault) is not None  # still out, so it would say so
+    alerts.tick()
+    assert not Alert.objects.filter(kind=alerts_vault_rotation.KIND).exists()
 
 
 def test_immediate_never_drops_a_holder_who_can_follow(v):
