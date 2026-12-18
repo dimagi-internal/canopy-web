@@ -510,8 +510,8 @@ Resources:
             - { Name: DB_SSLMODE, Value: verify-full }
             # One psycopg pool per process (config/db_pool.py), so a request, socket message
             # or tick borrows a connection instead of paying a fresh verify-full TLS + SCRAM
-            # handshake to RDS. Precondition from #2924 checked: canopy_web holds ~1 connection,
-            # none idle for long (labs ops_db_connections). Max 30 per task x MaxTasks 4 = 120
+            # handshake to RDS. Safe while no thread holds a connection idle for long
+            # (labs ops_db_connections shows canopy_web's). Max 30 per task x MaxTasks 4 = 120
             # of the instance's 829. Rollback: delete this line and deploy again.
             - { Name: DB_POOL, Value: "1" }
             # Memory (HCP) is on for these canopy addresses only; empty = nobody
