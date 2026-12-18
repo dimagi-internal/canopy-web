@@ -452,6 +452,29 @@ def test_the_panel_on_an_app_page_stamps_the_conversation_for_who_may_open_the_a
     assert not session_access.can_read(w["viewer"], session)
 
 
+def test_the_panels_tenant_address_lets_the_guest_through_to_the_chat_routes_only(w):
+    # The panel addresses its workspace as /api/w/<ws>/canopy-sessions/ (EmbedApp.tsx, offeredKey.ts).
+    _panel_app()
+    _line(w["bailey"], w["addy"], capability=w["key"])
+    guest = bearer_client(_mint(w["addy"], workspace="marshellis", app="chores"))
+    made = guest.post("/api/w/marshellis/canopy-sessions/", {"agent_slug": "bailey"}, content_type=J)
+    assert made.status_code == 200, made.content
+    session = Session.objects.get(pk=made.json()["id"])
+    assert session.metadata["workspace_app"] == "marshellis/chores" and session.workspace_id == "marshellis"
+    key = guest.get("/api/w/marshellis/canopy-sessions/my-vault-key")
+    assert "workspace 'marshellis' not found" not in key.content.decode()
+    # Nothing else of the workspace, and never from a token that is not her app's panel.
+    assert guest.get("/api/w/marshellis/agents/").status_code in (403, 404)
+    plain = bearer_client(_mint(w["addy"], workspace="marshellis"))
+    assert plain.post("/api/w/marshellis/canopy-sessions/", {"agent_slug": "bailey"},
+                      content_type=J).status_code == 404
+    assert _client(w["addy"]).post("/api/w/marshellis/canopy-sessions/", {"agent_slug": "bailey"},
+                                   content_type=J).status_code == 404
+    stranger = bearer_client(_mint(w["stranger"], workspace="marshellis", app="chores"))
+    assert stranger.post("/api/w/marshellis/canopy-sessions/", {"agent_slug": "bailey"},
+                         content_type=J).status_code == 404
+
+
 def test_a_guest_starts_no_chat_outside_her_app(w):
     _panel_app()
     other = Agent.objects.create(slug="other", name="Other", workspace=w["ws"], owner=w["jon"])
