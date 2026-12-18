@@ -574,6 +574,10 @@ class TurnEvent(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["turn", "seq"], name="turnevent_seq_unique_per_turn")
         ]
+        # One kind of a turn's events, newest first (`claim._note_skips` on every claim
+        # poll, `waiting`, `latency`, the cancel checks): without it each read walked
+        # back through every event the turn has and filtered on kind.
+        indexes = [models.Index(fields=["turn", "kind", "-seq"], name="turnevent_turn_kind_seq_idx")]
 
     def __str__(self) -> str:  # pragma: no cover
         return f"evt:{self.turn_id}:{self.seq}:{self.kind}"
