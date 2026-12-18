@@ -170,10 +170,10 @@ def _ranked(rows, viewer, *, reply: bool) -> list:
     built or validated."""
     # Every row says which mode drove it — the list shows it on each card, so an
     # auto session that just ran and a manual one waiting on you can be told apart.
-    rows = session_state.with_state(transcript_read.with_driving_turn(slim_for_list(rows, reply=reply)))
-    if reply:
-        rows = transcript_read.with_last_reply(rows)
-    rows = session_state.prime_working_runners(_marked(rows, viewer))
+    # Ranked on what the order needs (the open turns, read once for the lot); the first turn,
+    # the newest runner and the last reply are read in `_rows_out` for the clamped page only.
+    rows = session_state.prime_working_runners(session_state.prime_state(_marked(slim_for_list(rows, reply=reply),
+                                                                                 viewer)))
     for s in rows:
         s._rank = _session_order(s)
     rows.sort(key=lambda s: s._rank)
@@ -185,6 +185,7 @@ def _rows_out(rows, viewer, *, reply: bool) -> list[dict]:
     if reply:
         # The feed's verdict asks, per row, whether you may act in it: read once here.
         rows = mark_writable(rows, viewer)
+    rows = transcript_read.prime_page(rows, reply=reply)
     return [session_out(s, reply=reply, viewer=viewer) for s in mark_transferable(rows, viewer)]
 
 

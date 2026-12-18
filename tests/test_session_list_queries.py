@@ -281,3 +281,60 @@ def test_a_row_the_limit_cuts_is_never_built(world, base, monkeypatch):
         assert len(built) == 2, built
     assert [r["running"] for r in c.get(base).json()] == sorted(
         (r["running"] for r in c.get(base).json()), reverse=True)
+
+
+def test_the_ranking_reads_open_turns_once_and_agrees_with_the_subqueries(world):
+    """The list ranks every session it may show on whether a turn is open and which runner is
+    working it. `session_state.prime_state` reads the open turns that drive them in one query
+    (prod: three correlated turn subqueries per row were the list's slowest query); it answers
+    as `with_state` does for every way a turn drives a session."""
+    from apps.canopy_sessions import session_state
+    from apps.canopy_sessions.models import RunnerBinding
+
+    now = timezone.now()
+
+    def turn(**kw):
+        return Turn.objects.create(origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="p", idempotency_key=uuid.uuid4().hex,
+                                   **kw)
+
+    rows = [Session.objects.create(workspace=world["ws"], agent=world["agent"], created_by=world["jj"], title=f"p{i}")
+            for i in range(6)]
+    turn(chat_session=rows[0], status=Turn.QUEUED)
+    turn(chat_session=rows[0], status=Turn.QUEUED)
+    turn(chat_session=rows[1], status=Turn.CLAIMED, claimed_by=world["gone"], claimed_at=now - timezone.timedelta(minutes=5))
+    turn(canopy_session=rows[1], agent=world["agent"], status=Turn.RUNNING, claimed_by=world["live"], claimed_at=now)
+    turn(canopy_session=rows[2], agent=world["agent"], status=Turn.NEEDS_HUMAN)
+    RunnerBinding.objects.create(session=rows[3], runner=world["live"], session_key="key-3")
+    turn(agent=world["agent"], session_key="key-3", status=Turn.CLAIMED, claimed_by=world["live"], claimed_at=now)
+    rider = turn(chat_session=rows[4], status=Turn.DONE)
+    turn(chat_session=rows[4], status=Turn.RUNNING, claimed_by=world["gone"], claimed_at=now, rides_turn=rider)
+    turn(chat_session=rows[5], status=Turn.DONE, claimed_by=world["live"], claimed_at=now)
+
+    qs = Session.objects.filter(pk__in=[s.pk for s in rows]).select_related("runner_binding")
+    want = {s.pk: (bool(s._turn_open), int(s._queued_turns or 0),
+                   Runner._meta.pk.to_python(s._working_runner_id) if s._working_runner_id else None)
+            for s in session_state.with_state(qs)}
+    with CaptureQueriesContext(connection) as q:
+        primed = session_state.prime_state(list(qs))
+    got = {s.pk: (s._turn_open, s._queued_turns, s._working_runner_id) for s in primed}
+    assert got == want
+    assert want[rows[1].pk] == (True, 0, world["live"].pk) and want[rows[3].pk][2] == world["live"].pk
+    assert sum("harness_turn" in x["sql"] for x in q.captured_queries) == 1
+
+
+def test_the_list_query_asks_no_turn_subquery_of_the_rows_it_ranks(world):
+    """Only the page the list shows is asked its first turn and newest runner: the query that
+    reads every session to rank them carries none of the per-row turn annotations."""
+    for i in range(5):
+        _session(world, i, world["live"])
+    c = Client()
+    c.force_login(world["jj"])
+    with CaptureQueriesContext(connection) as ctx:
+        resp = c.get("/api/me/sessions/?limit=2")
+    assert resp.status_code == 200 and len(resp.json()) == 2
+    ranked = [x["sql"] for x in ctx.captured_queries
+              if x["sql"].lstrip().startswith('SELECT "canopy_sessions_session"."id", "canopy_sessions_session"."agent_id"')]
+    per_row = ("_working_runner_id", "_turn_open", "_queued_turns", "_turn_mode", "_turn_origin",
+               "_turn_by_agent", "_turn_runner_name")
+    assert ranked and not any(f'AS "{name}"' in sql for sql in ranked for name in per_row)
+    assert all(row["turn_runner_name"] == "live" for row in resp.json())

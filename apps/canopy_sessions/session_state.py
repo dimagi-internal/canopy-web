@@ -24,7 +24,7 @@ ended and its last report would otherwise read as work forever.
 """
 from __future__ import annotations
 
-from django.db.models import Count, Exists, IntegerField, Subquery
+from django.db.models import Count, Exists, IntegerField, Q, Subquery
 from django.db.models.functions import Coalesce
 
 from apps.harness.models import Runner, Turn
@@ -58,6 +58,48 @@ def with_state(sessions):
         _turn_open=Exists(staleness.driving_turns().filter(status__in=Turn.NON_TERMINAL)),
         _queued_turns=Coalesce(Subquery(queued, output_field=IntegerField()), 0),
     )
+
+
+def prime_state(rows) -> list:
+    """`rows` (sessions in hand, each with its `runner_binding` read), each given what
+    `with_state` annotates — `_working_runner_id`, `_turn_open`, `_queued_turns` — from ONE
+    read of the turns still open that drive any of them. `with_state` asks three correlated
+    subqueries of every row; the session list ranks hundreds of rows on them, and on prod
+    that query was the list's slowest (a bitmap scan of the turn table per row per subquery).
+    Open turns are few, so one read of them answers every row, with the same rule
+    (`staleness._driving_q`)."""
+    rows = list(rows)
+    if not rows:
+        return rows
+    by_pk = {s.pk: s for s in rows}
+    keyed: dict = {}  # (agent id, binding key) -> the sessions an agent turn with that key drives
+    for s in rows:
+        binding = getattr(s, "runner_binding", None)
+        key = binding.session_key if binding is not None else ""
+        if s.agent_id is not None and key:
+            keyed.setdefault((s.agent_id, key), []).append(s.pk)
+    q = Q(chat_session_id__in=list(by_pk)) | Q(canopy_session_id__in=list(by_pk))
+    if keyed:
+        q |= Q(agent_id__in={a for a, _ in keyed}, session_key__in={k for _, k in keyed})
+    state = {pk: [False, 0, None, None] for pk in by_pk}  # open, queued, (claimed_at, runner) newest working
+    for chat, canopy, agent, key, status, runner, claimed_at, rides in (
+            Turn.objects.filter(q, status__in=Turn.NON_TERMINAL)
+            .values_list("chat_session_id", "canopy_session_id", "agent_id", "session_key", "status",
+                         "claimed_by_id", "claimed_at", "rides_turn_id")):
+        driven = {pk for pk in (chat, canopy) if pk in by_pk}
+        if key:
+            driven.update(keyed.get((agent, key), ()))
+        for pk in driven:
+            st = state[pk]
+            st[0] = True
+            if status == Turn.QUEUED:
+                st[1] += 1
+            if status in IN_FLIGHT and rides is None and (st[2] is None or (claimed_at and claimed_at > st[2])):
+                st[2], st[3] = claimed_at or st[2], runner
+    for pk, (open_, queued, _, runner) in state.items():
+        s = by_pk[pk]
+        s._turn_open, s._queued_turns, s._working_runner_id = open_, queued, runner
+    return rows
 
 
 _UNSET = object()
