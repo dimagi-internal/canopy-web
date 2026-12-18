@@ -218,6 +218,13 @@ class TurnOut(Schema):
     canopy_session_id: uuid.UUID | None = None
     # That conversation's page on canopy-web; null when it has no workspace.
     canopy_session_url: str | None = None
+    # The agent entry (profile) this turn runs under, decided at enqueue (`Turn.capability`):
+    # "" is the agent's full profile; anything else names the confined one — read mode, a
+    # host site's, or a workspace app's entry (`home`).
+    profile: str = ""
+    # The workspace app its conversation belongs to (`"<workspace>/<key>"`, the session's
+    # server-owned stamp), which selects that app's entry; "" for any other turn.
+    workspace_app: str = ""
     result_note: str
     # A PLAIN JOB: the name of a command in the repo's `.canopy/jobs.yaml`, and the repo's
     # name. Blank for every other turn; such a turn has no prompt and no transcript, and its
@@ -289,6 +296,16 @@ class TurnOut(Schema):
         if cs is not None:
             return cs.workspace_id
         return obj.workspace_id
+
+    @staticmethod
+    def resolve_profile(obj) -> str:
+        return getattr(obj, "capability", "") or ""
+
+    @staticmethod
+    def resolve_workspace_app(obj) -> str:
+        from apps.agents import app_entries  # noqa: PLC0415 — as resolve_page_site: agents is loaded on a call
+
+        return app_entries.session_app(getattr(obj, "chat_session", None))
 
     @staticmethod
     def resolve_handoff_to(obj) -> str | None:

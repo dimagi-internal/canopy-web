@@ -50,7 +50,7 @@ export function makeAgent(over: Partial<AgentOut> = {}): AgentOut {
 export function makeSession(over: Partial<ChatSession> = {}): ChatSession {
   return {
     id: 's1', agent_slug: 'hal', project: '', emdash_project: '', workspace: 'dimagi',
-    title: 'A session', opening: '', status: 'active', origin: 'runner', origin_resource: '',
+    title: 'A session', opening: '', workspace_app: '', status: 'active', origin: 'runner', origin_resource: '',
     created_at: AT, last_activity_at: AT,
     running: false, turn_in_flight: false, queued_turns: 0, subagents_running: 0, backfill_pending: false,
     runner_host: '', runner_owner_name: '', runner_signed_out: false, runner_model: '', runner_reported: false,

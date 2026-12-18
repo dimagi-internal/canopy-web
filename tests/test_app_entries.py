@@ -448,6 +448,15 @@ def test_the_panel_on_an_app_page_stamps_the_conversation_for_who_may_open_the_a
     assert sent.status_code in (200, 201, 202), sent.content
     turn = Turn.objects.get(chat_session=session)
     assert (turn.initiator_user_id, turn.capability) == (w["addy"].pk, w["key"])
+    # A read says which app the conversation belongs to, and which entry its turn runs under.
+    assert guest.get(f"/api/canopy-sessions/{session.pk}").json()["workspace_app"] == "marshellis/chores"
+    # Bailey's own login sees a chat with Bailey (`turn_access.is_agents_own_chat`): no words, but where it ran.
+    login = User.objects.create_user(username="bailey-login", email="bailey-login@marshellis.com")
+    WorkspaceMembership.objects.create(workspace=w["ws"], user=login, role=WorkspaceMembership.EDITOR)
+    Agent.objects.filter(pk=w["bailey"].pk).update(user=login)
+    read = _client(login).get(f"/api/harness/turns/{turn.pk}")
+    assert read.status_code == 200, read.content
+    assert (read.json()["profile"], read.json()["workspace_app"]) == (w["key"], "marshellis/chores")
     # Her app's conversation is hers alone: a member reads it only as any other chat they are not in.
     assert not session_access.can_read(w["viewer"], session)
 
