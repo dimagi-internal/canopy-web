@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from django.db.models import Prefetch
+from django.db.models import Prefetch, prefetch_related_objects
 
 from apps.agents.models import Agent
 from apps.common import redact
@@ -88,21 +88,36 @@ LIST_DEFERRED_RUNNER = (
 )
 
 
-def slim_for_list(rows, *, reply: bool = False):
+def slim_for_list(rows, *, reply: bool = False, agents: bool = True):
     """`rows` (a list's queryset) read the way a page of `session_out` needs it.
 
     A few dozen agents and runners back hundreds of sessions, so each is read once by a prefetch
     rather than joined into every row and built again for every session it backs. Columns a row
     never reads stay behind (`LIST_DEFERRED_*`); the runner-reported tail is read only for the
-    feed's reply (`transcript_read.last_reply_of`), so without `reply` it stays behind too."""
-    agents = Agent.objects.defer(*LIST_DEFERRED_AGENT)
+    feed's reply (`transcript_read.last_reply_of`), so without `reply` it stays behind too.
+
+    `agents=False` leaves the sessions' agents to `prime_agents`: a list ranks every open session
+    and shows `limit` of them, and ranking reads no agent."""
     runners = Runner.objects.select_related("owner", "fleet", "fleet_tree").defer(*LIST_DEFERRED_RUNNER)
-    return (
+    rows = (
         rows.select_related(None).select_related("created_by", "handoff_to", "runner_binding")
         .defer(*LIST_DEFERRED_SESSION, *(() if reply else ("runner_binding__tail",)))
-        .prefetch_related(Prefetch("agent", queryset=agents), Prefetch("owner_agent", queryset=agents),
-                          Prefetch("runner_binding__runner", queryset=runners))
+        .prefetch_related(Prefetch("runner_binding__runner", queryset=runners))
     )
+    return rows.prefetch_related(*_agent_prefetches()) if agents else rows
+
+
+def _agent_prefetches() -> tuple:
+    agents = Agent.objects.defer(*LIST_DEFERRED_AGENT)
+    return Prefetch("agent", queryset=agents), Prefetch("owner_agent", queryset=agents)
+
+
+def prime_agents(rows) -> list:
+    """`rows` read by `slim_for_list(agents=False)`, each given its agent and owner agent: one
+    read of each for the rows shown, not for every row a list ranked."""
+    rows = list(rows)
+    prefetch_related_objects(rows, *_agent_prefetches())
+    return rows
 
 
 def mark_people_in(rows, viewer) -> list:

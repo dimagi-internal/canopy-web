@@ -338,3 +338,29 @@ def test_the_list_query_asks_no_turn_subquery_of_the_rows_it_ranks(world):
                "_turn_by_agent", "_turn_runner_name")
     assert ranked and not any(f'AS "{name}"' in sql for sql in ranked for name in per_row)
     assert all(row["turn_runner_name"] == "live" for row in resp.json())
+
+
+def test_only_the_shown_page_is_marked_and_once_for_every_organisation(world, monkeypatch):
+    """Who is in a row, who started it, whether you read it only through the brain: none of it
+    moves a row in the list, so it is asked of the rows the clamp keeps, once for the whole
+    page — not once per organisation of every open session the clamp then drops (prod: four
+    organisations of ~300 rows each, marked and walked up their parents, to show 200)."""
+    from apps.canopy_sessions import api_read
+
+    other = Workspace.objects.create(slug="other", display_name="Other", created_by=world["jj"])
+    WorkspaceMembership.objects.create(workspace=other, user=world["jj"], role=WorkspaceMembership.OWNER)
+    for i in range(4):
+        _session(world, i, world["live"])
+        s = Session.objects.create(workspace=other, created_by=world["jj"], title=f"o{i}")
+        Turn.objects.create(chat_session=s, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="hi",
+                            idempotency_key=uuid.uuid4().hex, status=Turn.DONE)
+    marked = []
+    real = api_read.mark_started_by_you
+    monkeypatch.setattr(api_read, "mark_started_by_you", lambda rows, viewer: marked.append(len(rows)) or real(rows, viewer))
+    c = Client()
+    c.force_login(world["jj"])
+    resp = c.get("/api/me/sessions/?limit=3")
+    assert resp.status_code == 200 and len(resp.json()) == 3
+    assert {r["workspace"] for r in c.get("/api/me/sessions/").json()} == {"dimagi", "other"}
+    assert marked[0] == 3, marked
+    assert all(r["started_by_you"] for r in resp.json())

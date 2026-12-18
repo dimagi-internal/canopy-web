@@ -29,6 +29,7 @@ from django.db.models import (
     Value,
     When,
 )
+from django.db.models.fields.json import HasKey
 from django.db.models.functions import Coalesce
 from django.db.models.lookups import Exact
 from django.utils import timezone
@@ -254,7 +255,42 @@ def for_a_person_q() -> Q:
     return Q(Exact(Coalesce(Subquery(first.values("_for_a_person")[:1]), Value(False)), True))
 
 
-def _predicates() -> _Predicates:
+def cloud_finished_by_first_turn(idle_cutoff) -> Q:
+    """Under a Session queryset: the part of `cloud_finished` its first claimed turn decides —
+    it ran on its own (`unattended_q`), or it is an auto-mode conversation no driving turn was
+    created or finished in since `idle_cutoff`. The SAME rule `_predicates` spells out leg by leg
+    for `open_reason`, asked as ONE correlated subquery: each leg there is its own subquery of the
+    first turn (nine of them), which the database runs once per row for every cloud-held session
+    of every list read, and which the ORM builds and compiles again on every read. Here the first
+    turn is found once and every leg is a column of that row (`tests/test_unseen_q_first_turn.py`
+    pins the two spellings to the same answer)."""
+    Turn = apps.get_model("harness", "Turn")
+    by_agent = started_by_agent_q()
+    web_chat = Q(origin=Turn.ORIGIN_CANOPY_WEB_CHAT)
+    slack_thread = Q(HasKey(OuterRef("metadata"), "slack_thread"))
+    person_mail = Q(origin=Turn.ORIGIN_EMAIL, initiator_kind="user") & ~by_agent
+    for_a_person = Q(origin_ref__on_behalf_of__user_id__isnull=False)
+    own = ~(web_chat | slack_thread) | by_agent
+    ran_on_its_own = own & ~person_mail & ~for_a_person
+    conversation = web_chat | slack_thread | person_mail | for_a_person
+    recent = Turn.objects.filter(
+        _driving_q(OuterRef(OuterRef("pk")), OuterRef(OuterRef("agent")),
+                   OuterRef(OuterRef("runner_binding__session_key"))),
+        Q(created_at__gte=idle_cutoff) | Q(finished_at__gte=idle_cutoff))
+    finished = Case(
+        When(~Q(turn_mode="auto"), then=Value(False)),
+        When(ran_on_its_own, then=Value(True)),
+        When(conversation, then=~Exists(recent)),
+        default=Value(False), output_field=BooleanField())
+    first = driving_turns().exclude(turn_mode="").order_by("created_at").annotate(_finished=finished)
+    return Q(Exact(Coalesce(Subquery(first.values("_finished")[:1]), Value(False)), True))
+
+
+def _predicates(*, legs: bool = False) -> _Predicates:
+    """The checks `unseen_q` is built from. `legs`: also each first-turn leg on its own
+    (`first_mode`, `first_origin`, `person_mail`, `for_a_person`, `cloud_finished_by_legs`),
+    which `open_reason` names one by one and `unseen_q` does not need: it asks the first turn
+    once (`cloud_finished_by_first_turn`)."""
     p = _Predicates()
     # Its binding stopped being reported. `live_seen_at__isnull=True` also covers
     # having no binding at all (the LEFT JOIN yields NULL), which is why the web leg
@@ -280,33 +316,39 @@ def _predicates() -> _Predicates:
     # badges — and a later turn still queued or running keeps it open, as does a
     # dialog that is up.
     Turn = apps.get_model("harness", "Turn")
-    driving = first_driving_turn()
-    # Coalesced: a session with no claimed turn yet must compare FALSE, not NULL —
-    # `state=active` EXCLUDES this predicate, and NOT(NULL) would drop the row.
-    def first(field):
-        return Coalesce(Subquery(driving.values(field)[:1]), Value(""))
-
-    auto = Q(Exact(first("turn_mode"), "auto"))
-    # A conversation: a person's web chat, a session bound to a Slack thread, or the
-    # work session of mail a member sent.
-    slack_thread = Q(metadata__has_key="slack_thread")
-    person_mail = person_mail_q()
-    for_a_person = for_a_person_q()
-    conversation = (Q(Exact(first("origin"), Turn.ORIGIN_CANOPY_WEB_CHAT)) | slack_thread
-                    | person_mail | for_a_person)
-    ran_on_its_own = unattended_q(person_mail, for_a_person)
     # Idle: no driving turn created or finished within CLOUD_CHAT_IDLE. Turn times,
     # not the binding's: a cloud binding's `live_seen_at` is stamped per turn and
     # its `last_interacted_at` is never reported.
     idle_cutoff = timezone.now() - CLOUD_CHAT_IDLE
-    recent = driving_turns().filter(Q(created_at__gte=idle_cutoff) | Q(finished_at__gte=idle_cutoff))
-    chat_idle = auto & conversation & ~Q(Exists(recent))
     in_flight = Exists(driving_turns().filter(status__in=Turn.NON_TERMINAL))
     no_dialog = Q(runner_binding__pending_question__isnull=True) | Q(
         runner_binding__pending_question={}
     )
-    cloud_finished = (ran_on_its_own | chat_idle) & ~Q(in_flight) & no_dialog
+    slack_thread = Q(metadata__has_key="slack_thread")
+    cloud_finished = cloud_finished_by_first_turn(idle_cutoff) & ~Q(in_flight) & no_dialog
     cloud_done = cloud_gone | cloud_finished
+
+    if legs:
+        driving = first_driving_turn()
+
+        # Coalesced: a session with no claimed turn yet must compare FALSE, not NULL —
+        # `state=active` EXCLUDES this predicate, and NOT(NULL) would drop the row.
+        def first(field):
+            return Coalesce(Subquery(driving.values(field)[:1]), Value(""))
+
+        auto = Q(Exact(first("turn_mode"), "auto"))
+        # A conversation: a person's web chat, a session bound to a Slack thread, the
+        # work session of mail a member sent, or an agent's work for a person.
+        person_mail = person_mail_q()
+        for_a_person = for_a_person_q()
+        conversation = (Q(Exact(first("origin"), Turn.ORIGIN_CANOPY_WEB_CHAT)) | slack_thread
+                        | person_mail | for_a_person)
+        ran_on_its_own = unattended_q(person_mail, for_a_person)
+        recent = driving_turns().filter(Q(created_at__gte=idle_cutoff) | Q(finished_at__gte=idle_cutoff))
+        chat_idle = auto & conversation & ~Q(Exists(recent))
+        p.first_mode, p.first_origin = first("turn_mode"), first("origin")
+        p.person_mail, p.for_a_person = person_mail, for_a_person
+        p.cloud_finished_by_legs = ran_on_its_own | chat_idle
 
     runner_quiet = Q(origin="runner") & ~unobserved & quiet
     cloud_retired = unobserved & cloud_done
@@ -325,8 +367,7 @@ def _predicates() -> _Predicates:
 
     # A session mid-transfer is unseen by design (see TRANSFER_WINDOW), not gone.
     p.quiet, p.unobserved, p.cloud_gone = quiet, unobserved, cloud_gone
-    p.first_mode, p.first_origin = first("turn_mode"), first("origin")
-    p.slack_thread, p.person_mail, p.for_a_person = slack_thread, person_mail, for_a_person
+    p.slack_thread = slack_thread
     p.in_flight, p.no_dialog = in_flight, no_dialog
     p.runner_quiet, p.web_quiet, p.cloud_retired = runner_quiet, web_quiet, cloud_retired
     p.transferring = transferring_q()
@@ -358,7 +399,7 @@ def open_reason():
     checks `unseen_q` excludes on, so the two cannot drift; UNCLASSIFIED means they
     have (`tests/test_open_session_reasons.py` pins that it never happens)."""
     Turn = apps.get_model("harness", "Turn")
-    p = _predicates()
+    p = _predicates(legs=True)
     runner = Q(origin="runner")
     reporting = (runner & ~p.unobserved) | (
         ~runner & Q(runner_binding__runner__sessions_reported_at__isnull=False)

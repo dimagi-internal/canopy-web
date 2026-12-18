@@ -73,6 +73,7 @@ from .session_row import (
     mark_people_in,
     mark_started_by_you,
     mark_writable,
+    prime_agents,
     session_out,
     slim_for_list,
 )
@@ -167,13 +168,15 @@ def _ranked(rows, viewer, *, reply: bool) -> list:
     The caller clamps AFTER this sort, never as a queryset slice: the queryset is
     ordered by -created_at, so slicing it could drop the running session this sort
     exists to float. It clamps BEFORE `_rows_out`, so a row cut by `limit` is never
-    built or validated."""
+    built, marked or validated."""
     # Every row says which mode drove it — the list shows it on each card, so an
     # auto session that just ran and a manual one waiting on you can be told apart.
-    # Ranked on what the order needs (the open turns, read once for the lot); the first turn,
-    # the newest runner and the last reply are read in `_rows_out` for the clamped page only.
-    rows = session_state.prime_working_runners(session_state.prime_state(_marked(slim_for_list(rows, reply=reply),
-                                                                                 viewer)))
+    # Ranked on what the order needs (the open turns, read once for the lot); the agents, the first
+    # turn, the newest runner, the last reply and who may do what in it (`_marked`: none of it moves
+    # a row) are read in `_rows_out` for the clamped page only — once for the page, not once per
+    # organisation over every row the clamp then drops.
+    rows = session_state.prime_working_runners(session_state.prime_state(
+        list(slim_for_list(rows, reply=reply, agents=False))))
     for s in rows:
         s._rank = _session_order(s)
     rows.sort(key=lambda s: s._rank)
@@ -182,6 +185,7 @@ def _ranked(rows, viewer, *, reply: bool) -> list:
 
 def _rows_out(rows, viewer, *, reply: bool) -> list[dict]:
     """`session_out` for an already ranked and clamped page."""
+    rows = _marked(prime_agents(rows), viewer)
     if reply:
         # The feed's verdict asks, per row, whether you may act in it: read once here.
         rows = mark_writable(rows, viewer)
