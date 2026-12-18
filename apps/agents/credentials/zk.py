@@ -325,8 +325,12 @@ def serving_keys(agent, facts) -> list:
     key and its delegated entries are both narrowed from these. `prime` reads them for
     many agents at once."""
     def read() -> list:
-        runners = [r for r in facts.runners if device_keys.runner_serves_agent(r, agent, facts)]
-        return list(_serving_keys_qs(runners))
+        # Only a runner with a key can be one: asked of those, not of the whole fleet.
+        keys = list(_serving_keys_qs(facts.runners))
+        with_keys = {k.runner_id for k in keys}
+        serving = {r.pk for r in facts.runners
+                   if r.pk in with_keys and device_keys.runner_serves_agent(r, agent, facts)}
+        return [k for k in keys if k.runner_id in serving]
 
     return facts.once(("serving-keys", agent.pk), read)
 
@@ -339,8 +343,11 @@ def prime(agents, facts) -> None:
     agents = [a for a in {a.pk: a for a in agents}.values()]
     if not agents:
         return
-    serving = {a.pk: {r.pk for r in facts.runners if device_keys.runner_serves_agent(r, a, facts)} for a in agents}
-    keys = list(_serving_keys_qs(set().union(*serving.values())))
+    # Every key of the fleet in one read, then "does this runner serve this agent" asked
+    # only of the runners that hold one: of every runner, it was runners x agents checks.
+    keys = list(_serving_keys_qs(facts.runners))
+    with_keys = [r for r in facts.runners if r.pk in {k.runner_id for k in keys}]
+    serving = {a.pk: {r.pk for r in with_keys if device_keys.runner_serves_agent(r, a, facts)} for a in agents}
     for a in agents:
         mine = [k for k in keys if k.runner_id in serving[a.pk]]
         facts.once(("serving-keys", a.pk), lambda mine=mine: mine)

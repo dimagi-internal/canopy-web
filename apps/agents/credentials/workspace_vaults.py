@@ -408,12 +408,17 @@ def prime_facts(vaults) -> None:
         every_facts.append(facts)
     # Who may hold each one's key (machines and people with a vault key) and its copies at
     # the current kv: one read of each for every vault.
-    served = {f.vault.pk: ({r.pk for r in f.serving.runners if f.serves_an_agent(r)} if f.agents else set())
+    # Every key that could hold a copy, in one read; then "does this runner serve an agent
+    # of the vault" asked only of the runners holding one (of every runner in the fleet,
+    # it was runners x agents x vaults checks).
+    keys = list(RunnerDeviceKey.objects.filter(status=RunnerDeviceKey.ACTIVE, ecdh_approved_at__isnull=False)
+                .exclude(ecdh_jkt="").exclude(runner__status=Runner.RETIRED).select_related("runner"))
+    with_keys = {k.runner_id for k in keys}
+    served = {f.vault.pk: ({r.pk for r in f.serving.runners if r.pk in with_keys and f.serves_an_agent(r)}
+                           if f.agents else set())
               | {r.pk for r in f.runners} for f in every_facts}
     runners = set().union(*served.values())
-    keys = list(RunnerDeviceKey.objects.filter(runner_id__in=runners, status=RunnerDeviceKey.ACTIVE,
-                                               ecdh_approved_at__isnull=False).exclude(ecdh_jkt="")
-                .select_related("runner")) if runners else []
+    keys = [k for k in keys if k.runner_id in runners]
     people = set().union(*(f.members for f in every_facts))
     keysets = list(UserVaultKeyset.objects.filter(user_id__in=people).select_related("user")) if people else []
     current: dict = {f.vault.pk: [] for f in every_facts}
@@ -651,21 +656,35 @@ def _layers(vaults, device_key, wanted: set[str] | None) -> list[dict]:
     """The wire shape of each vault in `vaults` that has a key, as one device reads it:
     its binding id, kv, this device's copy of its key, and its ciphertext (only the
     names in `wanted`, when given)."""
-    out = []
-    for v in vaults:
-        if not v.kv:
-            continue
-        mine = None
-        # Checked on every read: a copy this device still holds opens nothing once
-        # its person has left the vault.
-        if device_key is not None and vault_members.person_of_device(device_key) in vault_members.member_ids(v):
-            mine = VaultKeyWrap.objects.filter(vault=v, kv=v.kv, kind="device", device_key=device_key).first()
-        qs = VaultSecret.objects.filter(vault=v)
+    keyed = [v for v in vaults if v.kv]
+    # Every layer's members, this device's copies and the values, each read once for all
+    # the layers (an agent reads several; each one alone cost its members, a copy and a
+    # values read).
+    held: set = set()
+    if device_key is not None and keyed:
+        vault_members.prime(keyed)
+        person = vault_members.person_of_device(device_key)
+        member_of = [v for v in keyed if person in vault_members.member_ids(v)]
+        wraps = {}
+        if member_of:
+            for w in VaultKeyWrap.objects.filter(vault__in=member_of, kind="device", device_key=device_key):
+                wraps[(w.vault_id, w.kv)] = w
+        held = {v.pk: wraps[(v.pk, v.kv)] for v in member_of if (v.pk, v.kv) in wraps}
+    values: dict = {}
+    if held:
+        qs = VaultSecret.objects.filter(vault_id__in=list(held))
         if wanted is not None:
             qs = qs.filter(name__in=sorted(wanted))
+        for vault_id, name, value in qs.values_list("vault_id", "name", "value_zk"):
+            values.setdefault(vault_id, {})[name] = value
+    out = []
+    for v in keyed:
+        # Checked on every read: a copy this device still holds opens nothing once
+        # its person has left the vault.
+        mine = held.get(v.pk) if held else None
         out.append({"vault_id": str(v.pk), "name": v.name, "workspace": v.workspace_id,
                     "binding_id": binding_id(v), "kv": v.kv, "wrap": mine.wrap if mine else None,
-                    "values": dict(qs.values_list("name", "value_zk")) if mine else {}})
+                    "values": values.get(v.pk, {}) if mine else {}})
     return out
 
 

@@ -183,6 +183,14 @@ def runner_serves_agent(runner, agent, facts=None) -> bool:
 
     `facts` (`routing.ServingFacts`) answers from one read of many runners and
     agents; without it, the facts of this one pair are read."""
+    if facts is not None:
+        # Asked of the same pair by several checks in one request (each vault a keeper
+        # holds asks every agent it serves): answered once per `facts`.
+        return facts.once(("serves", runner.pk, agent.pk), lambda: _runner_serves_agent(runner, agent, facts))
+    return _runner_serves_agent(runner, agent, None)
+
+
+def _runner_serves_agent(runner, agent, facts) -> bool:
     from .routing import ServingFacts, runner_routes_agent
 
     if runner.status == Runner.RETIRED:
