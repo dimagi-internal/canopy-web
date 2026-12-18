@@ -21,7 +21,6 @@ import re
 
 from django.http import HttpRequest, HttpResponse
 
-from apps.agents import app_entries
 from apps.api.errors import problem_response
 from apps.workspaces import services as wsvc
 
@@ -33,16 +32,14 @@ _GUEST_PANEL_PREFIX = "/canopy-sessions/"
 
 
 def _guest_in_own_panel(request: HttpRequest, ws: str, rest: str) -> bool:
-    """A guest (an app member) whose token is canopy's own panel on a page of an app of `ws` that their
-    scope names, calling a chat route. The panel addresses its workspace as ``/api/w/{ws}/canopy-sessions/``;
-    the handlers below decide the rest (a guest starts a chat only with that app's agent)."""
+    """A guest (an app member) of `ws` whose token is canopy's own panel on a page of an app of `ws`
+    (the token's `page_app`, which minting gives only to someone whose scope names that app), calling a
+    chat route. The panel addresses its workspace as ``/api/w/{ws}/canopy-sessions/``; the handlers below
+    decide the rest (a guest starts a chat only with that app's agent, re-checking the app's scope)."""
     if not rest.startswith(_GUEST_PANEL_PREFIX) or not getattr(request, "own_panel", False):
         return False
-    page_app = getattr(request, "page_app", "") or ""
-    if not page_app:
-        return False
-    slug, key = app_entries.split(page_app)
-    return slug == ws and app_entries.may_open(request.user, slug, key)
+    slug, _, key = (getattr(request, "page_app", "") or "").partition("/")
+    return bool(key) and slug == ws and wsvc.is_member(request.user, ws, include_guests=True)
 
 
 def _problem_404(detail: str) -> HttpResponse:
