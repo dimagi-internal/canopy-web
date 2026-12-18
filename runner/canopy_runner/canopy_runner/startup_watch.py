@@ -19,17 +19,28 @@ reported with an option-less "waiting on you" marker, the same shape a
 buttons, pointing the human at emdash. canopy-web already renders that shape and
 counts it as waiting on you. It does not lock the composer (`menuBlocksComposer`).
 
-**What the marker does NOT do.** It does not say which dialog it is. Reading the
-screen needs CDP, which clicks the task and steals focus. Guessing from
-timing is how a signal starts lying. It does not answer the dialog either. A
-startup dialog's default is not always the safe choice: the folder-trust gate's
-default is "Yes, I trust this folder"; its "pre-approves N tool permissions"
-variant (a trusted worktree whose repository is not, see claude_trust) defaults to
-"No, continue without these permissions", which silently strips a confined
-session's allow rules; and the Chrome offer's answer is saved as a machine-wide
-preference. That stays a human's decision. A chat turn whose new session has no
-transcript is failed by the chat path itself (execute_chat_turn), so its caller
-hears an error rather than an empty reply.
+**What the marker does NOT do.** It does not read the screen: that needs CDP,
+which opens the task in emdash and so moves the person's view. It never answers on
+its own either. A startup dialog's default is not always the safe choice (an older
+trust variant defaulted to dropping a confined session's allow rules; the Chrome
+offer's answer is saved machine-wide), so the decision stays a human's. A chat
+turn whose new session has no transcript is failed by the chat path itself
+(execute_chat_turn), so its caller hears an error rather than an empty reply.
+
+**The one dialog it offers a button for: folder trust.** emdash trusts every
+worktree it creates, but Claude Code also asks about the REPOSITORY when that
+repository's settings would load (measured on 2.1.350: "Accessing workspace … This
+folder is part of the repository at … Saying yes trusts that whole repository";
+`No, exit` is the default). That is the dialog a stalled session in an untrusted
+repository is almost always showing, and its only other way out is a person at the
+laptop. So when the stalled session's repository is not trusted in
+`~/.claude.json` (`trust_root`, worked out once per session), the marker carries
+ONE button, the Yes, exactly as a permission card offers Yes alone: refusing is
+Cancel (Esc), which on this dialog exits as "No, exit" does. The button is a
+prediction made without seeing the screen, so nothing is pressed on it alone:
+`trust_yes_option` re-reads the screen at the tap and finds the Yes row BY LABEL on
+a dialog that is the trust gate. Any other dialog (the Chrome offer, a permissions
+variant) is refused and stays emdash-only.
 
 **Why only sessions canopy created.** An emdash task a human opened and has not
 typed into also has no transcript, and that is not a stall. So only the names
@@ -66,9 +77,25 @@ MAX_AGE_S = 24 * 60 * 60
 
 SOURCE = "startup"
 
+#: The Yes row of the folder-trust gate, as Claude Code 2.1.350 draws it, second
+#: under the default "No, exit". The button carries this number so a tap reaches
+#: the runner as an ordinary option; the runner then presses whichever row on the
+#: screen has this label, not the number (`trust_yes_option`).
+TRUST_YES_NUMBER = 2
+TRUST_YES_LABEL = "Yes, I trust this folder and its repository"
+#: Labels that ARE that Yes. An older Claude Code drew it without "and its
+#: repository"; both mean "trust it" and both are pressed only on the trust gate.
+_TRUST_YES_PREFIX = "yes, i trust this folder"
+_TRUST_TITLE = "accessing workspace"
+
 _lock = threading.Lock()
 #: {(project, task): unix time canopy created it}
 _created: dict[tuple[str, str], float] = {}
+#: {(project, task): the untrusted repository root, or None}: worked out once,
+#: when the session is first seen stalled, so the marker stays the same dict on
+#: every report (the server reads any change as a new ask). Not persisted: after
+#: a restart it is worked out again from the same files.
+_trust_root: dict[tuple[str, str], str | None] = {}
 _path: Path | None = None
 _loaded = False
 
@@ -130,6 +157,36 @@ def note_created(project: str, task: str, *, now=None) -> None:
 def _forget(keys) -> None:
     for key in keys:
         _created.pop(key, None)
+        _trust_root.pop(key, None)
+
+
+def offers_trust(task: str) -> bool:
+    """Whether the marker last reported for `task` carried the trust button.
+
+    The answer path asks this before pressing anything for a watched session, so a
+    tap on that button is checked against the trust gate itself rather than taken
+    as "option 2 of whatever is on screen". Keyed by name, like `forget_task`."""
+    if not task:
+        return False
+    with _lock:
+        return any(root for (_p, t), root in _trust_root.items() if t == task)
+
+
+def trust_yes_option(found):
+    """The Yes row to press on `found` (a parsed screen menu), or None.
+
+    None unless the screen is the folder-trust gate: its heading, a Yes row by
+    label, and none of the "pre-approves N tool permissions" wording whose answer
+    would change a session's permissions rather than trust a folder. The row is
+    found by label, so a Claude Code that reorders the rows still gets Yes."""
+    if found is None or not (found.title or "").strip().lower().startswith(_TRUST_TITLE):
+        return None
+    if "pre-approves" in (found.raw or "").lower():
+        return None
+    for option in found.options:
+        if option.label.strip().lower().startswith(_TRUST_YES_PREFIX):
+            return option
+    return None
 
 
 def forget_task(task: str) -> None:
@@ -151,13 +208,19 @@ def forget_task(task: str) -> None:
             _save()
 
 
-def attach_stall_markers(sessions: list[dict], *, has_transcript, now=None) -> None:
+def attach_stall_markers(sessions: list[dict], *, has_transcript, trust_root=None,
+                         now=None) -> None:
     """Set `question` to a startup-stall marker on each reported session canopy
     created that has not started, in place. Best-effort; never raises.
 
     `has_transcript(project, task) -> bool` is the resolver. It is only called for
     watched sessions, so the cost is bounded by how many sessions canopy created
     recently, not by the size of the report.
+
+    `trust_root(project, task) -> str | None` names the session's repository when
+    Claude Code does not trust it yet (None when it does, or when that cannot be
+    told). Asked once per stalled session; a name puts the trust button on its
+    marker.
 
     A session that already carries a question is left alone: a real menu or a
     hook marker knows more than this does. The report is also where the watch is
@@ -191,11 +254,24 @@ def attach_stall_markers(sessions: list[dict], *, has_transcript, now=None) -> N
                 created = _created[key]
                 if t - created < STALL_AFTER_S or s.get("question"):
                     continue
-                s["question"] = stall_marker(created)
+                if key not in _trust_root:
+                    _trust_root[key] = _ask_trust_root(trust_root, project, task)
+                s["question"] = stall_marker(created, trust_root=_trust_root[key])
             if done:
                 _save()
     except Exception:  # noqa: BLE001 — this runs inside the liveness report
         logger.debug("startup-stall check failed (non-fatal)", exc_info=True)
+
+
+def _ask_trust_root(trust_root, project: str, task: str) -> str | None:
+    if trust_root is None:
+        return None
+    try:
+        root = trust_root(project, task)
+    except Exception:  # noqa: BLE001 — unknown: no button, the plain marker stands
+        logger.debug("trust lookup failed for %s/%s", project, task, exc_info=True)
+        return None
+    return root if isinstance(root, str) and root else None
 
 
 def _match(project: str, task: str) -> tuple[str, str] | None:
@@ -213,14 +289,37 @@ def _match(project: str, task: str) -> tuple[str, str] | None:
     return hits[0] if len(hits) == 1 else None
 
 
-def stall_marker(created_at: float) -> dict:
-    """An option-less menu in the shape `marker_from_hook` produces.
+def stall_marker(created_at: float, *, trust_root: str | None = None) -> dict:
+    """A menu in the shape `marker_from_hook` produces: option-less, or with the
+    one trust button when `trust_root` names the untrusted repository.
 
     Every field is fixed for a given session, including `observed_at` (the first
     moment the stall could be seen). The server compares the whole dict on each
     report and treats any difference as a new menu: it sends a `session.menu`
     frame each time, and a changed ask can trigger a push. A running minute count
     or a fresh timestamp would make every report look like a new ask."""
+    if trust_root:
+        return {
+            "question": (
+                f"Trust the repository at {trust_root}? This session has not started: "
+                "canopy created it more than "
+                f"{STALL_AFTER_S // 60} minutes ago, and Claude Code has never been told to "
+                "trust this repository on this machine, so it is most likely waiting on "
+                "its folder-trust prompt."
+            ),
+            "title": "Trust this repository?",
+            "body": (
+                "Saying yes trusts that whole repository, including anything added there "
+                "later, and its settings (.claude/settings.local.json and the like) can run "
+                "commands. canopy checks the screen shows that prompt before pressing Yes. "
+                "Cancel exits the session, as \"No, exit\" does."
+            ),
+            "selected": None,
+            "options": [{"number": TRUST_YES_NUMBER, "label": TRUST_YES_LABEL,
+                         "description": ""}],
+            "source": SOURCE,
+            "observed_at": created_at + STALL_AFTER_S,
+        }
     return {
         "question": (
             "This session has not started. canopy created it more than "
@@ -242,5 +341,6 @@ def _reset_for_tests() -> None:
     global _path, _loaded
     with _lock:
         _created.clear()
+        _trust_root.clear()
         _path = None
         _loaded = False
