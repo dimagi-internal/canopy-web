@@ -437,6 +437,31 @@ def _drive_selections(cdp, session_key, current, questions, selections, cdp_port
     return UNMODELLED, _menu_dict(current, source="screen") if current else None
 
 
+def _answer_startup_trust(cdp, session_key, current, option, selections, *, cdp_port,
+                          project=""):
+    """A tap on the startup marker's trust button (`startup_watch.stall_marker`).
+
+    Pressed only when the screen IS the folder-trust gate, and on its Yes row found
+    by label. The Chrome offer, a permissions variant, or anything else on screen
+    is refused with what it shows, and stays a decision made in emdash."""
+    if selections is not None:
+        flat = [n for picks in selections for n in (picks or [])]
+        option = flat[0] if len(selections) == 1 and len(flat) == 1 else None
+    if option is None or int(option) != startup_watch.TRUST_YES_NUMBER:
+        logger.warning("trust answer %r for %s is not the trust button", option, session_key)
+        return NOT_ON_MENU, _menu_dict(current, source="screen")
+    yes = startup_watch.trust_yes_option(current)
+    if yes is None:
+        logger.warning("trust Yes for %s refused: the dialog on screen is not the "
+                       "folder-trust prompt", session_key)
+        return NOT_ON_MENU, _menu_dict(current, source="screen")
+    cdp.send_keys(session_key, menu.answer_keys(yes.number, current), port=cdp_port,
+                  **_scope(project))
+    logger.info("answered the folder-trust prompt on %s with Yes (row %d)",
+                session_key, yes.number)
+    return ANSWERED, None
+
+
 def answer_menu_with(cdp, session_key: str, option, *, selections=None, texts=None,
                      cdp_port: int = 9222, project: str = ""):
     """Press a human's answer into `session_key`'s terminal.
@@ -464,6 +489,13 @@ def answer_menu_with(cdp, session_key: str, option, *, selections=None, texts=No
     if current is None:
         logger.info("menu answer for %s ignored — no dialog on screen now", session_key)
         return NO_DIALOG, None
+
+    # The startup marker's trust button was offered without seeing the screen, so
+    # its number means nothing on its own: press the trust gate's Yes BY LABEL, or
+    # nothing. Cancel (no option) falls through to the plain Esc below.
+    if (option is not None or selections is not None) and startup_watch.offers_trust(session_key):
+        return _answer_startup_trust(cdp, session_key, current, option, selections,
+                                     cdp_port=cdp_port, project=project)
 
     # A structured answer (one list of chosen option numbers per question) is the
     # only thing that can complete a multi-select or a multi-question ask: there

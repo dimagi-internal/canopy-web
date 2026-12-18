@@ -12,7 +12,7 @@ from pathlib import Path
 
 from canopy_transcript import turn_ended_in_interrupt
 
-from . import activity, emdash, hooks, startup_watch, transcript
+from . import activity, claude_trust, emdash, hooks, startup_watch, transcript
 from .client import Client
 from .config import Config
 from .tail import TailReader
@@ -268,6 +268,20 @@ def _has_transcript(cfg: Config, project: str, task: str) -> bool:
     ) is not None
 
 
+def _untrusted_root(cfg: Config, project: str, task: str) -> str | None:
+    """The repository a stalled session's worktree belongs to, when Claude Code has
+    not been told to trust it; None when it has, or when that cannot be told.
+
+    emdash names the worktree (`conversations.cwd`, written before Claude Code
+    starts); git names its main checkout, which is where Claude Code keys repository
+    trust (see claude_trust). No answer is no button, never a guess."""
+    cwd = emdash.task_worktree(cfg.emdash_db, project, task) if cfg.emdash_db else None
+    root = claude_trust.main_checkout(cwd) if cwd else None
+    if root is None or claude_trust.is_trusted(root):
+        return None
+    return root
+
+
 def maybe_report_sessions(cfg: Config, client: Client, now_fn=time.monotonic) -> None:
     """Report the open emdash sessions the phone can continue. CHANGE-DRIVEN: reports
     the instant a shown session's transcript grows (so the phone reflects live emdash
@@ -369,6 +383,7 @@ def maybe_report_sessions(cfg: Config, client: Client, now_fn=time.monotonic) ->
         # a hook nor a transcript can describe (see startup_watch).
         startup_watch.attach_stall_markers(
             sessions, has_transcript=lambda project, task: _has_transcript(cfg, project, task),
+            trust_root=lambda project, task: _untrusted_root(cfg, project, task),
         )
         # Complete = not cut off by the limit. Only a complete report lets the
         # server read a task's absence as "closed" (emdash deletes closed tasks).
