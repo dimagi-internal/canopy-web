@@ -18,6 +18,10 @@ viewer cannot act at its full role through MCP. Same middleware, tenancy, ACL an
 RFC 7807 errors as the web app, and **a new route is on MCP the moment it exists;
 there is no step to forget.** Do not add a declarative "expose this" marker or a
 loopback/shared-bearer dispatcher: a loopback would run every tool as one identity.
+The provider is built on first use (`LazyAPIProvider`), so importing `apps.mcp.server`
+costs no schema work; `config/asgi.py` builds it at startup (`warm()`). The OpenAPI
+document it reads is built once per process (`CanopyNinjaAPI.shared_openapi_schema`;
+`get_openapi_schema` hands out a copy), and `/api/openapi.json` serves the same one.
 
 **Exposure is the default.** Leaving a route out is never how you secure it: a tool
 is exactly as powerful as the caller's token already is against REST, so the refusal

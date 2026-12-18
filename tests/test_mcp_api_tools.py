@@ -223,6 +223,57 @@ def test_a_route_that_names_its_workspace_keeps_its_own_argument(db):
     assert tool.parameters["properties"]["workspace"].get("description") != WORKSPACE_ARG_DESCRIPTION
 
 
+def _surface(tools):
+    return {t.name: (t.description, json.dumps(t.parameters, sort_keys=True), t.annotations) for t in tools}
+
+
+def test_the_lazy_provider_serves_exactly_an_eager_build(db):
+    """`apps.mcp.server` builds the REST tools on first use, not at import. What it
+    serves must be what building them up front gives: the same tools, descriptions,
+    parameters and annotations — so the same exclusions too."""
+    from apps.mcp.server import api_provider
+
+    eager = _surface(async_to_sync(api_tools.build_provider().list_tools)())
+    lazy = _surface(async_to_sync(api_provider.list_tools)())
+    assert eager and lazy == eager
+    served = _tools()
+    for name, (description, _params, _ann) in eager.items():
+        assert served[name].description == description, name
+
+
+def test_the_lazy_provider_builds_once_on_first_use(db, monkeypatch):
+    built = []
+    real = api_tools.build_provider
+    monkeypatch.setattr(api_tools, "build_provider", lambda: built.append(1) or real())
+    provider = api_tools.LazyAPIProvider()
+    assert not provider.built and not provider.required_extensions()
+    async_to_sync(provider.get_tool)("list_agents")
+    async_to_sync(provider.list_tools)()
+    assert provider.built and built == [1]
+
+
+def test_the_openapi_document_is_built_once_and_handed_out_as_a_copy(db):
+    first, second = api.get_openapi_schema(), api.get_openapi_schema()
+    assert api.shared_openapi_schema() is api.shared_openapi_schema()
+    assert first == second == api.shared_openapi_schema() and type(first) is type(api.shared_openapi_schema())
+    next(iter(first["paths"].values())).clear()
+    first["components"]["schemas"].clear()
+    assert second == api.shared_openapi_schema() != first
+
+
+def test_the_openapi_document_follows_the_script_prefix(db):
+    from django.urls import get_script_prefix, set_script_prefix
+
+    before = get_script_prefix()
+    set_script_prefix("/canopy/")
+    try:
+        prefixed = api.get_openapi_schema()["paths"]
+    finally:
+        set_script_prefix(before)
+    assert prefixed and all(p.startswith("/canopy/api/") for p in prefixed)
+    assert not any(p.startswith("/canopy/") for p in api.get_openapi_schema()["paths"])
+
+
 # -- as the caller ---------------------------------------------------------
 
 def test_a_read_runs_as_the_caller(tenancy):

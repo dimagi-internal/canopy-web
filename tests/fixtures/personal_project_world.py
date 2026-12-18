@@ -4,6 +4,7 @@ as someone who must not read it (`tests/test_personal_project_never_leaks.py`,
 field the world holds, so a failure says which one leaked."""
 from __future__ import annotations
 
+import functools
 import itertools
 import json
 import re
@@ -284,10 +285,14 @@ def _schema() -> dict:
     return json.loads(json.dumps(api.get_openapi_schema(), default=str))
 
 
+@functools.cache
+def _get_route_list() -> tuple[tuple[str, dict], ...]:
+    """Every GET in the schema, read once per process: each walk reads the same routes and changes none."""
+    return tuple((path, item["get"]) for path, item in _schema()["paths"].items() if "get" in item)
+
+
 def _get_routes():
-    for path, item in _schema()["paths"].items():
-        if "get" in item:
-            yield path, item["get"]
+    yield from _get_route_list()
 
 
 def _body(resp) -> str:

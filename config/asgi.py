@@ -36,6 +36,7 @@ from apps.canopy_sessions.routing import websocket_urlpatterns as chat_ws_urlpat
 from apps.common.thread_context import PerConnectionThread  # noqa: E402
 from apps.listen.routing import websocket_urlpatterns as listen_ws_urlpatterns  # noqa: E402
 from apps.mcp.server import build_http_app  # noqa: E402
+from apps.mcp.server import warm as _warm_mcp  # noqa: E402
 from apps.realtime.channels_auth import RealtimeAuthMiddleware  # noqa: E402
 from apps.realtime.origin import OriginValidator  # noqa: E402
 from apps.realtime.routing import websocket_urlpatterns as realtime_ws_urlpatterns  # noqa: E402
@@ -55,6 +56,9 @@ _MCP_PREFIX = "/api/mcp"
 # Streamable-HTTP ASGI app. path="/" -> the MCP endpoint is the mount
 # root, i.e. /api/mcp/.
 _mcp_app = build_http_app()
+# The REST-route tools are built on first use (apps/mcp/api_tools.py `LazyAPIProvider`);
+# a serving process builds them now, before its first request, as it always has.
+_warm_mcp()
 
 # Each workspace project that serves something gets its OWN MCP server at
 # /api/mcp/projects/<workspace>/<handle>/ — only its tools, the same sign-in

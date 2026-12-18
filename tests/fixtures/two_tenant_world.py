@@ -395,18 +395,47 @@ def b_scoped_tables() -> frozenset[str]:
     return frozenset(m._meta.db_table for m in [Workspace, *direct, *children])
 
 
-def b_snapshot(world: dict, skip: frozenset = frozenset()) -> dict[str, int]:
+def _reach(m, tables: frozenset[str] | None) -> bool:
+    """Can writing `tables` change `m`'s part of the fingerprint? Its own rows only change when its
+    table is written; a child's set also follows its direct parents' B rows, so a write to a parent
+    table counts for the child too. None: every model (the whole fingerprint)."""
+    if tables is None or m._meta.db_table in tables:
+        return True
+    return any(f.many_to_one and f.concrete and f.related_model._meta.db_table in tables for f in m._meta.fields)
+
+
+def b_labels(tables: frozenset[str]) -> frozenset[str]:
+    """The fingerprint's keys `b_snapshot(world, tables=tables)` takes."""
+    direct, children = _b_scoped_models()
+    return frozenset(["workspace", *(m._meta.label for m in [*direct, *children] if _reach(m, tables))])
+
+
+def b_snapshot(world: dict, skip: frozenset = frozenset(), tables: frozenset[str] | None = None) -> dict[str, int]:
     """A fingerprint of everything in tenant B, and of every row anywhere that points at it.
 
     Direct rows: those whose workspace FK names B (or Workspace B itself). Child rows: those
     pointing at a direct B row — wherever they live, so a row CREATED in A that references
-    B's task, project or session changes the fingerprint too."""
+    B's task, project or session changes the fingerprint too.
+
+    `tables`: only the part a request that wrote those tables (and no other) can have changed —
+    the same entries, with the same values, as the whole fingerprint's `b_labels(tables)`. Every
+    direct model's B rows are still read, because a child's rows are found through them."""
     b = WS["b"]
     direct, children = _b_scoped_models()
     out: dict[str, int] = {"workspace": hash(repr(list(Workspace.objects.filter(slug=b).values_list())))}
     b_pks: dict[type, set] = {}
     for m in direct:
         if m._meta.label in skip:
+            continue
+        if not _reach(m, tables):
+            # Not written: only its B pks are needed (for its children), not its fingerprint.
+            if any(c for c in children if _reach(c, tables) and any(
+                    f.many_to_one and f.concrete and f.related_model is m for f in c._meta.fields)):
+                q = models.Q()
+                for f in m._meta.fields:
+                    if f.many_to_one and f.concrete and f.related_model is Workspace:
+                        q |= models.Q(**{f.attname: b})
+                b_pks[m] = {r[0] for r in m.objects.filter(q).values_list()}
             continue
         q = models.Q()
         for f in m._meta.fields:
@@ -416,7 +445,7 @@ def b_snapshot(world: dict, skip: frozenset = frozenset()) -> dict[str, int]:
         b_pks[m] = {r[0] for r in rows}
         out[m._meta.label] = hash(tuple(sorted(map(repr, rows))))
     for m in children:
-        if m._meta.label in skip:
+        if m._meta.label in skip or not _reach(m, tables):
             continue
         q = models.Q()
         for f in m._meta.fields:

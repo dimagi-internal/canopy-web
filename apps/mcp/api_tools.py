@@ -38,14 +38,17 @@ import functools
 import json
 import logging
 import re
+import threading
 from typing import Any
 
 import httpx2
 from asgiref.sync import sync_to_async
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token, get_http_headers
+from fastmcp.server.providers.base import Provider
 from fastmcp.server.providers.openapi import OpenAPIProvider
 from fastmcp.server.providers.openapi.components import OpenAPITool
+from fastmcp.server.providers.wrapped_provider import _WrappedProvider
 from fastmcp.tools.base import ToolResult
 from fastmcp.utilities.openapi.director import RequestDirector
 from mcp.types import ToolAnnotations
@@ -727,7 +730,8 @@ def api_schema() -> dict:
 
     from apps.api.api import api
 
-    schema = json.loads(json.dumps(api.get_openapi_schema(), default=str))
+    # Through JSON is already a copy, so the shared (read-only) document is enough.
+    schema = json.loads(json.dumps(api.shared_openapi_schema(), default=str))
     prefix = get_script_prefix().rstrip("/")
     if prefix:
         schema["paths"] = {
@@ -742,3 +746,52 @@ def build_provider() -> CanopyAPIProvider:
     # Output schemas are not enforced: a route's response model already is, and
     # a mismatch between the two would fail a call the API answered correctly.
     return CanopyAPIProvider(openapi_spec=spec, client=_client(), validate_output=False)
+
+
+class LazyAPIProvider(_WrappedProvider):
+    """`build_provider()`'s provider, built the first time the server asks it for anything.
+
+    Building it is the OpenAPI document plus ~1,000 tools: seconds. Importing
+    `apps.mcp.server` no longer pays that (a test module, a management command, a
+    worker that never lists tools); `config/asgi.py` still builds it before the
+    process serves (`warm()`), so the first `tools/list` does not wait on it. What it
+    serves is exactly what `build_provider()` returns — every call is delegated to it
+    (`_WrappedProvider` with no transform) — and `tests/test_mcp_api_tools.py` holds
+    the two equal.
+
+    The three hooks below answer without building, because the built provider's
+    answers are the base `Provider`'s: it bundles no extension, and it is handed its
+    client (`_client()`), so its lifespan has nothing to open or close."""
+
+    def __init__(self) -> None:
+        Provider.__init__(self)  # not _WrappedProvider's: it takes the inner provider and a transform
+        self._built: CanopyAPIProvider | None = None
+        self._lock = threading.Lock()
+
+    @property
+    def _inner(self) -> CanopyAPIProvider:
+        if self._built is None:
+            with self._lock:
+                if self._built is None:
+                    self._built = build_provider()
+        return self._built
+
+    @property
+    def built(self) -> bool:
+        return self._built is not None
+
+    def warm(self) -> CanopyAPIProvider:
+        """Build now (once per process); the provider that serves."""
+        return self._inner
+
+    def __repr__(self) -> str:
+        return f"LazyAPIProvider(built={self.built})"
+
+    def required_extensions(self):
+        return Provider.required_extensions(self)
+
+    def _extension_runtime(self, available, *, root):
+        return Provider._extension_runtime(self, available, root=root)
+
+    def lifespan(self):
+        return Provider.lifespan(self)

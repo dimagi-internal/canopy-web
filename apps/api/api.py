@@ -5,6 +5,7 @@ All v2 routers register against this. Routers live in
 """
 from __future__ import annotations
 
+import copy
 import inspect
 import logging
 
@@ -47,9 +48,36 @@ class CanopyNinjaAPI(NinjaAPI):
     """
 
     def get_openapi_schema(self, *, path_prefix=None, path_params=None):
-        """Ninja's document with `openapi_doc`'s corrections: no NUL in request text, refusals as problem+json."""
-        schema = super().get_openapi_schema(path_prefix=path_prefix, path_params=path_params)
-        return correct_openapi(schema)
+        """Ninja's document with `openapi_doc`'s corrections: no NUL in request text, refusals as problem+json.
+
+        Built once per process and handed out as a deep copy, so a caller may change its copy."""
+        return _fresh_copy(self.shared_openapi_schema(path_prefix=path_prefix, path_params=path_params))
+
+    def shared_openapi_schema(self, *, path_prefix=None, path_params=None):
+        """The memoized document itself — READ-ONLY; `get_openapi_schema` is the copy to change.
+
+        Building it is ~2.5 s of pydantic JSON-schema work, and nothing in it changes once
+        the routes are registered (all at import, `apps/api/urls.py`): `/api/openapi.json`,
+        the MCP tool list (`apps/mcp/api_tools.py`) and the REST tool-route check all read
+        the same document. The key holds what the document does depend on — the path
+        prefix, which follows the script prefix and URLconf (`FORCE_SCRIPT_NAME`) — and the
+        number of registered operations. Ninja refuses a router added once the URLs are
+        built; the count rebuilds the document if an operation is added to one anyway."""
+        if path_prefix is None:
+            path_prefix = self.get_root_path(path_params or {})
+        key = (path_prefix, self._operation_count())
+        memo = self.__dict__.setdefault("_openapi_memo", {})
+        if key not in memo:
+            memo[key] = correct_openapi(super().get_openapi_schema(path_prefix=path_prefix))
+        return memo[key]
+
+    def _operation_count(self) -> int:
+        """Operations registered so far — the memo's guard against a route added after it was built."""
+        return sum(
+            len(path_view.operations)
+            for bound in self._get_bound_routers()
+            for path_view in bound.path_operations.values()
+        )
 
     def get_openapi_operation_id(self, operation) -> str:
         name = operation.view_func.__name__
@@ -85,6 +113,27 @@ class CanopyNinjaAPI(NinjaAPI):
         }
         self._explicit_ids_cache = explicit
         return explicit
+
+
+_SCALARS = (str, int, float, bool, type(None))
+
+
+def _fresh_copy(node):
+    """`copy.deepcopy` of the OpenAPI document, ~10x faster: its dicts and lists are rebuilt (a
+    dict subclass — Ninja's `OpenAPISchema`, `SecuritySchema` — keeps its class), its scalars are
+    immutable and shared, and anything else is deep-copied."""
+    if type(node) is dict:
+        return {k: _fresh_copy(v) for k, v in node.items()}
+    if type(node) is list:
+        return [_fresh_copy(v) for v in node]
+    if isinstance(node, _SCALARS):
+        return node
+    if isinstance(node, dict):
+        out = copy.copy(node)
+        for k, v in node.items():
+            out[k] = _fresh_copy(v)
+        return out
+    return copy.deepcopy(node)
 
 
 def _app_label(module: str) -> str:
