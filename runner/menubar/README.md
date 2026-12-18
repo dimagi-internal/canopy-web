@@ -27,6 +27,8 @@ status item like any other app.
 - **Right-click → local controls**: Pause/Resume (writes the `PAUSED` sentinel the
   daemon honors), Start/Stop daemon (launchctl), Settings…, Open Supervisor in browser,
   Reload, Open Log, Quit.
+- **View → Reload (⌘R)** reloads the page showing in the window, where you are;
+  **Reload panel (⇧⌘R)** goes back to the home page and re-mints the session.
 - **Settings…** (right-click, and ⌘, in the app menu): opens this runner's own page on
   canopy at its Settings tab — Session runtime (emdash / Claude desktop / Claude CLI),
   pause, sessions, flags — in the panel, which is already signed in. It loads

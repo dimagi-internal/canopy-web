@@ -402,6 +402,16 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = editMenu
+        // View: ⌘R reloads the page in the window, as in any browser. A page that failed
+        // to load says "refresh", and before this menu existed the window had no way to;
+        // the only reload was in the menu-bar icon's right-click menu.
+        let viewItem = NSMenuItem()
+        main.addItem(viewItem)
+        let viewMenu = NSMenu(title: "View")
+        viewMenu.addItem(withTitle: "Reload", action: #selector(reloadPage), keyEquivalent: "r")
+        let home = viewMenu.addItem(withTitle: "Reload panel", action: #selector(reloadPanel), keyEquivalent: "r")
+        home.keyEquivalentModifierMask = [.command, .shift]
+        viewItem.submenu = viewMenu
         NSApp.mainMenu = main
     }
 
@@ -1041,6 +1051,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindo
     }
     @objc func openSupervisor() {
         if let url = URL(string: baseURL() + "/supervisor") { NSWorkspace.shared.open(url) }
+    }
+    // ⌘R: reload the page that is showing, keeping where you are. With nothing loaded
+    // yet, load the home page as the first open does.
+    @objc func reloadPage() {
+        if web.url != nil { web.reload() } else { authenticateThenLoad() }
     }
     @objc func reloadPanel() {
         authenticateThenLoad()  // re-mint the session cookie, then reload the home page
