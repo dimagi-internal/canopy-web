@@ -221,7 +221,9 @@ def test_a_poll_asks_a_persons_computer_only_about_agents_its_owner_can_reach():
     from apps.passkeys.testing import grant_step_up
     from tests.fixtures.keeper_fleet import keeper_fleet_across_workspaces
 
-    box = keeper_fleet_across_workspaces(3, 3, p="r")
+    # Everyone a member of the root as well, as on prod: a role in the agent's workspace
+    # does not make its admin, so membership alone must not keep a pair.
+    box = keeper_fleet_across_workspaces(3, 3, p="r", everyone_in_root=True)
     c = Client()
     c.force_login(box.owner)
     grant_step_up(c)
@@ -236,7 +238,7 @@ def test_a_poll_asks_a_persons_computer_only_about_agents_its_owner_can_reach():
     with mock.patch.object(device_keys, "_runner_serves_agent", spy):
         fast = c.get(url)
     computers = [(r, a) for r, a in asked if r.kind == Runner.COMPUTER]
-    # Each laptop's owner is a member of its own workspace only (and licensed there).
+    # Each laptop's owner administers (and is licensed for) only their own workspace's agents.
     assert computers and all(a.workspace_id == r.workspace_id for r, a in computers)
     with mock.patch.object(ServingFacts, "owner_may_reach", lambda self, owner_id, agent: True):
         slow = c.get(url)
@@ -262,3 +264,28 @@ def test_a_thumbprint_is_the_sdks_whether_or_not_it_was_asked_before():
     assert device_keys.thumbprint(jwk) == device_keys.thumbprint(dict(jwk)) == jwk_thumbprint(jwk)
     with pytest.raises(Exception):
         device_keys.thumbprint({"kty": "EC", "crv": "P-256", "x": "only-x"})
+
+
+def test_a_poll_reads_runner_flags_once_however_many_vaults_serve_a_box():
+    """Every vault attached to a runner asks each attached runner's flags and enrollments
+    (its isolation boundary). They are read once for every vault the poll holds: on prod a
+    poll read them once per runner per vault (8-9 `runnerflag` reads)."""
+    from django.test import Client
+
+    from apps.passkeys.testing import grant_step_up
+    from tests.fixtures.keeper_fleet import keeper_fleet_across_workspaces
+
+    def flag_reads(box):
+        c = Client()
+        c.force_login(box.owner)
+        grant_step_up(c)
+        with CaptureQueriesContext(connection) as q:
+            res = c.get(f"/api/harness/runners/{box.pk}/vault-keeper")
+        assert res.status_code == 200, res.content
+        return sum('FROM "harness_runnerflag"' in x["sql"] for x in q.captured_queries), len(q)
+
+    one = keeper_fleet_across_workspaces(1, 2, p="f", root_vaults=1, layers_on_box=True)
+    four = keeper_fleet_across_workspaces(1, 2, p="g", root_vaults=4, layers_on_box=True)
+    (flags_one, n_one), (flags_four, n_four) = flag_reads(one), flag_reads(four)
+    assert flags_four == flags_one <= 2, (flags_one, flags_four)
+    assert n_four == n_one, (n_one, n_four)

@@ -49,7 +49,8 @@ def keeper_fleet(n: int, *, shared: bool, p: str = "a") -> Runner:
 
 
 def keeper_fleet_across_workspaces(n_ws: int, per_ws: int, *, p: str = "x", rotation_due: bool = False,
-                                   root_vaults: int = 0) -> Runner:
+                                   root_vaults: int = 0, layers_on_box: bool = False,
+                                   everyone_in_root: bool = False) -> Runner:
     """The keeper's poll as prod sees it: one cloud box under a parent workspace keeping
     every agent of `n_ws` child workspaces (`per_ws` each), each workspace with its own
     workspace vault (owners' link, attached to the workspace) the box holds a copy of,
@@ -81,6 +82,8 @@ def keeper_fleet_across_workspaces(n_ws: int, per_ws: int, *, p: str = "x", rota
                 wsvc.ensure_member(ws, owner, WorkspaceMembership.OWNER)
                 user = User.objects.create_user(f"{tag}u", f"{tag}u@dimagi.com", "pw")
                 wsvc.ensure_member(ws, user, WorkspaceMembership.EDITOR)
+                if everyone_in_root:  # prod: people are admins of the root, so hold a role everywhere
+                    wsvc.ensure_member(root, user, WorkspaceMembership.ADMIN)
                 agent = Agent.objects.create(slug=tag, name=tag, workspace=ws, owner=owner,
                                              repo_url=f"git@github.com:dimagi-internal/{tag}.git", zk_kv=1)
                 AgentAdmin.objects.create(agent=agent, user=boss)
@@ -119,11 +122,15 @@ def keeper_fleet_across_workspaces(n_ws: int, per_ws: int, *, p: str = "x", rota
         workspace_vaults.attach(layer, workspace=root, by=boss)
         layer.kv = 1
         layer.save(update_fields=["kv"])
-        VaultKeyWrap.objects.create(vault=layer, kv=1, kind="device", device_key=box_key, wrap={"w": 1})
+        VaultKeyWrap.objects.get_or_create(vault=layer, kv=1, device_key=box_key,
+                                           defaults={"kind": "device", "wrap": {"w": 1}})
+        if layers_on_box:  # also serving the box itself (prod: several vaults attached to a box)
+            workspace_vaults.attach(layer, runner=box, by=boss)
     own = workspace_vaults.create_for_runner(box, by=boss)
     own.kv = 1
     own.save(update_fields=["kv"])
-    VaultKeyWrap.objects.create(vault=own, kv=1, kind="device", device_key=box_key, wrap={"w": 1})
+    VaultKeyWrap.objects.get_or_create(vault=own, kv=1, device_key=box_key,
+                                       defaults={"kind": "device", "wrap": {"w": 1}})
     # A key-rotation campaign under way over every vault, as on prod: each poll asks each
     # vault's live item (what to wrap to, whether to rotate). On prod the items wait for a
     # holder (not due); `rotation_due` makes every vault due, so the keeper rotates each.

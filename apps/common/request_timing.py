@@ -138,7 +138,7 @@ class SlowRequestLogMiddleware:
                     slow_plans.maybe_log(sql, params, took * 1000,
                                          f"{path_template(request.path, request)} {query_shape(sql)}@{sites.get(sql, '')}")
 
-        # One in N requests to the chosen routes runs under cProfile (off by default;
+        # One in N requests to the chosen routes runs under a stack sampler (off by default;
         # apps/common/request_profile.py), so a slow one can say where its CPU went.
         prof = request_profile.start() if request_profile.chosen(request.path) else None
         start, cpu_start = time.perf_counter(), time.thread_time()
@@ -165,7 +165,7 @@ class SlowRequestLogMiddleware:
                 getattr(response, "status_code", "?"),
                 ms, db["n"], db["s"] * 1000, cpu_ms, _repeats(by_shape, site_of),
                 _slowest(spent, shapes, sites),
-                # A profiled request ran slower (cProfile's own cost): a measurement leaves it out.
+                # A profiled request ran slower (the sampler's own cost): a measurement leaves it out.
                 " profiled=1" if prof is not None else "",
             )
             if prof is not None:
