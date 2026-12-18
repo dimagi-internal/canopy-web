@@ -531,7 +531,7 @@ class ShareStateOut(StrictModel):
                                           "classes that agent is given, by slug.")
     teams: list[ShareTeamOut] = Field(default_factory=list,
                                       description="The teams the owner may share it with: those they are in that "
-                                                  "its app reaches (docs/architecture/vault-connections.md).")
+                                                  "its app reaches.")
     server: ShareServerOut = Field(description="canopy-web as a reader of this connection.")
     expires_at: datetime | None = Field(
         default=None, description="When this lend ends and it is disconnected; null when it has no time limit.")

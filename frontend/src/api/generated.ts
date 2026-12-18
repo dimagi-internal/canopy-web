@@ -26312,7 +26312,7 @@ export interface components {
             readonly agent_tools?: readonly components["schemas"]["AgentToolsOut"][];
             /**
              * Teams
-             * @description The teams the owner may share it with: those they are in that its app reaches (docs/architecture/vault-connections.md).
+             * @description The teams the owner may share it with: those they are in that its app reaches.
              */
             readonly teams?: readonly components["schemas"]["ShareTeamOut"][];
             /** @description canopy-web as a reader of this connection. */
