@@ -260,6 +260,9 @@ def test_an_agent_session_points_at_the_agent_move(m):
 #: does not report, each with its reason. Everything else such must appear in
 #: the plan, moved or left behind.
 _NOT_THE_AGENTS = {
+    "connections.ConnectionGrant": "`via_team` is the team a lend came through, not the agent's home: the move "
+                                   "ends grants made outside the destination (`apps/connections/agent_move.py`), "
+                                   "and a lend through a team the agent leaves stops by that field",
     "canopy_sessions.SessionOwnershipEvent": "a session's ownership log, kept in the session's workspace; "
                                              "`agent_slug` names whose child it was",
     "contacts.PersonAccess": "a person's audit of who read them stays where it happened",

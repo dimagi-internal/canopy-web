@@ -39,10 +39,12 @@ from apps.workspaces.links import base_url
 
 from . import call_service, choices, declarations, mcp_catalog, proofs, providers, server_key, services, sharing, temporary, tokens
 from . import recipients as rcpt
-from .models import Connection, ConnectionApp, ConnectionGrant, ConnectionSurfaceShare, TemporaryAccess
+from .models import (Connection, ConnectionApp, ConnectionGrant, ConnectionSurfaceShare, ConnectionTeamShare,
+                     TemporaryAccess)
 from .problems import problem_for, problem_for_call, problem_for_wire
 from .schemas import (
     AgentToolsOut,
+    TeamShareOut,
     ToolClassesIn,
     BrowserSigninOut,
     ConnectionAppIn,
@@ -191,11 +193,19 @@ def _out(conn: Connection, *, usable: bool, viewer, granted_from: str | None = N
 def _concealed(out: ConnectionOut, conn: Connection, viewer) -> ConnectionOut:
     """`out` as `viewer` may read it: an agent it is lent to inside a team `viewer` is not in is
     "an agent elsewhere", never its slug (docs/architecture/teams.md). An agent's admins who are
-    not in the team see that it is lent into one, not to whom."""
+    not in the team see that it is lent into one, not to whom. A team it is shared with that
+    `viewer` is not in is "a team elsewhere", with only how many of its agents wait."""
     in_teams = [g.agent for g in conn.grants.all() if g.agent.workspace.is_team]
-    if not in_teams:
+    if not in_teams and not out.team_shares:
         return out
     mine = workspaces.user_workspace_slugs(viewer)
+    if any(t.team not in mine for t in out.team_shares):
+        out = out.model_copy(update={"team_shares": [
+            t if t.team in mine else TeamShareOut(team=teams.ELSEWHERE, name=f"a team {teams.ELSEWHERE}",
+                                                  waiting_count=t.waiting_count, tool_classes=t.tool_classes)
+            for t in out.team_shares]})
+    if not in_teams:
+        return out
     hidden = {a.slug for a in in_teams if a.workspace_id not in mine}
     if not hidden:
         return out
@@ -248,6 +258,8 @@ def _out_raw(conn: Connection, *, usable: bool, granted_from: str | None = None,
                      [AgentToolsOut(agent=g.agent.slug, tool_classes=list(g.tool_classes or []))
                       for g in sorted(conn.grants.all(), key=lambda g: g.agent.slug)
                       if g.agent_id != conn.agent_id]),
+        team_shares=([] if lent else
+                     [TeamShareOut(**t, waiting_count=len(t["waiting"])) for t in sharing.team_shares(conn)]),
     )
 
 
@@ -598,6 +610,44 @@ def set_grant_tools(request: HttpRequest, connection_id: uuid.UUID, agent: str,
         grant.save(update_fields=["tool_classes"])
         services.record_grant_tools_changed(services.Subject.of(conn), grant.agent, by=request.user,
                                             classes=",".join(classes) or "none")
+    conn = (Connection.objects.select_related("connected_by", "app__workspace", "agent")
+            .prefetch_related(_GRANTS).get(pk=conn.pk))
+    usable = (conn.app.workspace_id in services.readable_workspaces(request.user) if conn.user_id
+              else services.agent_connection_usable(conn))
+    return _out(conn, usable=usable, viewer=request.user)
+
+
+@router.put("/{connection_id}/teams/{team}/tools", response=ConnectionOut,
+            summary="Which MCP tools a team a connection is shared with is given")
+@gate("self", setting=True)
+def set_team_tools(request: HttpRequest, connection_id: uuid.UUID, team: str,
+                   payload: ToolClassesIn) -> ConnectionOut:
+    """Set the classes of the connection's MCP tools that the agents of `team`, which it is shared with, are
+    given: the team share's own (what an agent lent through it later starts with) and each grant made through
+    it now. Needs a viewer who may see the connection, is in the team and administers each of those agents; no
+    passkey, as for one agent (`set_grant_tools`). 404 when it is not shared with `team` or the viewer may not
+    change it, 422 `bad_tool_classes`. Recorded `grant_tools_changed` per agent."""
+    conn = _visible(request, connection_id)
+    ts = ConnectionTeamShare.objects.select_related("team").filter(connection=conn, team_id=team).first()
+    grants = list(ConnectionGrant.objects.select_related("agent__workspace")
+                  .filter(connection=conn, via_team_id=team).exclude(agent_id=conn.agent_id))
+    if (ts is None or team not in workspaces.user_workspace_slugs(request.user)
+            or len(rcpt.administered(request.user, [g.agent for g in grants])) != len(grants)):
+        # One answer for "not shared with it" and "not yours to change", so a team is not confirmed to outsiders.
+        raise HttpError(404, "Not Found")
+    try:
+        classes = mcp_catalog.clean_classes(payload.tool_classes)
+    except ValueError as exc:
+        raise ProblemError(422, "Not tool classes", detail=str(exc), members={"error": "bad_tool_classes"}) from None
+    ts.tool_classes = classes
+    ts.save(update_fields=["tool_classes"])
+    subject = services.Subject.of(conn)
+    for grant in grants:
+        if classes != list(grant.tool_classes or []):
+            grant.tool_classes = classes
+            grant.save(update_fields=["tool_classes"])
+            services.record_grant_tools_changed(subject, grant.agent, by=request.user,
+                                                classes=",".join(classes) or "none")
     conn = (Connection.objects.select_related("connected_by", "app__workspace", "agent")
             .prefetch_related(_GRANTS).get(pk=conn.pk))
     usable = (conn.app.workspace_id in services.readable_workspaces(request.user) if conn.user_id

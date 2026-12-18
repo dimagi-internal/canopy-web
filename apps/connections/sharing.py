@@ -26,11 +26,17 @@ a writer MAC per recipient (§0.4). Here canopy-web checks what it can:
 
 Then the `ConnectionGrant` rows follow the statement, the row is `active`, and
 recipients that no longer qualify are pruned.
+
+A share may also name TEAMS (`ConnectionTeamShare`, docs/architecture/vault-connections.md): a standing intent that
+the team's agents use it. The statement must still list every agent of each such team that the signer
+administers; a team is added only by someone in it who administers all of its agents. An agent that joins
+later waits for the next signed share; one that leaves stops at once (`ConnectionGrant.via_team`).
 """
 from __future__ import annotations
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import F
 
 from apps.agents.credentials import vault_engine, zk_endorse, zk_seal
 from apps.agents.credentials.zk import ZkError
@@ -39,10 +45,11 @@ from apps.common import crypto_policy, crypto_registry
 from apps.harness import canopy_release, device_keys
 from apps.passkeys.models import UserVaultKeyset
 from apps.workspaces import services as workspaces
+from apps.workspaces.models import Workspace
 
 from . import providers, server_key, server_key_rsa, services, tokens, wire, wire_v3
 from . import recipients as rcpt
-from .models import Connection, ConnectionGrant
+from .models import Connection, ConnectionGrant, ConnectionTeamShare
 from .wire import WireError
 
 
@@ -82,6 +89,59 @@ def _choosable(conn: Connection, user) -> list[Agent]:
     mine = workspaces.user_workspace_slugs(user) - {conn.app.workspace_id}
     where = {conn.app.workspace_id} | services.reached_workspaces(conn.app, mine)
     return rcpt.administered(user, Agent.objects.filter(workspace_id__in=where).order_by("slug"))
+
+
+def _choosable_teams(conn: Connection, user) -> list[Workspace]:
+    """The teams `user` may share `conn` with: those they are in that the app reaches (`services.app_reaches`).
+    A team they are not in is never offered, named or hinted at."""
+    if conn.agent_id is not None and not rcpt.owner_agent_usable(conn):
+        return []
+    mine = workspaces.user_workspace_slugs(user)
+    teams = Workspace.objects.filter(slug__in=mine, kind=Workspace.TEAM).order_by("display_name")
+    return [t for t in teams if services.app_reaches(conn.app, t.slug)]
+
+
+def _team_agents(team_slug: str) -> list[Agent]:
+    return list(Agent.objects.filter(workspace_id=team_slug).order_by("slug"))
+
+
+def team_shares(conn: Connection) -> list[dict]:
+    """Each team `conn` is shared with: its agents the stored statement names, the ones it does not yet
+    (`waiting`: they joined since the last share, and get nothing until the owner shares again), and the ones
+    lent through it that have left the team (`left`: no longer handed it). Slugs; callers conceal."""
+    named = set(rcpt.statement_agent_pks(conn.statement))
+    out = []
+    for ts in conn.team_shares.select_related("team").order_by("team__display_name", "team_id"):
+        members = [a for a in _team_agents(ts.team_id) if a.pk != conn.agent_id]
+        left = (ConnectionGrant.objects.filter(connection=conn, via_team_id=ts.team_id)
+                .exclude(agent__workspace_id=ts.team_id).select_related("agent").order_by("agent__slug"))
+        out.append({"team": ts.team_id, "name": ts.team.display_name,
+                    "agents": [a.slug for a in members if a.pk in named],
+                    "waiting": [a.slug for a in members if a.pk not in named],
+                    "left": [g.agent.slug for g in left],
+                    "tool_classes": list(ts.tool_classes or [])})
+    return out
+
+
+def _team_choices(conn: Connection, user) -> list[dict]:
+    """What the share screen offers as teams: each the signer may share with, by agent id (the statement's
+    currency), with whether it is shared now and what is waiting or has left."""
+    shared = {ts.team_id: ts for ts in conn.team_shares.all()}
+    named = set(rcpt.statement_agent_pks(conn.statement))
+    left = {}
+    for g in (ConnectionGrant.objects.filter(connection=conn, via_team__isnull=False)
+              .exclude(agent__workspace_id=F("via_team_id"))):
+        left.setdefault(g.via_team_id, []).append(str(g.agent_id))
+    out = []
+    for t in _choosable_teams(conn, user):
+        members = [a for a in _team_agents(t.slug) if a.pk != conn.agent_id]
+        ts = shared.get(t.slug)
+        out.append({"slug": t.slug, "name": t.display_name, "agents": [_agent_out(a) for a in members],
+                    "shared": ts is not None,
+                    "tool_classes": list(ts.tool_classes) if ts is not None else ["read"],
+                    "waiting": [str(a.pk) for a in members if ts is not None and a.pk not in named],
+                    "left": left.get(t.slug, [])})
+    return out
 
 
 def _agent_out(agent: Agent) -> dict:
@@ -159,6 +219,10 @@ def share_state(conn: Connection, user) -> dict:
         "owner": tokens._owner(conn),
         "candidates": candidates, "endorsements": endorsements,
         "agents": [_agent_out(a) for a in agents],
+        "teams": _team_choices(conn, user),
+        "agent_tools": [{"agent": g.agent.slug, "tool_classes": list(g.tool_classes or [])}
+                        for g in conn.grants.select_related("agent").order_by("agent__slug")
+                        if g.agent_id != conn.agent_id],
         "server": server_state(conn),
         "expires_at": conn.expires_at, "owner_turns_only": conn.owner_turns_only,
         "owner_rsa": rcpt.owner_rsa(conn), "statement_v": statement_v(conn),
@@ -245,6 +309,37 @@ def _check_agents(conn: Connection, user, agent_pks: list[int]) -> None:
             raise WireError(422, "agent_outside_workspace",
                             f"{found[pk].slug} is not in the workspace whose app made this connection, "
                             "or in one below it that connects with that app.")
+
+
+def _check_teams(conn: Connection, user, team_slugs: list[str], agent_pks: list[int]) -> list[Workspace]:
+    """The teams a share names, checked: each one the signer may share with (`_choosable_teams`; 403
+    `not_in_team` otherwise, one answer whether or not it exists); a team newly added only by someone who
+    administers every agent of it (403 `not_an_admin`); and the statement lists every agent of each team
+    that the signer administers (422 `team_agent_missing`)."""
+    wanted = list(dict.fromkeys(team_slugs))
+    if not wanted:
+        return []
+    allowed = {t.slug: t for t in _choosable_teams(conn, user)}
+    for slug in wanted:
+        if slug not in allowed:
+            raise WireError(403, "not_in_team", "You can share only with a team you are in that uses this "
+                                                "connection's app.")
+    kept = set(conn.team_shares.values_list("team_id", flat=True))
+    listed = set(agent_pks)
+    for slug in wanted:
+        members = [a for a in _team_agents(slug) if a.pk != conn.agent_id]
+        mine = {a.pk for a in rcpt.administered(user, members)}
+        if slug not in kept:
+            others = sorted(a.slug for a in members if a.pk not in mine)
+            if others:
+                raise WireError(403, "not_an_admin", f"You can share with {allowed[slug].display_name} only if you "
+                                                     f"administer all of its agents; you don't administer "
+                                                     f"{', '.join(others)}.")
+        missing = sorted(a.slug for a in members if a.pk in mine and a.pk not in listed)
+        if missing:
+            raise WireError(422, "team_agent_missing", f"Sharing with {allowed[slug].display_name} lends it to all "
+                                                       f"of its agents; the statement leaves out {', '.join(missing)}.")
+    return [allowed[s] for s in wanted]
 
 
 def _check_machines(conn: Connection, user, jkts: list[str], *, v3: bool = False) -> None:
@@ -352,7 +447,7 @@ def _check_statement(conn: Connection, ks: UserVaultKeyset, statement: dict, sig
 
 
 def share(conn: Connection, *, user, statement: dict, sig: str, by_jkt: str, sealed: str, sealed_sig,
-          access_sealed: str | None = None, access_sig=None, expect: str) -> Connection:
+          access_sealed: str | None = None, access_sig=None, expect: str, teams: list[str] | None = None) -> Connection:
     """Store the owner's signed statement and the envelope their browser sealed to
     it; the row becomes `active`. Every refusal is a `WireError` (contract §0.6
     route 4). A v3 statement (connections v3) comes with `zks3` envelopes and v3 writer
@@ -369,6 +464,8 @@ def share(conn: Connection, *, user, statement: dict, sig: str, by_jkt: str, sea
         named = _check_canopy_web_v3(conn, statement) if v3 else _check_canopy_web(conn, statement)
         agent_pks = [int(a) for a in statement["agents"]]
         _check_agents(conn, user, agent_pks)
+        # None: a share that does not speak of teams (a reconnect's automatic re-share) leaves them as they are.
+        chosen_teams = None if teams is None else _check_teams(conn, user, teams, agent_pks)
         _check_machines(conn, user, statement["my_computers"], v3=v3)
         if conn.agent_id is not None and conn.agent_id not in agent_pks:
             raise WireError(422, "statement_missing_owner_agent",
@@ -408,6 +505,7 @@ def share(conn: Connection, *, user, statement: dict, sig: str, by_jkt: str, sea
         conn.state = Connection.ACTIVE
         conn.owner_endorsements = rcpt.snapshot_owner_endorsements(conn)
         conn.save()
+        teams_added, teams_removed = ([], []) if chosen_teams is None else _follow_teams(conn, chosen_teams, by=user)
         added, removed = _follow_statement(conn, agent_pks, by=user)
         # The machines it now allows that hold no copy wait for a box that does.
         services.ring_keepers(conn)
@@ -417,6 +515,10 @@ def share(conn: Connection, *, user, statement: dict, sig: str, by_jkt: str, sea
         services.record_granted(subject, agent, by=user)
     for agent in removed:
         services.record_grant_revoked(subject, agent, by=user)
+    for team in teams_added:
+        services.record_team_share(subject, team, "team_shared", by=user)
+    for team in teams_removed:
+        services.record_team_share(subject, team, "team_unshared", by=user)
     services.record(subject, "shared", by=user, version=statement["version"],
                     summary=f"{conn.owner_label} shared {conn.provider} ({conn.account_label}), "
                             f"version {statement['version']}")
@@ -523,8 +625,35 @@ def _follow_statement(conn: Connection, agent_pks: list[int], *, by) -> tuple[li
     have = {g.agent_id: g for g in conn.grants.select_related("agent__workspace")}
     removed = [have[pk].agent for pk in sorted(set(have) - want)]
     ConnectionGrant.objects.filter(connection=conn, agent_id__in=[a.pk for a in removed]).delete()
+    # An agent in a team the connection is shared with is lent through that team (`via_team`), and starts with
+    # what the team share gives; any other agent is lent on its own.
+    shares = {ts.team_id: ts for ts in conn.team_shares.all()}
+    # A signed share that still names an agent which left its team lends it on its own from now on: the
+    # owner's browser keeps such an agent only when they chose it themselves.
+    for pk in sorted(want & set(have)):
+        g = have[pk]
+        via = g.agent.workspace_id if g.agent.workspace_id in shares else None
+        if g.via_team_id != via:
+            g.via_team_id = via
+            g.save(update_fields=["via_team"])
     added = []
     for agent in Agent.objects.filter(pk__in=want - set(have)).order_by("slug"):
-        ConnectionGrant.objects.create(connection=conn, agent=agent, granted_by=by)
+        ts = shares.get(agent.workspace_id)
+        ConnectionGrant.objects.create(connection=conn, agent=agent, granted_by=by,
+                                       via_team_id=ts.team_id if ts else None,
+                                       **({"tool_classes": list(ts.tool_classes)} if ts else {}))
         added.append(agent)
+    return added, removed
+
+
+def _follow_teams(conn: Connection, chosen: list[Workspace], *, by) -> tuple[list[Workspace], list[Workspace]]:
+    """Make the `ConnectionTeamShare` rows the share's teams. Returns `(added, removed)` teams."""
+    want = {t.slug: t for t in chosen}
+    have = {ts.team_id: ts for ts in conn.team_shares.select_related("team")}
+    removed = [have[s].team for s in sorted(set(have) - set(want))]
+    ConnectionTeamShare.objects.filter(connection=conn, team_id__in=[t.slug for t in removed]).delete()
+    added = []
+    for slug in sorted(set(want) - set(have)):
+        ConnectionTeamShare.objects.create(connection=conn, team=want[slug], added_by=by)
+        added.append(want[slug])
     return added, removed

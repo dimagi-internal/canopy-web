@@ -293,10 +293,36 @@ class ConnectionGrant(models.Model):
     # The classes of the connection's MCP tools this agent is given (`mcp_catalog.CLASSES`): a guardrail the
     # harness enforces, not a wall (the token's scopes are that). docs/architecture/vault-connections.md.
     tool_classes = models.JSONField(default=default_tool_classes, blank=True)
+    # The team this lend came from (`ConnectionTeamShare`), or null for an agent named on its own. While set, the
+    # grant is in force only while the agent is still in that team (`recipients._in_force`).
+    via_team = models.ForeignKey("workspaces.Workspace", null=True, blank=True, on_delete=models.SET_NULL,
+                                 related_name="+")
 
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["connection", "agent"], name="connectiongrant_unique"),
+        ]
+
+
+class ConnectionTeamShare(models.Model):
+    """A connection shared with a team: a standing intent that every agent of the team may use it.
+
+    canopy-web never hands the connection to an agent on this row alone. The owner's signed statement still
+    names each agent, so an agent that joins the team later is listed as waiting until the owner shares again
+    with their passkey (docs/architecture/vault-connections.md). An agent that leaves the team stops at once
+    (`ConnectionGrant.via_team`)."""
+
+    connection = models.ForeignKey(Connection, on_delete=models.CASCADE, related_name="team_shares")
+    team = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="+")
+    added_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                 related_name="+")
+    # What the team's agents are given when they are added through it (`ConnectionGrant.tool_classes`).
+    tool_classes = models.JSONField(default=default_tool_classes, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["connection", "team"], name="connectionteamshare_unique"),
         ]
 
 

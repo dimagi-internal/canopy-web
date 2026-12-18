@@ -32,7 +32,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.agents import access
@@ -45,7 +45,7 @@ from apps.harness.routing import ServingFacts
 from apps.passkeys.models import UserVaultKeyset
 
 from . import server_key, server_key_rsa, wire, wire_v3
-from .models import Connection
+from .models import Connection, ConnectionGrant
 
 Recipient = tuple[str, str, dict]
 
@@ -127,10 +127,20 @@ def _in_force(conn: Connection, pks) -> list[Agent]:
 
     found = list(Agent.objects.filter(pk__in=set(pks)).order_by("pk"))
     reached = services.reached_workspaces(conn.app, {a.workspace_id for a in found})
-    agents = [a for a in found if a.workspace_id in reached]
+    left = _left_their_team(conn, [a.pk for a in found])
+    agents = [a for a in found if a.workspace_id in reached and a.pk not in left]
     if conn.agent_id is not None or not agents:
         return agents
     return administered(conn.user, agents)
+
+
+def _left_their_team(conn: Connection, pks) -> set[int]:
+    """Those of `pks` lent `conn` through a team (`ConnectionGrant.via_team`) they are no longer in: such a grant
+    stops at once, before anyone signs again (docs/architecture/vault-connections.md)."""
+    if not pks:
+        return set()
+    return set(ConnectionGrant.objects.filter(connection=conn, agent_id__in=pks, via_team__isnull=False)
+               .exclude(agent__workspace_id=F("via_team_id")).values_list("agent_id", flat=True))
 
 
 def administered(user, agents) -> list[Agent]:
@@ -161,6 +171,10 @@ def lent_in_force(agent: Agent, conns) -> set:
 
     conns = [c for c in conns if str(agent.pk) in (c.statement or {}).get("agents", [])
              and owner_agent_usable(c) and services.app_reaches(c.app, agent.workspace_id)]
+    if conns:
+        left = set(ConnectionGrant.objects.filter(connection__in=conns, agent=agent, via_team__isnull=False)
+                   .exclude(via_team_id=agent.workspace_id).values_list("connection_id", flat=True))
+        conns = [c for c in conns if c.pk not in left]
     people = {c.user_id: c.user for c in conns if c.user_id is not None}
     standings = access.Standings(list(people.values()), [agent]) if people else None
     return {c.pk for c in conns if c.user_id is None or standings.is_admin(c.user, agent)}

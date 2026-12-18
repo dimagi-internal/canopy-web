@@ -16,6 +16,7 @@ import {
 } from '@/api/connections'
 import { Badge, Button } from 'canopy-ui/ui'
 import { scopedPath } from '@/lib/scopedLinks'
+import { presetOf, TOOL_PRESETS } from '@/connections/toolPresets'
 
 /**
  * Connect the services canopy acts on for you: one section per provider the API
@@ -415,6 +416,8 @@ function Sharing({ c, returnTo, canChange = true, onChanged, owner }: {
   return (
     <div className="space-y-0.5 text-[12px] text-muted-foreground">
       {agents.length > 0 && <p>Lent to: {agents.join(', ')}</p>}
+      {(c.team_shares ?? []).length > 0 && <p>Shared with: {(c.team_shares ?? []).map((t) => t.name).join(', ')}</p>}
+      <TeamsWaiting c={c} href={href} canChange={canChange} />
       <LentTools c={c} onChanged={onChanged} />
       {machines.length > 0 && (
         <p>Used on your computers: {machines.map((m) => `${m.name || 'Unnamed computer'} (${m.fingerprint})`).join(', ')}</p>
@@ -447,18 +450,21 @@ function Sharing({ c, returnTo, canChange = true, onChanged, owner }: {
   )
 }
 
-/** What a lent agent may do with the account's MCP tools in its turns, as the presets the API's tool classes make
- *  (`read`, `change`, `delete`, `reach`: reach is anything that reaches a person, such as sending or sharing). */
-export const TOOL_PRESETS: readonly { label: string; classes: readonly string[] }[] = [
-  { label: 'Read only', classes: ['read'] },
-  { label: 'Read and change', classes: ['read', 'change'] },
-  { label: 'Everything except sending or sharing', classes: ['read', 'change', 'delete'] },
-  { label: 'Everything', classes: ['read', 'change', 'delete', 'reach'] },
-]
+/** How many agents joined a team it is shared with since it was last shared: they get nothing until someone with
+ *  the owner's passkey shares again (docs/architecture/vault-connections.md). Also said on the agent's Accounts tab. */
+export function waitingWords(c: Pick<ConnectionOut, 'team_shares'>): string {
+  const n = (c.team_shares ?? []).reduce((sum, t) => sum + (t.waiting_count ?? 0), 0)
+  return n === 0 ? '' : `${n} new ${n === 1 ? 'agent' : 'agents'} waiting`
+}
 
-function presetOf(classes: readonly string[]): number {
-  const key = [...classes].sort().join(',')
-  return TOOL_PRESETS.findIndex((p) => [...p.classes].sort().join(',') === key)
+function TeamsWaiting({ c, href, canChange }: { c: ConnectionOut; href: string; canChange: boolean }) {
+  const words = waitingWords(c)
+  if (!words) return null
+  return (
+    <p data-testid="team-waiting" className="text-warning">
+      {words}{canChange && <> — <Link to={href} className={shareLink}>Share</Link></>}
+    </p>
+  )
 }
 
 /** Per lent agent, what it may do with this account's tools (`agent_tools`, only for a provider with MCP tools).
