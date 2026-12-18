@@ -57,6 +57,7 @@ cd frontend && npm run gen:api                   # regenerate TS types (backend 
 - **A queue failure ejects the PR and disarms auto-merge** (checks green, `autoMergeRequest: null`): read `gh run view <queue-run> --log-failed`, then re-arm with `gh pr merge <n> --auto` → `docs/architecture/deploy.md` § CI and merging.
 - **`Browser suite (chat)` (queue only, required) retries a failed test once: a flaky test never blocks, one failing every attempt does.** Flakes become `flaky-test` issues; `@quarantine` parks one while it is fixed → `docs/architecture/testing.md` § Browser suite.
 - **Confirm what deployed** — deploys aren't ordered by commit: `gh run list --workflow="Deploy to Labs (AWS)" --limit 3 --json headSha,conclusion`, then check the feature is live → `docs/architecture/deploy.md`.
+- **This repo is public: no customer, partner or person names, no PII and no secrets in commits, branch names, PR titles or bodies** (GitHub keeps every edit of a PR's text). Describe a security fix's bug class, never a working exploit.
 - **Bump the version when you change published package source** (`frontend/packages/{canopy-ui,canopy-client}/src`, `sdk/python/src`; a required check fails without it, merging publishes). Never scope the npm names (`@canopy` is someone else's) → `docs/architecture/embedding-internals.md`.
 
 ## Key URLs
