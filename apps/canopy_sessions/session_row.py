@@ -6,6 +6,7 @@ import uuid
 
 from django.db.models import Prefetch, prefetch_related_objects
 
+from apps.agents import app_entries
 from apps.agents.models import Agent
 from apps.common import redact
 from apps.harness import claim_payload, clis, machine_names, provenance, sensitivity, whose_machine
@@ -272,6 +273,9 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
             else ((binding.session_key if (binding and binding.session_key) else "") or session.title)
         ),
         "status": session.status,
+        # The workspace app this conversation belongs to ("<workspace>/<key>"): stamped by the
+        # server when canopy's own panel on that app's page started it, "" otherwise.
+        "workspace_app": app_entries.session_app(session),
         "content_deleted_at": session.content_deleted_at,
         "opening": transcript_read.opening_of(session),
         "origin_resource": session.origin_resource,

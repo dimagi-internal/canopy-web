@@ -585,6 +585,10 @@ class SessionOut(Schema):
     project: str
     workspace: str
     title: str
+    #: The workspace app this conversation belongs to, `"<workspace>/<key>"`: stamped by the
+    #: server (never the body) when canopy's own panel on that app's page started it, and it
+    #: selects the agent's entry for that app. "" for every other conversation.
+    workspace_app: str = ""
     #: The start of the first thing the person typed — what a widget names a
     #: conversation by, since its title is canopy's (`transcript_read.opening_of`).
     #: Empty on a single-session read, which does not annotate it.
