@@ -29970,6 +29970,16 @@ export interface components {
             readonly canopy_session_id?: string | null;
             /** Canopy Session Url */
             readonly canopy_session_url?: string | null;
+            /**
+             * Profile
+             * @default
+             */
+            readonly profile: string;
+            /**
+             * Workspace App
+             * @default
+             */
+            readonly workspace_app: string;
             /** Result Note */
             readonly result_note: string;
             /**
@@ -54143,6 +54153,16 @@ export interface components {
             readonly canopy_session_id?: string | null;
             /** Canopy Session Url */
             readonly canopy_session_url?: string | null;
+            /**
+             * Profile
+             * @default
+             */
+            readonly profile: string;
+            /**
+             * Workspace App
+             * @default
+             */
+            readonly workspace_app: string;
             /** Result Note */
             readonly result_note: string;
             /**
@@ -55176,6 +55196,16 @@ export interface components {
             readonly canopy_session_id?: string | null;
             /** Canopy Session Url */
             readonly canopy_session_url?: string | null;
+            /**
+             * Profile
+             * @default
+             */
+            readonly profile: string;
+            /**
+             * Workspace App
+             * @default
+             */
+            readonly workspace_app: string;
             /** Result Note */
             readonly result_note: string;
             /**
@@ -57698,6 +57728,11 @@ export interface components {
             /** Title */
             readonly title: string;
             /**
+             * Workspace App
+             * @default
+             */
+            readonly workspace_app: string;
+            /**
              * Opening
              * @default
              */
@@ -59551,6 +59586,11 @@ export interface components {
             readonly workspace: string;
             /** Title */
             readonly title: string;
+            /**
+             * Workspace App
+             * @default
+             */
+            readonly workspace_app: string;
             /**
              * Opening
              * @default
