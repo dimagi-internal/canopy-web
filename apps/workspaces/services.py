@@ -834,14 +834,44 @@ def effective_memberships(ws, *, include_guests: bool = False) -> list[Workspace
     is nothing here to change or remove, the grant lives on the ancestor. Direct
     rows carry `inherited = False`.
     """
-    ws = ws if hasattr(ws, "pk") else Workspace.objects.get(slug=ws)
-    return effective_memberships_of([ws], include_guests=include_guests)[ws.pk]
+    slug = ws.pk if hasattr(ws, "pk") else ws
+    got = effective_memberships_of([ws], include_guests=include_guests)
+    if slug not in got:
+        raise Workspace.DoesNotExist(f"no workspace {slug!r}")
+    return got[slug]
+
+
+#: What an effective-members answer is read from: the tree, its rows, and their people.
+_EFFECTIVE_TABLES = request_memo.WORKSPACE_TABLES | {"auth_user"}
 
 
 def effective_memberships_of(workspaces, *, include_guests: bool = False) -> dict[str, list[WorkspaceMembership]]:
     """`effective_memberships` of each of `workspaces` (Workspace rows or slugs; a slug
     that names none is left out), by slug: one read of their direct rows and one of every
-    ancestor's, for all of them, not a few per workspace."""
+    ancestor's, for all of them, not a few per workspace.
+
+    Kept per workspace for the request (`request_memo`): a session read asks the members
+    of its workspace from several legs (`audience` — its members, the agent's owners),
+    and an agent's admins ask it again; each was a workspace read and two membership
+    reads (prod: 8 membership and 5 workspace reads on one session detail). Each caller
+    gets its own list; the rows in it are shared, so treat them as read-only."""
+    out: dict[str, list[WorkspaceMembership]] = {}
+    todo = []
+    for w in workspaces:
+        slug = w.pk if hasattr(w, "pk") else w
+        kept = request_memo.lookup(("effective", slug, include_guests), tables=_EFFECTIVE_TABLES)
+        if kept is request_memo.MISSING:
+            todo.append(w)
+        else:
+            out[slug] = list(kept)
+    if todo:
+        for slug, rows in _read_effective_memberships(todo, include_guests=include_guests).items():
+            request_memo.store(("effective", slug, include_guests), rows, tables=_EFFECTIVE_TABLES)
+            out[slug] = list(rows)
+    return out
+
+
+def _read_effective_memberships(workspaces, *, include_guests: bool) -> dict[str, list[WorkspaceMembership]]:
     given = list(workspaces)
     wss = {w.pk: w for w in given if hasattr(w, "pk")}
     slugs = [w for w in given if not hasattr(w, "pk") and w not in wss]
