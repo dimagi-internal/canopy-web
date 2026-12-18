@@ -135,19 +135,20 @@ def list_sessions(
     #     SESSION_STALE_AFTER. Computed here, never stored, so it reverses itself
     #     the moment the task is reported again. Web sessions are exempt — they
     #     have no runner to be seen by, so only an explicit archive ends them.
-    rows = _filtered_sessions(
-        request, state=state, source=source, opp_slug=opp_slug, opp_run_id=opp_run_id,
-        origin_key=origin_key, embed_app=embed_app, resource=resource,
-        page_path=page_path, session_key=session_key, q=q, repo=repo,
-        branch=branch, pr=pr, since=since, until=until, runner=runner, of_user=of_user,
-        slack_channel=slack_channel, agent=agent,
-        lineage=LineageFilter(parent_session=parent_session, parent_turn=parent_turn,
-                              ownership=ownership or "", handoff_to=handoff_to,
-                              reap_state=reap_state or "", orphaned=orphaned,
-                              handoff_stale=handoff_stale),
-    ).order_by("-created_at")
-
-    return _rows_out(_ranked(rows, request.user, reply=reply)[: clamp_limit(limit)], request.user, reply=reply)
+    with access.read_once():  # a read: the caller's rule is built once for the list and its marks
+        rows = _filtered_sessions(
+            request, state=state, source=source, opp_slug=opp_slug, opp_run_id=opp_run_id,
+            origin_key=origin_key, embed_app=embed_app, resource=resource,
+            page_path=page_path, session_key=session_key, q=q, repo=repo,
+            branch=branch, pr=pr, since=since, until=until, runner=runner, of_user=of_user,
+            slack_channel=slack_channel, agent=agent,
+            lineage=LineageFilter(parent_session=parent_session, parent_turn=parent_turn,
+                                  ownership=ownership or "", handoff_to=handoff_to,
+                                  reap_state=reap_state or "", orphaned=orphaned,
+                                  handoff_stale=handoff_stale),
+        ).order_by("-created_at")
+        return _rows_out(_ranked(rows, request.user, reply=reply)[: clamp_limit(limit)], request.user,
+                         reply=reply)
 
 
 def _ranked(rows, viewer, *, reply: bool) -> list:

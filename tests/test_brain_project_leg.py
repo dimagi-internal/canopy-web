@@ -59,6 +59,22 @@ def test_it_is_scrubbed_for_the_leg_and_not_for_the_people_who_were_in_it(w):
     assert str(s.pk) in {r["id"] for r in listed} and SECRET not in json.dumps(listed)
 
 
+def test_a_list_builds_the_leg_once_for_its_rule_and_its_brain_only_marks(w, monkeypatch):
+    """Building the leg reads every live consent, every workspace and the consenting people's roles
+    and judges them in Python (prod: ~100 ms). The list asks it for its read rule and again for which
+    rows are read only through it: one build serves both, and the reader still gets the row scrubbed."""
+    from apps.brain import readers
+
+    builds = []
+    real = readers.project_q
+    monkeypatch.setattr(readers, "project_q", lambda user: builds.append(user.pk) or real(user))
+    for path in ("/api/me/sessions/?state=all", "/api/canopy-sessions/?state=all"):
+        builds.clear()
+        listed = client(w["reader"]).get(path).json()
+        assert str(w["session"].pk) in {r["id"] for r in listed} and SECRET not in json.dumps(listed)
+        assert builds == [w["reader"].pk], (path, builds)
+
+
 def test_a_read_through_the_leg_is_recorded_once_per_reader_and_session_with_ids_only(w):
     client(w["reader"]).get(f"/api/canopy-sessions/{w['session'].pk}")
     client(w["reader"]).get(f"/api/canopy-sessions/{w['session'].pk}")
