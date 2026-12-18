@@ -1,7 +1,21 @@
 import { test, expect, type Page } from '@playwright/test'
 
-const acted = (page: Page) =>
-  page.waitForResponse((r) => /\/tasks\/[^/]+\/actions$/.test(r.url()) && r.request().method() === 'POST')
+import { seededTitle } from './fixtures'
+
+// An agent's pages, against the seed (e2e/seed.py): Echo has project P1 "Connect stories"
+// with two of its five tasks; Ada has three open asks. Tasks are found by title, never by
+// key: keys are numbered per workspace as the seed creates them.
+
+// A task's row, by its exact title (a seeded copy's title extends the original's).
+const row = (page: Page, title: string) =>
+  page.locator('[data-task]').filter({ has: page.getByText(title, { exact: true }) })
+
+async function peek(page: Page, title: string) {
+  await row(page, title).getByRole('button', { name: title, exact: true }).click()
+  const panel = page.getByTestId('task-peek')
+  await expect(panel.getByRole('heading', { level: 1, name: title })).toBeVisible()
+  return panel
+}
 
 test('agents list shows the Echo agent', async ({ page }) => {
   await page.goto('/w/dimagi/agents')
@@ -14,57 +28,39 @@ test('legacy /agents redirects to the active workspace', async ({ page }) => {
   await expect(page.getByText('Echo').first()).toBeVisible()
 })
 
-test('workspace rail exposes the sections', async ({ page }) => {
+test("an agent's rail links its sections", async ({ page }) => {
   await page.goto('/w/dimagi/agents/echo')
-  for (const section of ['projects', 'tasks', 'turns', 'schedules', 'skills']) {
+  for (const section of ['overview', 'projects', 'tasks', 'turns', 'triggers', 'skills', 'settings']) {
     await expect(page.locator(`a[href$="/agents/echo/${section}"]`)).toBeVisible()
   }
 })
 
-test('an agent opens on Projects', async ({ page }) => {
+test('an agent opens on its overview', async ({ page }) => {
   await page.goto('/w/dimagi/agents/echo')
-  await expect(page).toHaveURL(/\/agents\/echo\/projects$/)
-  await expect(page.getByTestId('project-row-P1')).toContainText('Connect stories')
+  await expect(page).toHaveURL(/\/agents\/echo\/overview$/)
+  await expect(page.getByRole('button', { name: 'Ask Echo' }).first()).toBeVisible()
+  await expect(page.getByText('Nothing from Echo is waiting on you.')).toBeVisible()
 })
 
-test('a project page shows its tasks and the links the agent recorded', async ({ page }) => {
+test("a project page shows that project's tasks", async ({ page }) => {
   await page.goto('/w/dimagi/agents/echo/projects/P1')
-  await expect(page.getByTestId('task-t3')).toBeVisible()
-  await expect(page.getByTestId('task-t4')).toBeVisible()
-  await expect(page.getByTestId('task-t1')).toHaveCount(0) // a one-off, not in P1
-  await page.getByTestId('project-links').locator('summary').click()
-  await expect(page.getByText('Demo story RUWOYD')).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: 'Connect stories' })).toBeVisible()
+  await expect(page.getByText('PRIDE cholera story')).toBeVisible()
+  await expect(page.getByText('Ideas backlog upkeep')).toBeVisible()
+  await expect(page.getByText('ZEGCAWIS polio AFP story')).toHaveCount(0) // a one-off, not in P1
 })
 
 test('old addresses land on their successors', async ({ page }) => {
-  await page.goto('/w/dimagi/agents/echo/inbox')
-  await expect(page).toHaveURL(/\/agents\/echo\/tasks\?waiting=me$/)
   await page.goto('/w/dimagi/agents/echo/work-products')
   await expect(page).toHaveURL(/\/agents\/echo\/projects$/)
   await page.goto('/w/dimagi/agents/echo/work')
-  await expect(page).toHaveURL(/\/agents\/echo\/tasks$/)
-})
-
-test('Waiting on you shows open asks, actionable on the card', async ({ page }) => {
-  await page.goto('/w/dimagi/agents/ada/tasks?waiting=me')
-  await expect(page.getByTestId('filter-waiting')).toHaveAttribute('aria-pressed', 'true')
-  const card = page.getByTestId('task-fa-hal-inbox')
-  await expect(card).toContainText('hal: discard 81 junk/stale unread emails')
-  await expect(card.getByRole('button', { name: /^Approve/ })).toBeVisible()
-  await expect(card.getByRole('button', { name: 'Decline' })).toBeVisible()
-})
-
-test('an agent with nothing waiting shows none of its other tasks there', async ({ page }) => {
-  // echo's tasks are owned by people canopy does not know and ask nothing, so
-  // none of them waits on the e2e user.
-  await page.goto('/w/dimagi/agents/echo/tasks?waiting=me')
-  await expect(page.getByTestId('filter-waiting')).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByTestId('task-t4')).toHaveCount(0)
+  await expect(page).toHaveURL(/\/agents\/echo\/tasks/)
+  await page.goto('/w/dimagi/agents/echo/syncs')
+  await expect(page).toHaveURL(/\/agents\/echo\/turns#status-reports$/)
 })
 
 test('status reports list the sync with its self-grades', async ({ page }) => {
-  await page.goto('/w/dimagi/agents/echo/syncs')
-  await expect(page).toHaveURL(/\/agents\/echo\/turns#status-reports$/)
+  await page.goto('/w/dimagi/agents/echo/turns#status-reports')
   await expect(page.getByText('Manager sync 1')).toBeVisible()
   await expect(page.getByText(/C\+/)).toBeVisible()
 })
@@ -74,65 +70,54 @@ test('skills section lists the catalog', async ({ page }) => {
   await expect(page.getByText('email-communicator')).toBeVisible()
 })
 
-test('task board groups by who has the ball, with context + queue badge', async ({ page }) => {
+test('Waiting on you lists the asks waiting on you, and nothing else', async ({ page }) => {
+  await page.goto('/w/dimagi/agents/ada/tasks?waiting=me')
+  await expect(row(page, 'hal: discard 81 junk/stale unread emails')).toContainText('Decide')
+  await expect(row(page, 'hal: should the 81 be archived or deleted?')).toContainText('Question')
+  // Echo's tasks ask nothing, so none of them waits on the e2e user.
+  await page.goto('/w/dimagi/agents/echo/tasks?waiting=me')
+  await expect(page.getByRole('tab', { name: /^Waiting on you/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: /^Waiting on you/ })).toHaveText(/0$/)
+  await expect(row(page, 'PRIDE cholera story')).toHaveCount(0)
+})
+
+test('the task table lists open tasks with their project; Done lists finished ones', async ({ page }) => {
   await page.goto('/w/dimagi/agents/echo/tasks')
-  for (const label of ['Suggested', 'Waiting on a human', 'Echo working']) {
-    await expect(page.getByText(label, { exact: false }).first()).toBeVisible()
+  for (const title of ['ZEGCAWIS polio AFP story', 'Brand-voice loop', 'PRIDE cholera story', 'Ideas backlog upkeep']) {
+    await expect(row(page, title)).toBeVisible()
   }
-  await expect(page.getByTestId('task-t1')).toHaveAttribute('data-status', 'suggested')
-  await expect(page.getByTestId('task-t3')).toHaveAttribute('data-status', 'in_progress')
-  await expect(page.getByText(/Strong near-miss/)).toBeVisible() // rationale on the card
-  await expect(page.getByText(/queued for Echo/i)).toBeVisible() // the seeded pending action
-})
-
-test('Done shows finished tasks with their recorded result', async ({ page }) => {
+  await expect(row(page, 'PRIDE cholera story')).toContainText('Connect stories')
+  await expect(row(page, 'Agent workspace shipped')).toHaveCount(0)
   await page.goto('/w/dimagi/agents/echo/tasks?view=done')
-  const card = page.getByTestId('task-t5') // done, with a seeded applied action
-  await expect(card.getByTestId('task-last-activity')).toContainText('Shipped the agent workspace board.')
-  await expect(card.getByTestId('task-last-activity')).toContainText(/Jun 17/)
+  await expect(row(page, 'Agent workspace shipped')).toBeVisible()
 })
 
-test('the queue badge expands to the pending actions; activity stream lists history', async ({ page }) => {
+test("a suggested task's peek gives its rationale and links its source", async ({ page }) => {
   await page.goto('/w/dimagi/agents/echo/tasks')
-  // The badge starts as a count; clicking reveals which actions are pending.
-  await page.getByRole('button', { name: /queued for Echo/i }).click()
-  await expect(page.getByText(/nudged/i).first()).toBeVisible()
-  // The activity disclosure lists recent actions across the agent.
-  await page.getByRole('button', { name: /^Activity/i }).click()
-  await expect(page.getByTestId('agent-activity')).toContainText('completed')
+  const panel = await peek(page, 'ZEGCAWIS polio AFP story')
+  await expect(panel).toContainText('Strong near-miss')
+  await expect(panel.getByRole('link', { name: 'Source', exact: true })).toHaveAttribute('href', 'https://example.com/zegcawis')
 })
 
-test('a suggested card links its grounded source next to the rationale', async ({ page }) => {
+test('a reply lands in the task activity for the agent to read', async ({ page }, testInfo) => {
+  const words = `Start with the last three edits (attempt ${testInfo.retry + 1}).`
   await page.goto('/w/dimagi/agents/echo/tasks')
-  const card = page.getByTestId('task-t1')
-  const source = card.getByRole('link', { name: /source/i })
-  await expect(source).toHaveAttribute('href', 'https://example.com/zegcawis')
+  const panel = await peek(page, 'Brand-voice loop')
+  await panel.getByRole('textbox', { name: 'Reply' }).fill(words)
+  await panel.getByRole('button', { name: 'Reply', exact: true }).click()
+  await expect(panel.getByText(words)).toBeVisible()
 })
 
-test('reply leaves a comment for the agent', async ({ page }) => {
+test('mark done moves an open task to Done', async ({ page }) => {
+  const mine = seededTitle('e2e: a task to mark done')
   await page.goto('/w/dimagi/agents/echo/tasks')
-  const card = page.getByTestId('task-t2')
-  await card.getByTestId('task-reply-t2').fill('Start with the last three edits.')
-  const [resp] = await Promise.all([acted(page), card.getByRole('button', { name: 'Reply' }).click()])
-  expect(resp.status()).toBe(200)
-  await expect(page.getByTestId('task-t2')).toHaveAttribute('data-status', 'suggested')
-})
-
-test('nudge starts the agent on an in-progress task', async ({ page }) => {
-  await page.goto('/w/dimagi/agents/echo/tasks')
-  const card = page.getByTestId('task-t3') // waiting-on-a-human, in progress
-  const [resp] = await Promise.all([acted(page), card.getByRole('button', { name: 'Nudge Echo' }).click()])
-  expect(resp.status()).toBe(200)
-})
-
-test('mark done moves an in-progress task to Done', async ({ page }) => {
-  await page.goto('/w/dimagi/agents/echo/tasks')
-  const card = page.getByTestId('task-t4') // Echo working
-  const [resp] = await Promise.all([acted(page), card.getByRole('button', { name: /Mark done/i }).click()])
-  expect(resp.status()).toBe(200)
-  // Open shows live tasks only, so a finished one leaves it…
-  await expect(page.getByTestId('task-t4')).toHaveCount(0)
+  await row(page, mine).getByRole('button', { name: /^Mark .* done$/ }).click()
+  // It stays where it was, with an undo, until the list is read again…
+  await expect(row(page, mine).getByRole('button', { name: /^Undo/ })).toBeVisible()
+  await page.reload()
+  await expect(row(page, 'PRIDE cholera story')).toBeVisible()
+  await expect(row(page, mine)).toHaveCount(0)
   // …and is under Done.
-  await page.getByTestId('filter-done').click()
-  await expect(page.getByTestId('task-t4')).toHaveAttribute('data-status', 'done')
+  await page.goto('/w/dimagi/agents/echo/tasks?view=done')
+  await expect(row(page, mine)).toBeVisible()
 })

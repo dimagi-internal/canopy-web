@@ -35,6 +35,13 @@ export function seeded(name: string, testInfo: TestInfo = test.info()): string {
   return attempt === 0 ? name : `${name}-r${attempt}`
 }
 
+/** The seeded task title this attempt uses (seed.py's TASK_ATTEMPTS copies): a test that
+ *  decides or finishes a task takes "<title>" first, then "<title> (r1)" on a retry. */
+export function seededTitle(title: string, testInfo: TestInfo = test.info()): string {
+  const name = seeded('t', testInfo)
+  return name === 't' ? title : `${title} (${name.slice(2)})`
+}
+
 /** `/api/csrf/` sets Django's CSRF cookie; a write needs it echoed back. */
 export async function csrf(page: Page): Promise<string> {
   await page.request.get('/api/csrf/')
@@ -87,9 +94,11 @@ type Fixtures = {
 }
 
 export const test = base.extend<Fixtures>({
-  signedIn: async ({ browser }, use) => {
+  // Playwright's fixture callback, named `provide` rather than its usual `use` so the React
+  // hooks lint does not read it as a hook.
+  signedIn: async ({ browser }, provide) => {
     const made: BrowserContext[] = []
-    await use(async (file) => {
+    await provide(async (file) => {
       const context = await browser.newContext({
         baseURL: BASE_URL, storageState: { cookies: [sessionCookie(file)], origins: [] },
       })

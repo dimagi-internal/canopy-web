@@ -1,8 +1,8 @@
 """The browser suite's verdict in CI, from Playwright's JSON report.
 
-    python3 e2e/ci_report.py e2e-report/results.json --exit-code N [--issues]
+    python3 e2e/ci_report.py e2e-report/results.json --exit-code N [--issues [--dry-run]]
 
-Run after `npx playwright test` (whose exit code is N) in `Browser suite (chat)`. It:
+Run after `npx playwright test` (whose exit code is N) in each shard of the browser suite. It:
 
 - decides the job: it FAILS on a test that failed every attempt (unless quarantined), on an
   error outside any test (a server that never started), on a run where nothing ran, or on a
@@ -13,7 +13,8 @@ Run after `npx playwright test` (whose exit code is N) in `Browser suite (chat)`
 - with `--issues` (the merge queue), files every flaky test, and every quarantined test that
   failed, as ONE open GitHub issue per test, labelled `flaky-test`: opened the first time,
   a comment with this run's link every time after. A failure to reach GitHub is a warning,
-  never the verdict.
+  never the verdict. `--dry-run` prints the `gh` commands it would run instead of running
+  them (tests/test_e2e_ci_report.py pins them).
 
 Policy and how to quarantine: docs/architecture/testing.md § Browser suite. Standard library
 only, so it runs on the bare runner.
@@ -22,6 +23,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 
@@ -89,12 +91,24 @@ def verdict(report, rows, exit_code):
     return not reasons, reasons
 
 
-def gh(*args, stdin=None):
-    return subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True, check=True).stdout
+def gh(*args):
+    return subprocess.run(["gh", *args], capture_output=True, text=True, check=True).stdout
 
 
-def file_issues(rows, run_url):
-    """One open `flaky-test` issue per test: opened once, commented on every recurrence."""
+def dry_gh(*args):
+    """Print the `gh` command instead of running it; answer as an empty repo would."""
+    print("+ gh " + " ".join(shlex.quote(a) for a in args))
+    if args[:2] == ("issue", "list"):
+        return "[]"
+    if args[:2] == ("issue", "create"):
+        return "https://github.com/OWNER/REPO/issues/0 (dry run)\n"
+    return ""
+
+
+def file_issues(rows, run_url, gh=gh):
+    """One open `flaky-test` issue per test: opened once, commented on every recurrence.
+
+    `gh` runs one `gh` command and returns its stdout (`dry_gh`, or a fake in tests)."""
     todo = [r for r in rows if r["status"] == "flaky" or (r["quarantined"] and r["status"] == "unexpected")]
     if not todo:
         return {}
@@ -112,7 +126,8 @@ def file_issues(rows, run_url):
         title = TITLE_PREFIX + r["id"]
         what = "failed every attempt while quarantined" if r["status"] == "unexpected" else \
             f"failed, then passed on retry ({r['attempts']} attempts)"
-        line = f"[{os.environ.get('GITHUB_REF_NAME', 'a run')}]({run_url}): {what}, `{r['where']}` ({r['project']})."
+        ref = os.environ.get("GITHUB_REF_NAME", "a run")
+        line = f"{f'[{ref}]({run_url})' if run_url else ref}: {what}, `{r['where']}` ({r['project']})."
         if r["error"]:
             line += f"\n\n```\n{r['error']}\n```"
         try:
@@ -120,7 +135,7 @@ def file_issues(rows, run_url):
                 gh("issue", "comment", str(by_title[title]["number"]), "--body", "Again in " + line)
                 links[r["id"]] = by_title[title]["url"]
             else:
-                body = (f"`{r['id']}` is flaky in the browser suite (`Browser suite (chat)`).\n\n"
+                body = (f"`{r['id']}` is flaky in the browser suite.\n\n"
                         f"First seen in {line}\n\n"
                         "A flaky test does not block the merge queue, so nothing else will make anyone look. "
                         "Find the cause (the trace is in the run's `e2e-report` artifact) and fix it; "
@@ -166,12 +181,14 @@ def summary(rows, ok, reasons, links, run_url):
     return "\n".join(out) + "\n"
 
 
-def main(argv=None):
+def main(argv=None, run_gh=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("report")
     p.add_argument("--exit-code", type=int, default=0, help="playwright's exit code")
     p.add_argument("--issues", action="store_true", help="file flaky tests as GitHub issues")
+    p.add_argument("--dry-run", action="store_true", help="with --issues: print the gh commands, run none")
     a = p.parse_args(argv)
+    run_gh = run_gh or (dry_gh if a.dry_run else gh)
 
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     repo, run_id = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_RUN_ID")
@@ -184,7 +201,7 @@ def main(argv=None):
 
     rows = collect(report)
     ok, reasons = verdict(report, rows, a.exit_code)
-    links = file_issues(rows, run_url) if a.issues else {}
+    links = file_issues(rows, run_url, gh=run_gh) if a.issues else {}
     text = summary(rows, ok, reasons, links, run_url)
 
     target = os.environ.get("GITHUB_STEP_SUMMARY")

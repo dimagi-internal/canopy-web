@@ -12,11 +12,13 @@ const CI = !!process.env.CI
 // raising this means seeding more copies (SEEDED_ATTEMPTS in seed.py and seed_connect.py).
 const RETRIES = CI ? 1 : 0
 
+// What a run leaves out: mp-shot always (a screenshot harness that asserts nothing), and
+// E2E_IGNORE, a file pattern CI's app shard sets to leave the chat shard's specs to it.
+const IGNORE = [/mp-shot\.spec\.ts/, ...(process.env.E2E_IGNORE ? [new RegExp(process.env.E2E_IGNORE)] : [])]
+
 export default defineConfig({
   testDir: './e2e',
-  // mp-shot is a screenshot harness for judging the multiplayer UI by eye. It
-  // asserts nothing, so running it in CI buys latency and a diff in .shots/.
-  testIgnore: /mp-shot\.spec\.ts/,
+  testIgnore: IGNORE,
   timeout: 30_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,
@@ -38,7 +40,10 @@ export default defineConfig({
   // Nothing here has ever been tested at phone width. Phase 2 makes /supervisor
   // an installed PWA, so a layout regression has to fail CI before that lands.
   projects: [
-    { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
+    // A project's testIgnore replaces the top-level one, so it repeats it. phone-lists is a
+    // phone check: a desktop browser at 390px still has hover and a fine pointer, so it draws
+    // the desktop table, which rightly does not fit.
+    { name: 'desktop', use: { ...devices['Desktop Chrome'] }, testIgnore: [...IGNORE, /phone-lists\.spec\.ts/] },
     {
       name: 'mobile',
       use: { ...devices['Pixel 7'] },

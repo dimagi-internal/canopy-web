@@ -19,7 +19,7 @@ async function fleetAuditReviewId(page: Page): Promise<string> {
 }
 
 test('a fleet-audit findings review renders without the DDD rail', async ({ page }) => {
-  await page.goto(`/review/${await fleetAuditReviewId(page)}`)
+  await page.goto(`/w/dimagi/review/${await fleetAuditReviewId(page)}`)
 
   // The findings surface itself is present...
   await expect(page.getByText('hal: discard 81 junk/stale unread emails (of 82 total)')).toBeVisible()

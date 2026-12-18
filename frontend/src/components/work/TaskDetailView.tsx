@@ -275,7 +275,7 @@ export function TaskDetailView({
         </Block>
       )}
 
-      {(task.next_action || task.plan || task.rationale || task.notes) && (
+      {(task.next_action || task.plan || task.rationale || task.notes || task.source_url) && (
         <Block title="The work">
           {task.next_action && (
             <p className="mb-2 text-[13px] text-foreground">
@@ -286,6 +286,14 @@ export function TaskDetailView({
           {task.plan && <Prose label="Plan" text={task.plan} />}
           {task.rationale && <Prose label={task.agent_slug ? `${nameOf(task.agent_slug)}'s why` : 'Why'} text={task.rationale} />}
           {task.notes && <Prose label="Notes" text={task.notes} />}
+          {/* Where the agent found it: the grounding a suggestion is judged by. */}
+          {task.source_url && (
+            <p className="text-[12px]">
+              <a href={task.source_url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                Source
+              </a>
+            </p>
+          )}
         </Block>
       )}
 

@@ -16,7 +16,7 @@ for (const path of LISTS) {
   test(`${path} does not scroll sideways at 390px`, async ({ page }) => {
     await page.goto(path)
     await expect(page.locator('main h1')).toHaveCount(1)
-    await page.waitForTimeout(1500)
+    await expect(page.getByText('Loading…')).toHaveCount(0)
     if (process.env.PHONE_SHOTS) {
       await page.screenshot({ path: `${process.env.PHONE_SHOTS}/${path.split('/').pop()}.png`, fullPage: true })
     }

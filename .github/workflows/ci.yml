@@ -893,32 +893,45 @@ jobs:
   # Two shards; shard 1 also builds the SPA and the site. Node 22 as in the
   # Dockerfile: vitest's vmForks pool (vite.config.ts) loads ESM-only deps
   # through require(), which Node 20 cannot.
-  # ── Browser suite: chat with a runner ─────────────────────────────────
+  # ── Browser suite ──────────────────────────────────────────────────────
   #
-  # A real browser against the real API on Postgres, with `e2e/fake_runner.py`
-  # answering every send as a production runner does (the real runner client,
-  # a real Claude transcript, rows shipped with canopy_transcript). It covers
-  # what unit tests cannot see: the reply arriving once and in order, the view
-  # at the newest row, a finished turn that stops saying it is working, history
-  # that survives a dropped connection. Also vault-new-key and agent-connect (real
-  # passkey ceremonies, a virtual authenticator) and bundle-pages.
+  # A real browser against the real API on Postgres (docs/architecture/testing.md
+  # § Browser suite), in two shards that run side by side, each on its own database:
+  # - chat: `e2e/fake_runner.py` answering every send as a production runner does
+  #   (the reply arriving once and in order, the view at the newest row, history that
+  #   survives a dropped connection), vault-new-key and agent-connect (real passkey
+  #   ceremonies, a virtual authenticator) and bundle-pages.
+  # - app: every other spec (an agent's pages, tasks and asks, two people in one chat,
+  #   /supervisor, review, and the phone checks on the `mobile` project). A spec added
+  #   to `frontend/e2e/` runs here unless the chat shard names it.
   #
-  # `Browser suite (chat)` is a REQUIRED check (the `main protection` ruleset), so
-  # the flake policy decides what reaches the merge queue's verdict
-  # (docs/architecture/testing.md § Browser suite): a failed test gets one retry
+  # The flake policy decides each shard's verdict: a failed test gets one retry
   # (playwright.config.ts); failing then passing is FLAKY and does not fail the
-  # job, failing every attempt does. `e2e/ci_report.py` gives the verdict from the
-  # JSON report, so a test tagged `@quarantine` runs but never blocks, writes the
-  # job summary, and files each flaky test as a `flaky-test` issue (hence
-  # `issues: write`). The run step itself never fails: the verdict step does.
-  test-e2e-chat:
-    name: Browser suite (chat)
+  # shard, failing every attempt does. `e2e/ci_report.py` gives the verdict from the
+  # JSON report (a test tagged `@quarantine` runs but never blocks), writes the job
+  # summary and files each flaky test as a `flaky-test` issue (hence `issues: write`).
+  # The run step itself never fails: the verdict step does.
+  test-e2e:
+    name: Browser specs (${{ matrix.suite }})
     if: github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
       contents: read
       issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: chat
+            specs: >-
+              e2e/chat-runner.spec.ts e2e/vault-new-key.spec.ts e2e/agent-connect.spec.ts
+              e2e/bundle-pages.spec.ts --project=desktop
+            ignore: ""
+          # Everything else: `E2E_IGNORE` (playwright.config.ts) leaves out the chat shard's.
+          - suite: app
+            specs: --project=desktop --project=mobile
+            ignore: (chat-runner|vault-new-key|agent-connect|bundle-pages)\.spec\.ts
     services:
       postgres:
         image: pgvector/pgvector:pg18
@@ -944,7 +957,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
@@ -971,15 +984,16 @@ jobs:
           DEBUG: "True"
         run: uv run python manage.py migrate --noinput
 
-      - name: Run the chat browser suite
+      - name: Run this shard's specs
         id: run
         working-directory: frontend
         env:
           E2E_DATABASE_URL: postgres://e2e:e2e@127.0.0.1:5432/canopy_e2e
           E2E_SERVER_TIMEOUT: "300000"
+          E2E_IGNORE: ${{ matrix.ignore }}
         run: |
           set +e
-          npx playwright test e2e/chat-runner.spec.ts e2e/vault-new-key.spec.ts e2e/agent-connect.spec.ts e2e/bundle-pages.spec.ts --project=desktop
+          npx playwright test ${{ matrix.specs }}
           echo "exit=$?" >> "$GITHUB_OUTPUT"
 
       # The job's verdict: fails on a test that failed every attempt (quarantined
@@ -997,11 +1011,29 @@ jobs:
         if: always() && (failure() || steps.verdict.outputs.flaky == 'true')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-report
+          name: e2e-report-${{ matrix.suite }}
           path: |
             frontend/e2e-report/
             frontend/test-results/
           retention-days: 14
+
+  # `Browser suite (chat)` is the name the ruleset requires; like `Backend tests` it is a
+  # gate over the shards, so both must pass for the merge queue to merge.
+  test-e2e-gate:
+    name: Browser suite (chat)
+    needs: [test-e2e]
+    # always(): a failed shard would otherwise SKIP the gate, and a skipped required
+    # check counts as passing. Off the merge queue the shards do not run, nor does this.
+    if: always() && github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every browser shard passed
+        env:
+          RESULT: ${{ needs.test-e2e.result }}
+        run: |
+          echo "shards: $RESULT"
+          [ "$RESULT" = "success" ] || { echo "::error::a browser shard did not pass ($RESULT)"; exit 1; }
 
   test-frontend:
     name: Frontend tests (${{ matrix.shard }}/2)

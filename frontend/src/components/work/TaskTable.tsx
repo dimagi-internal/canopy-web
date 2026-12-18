@@ -501,7 +501,7 @@ export function StatusToggle({
         aria-label={closed ? `Reopen ${task.key}` : `Mark ${task.key} done`}
         title={closed ? 'Reopen' : 'Mark done (hold for every status)'}
         data-testid={`toggle-${task.key}`}
-        className="inline-flex size-6 items-center justify-center rounded hover:bg-muted"
+        className="inline-flex size-11 items-center justify-center rounded hover:bg-muted sm:size-6"
         onPointerDown={() => {
           longPressed.current = false
           clear()

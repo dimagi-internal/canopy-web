@@ -52,3 +52,20 @@ describe('TaskDetailView decision', () => {
     expect(screen.queryByText('Run now')).toBeNull()
   })
 })
+
+describe('TaskDetailView grounding', () => {
+  it('links the source the agent recorded, beside its why', async () => {
+    getTask.mockResolvedValue(detail({ ask_kind: '', ask_open: false, rationale: 'Strong near-miss.',
+      source_url: 'https://example.com/zegcawis' }))
+    renderWithRouter(<TaskDetailView taskKey="HAL-9" />)
+    expect(await screen.findByText('Strong near-miss.')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Source' }).getAttribute('href')).toBe('https://example.com/zegcawis')
+  })
+
+  it('shows no source link when none was recorded', async () => {
+    getTask.mockResolvedValue(detail({ ask_kind: '', ask_open: false, rationale: 'Strong near-miss.', source_url: '' }))
+    renderWithRouter(<TaskDetailView taskKey="HAL-9" />)
+    expect(await screen.findByText('Strong near-miss.')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Source' })).toBeNull()
+  })
+})
