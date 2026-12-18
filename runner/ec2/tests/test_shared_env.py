@@ -1,0 +1,514 @@
+"""The box's shared toolchain (shared_env.py), and what runners and turn users take from it.
+
+One root-owned, read-only copy of uv, gog, Claude Code, the ACP adapter, tsx, the canopy CLI and
+Playwright's browsers, instead of one in every runner's home; a turn run as its agent's own user
+(turn_broker.py) gets them, and the runner's plugins, without seeing the runner's home."""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import pathlib
+import stat
+import subprocess
+import sys
+import tarfile
+
+import pytest
+
+EC2 = pathlib.Path(__file__).resolve().parent.parent
+VERSIONS = {"uv": "0.14.0", "gog": "v0.49.0", "claude_code": "2.1.352", "acp_adapter": "0.109.1",
+            "tsx": "4.23.16", "canopy_cli": "a" * 40, "cli_python": "3.13"}
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, EC2 / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture
+def se():
+    return _load("shared_env")
+
+
+@pytest.fixture
+def tb():
+    return _load("turn_broker")
+
+
+# ── a fake world: GitHub releases, npm, uv ──────────────────────────────────
+
+def _tarball(files: dict) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o755
+            tf.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+class World:
+    def __init__(self, se, *, gog_sum_ok=True):
+        a = se.arch()
+        self.uv = _tarball({f"uv-{a['uv']}/uv": b"#!/bin/sh\n", f"uv-{a['uv']}/uvx": b"#!/bin/sh\n"})
+        self.gog_name = f"gogcli_0.49.0_{a['gog']}.tar.gz"
+        self.gog = _tarball({"./gog": b"#!/bin/sh\n"})
+        self.gog_sum = hashlib.sha256(self.gog).hexdigest() if gog_sum_ok else "0" * 64
+        self.uv_name = f"uv-{a['uv']}.tar.gz"
+        self.calls: list = []
+        self.fail: str = ""
+
+    def http(self, url, timeout=60):
+        if url.endswith("astral-sh/uv/releases/latest"):
+            return json.dumps({"tag_name": VERSIONS["uv"]}).encode()
+        if url.endswith("steipete/gogcli/releases/latest"):
+            return json.dumps({"tag_name": VERSIONS["gog"]}).encode()
+        if url.endswith(self.uv_name):
+            return self.uv
+        if url.endswith(self.uv_name + ".sha256"):
+            return f"{hashlib.sha256(self.uv).hexdigest()}  {self.uv_name}\n".encode()
+        if url.endswith(self.gog_name):
+            return self.gog
+        if url.endswith("checksums.txt"):
+            return f"{self.gog_sum}  {self.gog_name}\n".encode()
+        raise AssertionError(f"unexpected url {url}")
+
+    def run(self, argv, **kw):
+        self.calls.append((list(argv), {k: v for k, v in kw.items() if k in ("user", "group")}))
+        argv = [str(a) for a in argv]
+        if self.fail and self.fail in " ".join(argv):
+            return subprocess.CompletedProcess(argv, 1, "", "boom")
+        if argv[:2] == ["npm", "view"]:
+            return subprocess.CompletedProcess(argv, 0, {"@anthropic-ai/claude-code": VERSIONS["claude_code"],
+                                                         "tsx": VERSIONS["tsx"]}[argv[2]] + "\n", "")
+        if argv[:2] == ["git", "ls-remote"]:
+            return subprocess.CompletedProcess(argv, 0, f"{VERSIONS['canopy_cli']}\tHEAD\n", "")
+        if argv[:2] == ["npm", "install"]:
+            node = pathlib.Path(argv[argv.index("--prefix") + 1])
+            bins = node / "node_modules" / ".bin"
+            bins.mkdir(parents=True)
+            for exe in ("claude", "claude-agent-acp", "tsx"):
+                (bins / exe).write_text("#!/bin/sh\n")
+                (bins / exe).chmod(0o755)
+        if len(argv) > 2 and argv[1:3] == ["tool", "install"]:
+            canopy = pathlib.Path(kw["env"]["UV_TOOL_BIN_DIR"]) / "canopy"
+            canopy.write_text("#!/bin/sh\n")
+            canopy.chmod(0o755)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+def _build(se, tmp_path, world, **kw):
+    kw.setdefault("conf", {"adapter_version": VERSIONS["acp_adapter"]})
+    kw.setdefault("playwright", set())
+    return se.build(tmp_path / "shared", run=world.run, http=world.http, chown=False, **kw)
+
+
+# ── building ─────────────────────────────────────────────────────────────────
+
+def test_a_build_publishes_one_whole_read_only_generation(se, tmp_path):
+    world = World(se)
+    status = _build(se, tmp_path, world)
+    assert status["ok"] and status["built"] and status["current"] == status["built"]
+    prefix = tmp_path / "shared"
+    gen = se.current_gen(prefix)
+    assert gen is not None and gen.name == status["built"]
+    assert se.read_manifest(gen)["versions"] == VERSIONS
+    assert sorted(os.listdir(gen / "bin")) == ["canopy", "claude", "claude-agent-acp", "gog", "tsx", "uv", "uvx"]
+    # A runner takes everything but the canopy CLI, which it keeps in step with its own plugin.
+    assert sorted(os.listdir(gen / "tools")) == sorted(se.RUNNER_TOOLS)
+    assert "canopy" not in os.listdir(gen / "tools")
+    assert se.audit(gen, uid=os.getuid()) == []
+    assert json.loads((prefix / "status.json").read_text())["ok"] is True
+    # Every package manager and install script ran through the build runner, none as root.
+    assert any(c[0][:2] == ["npm", "install"] for c in world.calls)
+
+
+def test_same_versions_build_nothing(se, tmp_path):
+    world = World(se)
+    first = _build(se, tmp_path, world)
+    world.calls.clear()
+    again = _build(se, tmp_path, world)
+    assert again["ok"] and again["built"] is None and again["current"] == first["built"]
+    assert not any(c[0][:2] == ["npm", "install"] for c in world.calls)
+
+
+def test_a_failed_build_leaves_the_current_generation_alone(se, tmp_path):
+    world = World(se)
+    first = _build(se, tmp_path, world)
+    world.fail = "tool install"
+    status = _build(se, tmp_path, world, force=True)
+    assert not status["ok"] and "uv tool install" in status["errors"][0]
+    assert se.current_gen(tmp_path / "shared").name == first["built"]
+    # The broken one is marked and never current; the next pass removes it.
+    broken = [g for g in (tmp_path / "shared" / "gens").iterdir() if (g / ".incomplete").exists()]
+    assert broken
+    world.fail = ""
+    _build(se, tmp_path, world, force=True)
+    assert not any((g / ".incomplete").exists() for g in (tmp_path / "shared" / "gens").iterdir())
+
+
+def test_a_download_that_does_not_match_its_checksum_is_never_published(se, tmp_path):
+    status = _build(se, tmp_path, World(se, gog_sum_ok=False))
+    assert not status["ok"] and "checksum" in status["errors"][0]
+    assert se.current_gen(tmp_path / "shared") is None
+
+
+def test_no_pinned_adapter_no_build(se, tmp_path):
+    status = _build(se, tmp_path, World(se), conf={})
+    assert not status["ok"] and "ACP adapter" in status["errors"][0]
+
+
+def test_as_root_every_command_runs_as_the_build_user(se):
+    seen = []
+
+    def run(argv, **kw):
+        seen.append(kw)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    se.as_build_user(run, (990, 991))(["npm", "view", "x"], capture_output=True)
+    assert seen == [{"user": 990, "group": 991, "extra_groups": [], "capture_output": True}]
+    assert se.as_build_user(run, None) is run
+
+
+def test_only_two_generations_are_kept(se, tmp_path):
+    world = World(se)
+    names = [_build(se, tmp_path, world, force=True, now=1_800_000_000 + i * 10)["built"] for i in range(4)]
+    left = sorted(p.name for p in (tmp_path / "shared" / "gens").iterdir())
+    assert left == sorted(names[-2:])
+    assert se.current_gen(tmp_path / "shared").name == names[-1]
+
+
+# ── read-only, and proved so ────────────────────────────────────────────────
+
+def test_lock_down_takes_write_and_setuid_away_and_keeps_exec(se, tmp_path):
+    root = tmp_path / "t"
+    (root / "d").mkdir(parents=True)
+    f, x = root / "d" / "f", root / "d" / "x"
+    f.write_text("a")
+    x.write_text("b")
+    os.chmod(f, 0o666)
+    os.chmod(x, 0o4777)
+    os.chmod(root / "d", 0o777)
+    assert se.audit(root, uid=os.getuid())          # writable by others: found
+    se.lock_down(root, chown=False)
+    assert stat.S_IMODE(f.stat().st_mode) == 0o644
+    assert stat.S_IMODE(x.stat().st_mode) == 0o755
+    assert stat.S_IMODE((root / "d").stat().st_mode) == 0o755
+    assert se.audit(root, uid=os.getuid()) == []
+
+
+def test_a_file_hard_linked_from_outside_the_tree_stops_it(se, tmp_path):
+    root = tmp_path / "t"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.write_text("root's")
+    os.link(outside, root / "planted")
+    with pytest.raises(se.BuildError, match="outside the shared tree"):
+        se.lock_down(root, chown=False)
+    os.unlink(outside)
+    # Links within the tree are an installer's business (esbuild makes them): fine.
+    os.link(root / "planted", root / "twin")
+    se.lock_down(root, chown=False)
+
+
+def test_a_fifo_stops_it(se, tmp_path):
+    root = tmp_path / "t"
+    root.mkdir()
+    os.mkfifo(root / "p")
+    with pytest.raises(se.BuildError, match="not a file"):
+        se.lock_down(root, chown=False)
+
+
+def test_check_says_what_is_current(se, tmp_path):
+    assert se.check(tmp_path / "none", uid=os.getuid())[0] is False
+    _build(se, tmp_path, World(se))
+    ok, line = se.check(tmp_path / "shared", uid=os.getuid())
+    assert ok and "claude_code 2.1.352" in line
+
+
+# ── browsers ─────────────────────────────────────────────────────────────────
+
+def test_pinned_playwright_versions_are_read_as_versions_only(se, tmp_path):
+    home = tmp_path / "home" / "cu-dimagi"
+    pkg = home / ".claude/plugins/cache/ace/ace/1.0/node_modules/playwright-core/package.json"
+    pkg.parent.mkdir(parents=True)
+    pkg.write_text(json.dumps({"version": "1.59.1"}))
+    other = home / ".claude/plugins/data/x/node-deps/h/node_modules/playwright-core/package.json"
+    other.parent.mkdir(parents=True)
+    other.write_text(json.dumps({"version": "1.59.1; rm -rf /"}))
+    secret = tmp_path / "secret"
+    secret.write_text("not json")
+    planted = home / ".npm/_npx/z/node_modules/playwright-core/package.json"
+    planted.parent.mkdir(parents=True)
+    planted.symlink_to(secret)
+    assert se.pinned_playwright_versions(str(tmp_path / "home" / "cu-*")) == {"1.59.1"}
+
+
+def test_browser_system_packages_are_names_root_installs_itself(se, tmp_path):
+    out = ('sudo -- sh -c "apt-get update&& apt-get install -y --no-install-recommends '
+           'libatk1.0-0t64 libgbm1 fonts-liberation"\n')
+    asked = []
+
+    def run(argv, **kw):
+        asked.append(argv)
+        return subprocess.CompletedProcess(argv, 0, out, "")
+    names = se.browser_system_packages(tmp_path, {"1.59.1"}, {"PATH": "/usr/bin"}, run=run)
+    assert names == {"libatk1.0-0t64", "libgbm1", "fonts-liberation"}
+    assert "--dry-run" in asked[0]
+    installed = []
+
+    def root_run(argv, **kw):
+        if argv[0] == "dpkg-query":
+            return subprocess.CompletedProcess(argv, 0, "install ok installed" if argv[-1] == "libgbm1" else "", "")
+        installed.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    assert se.install_system_packages(names, run=root_run) == []
+    assert installed == [["apt-get", "install", "-y", "-qq", "--no-install-recommends",
+                          "fonts-liberation", "libatk1.0-0t64"]]
+
+
+def test_turn_env_points_at_the_published_generation(se, tmp_path):
+    assert se.turn_env(tmp_path / "none") == {}
+    _build(se, tmp_path, World(se))
+    (tmp_path / "shared" / "ms-playwright").mkdir(exist_ok=True)
+    env = se.turn_env(tmp_path / "shared")
+    gen = se.current_gen(tmp_path / "shared")
+    assert env["CANOPY_SHARED_BIN"] == str(gen / "bin")
+    assert env["PLAYWRIGHT_BROWSERS_PATH"] == str(tmp_path / "shared" / "ms-playwright")
+    assert env["PLAYWRIGHT_SKIP_BROWSER_GC"] == "1"
+
+
+# ── its units ────────────────────────────────────────────────────────────────
+
+def test_install_writes_the_units_and_builds_at_once_when_changed(se, tmp_path):
+    ran = []
+
+    def run(argv, **_kw):
+        ran.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    assert se.install(run=run, unit_dir=tmp_path, prefix=tmp_path / "p") is True
+    assert "ExecStart=/usr/bin/python3" in (tmp_path / "canopy-shared-env.service").read_text()
+    assert "OnUnitActiveSec=" in (tmp_path / "canopy-shared-env.timer").read_text()
+    assert ["systemctl", "enable", "--now", "--no-block", "canopy-shared-env.timer"] in ran
+    assert ["systemctl", "start", "--no-block", "canopy-shared-env.service"] in ran
+
+
+def test_shared_env_is_stdlib_only():
+    code = ("import importlib.util as u, sys; s = u.spec_from_file_location('m', sys.argv[1]); "
+            "s.loader.exec_module(u.module_from_spec(s))")
+    res = subprocess.run([sys.executable, "-I", "-S", "-c", code, str(EC2 / "shared_env.py")],
+                         capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+
+
+# ── runners ──────────────────────────────────────────────────────────────────
+
+BOX = {"RUNNER_NAME": "cloud-ec2-9", "RUNNER_WORKSPACE": "dimagi", "RUNNERS": "tree:dimagi"}
+
+
+def test_off_a_runner_runs_exactly_as_before(cloud_runner):
+    [u] = cloud_runner.parse_runners("tree:dimagi", workspace="dimagi", box="cloud-ec2-9")
+    env = cloud_runner.runner_env(u, [u], BOX, uid=2001)
+    assert env["PATH"].startswith(f"{u['home']}/.local/bin:")
+    assert "CANOPY_SHARED_TOOLS" not in env and env["CANOPY_WEB_REPO_DIR"] == f"{u['home']}/canopy-web"
+
+
+def test_on_a_runner_takes_the_shared_tools_first_and_roots_clone(cloud_runner):
+    [u] = cloud_runner.parse_runners("tree:dimagi", workspace="dimagi", box="cloud-ec2-9")
+    env = cloud_runner.runner_env(u, [u], {**BOX, "RUNNER_SHARED_ENV": "1"}, uid=2001)
+    tools = f"{cloud_runner.SHARED_ENV_PREFIX}/current/tools"
+    assert env["PATH"].split(":")[:2] == [tools, f"{u['home']}/.local/bin"]
+    assert env["CANOPY_SHARED_TOOLS"] == tools
+    assert env["CANOPY_WEB_REPO_DIR"] == cloud_runner.CANOPY_WEB_REPO_DIR
+
+
+def test_the_shared_env_is_installed_only_where_turned_on(cloud_runner, monkeypatch, tmp_path):
+    ran = []
+
+    def run(argv, **_kw):
+        ran.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    assert cloud_runner.install_shared_env({}, run=run) is False
+    assert ran == [["systemctl", "disable", "--now", "canopy-shared-env.timer"]]
+
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    monkeypatch.setattr(cloud_runner, "CANOPY_WEB_REPO_DIR", str(repo))
+    monkeypatch.setattr(cloud_runner, "SHARED_ENV_DIR", tmp_path / "shared-env")
+    monkeypatch.setattr(cloud_runner, "_broker_refs", lambda run: ["abc"])
+    shown = {"abc:runner/ec2/shared_env.py": "print('x')\n",
+             "abc:runner/canopy_acp/canopy_acp/client.py": 'X = 1\nADAPTER_VERSION = "0.109.1"\n'}
+    monkeypatch.setattr(cloud_runner, "_git_root", lambda op, ref, run=None: subprocess.CompletedProcess(
+        [], 0 if ref in shown else 128, shown.get(ref, ""), ""))
+    ran.clear()
+    assert cloud_runner.install_shared_env({"RUNNER_SHARED_ENV": "1"}, run=run) is True
+    assert json.loads((tmp_path / "shared-env" / "shared_env.json").read_text()) == {"adapter_version": "0.109.1"}
+    assert ran == [["/usr/bin/python3", str(tmp_path / "shared-env" / "shared_env.py"), "--install"]]
+
+
+def test_a_runner_does_not_fetch_roots_read_only_clone(cloud_runner, monkeypatch, tmp_path):
+    repo = tmp_path / "opt-canopy-web"
+    (repo / ".git").mkdir(parents=True)
+    monkeypatch.setattr(cloud_runner, "CANOPY_WEB_REPO_DIR", str(repo))
+    checks = {}
+    monkeypatch.setattr(cloud_runner, "_set_check", lambda n, s, d="": checks.__setitem__(n, (s, d)))
+    monkeypatch.setattr(cloud_runner.os, "access", lambda p, mode: False)
+    fetched = []
+    monkeypatch.setattr(cloud_runner.subprocess, "run", lambda *a, **k: fetched.append(a))
+    assert cloud_runner.ensure_updater_clone() is True
+    assert fetched == [] and checks["updater_clone"][0] == "ok"
+
+
+def test_bootstrap_leaves_claude_to_the_shared_toolchain():
+    text = (EC2 / "bootstrap_agents.sh").read_text()
+    body = text[text.index("ensure_claude_current() {"):]
+    body = body[:body.index("\n}\n")]
+    assert body.index("CANOPY_SHARED_TOOLS") < body.index("npm i -g")
+
+
+# ── turn users ───────────────────────────────────────────────────────────────
+
+def _published(se, tmp_path) -> pathlib.Path:
+    _build(se, tmp_path, World(se))
+    return tmp_path / "shared"
+
+
+def test_a_turn_user_gets_the_shared_tools_and_its_own_home(se, tb, tmp_path, monkeypatch):
+    prefix = _published(se, tmp_path)
+    monkeypatch.setattr(tb, "_shared_env", lambda: se)
+    runner_home = pathlib.Path("/home/cu-dimagi")
+    env, argv = tb.shared_overlay({"PATH": "/home/cu-dimagi/.local/bin:/usr/bin", "HOME": "/home/cu-dimagi"},
+                                  ["/home/cu-dimagi/.local/bin/claude", "-p"], runner_home,
+                                  pathlib.Path("/var/lib/canopy-turns/dimagi/home/ada"), prefix)
+    shared_bin = str(se.current_gen(prefix) / "bin")
+    assert env["PATH"] == f"{shared_bin}:/usr/bin" and env["HOME"] == "/var/lib/canopy-turns/dimagi/home/ada"
+    assert argv == [f"{shared_bin}/claude", "-p"]
+    # A command that is not the runner's, or has no shared copy, is left alone.
+    assert tb.shared_overlay({}, ["/usr/bin/git"], runner_home, pathlib.Path("/h"), prefix)[1] == ["/usr/bin/git"]
+    assert tb.shared_overlay({}, ["/home/cu-dimagi/x"], runner_home, pathlib.Path("/h"), prefix)[1] == \
+        ["/home/cu-dimagi/x"]
+
+
+def test_without_a_published_toolchain_only_home_changes(se, tb, tmp_path, monkeypatch):
+    monkeypatch.setattr(tb, "_shared_env", lambda: se)
+    env, argv = tb.shared_overlay({"PATH": "/a"}, ["claude"], pathlib.Path("/home/r"), pathlib.Path("/h"),
+                                  tmp_path / "none")
+    assert env == {"PATH": "/a", "HOME": "/h"} and argv == ["claude"]
+
+
+def _runner_home(tmp_path) -> pathlib.Path:
+    home = tmp_path / "home" / "cu-dimagi"
+    plugin = home / ".claude/plugins/cache/ace/ace/1.0"
+    plugin.mkdir(parents=True)
+    (plugin / "plugin.json").write_text("{}")
+    deps = home / ".claude/plugins/data/ace-ace/node-deps/h/node_modules"
+    deps.mkdir(parents=True)
+    (deps / "x.js").write_text("1")
+    (plugin / "node_modules").symlink_to(deps)
+    (home / ".claude/plugins/data/ace-ace/state.json").write_text("a plugin's own state")
+    (home / ".claude/plugins/installed_plugins.json").write_text("{}")
+    return home
+
+
+def _cp_as_runner(calls):
+    def run(argv, **kw):
+        calls.append((list(argv), kw.get("user")))
+        return subprocess.run(argv, capture_output=True, text=True)   # as this test's user
+    return run
+
+
+def test_a_turn_user_sees_the_runners_plugins_through_a_farm_root_owns(tb, tmp_path):
+    home = _runner_home(tmp_path)
+    runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
+    calls = []
+    binds = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner(calls))
+    dests = [d for _s, d in binds]
+    assert dests == [str(home / ".claude/plugins/cache"), str(home / ".claude/plugins/data/ace-ace/node-deps")]
+    # Never a path in the runner's home as a mount's SOURCE: a farm under root's folder.
+    share = tmp_path / "turns" / "dimagi" / "share"
+    for src, _d in binds:
+        assert pathlib.Path(src).parent.parent == share
+    # Hard links (no bytes copied), made as the runner, so it reads nothing the runner can't.
+    src = pathlib.Path(binds[0][0]) / "ace/ace/1.0/plugin.json"
+    assert src.stat().st_ino == (home / ".claude/plugins/cache/ace/ace/1.0/plugin.json").stat().st_ino
+    assert all(user == os.getuid() and argv[:2] == ["cp", "-al"] for argv, user in calls)
+    # A plugin's own state is not shared, only its built deps.
+    assert not any("state.json" in str(p) for p in share.rglob("*"))
+    # Unchanged plugins: the same farm, no copying.
+    calls.clear()
+    assert tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner(calls)) == binds
+    assert calls == []
+
+
+def test_changed_plugins_start_on_the_last_farm_while_the_new_one_is_made(tb, tmp_path):
+    home = _runner_home(tmp_path)
+    runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
+    first = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner([]))
+    newer = home / ".claude/plugins/cache/ace/ace/2.0"
+    newer.mkdir()
+    (newer / "plugin.json").write_text("{}")
+    (home / ".claude/plugins/installed_plugins.json").write_text('{"v": 2}')
+    os.utime(home / ".claude/plugins/installed_plugins.json", ns=(1, 1))
+    gate = __import__("threading").Event()
+
+    def slow(argv, **kw):
+        gate.wait(10)
+        return subprocess.run(argv, capture_output=True, text=True)
+    assert tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=slow) == first   # not waited for
+    gate.set()
+    for t in __import__("threading").enumerate():
+        if t.name == "farm-dimagi":
+            t.join(10)
+    latest = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner([]))
+    assert latest != first and (pathlib.Path(latest[0][0]) / "ace/ace/2.0/plugin.json").exists()
+
+
+def test_a_symlinked_share_is_not_followed(tb, tmp_path):
+    home = _runner_home(tmp_path)
+    elsewhere = tmp_path / "another-home-cache"
+    elsewhere.mkdir()
+    cache = home / ".claude/plugins/cache"
+    cache.rename(tmp_path / "moved")
+    cache.symlink_to(elsewhere)
+    runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
+    binds = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner([]))
+    assert str(cache) not in [d for _s, d in binds]
+
+
+def test_a_failed_farm_means_no_plugins_not_no_turn(tb, tmp_path):
+    home = _runner_home(tmp_path)
+    runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
+
+    def run(argv, **kw):
+        return subprocess.CompletedProcess(argv, 1, "", "cp: denied")
+    assert tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=run) == []
+    assert tb.plugin_share(tmp_path / "turns", "dimagi", {"id": "dimagi"}, run=run) == []
+
+
+def test_the_relay_unit_mounts_the_farm_read_only(tb):
+    argv = tb.relay_argv("u", "ct-dimagi-ada", pathlib.Path("/h"), pathlib.Path("/a"),
+                         [("/var/lib/canopy-turns/dimagi/share/k/0", "/home/cu-dimagi/.claude/plugins/cache")])
+    props = [a.split("=", 1)[1] for a in argv if a.startswith("--property=")]
+    assert ("BindReadOnlyPaths=-/var/lib/canopy-turns/dimagi/share/k/0:/home/cu-dimagi/.claude/plugins/cache"
+            in props)
+    assert "ProtectHome=tmpfs" in props
+    assert not any(p.startswith("BindReadOnlyPaths") for p in
+                   [a for a in tb.relay_argv("u", "x", pathlib.Path("/h"), pathlib.Path("/a")) if "property" in a])
+
+
+def test_the_turn_broker_ships_with_the_shared_env_reader(cloud_runner, monkeypatch, tmp_path):
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    monkeypatch.setattr(cloud_runner, "CANOPY_WEB_REPO_DIR", str(repo))
+    monkeypatch.setattr(cloud_runner, "TURN_BROKER_DIR", tmp_path / "tb")
+    monkeypatch.setattr(cloud_runner, "_broker_refs", lambda run: ["abc"])
+    shown = {"abc:runner/ec2/turn_broker.py": "#tb\n", "abc:runner/ec2/shared_env.py": "#se\n"}
+    monkeypatch.setattr(cloud_runner, "_git_root", lambda op, ref, run=None: subprocess.CompletedProcess(
+        [], 0 if ref in shown else 128, shown.get(ref, ""), ""))
+    run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", "")  # noqa: E731
+    assert cloud_runner.install_turn_broker({"RUNNER_TURN_USERS": "1"}, run=run) is True
+    assert (tmp_path / "tb" / "shared_env.py").read_text() == "#se\n"

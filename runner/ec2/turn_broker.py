@@ -31,6 +31,7 @@ Off unless the runner's env sets RUNNER_TURN_USERS=1 (cloud_runner.TURN_USERS).
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -167,9 +168,11 @@ def inside(path: str, base: pathlib.Path) -> bool:
     return resolved == base or base in resolved.parents
 
 
-def relay_argv(unit: str, user: str, home: pathlib.Path, attempt: pathlib.Path) -> list:
+def relay_argv(unit: str, user: str, home: pathlib.Path, attempt: pathlib.Path,
+               ro_binds: list | tuple = ()) -> list:
     """The `systemd-run` for one attempt's relay: the agent's user, no privileges, none of the
-    runner's paths. The relay is root-owned code; what it runs is the turn's own command."""
+    runner's paths. The relay is root-owned code; what it runs is the turn's own command.
+    `ro_binds` ((source, dest) pairs, `plugin_share`) are mounted read-only into the unit."""
     props = [
         "NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectSystem=strict", "ProtectHome=tmpfs",
         "ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectControlGroups=yes",
@@ -177,11 +180,187 @@ def relay_argv(unit: str, user: str, home: pathlib.Path, attempt: pathlib.Path) 
         f"ReadWritePaths={home} {attempt}",
         "InaccessiblePaths=" + " ".join(f"-{p}" for p in HIDDEN),
     ]
+    if ro_binds:
+        props.append("BindReadOnlyPaths=" + " ".join(f"-{src}:{dest}" for src, dest in ro_binds))
     argv = ["systemd-run", "--quiet", "--collect", f"--unit={unit}", f"--uid={user}", f"--gid={user}",
             f"--working-directory={attempt}", f"--setenv=HOME={home}"]
     for p in props:
         argv.append(f"--property={p}")
     return argv + ["--", "/usr/bin/python3", RELAY, "--turn-host", str(attempt)]
+
+
+# ── the box's shared toolchain and the runner's plugins ─────────────────────
+#
+# A turn user cannot see any home (ProtectHome=tmpfs), so on its own it has no claude, no uv,
+# no plugins. Two things fill that:
+#
+# * the box's shared toolchain (`shared_env.py`, root-owned and read-only under
+#   SHARED_PREFIX): first on the turn's PATH, and a command the runner named by a path in its
+#   own home is swapped for the shared copy of the same name;
+# * the runner's plugins, read-only, at the very paths the runner has them (`plugin_share`), so
+#   the absolute paths inside them (a plugin's node_modules link, a venv's python) still resolve.
+
+SHARED_PREFIX = pathlib.Path(os.environ.get("CANOPY_SHARED_PREFIX", "/opt/canopy-shared"))
+#: What of a runner's home its turns see, read-only. No secrets live here: plugin code (every
+#: agent's, as the runner has them), plugins' built node deps, and uv's Pythons. NOT
+#: plugins/data/<plugin>/ itself, where a plugin may keep state of its own.
+PLUGIN_SHARE = (".claude/plugins/cache", ".claude/plugins/data/*/node-deps", ".local/share/uv/python")
+#: Farms kept per runner (the newest), and how old another must be before it goes: a running
+#: turn has its farm mounted, and removing the files under a mount pulls them from the turn.
+FARMS_KEPT = 2
+FARM_MIN_AGE_SECONDS = 24 * 3600
+
+
+def _shared_env():
+    """shared_env.py, installed beside this file from the same sha. None without it."""
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import shared_env  # noqa: PLC0415
+        return shared_env
+    except Exception:  # noqa: BLE001 — no shared toolchain is a turn as before
+        return None
+
+
+def _under(path: str, base: pathlib.Path) -> bool:
+    p = os.path.normpath(path)
+    b = os.path.normpath(str(base))
+    return p == b or p.startswith(b + os.sep)
+
+
+def shared_overlay(env: dict, argv: list, runner_home: pathlib.Path, turn_home: pathlib.Path,
+                   prefix: pathlib.Path | None = None) -> tuple[dict, list]:
+    """The turn's environment and command line with the shared toolchain in them. HOME is the
+    turn's own; PATH loses the runner's folders (hidden in the unit) and starts with the shared
+    bin/. Without a published toolchain only HOME changes."""
+    env = {**env, "HOME": str(turn_home)}
+    se = _shared_env()
+    extra = se.turn_env(prefix or SHARED_PREFIX) if se else {}
+    if not extra:
+        return env, argv
+    shared_bin = extra["CANOPY_SHARED_BIN"]
+    keep = [p for p in env.get("PATH", "").split(":") if p and not _under(p, runner_home)]
+    env.update(extra)
+    env["PATH"] = ":".join([shared_bin, *(keep or ["/usr/local/bin", "/usr/bin", "/bin"])])
+    first = argv[0] if argv else ""
+    if os.path.isabs(first) and _under(first, runner_home):
+        swap = os.path.join(shared_bin, os.path.basename(first))
+        if os.path.exists(swap):
+            argv = [swap, *argv[1:]]
+    return env, argv
+
+
+def plugin_share(root: pathlib.Path, runner_id: str, runner: dict, *, run=subprocess.run,
+                 now: float | None = None) -> list[tuple[str, str]]:
+    """(source, dest) read-only mounts that give a turn user the runner's plugins.
+
+    Never a path IN the runner's home as a mount's source: systemd follows symlinks there, and
+    the runner could swap a folder for a link into a home it cannot read itself (a 0700 parent is
+    no barrier to a bind mount). So root makes a FARM under its own folder — hard links, made by
+    `cp -al` run AS THE RUNNER, so it copies no bytes and reads nothing the runner could not —
+    and mounts that. The runner cannot replace anything on the path to a farm folder. A link
+    inside one resolves in the turn's own mounts, as the turn's own user.
+
+    A farm is reused while the runner's installed plugins are unchanged. When they change, the
+    turn starts on the newest farm there is and the new one is made beside it (seconds, for a
+    runner's whole cache), so only a runner's very first turn waits for one. [] on anything
+    unexpected: the turn runs without the runner's plugins rather than not at all."""
+    home = pathlib.Path(runner.get("home") or "")
+    uid, gid = runner.get("uid"), runner.get("gid")
+    if not home.is_absolute() or type(uid) is not int or type(gid) is not int or uid <= 0:
+        return []
+    rels: list[str] = []
+    for pattern in PLUGIN_SHARE:
+        for p in sorted(home.glob(pattern)):
+            rel = str(p.relative_to(home))
+            if os.path.realpath(p) == str(p) and p.is_dir():
+                rels.append(rel)
+    if not rels:
+        return []
+    key_src = [str(uid)]
+    for name in (".claude/plugins/installed_plugins.json", ".claude/plugins/cache", *rels):
+        with contextlib.suppress(OSError):
+            st = os.lstat(home / name)
+            key_src.append(f"{name}:{st.st_mtime_ns}:{st.st_ino}")
+    key = hashlib.sha256("\n".join([*rels, *key_src]).encode()).hexdigest()[:16]
+    share = runner_root(root, runner_id) / "share"
+    farm = share / key
+    try:
+        share.mkdir(parents=True, exist_ok=True)
+        if os.geteuid() == 0:
+            os.chown(share, 0, 0)
+        os.chmod(share, 0o755)
+        if (farm / ".done").exists():
+            _prune_farms(share, keep=farm.name, now=now)
+            return _farm_binds(farm, home)
+        ready = _newest_farm(share)
+        if ready is None:
+            return _farm_binds(farm, home) if _make_farm(farm, home, rels, uid, gid, run, runner_id) else []
+        threading.Thread(target=_make_farm, args=(farm, home, rels, uid, gid, run, runner_id),
+                         daemon=True, name=f"farm-{runner_id}").start()
+        return _farm_binds(ready, home)
+    except OSError as exc:
+        _log(f"runner {runner_id}: no plugin farm ({exc})")
+        return []
+
+
+#: Farms being made, so two turns starting at once make one.
+_FARMING: set = set()
+_FARMING_LOCK = threading.Lock()
+
+
+def _make_farm(farm: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid: int, run,
+               runner_id: str) -> bool:
+    with _FARMING_LOCK:
+        if str(farm) in _FARMING:
+            return False
+        _FARMING.add(str(farm))
+    tmp = farm.with_name(f".{farm.name}.{os.getpid()}.{threading.get_ident()}")
+    try:
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(mode=0o755)
+        for i, rel in enumerate(rels):
+            dest = tmp / str(i)
+            dest.mkdir(mode=0o755)
+            os.chown(dest, uid, gid)
+            res = run(["cp", "-al", "--", f"{home / rel}/.", f"{dest}/"], user=uid, group=gid,
+                      extra_groups=[], capture_output=True, text=True, timeout=300)
+            if res.returncode != 0:
+                _log(f"runner {runner_id}: no plugin farm ({(res.stderr or '').strip()[:200]})")
+                return False
+        (tmp / ".done").write_text("\n".join(rels) + "\n")
+        if (farm / ".done").exists():
+            return True
+        shutil.rmtree(farm, ignore_errors=True)
+        os.rename(tmp, farm)
+        return True
+    except OSError as exc:
+        _log(f"runner {runner_id}: no plugin farm ({exc})")
+        return False
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        with _FARMING_LOCK:
+            _FARMING.discard(str(farm))
+
+
+def _farm_binds(farm: pathlib.Path, home: pathlib.Path) -> list[tuple[str, str]]:
+    rels = [r for r in (farm / ".done").read_text().splitlines() if r]
+    return [(str(farm / str(i)), str(home / rel)) for i, rel in enumerate(rels)]
+
+
+def _newest_farm(share: pathlib.Path) -> pathlib.Path | None:
+    done = [f for f in share.iterdir() if not f.name.startswith(".") and (f / ".done").is_file()]
+    return max(done, key=lambda f: (f / ".done").stat().st_mtime, default=None)
+
+
+def _prune_farms(share: pathlib.Path, *, keep: str, now: float | None = None) -> None:
+    now = now or time.time()
+    farms = sorted((f for f in share.iterdir() if f.is_dir() and not f.is_symlink() and not f.name.startswith(".")),
+                   key=lambda f: f.stat().st_mtime, reverse=True)
+    for f in farms[FARMS_KEPT:]:
+        if f.name != keep and now - f.stat().st_mtime > FARM_MIN_AGE_SECONDS:
+            shutil.rmtree(f, ignore_errors=True)
 
 
 # ── root's side effects (injected in tests) ─────────────────────────────────
@@ -214,7 +393,7 @@ def make_dir(path: pathlib.Path, uid: int, gid: int, mode: int) -> None:
 
 
 def load_runners(path: str | None = None) -> dict:
-    """uid -> {id, user} for each runner on this machine."""
+    """uid -> {id, user, home, uid, gid} for each runner on this machine."""
     try:
         doc = json.loads(open(path or RUNNERS_FILE).read())
     except (OSError, ValueError):
@@ -224,10 +403,11 @@ def load_runners(path: str | None = None) -> dict:
         uid, rid = r.get("uid"), str(r.get("id") or "")
         if type(uid) is int and uid > 0 and _RUNNER_ID.fullmatch(rid):
             try:
-                user = r.get("user") or pwd.getpwuid(uid).pw_name
+                pw = pwd.getpwuid(uid)
             except KeyError:
                 continue
-            out[uid] = {"id": rid, "user": user}
+            out[uid] = {"id": rid, "user": r.get("user") or pw.pw_name, "home": str(r.get("home") or pw.pw_dir),
+                        "uid": uid, "gid": pw.pw_gid}
     return out
 
 
@@ -252,9 +432,10 @@ class TurnBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
     def __init__(self, path: str, *, root: pathlib.Path = TURNS_ROOT, run=subprocess.run,
                  runners=load_runners, uid_of=peer_uid, ensure=ensure_user, grant=grant_runner,
-                 mkdir=make_dir):
+                 mkdir=make_dir, share=plugin_share, overlay=shared_overlay):
         self.root = pathlib.Path(root)
         self.run, self.runners, self.uid_of = run, runners, uid_of
+        self.share, self.overlay = share, overlay
         self.ensure, self.grant, self.mkdir = ensure, grant, mkdir
         self._lock = threading.Lock()
         super().__init__(path, _Handler)
@@ -290,12 +471,14 @@ class TurnBroker(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             attempt = base / f"attempt-{n}"
             self.mkdir(attempt, uid, gid, 0o700)
             self.grant(attempt, runner["user"], self.run)
-            spec = {"argv": req["argv"], "cwd": req["cwd"], "stdin": req["stdin"], "turn_user": True}
+            env, argv = self.overlay(env, req["argv"], pathlib.Path(runner.get("home") or "/nonexistent"), home)
+            binds = self.share(self.root, rid, runner, run=self.run)
+            spec = {"argv": argv, "cwd": req["cwd"], "stdin": req["stdin"], "turn_user": True}
             self._write_owned(attempt / "spawn.json", json.dumps(spec).encode(), uid, gid, 0o640)
             # Only the turn user can read its environment; the relay removes it before it starts.
             self._write_owned(attempt / "env.json", json.dumps(env).encode(), uid, gid, 0o600, acl=False)
         unit = unit_name(turn, n)
-        res = self.run(relay_argv(unit, user, home, attempt), capture_output=True, text=True)
+        res = self.run(relay_argv(unit, user, home, attempt, binds), capture_output=True, text=True)
         if res.returncode != 0:
             (attempt / "env.json").unlink(missing_ok=True)
             raise Refused(f"The turn's relay didn't start ({(res.stderr or '').strip()[:200]}).")
