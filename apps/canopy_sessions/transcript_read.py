@@ -468,6 +468,26 @@ def with_driving_turn(sessions):
     )
 
 
+def prime_page(rows, *, reply: bool) -> list:
+    """A ranked, clamped page of sessions given `with_driving_turn`'s annotations (and,
+    for the feed, `with_last_reply`'s) in ONE query over the page: correlated subqueries
+    asked of the rows the list SHOWS, not of every row it ranked."""
+    rows = list(rows)
+    if not rows:
+        return rows
+    names = ["_turn_mode", "_turn_origin", "_turn_by_agent", "_turn_runner_name"]
+    qs = with_driving_turn(Session.objects.filter(pk__in=[s.pk for s in rows]))
+    if reply:
+        qs = with_last_reply(qs)
+        names += ["_last_speaker", "_last_reply"]
+    got = {r["pk"]: r for r in qs.values("pk", *names)}
+    for s in rows:
+        row = got.get(s.pk, {})
+        for name in names:
+            setattr(s, name, row.get(name))
+    return rows
+
+
 def last_reply_from(rows) -> tuple[str, bool]:
     """(the agent's last reply, did the agent have the last word) from
     chronological (role, text) pairs. Tool and system rows are not speech.
