@@ -2,7 +2,7 @@
 # Docker Hub: the deploy runner pulls anonymously, and Docker Hub answers that with
 # 429 rate limits and 504s on auth.docker.io. Same images, same tags.
 # ─── Stage 1: build the React SPA ────────────────────────────────────
-FROM public.ecr.aws/docker/library/node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS frontend-build
+FROM public.ecr.aws/docker/library/node:24.24.0-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS frontend-build
 WORKDIR /app/frontend
 COPY frontend/package*.json ./
 # The npm WORKSPACES must exist before `npm ci`, or it cannot link them and any
@@ -47,7 +47,7 @@ RUN if [ -n "$CARRY_ASSETS_FROM" ]; then \
 # Static HTML served at / to signed-out visitors (config/public_site.py). Its own
 # stage and lockfile: it shares nothing with the SPA, which is what lets it move
 # to its own host later.
-FROM public.ecr.aws/docker/library/node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS site-build
+FROM public.ecr.aws/docker/library/node:24.24.0-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS site-build
 WORKDIR /app/site
 COPY site/package*.json ./
 RUN npm ci --ignore-scripts
