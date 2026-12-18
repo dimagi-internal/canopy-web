@@ -694,6 +694,10 @@ FIELD_ENCRYPTION_KEY = env("FIELD_ENCRYPTION_KEY", default="")
 # SECRET_KEY-derived key. Both normally unset.
 FIELD_ENCRYPTION_PREVIOUS_KEY = env("FIELD_ENCRYPTION_PREVIOUS_KEY", default="")
 FIELD_ENCRYPTION_ACCEPT_LEGACY = env.bool("FIELD_ENCRYPTION_ACCEPT_LEGACY", default=False)
+# The vault's downgrade guard (vault_engine.downgrade_refused): refuse a P-256 copy to a
+# holder with an RSA key. Turn on only when `manage.py rotation_campaign downgrade-readiness
+# --fail` passes, i.e. every active runner's CLI writes RSA.
+CRYPTO_REFUSE_DOWNGRADE = env.bool("CRYPTO_REFUSE_DOWNGRADE", default=False)
 
 # --- GitHub App (agent creation creates a real repo) -------------------------
 # A GitHub App authorized PER USER through the user-to-server web flow, so the
