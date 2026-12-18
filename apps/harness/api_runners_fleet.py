@@ -109,11 +109,13 @@ def _runner_rows(request: HttpRequest, qs) -> list:
 def prime_github_readiness(runners) -> None:
     """Read the `github.<slug>` health checks of every row at once
     (`schemas.runners.github_readiness`): the agents each box runs from one read of
-    the lot (`routing.agents_routed_to_of`), and each agent's readiness once however
-    many boxes run it."""
+    the lot (`routing.agents_routed_to_of`), and every agent's readiness at once
+    (`delegations.readiness_many`), however many boxes and agents."""
+    from apps.agents.credentials import delegations  # noqa: PLC0415 — as `schemas.runners.github_readiness`
+
     rows = list(runners)
     routed = routing.agents_routed_to_of(rows)
-    shared: dict = {}
+    shared = delegations.readiness_many(a for agents in routed.values() for a in agents)
     for r in rows:
         r._routed_agents = routed[r.pk]
         r._readiness_memo = shared

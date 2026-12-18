@@ -117,3 +117,48 @@ def test_boxes_on_a_workspace_order_cost_the_same_three_or_nine(fleet):
     # The viewers' boxes may not hold the agents; the owners' boxes run all six.
     held = {r["name"]: {n for n in r["health_checks"] if n.startswith("github.")} for r in rows}
     assert held["r1"] == {f"github.a{i}" for i in range(6)} and held["r2"] == set()
+
+
+def test_the_list_costs_the_same_for_six_agents_or_eighteen_with_tokens_lent(fleet):
+    """Each agent a box runs has its `github.<slug>` check answered from its repos and its
+    GitHub entry. Read per agent that was two queries and a membership walk for whoever lent
+    it the token (prod: 32 + 32 + 14 on a list of 32 agents); the list reads them for all
+    agents at once (`delegations.readiness_many`), with the same verdicts as one at a time."""
+    from apps.agents.credentials import accounts, delegations
+    from apps.agents.models import AgentCredential, RepoIdentity, VaultEntryAccount
+
+    users = get_user_model().objects
+
+    def agent(i):
+        a = Agent.objects.create(slug=f"x{i}", name=f"X{i}", workspace=fleet["ws"], owner=fleet["jj"])
+        lender = users.create_user(username=f"l{i}", email=f"l{i}@dimagi.com")
+        WorkspaceMembership.objects.create(workspace=fleet["ws"], user=lender,
+                                           role=WorkspaceMembership.OWNER if i % 2 else WorkspaceMembership.VIEWER)
+        AgentCredential.objects.create(agent=a, name=accounts.GITHUB_ENTRY, provider="github",
+                                       account=VaultEntryAccount.DELEGATED, delegated_by=lender,
+                                       checks=[{"repo": "o/r", "ok": i % 3 != 0, "detail": "d"}])
+        RepoIdentity.objects.create(agent=a, repo_slug=f"o/r{i}")
+        return a
+
+    for i in range(2):
+        _runner(fleet, i)
+    for i in range(6):
+        agent(i)
+    RunnerAssignment.objects.bulk_create([RunnerAssignment(agent=a, runner=r, rank=0, enabled=True)
+                                          for a in Agent.objects.filter(slug__startswith="x")
+                                          for r in Runner.objects.all()])
+    few, _ = _list_queries(fleet["jj"])
+    for i in range(6, 18):
+        agent(i)
+    RunnerAssignment.objects.bulk_create([RunnerAssignment(agent=a, runner=r, rank=0, enabled=True)
+                                          for a in Agent.objects.filter(slug__startswith="x").exclude(
+                                              runner_assignments__isnull=False)
+                                          for r in Runner.objects.all()])
+    many, rows = _list_queries(fleet["jj"])
+    assert many == few, (few, many)
+    xs = list(Agent.objects.filter(slug__startswith="x"))
+    bulk = delegations.readiness_many(xs)
+    assert {a.pk: delegations.readiness(a) for a in xs} == bulk
+    assert {s for s, _ in bulk.values()} == {"ok", "fail"}
+    checks = rows[0]["health_checks"]
+    assert {checks[f"github.{a.slug}"]["status"] for a in xs} == {"ok", "fail"}
