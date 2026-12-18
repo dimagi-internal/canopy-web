@@ -365,7 +365,7 @@ Resources:
             # rewrite the code every runner runs); each runner keeps its own clones in
             # its home. --install-runners clones it (a public repo: no token).
             - [ install, -d, -o, root, -g, root, /opt/canopy-web ]
-            # node 22, and the version is load-bearing rather than "latest LTS".
+            # node 24: the fleet-wide Node line. The FLOOR is load-bearing, not a preference:
             # @agentclientprotocol/claude-agent-acp declares `engines: {node: >=22}`
             # from 0.63.0 onward, so on node 20 npm does not fail — it silently
             # RESOLVES DOWN. On node 20, `npm i -g` installs
@@ -374,7 +374,7 @@ Resources:
             # because 0.49.0 predates it. Nothing reported a problem: the install
             # succeeded, the executor worked, and only the absent capability in
             # `initialize` gave it away.
-            - [ bash, -c, "curl -fsSL https://deb.nodesource.com/setup_22.x | bash -" ]
+            - [ bash, -c, "curl -fsSL https://deb.nodesource.com/setup_24.x | bash -" ]
             - [ bash, -c, "DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs unzip gnupg python3-websocket python3-yaml sysstat" ]
             - [ bash, -c, "npm i -g @anthropic-ai/claude-code" ]
             - [ bash, -c, "curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o /tmp/awscliv2.zip && cd /tmp && unzip -q awscliv2.zip && ./aws/install" ]
