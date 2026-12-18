@@ -246,7 +246,10 @@ async def test_cannot_touch_a_turn_it_did_not_claim():
     # unhandled type, so the doorbell would also cost the runner its socket.
     ({"type": "runner.check_inbox", "mailbox": "hal@dimagi-ai.com"},
      {"type": "check_inbox", "mailbox": "hal@dimagi-ai.com", "v": 0}),
-], ids=["cancel", "check_inbox"])
+    # A new Google login for an agent the box may run (apps/realtime/signals.py).
+    ({"type": "runner.credentials_changed", "agent": "eva"},
+     {"type": "credentials_changed", "agent": "eva", "v": 0}),
+], ids=["cancel", "check_inbox", "credentials_changed"])
 async def test_a_group_event_reaches_the_runner_as_its_frame(event, frame):
     from channels.layers import get_channel_layer
 

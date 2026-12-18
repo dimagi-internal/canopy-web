@@ -107,6 +107,39 @@ def _on_turn_enqueued(sender, instance: Turn, created, **kwargs):
     )
 
 
+#: The credential a cloud box copies into its gog keyring (`bootstrap_agents.sh
+#: --credentials-only`): every gog call on the box reads that copy, not the vault.
+GOOGLE_TOKEN_NAME = "gog-token"
+
+
+@receiver(post_save, sender="agents.AgentCredential", dispatch_uid="realtime_credentials_changed")
+def _on_agent_credential_saved(sender, instance, **kwargs):
+    """A new `gog-token` (a reconnected Google mailbox, or one stored by hand) tells every
+    online cloud box that may run the agent to copy it into gog now. Without this a box
+    kept the revoked token until its 30-minute credentials pass, and the agent's turns
+    there failed on `invalid_grant` meanwhile. The timer stays as the backstop for a box
+    that did not hear the frame. Every writer of a value ends in `update_or_create`, so
+    this one receiver covers the browser sign-in, the vault import and a hand-stored
+    token alike."""
+    if instance.name != GOOGLE_TOKEN_NAME:
+        return
+    agent_id, slug = instance.agent_id, instance.agent.slug
+    transaction.on_commit(lambda: _ring_credentials_changed(agent_id, slug))
+
+
+def _ring_credentials_changed(agent_id, slug: str) -> None:
+    from apps.agents.holding import runner_may_hold_agent  # noqa: PLC0415 — agents imports realtime
+    from apps.agents.models import Agent  # noqa: PLC0415 — same cycle
+
+    agent = Agent.objects.filter(pk=agent_id).first()
+    if agent is None:
+        return
+    frame = {"type": "runner.credentials_changed", "agent": slug}
+    for runner in Runner.objects.filter(kind=Runner.CLOUD).exclude(owner=None).select_related("owner"):
+        if runner.live_status in (Runner.ONLINE, Runner.DEGRADED) and runner_may_hold_agent(runner, agent):
+            groups.publish(groups.runner_group(runner.pk), frame)
+
+
 @receiver(post_save, sender=Runner, dispatch_uid="realtime_runner")
 def _on_runner_saved(sender, instance: Runner, **kwargs):
     # A runner with no owner has no user to notify (and no derivable tenant). A
