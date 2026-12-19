@@ -82,3 +82,30 @@ def test_a_transcript_with_no_tool_list_is_not_judged(cloud_runner, monkeypatch,
     gate.emit([{"kind": "assistant", "payload": {"text": "hello"}}])
     assert gate.settle(tmp_path, "sid") == ""
     assert sent == [[{"kind": "assistant", "payload": {"text": "hello"}}]]
+
+
+def _delta_pending(added, pending):
+    rec = _delta(added)
+    rec["attachment"]["pendingMcpServers"] = list(pending)
+    return rec
+
+
+def test_the_note_puts_the_profiles_server_first_and_counts_the_rest(cloud_runner, monkeypatch, tmp_path):
+    """A note is clipped when stored, so a long list of another server's tools must
+    not push out the entries that decide the cause."""
+    other = [f"mcp__nova__tool_{i:03d}" for i in range(180)]
+    path = _transcript(tmp_path, [_delta(other + ["mcp__plugin_canopy_canopy-web__authenticate"])])
+    _with_transcript(cloud_runner, monkeypatch, path)
+    why = _gate(cloud_runner, []).settle(tmp_path, "sid")
+    head = why[:400]
+    assert "plugin_canopy_canopy-web: mcp__plugin_canopy_canopy-web__authenticate" in head
+    assert "no MCP server was still connecting" in head
+    assert "nova (180)" in why and "mcp__nova__tool_000" not in why
+
+
+def test_the_note_names_a_server_still_connecting_at_the_end(cloud_runner, monkeypatch, tmp_path):
+    path = _transcript(tmp_path, [_delta_pending(["mcp__nova__get_app"], ["plugin:canopy:canopy-web"])])
+    _with_transcript(cloud_runner, monkeypatch, path)
+    why = _gate(cloud_runner, []).settle(tmp_path, "sid")
+    assert "still connecting at the end: plugin:canopy:canopy-web" in why
+    assert "its profile's servers: none present" in why

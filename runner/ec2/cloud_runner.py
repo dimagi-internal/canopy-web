@@ -7036,7 +7036,7 @@ class _ConfinedToolsGate:
 
     def settle(self, cwd, session_id: str) -> str:
         """Release the held text and return "", or drop it and return why the turn fails."""
-        seen, reported = _transcript_deferred_tools(cwd, session_id)
+        seen, reported, pending = _transcript_deferred_tools(cwd, session_id)
         if not reported or any(fnmatch.fnmatchcase(name, pat)
                                for name in seen for pat in self.required):
             held, self._held = self._held, []
@@ -7044,24 +7044,53 @@ class _ConfinedToolsGate:
                 self._emit(held)
             return ""
         self._held.clear()
-        mcp = sorted(n for n in seen if n.startswith("mcp__"))
         return ("missing_tools: the confined session has none of its profile's tools ("
-                + ", ".join(self.required) + "); its MCP tools were: " + (", ".join(mcp) or "none")
+                + ", ".join(self.required) + "); "
+                + _mcp_tools_by_server(seen, pending, self.required)
                 + ". Its reply was withheld so the conversation goes to a person.")
 
 
-def _transcript_deferred_tools(cwd, session_id: str) -> tuple[set[str], int]:
-    """The deferred tools a session's transcript says it had, and how many
-    `deferred_tools_delta` records said so (0: the transcript reported none)."""
+def _mcp_tools_by_server(seen, pending, required) -> str:
+    """The session's MCP tools, one entry per server, for a missing_tools note.
+
+    Servers whose name the profile's patterns point at come first, with their
+    tool names in full; every other server is a count. The servers still
+    connecting at the last tool report are named, because the note is clipped
+    when stored and these entries decide the cause: a server listed as still
+    connecting never came up in the turn's time; one present with only
+    `authenticate` placeholders came up without the caller's credential."""
+    servers: dict[str, list[str]] = {}
+    for name in sorted(n for n in seen if n.startswith("mcp__")):
+        server = name[len("mcp__"):].rsplit("__", 1)[0]
+        servers.setdefault(server, []).append(name)
+    wanted = {pat.split("__")[1] for pat in required if pat.count("__") >= 2}
+
+    def is_wanted(server: str) -> bool:
+        return any(fnmatch.fnmatchcase(server, w) for w in wanted)
+
+    first = [f"{srv}: " + ", ".join(names) for srv, names in servers.items() if is_wanted(srv)]
+    rest = [f"{srv} ({len(names)})" for srv, names in servers.items() if not is_wanted(srv)]
+    parts = [("still connecting at the end: " + ", ".join(sorted(pending))) if pending
+             else "no MCP server was still connecting at the end"]
+    parts.append("its profile's servers: " + ("; ".join(first) or "none present"))
+    parts.append("other MCP servers: " + (", ".join(rest) or "none"))
+    return "; ".join(parts)
+
+
+def _transcript_deferred_tools(cwd, session_id: str) -> tuple[set[str], int, list[str]]:
+    """The deferred tools a session's transcript says it had, how many
+    `deferred_tools_delta` records said so (0: the transcript reported none), and
+    the MCP servers the last of them reported as still connecting."""
     ct = _transcript_core()
     seen: set[str] = set()
+    pending: list[str] = []
     if ct is None or not session_id or cwd is None:
-        return seen, 0
+        return seen, 0, pending
     try:
         path = ct.resolve_cli_transcript(cwd, session_id, claude_home=CLAUDE_PROJECTS_HOME)
         lines = pathlib.Path(path).read_bytes().splitlines() if path is not None else []
     except Exception:  # noqa: BLE001 — a transcript that cannot be read reports nothing
-        return seen, 0
+        return seen, 0, pending
     deltas = 0
     for raw in lines:
         try:
@@ -7074,7 +7103,8 @@ def _transcript_deferred_tools(cwd, session_id: str) -> tuple[set[str], int]:
         deltas += 1
         seen.update(n for n in att.get("addedNames") or [] if isinstance(n, str))
         seen.difference_update(n for n in att.get("removedNames") or [] if isinstance(n, str))
-    return seen, deltas
+        pending = [n for n in att.get("pendingMcpServers") or [] if isinstance(n, str)]
+    return seen, deltas, pending
 
 # ── an ACP ask in a chat: posted to the session, answered like a laptop's ─────
 # A laptop's agent draws its dialog on a terminal and the runner reports it; here
