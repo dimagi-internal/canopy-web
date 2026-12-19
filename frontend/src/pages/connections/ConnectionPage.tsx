@@ -4,7 +4,7 @@ import { Button } from 'canopy-ui/ui'
 import type { ShareStateOut } from '@/api/connections'
 import { ObjectPage } from '@/components/objectPage/ObjectPage'
 import { scopedPath } from '@/lib/scopedLinks'
-import { ConnectionSettings, reconnectHref } from './ConnectionSettings'
+import { ConnectionAccount, ConnectionSettings, reconnectHref } from './ConnectionSettings'
 import { ConnectionShares } from './ConnectionShares'
 import { accountWords, safeReturnTo } from './connectionWords'
 import { NOT_YOURS, useConnectionShare } from './useConnectionShare'
@@ -26,7 +26,8 @@ const capitalised = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 /**
  * A connection's page (`/w/:workspace/connections/:id`), laid out like a project's: its account in words, its
  * owner and status, then who it is SHARED WITH (`ConnectionShares`, the same section a project and an app have),
- * then what only a connection has (`ConnectionSettings`). Settings and an agent's Accounts rows link here, and so
+ * wrapped in what only a connection has: the account above (`ConnectionAccount`), where else it is used and
+ * how to manage it below (`ConnectionSettings`). Settings and an agent's Accounts rows link here, and so
  * does a sign-in that named limits or an agent.
  *
  * Nothing on arrival asks for a passkey: the list comes from the server. Taking an agent or a team off, and what
@@ -113,6 +114,7 @@ export function ConnectionPage(): JSX.Element | null {
         )}
         {notice && <p role="status" className="text-[13px] text-foreground">{notice}</p>}
         {error && <p role="alert" className="text-[13px] text-destructive">{error}</p>}
+        <ConnectionAccount share={share} />
         <ConnectionShares share={share} workspace={workspace} />
         <ConnectionSettings share={share} workspace={workspace} returnTo={returnTo} turnOnCanopyWeb={turnOnCanopyWeb} />
         {share.element}

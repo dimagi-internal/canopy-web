@@ -3,13 +3,13 @@
 // lead agent, the agents working on it. One of each, so the Projects table,
 // the agent's Projects tab and the project page say the same thing.
 import type { JSX, ReactNode } from 'react'
-import { Bot, User } from 'lucide-react'
 import { DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, StatusBadge } from 'canopy-ui/ui'
 
 import type { Project } from '@/api/work'
 
 import { Picker, Tick } from './bits'
 import { ActorChip, useAgentName } from '@/components/people/ActorChip'
+import { RecipientIcon } from '@/components/sharing/recipients'
 
 import { agentName, healthMeta, projectStatusMeta } from './meta'
 import type { Directory } from './useDirectory'
@@ -125,7 +125,7 @@ export function PersonPicker({
       {directory.people.length > 0 && <DropdownMenuSeparator />}
       {directory.people.map((m) => (
         <DropdownMenuItem key={m.user_id} onClick={() => m.email !== current && onChange(m.email)}>
-          <User aria-hidden="true" className="size-3.5 text-info" />
+          <RecipientIcon kind="person" />
           <span>{m.email}</span>
           <Tick on={m.email === current} />
         </DropdownMenuItem>
@@ -167,7 +167,7 @@ export function AgentPicker({
       {none !== null && directory.agents.length > 0 && <DropdownMenuSeparator />}
       {directory.agents.map((a) => (
         <DropdownMenuItem key={a.slug} onClick={() => a.slug !== current && onChange(a.slug)}>
-          <Bot aria-hidden="true" className="size-3.5 text-primary" />
+          <RecipientIcon kind="agent" />
           <span>{agentName(a.slug, [a])}</span>
           <Tick on={a.slug === current} />
         </DropdownMenuItem>
@@ -208,7 +208,7 @@ export function AgentsPicker({
             closeOnClick={false}
             onClick={() => onChange(on.has(a.slug) ? slugs.filter((s) => s !== a.slug) : [...slugs, a.slug])}
           >
-            <Bot aria-hidden="true" className="size-3.5 text-primary" />
+            <RecipientIcon kind="agent" />
             <span>{agentName(a.slug, [a])}</span>
             <Tick on={on.has(a.slug)} />
           </DropdownMenuItem>
@@ -223,7 +223,7 @@ export function AgentList({ slugs, max = 3 }: { slugs: readonly string[]; max?: 
   const nameOf = useAgentName()
   return (
     <span className="inline-flex min-w-0 items-center gap-1 text-foreground-secondary" title={slugs.join(', ')}>
-      <Bot aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+      <RecipientIcon kind="agent" />
       <span className="truncate">{slugs.slice(0, max).map(nameOf).join(', ')}</span>
       {slugs.length > max && <span className="shrink-0 text-[11px] text-muted-foreground">+{slugs.length - max}</span>}
     </span>
