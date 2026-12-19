@@ -292,6 +292,47 @@ def test_immediate_drops_who_cannot_follow_records_why_and_tells_the_admins(v, d
     assert alert.status == Alert.RESOLVED and alert.resolved_reason == Alert.REASON_SOURCE
 
 
+def test_a_dropped_person_who_is_not_an_admin_is_told_once_and_shown_the_way_back(v):
+    """The admins hear through the alert's fan-out; a dropped plain member is told once,
+    when it is raised, and offered a non-closing link. It closes once they leave."""
+    from apps.agents.models import VaultMember
+    from apps.workspaces.models import WorkspaceMembership
+
+    kim = get_user_model().objects.create_user(username="kim", email="kim@example.org")
+    WorkspaceMembership.objects.create(workspace=v.ws, user=kim, role=WorkspaceMembership.EDITOR)
+    VaultMember.objects.create(vault=v.vault, user=kim, role="member")
+    UserVaultKeyset.objects.create(user=kim, public_jwk=v3.ec_jwk(ec.generate_private_key(ec.SECP256R1()).public_key()),
+                                   seals=[])
+    c = _start(v, "immediate")
+    item = _item(c)
+    item.state, item.settled = RotationItem.DONE, True
+    item.dropped = [{"kind": "member", "target": str(kim.pk), "label": kim.email, "reason": "no_rsa_key",
+                     "detail": "has no RSA key", "restore": rc.RESTORE["no_rsa_key"]}]
+    item.save()
+    mail.outbox.clear()
+
+    rc.announce_drops(item)
+    alert = Alert.objects.get(kind=alerts_vault_rotation.KIND)
+    assert alert.title == "eva's vault: 1 left out of the new key" and kim.email in alert.body
+    assert [m.to for m in mail.outbox] == [[kim.email]]
+    assert [a.id for a in alerts.visible_actions(alert, kim)] == ["get_back_in"]
+    assert [a.id for a in alerts.visible_actions(alert, v.user)] == ["give_access", "dismiss"]
+
+    alerts.tick()  # the fan-out reaches the closers (the admin), not kim a second time
+    assert [m.to for m in mail.outbox] == [[kim.email], [v.user.email]]
+
+    alerts.tick()  # still a member, still out: it stays open
+    alert.refresh_from_db()
+    assert alert.status == Alert.OPEN
+    # They leave (the direct row, and the workspace whose editors the agent's link admits).
+    VaultMember.objects.filter(vault=v.vault, user=kim).delete()
+    WorkspaceMembership.objects.filter(workspace=v.ws, user=kim).delete()
+    assert kim.pk not in vault_members.members(v.vault)
+    alerts.tick()
+    alert.refresh_from_db()
+    assert alert.status == Alert.RESOLVED
+
+
 def test_drops_announced_before_the_alert_existed_are_never_raised(v):
     """Deploy safety: reconcile re-reads only items that already have the alert, so a
     vault whose drops were emailed by the old path is not told a second time."""
