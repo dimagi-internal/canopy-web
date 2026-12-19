@@ -17322,7 +17322,9 @@ export interface paths {
          *
          *     Restores DISCONNECTED, not ONLINE: liveness is observed, never asserted — the
          *     next heartbeat is what makes it online (Runner.live_status). Idempotent for an
-         *     already-live runner.
+         *     already-live runner. What retiring removed (`retirement.RULES`: its routing, vault
+         *     attachments and copies, tokens) does not come back: attach its vault again
+         *     (`POST …/vault`) and route it again.
          */
         readonly post: operations["unretire_runner"];
         readonly delete?: never;
