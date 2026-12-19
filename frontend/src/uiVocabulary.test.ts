@@ -140,7 +140,6 @@ const NOT_YET: { path: string; rule: string; lines: number }[] = [
   { path: 'src/pages/BetaRequestsPage.tsx', rule: 'raw-enum', lines: 1 },
   { path: 'src/pages/RunnerInvitationApprovePage.tsx', rule: 'raw-enum', lines: 1 },
   { path: 'src/pages/RunnerInvitationApprovePage.tsx', rule: 'turn-prose', lines: 2 },
-  { path: 'src/pages/SettingsPage.tsx', rule: 'raw-enum', lines: 1 },
   { path: 'src/pages/WorkspaceAdmissionRulesPage.tsx', rule: 'turn-prose', lines: 7 },
   { path: 'src/pages/WorkspaceAppCustomizePage.tsx', rule: 'raw-enum', lines: 1 },
   { path: 'src/pages/WorkspaceRetentionPage.tsx', rule: 'turn-prose', lines: 5 },

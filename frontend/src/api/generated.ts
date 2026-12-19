@@ -52509,6 +52509,11 @@ export interface components {
              */
             readonly instance_id: string;
             /**
+             * Machine State
+             * @default
+             */
+            readonly machine_state: string;
+            /**
              * Power
              * @default on
              */

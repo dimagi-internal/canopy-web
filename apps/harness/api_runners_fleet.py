@@ -12,6 +12,7 @@ from ninja.errors import HttpError
 from apps.api.route_gates import gate
 
 from . import (
+    fleet_replacements,
     routing,
     runner_repos,
 )
@@ -86,8 +87,10 @@ def _runner_rows(request: HttpRequest, qs) -> list:
     open_by_runner = _open_sessions_by_runner([r.pk for r in rows], request.user)
     administered = harness_runners.administered_runner_ids(request.user, rows)
     leaving = set(RunnerLeave.objects.filter(runner__in=[r.pk for r in rows]).values_list("runner_id", flat=True))
+    machine_states = fleet_replacements.machine_states(rows)
     for r in rows:
         r._leaving = r.pk in leaving
+        r._machine_state = machine_states.get(r.pk, "")
         reasons = open_by_runner.get(r.pk, {})
         r.open_sessions = sum(n for n, _ in reasons.values())
         r.open_sessions_by_reason = {

@@ -787,6 +787,35 @@ def disk_pct(runner: Runner) -> int | None:
     return None
 
 
+def _machine_state(rs: list[Runner], row: Row | None) -> str:
+    """Where one machine stands (`RunnerFleetMachineOut.state`), from all of its runners and
+    its open replacement."""
+    powers = {r.power for r in rs}
+    if row is not None and row.status in (Row.DRAINING, Row.DELETING):
+        return row.status
+    if powers & {Runner.POWER_ON, Runner.POWER_HELD}:
+        return "running" if any(r.is_reachable for r in rs) else "silent"
+    return "starting" if Runner.POWER_WAKING in powers else "spare"
+
+
+def machine_states(runners) -> dict:
+    """{runner id: its machine's state} for each fleet member among `runners`, as the fleet's
+    machines list says it: read from every runner of the machine, a tree the reader does not
+    see included, so a spare reads as a spare to everyone. Two queries however many rows."""
+    members = [r for r in runners if r.fleet_id and r.instance_id]
+    if not members:
+        return {}
+    keys = {(r.fleet_id, r.instance_id) for r in members}
+    by_machine: dict[tuple, list[Runner]] = {}
+    for r in (Runner.objects.exclude(status=Runner.RETIRED)
+              .filter(fleet_id__in={f for f, _ in keys}, instance_id__in={i for _, i in keys})):
+        by_machine.setdefault((r.fleet_id, r.instance_id), []).append(r)
+    rows = {(x.fleet_id, x.instance_id): x
+            for x in Row.objects.filter(fleet_id__in={f for f, _ in keys}, status__in=Row.OPEN)}
+    states = {k: _machine_state(by_machine.get(k, []), rows.get(k)) for k in keys}
+    return {r.pk: states[(r.fleet_id, r.instance_id)] for r in members}
+
+
 def machines_out(fleet: RunnerFleet) -> list[dict]:
     """`RunnerFleetMachineOut` for each machine that has joined, oldest in service first."""
     live = list(fleet.members.exclude(status=Runner.RETIRED).select_related("owner").order_by("paired_at"))
@@ -798,15 +827,8 @@ def machines_out(fleet: RunnerFleet) -> list[dict]:
     for iid, rs in by_machine.items():
         since, row = (fleet.in_service_since or {}).get(iid), rows.get(iid)
         at = dt.datetime.fromisoformat(since) if since else None
-        powers = {r.power for r in rs}
-        if row is not None and row.status in (Row.DRAINING, Row.DELETING):
-            state = row.status
-        elif powers & {Runner.POWER_ON, Runner.POWER_HELD}:
-            state = "running" if any(r.is_reachable for r in rs) else "silent"
-        else:
-            state = "starting" if Runner.POWER_WAKING in powers else "spare"
         out_.append({
-            "instance_id": iid, "state": state, "in_service_since": at,
+            "instance_id": iid, "state": _machine_state(rs, row), "in_service_since": at,
             "due_at": (at + dt.timedelta(hours=fleet.rotate_after_hours) if at and fleet.rotate_after_hours else None),
             "disk_pct": next((p for p in map(disk_pct, rs) if p is not None), None),
             "replacement_id": row.pk if row is not None else None,

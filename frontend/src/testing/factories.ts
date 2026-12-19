@@ -30,7 +30,7 @@ export function makeRunner(over: Partial<RunnerOut> = {}): RunnerOut {
     repo_workspaces: {}, open_sessions: 0, roots: ['dimagi'], spans_trees: false,
     flags: [], known_flags: ['sensitive_data'], private: false, only_agents: [], directed: false,
     egress_locked: false, egress_allow: [], egress_forced: false,
-    fleet_name: '', fleet_workspace: '', fleet_tree: '', leaving: false,
+    fleet_name: '', fleet_workspace: '', fleet_tree: '', machine_state: '', leaving: false,
     ...over,
   }
 }
