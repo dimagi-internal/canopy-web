@@ -263,6 +263,18 @@ def test_refusals_when_filing(w):
     assert AgentCredentialChange.objects.count() == 0
 
 
+def test_a_value_too_long_to_store_for_its_readers_is_refused_when_filed(w, monkeypatch):
+    """APR-93: the sealed form is checked when filing, not only when an approver applies it."""
+    monkeypatch.setattr(zk_seal, "MAX_VALUE_ZK_LEN", 1024)
+    r = _ask(pat_client(w.ace_login), values={"BIG": "x" * 2000}, delete=[])
+    assert r.status_code == 422, r.content
+    body = r.content.decode()
+    assert "BIG (2000 characters" in body and "Split it into smaller values" in body
+    assert "characters fit" in body and "readers" in body
+    assert AgentCredentialChange.objects.count() == 0
+    assert _ask(pat_client(w.ace_login), values={"SMALL": "x" * 100}, delete=[]).status_code == 201
+
+
 def test_nobody_to_seal_to_is_refused(w):
     from apps.passkeys.models import UserVaultKeyset
 
