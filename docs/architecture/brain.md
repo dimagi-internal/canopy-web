@@ -458,12 +458,28 @@ count. `tests/test_brain_workspace_scope.py` pins each role's slice.
   an output's citation of it, is a count (`state.run_page`, `api_admin._cited`). A sub-workspace's owner never sees a
   sibling's or a parent's aggregate, runs or findings; a canopy admin also sees the unscoped runs. The runs list reads
   again while one is open.
-- **Two tabs.** Findings, the default (`frontend/src/pages/BrainFindings.tsx`). A quote names a source id, mapped to a
+- **Tabs.** Findings (`frontend/src/pages/BrainFindings.tsx`). A quote names a source id, mapped to a
   session only through `source_sessions` (sessions the viewer reads, `api_admin._cited`). The decision on a finding is
   done, dismissed, or **ask an operator to fix it** (`apps/brain/fixes.py`): the person's own conversation with
   `fixes.fixer`, never an agent of another organisation since the brief carries what the run read, the plan shown
   before it starts. "Setup and audit" (`?tab=setup`) holds the **learner scorecard** (the `scorecard` module
   docstring): counts over the findings the viewer may read (`outputs.visible_to`), never wider.
+
+## Brain by level (`apps/brain/levels.py`, `api_levels.py`)
+
+"By level" (`?tab=levels`, `frontend/src/pages/BrainLevels.tsx`) answers, for learning's managers, whether anything
+learns at each level and how well: system (the `system` and `aggregate` learners), each workspace, each project target,
+the agents and repos system findings name (`body.fix_belongs`, folded by `levels.agent_of` and `levels.repo_of`; an odd
+name is `other`), the per-person learners, and teams. `GET /api/w/<ws>/brain/levels` is gated like the consent list
+(`actor.of`, `Actor.may_manage` at the pin); its scope is the pin and the workspaces below it the caller manages, decided
+before anything is counted, and outputs are only those `outputs.visible_to` gives the caller, so a sub-workspace's owner
+counts only their subtree and system findings count only through the system leg. Per row: its learners (on or off,
+targets, operators), coverage (sessions read by runs in the window, the people in them and the effective number, how
+many agreed to the class; people under `state.SMALL` are null), output, the loop (first decisions and fixes from
+Brain's record, open now and past `levels.STALE_DAYS`, median days to decide and to fix) and quality (predictions,
+audit precision). A row where nothing learns says why in words (`levels.GAP_OFF` and the other `GAP_*`), never as
+zeros. A fixed handful of grouped reads answers it whatever the number of workspaces or agents
+(`tests/test_brain_levels.py`).
 
 ## Managing a workspace's learning (`apps/brain/api_manage.py`, `learning_reads.py`)
 

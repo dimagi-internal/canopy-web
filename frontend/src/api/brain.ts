@@ -202,3 +202,13 @@ export async function whyNotRead(ws: string, sessionId: string, learner: string)
   })
   return unwrap(res, 'Could not look that up') as BrainWhy
 }
+
+export type BrainLevels = components['schemas']['BrainLevelsOut']
+export type BrainLevel = components['schemas']['BrainLevel']
+export type BrainLevelRow = components['schemas']['BrainLevelRow']
+
+/** How Brain is doing at each level at `ws` and below (its owners and admins only), over the last `days` days. */
+export async function getBrainLevels(ws: string, days = 28): Promise<BrainLevels> {
+  const res = await apiV2.GET('/api/brain/levels', { params: { query: { days } }, headers: pin(ws) })
+  return unwrap(res, 'Failed to load Brain by level') as BrainLevels
+}
