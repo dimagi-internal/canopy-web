@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { listRunners, type RunnerOut } from '@/api/harness'
 import { listRunnerDeviceKeys, type RunnerDeviceKeyOut } from '@/api/deviceKeys'
-import { DeviceKeysTable } from '@/components/settings/DeviceKeysTable'
+import { DeviceKeysTable, runnersWaiting } from '@/components/settings/DeviceKeysTable'
 import { apiV2 } from '@/api/client.v2'
 import { getPresencePreference, setPresencePreference } from '@/api/presence'
 import { notifyPresencePreferenceChanged } from '@/presence/events'
@@ -106,7 +106,7 @@ export function SettingsPage() {
           </>
         )}
         {current === 'menu' && <PersonalMenuPanel />}
-        {current === 'security' && <SecurityCard machines={<DeviceKeysPanel />} />}
+        {current === 'security' && <SecuritySection />}
         {current === 'agents' && (
           <>
             <DelegatedCredentialsPanel />
@@ -253,21 +253,36 @@ function PresencePanel() {
   )
 }
 
-/**
- * Device keys on the runners you administer (Canopy Vault). A
- * box registering a key prints `approve_url`, which lands here with
- * `?device_key=<id>`; that row is marked so the approver knows which one.
- */
-function DeviceKeysPanel() {
+/** The Security section: its card, and the device keys it reads once for both its header and Your runners. */
+function SecuritySection() {
   const [keys, setKeys] = useState<RunnerDeviceKeyOut[] | null>(null)
-  const [params] = useSearchParams()
-  const highlight = params.get('device_key')
 
   useEffect(() => {
     listRunnerDeviceKeys()
       .then(setKeys)
       .catch(() => setKeys([]))
   }, [])
+
+  // The card's header names what waits in Your runners, so nobody has to scan the rows to find it.
+  return (
+    <SecurityCard
+      runnersWaiting={keys ? runnersWaiting(keys) : 0}
+      machines={<DeviceKeysPanel keys={keys} setKeys={setKeys} />}
+    />
+  )
+}
+
+/**
+ * Device keys on the runners you administer (Canopy Vault). A
+ * box registering a key prints `approve_url`, which lands here with
+ * `?device_key=<id>`; that row is marked so the approver knows which one.
+ */
+function DeviceKeysPanel({ keys, setKeys }: {
+  keys: RunnerDeviceKeyOut[] | null
+  setKeys: Dispatch<SetStateAction<RunnerDeviceKeyOut[] | null>>
+}) {
+  const [params] = useSearchParams()
+  const highlight = params.get('device_key')
 
   // A row of the Security card: the machines that may read agents' secrets.
   // A new one can read nothing until you approve it.

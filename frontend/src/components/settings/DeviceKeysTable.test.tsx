@@ -16,7 +16,7 @@ const { giveAccess, approveAndGrant, vouchForMyMachine } = vi.hoisted(() => ({
 }))
 vi.mock('@/vault/operations', () => ({ giveAccess, approveAndGrant, unlockVaultKey: vi.fn(), vouchForMyMachine }))
 
-const { DeviceKeysTable } = await import('./DeviceKeysTable')
+const { DeviceKeysTable, runnersWaiting } = await import('./DeviceKeysTable')
 
 const KEY = {
   id: 'k1', runner: 'r1', runner_name: 'jj-mbp', jkt: 'abcdefghijklmnopqrstuvwxyz', kind: 'secure-enclave' as const,
@@ -212,6 +212,66 @@ describe('DeviceKeysTable', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
     await waitFor(() => expect(revokeRunnerDeviceKey).toHaveBeenCalledWith('k9'))
+  })
+
+  it('names what waits for approval at the top, with why, waiting rows first', () => {
+    const done = { ...KEY, id: 'k0', runner_name: 'old-mac', status: 'active' as const }
+    const fresh = { ...KEY, id: 'k1', runner_name: 'cloud-runner-2' }
+    const rsa = { ...KEY, id: 'k2', runner_name: 'cloud-zdr-1', status: 'active' as const, rsa_waiting: true }
+    render(<DeviceKeysTable keys={[done, fresh, rsa]} onChange={vi.fn()} />)
+    expect(screen.getByTestId('device-keys-waiting-head').textContent).toBe('2 machines need your approval: cloud-runner-2, cloud-zdr-1')
+    expect(screen.getByTestId('device-keys-waiting-k1').textContent).toMatch(/New machine/)
+    expect(screen.getByTestId('device-keys-waiting-k2').textContent).toMatch(/the same machine, a stronger key/)
+    expect(screen.queryByTestId('device-keys-waiting-k0')).toBeNull()
+    expect(screen.queryByTestId('device-keys-nothing-waiting')).toBeNull()
+    const order = [...screen.getByTestId('device-keys').children].map((li) => li.getAttribute('data-testid'))
+    expect(order).toEqual(['device-key-k1', 'device-key-k2', 'device-key-k0'])
+  })
+
+  it('Show them scrolls to and marks the waiting rows', () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    const done = { ...KEY, id: 'k0', status: 'active' as const }
+    render(<DeviceKeysTable keys={[done, KEY]} onChange={vi.fn()} />)
+    fireEvent.click(screen.getByTestId('device-keys-waiting-show'))
+    expect(screen.getByTestId('device-key-k1').getAttribute('data-pointed')).toBe('true')
+    expect(screen.getByTestId('device-key-k0').getAttribute('data-pointed')).toBeNull()
+    expect(scroll).toHaveBeenCalled()
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
+  })
+
+  it("approves from the callout with the row's own handler", async () => {
+    approveRunnerDeviceKey.mockResolvedValue({ ...KEY, status: 'active' })
+    const onChange = vi.fn()
+    render(<DeviceKeysTable keys={[KEY]} onChange={onChange} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Approve: jj-mbp' }))
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ ...KEY, status: 'active' }))
+    expect(approveRunnerDeviceKey).toHaveBeenCalledWith('k1')
+  })
+
+  it('says nothing waits when nothing does', () => {
+    render(<DeviceKeysTable keys={[{ ...KEY, status: 'active' }]} onChange={vi.fn()} />)
+    expect(screen.getByTestId('device-keys-nothing-waiting').textContent).toBe('Nothing waiting for your approval.')
+    expect(screen.queryByTestId('device-keys-waiting')).toBeNull()
+  })
+
+  it('counts a machine agents wait on as waiting on you, not as an approval', () => {
+    const k = { ...KEY, status: 'active' as const, zk_pending_agents: ['hal'] }
+    render(<DeviceKeysTable keys={[k]} onChange={vi.fn()} />)
+    expect(screen.getByTestId('device-keys-waiting-head').textContent).toBe('1 runner waits on you: jj-mbp')
+    expect(screen.getByRole('button', { name: 'Give access: jj-mbp' })).toBeTruthy()
+  })
+
+  it('counts what waits for the Security header: own rows and fleets agents wait on', () => {
+    const fleet = { id: 'f1', name: 'fleet', workspace: 'dimagi', machines: 2, standby: 0 }
+    expect(runnersWaiting([
+      KEY,
+      { ...KEY, id: 'k2', status: 'active', fleet, zk_pending_agents: ['ada'] },
+      { ...KEY, id: 'k3', status: 'active', fleet },
+      { ...KEY, id: 'k4', status: 'active' },
+      { ...KEY, id: 'k5', status: 'revoked' },
+    ])).toBe(2)
+    expect(runnersWaiting([{ ...KEY, can_manage: false }])).toBe(0)
   })
 
   it('offers no actions on a key whose runner you do not manage', () => {

@@ -186,4 +186,13 @@ describe('SecurityCard', () => {
     render(<SecurityCard machines={null} />)
     expect(await screen.findByTestId('settings-vault-key')).toBeTruthy()
   })
+
+  it('names runners waiting on you at the top of the card, and nothing when none do', async () => {
+    vault.getKeyset.mockResolvedValue({ user_id: USER, exists: false, passkeys: [], seals: [] })
+    const { rerender } = render(<SecurityCard machines={null} runnersWaiting={2} />)
+    expect(screen.getByTestId('security-runners-waiting').textContent).toBe('2 runners wait on you — see Your runners')
+    rerender(<SecurityCard machines={null} />)
+    expect(screen.queryByTestId('security-runners-waiting')).toBeNull()
+    await screen.findByTestId('security-you')
+  })
 })

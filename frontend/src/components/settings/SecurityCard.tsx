@@ -15,7 +15,11 @@ import { ZkAgentsPanel } from './ZkAgentsPanel'
  * #device-keys, #your-agents, and #your-machines (this row's alternate name,
  * kept for links already sent).
  */
-export function SecurityCard({ machines }: { machines: ReactNode }) {
+export function SecurityCard({ machines, runnersWaiting = 0 }: {
+  machines: ReactNode
+  /** Runners waiting on you (an approval, or access to give): named at the top of the card. */
+  runnersWaiting?: number
+}) {
   const me = useContext(AuthContext).user
   const googleOnly = me?.google_only === true
   const domain = (me?.email ?? '').split('@').pop() ?? ''
@@ -31,6 +35,13 @@ export function SecurityCard({ machines }: { machines: ReactNode }) {
           canopy-web stores each agent&rsquo;s secrets locked. A copy of the key goes to you and to each runner you
           approve; a runner&rsquo;s copy is kept inside its own hardware and can&rsquo;t be copied off it.
         </p>
+        {runnersWaiting > 0 && (
+          <button type="button" data-testid="security-runners-waiting"
+                  onClick={() => document.getElementById('your-runners')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })}
+                  className="mt-2 min-h-11 rounded-md border border-warning/30 bg-warning/10 px-3 py-1 text-left text-[13px] font-medium text-warning hover:underline sm:min-h-0">
+            {runnersWaiting === 1 ? '1 runner waits' : `${runnersWaiting} runners wait`} on you — see Your runners
+          </button>
+        )}
       </div>
 
       <Row id="you" title="You">
