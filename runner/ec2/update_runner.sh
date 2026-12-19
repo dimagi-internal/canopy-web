@@ -889,6 +889,46 @@ ensure_gcloud() {
   fi
 }
 
+# Node: every box runs the fleet's Node line, NODE_MAJOR. runner.cfn.yaml installs
+# it at first boot and nothing else ever moved it, so a box kept the line it was
+# born with. This tick moves a box already up: a fleet-wide Node upgrade ships by
+# bumping NODE_MAJOR here and setup_N.x in runner.cfn.yaml (a test holds them
+# equal), and each box takes it on its next tick after the deploy. A box AHEAD of
+# the line is left alone. Not gated on idle: dpkg swaps /usr/bin/node by rename,
+# so a running turn keeps the binary it started with. NodeSource's apt repo, so
+# unattended-upgrades keeps the line patched. A failure is logged and retried
+# next tick, never fails it.
+NODE_MAJOR="${NODE_MAJOR:-24}"
+NODE_BIN="${NODE_BIN:-/usr/bin/node}"
+NODE_INSTALLER="${NODE_INSTALLER:-install_node_apt}"
+install_node_apt() {
+  [ -d /etc/apt/sources.list.d ] || return 1   # not a Debian/Ubuntu box
+  local setup rc
+  setup="$(mktemp)"
+  if ! curl -fsSL --retry 3 "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" -o "$setup"; then
+    rm -f "$setup"; return 1
+  fi
+  # shellcheck disable=SC2086 # PRIV_CMD is empty or `sudo -n`
+  $PRIV_CMD bash "$setup" \
+    && $PRIV_CMD env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nodejs
+  rc=$?
+  rm -f "$setup"
+  return $rc
+}
+node_major() { "$NODE_BIN" -p 'process.versions.node.split(".")[0]' 2>/dev/null; }
+ensure_node() {
+  local had now
+  had="$(node_major)"
+  [ -n "$had" ] && [ "$had" -ge "$NODE_MAJOR" ] 2>/dev/null && return 0
+  "$NODE_INSTALLER" >/dev/null 2>&1
+  now="$(node_major)"
+  if [ -n "$now" ] && [ "$now" -ge "$NODE_MAJOR" ] 2>/dev/null; then
+    log "node ${had:-absent} -> ${now} (the fleet's line is ${NODE_MAJOR})"
+  else
+    log "could not move node ${had:-absent} to ${NODE_MAJOR}; retrying next tick"
+  fi
+}
+
 # The user a box ran as before it had several runners keeps a home full of caches
 # nothing reads any more (on cloud-ec2-2: plugin versions at 1.8 GB each, uv's cache).
 # Only regenerable caches go, never work, keys or config, and only on a box of
@@ -979,6 +1019,7 @@ if [ "$MODE" != "check" ]; then
   ensure_needrestart_exclusion
   ensure_tmp_age_rule
   ensure_gcloud
+  ensure_node
   retire_legacy_caches
   record_disk_usage
 fi
