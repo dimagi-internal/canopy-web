@@ -356,6 +356,7 @@ def session_out(session: Session, *, reply: bool = False, viewer=None) -> dict:
         "turn_origin": turn_origin,
         "turn_runner_name": getattr(session, "_turn_runner_name", None) or None,
         "feed_status": feed_status,
+        "prompt_blocked": bool(getattr(session, "_prompt_blocked", False)),
         "created_by": session.created_by.email if session.created_by_id else None,
         "provenance": provenance.public(session.provenance),
         "parent_turn_id": session.parent_turn_id,

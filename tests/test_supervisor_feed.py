@@ -311,3 +311,37 @@ def test_every_card_on_the_feed_can_be_closed(fleet):
     for card in cards:
         resp = c.post(f"/api/canopy-sessions/{card['id']}/close")
         assert resp.status_code == 200 and resp.json()["ok"], resp.content
+
+
+def _row(user, session) -> dict:
+    c = Client()
+    c.force_login(user)
+    rows = c.get("/api/canopy-sessions/?reply=true").json()
+    return next(r for r in rows if r["id"] == str(session.id))
+
+
+def test_a_send_blocked_by_unsent_prompt_text_is_flagged_for_the_card(fleet):
+    """The runner posts a `collision` status, then fails the turn undelivered: the
+    feed row says so, and only then does the card offer "Discard it and send"."""
+    from apps.harness.models import Turn, TurnEvent
+
+    session = _idle_finished_session(fleet, on="jj")
+    assert _row(fleet["jj"], session)["prompt_blocked"] is False
+    turn = Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
+                               idempotency_key="c1", status=Turn.FAILED,
+                               result_note="Your message was not delivered: …")
+    TurnEvent.objects.create(turn=turn, seq=1, kind="status",
+                             payload={"status": "collision", "task": "spark", "choice": "new"})
+    assert _row(fleet["jj"], session)["prompt_blocked"] is True
+
+
+def test_a_later_turn_clears_the_blocked_flag(fleet):
+    from apps.harness.models import Turn, TurnEvent
+
+    session = _idle_finished_session(fleet, on="jj")
+    old = Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
+                              idempotency_key="c1", status=Turn.FAILED)
+    TurnEvent.objects.create(turn=old, seq=1, kind="status", payload={"status": "collision"})
+    Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
+                        idempotency_key="c2", status=Turn.DONE)
+    assert _row(fleet["jj"], session)["prompt_blocked"] is False

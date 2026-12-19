@@ -210,7 +210,7 @@ export function sendMessage(
   text: string,
   clientId = "",
   placement?: string,
-  /** "Clear & send": the runner deletes any unsent text already in the
+  /** "Discard it and send" (offered once a send was blocked, `prompt_blocked`): the runner deletes any unsent text already in the
    *  session's prompt and delivers this, instead of asking on its own screen. */
   clearPrompt = false,
 ): Promise<SendResult> {

@@ -673,6 +673,10 @@ class SessionOut(Schema):
     # an idle one are indistinguishable in the list — the "it looks like the
     # session stopped" case.
     waiting_on_you: bool = False
+    #: Feed rows only (`?reply=true`): the last message did not reach this emdash
+    #: session because its prompt holds unsent text on that box. The card offers
+    #: "Discard it and send" (`SendIn.clear_prompt`) only then.
+    prompt_blocked: bool = False
     # The runner tried to close this session and could not — why, in a short
     # sentence, and when. "" when no failed close is outstanding. Shown as
     # "Close failed: <reason>" with a Retry (which re-requests the close).
