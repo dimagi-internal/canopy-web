@@ -187,10 +187,15 @@ class AgentProject(models.Model):
 
     @property
     def shared_with(self) -> list[str]:
-        """The workspaces it is shared with (`ProjectShare`), sorted."""
+        """The workspaces it is shared with (`ProjectShare`), sorted. A team reads `elsewhere`: the
+        project is read outside the team, and only the share list (`…/shares/`) names a team, to its members."""
         if self.pk is None:
             return []
-        return sorted(sh.workspace_id for sh in self.shares.all())
+        from apps.workspaces.teams import ELSEWHERE  # noqa: PLC0415 — models load before the workspaces services
+        from apps.workspaces.tree import current  # noqa: PLC0415 — models load before the workspaces services
+
+        tree = current()
+        return sorted(ELSEWHERE if tree.is_team(sh.workspace_id) else sh.workspace_id for sh in self.shares.all())
 
     @property
     def shared_in(self) -> bool:
@@ -367,6 +372,8 @@ class ProjectShare(models.Model):
     reach it; nothing is ever shared across organisations
     (`services.share_project`). A share makes the project readable there and
     lets that side's agents join it as members; it does not let them lead it.
+    A share with a TEAM lets the team's people and agents read it, and nothing
+    more: its agents never join it (`services.project_share_slugs(teams=False)`).
     """
 
     project = models.ForeignKey(AgentProject, on_delete=models.CASCADE, related_name="shares")

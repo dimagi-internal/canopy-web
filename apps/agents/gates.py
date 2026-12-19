@@ -177,6 +177,16 @@ def shared_with_caller(request: HttpRequest, project) -> bool:
     return bool(shares and shares & wsvc.with_ancestors(visible_agent_workspaces(request)))
 
 
+def reads_only_through_a_team(request: HttpRequest, project) -> bool:
+    """Does the caller reach `project` only because it is shared with a team they are in? Then they read
+    it and, as a team's agent, write nothing in it (`services.may_join_workspace_project`)."""
+    visible = visible_agent_workspaces(request)
+    if project.workspace_id in visible or (project.agent_id is not None and project.agent.workspace_id in visible):
+        return False
+    reach = services.project_share_slugs(project) & wsvc.with_ancestors(visible)
+    return bool(reach) and not (reach & services.project_share_slugs(project, teams=False))
+
+
 def task_in_reach(request: HttpRequest, task) -> bool:
     """May the caller see this task's workspace — or is it in a project shared
     with a workspace they belong to? Either way, one in a project they may read."""

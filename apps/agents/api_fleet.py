@@ -29,6 +29,7 @@ from apps.oauth_server.views import issuer
 from apps.passkeys import stepup
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
+from apps.workspaces import teams
 from apps.workspaces.links import scoped_path
 from apps.workspaces.models import Workspace
 
@@ -510,10 +511,20 @@ def remove_project_member(request: HttpRequest, workspace: str, handle: str, use
     return _project_people(request, project)
 
 
-def _share_out(share, project) -> ProjectShareOut:
+def _share_out(share, project, viewer) -> ProjectShareOut:
+    """One share as `viewer` may read it: a team they are not in is "a team elsewhere", with nobody named."""
+    if share.workspace.is_team:
+        if share.workspace_id not in wsvc.user_workspace_slugs(viewer):
+            return ProjectShareOut(id=share.pk, workspace=teams.ELSEWHERE, kind="team",
+                                   name=f"a team {teams.ELSEWHERE}", created_at=share.created_at)
+        # a team's agents never join it (`services.may_join_workspace_project`)
+        return ProjectShareOut(id=share.pk, workspace=share.workspace_id, kind="team",
+                               name=share.workspace.display_name or share.workspace_id,
+                               added_by=share.added_by.email if share.added_by_id else None,
+                               created_at=share.created_at)
     return ProjectShareOut(
-        workspace=share.workspace_id, added_by=share.added_by.email if share.added_by_id else None,
-        created_at=share.created_at,
+        id=share.pk, workspace=share.workspace_id, name=share.workspace.display_name or share.workspace_id,
+        added_by=share.added_by.email if share.added_by_id else None, created_at=share.created_at,
         member_agents=sorted(a.slug for a in services.members_through_share(project, share.workspace_id)))
 
 
@@ -531,9 +542,11 @@ def list_project_shares(request: HttpRequest, workspace: str, handle: str) -> li
     """A share opens the project to a workspace of its own tree and the workspaces below it:
     their members can read it (its page, tasks and the skills and knowledge it serves) and
     their agents can join it as member agents and be assigned its tasks. Never across
-    organisations. Each row lists the project's member agents that are members only through it."""
+    organisations. Each row lists the project's member agents that are members only through it.
+    A share with a team (`kind: team`) lets its people and its agents read the project, and its
+    agents never join it; to someone not in the team it reads "a team elsewhere"."""
     project = _workspace_project_or_404(request, workspace, handle)
-    return [_share_out(sh, project) for sh in project.shares.select_related("workspace", "added_by")]
+    return [_share_out(sh, project, request.user) for sh in project.shares.select_related("workspace", "added_by")]
 
 
 @router.post("/workspace-projects/{workspace}/{handle}/shares/", response={201: ProjectShareOut},
@@ -543,7 +556,9 @@ def add_project_share(request: HttpRequest, workspace: str, handle: str, payload
     """Needs the editor role in the project's workspace. `workspace` must be in the project's own
     organisation and neither the project's workspace nor one above it (422); sharing again
     changes nothing. Sharing lets that side read the project and its agents join it; it does not
-    let them lead it."""
+    let them lead it. `workspace` may name a team you are in (one you are not in is 404): its
+    people and its agents may read the project, and its agents never join it. A team's own
+    project is never shared out."""
     project = _workspace_project_or_404(request, workspace, handle)
     _require_share_editor(request, project)
     before = project.shared_with
@@ -555,22 +570,24 @@ def add_project_share(request: HttpRequest, workspace: str, handle: str, payload
     audit.note_change(scope=f"project-shares:{project.address}", before=before, after=project.shared_with,
                       workspace=project.workspace,
                       summary=f"shared {project.address} with {share.workspace_id}")
-    return Status(201, _share_out(share, project))
+    return Status(201, _share_out(share, project, request.user))
 
 
 @router.delete("/workspace-projects/{workspace}/{handle}/shares/{share_workspace}/",
                response=ProjectShareRemovedOut,
                summary="Stop sharing a project with a workspace; agents that joined only through it are removed")
 @gate("agent.work", setting=True)
-def remove_project_share(request: HttpRequest, workspace: str, handle: str, share_workspace: str):
+def remove_project_share(request: HttpRequest, workspace: str, handle: str, share_workspace: str,
+                         share_id: int | None = None):
     """Needs the editor role in the project's workspace. Member agents that no longer qualify
     (they belonged to that workspace or below it, with no other share to cover them) are taken
-    off the project and listed in `removed_agents`; its lead agent is never removed."""
+    off the project and listed in `removed_agents`; its lead agent is never removed. A share
+    with a team you are not in is named `elsewhere` with its `share_id` (from the list)."""
     project = _workspace_project_or_404(request, workspace, handle)
     _require_share_editor(request, project)
     before = project.shared_with
     try:
-        removed = services.unshare_project(project, share_workspace)
+        removed = services.unshare_project(project, share_workspace, share_id=share_id)
     except services.ProjectScopeError as exc:
         raise HttpError(exc.status, str(exc)) from exc
     project.refresh_from_db()

@@ -11269,6 +11269,8 @@ export interface paths {
          *     their members can read it (its page, tasks and the skills and knowledge it serves) and
          *     their agents can join it as member agents and be assigned its tasks. Never across
          *     organisations. Each row lists the project's member agents that are members only through it.
+         *     A share with a team (`kind: team`) lets its people and its agents read the project, and its
+         *     agents never join it; to someone not in the team it reads "a team elsewhere".
          */
         readonly get: operations["list_project_shares"];
         readonly put?: never;
@@ -11277,7 +11279,9 @@ export interface paths {
          * @description Needs the editor role in the project's workspace. `workspace` must be in the project's own
          *     organisation and neither the project's workspace nor one above it (422); sharing again
          *     changes nothing. Sharing lets that side read the project and its agents join it; it does not
-         *     let them lead it.
+         *     let them lead it. `workspace` may name a team you are in (one you are not in is 404): its
+         *     people and its agents may read the project, and its agents never join it. A team's own
+         *     project is never shared out.
          */
         readonly post: operations["add_project_share"];
         readonly delete?: never;
@@ -11300,7 +11304,8 @@ export interface paths {
          * Stop sharing a project with a workspace; agents that joined only through it are removed
          * @description Needs the editor role in the project's workspace. Member agents that no longer qualify
          *     (they belonged to that workspace or below it, with no other share to cover them) are taken
-         *     off the project and listed in `removed_agents`; its lead agent is never removed.
+         *     off the project and listed in `removed_agents`; its lead agent is never removed. A share
+         *     with a team you are not in is named `elsewhere` with its `share_id` (from the list).
          */
         readonly delete: operations["remove_project_share"];
         readonly options?: never;
@@ -45251,8 +45256,21 @@ export interface components {
         };
         /** ProjectShareOut */
         readonly ProjectShareOut: {
+            /** Id */
+            readonly id: number;
             /** Workspace */
             readonly workspace: string;
+            /**
+             * Kind
+             * @default workspace
+             * @enum {string}
+             */
+            readonly kind: "workspace" | "team";
+            /**
+             * Name
+             * @default
+             */
+            readonly name: string;
             /** Added By */
             readonly added_by?: string | null;
             /**
@@ -81738,7 +81756,9 @@ export interface operations {
     };
     readonly remove_project_share: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                readonly share_id?: number | null;
+            };
             readonly header?: never;
             readonly path: {
                 readonly workspace: string;

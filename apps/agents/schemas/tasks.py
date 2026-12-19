@@ -162,12 +162,20 @@ class WorkspaceProjectIn(AgentProjectIn):
 
 class ProjectShareIn(StrictModel):
     #: The workspace to share the project with (and the ones below it): one of
-    #: the project's own tree, not its workspace or one above it.
+    #: the project's own tree, not its workspace or one above it. Or a team of
+    #: the tree you are in: its people and its agents may read the project.
     workspace: str = Field(min_length=1, max_length=100)
 
 
 class ProjectShareOut(StrictModel):
+    #: The share's id: how to stop a share with a team you are not in.
+    id: int
+    #: The workspace's slug; `elsewhere` for a team you are not in.
     workspace: str
+    #: `team`: its people and its agents may read the project; its agents never join it.
+    kind: Literal["workspace", "team"] = "workspace"
+    #: The workspace's or team's name; "a team elsewhere" for a team you are not in.
+    name: str = ""
     added_by: str | None = None
     created_at: dt.datetime
     #: The project's agents that are members through this share: of that workspace

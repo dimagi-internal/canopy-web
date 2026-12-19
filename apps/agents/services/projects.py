@@ -8,6 +8,8 @@ from django.utils.text import slugify
 
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
+from apps.workspaces.teams import ELSEWHERE
+from apps.workspaces.tree import current as current_tree
 
 from .. import participants, work
 from ..models import Agent, AgentProject, AgentTask, ProjectShare, TaskRelation
@@ -142,13 +144,23 @@ def may_hold_workspace_project(steward: Agent, workspace_slug: str) -> bool:
 # to the ones below: its members may read it, and its agents may join it and be
 # assigned its tasks. Leading it stays with the workspace's own side
 # (`may_hold_workspace_project`). Nothing is ever shared across organisations.
+#
+# A share may also name a TEAM of the tree. Its people and its agents' logins may
+# read the project, and nothing more: a team's agent never joins it, is never
+# assigned its work and writes nothing in it, since its name would then be read
+# by people outside the team. A team's own project is still never shared out.
 
 
-def project_share_slugs(project: AgentProject) -> set[str]:
-    """The workspaces `project` is shared with (not the ones below them)."""
+def project_share_slugs(project: AgentProject, *, teams: bool = True) -> set[str]:
+    """The workspaces `project` is shared with (not the ones below them); its teams
+    too unless `teams=False` (what a share lets JOIN: never a team)."""
     if project.pk is None:
         return set()
-    return {sh.workspace_id for sh in project.shares.all()}
+    out = {sh.workspace_id for sh in project.shares.all()}
+    if not teams:
+        tree = current_tree()
+        out = {s for s in out if not tree.is_team(s)}
+    return out
 
 
 def project_reader_slugs(project: AgentProject) -> set[str]:
@@ -176,7 +188,7 @@ def may_join_workspace_project(agent: Agent, project: AgentProject) -> bool:
     with the agent's workspace or one above it, in the project's own tree."""
     if may_hold_workspace_project(agent, project.workspace_id):
         return True
-    shares = project_share_slugs(project)
+    shares = project_share_slugs(project, teams=False)  # a team's agents read it, never work on it
     if not shares:
         return False
     home = {agent.workspace_id, *agent.workspace.role_ancestor_slugs()}
@@ -196,14 +208,16 @@ def mark_shared_in(projects: list, slugs) -> list:
 
 
 def share_project(project: AgentProject, workspace_slug: str, *, by=None) -> ProjectShare:
-    """Share `project` with a workspace of its tree (and those below it).
-    422 unless that workspace is in the project's own organisation and is
-    neither the project's workspace nor one above it (those reach it already).
-    Sharing again is a no-op."""
+    """Share `project` with a workspace of its tree (and those below it), or with a
+    team of its tree that `by` is in. 422 unless that workspace is in the project's
+    own organisation and is neither the project's workspace nor one above it (those
+    reach it already). A team `by` is not in is the same 404 as one that does not
+    exist. Sharing again is a no-op."""
     refuse_on_personal(project, "shares")
     slug = (workspace_slug or "").strip()
     ws = Workspace.objects.filter(slug=slug).first()
-    if ws is None or ws.is_team:  # a team is not named to anyone, and nothing is shared into one
+    if ws is None or (ws.is_team and not (getattr(by, "is_authenticated", False) and wsvc.is_member(by, ws.slug))):
+        # a team is named only by someone in it
         raise ProjectScopeError(f"no workspace '{slug}'", 404)
     if project.workspace.is_team:
         raise ProjectScopeError("a team's project stays in the team: add the people to the team instead")
@@ -232,11 +246,17 @@ def members_through_share(project: AgentProject, share_slug: str) -> list[Agent]
     return out
 
 
-def unshare_project(project: AgentProject, workspace_slug: str) -> list[str]:
-    """End a share. Member agents who no longer qualify are removed (never the
-    lead agent); returns their slugs."""
+def unshare_project(project: AgentProject, workspace_slug: str, *, share_id: int | None = None) -> list[str]:
+    """End a share, named by its workspace's slug or, for a team the caller is not
+    in (listed as `elsewhere`), by `share_id`. Member agents who no longer qualify
+    are removed (never the lead agent); returns their slugs."""
     slug = (workspace_slug or "").strip()
-    share = project.shares.filter(workspace_id=slug).first()
+    if share_id is not None:
+        share = project.shares.filter(pk=share_id).first()
+        if share is not None and slug not in (share.workspace_id, ELSEWHERE):
+            share = None
+    else:
+        share = project.shares.filter(workspace_id=slug).first()
     if share is None:
         raise ProjectScopeError(f"'{project.address}' is not shared with '{slug}'", 404)
     with transaction.atomic():
