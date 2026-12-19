@@ -1035,3 +1035,27 @@ class BrainReviewOut(StrictModel):
     cap: int
     findings: list[BrainOutputOut]
     shadow: list[BrainShadowAgreementOut]
+
+
+class BrainAuditOut(StrictModel):
+    """What a labeller is shown of a randomly drawn finding or session — never the learner's stated confidence, and for
+    a session never what the learner found in it (`apps/brain/audits.py`)."""
+
+    id: int
+    kind: Literal["finding", "session"]
+    week: dt.date
+    learner: str
+    title: str = Field(description="The finding's title, or the session's.")
+    what_happened: str = Field(default="", description="A finding's account of what went wrong.")
+    evidence: list[dict] = Field(default_factory=list, description="A finding's quoted evidence.")
+    url: str = Field(default="", description="Where to read the session, for a session audit.")
+
+
+class BrainAuditsOut(StrictModel):
+    pending: list[BrainAuditOut]
+    types: list[str] = Field(description="The problem types a session audit may name.")
+
+
+class BrainAuditLabelIn(StrictModel):
+    verdict: Literal["right", "wrong", "unsure", "issues", "none"]
+    issue_types: list[str] = Field(default_factory=list)

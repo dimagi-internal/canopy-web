@@ -23,6 +23,7 @@ from apps.workspaces.links import scoped_url
 
 from . import actor as actor_mod
 from . import (
+    audits,
     autodecide,
     cascade,
     findings,
@@ -36,8 +37,11 @@ from . import (
     scope,
     targets,
 )
-from .models import BrainCapability, BrainOutput, OutputLineage, SourceLink
+from .models import BrainAudit, BrainCapability, BrainOutput, OutputLineage, SourceLink
 from .schemas import (
+    BrainAuditOut,
+    BrainAuditLabelIn,
+    BrainAuditsOut,
     BrainOutputFixOut,
     BrainOutputFixPlanOut,
     BrainOutputMergeIn,
@@ -263,17 +267,66 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
 @router.get("/brain/review", response=BrainReviewOut, summary="The findings you should decide this week")
 @gate("authenticated")  # visible_to as yourself, then only the ones you may decide (findings.acts_for)
 def review_queue(request: HttpRequest, cap: int = review.CAP) -> dict:
-    """At most `cap` (1-50) open findings you may decide, best first: what is at stake, how unsure the learner was, whether
-    the shadow auto-decider proposed a decision (deciding those is how it earns the right to act), how long it has
-    waited and how often it was seen. `open` is how many you may decide in all. `shadow` says, per proposal and type,
-    how often people have agreed with the auto-decider so far and whether its gate to act would open. As yourself only:
-    a turn's or agent's token reads nothing here. Pinned to a workspace, only that workspace's and the ones below it."""
+    """At most `cap` (1-50) open findings you may decide, best first: what is at stake, how unsure the learner was,
+    whether the shadow auto-decider proposed a decision (deciding those is how it earns the right to act), how long it
+    has waited and how often it was seen. `open` is how many you may decide in all. `shadow` says, per proposal and
+    type, how often people have agreed with the auto-decider so far and whether its gate to act would open. As yourself
+    only: a turn's or agent's token reads nothing here. Pinned to a workspace, only that workspace's and the ones below
+    it."""
     if not manager_leg_open(request):
         return {"open": 0, "cap": cap, "findings": [], "shadow": []}
     slugs = scope.of_request(request)
     rows, total = review.queue(request.user, slugs, cap=max(1, min(cap, 50)))
     return {"open": total, "cap": cap, "findings": _outputs_out(request.user, rows, as_person=True),
             "shadow": autodecide.agreement(slugs)}
+
+
+def _audit_out(a) -> dict:
+    if a.kind == a.FINDING:
+        body = a.output.body or {}
+        return {"id": a.pk, "kind": a.kind, "week": a.week, "learner": a.capability.slug, "title": a.output.title,
+                "what_happened": str(body.get("what_happened") or "")[:2000],
+                "evidence": [e for e in body.get("evidence") or [] if isinstance(e, dict)][:5]}
+    session = a.source.session
+    return {"id": a.pk, "kind": a.kind, "week": a.week, "learner": a.capability.slug,
+            "title": (session.title if session is not None else "") or "A session",
+            "url": scoped_url(session.workspace_id, f"/sessions/{session.pk}") if session is not None else ""}
+
+
+@router.get("/brain/audits", response=BrainAuditsOut,
+            summary="Randomly drawn findings and sessions for you to label")
+@gate("self")  # only the audits drawn for the caller, as themselves
+def my_audits(request: HttpRequest) -> dict:
+    """The audits drawn for you and not yet labelled: findings picked at random from everything a learner raised (is it
+    right?) and sessions picked at random from what it read (what went wrong?). Never the learner's stated confidence,
+    nor what it found in a session: you judge blind, which is what makes Brain's measured precision and recall
+    unbiased. As yourself only."""
+    if not manager_leg_open(request):
+        return {"pending": [], "types": list(audits.TYPES)}
+    rows = [a for a in audits.pending(request.user)[:20] if (a.output_id or (a.source_id and a.source.session_id))]
+    return {"pending": [_audit_out(a) for a in rows], "types": list(audits.TYPES)}
+
+
+@router.post("/brain/audits/{audit_id}/label", response={200: BrainAuditOut, **refusals(403, 404, 422)},
+             summary="Label an audit drawn for you")
+@gate("self", kind="telemetry")  # the labeller only (audits.label); a measurement, never a finding's status
+def label_audit(request: HttpRequest, audit_id: int, payload: BrainAuditLabelIn):
+    """Say whether a drawn finding is `right`, `wrong` or `unsure`, or for a drawn session that it had `issues` (name
+    their types) or `none`. Once, by the person it was drawn for, as themselves. It changes no finding: it is how
+    Brain is measured."""
+    if not manager_leg_open(request):
+        raise ProblemError(403, "Label an audit as yourself", type_=TYPE_FORBIDDEN,
+                           detail="An audit is labelled by the person it was drawn for, never a token.")
+    a = (BrainAudit.objects.filter(pk=audit_id, labeller=request.user)
+         .select_related("output", "source__session", "capability").first())
+    if a is None:
+        raise ProblemError(404, "No such audit", type_=TYPE_NOT_FOUND,
+                           detail="No audit with that id was drawn for you.")
+    try:
+        a = audits.label(a, by=request.user, verdict=payload.verdict, issue_types=payload.issue_types)
+    except audits.AuditError as e:
+        raise ProblemError(422, "Not a label this audit takes", type_=TYPE_VALIDATION, detail=str(e)) from e
+    return _audit_out(a)
 
 
 def _outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:

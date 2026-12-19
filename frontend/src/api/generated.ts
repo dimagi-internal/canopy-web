@@ -23415,15 +23415,61 @@ export interface paths {
         };
         /**
          * The findings you should decide this week
-         * @description At most `cap` (1-50) open findings you may decide, best first: what is at stake, how unsure the learner was, whether
-         *     the shadow auto-decider proposed a decision (deciding those is how it earns the right to act), how long it has
-         *     waited and how often it was seen. `open` is how many you may decide in all. `shadow` says, per proposal and type,
-         *     how often people have agreed with the auto-decider so far and whether its gate to act would open. As yourself only:
-         *     a turn's or agent's token reads nothing here. Pinned to a workspace, only that workspace's and the ones below it.
+         * @description At most `cap` (1-50) open findings you may decide, best first: what is at stake, how unsure the learner was,
+         *     whether the shadow auto-decider proposed a decision (deciding those is how it earns the right to act), how long it
+         *     has waited and how often it was seen. `open` is how many you may decide in all. `shadow` says, per proposal and
+         *     type, how often people have agreed with the auto-decider so far and whether its gate to act would open. As yourself
+         *     only: a turn's or agent's token reads nothing here. Pinned to a workspace, only that workspace's and the ones below
+         *     it.
          */
         readonly get: operations["review_queue"];
         readonly put?: never;
         readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/audits": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Randomly drawn findings and sessions for you to label
+         * @description The audits drawn for you and not yet labelled: findings picked at random from everything a learner raised (is it
+         *     right?) and sessions picked at random from what it read (what went wrong?). Never the learner's stated confidence,
+         *     nor what it found in a session: you judge blind, which is what makes Brain's measured precision and recall
+         *     unbiased. As yourself only.
+         */
+        readonly get: operations["my_audits"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/audits/{audit_id}/label": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Label an audit drawn for you
+         * @description Say whether a drawn finding is `right`, `wrong` or `unsure`, or for a drawn session that it had `issues` (name
+         *     their types) or `none`. Once, by the person it was drawn for, as themselves. It changes no finding: it is how
+         *     Brain is measured.
+         */
+        readonly post: operations["label_audit"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -63837,6 +63883,71 @@ export interface components {
              */
             readonly gate_open: boolean;
         };
+        /**
+         * BrainAuditOut
+         * @description What a labeller is shown of a randomly drawn finding or session — never the learner's stated confidence, and for
+         *     a session never what the learner found in it (`apps/brain/audits.py`).
+         */
+        readonly BrainAuditOut: {
+            /** Id */
+            readonly id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "finding" | "session";
+            /**
+             * Week
+             * Format: date
+             */
+            readonly week: string;
+            /** Learner */
+            readonly learner: string;
+            /**
+             * Title
+             * @description The finding's title, or the session's.
+             */
+            readonly title: string;
+            /**
+             * What Happened
+             * @description A finding's account of what went wrong.
+             * @default
+             */
+            readonly what_happened: string;
+            /**
+             * Evidence
+             * @description A finding's quoted evidence.
+             */
+            readonly evidence?: readonly {
+                readonly [key: string]: unknown;
+            }[];
+            /**
+             * Url
+             * @description Where to read the session, for a session audit.
+             * @default
+             */
+            readonly url: string;
+        };
+        /** BrainAuditsOut */
+        readonly BrainAuditsOut: {
+            /** Pending */
+            readonly pending: readonly components["schemas"]["BrainAuditOut"][];
+            /**
+             * Types
+             * @description The problem types a session audit may name.
+             */
+            readonly types: readonly string[];
+        };
+        /** BrainAuditLabelIn */
+        readonly BrainAuditLabelIn: {
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            readonly verdict: "right" | "wrong" | "unsure" | "issues" | "none";
+            /** Issue Types */
+            readonly issue_types?: readonly string[];
+        };
         /** BrainOutputStatusIn */
         readonly BrainOutputStatusIn: {
             /**
@@ -97132,6 +97243,79 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["BrainReviewOut"];
+                };
+            };
+        };
+    };
+    readonly my_audits: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainAuditsOut"];
+                };
+            };
+        };
+    };
+    readonly label_audit: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly audit_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainAuditLabelIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainAuditOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

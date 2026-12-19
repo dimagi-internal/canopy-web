@@ -3,9 +3,11 @@ import { useState, type JSX } from 'react'
 import { getBrainReview, type BrainOutput, type BrainReview as Review } from '@/api/brain'
 import { Td, Th } from '@/components/DataTable'
 import { useLoad } from '@/hooks/useLoad'
+import { BrainAudits } from './BrainAudits'
 import { FindingRow } from './BrainFindings'
 
-// THIS WEEK'S REVIEW (/w/:workspace/brain, the default tab): the few open findings the viewer should decide, ranked by
+// THIS WEEK'S REVIEW (/w/:workspace/brain, the default tab): the audits drawn for the viewer (`BrainAudits.tsx`), then
+// the few open findings the viewer should decide, ranked by
 // the server (`apps/brain/review.py`: stakes, how unsure the learner was, whether the shadow auto-decider proposed
 // something, how long it waited), never the whole inbox. Deciding one here is the Findings tab's own row. Below, how
 // often people have agreed with the shadow auto-decider (`apps/brain/autodecide.py`): it changes nothing until that
@@ -22,6 +24,7 @@ export function BrainReview({ ws }: { ws: string }): JSX.Element {
   const decided = data.findings.filter((o) => o.status !== 'open').length
   return (
     <div className="space-y-6" data-testid="brain-review">
+      <BrainAudits ws={ws} />
       <section aria-label="This week's review" className="space-y-2">
         <header>
           <h2 className="text-[14px] font-semibold text-foreground">Decide these this week</h2>

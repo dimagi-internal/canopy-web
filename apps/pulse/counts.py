@@ -63,6 +63,17 @@ class Counts:
     #: within 30 days of being done
     fix_cohort: int = 0
     fix_held: int = 0
+    # ---- random audits (`apps/brain/audits.py`), each label weighted by frame / drawn ----------------------------
+    #: findings judged right and wrong (a "can't tell" counts in neither)
+    audit_right: float = 0.0
+    audit_wrong: float = 0.0
+    #: weighted squared error of the stated confidence against right (1) or wrong (0), and its weight
+    audit_brier: float = 0.0
+    audit_brier_weight: float = 0.0
+    #: sessions audited, problems the person named in them, and how many of those the learner also found (by type)
+    audit_sessions: float = 0.0
+    audit_issues: float = 0.0
+    audit_caught: float = 0.0
 
 
 def _day_to_week(weeks: list[Week]):
@@ -185,6 +196,10 @@ def _count_brain(out: dict[str, Counts], slugs: list[str], weeks: list[Week], of
             out[k].predictions_checked += 1
             out[k].predictions_held += bool(meta.get("held"))
 
+    for at, meta in window.filter(kind=activity.BRAIN_AUDIT_LABELLED).values_list("at", "meta"):
+        if (k := of(at)) is not None:
+            _count_audit(out[k], meta)
+
     raised: dict[int, dt.datetime] = {}
     came_back: dict[int, list[dt.datetime]] = defaultdict(list)
     for ref, at, meta in (brain.filter(kind=activity.BRAIN_FINDING_RAISED, at__lt=weeks[-1].end)
@@ -219,3 +234,29 @@ def _count_brain(out: dict[str, Counts], slugs: list[str], weeks: list[Week], of
                 c.fix_cohort += 1
                 held_until = at + dt.timedelta(days=HOLD_DAYS)
                 c.fix_held += not any(at < back <= held_until for back in came_back.get(pk, ()))
+
+
+def _count_audit(c: Counts, meta: dict) -> None:
+    """One labelled audit into its week, weighted. Recall matches by type: each problem the person named counts as
+    caught when the learner raised a finding of that type citing the session (as many times as it did)."""
+    w = float(meta.get("weight") or 1.0)
+    if meta.get("kind") == "finding":
+        verdict = meta.get("verdict")
+        if verdict not in ("right", "wrong"):
+            return
+        right = verdict == "right"
+        c.audit_right += w * right
+        c.audit_wrong += w * (not right)
+        conf = meta.get("confidence")
+        if isinstance(conf, (int, float)):
+            c.audit_brier += w * (conf - right) ** 2
+            c.audit_brier_weight += w
+    elif meta.get("kind") == "session":
+        c.audit_sessions += w
+        named = list(meta.get("issue_types") or [])
+        found = list(meta.get("learner_types") or [])
+        c.audit_issues += w * len(named)
+        for t in named:
+            if t in found:
+                found.remove(t)
+                c.audit_caught += w

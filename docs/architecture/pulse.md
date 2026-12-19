@@ -80,5 +80,7 @@ fact in one module) through `counts._count_brain`:
 - **Predictions that held** (`brain.prediction.checked`) and **agreement with the shadow auto-decider** (the
   `shadow`/`agreed` of a decision fact; brain-findings.md § The shadow auto-decider).
 
-Recall and precision on randomly drawn sessions and findings, and defect incidence, come from random audits, which are
-the next part of this lens.
+- **Random audits** (brain-findings.md § Random audits), each label weighted by frame / drawn: findings right on a
+  uniform sample of everything raised (unbiased precision), problems Brain caught among those a person named in
+  randomly drawn sessions it read (recall, matched by type), problems per audited session (incidence, the outcome), and
+  the Brier score of stated confidence (calibration). These lead the lens.
