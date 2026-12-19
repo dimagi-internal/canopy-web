@@ -99,14 +99,16 @@ describe('ConnectionsPanel', () => {
     expect(screen.queryByText(/A machine/)).toBeNull()
   })
 
-  it('says which lent agent a connection is not reaching, with a link to the share page', async () => {
+  it("says which lent agent can't use it yet, with a link to confirm its computers on the connection's page", async () => {
     listMyConnections.mockResolvedValue({ providers: [PROVIDER], connections: [conn({
       id: 'c1', statement: { version: 1, agents: ['eva'], my_computers: [], endorsers: [] },
       unreachable: [{ agent: 'eva', reason: 'unvouched' }],
     })] })
     at('/settings')
-    const line = (await screen.findByText(/Not reaching eva: no machine is vouched for yet\./))
-    expect(line.querySelector('a')?.getAttribute('href')).toContain('/connections/c1?')
+    const line = (await screen.findByText(/eva can't use it yet: confirm the computers it runs on\./))
+    const link = line.querySelector('a')
+    expect(link?.textContent).toBe('Confirm computers')
+    expect(link?.getAttribute('href')).toContain('/connections/c1?')
   })
 
   it('names the owner_changed refusal exactly', async () => {

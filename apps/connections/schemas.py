@@ -547,6 +547,10 @@ class ShareStateOut(StrictModel):
                                          description="Each agent it is lent to now (not its owner agent), as the "
                                                      "viewer may read it.")
     teams_elsewhere: int = Field(default=0, description="How many teams it is shared with that the viewer is not in.")
+    unreachable: list[UnreachableOut] = Field(
+        default_factory=list,
+        description="Agents the statement lends it to that no machine can receive it for, so they cannot use it yet "
+                    "(never one in a team the viewer is not in). Empty unless `active`.")
     removed: list[str] = Field(default_factory=list,
                                description="Ids of agents taken off it with no passkey. A share that names one again "
                                            "must list it in `add_agents`, or it is refused (409 `agent_removed`).")

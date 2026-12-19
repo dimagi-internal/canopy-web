@@ -156,3 +156,17 @@ def test_a_share_that_does_not_name_teams_keeps_them(world):
                          **browser_share(conn, world.person, world.person_priv, agents=[world.eva, world.a1, world.a2]))
     assert ConnectionTeamShare.objects.filter(connection=conn, team=world.team).exists()
     assert sharing.team_shares(conn)[0]["waiting"] == [late.slug]
+
+
+def test_the_share_screen_says_which_team_agents_cannot_use_it_yet(world):
+    conn = share(world, world.evas(), [world.eva, world.a1, world.a2], [world.team.slug])
+    # Nothing runs the advisors, so lending to them reached nothing yet: the page says so without unlocking.
+    assert sharing.share_state(conn, world.person)["unreachable"] == [
+        {"agent": "adv-one", "reason": "no_machine"}, {"agent": "adv-two", "reason": "no_machine"}]
+
+
+def test_the_share_screen_never_names_an_unreachable_agent_in_a_team_the_viewer_left(world):
+    conn = share(world, world.evas(), [world.eva, world.a1, world.a2], [world.team.slug])
+    WorkspaceMembership.objects.filter(workspace=world.team, user=world.person).delete()
+    assert {u["agent"] for u in rcpt.unreachable(conn)} >= {"adv-one", "adv-two"}
+    assert all(u["agent"] not in {"adv-one", "adv-two"} for u in sharing.share_state(conn, world.person)["unreachable"])

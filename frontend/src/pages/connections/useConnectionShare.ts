@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { getShareState, removeGrant, removeTeam, type ShareStateOut } from '@/api/connections'
 import { ApiError } from '@/api/problem'
 import { changedEndorser, ShareRefused, trustFor, type OpenedAccount, type Trust } from '@/vault/connectionShare'
-import { nextShare, openOwned, putOwnerShare, vouchForMachines, type ShareChange, type Signed, type Unvouched } from '@/vault/ownerShare'
+import { nextShare, openOwned, putOwnerShare, unvouchedMachines, vouchForMachines, type ShareChange, type Signed, type Unvouched } from '@/vault/ownerShare'
 import { pinPerson, type Endorser } from '@/vault/trust'
 import type { Unlocked } from '@/vault/userKey'
 import { useVaultUnlock } from '@/vault/useVaultUnlock'
@@ -26,13 +26,24 @@ export function changedWords(who: Endorser): string {
   return `${who.email || 'Someone'}’s vault key changed since this browser last trusted it. Confirm with them before sharing: nothing was sent.`
 }
 
+/** The slugs of the agents `change` adds: those it names, or every agent of the team it adds. */
+function addedSlugs(state: ShareStateOut, change: ShareChange): Set<string> {
+  const ids = new Set(change.addAgents ?? [])
+  const team = change.addTeam ? (state.teams ?? []).find((t) => t.slug === change.addTeam) : undefined
+  return new Set([
+    ...state.agents.filter((a) => ids.has(a.id)).map((a) => a.slug),
+    ...(team?.agents ?? []).map((a) => a.slug),
+  ])
+}
+
 /**
  * One connection's sharing, as its page drives it (`ConnectionPage`).
  *
  * The page reads who has it from the server alone (`getShareState`): nothing is unlocked to look. Taking an agent
- * or a team off is the server's, at once, with no passkey (`remove`). Adding someone, or changing the computers or
- * canopy-web, is the only thing that unlocks (`apply`): the first one asks for the passkey, opens the connection
- * in this browser, signs and seals at once (`vault/ownerShare.nextShare`). The unlocked key is then held in a ref
+ * or a team off is the server's, at once, with no passkey (`remove`). Adding someone, changing the computers or
+ * canopy-web (`apply`), or confirming the computers an agent runs on (`startConfirm`, then `vouch`) is what unlocks:
+ * the first one asks for the passkey, opens the connection in this browser, signs and seals at once
+ * (`vault/ownerShare.nextShare`). The unlocked key is then held in a ref
  * for this page only (never state, never rendered, never sent), so later changes ask for nothing more; a step-up
  * that has lapsed is asked again by the API client's middleware.
  */
@@ -55,6 +66,12 @@ export function useConnectionShare(id: string) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [dropped, setDropped] = useState<string[]>([])
+  // "Confirm computers" is open: the key is unlocked and the page lists the machines to confirm.
+  const [confirming, setConfirming] = useState(false)
+  // The machines left out only because nobody vouched for them; known once the connection is opened.
+  const unvouched = useMemo(
+    () => (state && opened ? unvouchedMachines(state, nextShare(state, opened.statement).choice, opened.trust) : []),
+    [state, opened])
 
   useEffect(() => {
     let cancelled = false
@@ -164,7 +181,27 @@ export function useConnectionShare(id: string) {
     }
   }
 
-  const apply = (change: ShareChange = {}) => run(() => share(change), false)
+  /** Share `change`. An add that leaves an agent it added unable to use it (nobody vouched for the machines it runs
+   *  on) goes straight on to confirming them, with the key already unlocked: the list must not look done. */
+  const apply = (change: ShareChange = {}) => run(async () => {
+    const before = latest.current.state
+    const ok = await share(change)
+    if (ok && before && (change.addAgents?.length || change.addTeam)) {
+      const added = addedSlugs(before, change)
+      if ((latest.current.state?.unreachable ?? []).some((u) => u.reason === 'unvouched' && added.has(u.agent))) {
+        setConfirming(true)
+      }
+    }
+    return ok
+  }, false)
+
+  /** "Confirm computers": unlock once (the passkey) and open the connection, so the page can list the machines
+   *  nobody vouched for, by name and fingerprint, for the owner to confirm (`vouch`). */
+  const startConfirm = () => run(async () => {
+    const s = latest.current.state
+    if (s && await unlocked(s)) setConfirming(true)
+  }, undefined)
+  const stopConfirm = () => setConfirming(false)
 
   /** Read the connection again after a change the server made; the opened statement still holds. */
   async function reread(): Promise<ShareStateOut> {
@@ -223,12 +260,12 @@ export function useConnectionShare(id: string) {
       setError(e instanceof Error ? e.message : 'Could not vouch for these machines.')
       return
     }
-    await share({})
+    if (await share({})) setConfirming(false)
   }, undefined)
 
   return {
-    state, opened, loadError, notYours, notOwnerKey, unsafe, busy, error, notice, dropped,
-    apply, remove, changeTools, trustVoucher, vouch, element: vault.element,
+    state, opened, loadError, notYours, notOwnerKey, unsafe, busy, error, notice, dropped, confirming, unvouched,
+    apply, remove, changeTools, trustVoucher, vouch, startConfirm, stopConfirm, element: vault.element,
   }
 }
 

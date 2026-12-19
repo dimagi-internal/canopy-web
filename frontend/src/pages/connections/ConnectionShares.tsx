@@ -8,13 +8,16 @@ import { setGrantTools, setTeamTools, type ShareStateOut } from '@/api/connectio
 import { Section } from '@/components/objectPage/settingsLayout'
 import { SharedWithList, type SharedWithRow } from '@/components/sharing/SharedWithList'
 import { ShareWithPicker, type ShareRecipient } from '@/components/sharing/ShareWithPicker'
+import { CANT_USE, confirmPrompt, confirmWarning, type UnreachableReason } from '@/connections/reachWords'
 import { presetOf, TOOL_PRESETS } from '@/connections/toolPresets'
+import { fingerprint } from '@/vault/zk'
 import type { ConnectionShare } from './useConnectionShare'
 
 const ELSEWHERE = 'elsewhere'
 
 /** Each row of who has it now, as the server says: its owner agent, the teams (with their agents), each agent
- *  lent on its own. A team or agent the viewer is not in is "elsewhere", and cannot be changed here. */
+ *  lent on its own. A team or agent the viewer is not in is "elsewhere", and cannot be changed here. An agent no
+ *  machine can receive it for (`unreachable`) says why beside its name, and its team counts them. */
 export function sharedRows(state: ShareStateOut, opts: {
   tools?: (label: string, classes: readonly string[], change: (classes: string[]) => Promise<unknown>) => JSX.Element
   letIn?: (team: string, count: number) => JSX.Element
@@ -24,14 +27,22 @@ export function sharedRows(state: ShareStateOut, opts: {
   const granted = state.granted ?? []
   const nameOf = new Map([...state.agents.map((a) => [a.id, a.name] as const), ...granted.map((g) => [g.id, g.name] as const)])
   const owner = state.owner_agent
+  const why = new Map((state.unreachable ?? []).map((u) => [u.agent, u.reason as UnreachableReason]))
+  const cantUse = (slug: string) => (why.has(slug) ? CANT_USE[why.get(slug)!] : undefined)
+  const notes = (...n: (string | undefined)[]) => n.filter(Boolean).join(' · ') || undefined
   return [
-    ...(owner ? [{ key: owner.id, kind: 'agent' as const, name: owner.name || owner.slug, note: 'its owner', fixed: true }] : []),
+    ...(owner ? [{
+      key: owner.id, kind: 'agent' as const, name: owner.name || owner.slug, note: notes('its owner', cantUse(owner.slug)),
+      warn: why.has(owner.slug), fixed: true }] : []),
     ...(state.teams ?? []).filter((t) => t.shared).map((t): SharedWithRow => {
       const waiting = new Set(t.waiting ?? [])
+      const cant = t.agents.filter((a) => !waiting.has(a.id) && why.has(a.slug)).length
       return {
         key: t.slug, kind: 'team', name: t.name,
-        note: waiting.size ? `${waiting.size} new ${waiting.size === 1 ? 'agent waits' : 'agents wait'} for your passkey` : undefined,
-        warn: waiting.size > 0,
+        note: notes(
+          waiting.size ? `${waiting.size} new ${waiting.size === 1 ? 'agent waits' : 'agents wait'} for your passkey` : undefined,
+          cant ? `${cant} of ${t.agents.length} ${t.agents.length === 1 ? 'agent' : 'agents'} can't use it yet` : undefined),
+        warn: waiting.size > 0 || cant > 0,
         control: (
           <>
             {waiting.size > 0 && opts.letIn?.(t.name, waiting.size)}
@@ -41,8 +52,9 @@ export function sharedRows(state: ShareStateOut, opts: {
         members: [
           ...t.agents.map((a) => ({
             key: a.id, kind: 'agent' as const, name: a.name,
-            note: waiting.has(a.id) ? (removed.has(a.id) ? 'taken off before; joins when you let them in' : 'joins when you let them in') : undefined,
-            warn: waiting.has(a.id),
+            note: waiting.has(a.id) ? (removed.has(a.id) ? 'taken off before; joins when you let them in' : 'joins when you let them in')
+              : cantUse(a.slug),
+            warn: waiting.has(a.id) || why.has(a.slug),
           })),
           ...(t.left ?? []).map((id) => ({
             key: id, kind: 'agent' as const, name: nameOf.get(id) ?? 'An agent', note: 'left the team: no longer has it', warn: true })),
@@ -53,7 +65,8 @@ export function sharedRows(state: ShareStateOut, opts: {
       key: `${ELSEWHERE}-${i}`, kind: 'team', name: `a team ${ELSEWHERE}`, note: "you aren't in it", fixed: true })),
     ...granted.filter((g) => !g.via_team).map((g, i): SharedWithRow => ({
       key: g.id || `${ELSEWHERE}-agent-${i}`, kind: 'agent', name: g.name,
-      note: g.id && !administered.has(g.id) ? "you don't administer it" : undefined,
+      note: notes(g.id && !administered.has(g.id) ? "you don't administer it" : undefined, g.slug ? cantUse(g.slug) : undefined),
+      warn: !!g.slug && why.has(g.slug),
       fixed: !g.may_remove,
       control: g.id && administered.has(g.id) ? opts.tools?.(g.name, g.tool_classes ?? [], (c) => setGrantTools(state.id, g.slug, c)) : undefined,
     })),
@@ -107,6 +120,7 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
     else void share.remove('agent', bySlug.get(r.key) ?? r.key)
   }
   const reconnected = state.state === 'unshared' && !!state.statement
+  const unvouchedAgents = (state.unreachable ?? []).filter((u) => u.reason === 'unvouched')
   return (
     <Section
       id="connection-shares"
@@ -120,6 +134,13 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void share.apply()}>Share again</Button>
           </p>
         )}
+        {share.confirming ? <ConfirmComputers share={share} />
+          : unvouchedAgents.length > 0 && (
+            <div data-testid="confirm-prompt" className="flex flex-wrap items-center gap-2 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
+              <p>{confirmPrompt(unvouchedAgents.length)}</p>
+              <Button size="sm" disabled={busy || share.unsafe} onClick={() => void share.startConfirm()}>Confirm computers</Button>
+            </div>
+          )}
         <SharedWithList rows={rows} onRemove={remove} disabled={busy} empty="No agent can use it yet." />
         <ShareWithPicker
           choices={shareChoices(state)}
@@ -140,5 +161,40 @@ export function ConnectionShares({ share, workspace }: { share: ConnectionShare;
         </p>
       </div>
     </Section>
+  )
+}
+
+/** The machines to confirm, by name and fingerprint, once the key is unlocked: one press vouches for them and shares
+ *  again, with the key already in hand (`useConnectionShare.vouch`). */
+function ConfirmComputers({ share }: { share: ConnectionShare }): JSX.Element {
+  const { unvouched: machines, busy } = share
+  if (machines.length === 0) {
+    return (
+      <div data-testid="confirm-computers" className="space-y-2 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
+        <p>There is nothing this browser can confirm for them. See This connection, below, for what is left out.</p>
+        <Button size="sm" variant="outline" disabled={busy} onClick={share.stopConfirm}>Close</Button>
+      </div>
+    )
+  }
+  return (
+    <div data-testid="confirm-computers" className="space-y-2 rounded border border-warning/40 bg-warning/10 p-3 text-[13px] text-foreground">
+      <p className="font-medium">Confirm the computers these agents run on</p>
+      <ul className="space-y-1">
+        {machines.map((m) => (
+          <li key={`${m.agentId}:${m.target}`}>
+            {m.runnerName || 'A computer'}{' '}
+            <span className="font-mono text-[12px] text-muted-foreground">{fingerprint(m.target)}</span>{' '}
+            runs {m.agentName || 'an agent'}
+          </li>
+        ))}
+      </ul>
+      <p className="text-muted-foreground">{confirmWarning(machines.map((m) => m.agentName))}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={busy} onClick={() => void share.vouch(machines)}>
+          Confirm {machines.length === 1 ? 'this computer' : `these ${machines.length} computers`}
+        </Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={share.stopConfirm}>Not now</Button>
+      </div>
+    </div>
   )
 }
