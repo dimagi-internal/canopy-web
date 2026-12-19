@@ -28,6 +28,18 @@ import logging
 from django.db import transaction
 from django.utils import timezone
 
+from apps.common import ticks
+
+from .models import (
+    Runner,
+    RunnerAccessToken,
+    RunnerAssignment,
+    Turn,
+    TurnAgentToken,
+    WorkspaceRunnerOrder,
+)
+from .routing import EXECUTING
+
 logger = logging.getLogger(__name__)
 
 #: Live access or routing: removed when the runner retires.
@@ -97,14 +109,13 @@ RULES: dict[str, str] = {
 def _leftovers(runner_ids=None) -> dict:
     """{name: queryset} of every row `RULES` says goes, for these runners (None: every
     retired runner). The one list `retire` and `sweep` both remove."""
-    from apps.agents.models import AgentVaultWrap, VaultAttachment, VaultKeeperRefusal, VaultKeyWrap  # noqa: PLC0415
-
-    from .models import (  # noqa: PLC0415 — models load after the app registry
-        Runner,
-        RunnerAccessToken,
-        RunnerAssignment,
-        WorkspaceRunnerOrder,
+    from apps.agents.models import (  # noqa: PLC0415 — agents imports harness
+        AgentVaultWrap,
+        VaultAttachment,
+        VaultKeeperRefusal,
+        VaultKeyWrap,
     )
+
 
     def mine(field: str) -> dict:
         if runner_ids is None:
@@ -127,7 +138,6 @@ def _remove(runner_ids=None) -> dict[str, int]:
     """Remove the leftovers (`_leftovers`) and revoke the turns' logins. -> {name: rows}."""
     from apps.canopy_sessions.models import TransferRequest  # noqa: PLC0415 — sessions import harness
 
-    from .models import Runner, TurnAgentToken  # noqa: PLC0415
     from .turn_agent_tokens import _revoke  # noqa: PLC0415 — imports the turn stack
 
     done = {}
@@ -156,7 +166,6 @@ def retire(runner, *, now: dt.datetime | None = None, note: str | None = None, p
     (its machine is gone, so nothing will finish them) what it was running is queued again.
     Idempotent. -> what was removed, by kind."""
     from . import services  # noqa: PLC0415 — services imports the harness stack
-    from .models import Runner, Turn  # noqa: PLC0415
 
     now = now or timezone.now()
     with transaction.atomic():
@@ -171,7 +180,6 @@ def retire(runner, *, now: dt.datetime | None = None, note: str | None = None, p
         done = _remove([runner.pk])
     if requeue_executing:
         from .fleets import requeue_lost  # noqa: PLC0415 — fleets imports this module
-        from .routing import EXECUTING  # noqa: PLC0415
         from .turn_close import close_turn  # noqa: PLC0415 — closing imports the services stack
 
         for turn in Turn.objects.filter(claimed_by=runner, status__in=list(EXECUTING)):
@@ -207,6 +215,4 @@ SWEEP_EVERY_S = 300
 
 
 def register() -> None:
-    from apps.common import ticks  # noqa: PLC0415
-
     ticks.register("harness.retired_runner_sweep", sweep, SWEEP_EVERY_S)

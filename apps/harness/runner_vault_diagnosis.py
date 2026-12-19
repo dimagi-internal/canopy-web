@@ -27,7 +27,7 @@ def proving_key(keys: list) -> RunnerDeviceKey | None:
 
 def diagnose(runner) -> list[dict]:
     from apps.agents.credentials import vault_members, workspace_vaults  # noqa: PLC0415 — agents imports harness
-    from apps.agents.models import Vault, VaultAttachment, VaultKeyWrap  # noqa: PLC0415
+    from apps.agents.models import Vault, VaultAttachment, VaultKeyWrap  # noqa: PLC0415 — agents imports harness
 
     keys = list(RunnerDeviceKey.objects.filter(runner=runner).order_by("created_at"))
     proving = proving_key(keys)
