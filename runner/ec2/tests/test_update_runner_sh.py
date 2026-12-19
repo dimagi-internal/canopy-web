@@ -96,6 +96,16 @@ class Box:
                          f'echo install >> "{self.node_log}"\n'
                          f'[ -e "{self.node_fails}" ] && exit 1\n'
                          f'echo 24 > "{self.node_major}"\n')
+        # browser libraries: what is missing lives in a file; the fake installer empties it.
+        self.libs_missing = tmp_path / "libs-missing"
+        self.libs_missing.write_text("")
+        self.libs_log = tmp_path / "libs-install.log"
+        self.libs_fails = tmp_path / "libs-fails"
+        self._write_stub("fake-libs-missing", f'cat "{self.libs_missing}"\n')
+        self._write_stub("fake-libs-install",
+                         f'echo "$@" >> "{self.libs_log}"\n'
+                         f'[ -e "{self.libs_fails}" ] && exit 1\n'
+                         f': > "{self.libs_missing}"\n')
         self.seed_repo(GOOD_RUNNER)
 
     def env(self) -> dict:
@@ -105,7 +115,9 @@ class Box:
                 "DISK_USAGE_ROOT": str(self.root), "GCLOUD_PATH": str(self.gcloud),
                 "GCLOUD_INSTALLER": str(self.bin / "fake-gcloud-install"),
                 "NODE_BIN": str(self.bin / "fake-node"),
-                "NODE_INSTALLER": str(self.bin / "fake-node-install")}
+                "NODE_INSTALLER": str(self.bin / "fake-node-install"),
+                "BROWSER_LIBS_MISSING": str(self.bin / "fake-libs-missing"),
+                "BROWSER_LIBS_INSTALLER": str(self.bin / "fake-libs-install")}
 
     def _write_stub(self, name: str, body: str) -> None:
         path = self.bin / name
@@ -1215,3 +1227,39 @@ def test_runners_a_busy_runner_that_hands_off_takes_the_code_at_once(runners_box
         assert "dimagi handed off" in decision["detail"]
     finally:
         sup.kill()
+
+
+# --- browser libraries --------------------------------------------------------
+# An agent's Playwright cannot launch on a box without these: its own driver dies
+# on a missing libatomic.so.1 before any browser starts.
+def test_a_box_missing_browser_libraries_gets_just_those(box):
+    box.libs_missing.write_text("libatomic1\nlibatk1.0-0t64\n")
+    out = box.run()
+    assert out.returncode == 0
+    assert box.libs_log.read_text().split() == ["libatomic1", "libatk1.0-0t64"]
+    assert "browser libraries installed (2:" in out.stdout + out.stderr
+
+
+def test_a_box_with_every_browser_library_installs_nothing(box):
+    assert box.run().returncode == 0
+    assert not box.libs_log.exists()
+
+
+def test_a_failed_browser_library_install_never_fails_the_tick(box):
+    box.libs_missing.write_text("libatomic1\n")
+    box.libs_fails.write_text("")
+    out = box.run()
+    assert out.returncode == 0
+    assert "could not install browser libraries (libatomic1)" in out.stdout + out.stderr
+
+
+def test_check_mode_installs_no_browser_libraries(box):
+    box.libs_missing.write_text("libatomic1\n")
+    box.run("--check")
+    assert not box.libs_log.exists()
+
+
+def test_the_list_carries_the_playwright_driver_dependency():
+    """libatomic1 is the one Playwright's chromium list leaves out, and the one whose
+    absence kills the driver itself."""
+    assert "BROWSER_LIBS=(libatomic1" in SCRIPT.read_text()

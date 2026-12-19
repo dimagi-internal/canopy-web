@@ -929,6 +929,46 @@ ensure_node() {
   fi
 }
 
+# Headless-browser libraries, so an agent's Playwright can launch on the box (Hal
+# loads every link it hands over; a box without these fails at launch, so the
+# check silently cannot run). libatomic1 is for Playwright's own driver, a bundled
+# node that dies on `libatomic.so.1: cannot open shared object file` before any
+# browser starts. The rest are Playwright's chromium list for Ubuntu 24.04
+# (`playwright install-deps chromium`, playwright-core nativeDeps), plus fonts so a
+# page renders text. System libraries only: each agent's Playwright brings its own
+# browser build. Installed HERE, like gcloud, because no runner user has sudo.
+# A failure is logged and retried next tick, never fails it.
+BROWSER_LIBS=(libatomic1
+  libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2
+  libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3
+  libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3
+  libxkbcommon0 libxrandr2
+  fonts-liberation fonts-noto-color-emoji libfontconfig1 libfreetype6)
+BROWSER_LIBS_MISSING="${BROWSER_LIBS_MISSING:-browser_libs_missing}"
+BROWSER_LIBS_INSTALLER="${BROWSER_LIBS_INSTALLER:-install_browser_libs_apt}"
+browser_libs_missing() {  # the BROWSER_LIBS not installed, one per line
+  local p
+  for p in "${BROWSER_LIBS[@]}"; do
+    dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || echo "$p"
+  done
+}
+install_browser_libs_apt() {  # <package>...
+  [ -d /etc/apt/sources.list.d ] || return 1   # not a Debian/Ubuntu box
+  # shellcheck disable=SC2086 # PRIV_CMD is empty or `sudo -n`
+  $PRIV_CMD env DEBIAN_FRONTEND=noninteractive apt-get update -qq \
+    && $PRIV_CMD env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$@"
+}
+ensure_browser_libs() {
+  local missing
+  mapfile -t missing < <("$BROWSER_LIBS_MISSING")
+  [ ${#missing[@]} -eq 0 ] && return 0
+  if "$BROWSER_LIBS_INSTALLER" "${missing[@]}" >/dev/null 2>&1 && [ -z "$("$BROWSER_LIBS_MISSING")" ]; then
+    log "browser libraries installed (${#missing[@]}: ${missing[*]})"
+  else
+    log "could not install browser libraries (${missing[*]}); retrying next tick"
+  fi
+}
+
 # The user a box ran as before it had several runners keeps a home full of caches
 # nothing reads any more (on cloud-ec2-2: plugin versions at 1.8 GB each, uv's cache).
 # Only regenerable caches go, never work, keys or config, and only on a box of
@@ -1020,6 +1060,7 @@ if [ "$MODE" != "check" ]; then
   ensure_tmp_age_rule
   ensure_gcloud
   ensure_node
+  ensure_browser_libs
   retire_legacy_caches
   record_disk_usage
 fi
