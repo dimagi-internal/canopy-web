@@ -307,6 +307,40 @@ def test_the_first_members_owner_is_told_the_key_is_theirs_to_give(org, sts, aws
     assert "once for the dimagi fleet" in msg.body
 
 
+def test_a_fleets_waiting_machines_are_one_question_not_one_each(org, sts, aws):
+    """Every member holds the tree's one key, so a grant to any of them reaches all: the
+    owner is asked once, and asked again only if that machine stops waiting first."""
+    from django.utils import timezone
+
+    from apps.agents.credentials import zk_notify
+    from apps.agents.models import VaultKeyWrap, ZkGrantNotice
+
+    fleet = _approved_fleet(org)
+    aws.add(I1)
+    _join(sts, I1)
+    aws.add(I2)
+    cache.clear()
+    _join(sts, I2)
+    fleet.refresh_from_db()
+    vault = fleet.credential_set.vaults.get()
+    type(vault).objects.filter(pk=vault.pk).update(kv=1)
+    VaultKeyWrap.objects.create(vault=vault, kv=1, kind=VaultKeyWrap.MEMBER, user=fleet.owner, wrap={"ct": "x"})
+
+    t0 = timezone.now()
+    zk_notify.sweep(t0)
+    assert zk_notify.sweep(t0 + zk_notify.GRACE) == 1
+    notices = ZkGrantNotice.objects.filter(vault=vault, kind="device")
+    assert sorted(bool((n.notified or {}).get("folded_into_fleet")) for n in notices) == [False, True]
+    assert zk_notify.sweep(t0 + 2 * zk_notify.GRACE) == 0  # still one question
+
+    # The machine it asked about leaves; the other still waits, so it is asked about now.
+    asked = next(n for n in notices if not (n.notified or {}).get("folded_into_fleet"))
+    Runner.objects.filter(device_keys__pk=asked.target).update(status=Runner.RETIRED)
+    assert zk_notify.sweep(t0 + 3 * zk_notify.GRACE) == 1
+    asked.refresh_from_db()
+    assert asked.cleared_at is not None
+
+
 def test_a_new_member_is_given_the_fleets_copy_of_the_vault_key(org, sts, aws):
     from apps.agents.credentials import workspace_vaults
     from apps.agents.models import VaultKeyWrap
