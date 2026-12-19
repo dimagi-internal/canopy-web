@@ -94,12 +94,21 @@ def fade_days_for(target: BrainTarget | None, body, windows: dict | None = None)
     """How many days a finding with `body` stays fresh at `target`: the window of its `type`, else of its `signal`
     (`fade_windows`), else the target's `fade_days` (`fade_days`)."""
     windows = fade_windows(target) if windows is None else windows
+    word = finding_type(body, windows)
+    return windows[word] if word else fade_days(target)
+
+
+def finding_type(body, known=None) -> str:
+    """What kind of thing a finding with `body` is: its `type`, else its `signal`, when that word is one of `known`
+    (default the types `FADE_BY_TYPE` names); "" otherwise. A closed word, never the finding's own text, so a fact
+    may carry it (`activity.BRAIN_FINDING_RAISED`)."""
+    known = FADE_BY_TYPE if known is None else known
     if isinstance(body, dict):
         for field in ("type", "signal"):
             word = str(body.get(field) or "").strip().lower()
-            if word in windows:
-                return windows[word]
-    return fade_days(target)
+            if word in known:
+                return word
+    return ""
 
 
 def longest_fade(target: BrainTarget | None) -> int:

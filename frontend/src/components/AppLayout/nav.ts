@@ -92,6 +92,8 @@ export const NAV: NavEntry[] = [
     kind: 'menu',
     label: 'Workspace',
     items: [
+      // What Canopy is doing for this workspace, week by week (any member; the platform lens for admins).
+      { path: 'pulse', label: 'Pulse', tenant: true },
       { path: 'settings/members', label: 'Members', tenant: true },
       // Is everything set up right and how is it used, tree-wide. Analytics and
       // Network are its tabs.

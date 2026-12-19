@@ -1,0 +1,46 @@
+"""Pulse's two reads: one workspace's weeks (any member; what they see is `service.workspace`'s rule) and every
+organisation's (a superuser; totals only)."""
+from __future__ import annotations
+
+from django.http import HttpRequest
+from ninja import Router
+from ninja.errors import HttpError
+
+from apps.api.auth import session_auth
+from apps.api.route_gates import gate
+from apps.workspaces import permissions as perms
+from apps.workspaces.gates import workspace_for
+
+from . import service
+from .schemas import SystemPulseOut, WorkspacePulseOut
+from .weeks import DEFAULT_WEEKS
+
+workspace_router = Router(auth=session_auth, tags=["pulse"])
+system_router = Router(auth=session_auth, tags=["pulse"])
+
+
+@workspace_router.get("/{slug}/pulse", response=WorkspacePulseOut,
+                      summary="This workspace week by week: adoption, the platform, and you")
+@gate("member", "logs.read")  # any member; the platform lens and the tables only with logs.read on it
+def workspace_pulse(request: HttpRequest, slug: str, weeks: int = DEFAULT_WEEKS) -> dict:
+    """The last `weeks` (1-26) Monday-to-Sunday UTC weeks of this workspace and every workspace below it the
+    caller is a member of, as lenses of measures: **adoption** (people who use it, who came back, new people,
+    shared agents, tasks done, runs that failed), **you** (the caller's own messages, finished runs and
+    tasks), and — for a caller who runs the workspace (admin and above) — the **platform** (runs, failures,
+    work no person started, the Brain learning loop, how much rests on one person) with per-agent and
+    per-person tables for the newest week that is over. The newest week is `partial`. Counted from the
+    analytics fact log, which retention does not purge, so a finished week never changes."""
+    root = workspace_for(request.user, slug, perms.READ)
+    return service.workspace(request.user, root, weeks=weeks)
+
+
+@system_router.get("/pulse", response=SystemPulseOut,
+                   summary="Every organisation week by week: adoption and the platform, totals only (superuser only)")
+@gate("superuser")
+def system_pulse(request: HttpRequest, weeks: int = DEFAULT_WEEKS) -> dict:
+    """The adoption and platform lenses of every organisation (a workspace with no parent) and the tree below
+    it, over the last `weeks` (1-26) weeks: totals only, no person and no table. For the operators who run
+    canopy itself; a superuser holds no workspace access, so nothing here names what is inside one."""
+    if not request.user.is_superuser:
+        raise HttpError(403, "only a superuser may see every organisation's pulse")
+    return service.system(weeks=weeks)

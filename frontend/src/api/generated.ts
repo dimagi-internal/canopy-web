@@ -13215,6 +13215,32 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/workspaces/{slug}/pulse": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * This workspace week by week: adoption, the platform, and you
+         * @description The last `weeks` (1-26) Monday-to-Sunday UTC weeks of this workspace and every workspace below it the
+         *     caller is a member of, as lenses of measures: **adoption** (people who use it, who came back, new people,
+         *     shared agents, tasks done, runs that failed), **you** (the caller's own messages, finished runs and
+         *     tasks), and — for a caller who runs the workspace (admin and above) — the **platform** (runs, failures,
+         *     work no person started, the Brain learning loop, how much rests on one person) with per-agent and
+         *     per-person tables for the newest week that is over. The newest week is `partial`. Counted from the
+         *     analytics fact log, which retention does not purge, so a finished week never changes.
+         */
+        readonly get: operations["workspace_pulse"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/workspaces/{slug}/members/{user_id}/profile/": {
         readonly parameters: {
             readonly query?: never;
@@ -13764,6 +13790,28 @@ export interface paths {
          * @description One capability with its full markdown body.
          */
         readonly get: operations["detail"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/system/pulse": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Every organisation week by week: adoption and the platform, totals only (superuser only)
+         * @description The adoption and platform lenses of every organisation (a workspace with no parent) and the tree below
+         *     it, over the last `weeks` (1-26) weeks: totals only, no person and no table. For the operators who run
+         *     canopy itself; a superuser holds no workspace access, so nothing here names what is inside one.
+         */
+        readonly get: operations["system_pulse"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
@@ -46813,6 +46861,11 @@ export interface components {
             readonly settings: number;
             /** Mcp Calls */
             readonly mcp_calls: number;
+            /**
+             * Tasks Done
+             * @default 0
+             */
+            readonly tasks_done: number;
             /** People */
             readonly people: number;
             /** Active Days */
@@ -46878,6 +46931,11 @@ export interface components {
             readonly settings: number;
             /** Mcp Calls */
             readonly mcp_calls: number;
+            /**
+             * Tasks Done
+             * @default 0
+             */
+            readonly tasks_done: number;
             /** People */
             readonly people: number;
             /** Active Days */
@@ -46938,6 +46996,11 @@ export interface components {
             readonly settings: number;
             /** Mcp Calls */
             readonly mcp_calls: number;
+            /**
+             * Tasks Done
+             * @default 0
+             */
+            readonly tasks_done: number;
             /** People */
             readonly people: number;
             /** Active Days */
@@ -48754,6 +48817,88 @@ export interface components {
             /** Mcp Resource */
             readonly mcp_resource: string;
         };
+        /** PulseLensOut */
+        readonly PulseLensOut: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            readonly key: "org" | "builder" | "you";
+            /** Label */
+            readonly label: string;
+            /** Question */
+            readonly question: string;
+            /** Measures */
+            readonly measures: readonly components["schemas"]["PulseMeasureOut"][];
+        };
+        /** PulseMeasureOut */
+        readonly PulseMeasureOut: {
+            /** Key */
+            readonly key: string;
+            /** Label */
+            readonly label: string;
+            /**
+             * Unit
+             * @enum {string}
+             */
+            readonly unit: "count" | "percent" | "days" | "ratio";
+            /**
+             * Better
+             * @enum {string}
+             */
+            readonly better: "up" | "down" | "";
+            /** Help */
+            readonly help: string;
+            /** Values */
+            readonly values: readonly (number | null)[];
+        };
+        /** PulseScopeOut */
+        readonly PulseScopeOut: {
+            /** Workspaces */
+            readonly workspaces: number;
+            /** Admin Workspaces */
+            readonly admin_workspaces: number;
+        };
+        /** PulseTablesOut */
+        readonly PulseTablesOut: {
+            /**
+             * Week
+             * Format: date
+             */
+            readonly week: string;
+            /** Agents */
+            readonly agents: readonly components["schemas"]["AnalyticsAgentOut"][];
+            /** People */
+            readonly people: readonly components["schemas"]["AnalyticsUserOut"][];
+        };
+        /** PulseWeekOut */
+        readonly PulseWeekOut: {
+            /**
+             * Start
+             * Format: date
+             */
+            readonly start: string;
+            /**
+             * End
+             * Format: date
+             */
+            readonly end: string;
+            /** Partial */
+            readonly partial: boolean;
+        };
+        /** WorkspacePulseOut */
+        readonly WorkspacePulseOut: {
+            /** Workspace */
+            readonly workspace: string;
+            /** Name */
+            readonly name: string;
+            /** Weeks */
+            readonly weeks: readonly components["schemas"]["PulseWeekOut"][];
+            /** Lenses */
+            readonly lenses: readonly components["schemas"]["PulseLensOut"][];
+            readonly tables?: components["schemas"]["PulseTablesOut"] | null;
+            readonly scope: components["schemas"]["PulseScopeOut"];
+        };
         /**
          * MemberAdminDetail
          * @description What only someone who manages members sees about one (`members.manage`).
@@ -49133,6 +49278,24 @@ export interface components {
              * @default
              */
             readonly body: string;
+        };
+        /** PulseOrganisationOut */
+        readonly PulseOrganisationOut: {
+            /** Workspace */
+            readonly workspace: string;
+            /** Name */
+            readonly name: string;
+            /** Workspaces */
+            readonly workspaces: number;
+            /** Lenses */
+            readonly lenses: readonly components["schemas"]["PulseLensOut"][];
+        };
+        /** SystemPulseOut */
+        readonly SystemPulseOut: {
+            /** Weeks */
+            readonly weeks: readonly components["schemas"]["PulseWeekOut"][];
+            /** Organisations */
+            readonly organisations: readonly components["schemas"]["PulseOrganisationOut"][];
         };
         /** RotationCampaignOut */
         readonly RotationCampaignOut: {
@@ -84616,6 +84779,30 @@ export interface operations {
             };
         };
     };
+    readonly workspace_pulse: {
+        readonly parameters: {
+            readonly query?: {
+                readonly weeks?: number;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WorkspacePulseOut"];
+                };
+            };
+        };
+    };
     readonly get_member: {
         readonly parameters: {
             readonly query?: never;
@@ -85116,6 +85303,28 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["CapabilityDetailOut"];
+                };
+            };
+        };
+    };
+    readonly system_pulse: {
+        readonly parameters: {
+            readonly query?: {
+                readonly weeks?: number;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SystemPulseOut"];
                 };
             };
         };

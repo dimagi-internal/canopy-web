@@ -45,6 +45,7 @@ from django.utils import timezone
 
 from apps.agents.models import AgentProject
 from apps.agents.services.projects import may_read_project, project_read_q
+from apps.events import activity
 from apps.events import services as events
 from apps.workspaces import services as wsvc
 
@@ -54,6 +55,8 @@ from .models import ABOUT_A_PERSON, PROJECT, SYSTEM, BrainOutput, BrainRun, Brai
 
 logger = logging.getLogger(__name__)
 
+#: The output kind a finding is (`BrainOutput.kind`): the one the status, fading and the scorecard are about.
+FINDING = "finding"
 OPEN, ACCEPTED, DISMISSED, DONE = "open", "accepted", "dismissed", "done"
 STATUSES = (OPEN, ACCEPTED, DISMISSED, DONE)
 #: Set only by `merge`, never through `set_status`.
@@ -349,7 +352,34 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None)
                                                  **({"last_seen_at": now} if keep else {}))
     out.refresh_from_db()
     _record(out, was, by, acting or {})
+    if was == OPEN and status != OPEN:
+        emit_decided(out, by=by)
     return out
+
+
+def fact_meta(out: BrainOutput) -> dict:
+    """What a finding's analytics facts say about it: its learner, the learner's purpose class and the finding's
+    type word (`budget.finding_type`). Closed words only — never its title or body."""
+    meta = {"learner": out.capability.slug, "purpose": out.capability.purpose_class}
+    if word := budget.finding_type(out.body):
+        meta["type"] = word
+    return meta
+
+
+def emit_raised(out: BrainOutput):
+    """The fact `brain.finding.raised` of a new finding (`emit`, and the backfill)."""
+    return activity.emit(activity.BRAIN_FINDING_RAISED, workspace=out.workspace_id, ref=f"brain-output:{out.pk}",
+                         at=out.created_at,
+                         meta={**fact_meta(out), **({"came_back": True} if out.recurs_of_id else {})})
+
+
+def emit_decided(out: BrainOutput, *, by):
+    """The fact `brain.finding.decided`: `out` left `open` for its status now, `age_days` after it was raised."""
+    at = out.status_at or timezone.now()
+    age = max(0, (at - out.created_at).days) if out.created_at else 0
+    return activity.emit(activity.BRAIN_FINDING_DECIDED, workspace=out.workspace_id, actor=by,
+                         ref=f"brain-output:{out.pk}:{out.status}", at=at,
+                         meta={**fact_meta(out), "to": out.status, "age_days": age})
 
 
 def _record(out: BrainOutput, was: str, by, acting: dict, *, kind: str = "output.status", summary: str = "") -> None:

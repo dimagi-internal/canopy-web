@@ -47,8 +47,20 @@ def require(user, slug: str, permission: str) -> WorkspaceMembership:
     return m
 
 
-def tree_reader(request, slug: str):
-    """The topology/health read pattern: `logs.read` on the root, then each
-    descendant filtered by the same permission (owners and admins inherit down)."""
-    m = require(request.user, slug, perms.LOGS_READ)
-    return m.workspace, (lambda s: perms.can(request.user, s, perms.LOGS_READ))
+def tree_reader(request, slug: str, permission: str = perms.LOGS_READ):
+    """The topology/health read pattern: `permission` on the root, then each descendant filtered by
+    the same permission (owners and admins inherit down). The caller's roles are read once
+    (`perms.slugs_with`), not once per descendant the walk asks about."""
+    m = require(request.user, slug, permission)
+    allowed = perms.slugs_with(request.user, permission)
+    return m.workspace, allowed.__contains__
+
+
+def tree_slugs(request, slug: str, permission: str = perms.LOGS_READ, *,
+               tree: bool = True) -> tuple[Workspace, list[str]]:
+    """The workspace `slug` and the slugs a tree read covers: it and, with `tree`, every workspace below
+    it where the caller holds `permission` (`tree_reader`), in tree order."""
+    root, visible = tree_reader(request, slug, permission)
+    if not tree:
+        return root, [root.slug]
+    return root, [ws.slug for ws, _ in wsvc.subtree(root, visible)]

@@ -82,6 +82,13 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When a person has let your agent see their memory page.',
   },
   {
+    path: '/pulse',
+    group: 'Running canopy (superusers)',
+    flat: 'global: every organisation side by side, totals only, so no one workspace owns it (superusers)',
+    title: 'Every organisation’s pulse',
+    use: 'When you run canopy itself and want to know whether it is getting better for every organisation on it.',
+  },
+  {
     path: '/hcp-clients',
     group: 'The HCP service (administrators)',
     flat: 'global: the HCP service\'s client registry spans every person, not a workspace (superusers)',
@@ -372,6 +379,11 @@ export const SURFACES: SurfaceDescriptor[] = [
     path: '/w/:workspace/health',
     title: 'Health',
     use: 'When something seems off and you want to know what is not set up right.',
+  },
+  {
+    path: '/w/:workspace/pulse',
+    title: 'Pulse',
+    use: 'When you want to know what Canopy is doing for this workspace and whether it is getting better week by week.',
   },
   {
     path: '/w/:workspace/analytics',

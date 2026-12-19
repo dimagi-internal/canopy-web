@@ -116,6 +116,7 @@ INSTALLED_APPS = [
     "apps.workspaces",
     "apps.timeline",
     "apps.system",
+    "apps.pulse",
     "apps.harness",
     "apps.huddles",
     "apps.attention",

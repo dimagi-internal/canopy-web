@@ -63,6 +63,8 @@ import { WorkspaceConnectionAppsSection } from '@/components/settings/Connection
 import { DddPage } from './pages/DddPage'
 import { TimelinePage } from './pages/TimelinePage'
 import { WorkspaceAnalyticsPage } from './pages/health/WorkspaceAnalyticsPage'
+import { PulsePage } from './pages/pulse/PulsePage'
+import { SystemPulsePage } from './pages/pulse/SystemPulsePage'
 import { WorkspaceNetworkPage } from './pages/health/WorkspaceNetworkPage'
 import { WorkspaceHealthPage } from './pages/health/WorkspaceHealthPage'
 import { SystemPage } from './pages/SystemPage'
@@ -302,6 +304,8 @@ export const routeTable: RouteObject[] = [
       { path: '/hcp-clients', element: <HcpClientsPage /> },
       // /aws-keys — the labs roles' own AWS keys, sealed in a superuser's browser (global, not a workspace's).
       { path: '/aws-keys', element: <AwsSealedKeysPage /> },
+      // /pulse — every organisation's pulse, totals only (superusers; global, not a workspace's).
+      { path: '/pulse', element: <SystemPulsePage /> },
       // What is waiting on you, across every workspace — the app's front page.
       { path: '/home', element: <HomeRoute /> },
       // What the runner's menu bar opens: it knows no workspace.
@@ -414,6 +418,7 @@ export const routeTable: RouteObject[] = [
       // Is everything in this workspace tree set up right, and how is it used.
       { path: '/w/:workspace/health', element: <WorkspaceHealthPage /> },
       { path: '/w/:workspace/analytics', element: <WorkspaceAnalyticsPage /> },
+      { path: '/w/:workspace/pulse', element: <PulsePage /> },
       { path: '/w/:workspace/network', element: <WorkspaceNetworkPage /> },
       // Canopy learning for this workspace and the ones below it, as the viewer's role there allows.
       { path: '/w/:workspace/brain', element: <BrainPage /> },

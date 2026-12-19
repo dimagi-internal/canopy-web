@@ -5,6 +5,9 @@
 Idempotent: every fact carries the `ref` its live producer uses (a turn, session,
 setting change or MCP call id), and a (kind, ref) already present is skipped — so a
 re-run, or a run after the live producers are deployed, never double-counts.
+Board tasks done come from their history (`TaskEvent`, the status becoming done), and Brain
+findings from the findings themselves: a finding's first decision is not kept apart from its
+latest status, so a decided finding's fact is its status now, at `status_at`.
 Tokens are not here: each box reports them from its own transcripts
 (`harness.usage`). Facts recorded as a person
 whose login turns out to be an agent's are reclassified.
@@ -16,6 +19,10 @@ import datetime as dt
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
+from apps.agents import work
+from apps.agents.models import AgentTask, TaskEvent
+from apps.brain import findings
+from apps.brain.models import BrainOutput
 from apps.canopy_sessions.models import Session
 from apps.events import activity
 from apps.events.models import Activity, SettingChange
@@ -24,7 +31,8 @@ from apps.mcp.models import MCPAuditLog
 
 
 class Command(BaseCommand):
-    help = "Backfill Activity facts from existing turns, chats, setting changes and MCP calls."
+    help = ("Backfill Activity facts from existing turns, chats, setting changes, MCP calls, "
+            "tasks done and Brain findings.")
 
     def add_arguments(self, parser):
         parser.add_argument("--days", type=int, default=365)
@@ -81,12 +89,37 @@ class Command(BaseCommand):
                 activity.MCP_CALL, workspace=m.workspace_slug, actor=m.user, surface="mcp",
                 ref=ref, meta={"tool": m.tool, "ok": m.ok}, at=m.created_at))
 
+        self._tasks_done(since, once)
+        self._findings(since, once)
+
         reclassified = activity.reclassify()
         repos = self._fill_repositories(since)
         for kind, n in written.items():
             self.stdout.write(f"{kind}: {n} written")
         self.stdout.write(f"facts reclassified as an agent or system: {reclassified}")
         self.stdout.write(f"facts given their repository: {repos}")
+
+    @staticmethod
+    def _tasks_done(since, once) -> None:
+        """`task.done` for every history row where a task's status became done (`work.done_fact`)."""
+        rows = (TaskEvent.objects.filter(created_at__gte=since, kind=TaskEvent.FIELD, field="status",
+                                         new=AgentTask.DONE, task__recurrence__isnull=True)
+                .select_related("task", "task__agent", "by_user", "by_agent").order_by("created_at"))
+        for e in rows.iterator(chunk_size=500):
+            fact = work.done_fact(e.task, e)
+            once(activity.TASK_DONE, fact["ref"], lambda: activity.emit(activity.TASK_DONE, **fact))
+
+    @staticmethod
+    def _findings(since, once) -> None:
+        """`brain.finding.raised` for every finding, and `brain.finding.decided` for one no longer open."""
+        rows = (BrainOutput.objects.filter(created_at__gte=since, kind=findings.FINDING)
+                .select_related("capability", "status_by").order_by("created_at"))
+        for out in rows.iterator(chunk_size=500):
+            once(activity.BRAIN_FINDING_RAISED, f"brain-output:{out.pk}",
+                 lambda: findings.emit_raised(out))
+            if out.status in (findings.ACCEPTED, findings.DISMISSED, findings.DONE) and out.status_at:
+                once(activity.BRAIN_FINDING_DECIDED, f"brain-output:{out.pk}:{out.status}",
+                     lambda: findings.emit_decided(out, by=out.status_by))
 
     def _fill_repositories(self, since) -> int:
         """Name the repository on facts recorded before facts carried one: repo
