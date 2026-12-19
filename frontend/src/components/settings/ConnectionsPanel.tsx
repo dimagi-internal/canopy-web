@@ -16,6 +16,7 @@ import {
 } from '@/api/connections'
 import { Badge, Button } from 'canopy-ui/ui'
 import { scopedPath } from '@/lib/scopedLinks'
+import { agentCantUse } from '@/connections/reachWords'
 import { presetOf, TOOL_PRESETS } from '@/connections/toolPresets'
 
 /**
@@ -330,13 +331,6 @@ export function ClassicalBadge({ c }: { c: ConnectionOut }) {
  *  to share with it and it is never listed as lent to itself. */
 type OwnerAgent = { slug: string; name?: string }
 
-/** Why no machine can receive a connection for an agent it is lent to (`unreachable`). */
-const NOT_REACHING: Record<string, string> = {
-  unvouched: 'no machine is vouched for yet.',
-  no_machine: 'no machine runs it yet.',
-  lapsed: 'this lending no longer holds.',
-}
-
 /**
  * What a connection of the viewer's (or an agent's own) is shared as, in plain words, and the
  * links to the connection's page. Everything here is read from the list view; nothing signs. Machines
@@ -424,9 +418,9 @@ function Sharing({ c, returnTo, canChange = true, onChanged, owner }: {
       )}
       {holders.length > 0 && <p>Held by: {holders.join(', ')}</p>}
       {(c.unreachable ?? []).map((u) => (
-        <p key={u.agent} className="text-warning">
-          Not reaching {u.agent}: {NOT_REACHING[u.reason]}{' '}
-          {canChange && <Link to={href} className={shareLink}>Open to fix it</Link>}
+        <p key={u.agent} className="text-warning" data-testid="cant-use">
+          {agentCantUse(u.agent, u.reason)}{' '}
+          {canChange && <Link to={href} className={shareLink}>{u.reason === 'unvouched' ? 'Confirm computers' : 'Open it'}</Link>}
         </p>
       ))}
       {waiting.length > 0 && (

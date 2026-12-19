@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithRouter } from '@/testing/render'
-import { shareChoice } from '@/testing/interact'
+import { enabled, shareChoice } from '@/testing/interact'
 import { Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -598,4 +598,113 @@ describe('safeReturnTo', () => {
     ['', '/settings'],
     [null, '/settings'],
   ])('%s -> %s', (given, want) => expect(safeReturnTo(given)).toBe(want))
+})
+
+describe("ConnectionPage: an agent it is shared with that can't use it yet", () => {
+  const BOARD = { slug: 'board-1a2b', name: 'Board', shared: true, tool_classes: ['read'], waiting: [], left: [],
+    agents: [{ id: '50', slug: 'adv-one', name: 'Advisor One' }, { id: '51', slug: 'adv-two', name: 'Advisor Two' }] }
+  const viaBoard = BOARD.agents.map((a) => ({ ...a, via_team: BOARD.slug, tool_classes: ['read'], may_remove: false }))
+  const UNVOUCHED_EVA = { target: T2, runner_name: 'eva-cloud', agent_id: '12', why: NOT_VOUCHED }
+
+  it('says so beside each agent and counts them on its team, without unlocking', async () => {
+    const { state } = SHARED([HAL], {
+      teams: [BOARD], agents: [EVA, HAL, ...BOARD.agents], granted: [...lentTo(HAL), ...viaBoard],
+      unreachable: [{ agent: 'adv-one', reason: 'unvouched' }, { agent: 'adv-two', reason: 'unvouched' },
+        { agent: 'hal', reason: 'lapsed' }],
+    })
+    getShareState.mockResolvedValue(state)
+    open()
+    await ready()
+    const team = screen.getByTestId('shared-with-team-board-1a2b')
+    expect(team.textContent).toContain("2 of 2 agents can't use it yet")
+    expect(within(team).getAllByText("Can't use it yet: confirm the computers it runs on")).toHaveLength(2)
+    expect(screen.getByTestId('shared-with-agent-40').textContent).toContain('No longer in force')
+    expect(screen.getByTestId('confirm-prompt').textContent).toContain("2 agents can't use it yet. Confirm the computers they run on.")
+    expect(screen.getByRole('button', { name: 'Confirm computers' })).toBeTruthy()
+    expect(unlock).not.toHaveBeenCalled()
+    expect(openForOwner).not.toHaveBeenCalled()
+  })
+
+  it('shows no confirm button when nothing that may hold it runs the agent', async () => {
+    const { state } = SHARED([EVA], { unreachable: [{ agent: 'eva', reason: 'no_machine' }] })
+    getShareState.mockResolvedValue(state)
+    open()
+    await ready()
+    expect(screen.getByTestId('shared-with-agent-12').textContent)
+      .toContain("Can't use it yet: no computer that may hold it runs this agent")
+    expect(screen.queryByTestId('confirm-prompt')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Confirm computers' })).toBeNull()
+  })
+
+  it('Confirm computers asks for the passkey once, lists the machines, then vouches and shares again', async () => {
+    const { state, statement } = SHARED([EVA], { unreachable: [{ agent: 'eva', reason: 'unvouched' }] })
+    getShareState.mockResolvedValue(state)
+    openForOwner.mockResolvedValue({ account: ACCOUNT, statement })
+    leftOut.mockReturnValue([UNVOUCHED_EVA])
+    endorseReaders.mockResolvedValue(2)
+    open()
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm computers' }))
+    const panel = await screen.findByTestId('confirm-computers')
+    expect(panel.textContent).toContain('eva-cloud')
+    expect(panel.textContent).toContain('BBBB BBBB')
+    expect(panel.textContent).toContain('runs Eva')
+    expect(panel.textContent).toContain('Confirm only if you know they run Eva.')
+    expect(unlock).toHaveBeenCalledTimes(1)
+    expect(putShare).not.toHaveBeenCalled()
+    // Once vouched and shared again, the server says everyone can use it.
+    getShareState.mockResolvedValue({ ...state, unreachable: [] })
+    leftOut.mockReturnValue([])
+    fireEvent.click(await enabled(within(panel).getByRole('button', { name: 'Confirm this computer' })))
+    await waitFor(() => expect(endorseReaders).toHaveBeenCalledWith('eva', '12', ME, [
+      expect.objectContaining({ kind: 'member', target: '7' }),
+      expect.objectContaining({ kind: 'device', target: T2 }),
+    ]))
+    await waitFor(() => expect(putShare).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByTestId('confirm-computers')).toBeNull())
+    expect(screen.queryByTestId('confirm-prompt')).toBeNull()
+    expect(screen.getByTestId('shared-with-agent-12').textContent).not.toContain("Can't use it yet")
+    expect(unlock).toHaveBeenCalledTimes(1)
+  })
+
+  it('an add that leaves the agent unvouched goes straight on to confirming its computers, with the key in hand', async () => {
+    const after = SHARED([EVA], { unreachable: [{ agent: 'eva', reason: 'unvouched' }] })
+    getShareState.mockResolvedValueOnce(STATE).mockResolvedValue(after.state)
+    openForOwner.mockResolvedValueOnce({ account: ACCOUNT, statement: null }).mockResolvedValue({ account: ACCOUNT, statement: after.statement })
+    leftOut.mockReturnValue([UNVOUCHED_EVA])
+    endorseReaders.mockResolvedValue(2)
+    open()
+    await ready()
+    fireEvent.click(await shareChoice('Add agent Eva'))
+    const panel = await screen.findByTestId('confirm-computers')
+    expect(panel.textContent).toContain('eva-cloud')
+    expect(screen.queryByTestId('confirm-prompt')).toBeNull()
+    expect(putShare).toHaveBeenCalledTimes(1)
+    getShareState.mockResolvedValue({ ...after.state, unreachable: [] })
+    leftOut.mockReturnValue([])
+    fireEvent.click(await enabled(within(panel).getByRole('button', { name: 'Confirm this computer' })))
+    await waitFor(() => expect(putShare).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByTestId('confirm-computers')).toBeNull())
+    expect(endorseReaders).toHaveBeenCalledTimes(1)
+    expect(unlock).toHaveBeenCalledTimes(1)
+  })
+
+  it('adding a team whose agents end up unvouched goes straight on to confirming', async () => {
+    const team = { ...BOARD, shared: false }
+    const { state, statement } = SHARED([], { owner_agent: EVA, teams: [team], agents: [EVA, ...BOARD.agents],
+      candidates: [...STATE.candidates, { kind: 'device', target: T2, agent_id: '50', runner_name: 'board-box', mine: false, public_jwk: {} }] })
+    const before = { ...state, statement: { ...statement, agents: ['12'] } }
+    getShareState.mockResolvedValueOnce(before).mockResolvedValue({
+      ...before, teams: [BOARD], granted: viaBoard, statement: { ...statement, agents: ['12', '50', '51'] },
+      unreachable: [{ agent: 'adv-one', reason: 'unvouched' }],
+    })
+    openForOwner.mockResolvedValue({ account: ACCOUNT, statement: { ...statement, agents: ['12', '50', '51'] } })
+    open()
+    await ready()
+    leftOut.mockReturnValue([{ target: T2, runner_name: 'board-box', agent_id: '50', why: NOT_VOUCHED }])
+    fireEvent.click(await shareChoice('Add team Board'))
+    const panel = await screen.findByTestId('confirm-computers')
+    expect(panel.textContent).toContain('board-box')
+    expect(unlock).toHaveBeenCalledTimes(1)
+  })
 })

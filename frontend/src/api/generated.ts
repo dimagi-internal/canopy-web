@@ -26574,6 +26574,11 @@ export interface components {
              */
             readonly teams_elsewhere: number;
             /**
+             * Unreachable
+             * @description Agents the statement lends it to that no machine can receive it for, so they cannot use it yet (never one in a team the viewer is not in). Empty unless `active`.
+             */
+            readonly unreachable?: readonly components["schemas"]["UnreachableOut"][];
+            /**
              * Removed
              * @description Ids of agents taken off it with no passkey. A share that names one again must list it in `add_agents`, or it is refused (409 `agent_removed`).
              */

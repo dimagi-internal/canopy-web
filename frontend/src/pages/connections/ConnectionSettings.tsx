@@ -8,6 +8,7 @@ import { useNavigate } from 'react-router-dom'
 import { Button, buttonVariants } from 'canopy-ui/ui'
 import { connectionStartPath, disconnectAgentConnection, disconnectMine, type ShareStateOut } from '@/api/connections'
 import { Section } from '@/components/objectPage/settingsLayout'
+import { confirmWarning } from '@/connections/reachWords'
 import { leftOut as leftOutOf, shareFormat, signedComputers, vouchersToDecide, changedEndorser } from '@/vault/connectionShare'
 import { canopyWebKeyChanged, nextShare, unvouchedMachines, wasReconnected } from '@/vault/ownerShare'
 import { fingerprint } from '@/vault/zk'
@@ -220,10 +221,7 @@ export function ConnectionSettings({ share, workspace, returnTo, turnOnCanopyWeb
             ))}
             {checks.unvouched.length > 0 && (
               <li className="space-y-1 pt-1">
-                <p className="text-muted-foreground">
-                  Vouch only if you know they run {[...new Set(checks.unvouched.map((m) => m.agentName))].join(' and ')}. Once you
-                  do, they also receive what is shared with {new Set(checks.unvouched.map((m) => m.agentName)).size === 1 ? 'that agent' : 'those agents'} from now on.
-                </p>
+                <p className="text-muted-foreground">{confirmWarning(checks.unvouched.map((m) => m.agentName))}</p>
                 <Button size="sm" variant="outline" disabled={busy} onClick={() => void share.vouch(checks.unvouched)}>
                   Vouch for {checks.unvouched.length === 1 ? 'this machine' : `these ${checks.unvouched.length} machines`}
                 </Button>

@@ -176,6 +176,17 @@ def _shared_now(conn: Connection, user) -> dict:
             "removed": [str(pk) for pk in sorted(removed_agent_pks(conn))]}
 
 
+def _unreachable(conn: Connection, user) -> list[dict]:
+    """The agents the stored statement lends `conn` to that no machine can receive it for (`recipients.unreachable`),
+    so the page can say so beside each without opening anything; never one in a team `user` is not in."""
+    gaps = rcpt.unreachable(conn)
+    if not gaps:
+        return []
+    mine = workspaces.user_workspace_slugs(user)
+    agents = {a.slug: a for a in Agent.objects.filter(slug__in=[g["agent"] for g in gaps]).select_related("workspace")}
+    return [g for g in gaps if g["agent"] in agents and not _concealed_agent(agents[g["agent"]], mine)]
+
+
 def _agent_out(agent: Agent) -> dict:
     return {"id": str(agent.pk), "slug": agent.slug, "name": agent.name}
 
@@ -253,6 +264,7 @@ def share_state(conn: Connection, user) -> dict:
         "agents": [_agent_out(a) for a in agents],
         "teams": _team_choices(conn, user),
         **_shared_now(conn, user),
+        "unreachable": _unreachable(conn, user),
         "agent_tools": [{"agent": g.agent.slug, "tool_classes": list(g.tool_classes or [])}
                         for g in conn.grants.select_related("agent").order_by("agent__slug")
                         if g.agent_id != conn.agent_id],
