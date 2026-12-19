@@ -228,7 +228,7 @@ const canopy = {
     },
   },
   /** The viewer connects an account of their own and lends it to an agent: the page leaves for
-   * the provider and canopy's share screen, and comes back. Ends it, and reads how it went. */
+   * the provider and canopy's connection page, and comes back. Ends it, and reads how it went. */
   connections: {
     connect(request: { agent: string; provider: string; minutes?: number; ownerTurnsOnly?: boolean }) {
       return ask((id) => ({ channel: CHANNEL, type: 'connections', id, request: { ...request, action: 'connect' } }))

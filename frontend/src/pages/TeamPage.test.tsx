@@ -33,11 +33,11 @@ describe('TeamPage', () => {
     expect(screen.getByTestId('team-machines').textContent).toContain('Runs paul-graham-ai')
   })
 
-  it('sends accounts to connections, lent on their share screen, not to a lend of its own', async () => {
+  it("sends accounts to connections, lent on each connection's own page, not to a lend of its own", async () => {
     getTeam.mockResolvedValue(team())
     show()
     await screen.findByText('Paul Graham')
-    expect(screen.getByTestId('team-accounts').textContent).toContain('share screen')
+    expect(screen.getByTestId('team-accounts').textContent).toContain('pick these agents on its page')
     expect(screen.getByRole('link', { name: 'the workspace' }).getAttribute('href')).toBe('/w/strategy/settings/connections')
     expect(screen.queryByText('Sign in to Google')).toBeNull()
   })

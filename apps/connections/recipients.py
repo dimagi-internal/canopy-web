@@ -577,6 +577,9 @@ def unreachable(conn: Connection, *, pairs=None, facts: ServingFacts | None = No
         return []
     pairs = device_reasons(conn, facts=facts) if pairs is None else pairs
     missing = set(statement_agent_pks(conn.statement)) - {a.pk for _, a in pairs if a is not None}
+    if missing:
+        # Taken off it on purpose (`ConnectionGrantRemoval`): not a gap, though the statement still names it.
+        missing -= set(conn.grant_removals.values_list("agent_id", flat=True))
     if not missing:
         return []
     in_force = {a.pk: a for a in grants_in_force(conn) if a.pk in missing}

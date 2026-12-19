@@ -176,10 +176,10 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'Where a sign-in to Salesforce, Google or Descript lands.',
   },
   {
-    path: '/w/:workspace/connections/:id/share',
+    path: '/w/:workspace/connections/:id',
     home: '/w/:workspace/settings/connections',
-    title: 'Share this connector',
-    use: 'When you want agents or another computer to use a connector you set up.',
+    title: 'A connector',
+    use: 'When you want to see or change which teams, agents and computers use a connector you set up.',
   },
   {
     path: '/w/:workspace/connections/:provider/allow',

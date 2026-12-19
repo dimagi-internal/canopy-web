@@ -369,7 +369,7 @@ class Browser:
 
     def connect(self, provider: str, workspace: str, fake, *, agent: str = "") -> str:
         """The two legs through the real views, the provider's own page skipped: the
-        connection's id, from where the callback lands (the share screen)."""
+        connection's id, from where the callback lands (the Connected screen)."""
         start = f"/auth/connections/{provider}/{workspace}/start/"
         r = self.req("POST", start, form={"agent": agent}) if agent else self.req("GET", start)
         assert r.status_code == 302, f"start: {r.status_code} {r.text[:300]}"

@@ -54,6 +54,7 @@ export const NOT_PAGES: Record<string, string> = {
   '/w/:workspace/settings/agent-access': 'redirect: → the agents table in settings/topology',
   '/w/:workspace/huddles/groups/:slug': "redirect: a work group's old page, to the project its check-in lives on",
   '/w/:workspace/chat': 'redirect: the old address of /w/:workspace/sessions',
+  '/w/:workspace/connections/:id/share': "redirect: a connection's old sharing address, to its page",
   '/w/:workspace/chat/:id': 'redirect: the old address of /w/:workspace/sessions/:id',
   '/w/:workspace/projects/:agent/:ref': "redirect: a project has one page, in its agent's console",
   '/w/:workspace/projects/:agent/:ref/people/:person': "redirect: a contributor page lives in its agent's console",

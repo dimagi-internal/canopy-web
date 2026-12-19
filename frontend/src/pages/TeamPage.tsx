@@ -7,7 +7,7 @@ import { scopedPath } from '@/lib/scopedLinks'
 
 
 /** One team, as its members see it: who is in it and the machines its agents run on. An account
- *  its agents use is a connection lent to them, on the owner's share screen (apps/connections). */
+ *  its agents use is a connection lent to them, on the connection's page (apps/connections). */
 export function TeamPage(): JSX.Element | null {
   const { workspace: slug = '' } = useParams()
   const [team, setTeam] = useState<TeamPageOut | null>(null)
@@ -84,7 +84,7 @@ export function TeamPage(): JSX.Element | null {
               An agent here uses a Google or Salesforce account when its owner lends it a connection:
               they connect it under Connectors in {team.workspace ? (
                 <Link to={scopedPath(team.workspace, '/settings/connections')} className="text-primary hover:underline">the workspace</Link>
-              ) : 'the workspace'}, or on the agent it belongs to, then pick these agents on its share screen.
+              ) : 'the workspace'}, or on the agent it belongs to, then pick these agents on its page.
               Each agent’s Connections tab shows what is lent to it.
             </p>
           </section>

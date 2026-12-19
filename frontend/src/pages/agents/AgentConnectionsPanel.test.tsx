@@ -195,7 +195,7 @@ describe('AgentConnectionsPanel', () => {
     show()
     expect(await screen.findByText('Not finished')).toBeTruthy()
     expect(screen.getByTestId('unfinished').textContent).toContain("can't use it until you finish connecting it")
-    expect(screen.getByRole('link', { name: 'Finish' }).getAttribute('href')).toMatch(/\/connections\/[^/]+\/share\?return_to=/)
+    expect(screen.getByRole('link', { name: 'Finish' }).getAttribute('href')).toMatch(/\/connections\/[^/?]+\?return_to=/)
     expect(screen.queryByText('Reconnect needed')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Connect Salesforce' })).toBeNull()
   })

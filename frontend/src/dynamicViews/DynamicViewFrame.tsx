@@ -549,7 +549,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
           }
           const ask = checkConnect(req, agents)
           if (typeof ask === 'string') return reply(false, null, ask)
-          // Google's screen and canopy's share screen, passkey and all, are what stand behind this.
+          // Google's screen and canopy's connection page, passkey and all, are what stand behind this.
           leavePage(lendStartPath(ask, ctx.workspace, window.location.pathname))
           return
         }

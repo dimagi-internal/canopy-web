@@ -261,7 +261,7 @@ class Connection(models.Model):
     @property
     def limited(self) -> bool:
         """Lent with limits, so narrowly that canopy-web never uses it: no switch, no canopy-web box
-        on the share screen, and a statement naming canopy-web is refused."""
+        on the connection's page, and a statement naming canopy-web is refused."""
         return self.expires_at is not None or self.owner_turns_only
 
     @property
@@ -323,6 +323,25 @@ class ConnectionTeamShare(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["connection", "team"], name="connectionteamshare_unique"),
+        ]
+
+
+class ConnectionGrantRemoval(models.Model):
+    """An agent taken off a connection with no passkey (`sharing.remove_agent`, `sharing.remove_team`): its grant
+    is gone, and this row says it must stay gone. The signed statement in force may still name the agent;
+    canopy-web hands it out less than that statement allows, never more, so a later share that still names it
+    (a reconnect's automatic re-share, a tab opened before the removal) is refused unless it adds the agent
+    again on purpose (`ShareIn.add_agents`). That add, under a fresh signed statement, deletes this row."""
+
+    connection = models.ForeignKey(Connection, on_delete=models.CASCADE, related_name="grant_removals")
+    agent = models.ForeignKey("agents.Agent", on_delete=models.CASCADE, related_name="+")
+    removed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+    removed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["connection", "agent"], name="connectiongrantremoval_unique"),
         ]
 
 

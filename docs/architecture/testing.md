@@ -231,7 +231,7 @@ they were, as the patterns to avoid:
   on the label), not for a tick.
 - **A test that ends while its component still has requests in flight**, which then land in the
   next test (`EmbedApp`: its `afterEach` waits for the `fetch` mock's calls to settle after
-  `cleanup()`; `ShareConnectionPage` before it).
+  `cleanup()`; `ConnectionPage` waits for the page to stop being busy, `aria-busy`).
 - **Driving a step before the page could have reached it**: a socket frame pushed before the
   conversation it belongs to is open, a write timed against a lease still opening.
 - **A real flicker** (`ChatPage.refusal`): the Turn Context preview was cleared while it re-asked,

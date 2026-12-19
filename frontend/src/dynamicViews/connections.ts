@@ -1,7 +1,7 @@
 /**
  * A dynamic view asking for the viewer's own account to be lent to an agent, and ended
  * (`canopy.connections` in a view). The view only asks: it never sees a token, and the
- * connect is a full-page trip through the provider's sign-in and canopy's share screen,
+ * connect is a full-page trip through the provider's sign-in and canopy's connection page,
  * where the viewer sees the limits and touches their passkey.
  */
 import { connectionStartPath, disconnectMine, endTemporaryAccess, listMyConnections, type DisconnectOut, type TemporaryEndedOut } from '@/api/connections'

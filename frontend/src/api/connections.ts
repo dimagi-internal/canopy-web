@@ -97,6 +97,23 @@ export async function setTeamTools(id: string, team: string, toolClasses: string
   return unwrap(res, "Could not change what this team's agents may do.") as unknown as ConnectionOut
 }
 
+/** Take an agent off a connection, at once and with no passkey: canopy-web stops handing it out and remembers it
+ *  was taken off, so only a share that adds it again on purpose (`add_agents`) gives it back. */
+export async function removeGrant(id: string, agent: string): Promise<ConnectionOut> {
+  const res = await apiV2.DELETE('/api/connections/{connection_id}/grants/{agent}', {
+    params: { path: { connection_id: id, agent } },
+  })
+  return unwrap(res, 'Could not take this agent off.') as unknown as ConnectionOut
+}
+
+/** Take a team off a connection, with every lend made through it, at once and with no passkey. */
+export async function removeTeam(id: string, team: string): Promise<ConnectionOut> {
+  const res = await apiV2.DELETE('/api/connections/{connection_id}/teams/{team}', {
+    params: { path: { connection_id: id, team } },
+  })
+  return unwrap(res, 'Could not take this team off.') as unknown as ConnectionOut
+}
+
 /** Stop canopy-web using a connection (no passkey: giving up access is always easy). Turning it on is
  *  part of the signed share, so only `false` is sent. A shared connection answers 409 `needs_share`. */
 export async function turnOffServerUse(id: string): Promise<ConnectionOut> {

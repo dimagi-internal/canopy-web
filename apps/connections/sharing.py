@@ -27,6 +27,12 @@ a writer MAC per recipient (§0.4). Here canopy-web checks what it can:
 Then the `ConnectionGrant` rows follow the statement, the row is `active`, and
 recipients that no longer qualify are pruned.
 
+An agent or a team is taken OFF a connection with no passkey (`remove_agent`, `remove_team`): canopy-web may always
+hand out less than the signed statement allows. The grant (or the team share and the grants made through it) goes
+at once, recipients that no longer qualify are pruned, and a `ConnectionGrantRemoval` row stays behind, so a later
+share still naming that agent from the older choice is refused (409 `agent_removed`) unless it adds the agent again
+on purpose (`add_agents`), under a fresh signed statement.
+
 A share may also name TEAMS (`ConnectionTeamShare`, docs/architecture/vault-connections.md): a standing intent that
 the team's agents use it. The statement must still list every agent of each such team that the signer
 administers; a team is added only by someone in it who administers all of its agents. An agent that joins
@@ -46,10 +52,11 @@ from apps.harness import canopy_release, device_keys
 from apps.passkeys.models import UserVaultKeyset
 from apps.workspaces import services as workspaces
 from apps.workspaces.models import Workspace
+from apps.workspaces.teams import ELSEWHERE
 
 from . import providers, server_key, server_key_rsa, services, tokens, wire, wire_v3
 from . import recipients as rcpt
-from .models import Connection, ConnectionGrant, ConnectionTeamShare
+from .models import Connection, ConnectionGrant, ConnectionGrantRemoval, ConnectionTeamShare
 from .wire import WireError
 
 
@@ -124,7 +131,7 @@ def team_shares(conn: Connection) -> list[dict]:
 
 
 def _team_choices(conn: Connection, user) -> list[dict]:
-    """What the share screen offers as teams: each the signer may share with, by agent id (the statement's
+    """What the connection's page offers as teams: each the signer may share with, by agent id (the statement's
     currency), with whether it is shared now and what is waiting or has left."""
     shared = {ts.team_id: ts for ts in conn.team_shares.all()}
     named = set(rcpt.statement_agent_pks(conn.statement))
@@ -142,6 +149,31 @@ def _team_choices(conn: Connection, user) -> list[dict]:
                     "waiting": [str(a.pk) for a in members if ts is not None and a.pk not in named],
                     "left": left.get(t.slug, [])})
     return out
+
+
+def _shared_now(conn: Connection, user) -> dict:
+    """Who `conn` is shared with now, as `user` may read it, for the page that lists it without opening anything:
+    each grant (`granted`; an agent in a team `user` is not in is "an agent elsewhere", with no id or slug), how
+    many teams it is shared with that `user` is not in (`teams_elsewhere`), and the agents taken off it
+    (`removed`, ids), which a share names again only by adding them on purpose."""
+    mine = workspaces.user_workspace_slugs(user)
+    granted = []
+    for g in conn.grants.select_related("agent__workspace").order_by("agent__slug"):
+        if g.agent_id == conn.agent_id:
+            continue
+        if _concealed_agent(g.agent, mine):
+            granted.append({"id": "", "slug": "", "name": f"an agent {ELSEWHERE}",
+                            "via_team": ELSEWHERE if g.via_team_id else "",
+                            "tool_classes": list(g.tool_classes or []), "may_remove": False})
+            continue
+        granted.append({"id": str(g.agent_id), "slug": g.agent.slug, "name": g.agent.name,
+                        "via_team": (g.via_team_id if g.via_team_id in mine else ELSEWHERE) if g.via_team_id
+                        else "",
+                        "tool_classes": list(g.tool_classes or []),
+                        "may_remove": may_remove_grant(conn, user, g.agent, mine)})
+    return {"granted": granted,
+            "teams_elsewhere": conn.team_shares.exclude(team_id__in=mine).count(),
+            "removed": [str(pk) for pk in sorted(removed_agent_pks(conn))]}
 
 
 def _agent_out(agent: Agent) -> dict:
@@ -220,6 +252,7 @@ def share_state(conn: Connection, user) -> dict:
         "candidates": candidates, "endorsements": endorsements,
         "agents": [_agent_out(a) for a in agents],
         "teams": _team_choices(conn, user),
+        **_shared_now(conn, user),
         "agent_tools": [{"agent": g.agent.slug, "tool_classes": list(g.tool_classes or [])}
                         for g in conn.grants.select_related("agent").order_by("agent__slug")
                         if g.agent_id != conn.agent_id],
@@ -447,11 +480,14 @@ def _check_statement(conn: Connection, ks: UserVaultKeyset, statement: dict, sig
 
 
 def share(conn: Connection, *, user, statement: dict, sig: str, by_jkt: str, sealed: str, sealed_sig,
-          access_sealed: str | None = None, access_sig=None, expect: str, teams: list[str] | None = None) -> Connection:
+          access_sealed: str | None = None, access_sig=None, expect: str, teams: list[str] | None = None,
+          add_agents: list[str] | None = None) -> Connection:
     """Store the owner's signed statement and the envelope their browser sealed to
     it; the row becomes `active`. Every refusal is a `WireError` (contract §0.6
     route 4). A v3 statement (connections v3) comes with `zks3` envelopes and v3 writer
-    signatures, checked as `_check_envelope_v3` says; `by_jkt` is still `owner_key`."""
+    signatures, checked as `_check_envelope_v3` says; `by_jkt` is still `owner_key`.
+    `add_agents`: the agents the owner is adding now (ids), the only way an agent taken off it
+    (`ConnectionGrantRemoval`) is lent it again."""
     # Under the lock below only the cache is read, so a statement that names canopy-web warms it first,
     # whatever the row's switch says now.
     rcpt.warm_server_key(conn, wanted=isinstance(statement, dict) and "canopy_web" in statement)
@@ -463,6 +499,7 @@ def share(conn: Connection, *, user, statement: dict, sig: str, by_jkt: str, sea
         v3 = owner_rsa is not None
         named = _check_canopy_web_v3(conn, statement) if v3 else _check_canopy_web(conn, statement)
         agent_pks = [int(a) for a in statement["agents"]]
+        readded = _check_removed(conn, agent_pks, add_agents)
         _check_agents(conn, user, agent_pks)
         # None: a share that does not speak of teams (a reconnect's automatic re-share) leaves them as they are.
         chosen_teams = None if teams is None else _check_teams(conn, user, teams, agent_pks)
@@ -507,6 +544,7 @@ def share(conn: Connection, *, user, statement: dict, sig: str, by_jkt: str, sea
         conn.save()
         teams_added, teams_removed = ([], []) if chosen_teams is None else _follow_teams(conn, chosen_teams, by=user)
         added, removed = _follow_statement(conn, agent_pks, by=user)
+        ConnectionGrantRemoval.objects.filter(connection=conn, agent_id__in=readded).delete()
         # The machines it now allows that hold no copy wait for a box that does.
         services.ring_keepers(conn)
 
@@ -526,6 +564,24 @@ def share(conn: Connection, *, user, statement: dict, sig: str, by_jkt: str, sea
         _record_switch(subject, conn, user)
     rcpt.prune(conn)
     return conn
+
+
+def _check_removed(conn: Connection, agent_pks: list[int], add_agents: list[str] | None) -> set[int]:
+    """An agent taken off `conn` (`ConnectionGrantRemoval`) that the statement still names is lent it again only
+    when the share adds it on purpose (`add_agents`); otherwise 409 `agent_removed`, so no older choice (a
+    reconnect's automatic re-share, a tab opened before the removal) gives it back. Returns the ones added
+    again, whose removal rows go once the share is stored."""
+    named = set(agent_pks)
+    gone = set(ConnectionGrantRemoval.objects.filter(connection=conn, agent_id__in=named)
+               .values_list("agent_id", flat=True))
+    if not gone:
+        return set()
+    adding = {int(a) for a in (add_agents or []) if str(a).isdecimal()}
+    if gone - adding:
+        raise WireError(409, "agent_removed",
+                        "An agent this share names was taken off this connection since it was read. Reload the "
+                        "page; to give it back, add it again.")
+    return gone
 
 
 def _check_canopy_web(conn: Connection, statement: dict) -> bool:
@@ -657,3 +713,82 @@ def _follow_teams(conn: Connection, chosen: list[Workspace], *, by) -> tuple[lis
         ConnectionTeamShare.objects.create(connection=conn, team=want[slug], added_by=by)
         added.append(want[slug])
     return added, removed
+
+
+# ---- taking an agent or a team off, with no passkey ----------------------------------------------------------
+
+def _concealed_agent(agent: Agent, mine: set[str]) -> bool:
+    """An agent in a team `mine` (the viewer's workspaces) does not hold: never named to them (docs/architecture/
+    teams.md)."""
+    return agent.workspace.is_team and agent.workspace_id not in mine
+
+
+def may_remove_grant(conn: Connection, user, agent: Agent, mine: set[str] | None = None) -> bool:
+    """May `user`, who may see `conn` (`visible`), take `agent` off it: the person whose connection it is, or an
+    admin of `agent`; never an agent in a team `user` is not in, which they are not even told about."""
+    mine = workspaces.user_workspace_slugs(user) if mine is None else mine
+    if _concealed_agent(agent, mine):
+        return False
+    return conn.user_id == user.pk or bool(rcpt.administered(user, [agent]))
+
+
+def _remember_removed(conn: Connection, agents, *, by) -> None:
+    for agent in agents:
+        ConnectionGrantRemoval.objects.update_or_create(connection=conn, agent=agent, defaults={"removed_by": by})
+
+
+def remove_agent(conn: Connection, *, user, slug: str) -> Agent:
+    """Take the agent `slug` off `conn` at once, with no passkey: its grant goes, so it is handed out no more
+    (`recipients.grants_in_force`), its machines are pruned from the envelopes, and a `ConnectionGrantRemoval`
+    keeps any later share from giving it back unasked (`_check_removed`). The statement in force still names it
+    until the owner next signs; canopy-web giving less than it allows is always safe.
+
+    404 `not_found` when it is not lent to that agent or `user` may not take it off (one answer, so a team's
+    agent is not confirmed); 409 `through_team` when it has it through a team that is still shared (take the
+    team off instead); 409 `revoking` while it is being disconnected."""
+    with transaction.atomic():
+        conn = Connection.objects.select_for_update(of=("self",)).select_related("app", "agent").get(pk=conn.pk)
+        _not_revoking(conn)
+        grant = (ConnectionGrant.objects.select_related("agent__workspace")
+                 .filter(connection=conn, agent__slug=slug).exclude(agent_id=conn.agent_id).first())
+        if grant is None or not may_remove_grant(conn, user, grant.agent):
+            raise WireError(404, "not_found", "Not Found")
+        if grant.via_team_id and conn.team_shares.filter(team_id=grant.via_team_id).exists():
+            raise WireError(409, "through_team", "It has this connection through a team it is shared with; take "
+                                                 "the team off instead.")
+        agent = grant.agent
+        grant.delete()
+        _remember_removed(conn, [agent], by=user)
+    services.record_grant_revoked(services.Subject.of(conn), agent, by=user, during="removed")
+    rcpt.prune(conn)
+    return agent
+
+
+def remove_team(conn: Connection, *, user, team: str) -> Workspace:
+    """Take the team `team` off `conn` at once, with no passkey: the team share goes, and with it every grant made
+    through it (its agents, and those that have left it since), each remembered as removed as `remove_agent`
+    does. Only someone in the team: anyone else gets 404 `not_found`, the answer for a team it is not shared
+    with, so a team is not confirmed to outsiders. 409 `revoking` while it is being disconnected."""
+    with transaction.atomic():
+        conn = Connection.objects.select_for_update(of=("self",)).select_related("app", "agent").get(pk=conn.pk)
+        _not_revoking(conn)
+        ts = ConnectionTeamShare.objects.select_related("team").filter(connection=conn, team_id=team).first()
+        if ts is None or team not in workspaces.user_workspace_slugs(user):
+            raise WireError(404, "not_found", "Not Found")
+        grants = list(ConnectionGrant.objects.select_related("agent__workspace")
+                      .filter(connection=conn, via_team_id=team).exclude(agent_id=conn.agent_id))
+        agents = [g.agent for g in grants]
+        ConnectionGrant.objects.filter(pk__in=[g.pk for g in grants]).delete()
+        ts.delete()
+        _remember_removed(conn, agents, by=user)
+    subject = services.Subject.of(conn)
+    for agent in agents:
+        services.record_grant_revoked(subject, agent, by=user, during="removed")
+    services.record_team_share(subject, ts.team, "team_unshared", by=user)
+    rcpt.prune(conn)
+    return ts.team
+
+
+def removed_agent_pks(conn: Connection) -> set[int]:
+    """The agents taken off `conn` with no passkey and not lent it again since (`ConnectionGrantRemoval`)."""
+    return set(conn.grant_removals.values_list("agent_id", flat=True))

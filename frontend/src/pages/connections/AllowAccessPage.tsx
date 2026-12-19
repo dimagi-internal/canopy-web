@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { getCsrfToken } from '@/api/base'
 import { connectionStartAction, listMyConnections } from '@/api/connections'
 import { getInstalledApp } from '@/api/workspaceApps'
-import { safeReturnTo } from './ShareConnectionPage'
+import { safeReturnTo } from './connectionWords'
 
 /**
  * The lengths offered, as three big choices. `minutes` is what the start receives (apps/connections/views.py).

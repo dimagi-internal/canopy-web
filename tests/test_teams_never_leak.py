@@ -20,6 +20,8 @@ from apps.agents import services as agent_services
 from apps.agents.models import Agent, AgentGrant, AgentProject, ProjectShare
 from apps.attention.models import Alert
 from apps.canopy_sessions.models import Message, RunnerBinding, Session
+from apps.connections import sharing
+from apps.connections.models import Connection, ConnectionGrant, ConnectionTeamShare
 from apps.contacts.models import Contact
 from apps.harness.models import FailureInvestigation, Runner, RunnerAdmin, Turn
 from apps.mail.models import MailDomain, MailDomainShare, MailInboundLog, MailMessage, MailRoute, MailThread
@@ -27,6 +29,7 @@ from apps.workspace_apps.models import AppInstallation, AppRoleGrant
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.connections import sf_app
 from tests.fixtures.personal_project_world import (
     MARK,
     S,
@@ -221,6 +224,32 @@ def test_writes_from_outside_answer_as_if_the_team_were_not_there(world):
             assert r.status_code in (403, 404), f"{who} {method} {url}: {r.status_code} {r.content[:200]}"
             assert r.status_code == 404 or "guardws" not in _body(r), f"{who} {url}"
     assert R.objects.filter(workspace=world["team"]).count() == 5
+
+
+def test_taking_a_team_or_its_agent_off_a_connection_answers_outsiders_as_if_it_were_not_there(world):
+    """The organisation's agent lends its connection into the team (a team share, and a grant through it). Its
+    admins outside the team can see the connection, but taking the team or its agent off answers as for a
+    team it was never shared with, and changes nothing (apps/connections/sharing.py::remove_team)."""
+    team, org, owner = world["team"], world["org"], world["people"]["owner"]
+    app = sf_app(org)
+    app.shared_with_children = True
+    app.save()
+    bot = Agent.objects.create(slug="guard-orgbot", name="Org bot", workspace=org, owner=owner)
+    conn = Connection.objects.create(agent=bot, app=app, provider=app.provider, account_id="00D/005",
+                                     account_label="bot@dimagi.com", state=Connection.ACTIVE,
+                                     statement={"agents": sorted([str(bot.pk), str(world["lead_agent"].pk)])})
+    ConnectionTeamShare.objects.create(connection=conn, team=team, added_by=world["captain"])
+    ConnectionGrant.objects.create(connection=conn, agent=world["lead_agent"], via_team=team)
+    assert sharing.visible(conn, owner)  # the bot's admin reaches the removal itself, not only a 404 for an unseen row
+    for who in OUTSIDERS:
+        c = _client(world["people"][who])
+        for url in (f"/api/connections/{conn.pk}/teams/{team.slug}", f"/api/connections/{conn.pk}/teams/nowhere",
+                    f"/api/connections/{conn.pk}/grants/{world['lead_agent'].slug}"):
+            r = c.delete(url)
+            assert r.status_code == 404, f"{who} {url}: {r.status_code} {r.content[:200]}"
+            assert "guardws" not in _body(r).replace(url, ""), f"{who} {url}"
+    assert ConnectionTeamShare.objects.filter(connection=conn).exists()
+    assert ConnectionGrant.objects.filter(connection=conn, agent=world["lead_agent"]).exists()
 
 
 def test_nothing_ties_a_team_to_the_workspaces_around_it(world):
