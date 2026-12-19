@@ -137,6 +137,45 @@ def test_the_url_is_recovered_progressively_not_just_from_a_finished_buffer(cm, 
     assert seen == cm.extract_authorize_url(raw)
 
 
+# ── the short URL `claude` 2.1.353 prints ──────────────────────────────────
+#
+# A REAL capture from `claude` 2.1.353 under a 400-column pty, killed at the
+# "Paste code here" prompt (request id redacted, nothing minted). That CLI prints
+# `https://claude.ai/oauth/authorize?<opaque id>` with no PKCE parameters, so the
+# long-form check never passed and every mint on the fleet failed after 60s with
+# "setup-token never printed an authorize URL".
+
+_FIXTURE_353 = _HERE / "fixtures" / "setup_token_pty_2_1_353.bin"
+_SHORT_URL = "https://claude.ai/oauth/authorize?REDACTED_REQUEST_ID_0123456789abcdefghijklm"
+
+
+def test_the_2_1_353_short_url_is_recovered(cm):
+    assert cm.extract_authorize_url(_FIXTURE_353.read_bytes()) == _SHORT_URL
+
+
+def test_the_2_1_353_url_is_recovered_progressively_and_never_as_a_prefix(cm):
+    """Chunk by chunk, as a pty delivers it: None until the hyperlink escape has
+    arrived whole, then the whole URL, never a part of one."""
+    raw = _FIXTURE_353.read_bytes()
+    answers = {cm.extract_authorize_url(raw[:end]) for end in range(0, len(raw) + 1, 7)}
+    assert answers == {None, _SHORT_URL}
+
+
+def test_the_short_url_is_trusted_only_inside_a_hyperlink(cm):
+    """Visible text can be a wrapped prefix, and a short URL has no parameters to
+    tell a whole one from a part of one."""
+    assert cm.extract_authorize_url(_SHORT_URL.encode() + b"\r\n") is None
+    assert cm.extract_authorize_url(b"\x1b]8;id=x;" + _SHORT_URL.encode() + b"\x07") == _SHORT_URL
+    # An escape that has not closed yet is still arriving.
+    assert cm.extract_authorize_url(b"\x1b]8;id=x;" + _SHORT_URL.encode()[:50]) is None
+
+
+def test_other_claude_ai_oauth_links_are_still_not_the_authorize_url(cm):
+    for target in (b"https://claude.ai/oauth/claude", b"https://claude.ai/oauth/authorize",
+                   b"https://claude.ai/oauth/authorize?", b"https://claude.ai/oauth/code/callback?x=1"):
+        assert cm.extract_authorize_url(b"\x1b]8;;" + target + b"\x07") is None, target
+
+
 # ── reporting what the CLI actually said ───────────────────────────────────
 #
 # The first two live failures were debugged by GUESSING — staleness, then a
