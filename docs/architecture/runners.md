@@ -258,11 +258,29 @@ the previous one is kept. Same inputs as `current`: nothing is built. Browsers g
 Playwright versions runners' plugins pin, and root installs the Ubuntu packages they need (`install-deps`'s
 names, run by root's own apt-get). `shared_env.py --check` says what is current and whether it is sound.
 
-On only with `RUNNER_SHARED_ENV=1` in box.env (`cloud_runner.install_shared_env`). Then each runner puts the
+On only with `RUNNER_SHARED_ENV=1` in box.env (`cloud_runner.install_shared_env`), or for one runner from
+canopy-web (below). Then each runner puts the
 generation's `tools/` (all of it but the canopy CLI, which a runner keeps in step with its own plugin) first
 on PATH, `bootstrap_agents.sh` stops updating a Claude Code of its own, and the runner reads root's
 `/opt/canopy-web` instead of keeping and fetching an updater clone of its own. The copies already in runners'
 homes are left where they are: removing them is the step after a box has run on the shared toolchain.
+
+### Switching them on from canopy-web (`box_features`)
+
+A runner administrator switches the shared toolchain and turn users on for ONE runner of a box with
+`PUT /api/harness/runners/{id}/box-features` (`{shared_env, turn_users, turn_users_agents}`, audited;
+`apps/harness/box_features.py`), so neither needs a shell on the box. Agents have none: the fleet's IAM
+guardrail (`labs-jj-agent-readwrite-fleet-deny`) denies them SSM, instance changes and runner stacks. Root
+reads them with the egress answer (`box-egress`'s `features`) every minute (`cloud_runner.box_for_runner`)
+and applies them as it applies a lock: that runner's env is rewritten and it restarts only while it carries
+no turn; the box-wide pieces (the toolchain's timer, the turn broker) are installed when any runner needs
+them. They only switch pieces on (box.env stands), and a sensitive-data box takes none.
+
+The box then checks itself: with turn users on, root runs the self check (`turn_broker.py --self-check-due`,
+`canopy-turn-self-check.service`, started every minute, a no-op unless due) when what it tests changed (the
+broker, `cloud_runner.py`, the shared toolchain, the runner's env), every 6 hours, and every 30 minutes while
+failing. It leaves the result in `/opt/canopy-runner/turn-self-check/<runner>.json`, which the runner reports as
+its `turn_users` check, and the toolchain's last build as `shared_env`.
 
 ### The Claude Code a turn runs on
 

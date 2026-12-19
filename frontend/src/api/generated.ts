@@ -14737,7 +14737,8 @@ export interface paths {
          * A cloud box reads its runners' egress lock (instance role, no token)
          * @description Prove this box's EC2 instance role (`proof`, bound to this URL): every live
          *     runner on that machine with its egress lock — `locked` (a sensitive-data box always is) and
-         *     `allow`, the hosts beyond the box's base set. Root applies it on top of the box's
+         *     `allow`, the hosts beyond the box's base set — and `features`, what a runner administrator
+         *     switched on for it (`apps/harness/box_features.py`). Root applies both on top of the box's
          *     own setting, never below it. Any bad proof: one uniform 401.
          */
         readonly post: operations["box_egress"];
@@ -17128,6 +17129,31 @@ export interface paths {
          *     browser behind a passkey. Owner or a runner administrator.
          */
         readonly put: operations["set_runner_egress"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runners/{runner_id}/box-features": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Switch on the shared toolchain or turn users for this cloud runner
+         * @description Switch on, for this runner of its box, the box's one read-only toolchain (`shared_env`)
+         *     and agents' turns run as users of their own (`turn_users`, for `turn_users_agents`; [] = every
+         *     agent). Root on the box applies it within a minute, restarting this runner when it carries no
+         *     turn, checks itself, and the runner reports the result as its `shared_env` and `turn_users`
+         *     checks. It only switches pieces on (the box's own settings stand), and is refused for a
+         *     sensitive-data box. Owner or a runner administrator.
+         */
+        readonly put: operations["set_runner_box_features"];
         readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
@@ -51129,6 +51155,13 @@ export interface components {
             readonly locked: boolean;
             /** Allow */
             readonly allow: readonly string[];
+            /**
+             * Features
+             * @default {}
+             */
+            readonly features: {
+                readonly [key: string]: unknown;
+            };
         };
         /** BoxEgressIn */
         readonly BoxEgressIn: {
@@ -52799,6 +52832,13 @@ export interface components {
              */
             readonly egress_allow: readonly string[];
             /**
+             * Box Features
+             * @default {}
+             */
+            readonly box_features: {
+                readonly [key: string]: unknown;
+            };
+            /**
              * Egress Forced
              * @default false
              */
@@ -53878,6 +53918,24 @@ export interface components {
              * @default []
              */
             readonly allow: readonly string[];
+        };
+        /** RunnerBoxFeaturesIn */
+        readonly RunnerBoxFeaturesIn: {
+            /**
+             * Shared Env
+             * @default false
+             */
+            readonly shared_env: boolean;
+            /**
+             * Turn Users
+             * @default false
+             */
+            readonly turn_users: boolean;
+            /**
+             * Turn Users Agents
+             * @default []
+             */
+            readonly turn_users_agents: readonly string[];
         };
         /** RunnerEngineIn */
         readonly RunnerEngineIn: {
@@ -89339,6 +89397,32 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["RunnerEgressIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RunnerOut"];
+                };
+            };
+        };
+    };
+    readonly set_runner_box_features: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RunnerBoxFeaturesIn"];
             };
         };
         readonly responses: {

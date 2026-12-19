@@ -411,6 +411,11 @@ class Runner(models.Model):
     #: whatever it says. Never reported by the box.
     egress_locked = models.BooleanField(default=False)
     egress_allow = models.JSONField(default=list, blank=True)
+    #: What a runner administrator switched on for this runner's box (`PUT …/box-features`,
+    #: `apps/harness/box_features.py`): the shared toolchain and turn users, and which agents.
+    #: Root reads it with the egress answer and applies it to this runner alone; it only ever
+    #: turns things on (box.env stands), and a sensitive-data box takes none of it.
+    box_features = models.JSONField(default=dict, blank=True)
 
     class Meta:
         indexes = [models.Index(fields=["kind", "status"])]

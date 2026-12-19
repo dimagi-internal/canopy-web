@@ -12,11 +12,12 @@ from ninja.errors import HttpError
 
 from apps.agents.models import Agent
 from apps.api.route_gates import gate
-from apps.events import audit as events_audit
 from apps.canopy_sessions.models import RunnerBinding
+from apps.events import audit as events_audit
 from apps.workspaces import services as wsvc
 
 from . import (
+    box_features,
     egress,
     routing,
 )
@@ -33,6 +34,7 @@ from .models import (
 )
 from .runner_requirements import is_sensitive_data_box
 from .schemas import (
+    RunnerBoxFeaturesIn,
     RunnerDirectedIn,
     RunnerEgressIn,
     RunnerEngineIn,
@@ -265,6 +267,39 @@ def set_runner_egress(request: HttpRequest, runner_id: uuid.UUID, payload: Runne
         runner.egress_locked, runner.egress_allow = payload.locked, allow
         runner.save(update_fields=["egress_locked", "egress_allow"])
     events_audit.note_change(scope=f"runner-egress:{runner.name}", before=before, after=after,
+                             workspace=runner.workspace)
+    out = (Runner.objects.select_related("owner", "paused_by", "private_runner")
+           .prefetch_related("declared_flags").get(pk=runner.pk))
+    out.can_manage = out.owner_id in (request.user.id, None)
+    out.can_administer = harness_runners.can_administer_runner(request.user, out)
+    return _with_roots(request, out)
+
+
+@router.put("/runners/{runner_id}/box-features", response=RunnerOut,
+            summary="Switch on the shared toolchain or turn users for this cloud runner")
+@gate("runner-admin", setting=True)
+def set_runner_box_features(request: HttpRequest, runner_id: uuid.UUID, payload: RunnerBoxFeaturesIn):
+    """Switch on, for this runner of its box, the box's one read-only toolchain (`shared_env`)
+    and agents' turns run as users of their own (`turn_users`, for `turn_users_agents`; [] = every
+    agent). Root on the box applies it within a minute, restarting this runner when it carries no
+    turn, checks itself, and the runner reports the result as its `shared_env` and `turn_users`
+    checks. It only switches pieces on (the box's own settings stand), and is refused for a
+    sensitive-data box. Owner or a runner administrator."""
+    runner = runner_admin_or_404(request, runner_id)
+    if runner.kind != Runner.CLOUD:
+        raise HttpError(422, "box features are for a cloud runner")
+    if is_sensitive_data_box(runner):
+        raise HttpError(422, box_features.SENSITIVE)
+    try:
+        after = box_features.normalize(shared_env=payload.shared_env, turn_users=payload.turn_users,
+                                       turn_users_agents=payload.turn_users_agents)
+    except ValueError as exc:
+        raise HttpError(422, str(exc))
+    before = dict(runner.box_features or {})
+    if before != after:
+        runner.box_features = after
+        runner.save(update_fields=["box_features"])
+    events_audit.note_change(scope=f"runner-box-features:{runner.name}", before=before, after=after,
                              workspace=runner.workspace)
     out = (Runner.objects.select_related("owner", "paused_by", "private_runner")
            .prefetch_related("declared_flags").get(pk=runner.pk))
