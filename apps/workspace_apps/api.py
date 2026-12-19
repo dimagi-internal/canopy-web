@@ -41,6 +41,7 @@ from apps.connections import declarations
 from apps.embedding.audit import client_ip
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
+from apps.workspaces import teams
 from apps.workspaces.models import Workspace
 
 from . import access, bundles, guide, services
@@ -916,32 +917,66 @@ def _grant_roles(inst: AppInstallation) -> set[str]:
     return set(inst.manifest.get("roles") or {}) | {access.MAINTAINER}
 
 
+def _grant_out(g: AppRoleGrant, mine: set[str]) -> GrantOut:
+    """One grant as a viewer in `mine` may read it: a team they are not in is "a team elsewhere"."""
+    if g.team_id is None:
+        return GrantOut(id=g.pk, email=g.user.email, role=g.role, granted_at=g.granted_at)
+    if g.team_id not in mine:
+        return GrantOut(id=g.pk, kind="team", team=teams.ELSEWHERE, name=f"a team {teams.ELSEWHERE}", role=g.role,
+                        granted_at=g.granted_at)
+    return GrantOut(id=g.pk, kind="team", team=g.team_id, name=g.team.display_name or g.team_id, role=g.role,
+                    granted_at=g.granted_at)
+
+
 @router.get("/workspace-apps/{workspace}/{key}/grants", response=list[GrantOut],
-            summary="App roles given to members by name")
+            summary="App roles given to members or teams by name")
 @gate("members.manage")
 def list_workspace_app_grants(request: HttpRequest, workspace: str, key: str) -> list[GrantOut]:
+    """Each grant names a person or a team (`kind`). A team's grant is held by each of its people who is a
+    member of this workspace; to someone not in the team it reads "a team elsewhere"."""
     inst = _installation(request, workspace, key, enabled=False)
     if not access.may_grant(request.user, workspace):
         raise HttpError(403, "granting app roles needs the members permission (admin)")
-    return [GrantOut(id=g.pk, email=g.user.email, role=g.role, granted_at=g.granted_at)
-            for g in inst.grants.select_related("user")]
+    mine = wsvc.user_workspace_slugs(request.user)
+    return [_grant_out(g, mine) for g in inst.grants.select_related("user", "team")]
 
 
 @router.post("/workspace-apps/{workspace}/{key}/grants", response={201: GrantOut},
-             summary="Give a workspace member one of an app's roles (or `maintainer`)")
+             summary="Give a workspace member or a team one of an app's roles (or a member `maintainer`)")
 @gate("members.manage", setting=True)
 def add_workspace_app_grant(request: HttpRequest, workspace: str, key: str, payload: GrantIn) -> Status:
+    """Name a member by `email`, or a `team` of this workspace's organisation you are in (a team you are not
+    in is the same 422 as none): each of the team's people who is a member of this workspace holds the role,
+    and someone who leaves the team stops holding it. A team is given the app's own roles, not `maintainer`."""
     inst = _installation(request, workspace, key, enabled=False)
     if not access.may_grant(request.user, workspace):
         raise HttpError(403, "granting app roles needs the members permission (admin)")
     if payload.role not in _grant_roles(inst):
         raise HttpError(422, f"'{payload.role}' is not a role of this app")
+    if bool(payload.email.strip()) == bool(payload.team.strip()):
+        raise HttpError(422, "name a member (`email`) or a `team`, not both")
+    if payload.team.strip():
+        return Status(201, _grant_to_team(request, inst, payload.team.strip(), payload.role))
     user = User.objects.filter(email__iexact=payload.email.strip()).first()
     if user is None or not perms.can(user, workspace, perms.READ):
         raise HttpError(422, "app roles go only to members of the workspace")
     grant, _ = AppRoleGrant.objects.get_or_create(installation=inst, user=user, role=payload.role,
                                                   defaults={"granted_by": request.user})
     return Status(201, GrantOut(id=grant.pk, email=user.email, role=grant.role, granted_at=grant.granted_at))
+
+
+def _grant_to_team(request: HttpRequest, inst: AppInstallation, slug: str, role: str) -> GrantOut:
+    team = Workspace.objects.filter(slug=slug, kind=Workspace.TEAM).first()
+    roots = wsvc.tree_roots({slug, inst.workspace_id})
+    if team is None or not wsvc.is_member(request.user, slug) or roots[slug] != roots[inst.workspace_id]:
+        # one answer for a team that is not there and one the caller is not in
+        raise HttpError(422, f"no team '{slug}' of this organisation that you are in")
+    if role == access.MAINTAINER:
+        raise HttpError(422, "a team is given the app's own roles; name a person to publish new versions")
+    grant, _ = AppRoleGrant.objects.get_or_create(installation=inst, team=team, role=role,
+                                                  defaults={"granted_by": request.user})
+    grant.team = team
+    return _grant_out(grant, {slug})
 
 
 @router.delete("/workspace-apps/{workspace}/{key}/grants/{grant_id}", response={204: None},

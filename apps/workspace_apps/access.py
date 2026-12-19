@@ -2,7 +2,8 @@
 
 An app never invents its own notion of trust. Each of its roles is a WORKSPACE
 capability (`apps/workspaces/permissions.py`) asked through `perms.can`, plus
-any explicit `AppRoleGrant`, and only a workspace member can hold one. So
+any explicit `AppRoleGrant` (to a person, or to a team for each of its people),
+and only a workspace member can hold one. So
 nesting, inheritance and every later change to what a workspace role means
 reach every app with no edit here, and `tests/test_roles_named_only_in_workspaces.py`
 still holds: nothing in this module names a workspace role.
@@ -30,6 +31,8 @@ alone, and gives a guest exactly the app role their scope names for THIS app, be
 """
 from __future__ import annotations
 
+from django.db.models import Q
+
 from apps.workspaces import guests
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
@@ -56,8 +59,19 @@ def roles_for(user, installation: AppInstallation, manifest: dict | None = None)
         cap = spec.get("capability")
         if cap and perms.can(user, ws, cap):
             held.add(name)
-    held |= set(AppRoleGrant.objects.filter(installation=installation, user=user).values_list("role", flat=True))
+    held |= granted_roles(user, installation)
     return held
+
+
+def granted_roles(user, installation: AppInstallation) -> set[str]:
+    """The roles given to `user` by name, or to a team they are in (each person of a team holds its grant; the
+    caller has already asked that they are a member of the app's workspace)."""
+    rows = list(AppRoleGrant.objects.filter(installation=installation)
+                .filter(Q(user=user) | Q(team__isnull=False)).values_list("role", "team_id"))
+    if any(team for _, team in rows):
+        mine = wsvc.user_workspace_slugs(user)
+        return {role for role, team in rows if team is None or team in mine}
+    return {role for role, _ in rows}
 
 
 def may_open(user, installation: AppInstallation) -> bool:

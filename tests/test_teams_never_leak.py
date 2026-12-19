@@ -23,6 +23,7 @@ from apps.canopy_sessions.models import Message, RunnerBinding, Session
 from apps.contacts.models import Contact
 from apps.harness.models import FailureInvestigation, Runner, RunnerAdmin, Turn
 from apps.mail.models import MailDomain, MailDomainShare, MailInboundLog, MailMessage, MailRoute, MailThread
+from apps.workspace_apps.models import AppInstallation, AppRoleGrant
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -99,13 +100,19 @@ def world() -> dict:
     # A project of the organisation shared with the team: read by everyone above, it says nothing of the team.
     orgproj = AgentProject.objects.create(workspace=org, handle="orgproj", name="Org project", owner_user=people["owner"])
     ProjectShare.objects.create(project=orgproj, workspace=team, added_by=captain)
+    # An app of the organisation with one of its roles given to the team: its grants list says nothing of the team.
+    r = _client(people["owner"]).post("/api/workspace-apps/guardorg/", {"template": "hiring"}, content_type=J)
+    assert r.status_code == 201, r.content
+    AppRoleGrant.objects.create(installation=AppInstallation.objects.get(workspace=org, key="hiring"), team=team,
+                                role="interviewer", granted_by=captain)
     return {**w, "team": team, "org": org, "captain": captain, "people": people, "chat": chat, "found": found, "box": box,
             "inv": inv, "domain": domain, "route": route, "thread": thread, "contact": contact, "orgproj": orgproj}
 
 
 def _values(w: dict) -> dict:
     v = path_values(w)
-    return {**v, "slug": [*v["slug"], "guardws", "guardorg"], "handle": [*v["handle"], "orgproj"], "workspace": ["guardws", "guardorg"], "ws": ["guardws", "guardorg"],
+    return {**v, "slug": [*v["slug"], "guardws", "guardorg"], "handle": [*v["handle"], "orgproj"],
+            "key": [*v["key"], "hiring"], "workspace": ["guardws", "guardorg"], "ws": ["guardws", "guardorg"],
             "session_id": [str(w["chat"].pk), str(w["found"].pk)], "runner_id": [str(w["box"].pk)],
             "domain_id": [str(w["domain"].pk)], "thread_id": [str(w["thread"].uuid)], "uuid": [str(w["thread"].uuid)], "contact_id": [str(w["contact"].pk)],
             "investigation_id": [str(w["inv"].pk)], "user_id": [str(w["editor"].pk)]}

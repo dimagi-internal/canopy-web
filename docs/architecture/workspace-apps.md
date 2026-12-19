@@ -46,6 +46,19 @@ it and under which right (`published_under`: `admin`, `maintainer:content`,
 `maintainer:permissions`); grants, level changes and revocations are settings, audited as
 `SettingChange` rows. Revoking ends the right at once; versions already live stay.
 
+## Who has which role (`access.roles_for`)
+
+A person holds an app role through the workspace capability it names, or a grant
+(`AppRoleGrant`, `…/grants`, given by `members.manage`). A grant names one member (`email`) or
+one **team** (`team`), never both (`workspace_app_grant_one_holder`). A team's grant is held by
+each of its people who is also a member of the app's workspace (`access.granted_roles`), an
+agent's login like anyone; someone in the team but not the workspace holds nothing, and leaving
+the team ends it at once. Only someone in the team names it (a team they are not in, or of
+another organisation, is the same 422 as none), and a team gets the app's own roles, never
+`maintainer`. Outside the team the grant reads "a team elsewhere" (`kind: team`, `team:
+elsewhere`), which an admin may still take back by its id. The panel is the shared *Shared with*
+list and picker (`frontend/src/components/sharing/`).
+
 **A new version from a repo** (`POST …/versions`, `services.release`): for an app whose
 template the workspace owns (installed from its own manifest), a maintainer or admin sends
 the whole manifest, pages included, in the shape install takes. It is validated exactly as

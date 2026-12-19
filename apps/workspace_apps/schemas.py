@@ -310,13 +310,24 @@ class SetupIn(Schema):
 
 
 class GrantIn(Schema):
-    email: str
+    #: The member to give the role to; or name a `team` instead.
+    email: str = ""
+    #: A team of the workspace's organisation you are in: each of its people who is a member of this
+    #: workspace holds the role. Not for `maintainer`.
+    team: str = ""
     role: str
 
 
 class GrantOut(Schema):
     id: int
-    email: str
+    #: `team`: held by each of the team's people who is a member of this workspace.
+    kind: Literal["person", "team"] = "person"
+    #: The person's address; empty for a team.
+    email: str = ""
+    #: The team's slug; `elsewhere` for a team you are not in.
+    team: str = ""
+    #: The team's name; "a team elsewhere" for a team you are not in. Empty for a person.
+    name: str = ""
     role: str
     granted_at: datetime
 

@@ -163,13 +163,21 @@ class AppRoleGrant(models.Model):
     (`access.py`): `content` publishes versions that change nothing about who can
     see or do what; `permissions` may also publish ones that do (connections,
     browser, roles, readers, public surfaces) — the admin pre-approved that for
-    this one app. Every other role ignores it."""
+    this one app. Every other role ignores it.
+
+    A grant names one person (`user`) or one TEAM (`team`), never both: a team's
+    grant is held by each person of the team who is also a member of the app's
+    workspace (`access.roles_for`). A team holds the app's own roles, never
+    `maintainer`."""
 
     CONTENT, PERMISSIONS = "content", "permissions"
     LEVELS = [(CONTENT, "Content"), (PERMISSIONS, "Content and permissions")]
 
     installation = models.ForeignKey(AppInstallation, on_delete=models.CASCADE, related_name="grants")
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE,
+                             related_name="+")
+    team = models.ForeignKey("workspaces.Workspace", null=True, blank=True, on_delete=models.CASCADE,
+                             related_name="+")
     role = models.CharField(max_length=40)
     level = models.CharField(max_length=12, choices=LEVELS, default=CONTENT)
     granted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
@@ -179,6 +187,11 @@ class AppRoleGrant(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["installation", "user", "role"], name="workspace_app_grant_once"),
+            models.UniqueConstraint(fields=["installation", "team", "role"], name="workspace_app_team_grant_once",
+                                    condition=models.Q(team__isnull=False)),
+            models.CheckConstraint(condition=models.Q(user__isnull=False, team__isnull=True)
+                                   | models.Q(user__isnull=True, team__isnull=False),
+                                   name="workspace_app_grant_one_holder"),
         ]
 
 
