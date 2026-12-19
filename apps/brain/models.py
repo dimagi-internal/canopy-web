@@ -544,6 +544,50 @@ class BrainRunRead(models.Model):
         constraints = [models.UniqueConstraint(fields=["run", "source"], name="brain_run_reads_once")]
 
 
+class BrainAudit(models.Model):
+    """One randomly drawn item a person labels, so Brain is judged on a sample nobody chose (`apps/brain/audits.py`).
+
+    A `finding` audit asks whether a finding drawn uniformly from ALL a learner raised (open, faded, decided alike) is
+    right: unbiased precision and calibration. A `session` audit asks what went wrong in a session the learner read,
+    without showing what the learner found: recall and defect incidence. What the labeller must not see is kept here
+    and never sent to them: the finding's stated `confidence`, and the types the learner found in the session
+    (`learner_types`). `frame` and `drawn` are the size of the population it was drawn from and of the draw, so each
+    label carries its weight (frame / drawn)."""
+
+    FINDING, SESSION = "finding", "session"
+    KIND_CHOICES = [(FINDING, "A finding"), (SESSION, "A session")]
+    #: A finding audit's verdicts, and a session audit's.
+    RIGHT, WRONG, UNSURE = "right", "wrong", "unsure"
+    ISSUES, NONE = "issues", "none"
+    VERDICTS = (RIGHT, WRONG, UNSURE, ISSUES, NONE)
+
+    capability = models.ForeignKey(BrainCapability, on_delete=models.CASCADE, related_name="audits")
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="+")
+    kind = models.CharField(max_length=8, choices=KIND_CHOICES)
+    output = models.ForeignKey(BrainOutput, null=True, blank=True, on_delete=models.CASCADE, related_name="audits")
+    source = models.ForeignKey(BrainSource, null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    labeller = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    #: The Monday of the week it was drawn for.
+    week = models.DateField()
+    frame = models.PositiveIntegerField()
+    drawn = models.PositiveIntegerField()
+    confidence = models.FloatField(null=True, blank=True)
+    learner_types = models.JSONField(default=list, blank=True)
+    verdict = models.CharField(max_length=8, blank=True, default="")
+    issue_types = models.JSONField(default=list, blank=True)
+    labelled_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["labeller", "labelled_at"], name="brain_audit_by_labeller")]
+        constraints = [
+            models.UniqueConstraint(fields=["kind", "output", "labeller"], condition=models.Q(kind="finding"),
+                                    name="brain_audit_finding_once"),
+            models.UniqueConstraint(fields=["kind", "source", "capability", "labeller"],
+                                    condition=models.Q(kind="session"), name="brain_audit_session_once"),
+        ]
+
+
 class BrainTriage(models.Model):
     """A cheap verdict on how worth reading a due source is (`triage`): counts of friction in what a learner's view
     of it holds past where the read would start, and a score and reason built from them. Never a word of the session.

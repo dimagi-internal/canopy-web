@@ -54,6 +54,24 @@ export async function getBrainReview(ws: string): Promise<BrainReview> {
   return unwrap(res, 'Failed to load this week’s review') as BrainReview
 }
 
+export type BrainAudits = components['schemas']['BrainAuditsOut']
+export type BrainAudit = components['schemas']['BrainAuditOut']
+export type BrainAuditLabel = components['schemas']['BrainAuditLabelIn']
+
+/** The randomly drawn findings and sessions waiting for you to label (`GET /api/brain/audits`). */
+export async function getBrainAudits(ws: string): Promise<BrainAudits> {
+  const res = await apiV2.GET('/api/brain/audits', { headers: pin(ws) })
+  return unwrap(res, 'Failed to load your audits') as BrainAudits
+}
+
+/** Label one drawn finding (right / wrong / unsure) or session (issues with their types / none). */
+export async function labelBrainAudit(ws: string, id: number, label: BrainAuditLabel): Promise<BrainAudit> {
+  const res = await apiV2.POST('/api/brain/audits/{audit_id}/label', {
+    params: { path: { audit_id: id } }, body: label, headers: pin(ws),
+  })
+  return unwrap(res, 'Could not save the label') as BrainAudit
+}
+
 export type LearningReads = components['schemas']['LearningReadsOut']
 export type BrainLearner = components['schemas']['CapabilityOut']
 export type LearnerConfig = components['schemas']['LearnerConfigIn']

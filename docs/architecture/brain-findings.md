@@ -88,3 +88,16 @@ Every analytics fact about learning is written through this one module, where it
 decided (its first decision, a merge included), done, shadowed; a prediction checked; a run finished with how much it
 read and whose words were in it. Closed words and ids only. Pulse's Learning lens counts them (pulse.md); the backfill
 writes the same shapes (`backfill_activity --only findings`).
+
+## Random audits (`apps/brain/audits.py`)
+
+Precision measured on the findings people chose to decide flatters a learner. So each week `audits.draw` picks, per
+learning target and with a seed it can reproduce, `FINDINGS_PER_WEEK` findings uniformly from all the target raised in
+`FINDING_WINDOW_DAYS` days (any status) and `SESSIONS_PER_WEEK` sessions it read, for the person its learner acts for
+(`registry.accountable`) to label. Only what that person may already see is drawn (`outputs.visible_to`,
+`access.readable_sessions`, never a sealed session), and each audit keeps the size of the frame it came from, so every
+label carries its weight. **The label is blind**: `GET /api/brain/audits` never sends the finding's stated confidence,
+nor what the learner found in a session; both stay on `BrainAudit` and reach only the `brain.audit.labelled` fact. A
+label is written once, by its person, and changes no finding. Pulse's Learning lens estimates precision, recall,
+incidence and calibration from the labels (pulse.md). The audits wait at the top of the Learning page's "This week" tab
+(`frontend/src/pages/BrainAudits.tsx`).

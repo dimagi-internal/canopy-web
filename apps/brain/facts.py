@@ -13,6 +13,8 @@ word (`budget.finding_type`), statuses, counts, ages — never a finding's title
   brain.finding.shadowed   the shadow auto-decider proposed a decision for an open finding (nothing changed)
   brain.prediction.checked a finding's prediction was marked held or not, at the confidence it was made with
   brain.run.finished       a learning run ended: how many sessions it read, and whose words were in them (user ids)
+  brain.audit.labelled     a person labelled a randomly drawn finding or session (`audits`): the verdict, its weight,
+                           and what the labeller was not shown (the stated confidence, the types the learner found)
 """
 from __future__ import annotations
 
@@ -21,7 +23,7 @@ from django.utils import timezone
 from apps.events import activity
 
 from . import budget
-from .models import BrainOutput, BrainRun, SourceParticipant
+from .models import BrainAudit, BrainOutput, BrainRun, SourceParticipant
 
 #: The shadow proposals, and the statuses that agree with each.
 AGREES = {"accept": ("accepted", "done"), "dismiss": ("dismissed", "duplicate")}
@@ -91,3 +93,16 @@ def run_finished(run: BrainRun, *, ok: bool):
     return activity.emit(activity.BRAIN_RUN_FINISHED, workspace=workspace, ref=f"brain-run:{run.pk}",
                          at=run.finished_at, meta={"learner": run.capability.slug, "purpose": run.purpose,
                                                    "ok": ok, "read": len(read), "people": people})
+
+
+def audit_labelled(audit: BrainAudit):
+    """Everything an unbiased estimate needs from one label, and nothing of what was said: the verdict, the label's
+    weight (frame / drawn), the hidden stated confidence of a finding, and for a session the types the person named
+    beside the types the learner found."""
+    return activity.emit(activity.BRAIN_AUDIT_LABELLED, workspace=audit.workspace_id, actor=audit.labeller,
+                         ref=f"brain-audit:{audit.pk}", at=audit.labelled_at,
+                         meta={"kind": audit.kind, "learner": audit.capability.slug, "verdict": audit.verdict,
+                               "weight": round(audit.frame / audit.drawn, 3) if audit.drawn else 1.0,
+                               **({"confidence": audit.confidence} if audit.confidence is not None else {}),
+                               **({"issue_types": list(audit.issue_types), "learner_types": list(audit.learner_types)}
+                                  if audit.kind == BrainAudit.SESSION else {})})
