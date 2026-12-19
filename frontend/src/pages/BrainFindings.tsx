@@ -351,7 +351,7 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
 
 const FIX_REF_WORD: Record<string, string> = { pr: 'Pull request', commit: 'Commit', task: 'Task', link: 'Link' }
 
-/** A reference to what fixed a finding, in words: "Pull request owner/repo#12", "Task DIM-4", or the link. */
+/** A reference to what fixed a finding, in words: a pull request, a task, or the link. */
 export function fixRefText(r: { kind: string; url: string }): string {
   const gh = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(pull|commit)\/([^/?#]+)/.exec(r.url)
   if (gh) return r.kind === 'pr' ? `Pull request ${gh[1]}#${gh[3]}` : `Commit ${gh[1]}@${gh[3].slice(0, 7)}`
