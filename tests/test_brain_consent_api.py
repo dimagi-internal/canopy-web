@@ -39,7 +39,7 @@ def put(c, body, url=URL, **extra):
 def test_a_person_agrees_sees_it_and_ends_it(w):
     c = client(w["alice"])
     got = c.get(URL).json()
-    assert got["on"] is False and [k["name"] for k in got["classes"]] == ["individual", "memory", "project", "system"]
+    assert got["on"] is False and [k["name"] for k in got["classes"]] == ["individual", "memory", "project", "system", "aggregate"]
     assert all(k["summary"] and k["seen_by"] for k in got["classes"])
     r = put(c, {"classes": ["individual", "project"], "directives": ["never share my family details"]})
     assert r.status_code == 200, r.content

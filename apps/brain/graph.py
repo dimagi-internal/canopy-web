@@ -43,6 +43,7 @@ from apps.workspaces.models import Workspace
 
 from . import associate, outputs, participants, scope
 from .models import (
+    AGGREGATE,
     BRAIN_RUN_KEY,
     BrainSource,
     LearningGroupMember,
@@ -127,11 +128,14 @@ def brain_reads(viewer, slugs, *, sessions, unsealed, as_person: bool, manager_l
                      .values("person_id", "manager_id", "workspace_id", "created_at"))
     outs = list(outputs.visible_to(viewer, as_person=manager_leg).filter(workspace_id__in=slugs)
                 .order_by("-created_at", "-pk").values("pk", "title", "kind", "workspace_id", "subject_type",
-                                                       "subject", "created_at")[:MAX_OUTPUTS + 1])
+                                                       "subject", "created_at",
+                                                       "capability__purpose_class")[:MAX_OUTPUTS + 1])
     more = len(outs) > MAX_OUTPUTS
     outs = outs[:MAX_OUTPUTS]
+    # An aggregate pattern is never drawn to the sessions it came from (`aggregate`): it has no lineage edges.
+    traceable = [str(o["pk"]) for o in outs if o["capability__purpose_class"] != AGGREGATE]
     lineage = list(OutputLineage.objects.filter(output_kind="brain.output", cited=True,
-                                                output_id__in=[str(o["pk"]) for o in outs],
+                                                output_id__in=traceable,
                                                 source__session_id__in=unsealed)
                    .values_list("output_id", "source__session_id"))
     grouped: dict[str, list[int]] = {}

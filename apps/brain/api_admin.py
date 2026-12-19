@@ -37,10 +37,10 @@ from . import (
     scope,
     targets,
 )
-from .models import BrainAudit, BrainCapability, BrainOutput, OutputLineage, SourceLink
+from .models import AGGREGATE, BrainAudit, BrainCapability, BrainOutput, OutputLineage, SourceLink
 from .schemas import (
-    BrainAuditOut,
     BrainAuditLabelIn,
+    BrainAuditOut,
     BrainAuditsOut,
     BrainOutputFixOut,
     BrainOutputFixPlanOut,
@@ -366,7 +366,13 @@ def _outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "sessions": [named[s] for s in cited.get(str(o.pk), []) if s in named],
              "hidden_sessions": sum(1 for s in cited.get(str(o.pk), []) if s not in named),
              "source_sessions": [{"source": src, **named[s]} for src, s in by_source.get(str(o.pk), []) if s in named]}
+            | (_UNTRACEABLE if o.capability.purpose_class == AGGREGATE else {})
             for o in rows]
+
+
+#: What an `aggregate` pattern never shows, whoever reads it: which sessions it came from, when each sighting was (a
+#: time can name the session), and how many of the sessions the reader may not open (`apps/brain/aggregate.py`).
+_UNTRACEABLE = {"sessions": [], "hidden_sessions": 0, "source_sessions": [], "sightings": []}
 
 
 def _settable_or_refuse(request: HttpRequest, actor, output_id: int) -> BrainOutput:

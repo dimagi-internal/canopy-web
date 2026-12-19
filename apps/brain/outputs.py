@@ -39,7 +39,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
 from . import groups, participants, reporting
-from .models import INDIVIDUAL, MEMORY, PROJECT, SYSTEM, BrainCapability, BrainOutput
+from .models import AGGREGATE, INDIVIDUAL, MEMORY, PROJECT, SYSTEM, BrainCapability, BrainOutput
 
 
 def visible_to(user, *, as_person: bool = False, acting=None):
@@ -74,14 +74,15 @@ def visible_to(user, *, as_person: bool = False, acting=None):
     q |= to(PROJECT, "project_readers") & (Q(subject_type="project", subject__in=readable)
                                            | Q(subject_type="group", subject__in=grouped))
     if getattr(user, "is_superuser", False):
-        q |= to(SYSTEM, "canopy_admins")
+        q |= to(SYSTEM, "canopy_admins") | to(AGGREGATE, "canopy_admins")
     # The owners' and admins' leg is the role alone (not `actor.may_manage`, whose superuser half is the
     # `canopy_admins` leg above), so a learner narrowed to `agent_admins` is not read by a superuser as such.
+    # An `aggregate` pattern is read by the same people as a system finding: it names no one, so it can go no wider.
     if person and (managed := perms.slugs_with(user, perms.BRAIN_MANAGE)):
-        q |= to(SYSTEM, "agent_admins") & Q(workspace_id__in=managed)
+        q |= (to(SYSTEM, "agent_admins") | to(AGGREGATE, "agent_admins")) & Q(workspace_id__in=managed)
     elif (acting is not None and acting.is_agent and acting.user.pk == user.pk
           and (managed := acting.managed(mine))):
-        q |= to(SYSTEM, "agent_admins") & Q(workspace_id__in=managed)
+        q |= (to(SYSTEM, "agent_admins") | to(AGGREGATE, "agent_admins")) & Q(workspace_id__in=managed)
     return live.filter(q).distinct()
 
 

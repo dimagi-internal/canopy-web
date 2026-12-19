@@ -50,6 +50,7 @@ from .models import (
     RederiveRequest,
     RevocationNotice,
     SourceLink,
+    agrees,
 )
 
 #: The answer a client takes in one tool result, in characters of the SERIALIZED answer: Claude Code saves a longer MCP
@@ -275,7 +276,7 @@ def _brief(run: BrainRun, session, room: int):
 def _directives(source: BrainSource, cls: str) -> list[str]:
     users = list(source.participants.filter(user__isnull=False).values_list("user_id", flat=True))
     rows = LearningConsent.objects.filter(user_id__in=users, revoked_at__isnull=True)
-    return sorted({d for c in rows if cls in (c.classes or []) for d in (c.directives or [])})
+    return sorted({d for c in rows if agrees(c.classes, cls) for d in (c.directives or [])})
 
 
 def sent_size(row: dict) -> int:

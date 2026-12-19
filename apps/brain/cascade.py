@@ -61,6 +61,7 @@ from .models import (
     SourceExclusion,
     SourceLink,
     SourceParticipant,
+    agrees,
     person_id,
 )
 
@@ -100,7 +101,7 @@ def removed_reason(source: BrainSource | None, output_class: str, subject_user_i
     agreed = {c.user_id: c for c in LearningConsent.objects.filter(user_id__in=people, revoked_at__isnull=True)}
     for uid in people:
         c = agreed.get(uid)
-        if c is None or output_class not in (c.classes or []):
+        if c is None or not agrees(c.classes, output_class):
             return "consent_ended"
     for uid in people:
         c = agreed[uid]
