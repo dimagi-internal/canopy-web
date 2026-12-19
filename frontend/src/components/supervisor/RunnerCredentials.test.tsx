@@ -121,6 +121,12 @@ describe('boxLoginAccount', () => {
   })
 })
 
+/** Open the one Add button's choices, and pick `kind`. */
+async function choose(kind: string) {
+  fireEvent.click(await screen.findByTestId('cred-add'))
+  fireEvent.click(screen.getByTestId(`cred-add-${kind}`))
+}
+
 describe('RunnerCredentials', () => {
   it('shows one list of every kind, in order, with no warning when one works', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(MIXED)
@@ -164,20 +170,47 @@ describe('RunnerCredentials', () => {
     expect(api.removeRunnerCredential).not.toHaveBeenCalled()
   })
 
-  it('offers no token or API key until the vault has a key — there is nowhere else to keep one', async () => {
+  it('adds every kind from one button, a token first, each saying what it is for', async () => {
+    api.getRunnerCredentialStatus.mockResolvedValue({ ...status([]), vaults: [{ vault_id: 'v1', name: 'v', kv: 1 }] })
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
+    expect(screen.queryByTestId('cred-add-choices')).toBeNull()
+    fireEvent.click(await screen.findByTestId('cred-add'))
+    const choices = [...screen.getByTestId('cred-add-choices').querySelectorAll('button')]
+    expect(choices.map((b) => b.dataset.testid)).toEqual(['cred-add-token', 'cred-add-api_key', 'cred-add-login'])
+    expect(choices.every((b) => !b.disabled)).toBe(true)
+    expect(choices[0].textContent).toContain('a token for a year')
+  })
+
+  it('offers no token or API key until the vault has a key, and says so on each', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(status([]))
     renderWithRouter(<RunnerCredentials runnerId="r1" />)
-    expect((await screen.findByTestId('cred-add-api_key') as HTMLButtonElement).disabled).toBe(true)
-    expect((screen.getByTestId('cred-add-token') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(await screen.findByTestId('cred-add'))
+    for (const kind of ['token', 'api_key']) {
+      const b = screen.getByTestId(`cred-add-${kind}`) as HTMLButtonElement
+      expect(b.disabled).toBe(true)
+      expect(b.textContent).toContain('Make the vault’s key (above) first')
+    }
     expect((screen.getByTestId('cred-add-login') as HTMLButtonElement).disabled).toBe(false)
-    expect(screen.getByTestId('cred-needs-vault').textContent).toContain('make its key')
+  })
+
+  it('offers no login to a runner on a credential set, saying why, before the server has to refuse it', async () => {
+    api.getRunnerCredentialStatus.mockResolvedValue({
+      ...status([]), vaults: [{ vault_id: 'v1', name: 'v', kv: 1 }],
+      credential_set: { id: 's1', name: 'jj credentials', workspace: 'dimagi', entries: [], candidates: [], runners: [], vaults: [] },
+    })
+    renderWithRouter(<RunnerCredentials runnerId="r1" />)
+    fireEvent.click(await screen.findByTestId('cred-add'))
+    const login = screen.getByTestId('cred-add-login') as HTMLButtonElement
+    expect(login.disabled).toBe(true)
+    expect(login.textContent).toContain('a login can’t be shared')
+    expect((screen.getByTestId('cred-add-token') as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('adds a login by starting its sign-in', async () => {
     api.getRunnerCredentialStatus.mockResolvedValue(status([]))
     api.addRunnerLogin.mockResolvedValue(status([entry({ key: 'n1', kind: 'login' })]))
     renderWithRouter(<RunnerCredentials runnerId="r1" />)
-    fireEvent.click(await screen.findByTestId('cred-add-login'))
+    await choose('login')
     await waitFor(() => expect(api.addRunnerLogin).toHaveBeenCalledWith('r1'))
     expect((await screen.findByTestId('cred-account-n1')).textContent).toBe('not signed in yet')
   })
@@ -186,8 +219,12 @@ describe('RunnerCredentials', () => {
     api.getRunnerCredentialStatus.mockResolvedValue({ ...status([]), vaults: [{ vault_id: 'v1', name: 'v', kv: 1 }] })
     api.startRunnerMint.mockResolvedValue({ id: 'm', status: 'requested', slot: 'token', login_key: '' })
     renderWithRouter(<RunnerCredentials runnerId="r1" />)
-    fireEvent.click(await screen.findByTestId('cred-add-token'))
+    await choose('token')
     await waitFor(() => expect(api.startRunnerMint).toHaveBeenCalledWith('r1', 'token', ''))
+    // The sign-in replaces the Add button until it ends or is put away.
+    expect(screen.queryByTestId('cred-add')).toBeNull()
+    fireEvent.click(screen.getByTestId('cred-new-token-cancel'))
+    expect(await screen.findByTestId('cred-add')).toBeTruthy()
   })
 
   it('renames a token', async () => {
@@ -201,12 +238,14 @@ describe('RunnerCredentials', () => {
     await waitFor(() => expect(api.renameRunnerCredential).toHaveBeenCalledWith('r1', 'tt', 'jj'))
   })
 
-  it('offers only API keys on a sensitive-data runner', async () => {
-    api.getRunnerCredentialStatus.mockResolvedValue(status([KEY]))
+  it('offers only API keys on a sensitive-data runner: the one button is that, with no choices', async () => {
+    api.getRunnerCredentialStatus.mockResolvedValue({ ...status([KEY]), vaults: [{ vault_id: 'v1', name: 'v', kv: 1 }] })
     renderWithRouter(<RunnerCredentials runnerId="r1" apiKeysOnly />)
-    await screen.findByTestId('cred-add-api_key')
-    expect(screen.queryByTestId('cred-add-login')).toBeNull()
-    expect(screen.queryByTestId('cred-add-token')).toBeNull()
+    const add = await screen.findByTestId('cred-add')
+    expect(add.textContent).toBe('+ Add API key')
+    fireEvent.click(add)
+    expect(screen.queryByTestId('cred-add-choices')).toBeNull()
+    expect(screen.getByLabelText('API key')).toBeTruthy()
   })
 
   it('colours an entry by what the box last proved about it', async () => {
@@ -268,7 +307,7 @@ describe('the runner\'s own vault', () => {
     api.getRunnerCredentialStatus.mockResolvedValue(withVault(1))
     api.addVaultedRunnerCredential.mockResolvedValue({ key: 'kk', secret_name: 'anthropic-api-key:kk', vault_id: 'v1', kv: 1 })
     renderWithRouter(<RunnerCredentials runnerId="r1" />)
-    fireEvent.click(await screen.findByTestId('cred-add-api_key'))
+    await choose('api_key')
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ZDR org' } })
     fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-ant-api-1' } })
     fireEvent.click(screen.getByTestId('cred-new-api-key-save'))
