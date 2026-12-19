@@ -39,10 +39,19 @@ export const KIND_LABEL: Record<CredentialKind, string> = {
   api_key: 'API key',
 }
 
+/** What each kind is for, in the order the chooser offers them: a token first, as it is
+ *  the one that suits a cloud runner (it lasts a year and every runner on a set can use it). */
 const KIND_HINT: Record<CredentialKind, string> = {
-  login: 'Signs this runner in to a Claude account.',
-  token: 'From claude setup-token. Valid for a year.',
-  api_key: 'An Anthropic API key. Billed per use.',
+  token: 'Sign in to a Claude subscription in your browser; the runner keeps a token for a year.',
+  api_key: 'Paste an Anthropic API key. Billed per use.',
+  login: 'Sign this box itself in to a Claude account. It stays on this runner only.',
+}
+
+/** Why a kind cannot be added here now, or null: said on its option, not discovered on submit. */
+export function addRefusal(kind: CredentialKind, { onSet, hasVaultKey }: { onSet: boolean; hasVaultKey: boolean }): string | null {
+  if (kind === 'login' && onSet) return 'A credential set holds tokens and API keys only: a login can’t be shared.'
+  if (kind !== 'login' && !hasVaultKey) return 'Make the vault’s key (above) first: its value is kept only there.'
+  return null
 }
 
 /** Whether an entry can run a turn as far as canopy-web knows: a login the box
@@ -132,6 +141,7 @@ export function RunnerCredentials({ runnerId, workspace = null, signedIn = null,
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [adding, setAdding] = useState<CredentialKind | null>(null)
+  const [choosing, setChoosing] = useState(false)
   const [dragging, setDragging] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const alive = useRef(true)
@@ -195,8 +205,8 @@ export function RunnerCredentials({ runnerId, workspace = null, signedIn = null,
     ? inVault(async () => sealWorkspaceVaultValue(openVault.vault_id, e.vault_secret, value, await unlock()),
       'Failed to seal the key into the vault')
     : Promise.resolve(false)
-  /** A kind whose value lives in the vault: none can be added before its key exists. */
-  const needsVault = (kind: CredentialKind) => kind !== 'login' && !openVault
+  const refusal = (kind: CredentialKind) =>
+    addRefusal(kind, { onSet: Boolean(status?.credential_set), hasVaultKey: Boolean(openVault) })
 
   const reorder = (key: string, to: number) => {
     const next = moved(keys, key, to)
@@ -209,13 +219,17 @@ export function RunnerCredentials({ runnerId, workspace = null, signedIn = null,
     return write(() => removeRunnerCredential(runnerId, e.key), 'Failed to remove')
   }
   const startAdding = (kind: CredentialKind) => {
+    setChoosing(false)
     if (kind === 'login') {
       setAdding(null)
       return void write(() => addRunnerLogin(runnerId), 'Failed to add a login')
     }
-    setAdding(adding === kind ? null : kind)
+    setAdding(kind)
   }
-  const addable: CredentialKind[] = apiKeysOnly ? ['api_key'] : ['login', 'token', 'api_key']
+  const addable: CredentialKind[] = apiKeysOnly ? ['api_key'] : ['token', 'api_key', 'login']
+  // One way in. With a single kind (a sensitive-data box) the button is that kind; otherwise it
+  // opens the kinds, each saying what it is for and, when it cannot be added here, why not.
+  const only = addable.length === 1 ? addable[0] : null
 
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3" data-testid="runner-credentials">
@@ -387,37 +401,53 @@ export function RunnerCredentials({ runnerId, workspace = null, signedIn = null,
         </ol>
       )}
 
-      <div className="flex flex-wrap gap-1.5 pt-1">
-        {addable.map((kind) => (
+      {adding === null && (
+        <div className="pt-1">
           <button
-            key={kind}
             type="button"
-            onClick={() => startAdding(kind)}
-            disabled={busy || needsVault(kind)}
-            title={needsVault(kind) ? 'Make the vault’s key first: its value is kept only there' : KIND_HINT[kind]}
-            data-testid={`cred-add-${kind}`}
+            onClick={() => (only ? startAdding(only) : setChoosing(!choosing))}
+            disabled={busy || (only !== null && refusal(only) !== null)}
+            title={only ? refusal(only) ?? KIND_HINT[only] : undefined}
+            aria-expanded={only ? undefined : choosing}
+            data-testid="cred-add"
             className={`rounded-md border border-dashed px-2.5 py-1 text-[12px] hover:bg-muted hover:text-foreground disabled:opacity-40 ${
-              adding === kind ? 'border-primary text-foreground' : 'border-border text-muted-foreground'
+              choosing ? 'border-primary text-foreground' : 'border-border text-muted-foreground'
             }`}
           >
-            + {KIND_LABEL[kind]}
+            + Add {only ? (only === 'api_key' ? 'API key' : KIND_LABEL[only].toLowerCase()) : 'credential'}
           </button>
-        ))}
-      </div>
-      {!openVault && addable.some(needsVault) && (
-        <p className="text-[11px] text-foreground-subtle" data-testid="cred-needs-vault">
-          Tokens and API keys are kept only in this runner&rsquo;s vault, so make its key (above) before adding one.
-        </p>
+          {only && refusal(only) && (
+            <p className="mt-1 text-[11px] text-foreground-subtle" data-testid="cred-needs-vault">{refusal(only)}</p>
+          )}
+        </div>
       )}
-      <ul className="flex flex-col text-[11px] text-foreground-subtle">
-        {addable.map((kind) => (
-          <li key={kind}><span className="text-foreground-secondary">{KIND_LABEL[kind]}:</span> {KIND_HINT[kind]}</li>
-        ))}
-      </ul>
+      {choosing && adding === null && (
+        <ul className="flex flex-col gap-1 rounded-md border border-border p-1" data-testid="cred-add-choices">
+          {addable.map((kind) => {
+            const why = refusal(kind)
+            return (
+              <li key={kind}>
+                <button
+                  type="button"
+                  onClick={() => startAdding(kind)}
+                  disabled={busy || why !== null}
+                  data-testid={`cred-add-${kind}`}
+                  className="flex w-full flex-col items-start rounded px-2 py-1 text-left hover:bg-muted disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                >
+                  <span className={`text-[12px] ${why ? 'text-muted-foreground' : 'text-foreground'}`}>{KIND_LABEL[kind]}</span>
+                  <span className="text-[11px] text-foreground-subtle">{why ?? KIND_HINT[kind]}</span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
 
       {adding === 'token' && (
-        <div className="rounded-md border border-dashed border-border p-2" data-testid="cred-new-token">
+        <div className="flex flex-col gap-1 rounded-md border border-dashed border-border p-2" data-testid="cred-new-token">
           <RunnerReauth runnerId={runnerId} slot="token" autoStart onSignedIn={() => { setAdding(null); void load() }} />
+          <button type="button" onClick={() => setAdding(null)} className={`self-start ${smallButton}`}
+            data-testid="cred-new-token-cancel">Cancel</button>
         </div>
       )}
       {adding === 'api_key' && (
