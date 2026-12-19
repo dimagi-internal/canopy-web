@@ -14,7 +14,8 @@ import { TASK_RESOURCE, useResource } from '@/widget/useResource'
 // Tasks page's Waiting on you). Shown as THE task table every list uses, ranked
 // reviews first; a title opens the task beside the list, where you decide it.
 // Status, priority and assignee change in place on tasks of the workspace
-// you are in (its people and agents are the assignee choices).
+// you are in (its people and agents are the assignee choices). Each row says
+// when it was opened — at every width — so a stale ask reads as stale.
 
 export function loadWaitingOnYou(): Promise<TaskOut[]> {
   return listMyTasks({ waiting: 'me' })
@@ -84,7 +85,7 @@ export function WaitingOnYou({
         directory={directory}
         onPatch={onPatch}
         onOpen={(t) => open(t.key)}
-        columns={['project', 'assignee', 'updated']}
+        columns={['project', 'assignee', 'opened', 'updated']}
         canEdit={(t) => canEdit(t) && t.workspace === active}
       />
       <TaskPeek />

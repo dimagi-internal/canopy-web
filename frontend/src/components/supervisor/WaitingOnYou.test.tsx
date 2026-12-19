@@ -132,6 +132,23 @@ describe('WaitingOnYou', () => {
     expect(order).toEqual(['CON-3', 'CON-2', 'CON-1'])
   })
 
+  it('says when each task was opened, in its column and on the phone line', () => {
+    const recent = new Date(Date.now() - 3 * 86_400_000).toISOString()
+    show(
+      <WaitingOnYou
+        tasks={[task({ key: 'CON-7', created_at: recent }), task({ key: 'CON-8', created_at: '2025-01-15T12:00:00Z' })]}
+        canEdit={() => false}
+        onChanged={() => {}}
+      />,
+    )
+    expect(screen.getByText('Opened')).toBeTruthy()
+    expect(screen.getByTestId('opened-CON-7').textContent).toBe('3d ago')
+    // A month on it reads as the date, not an ever-growing age.
+    expect(screen.getByTestId('opened-CON-8').textContent).not.toMatch(/ago/)
+    expect(screen.getByTestId('opened-CON-8').getAttribute('title')).toMatch(/^Opened /)
+    expect(screen.getByTestId('phone-line-CON-7').textContent).toContain('opened 3d ago')
+  })
+
   it('says so when nothing is waiting', () => {
     show(<WaitingOnYou tasks={[]} canEdit={() => false} onChanged={() => {}} />)
     expect(screen.getByTestId('waiting-empty').textContent).toBe('Nothing waiting on you.')
