@@ -48957,6 +48957,16 @@ export interface components {
             readonly better: "up" | "down" | "";
             /** Help */
             readonly help: string;
+            /**
+             * Headline
+             * @default false
+             */
+            readonly headline: boolean;
+            /**
+             * Href
+             * @default
+             */
+            readonly href: string;
             /** Values */
             readonly values: readonly (number | null)[];
         };

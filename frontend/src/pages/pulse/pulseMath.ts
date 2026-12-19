@@ -64,3 +64,45 @@ export function weekLabel(w: PulseWeekOut): string {
   const sameMonth = start.getUTCMonth() === sunday.getUTCMonth()
   return `${fmt(start, !sameMonth)}–${fmt(sunday, true)}`
 }
+
+/** A measure that moved between the last two whole weeks, and how. */
+export interface Mover {
+  lens: string
+  key: string
+  label: string
+  unit: Unit
+  href: string
+  value: number
+  delta: number
+  tone: 'success' | 'destructive'
+  /** The size of the move relative to where it was: what the list is ranked by. */
+  weight: number
+}
+
+/** The smallest move worth naming, by unit: below it a change is noise, not news. */
+const FLOOR: Record<Unit, number> = { count: 2, percent: 1, days: 2, ratio: 0.5 }
+
+/** What moved most between the last two whole weeks, good news and bad apart, biggest first.
+ *  Activity (`better: ''`) never moves anything: it is neither. A count must move by a fifth as well
+ *  as by the floor, so 2 → 4 counts and 200 → 202 does not. */
+export function movers(lenses: readonly { key: string; measures: readonly PulseMeasureOut[] }[],
+  weeks: readonly PulseWeekOut[], limit = 3): { better: Mover[]; worse: Mover[] } {
+  const at = headlineIndex(weeks)
+  const all: Mover[] = []
+  for (const lens of lenses) {
+    for (const m of lens.measures) {
+      if (m.better === '') continue
+      const { value, previous, delta } = headline(m.values, at)
+      if (value === null || previous === null || delta === null || Math.abs(delta) < FLOOR[m.unit]) continue
+      const relative = previous === 0 ? 1 : Math.abs(delta) / Math.abs(previous)
+      if (m.unit !== 'percent' && relative < 0.2) continue
+      const tone = changeTone(delta, m.better)
+      if (tone !== 'success' && tone !== 'destructive') continue
+      all.push({ lens: lens.key, key: m.key, label: m.label, unit: m.unit, href: m.href ?? '', value, delta,
+        tone, weight: m.unit === 'percent' ? Math.abs(delta) / 10 : relative })
+    }
+  }
+  const pick = (tone: Mover['tone']) => all.filter((x) => x.tone === tone)
+    .sort((a, b) => b.weight - a.weight).slice(0, limit)
+  return { better: pick('success'), worse: pick('destructive') }
+}

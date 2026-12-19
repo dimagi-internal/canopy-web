@@ -23,6 +23,10 @@ class PulseMeasureOut(StrictModel):
     # Which way is better; "" when neither is (activity, read beside other measures).
     better: Literal["up", "down", ""]
     help: str
+    # One of the few the lens leads with.
+    headline: bool = False
+    # Where to look into it, relative to the workspace (`/w/<ws>/<href>`); "" when no page says more.
+    href: str = ""
     # One value per week, oldest first; null where the week has nothing to divide by.
     values: list[float | None]
 

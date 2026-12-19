@@ -5,8 +5,9 @@ import { Segmented } from 'canopy-ui/ui'
 import { getWorkspacePulse, type WorkspacePulseOut } from '@/api/pulse'
 import { Td, Th } from '@/components/DataTable'
 import { useLoad } from '@/hooks/useLoad'
-import { PulseLens } from './PulseLens'
-import { weekLabel } from './pulseMath'
+import { toneText } from 'canopy-ui/lib'
+import { MeasureName, PulseLens } from './PulseLens'
+import { formatChange, formatValue, headlineIndex, movers, weekLabel, type Mover } from './pulseMath'
 
 // PULSE: this workspace week by week — what Canopy is doing for it, and whether that is getting better.
 // The server decides which lenses come back (`apps/pulse/service.py`): every member gets adoption and
@@ -52,9 +53,43 @@ function Pulse({ p }: { p: WorkspacePulseOut }): JSX.Element {
         Counting {p.scope.workspaces === 1 ? 'this workspace' : `${p.scope.workspaces} workspaces in this tree`}
         {p.scope.admin_workspaces > 0 ? ` (you run ${p.scope.admin_workspaces})` : ''}.
       </p>
-      {p.lenses.map((lens) => <PulseLens key={lens.key} lens={lens} weeks={p.weeks} />)}
+      <WhatMoved p={p} />
+      {p.lenses.map((lens) => <PulseLens key={lens.key} lens={lens} weeks={p.weeks} workspace={p.workspace} />)}
       {p.tables && <Tables t={p.tables} />}
     </>
+  )
+}
+
+/** The week in a glance: what moved most between the last two whole weeks, good news and bad apart. */
+function WhatMoved({ p }: { p: WorkspacePulseOut }): JSX.Element | null {
+  const { better, worse } = movers(p.lenses, p.weeks)
+  const week = p.weeks[headlineIndex(p.weeks)]
+  if (!week || (!better.length && !worse.length)) return null
+  const byKey = new Map(p.lenses.flatMap((l) => l.measures.map((m) => [m.key, m] as const)))
+  const row = (title: string, list: Mover[]) => list.length > 0 && (
+    <div>
+      <h3 className="mb-1 text-[11px] font-medium text-muted-foreground">{title}</h3>
+      <ul className="space-y-1">
+        {list.map((x) => (
+          <li key={x.key} className="flex flex-wrap items-baseline gap-x-2 text-[13px]">
+            <span className="text-foreground"><MeasureName m={byKey.get(x.key)!} workspace={p.workspace} /></span>
+            <span className="tabular-nums text-foreground-secondary">{formatValue(x.value, x.unit)}</span>
+            <span className={`tabular-nums text-[12px] ${toneText(x.tone)}`}>{formatChange(x.delta, x.unit)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+  return (
+    <section aria-label="What moved" className="rounded-lg border border-border bg-card p-4" data-testid="pulse-moved">
+      <h2 className="mb-3 text-[14px] font-semibold text-foreground">
+        What moved, {weekLabel(week)} <span className="font-normal text-muted-foreground">vs the week before</span>
+      </h2>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {row('Better', better)}
+        {row('Worse', worse)}
+      </div>
+    </section>
   )
 }
 

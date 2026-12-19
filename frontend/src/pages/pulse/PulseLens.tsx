@@ -1,16 +1,26 @@
-import type { JSX } from 'react'
+import type { JSX, ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { toneText } from 'canopy-ui/lib'
 
 import type { PulseLensOut, PulseMeasureOut, PulseWeekOut } from '@/api/pulse'
 import { Td, Th } from '@/components/DataTable'
+import { scopedPath } from '@/lib/scopedLinks'
 import { changeTone, formatChange, formatValue, headline, headlineIndex, weekLabel } from './pulseMath'
 
-/** How many of a lens's measures lead it as cards; the rest are only in its table. */
+/** How many headline cards a lens shows at most; the server marks which measures they are. */
 const HEADLINES = 3
+/** On a phone the table keeps the newest weeks only; the rest come back from `md` up. */
+const WEEKS_ON_A_PHONE = 3
 
-/** One lens: its question, its first measures as headline cards, then every measure week by week. */
-export function PulseLens({ lens, weeks }: { lens: PulseLensOut; weeks: readonly PulseWeekOut[] }): JSX.Element {
+/** One lens: its question, its headline measures as cards, then every measure week by week. */
+export function PulseLens({ lens, weeks, workspace }: {
+  lens: PulseLensOut; weeks: readonly PulseWeekOut[]
+  /** Where a measure's `href` points (`/w/<workspace>/<href>`); unset on a page that spans workspaces. */
+  workspace?: string
+}): JSX.Element {
   const at = headlineIndex(weeks)
+  const marked = lens.measures.filter((m) => m.headline)
+  const heads = (marked.length ? marked : lens.measures).slice(0, HEADLINES)
   return (
     <section aria-label={lens.label} className="space-y-3" data-testid={`pulse-lens-${lens.key}`}>
       <header>
@@ -18,19 +28,30 @@ export function PulseLens({ lens, weeks }: { lens: PulseLensOut; weeks: readonly
         <p className="text-[12px] text-muted-foreground">{lens.question}</p>
       </header>
       <div className="grid gap-2 sm:grid-cols-3">
-        {lens.measures.slice(0, HEADLINES).map((m) => <Headline key={m.key} m={m} at={at} week={weeks[at]} />)}
+        {heads.map((m) => <Headline key={m.key} m={m} at={at} week={weeks[at]} workspace={workspace} />)}
       </div>
-      <MeasureTable measures={lens.measures} weeks={weeks} at={at} />
+      <MeasureTable measures={lens.measures} weeks={weeks} at={at} workspace={workspace} />
     </section>
   )
 }
 
-function Headline({ m, at, week }: { m: PulseMeasureOut; at: number; week?: PulseWeekOut }): JSX.Element {
+/** A measure's name, linked to where to look into it when there is such a page. */
+export function MeasureName({ m, workspace, children }: {
+  m: PulseMeasureOut; workspace?: string; children?: ReactNode
+}): JSX.Element {
+  const text = children ?? m.label
+  if (!workspace || !m.href) return <span title={m.help}>{text}</span>
+  return <Link to={scopedPath(workspace, `/${m.href}`)} title={m.help} className="hover:underline">{text}</Link>
+}
+
+function Headline({ m, at, week, workspace }: {
+  m: PulseMeasureOut; at: number; week?: PulseWeekOut; workspace?: string
+}): JSX.Element {
   const { value, delta } = headline(m.values, at)
   const tone = changeTone(delta, m.better)
   return (
     <div className="rounded-lg border border-border bg-card px-3 py-2" title={m.help}>
-      <div className="text-[11px] text-muted-foreground">{m.label}</div>
+      <div className="text-[11px] text-muted-foreground"><MeasureName m={m} workspace={workspace} /></div>
       <div className="flex items-end justify-between gap-2">
         <div className="text-xl font-semibold tabular-nums text-foreground">{formatValue(value, m.unit)}</div>
         <Sparkline values={m.values} label={m.label} />
@@ -43,22 +64,23 @@ function Headline({ m, at, week }: { m: PulseMeasureOut; at: number; week?: Puls
   )
 }
 
-function MeasureTable({ measures, weeks, at }: {
-  measures: readonly PulseMeasureOut[]; weeks: readonly PulseWeekOut[]; at: number
+function MeasureTable({ measures, weeks, at, workspace }: {
+  measures: readonly PulseMeasureOut[]; weeks: readonly PulseWeekOut[]; at: number; workspace?: string
 }): JSX.Element {
+  const older = (i: number) => (i < weeks.length - WEEKS_ON_A_PHONE ? 'md' as const : undefined)
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[720px] text-[12px] [&_td]:pr-3 [&_th]:pr-3">
+      <table className="w-full text-[12px] md:min-w-[720px] [&_td]:pr-3 [&_th]:pr-3">
         <thead className="text-left text-muted-foreground">
           <tr>
             <Th>Measure</Th>
-            {weeks.map((w) => (
-              <Th key={w.start} density="none" align="right">
+            {weeks.map((w, i) => (
+              <Th key={w.start} density="none" align="right" hideBelow={older(i)}>
                 {weekLabel(w)}{w.partial && <span className="block font-normal text-foreground-subtle">so far</span>}
               </Th>
             ))}
             <Th density="none" align="right">Change</Th>
-            <Th density="none">Trend</Th>
+            <Th density="none" hideBelow="sm">Trend</Th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
@@ -67,11 +89,11 @@ function MeasureTable({ measures, weeks, at }: {
             return (
               <tr key={m.key} data-testid={`pulse-measure-${m.key}`}>
                 <Td density="cozy" tone="foreground">
-                  <span title={m.help}>{m.label}</span>
-                  <span className="block text-[11px] text-muted-foreground">{m.help}</span>
+                  <MeasureName m={m} workspace={workspace} />
+                  <span className="hidden text-[11px] text-muted-foreground sm:block">{m.help}</span>
                 </Td>
                 {m.values.map((v, i) => (
-                  <Td key={weeks[i]?.start ?? i} density="none" numeric align="right"
+                  <Td key={weeks[i]?.start ?? i} density="none" numeric align="right" hideBelow={older(i)}
                       className={weeks[i]?.partial ? 'text-muted-foreground' : ''}>
                     {formatValue(v, m.unit)}
                   </Td>
@@ -79,7 +101,7 @@ function MeasureTable({ measures, weeks, at }: {
                 <Td density="none" numeric align="right" className={toneText(changeTone(delta, m.better))}>
                   {formatChange(delta, m.unit) || '—'}
                 </Td>
-                <Td density="none"><Sparkline values={m.values} label={m.label} /></Td>
+                <Td density="none" hideBelow="sm"><Sparkline values={m.values} label={m.label} /></Td>
               </tr>
             )
           })}
