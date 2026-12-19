@@ -513,3 +513,20 @@ def test_the_turn_broker_ships_with_the_shared_env_reader(cloud_runner, monkeypa
     run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", "")  # noqa: E731
     assert cloud_runner.install_turn_broker({"RUNNER_TURN_USERS": "1"}, run=run) is True
     assert (tmp_path / "tb" / "shared_env.py").read_text() == "#se\n"
+
+
+def test_a_claude_code_hold_is_installed_instead_of_the_latest(se):
+    """versions.json `claude_code.hold` (passed in shared_env.json) is the fleet-wide rollback of a bad release."""
+    calls = []
+
+    def run(argv, **_kw):
+        calls.append(argv)
+        out = "deadbeef" * 5 + "\tHEAD\n" if argv[:2] == ["git", "ls-remote"] else "9.9.9\n"
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    http = lambda _url: json.dumps({"tag_name": "v1.0.0"})  # noqa: E731
+    held = se.resolve_versions({"adapter_version": "0.109.1", "claude_code_hold": "2.1.353"}, run=run, http=http)
+    assert held["claude_code"] == "2.1.353"
+    assert not any(se.CLAUDE_PACKAGE in a for a in calls)
+    latest = se.resolve_versions({"adapter_version": "0.109.1"}, run=run, http=http)
+    assert latest["claude_code"] == "9.9.9"

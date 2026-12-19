@@ -35788,6 +35788,10 @@ export interface components {
             readonly cli_models?: {
                 readonly [key: string]: string;
             } | null;
+            /** Cli Features */
+            readonly cli_features?: {
+                readonly [key: string]: readonly "artifacts"[];
+            } | null;
             /** Runtime Secrets */
             readonly runtime_secrets?: readonly string[] | null;
             /** Runtime Sources */
@@ -36077,6 +36081,13 @@ export interface components {
              */
             readonly cli_models: {
                 readonly [key: string]: string;
+            };
+            /**
+             * Cli Features
+             * @default {}
+             */
+            readonly cli_features: {
+                readonly [key: string]: readonly string[];
             };
             readonly owner?: components["schemas"]["AgentOwnerOut"] | null;
             readonly canopy_user?: components["schemas"]["AgentOwnerOut"] | null;
@@ -36552,6 +36563,10 @@ export interface components {
             readonly cli_models?: {
                 readonly [key: string]: string;
             } | null;
+            /** Cli Features */
+            readonly cli_features?: {
+                readonly [key: string]: readonly "artifacts"[];
+            } | null;
         };
         /**
          * SlackEnabledOut
@@ -36654,6 +36669,13 @@ export interface components {
              */
             readonly cli_models: {
                 readonly [key: string]: string;
+            };
+            /**
+             * Cli Features
+             * @default {}
+             */
+            readonly cli_features: {
+                readonly [key: string]: readonly string[];
             };
             readonly definition?: components["schemas"]["AgentSourceOut"];
         };
@@ -54804,6 +54826,11 @@ export interface components {
              * @default
              */
             readonly cli_model: string;
+            /**
+             * Cli Features
+             * @default []
+             */
+            readonly cli_features: readonly string[];
             readonly invocation?: components["schemas"]["InvocationOut"] | null;
             readonly page_site?: components["schemas"]["ClaimPageSiteOut"] | null;
             /**

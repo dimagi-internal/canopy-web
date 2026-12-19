@@ -10,7 +10,6 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
-from apps.agents.models import Agent
 from apps.workspaces.models import Workspace
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.needs_migrations]
@@ -28,11 +27,14 @@ def _migrate(target):
 
 def test_only_the_agent_coaches_remain():
     old = _migrate(BEFORE)
-    # Only canopy_sessions walks back: the other apps' tables stay current, so their current models write them.
+    # canopy_sessions walks back (with whatever depends on it); users and workspaces stay current.
     owner = User.objects.create(username="jj", email="jj@example.com")
     director = User.objects.create(username="md", email="md@example.com")
     ws = Workspace.objects.create(slug="acme", display_name="Acme", created_by=owner)
-    trellis = Agent.objects.create(slug="trellis-m", name="Trellis", owner=owner, workspace=ws)
+    # The agent through the walked-back state's own model: walking canopy_sessions back also walks back
+    # every agents migration after it, so the current Agent model can name columns that are not there.
+    trellis = old.get_model("agents", "Agent").objects.create(slug="trellis-m", name="Trellis",
+                                                               owner_id=owner.pk, workspace_id=ws.pk)
     roles = old.get_model("canopy_sessions", "CoachingRole")
     roles.objects.create(workspace_id=ws.slug, agent_id=trellis.pk, granted_by_id=owner.pk)
     roles.objects.create(workspace_id=ws.slug, user_id=director.pk, granted_by_id=owner.pk)

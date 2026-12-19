@@ -930,6 +930,7 @@ def _package_checks() -> None:
         ("ok", "") if _inbox_core() is not None
         else ("fail", "canopy_runner did not import: this box reads no mail and the Gmail doorbell does nothing")))
     _executor().check_packages()
+    _claude_cli_check()
 
 
 def _credential_check() -> None:
@@ -3627,8 +3628,6 @@ def runner_env(runner: dict, runners: list[dict], box: dict, *, uid: int, locked
         "RUNNER_AGENTS": agents, "AGENT_SLUGS": slugs, "RUNNER_PROJECTS": projects,
         "RUNNER_SESSIONS": box.get("RUNNER_SESSIONS", "1"),
         "RUNNER_EXECUTOR": box.get("RUNNER_EXECUTOR", "acp"),
-        # The agents whose turns get Claude artifacts (`_artifact_env`).
-        "RUNNER_CLAUDE_ARTIFACTS": box.get("RUNNER_CLAUDE_ARTIFACTS", ""),
         # A box in sensitive-data mode runs every runner on it (one key, the locked profile).
         "RUNNER_DATA_MODE": box.get("RUNNER_DATA_MODE", ""),
         "RUNNER_EGRESS": "locked" if locked else "",
@@ -4709,7 +4708,16 @@ def install_shared_env(box: dict, *, run=subprocess.run) -> bool:
             SHARED_ENV_DIR.mkdir(mode=0o755, exist_ok=True)
             (SHARED_ENV_DIR / "shared_env.py").write_text(got.stdout)
             os.chmod(SHARED_ENV_DIR / "shared_env.py", 0o755)
-            (SHARED_ENV_DIR / "shared_env.json").write_text(json.dumps({"adapter_version": pin.group(1)}) + "\n")
+            conf = {"adapter_version": pin.group(1)}
+            # A Claude Code hold (versions.json `claude_code.hold`): the rollback for a bad release.
+            pins = _git_root("show", f"{ref}:runner/packaging/versions.json", run=run)
+            try:
+                hold = (json.loads(pins.stdout).get("claude_code") or {}).get("hold") if pins.returncode == 0 else ""
+            except ValueError:
+                hold = ""
+            if hold:
+                conf["claude_code_hold"] = str(hold)
+            (SHARED_ENV_DIR / "shared_env.json").write_text(json.dumps(conf) + "\n")
             os.chmod(SHARED_ENV_DIR / "shared_env.json", 0o644)
             res = run(["/usr/bin/python3", str(SHARED_ENV_DIR / "shared_env.py"), "--install"],
                       capture_output=True, text=True, timeout=120)
@@ -4794,8 +4802,7 @@ def enable_sysstat(*, run=subprocess.run) -> bool:
 #: runner.env names them — what an in-place move carries over into box.env.
 BOX_ENV_KEYS = ("CANOPY_BASE_URL", "RUNNER_PROJECTS", "RUNNER_AGENTS", "RUNNER_SESSIONS",
                 "RUNNER_EXECUTOR", "RUNNER_WORKSPACE", "RUNNER_NAME", "AGENT_SLUGS", "RUNNERS",
-                "RUNNER_DATA_MODE", "RUNNER_EGRESS", "RUNNER_EGRESS_ALLOW",
-                "RUNNER_CLAUDE_ARTIFACTS")
+                "RUNNER_DATA_MODE", "RUNNER_EGRESS", "RUNNER_EGRESS_ALLOW")
 _IN_PLACE_FETCH_ENV = """#!/bin/sh
 # Replaced by `cloud_runner.py --install-runners` when this box moved to several
 # runners in place: the old script re-wrote /opt/canopy-runner/runner.env (a PAT, the
@@ -10856,6 +10863,7 @@ def start_bootstrap_beside_claims(enrollment: threading.Thread) -> threading.Thr
             enrollment.join(timeout=60)
             if not _stop:
                 bootstrap_agent_fleet()
+                _claude_cli_check()  # the bootstrap may have just updated it
         except Exception as exc:  # noqa: BLE001 — never takes the claim loop with it
             _log(f"warn: the bootstrap beside the claim loop failed: {exc}")
             _set_check("bootstrap", "fail", f"the bootstrap failed: {exc}")
@@ -15242,67 +15250,43 @@ def _isolation_env(turn: dict) -> dict:
 
 
 # ── Claude artifacts (Slides, Design System, Docs…) in a turn ───────────────
-#: The agents whose turns get Claude Code's `claude-artifacts` MCP server: box.env
-#: `RUNNER_CLAUDE_ARTIFACTS`, a comma list of slugs or `*`. Off by default.
-#:
-#: Claude Code leaves that server out of every Agent SDK / `-p` session
-#: ("Artifacts MCP server not added: artifact_tool_off (sdk_default_off)" in its
-#: debug log), and `enableArtifact: true` in settings does not lift that default;
-#: `CLAUDE_CODE_ARTIFACT=1` does. The runner's setup-token is enough: it is
-#: inference-only, yet `/api/artifacts/mcp` answers it, and `create_from_type` makes
-#: the artifact in the claude.ai account that minted the token, private to it. So
-#: every opted-in agent on a box shares that one account's artifacts (it lists them
-#: all as `mine`), which is why this names agents and never reaches a caller's turn.
-#:
-#: The server also refuses an old client: the CLI the ACP adapter bundles (2.1.330
-#: in adapter 0.109.1) gets a 404 from it, while 2.1.353 connects. So the turn is
-#: pointed at the box's own `claude` (`CLAUDE_CODE_EXECUTABLE`, which the adapter
-#: honours) when that one is new enough, and gets no artifacts at all otherwise: a
-#: server that is added and then fails is noise in every turn, not a feature.
-CLAUDE_ARTIFACT_AGENTS = os.environ.get("RUNNER_CLAUDE_ARTIFACTS", "")
-#: The oldest `claude` seen to connect to the artifacts server.
-CLAUDE_ARTIFACT_MIN_VERSION = (2, 1, 353)
-_CLAUDE_VERSIONS: dict[tuple[str, float], tuple[int, ...] | None] = {}
+# Claude Code leaves its `claude-artifacts` MCP server out of every Agent SDK / `-p`
+# session ("artifact_tool_off (sdk_default_off)" in its debug log); `enableArtifact`
+# in settings does not lift that, `CLAUDE_CODE_ARTIFACT=1` does. The box's setup-token
+# is enough: `create_from_type` makes the artifact in the claude.ai account that minted
+# it, private to it, so every agent that turns this on shares that account's artifacts.
+# Which agents do is canopy-web's (`Agent.cli_features`, sent as the claimed turn's
+# `cli_features`), never a box file; a confined (caller's) turn never carries it.
+# The server refuses an old client, so the turn needs the box's own `claude` at
+# canopy_acp's CLAUDE_MIN_VERSION or newer (`claude_cli_status`), which every ACP turn
+# runs on anyway; below it the turn gets no artifacts (and the health page says why).
 
 
-def _claude_version(path: str) -> tuple[int, ...] | None:
-    """`claude --version` as a tuple, per binary (path + mtime: an update replaces it)."""
-    try:
-        key = (path, os.stat(path).st_mtime)
-    except OSError:
-        return None
-    if key not in _CLAUDE_VERSIONS:
-        try:
-            out = subprocess.run([path, "--version"], capture_output=True, text=True,
-                                 timeout=20).stdout
-        except (OSError, subprocess.SubprocessError):
-            out = ""
-        m = re.match(r"\s*(\d+)\.(\d+)\.(\d+)", out or "")
-        _CLAUDE_VERSIONS[key] = tuple(int(x) for x in m.groups()) if m else None
-    return _CLAUDE_VERSIONS[key]
+def _claude_cli() -> dict:
+    """canopy_acp's view of this box's Claude Code; "missing" when canopy_acp is."""
+    core = _acp_core()
+    if core is None or not hasattr(core, "claude_cli_status"):
+        return {"status": "missing", "path": "", "version": "", "minimum": "",
+                "detail": "canopy_acp unavailable: cannot check the box's Claude Code"}
+    return core.claude_cli_status()
 
 
-def _artifact_agent(slug: str | None, agents: str | None = None) -> bool:
-    names = {s.strip() for s in (CLAUDE_ARTIFACT_AGENTS if agents is None else agents).split(",")}
-    names.discard("")
-    return bool(slug) and ("*" in names or slug in names)
+def _claude_cli_check() -> dict:
+    """The `claude_cli` health check: the CLI every turn runs on, against the minimum."""
+    cli = _claude_cli()
+    _set_check("claude_cli", "ok" if cli["status"] == "ok" else "fail", cli["detail"])
+    return cli
 
 
 def _artifact_env(turn: dict) -> dict:
-    """The env that gives this turn the `claude-artifacts` tools, or {} (see above).
-    Only for an opted-in agent's own turn; never for a confined (caller's) turn."""
-    slug = _turn_agent_slug(turn)
-    if not _artifact_agent(slug):
+    """The env that gives this turn the `claude-artifacts` tools, or {} (see above)."""
+    if "artifacts" not in (turn.get("cli_features") or []):
         return {}
-    claude = shutil.which("claude")
-    version = _claude_version(claude) if claude else None
-    if version is None or version < CLAUDE_ARTIFACT_MIN_VERSION:
-        want = ".".join(map(str, CLAUDE_ARTIFACT_MIN_VERSION))
-        _log(f"warn: {slug}: no Claude artifacts this turn: the box's claude is "
-             f"{'.'.join(map(str, version)) if version else 'missing'}, and the artifacts "
-             f"server needs {want} or newer")
+    cli = _claude_cli_check()
+    if cli["status"] != "ok":
+        _log(f"warn: turn {str(turn.get('id') or '')[:8]}: no Claude artifacts: {cli['detail']}")
         return {}
-    return {"CLAUDE_CODE_ARTIFACT": "1", "CLAUDE_CODE_EXECUTABLE": claude}
+    return {"CLAUDE_CODE_ARTIFACT": "1", "CLAUDE_CODE_EXECUTABLE": cli["path"]}
 
 
 def _isolated_forget_turn(turn: dict, cwd: pathlib.Path | None, session_ids) -> None:
@@ -18122,6 +18106,7 @@ def main() -> None:
     else:
         enrollment.join(timeout=60)
         bootstrap_agent_fleet()
+        _claude_cli_check()
     _release_claims("start")
     # Prefer the WS control channel; fall back to REST polling if it can't be used.
     if not run_over_ws(runner_id):

@@ -40,5 +40,10 @@
   "acp_adapter": {
     "package": "@agentclientprotocol/claude-agent-acp",
     "version": "0.109.1"
+  },
+  "claude_code": {
+    "_comment": "Not bundled: every machine keeps its own `claude` current (bootstrap's ensure_claude_current on a cloud box, shared_env.py on a shared toolchain, Claude Code's own updater on a laptop). Turns run on it, never on the adapter's bundled CLI. This is the oldest a turn accepts; canopy_acp.CLAUDE_MIN_VERSION mirrors it. See docs/runbooks/upgrading-the-runner-stack.md.",
+    "package": "@anthropic-ai/claude-code",
+    "min_version": "2.1.353"
   }
 }

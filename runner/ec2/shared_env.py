@@ -143,7 +143,9 @@ def resolve_versions(conf: dict, *, run=subprocess.run, http=_http, env=None) ->
     return {
         "uv": latest_release("astral-sh/uv", http=http),
         "gog": latest_release("steipete/gogcli", http=http),
-        "claude_code": npm_version(CLAUDE_PACKAGE, run=run, env=env),
+        # A hold (versions.json `claude_code.hold`, passed in shared_env.json) rolls a bad release back.
+        "claude_code": (str(conf["claude_code_hold"]) if _VERSION.fullmatch(str(conf.get("claude_code_hold") or ""))
+                        else npm_version(CLAUDE_PACKAGE, run=run, env=env)),
         "acp_adapter": adapter,
         "tsx": npm_version(TSX_PACKAGE, run=run, env=env),
         "canopy_cli": git_head(CANOPY_CLI_REPO, run=run, env=env),
