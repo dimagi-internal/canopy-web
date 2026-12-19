@@ -18,7 +18,6 @@ from apps.harness.schemas import LEGACY_SESSION_KEY, RoutableSource, adopt_legac
 
 # ---- Agent ----
 CliName = clis.CliName
-CliFeature = clis.CliFeature
 
 
 def _one_list_of_clis(value):
@@ -57,8 +56,6 @@ class AgentIn(StrictModel):
     clis: list[CliName] | None = Field(default=None, min_length=1, json_schema_extra={"uniqueItems": True})
     # A model per CLI, e.g. {"codex": "gpt-6.1-sol"}; None = unchanged.
     cli_models: dict[CliName, Annotated[str, Field(max_length=64)]] | None = None
-    # Optional features per CLI (`harness.clis.FEATURES`); None = unchanged, {} clears them.
-    cli_features: dict[CliName, list[CliFeature]] | None = None
     runtime_secrets: list[str] | None = None
     # WHERE each declared secret's value lives: {"base-url": {"value": "https://..."}}
     # for a literal, {"name": {"local_only": true}} for one minted per machine.
@@ -211,8 +208,6 @@ class AgentClisIn(StrictModel):
     clis: list[CliName] = Field(min_length=1, json_schema_extra={"uniqueItems": True})
     # None leaves the models as they are; {} clears them.
     cli_models: dict[CliName, Annotated[str, Field(max_length=64)]] | None = None
-    # Optional features per CLI (`harness.clis.FEATURES`); None = unchanged, {} clears them.
-    cli_features: dict[CliName, list[CliFeature]] | None = None
 
     @field_validator("clis")
     @classmethod
@@ -553,7 +548,6 @@ class AgentRuntimeOut(StrictModel):
     #: The agent CLIs it runs on, preferred first, and a model for each it names.
     clis: list[str] = ["claude-code"]
     cli_models: dict[str, str] = {}
-    cli_features: dict[str, list[str]] = {}
     #: Where the definition comes from: a stored agent has no `repo_url`, and its box
     #: materializes `definition.revision` from canopy instead of cloning.
     definition: AgentSourceOut = Field(default_factory=AgentSourceOut)
@@ -671,7 +665,6 @@ class AgentDetailOut(AgentOut):
     host_sites: "list[AgentHostSiteOut]" = []
     #: A model per CLI; a CLI not named here starts on its own default.
     cli_models: dict[str, str] = {}
-    cli_features: dict[str, list[str]] = {}
     # The person who operates this agent. Its GitHub-backed features (skill
     # history) read through THIS person's GitHub grant, so it is shown and
     # transferable in the UI. None when nobody has been assigned.

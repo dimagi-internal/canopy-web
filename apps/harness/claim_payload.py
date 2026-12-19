@@ -15,8 +15,6 @@ from __future__ import annotations
 
 from django.conf import settings
 
-from .clis import features_of
-
 
 def issue_credentials(turn):
     """Mint what only the claiming runner may hold, onto the turn object:
@@ -24,9 +22,6 @@ def issue_credentials(turn):
     starts on (`cli_model`), which both claim channels send. Returns the turn."""
     agent = turn.acting_agent
     turn.cli_model = conversation_model(turn, agent)
-    # A caller's (confined) turn never gets them: what a feature makes lands in the
-    # box's own account, which is the agent's to spend, not a visitor's.
-    turn.cli_features = [] if turn.capability else features_of(agent, turn.cli)
     if turn.chat_session_id:
         # The chat's key (canopy_sessions.ChatKey): the one credential that lets
         # the session driving this chat reach the chat's own secrets and page.

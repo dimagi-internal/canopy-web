@@ -87,24 +87,6 @@ def test_legacy_box_claims_as_before():
     assert claimed == turn
     assert claimed.cli == "claude-code"
     assert claim_payload(claimed)["cli_model"] == "opus[1m]"
-    assert claim_payload(claimed)["cli_features"] == []
-
-
-def test_the_claim_carries_the_agents_features_for_its_cli():
-    agent, _session, runner = _ctx(agent_clis=("claude-code",), report=None)
-    agent.cli_features = {"claude-code": ["artifacts"], "codex": ["artifacts"]}
-    agent.save(update_fields=["cli_features"])
-    _agent_turn(agent)
-    claimed = claim.claim_next_turn(runner)
-    assert claim_payload(claimed)["cli_features"] == ["artifacts"]
-
-
-def test_features_of_keeps_only_what_that_cli_has():
-    from apps.harness.clis import features_of
-    agent = Agent(slug="a", name="A", cli_features={"claude-code": ["artifacts", "x"], "codex": ["artifacts"]})
-    assert features_of(agent, "claude-code") == ["artifacts"]
-    assert features_of(agent, "codex") == []
-    assert features_of(None, "claude-code") == []
 
 
 def test_confined_turn_runs_only_where_its_cli_confines():

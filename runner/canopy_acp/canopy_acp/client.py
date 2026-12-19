@@ -439,6 +439,18 @@ def _claude_installed(candidates=None) -> str:
     return ""
 
 
+def artifacts_env(*, confined: bool) -> dict:
+    """Claude artifacts on (`CLAUDE_CODE_ARTIFACT`), or off for a caller's (confined) turn
+    (`CLAUDE_CODE_DISABLE_ARTIFACT`, Claude Code's own off switch, which wins over the other).
+
+    Off for a caller because the artifacts tools act as the claude.ai account behind the
+    runner's Claude credential, the one every agent on the runner shares: `list_artifacts` and
+    `read_artifact` would show the caller that account's private artifacts (other agents'
+    decks), and anything the caller's turn made would be private to that account, a link the
+    caller cannot open."""
+    return {"CLAUDE_CODE_DISABLE_ARTIFACT": "1"} if confined else {"CLAUDE_CODE_ARTIFACT": "1"}
+
+
 def claude_cli_status(env: dict | None = None) -> dict:
     """The machine's Claude Code as a turn would find it: {"status": "ok" | "old" |
     "missing", "path", "version", "minimum", "detail"}. `path` is set only when a
@@ -580,6 +592,10 @@ class AcpAgent:
         cli = claude_cli_status(self._env)
         if cli["path"]:
             self._env["CLAUDE_CODE_EXECUTABLE"] = cli["path"]
+            # Claude artifacts (Slides, Design System, Docs…) in every turn: Claude Code leaves
+            # them out of an Agent SDK session unless asked. A caller's (confined) turn is turned
+            # off by its runner with CLAUDE_CODE_DISABLE_ARTIFACT (`artifacts_env`).
+            self._env.update(artifacts_env(confined=bool(self._env.get("CLAUDE_CODE_DISABLE_ARTIFACT"))))
         else:
             self._env.pop("CLAUDE_CODE_EXECUTABLE", None)
             logger.warning("canopy_acp: %s", cli["detail"])

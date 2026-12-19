@@ -1055,21 +1055,18 @@ export async function setAgentRepository(slug: string, repoUrl: string, repoRef 
   return normalizeAgentDetail(unwrap(res, 'setAgentRepository'))
 }
 
-/** Which agent CLIs an agent runs on, preferred first, a model for each it names, and the
- *  optional features each turns on (`cliFeatures`, e.g. `{"claude-code": ["artifacts"]}`;
- *  omitted = unchanged). The agent's owner or an admin. Refused (422, with why) for a CLI no
- *  runner serving the workspace has, or one a schedule still runs on. */
+/** Which agent CLIs an agent runs on, preferred first, and a model for each it names.
+ *  The agent's owner or an admin. Refused (422, with why) for a CLI no runner serving
+ *  the workspace has, or one a schedule still runs on. */
 export async function setAgentClis(
   slug: string, clis: Cli[], cliModels: Record<string, string>,
-  cliFeatures?: Record<string, string[]>,
-): Promise<{ clis: string[]; cli_models: Record<string, string>; cli_features: Record<string, string[]> }> {
+): Promise<{ clis: string[]; cli_models: Record<string, string> }> {
   const res = await apiV2.PATCH('/api/agents/{slug}/clis', {
     params: { path: { slug } },
-    body: { clis, cli_models: cliModels, ...(cliFeatures ? { cli_features: cliFeatures as never } : {}) },
+    body: { clis, cli_models: cliModels },
   })
   const a = unwrap(res, 'Could not save the agent CLIs')
-  return { clis: Array.from(a.clis ?? []), cli_models: { ...(a.cli_models ?? {}) },
-           cli_features: Object.fromEntries(Object.entries(a.cli_features ?? {}).map(([k, v]) => [k, Array.from(v)])) }
+  return { clis: Array.from(a.clis ?? []), cli_models: { ...(a.cli_models ?? {}) } }
 }
 
 export type AgentLicenseOut = Schemas['AgentLicenseOut']
